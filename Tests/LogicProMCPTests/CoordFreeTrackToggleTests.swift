@@ -2294,8 +2294,6 @@ struct CoordFreeTrackToggleTests {
         }
     }
 
-    private final class ReadCounter: @unchecked Sendable { var reads = 0 }
-
     /// A fixture whose app answers an AXFocusedWindow, so the key window reads as present.
     private func makeKeyWindowFixture(withWindow: Bool = true) -> (ToggleFixture, AXUIElement, AXLogicProElements.Runtime) {
         let f = makeToggleFixture()
@@ -2386,11 +2384,13 @@ struct CoordFreeTrackToggleTests {
         #expect(log.total == Int(AccessibilityChannel.logicFrontmostStabilityTimeoutMicros))
     }
 
-    @Test("frontmost gate keeps its two-second ceiling when Logic is frontmost only briefly and keeps losing the front")
+    @Test("frontmost gate is bounded when Logic is frontmost only briefly and keeps losing the front")
     func exclusiveSelectionGateCeilingCoversTheKeyWindowWait() {
         // FOCUS-01: Logic is in front for 20 ms of every 820 ms. Each short front starts the
         // key-window wait, and that wait used to run its full 800 ms outside the two-second
-        // ceiling, cycle after cycle. The time is the sum of the sleeps.
+        // ceiling, cycle after cycle (82 s of sleeps). The wait is still given its full 800 ms,
+        // but its sleeps count against the ceiling: the worst case is the ceiling plus one last
+        // full wait. The time is the sum of the sleeps.
         let (_, _, logic) = makeKeyWindowFixture()
         let log = SleepLog()
         let refusal = AccessibilityChannel.confirmExclusiveSelectionRefusal(
@@ -2398,8 +2398,30 @@ struct CoordFreeTrackToggleTests {
             processRuntime: noopProcessRuntime(logicIsFrontmost: { log.total % 820_000 < 20_000 }),
             sleepMicros: log.sleep)
         #expect(refusal?.error == .logicNotFrontmost)
-        #expect(log.total <= Int(AccessibilityChannel.logicFrontmostStabilityTimeoutMicros))
-        #expect(log.total >= Int(AccessibilityChannel.logicFrontmostStabilityTimeoutMicros) - 10_000)
+        let worstCase = Int(AccessibilityChannel.logicFrontmostStabilityTimeoutMicros
+            + AccessibilityChannel.logicKeyWindowSettleMicros)
+        #expect(log.total <= worstCase)
+        #expect(log.total >= Int(AccessibilityChannel.logicFrontmostStabilityTimeoutMicros))
+    }
+
+    @Test("a key window that appears just after the two-second ceiling is still seen before the gate grants permission")
+    func exclusiveSelectionGateWaitsOutTheKeyWindowAfterTheCeiling() {
+        // FOCUS-02: Logic reads frontmost from 1.9 s, and its key window becomes readable at
+        // 2.2 s. The key-window wait keeps its own full 800 ms bound, so readiness is observed
+        // (the poll returned true) before permission is given, not cut off at the 2 s ceiling.
+        let (f, window, logic) = makeKeyWindowFixture(withWindow: false)
+        let log = SleepLog()
+        log.onSleep = { _ in
+            if log.total >= 2_200_000 {
+                f.builder.setAttribute(f.app, kAXFocusedWindowAttribute as String, window)
+            }
+        }
+        let refusal = AccessibilityChannel.confirmExclusiveSelectionRefusal(
+            index: 0, runtime: logic,
+            processRuntime: noopProcessRuntime(logicIsFrontmost: { log.total >= 1_900_000 }),
+            sleepMicros: log.sleep)
+        #expect(refusal == nil)
+        #expect(log.total >= 2_200_000, "permission was given at \(log.total) us, before the key window was readable")
     }
 
     @Test("awaitLogicFrontmost exits at once when already frontmost, waits when not, and gives up at the bound")
@@ -2417,45 +2439,5 @@ struct CoordFreeTrackToggleTests {
             processRuntime: noopProcessRuntime(logicIsFrontmost: { false }),
             bound: .milliseconds(30), step: .milliseconds(10))
         #expect(!never)
-    }
-
-    @Test("rename field wait: exits after two text-editing reads, waits until they come, and gives up at 150 ms")
-    func renameFieldFocusWaitContract() {
-        let (_, _, logic) = makeKeyWindowFixture()
-        let editing = AccessibilityChannel.LogicKeyboardFocus.textEditing(role: "AXTextField", byInsertionPoint: false)
-        let quiet = AccessibilityChannel.LogicKeyboardFocus.notTextEditing
-
-        let early = SleepLog()
-        #expect(AccessibilityChannel.awaitRenameFieldFocus(
-            runtime: logic, focus: { editing }, sleepMicros: early.sleep))
-        #expect(early.calls == [10_000])
-
-        let late = SleepLog()
-        let counter = ReadCounter()
-        #expect(AccessibilityChannel.awaitRenameFieldFocus(
-            runtime: logic,
-            focus: { counter.reads += 1; return counter.reads > 4 ? editing : quiet },
-            sleepMicros: late.sleep))
-        #expect(late.calls.count == 5)
-
-        let never = SleepLog()
-        #expect(!AccessibilityChannel.awaitRenameFieldFocus(
-            runtime: logic, focus: { quiet }, sleepMicros: never.sleep))
-        #expect(never.total == 150_000)
-    }
-
-    @Test("raised-window wait: exits after two reads when focused, gives up at 50 ms when not")
-    func raisedWindowWaitContract() {
-        let (f, window, logic) = makeKeyWindowFixture()
-        let focused = SleepLog()
-        #expect(AccessibilityChannel.awaitTrackWindowFocused(
-            window: window, runtime: logic, sleepMicros: focused.sleep))
-        #expect(focused.calls == [10_000])
-
-        let other = f.builder.element(9502)
-        let unfocused = SleepLog()
-        #expect(!AccessibilityChannel.awaitTrackWindowFocused(
-            window: other, runtime: logic, sleepMicros: unfocused.sleep))
-        #expect(unfocused.total == 50_000)
     }
 }

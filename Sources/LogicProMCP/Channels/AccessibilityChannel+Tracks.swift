@@ -2474,7 +2474,6 @@ extension AccessibilityChannel {
     static func awaitLogicKeyWindowReady(
         runtime: AXLogicProElements.Runtime,
         processRuntime: ProcessUtils.Runtime,
-        bound: useconds_t = logicKeyWindowSettleMicros,
         sleepMicros: (useconds_t) -> Void
     ) -> Bool {
         func ready() -> Bool {
@@ -2490,7 +2489,7 @@ extension AccessibilityChannel {
         while true {
             consecutive = ready() ? consecutive + 1 : 0
             if consecutive >= logicFrontmostStabilityPollCount { return true }
-            if elapsed >= bound { return false }
+            if elapsed >= logicKeyWindowSettleMicros { return false }
             sleepMicros(logicFrontmostPollIntervalMicros)
             elapsed += logicFrontmostPollIntervalMicros
         }
@@ -3034,12 +3033,14 @@ extension AccessibilityChannel {
         _ = ProcessUtils.activateLogicPro(runtime: processRuntime)
 
         // Frontmost is observed, not slept for: two consecutive positive reads, one poll step
-        // apart. ONE acquisition deadline, the old two-second ceiling, covers every wait in this
-        // loop, the key-window wait included: its sleeps are added to `elapsedMicros` and its bound
-        // is cut to what is left, so a Logic that keeps losing the front cannot buy 800 ms per
-        // cycle on top of the ceiling. Once frontmost reads stable, the key window and keyboard
-        // focus are polled for (still bounded by the old 800 ms), and the key is only ever posted
-        // after the checks below succeed.
+        // apart, with the old two-second ceiling. Once frontmost reads stable, the key window and
+        // keyboard focus are polled for with the same full 800 ms bound the fixed wait had, and
+        // the poll returns as soon as they read ready. That wait is never cut short by what is left
+        // of the ceiling, so a key window that appears just after the ceiling is still seen before
+        // the checks below run. Its sleeps are counted against the ceiling, so a Logic that keeps
+        // losing the front cannot repeat it for ever: the worst case is the two-second ceiling
+        // plus one last full key-window wait. The key is only ever posted after the checks below
+        // succeed.
         var stablePolls = 0
         var elapsedMicros: useconds_t = 0
         var frontmostSettled = false
@@ -3048,8 +3049,6 @@ extension AccessibilityChannel {
             if stablePolls >= logicFrontmostStabilityPollCount {
                 _ = awaitLogicKeyWindowReady(
                     runtime: runtime, processRuntime: processRuntime,
-                    bound: min(logicKeyWindowSettleMicros,
-                               logicFrontmostStabilityTimeoutMicros - elapsedMicros),
                     sleepMicros: { micros in
                         sleepMicros(micros)
                         elapsedMicros += micros
@@ -3543,12 +3542,8 @@ extension AccessibilityChannel {
             AXHelpers.performAction(field, kAXPressAction, runtime: runtime.ax)
             AXHelpers.setAttribute(field, kAXValueAttribute, truncatedName as CFTypeRef, runtime: runtime.ax)
             AXHelpers.performAction(field, kAXConfirmAction, runtime: runtime.ax)
-            var viaSetValue: ChannelResult?
-            _ = ReadbackPoll.until(bound: 50_000, confirm: false) {
-                viaSetValue = verifiedResult(via: "ax_set_value")
-                return viaSetValue != nil
-            }
-            if let verified = viaSetValue {
+            usleep(50_000)
+            if let verified = verifiedResult(via: "ax_set_value") {
                 return verified
             }
         }
@@ -3562,9 +3557,6 @@ extension AccessibilityChannel {
             ))
         }
         raiseTrackWindowForRename(index: index, runtime: runtime)
-        let renamePriorName = observedTrackName()
-        let renameTrackWindow: AXUIElement? = AXLogicProElements.findTrackHeader(at: index, runtime: runtime)
-            .flatMap { AXHelpers.getAttribute($0, kAXWindowAttribute, runtime: runtime.ax) }
 
         let click = clickTrackMenu(
             AXLocalePolicy.renameTrackMenuItem.labels,
@@ -3578,26 +3570,18 @@ extension AccessibilityChannel {
             ))
         }
 
-        // The editor this menu item opens is the requested track's, not whichever text field has
-        // the keyboard: it must be in the track's window and hold the track's name, and once seen
-        // it is the only element that may receive a key, through Return.
-        let editorIdentity = RenameEditorIdentity(
-            window: renameTrackWindow, priorName: renamePriorName, runtime: runtime)
-        awaitRenameFieldFocus(runtime: runtime, focus: { editorIdentity.focus() })
+        usleep(150_000)
         let typing = typeRenameName(
             truncatedName,
-            focus: { editorIdentity.focus() },
+            focus: { readLogicKeyboardFocus(runtime: runtime) },
             mouseRuntime: mouseRuntime
         )
         if typing != .typed {
             return renameTypingFailure(typing, baseExtras: baseExtras, observed: observedTrackName())
         }
-        var viaMenu: ChannelResult?
-        _ = ReadbackPoll.until(bound: 150_000, confirm: false) {
-            viaMenu = verifiedResult(via: "track_menu")
-            return viaMenu != nil
-        }
-        if let verified = viaMenu {
+        usleep(150_000)
+
+        if let verified = verifiedResult(via: "track_menu") {
             return verified
         }
 
@@ -4125,71 +4109,6 @@ extension AccessibilityChannel {
         ))
     }
 
-    /// Which text field may receive the keys of the indexed rename. `focus()` reads Logic's focused
-    /// element once and reports it as `.textEditing` only when it is the requested track's editor:
-    /// in the track's window, holding the track's name before the rename, and, once one such editor
-    /// has been seen, that same element. Any other text field (Notes, a search field, another
-    /// track's editor) reads as `.notTextEditing`, which the rename waits out and never types into.
-    /// Unreadable focus stays unreadable, so the typing still stops at once on it.
-    final class RenameEditorIdentity: @unchecked Sendable {
-        private let window: AXUIElement?
-        private let priorName: String?
-        private let runtime: AXLogicProElements.Runtime
-        private var editor: AXUIElement?
-
-        init(window: AXUIElement?, priorName: String?, runtime: AXLogicProElements.Runtime) {
-            self.window = window
-            self.priorName = priorName
-            self.runtime = runtime
-        }
-
-        func focus() -> LogicKeyboardFocus {
-            guard let app = AXLogicProElements.appRoot(runtime: runtime) else { return .unreadable(.appRoot) }
-            guard let focused: AXUIElement = AXHelpers.getAttribute(
-                app, kAXFocusedUIElementAttribute, runtime: runtime.ax
-            ) else { return .unreadable(.focusedElement) }
-            let reading = AccessibilityChannel.readLogicKeyboardFocus(of: focused, runtime: runtime)
-            guard case .textEditing = reading else { return reading }
-            if let editor { return CFEqual(editor, focused) ? reading : .notTextEditing }
-            if let window {
-                guard let editorWindow: AXUIElement = AXHelpers.getAttribute(
-                    focused, kAXWindowAttribute, runtime: runtime.ax), CFEqual(editorWindow, window)
-                else { return .notTextEditing }
-            }
-            if let priorName {
-                guard let value: String = AXHelpers.getAttribute(
-                    focused, kAXValueAttribute, runtime: runtime.ax),
-                      value.utf8.elementsEqual(priorName.utf8)
-                else { return .notTextEditing }
-            }
-            editor = focused
-            return reading
-        }
-    }
-
-    /// Polls for the rename field to take the keyboard focus after the menu item, bounded by the
-    /// 150 ms this replaced. It observes only; `typeRenameName` still reads the focus before the
-    /// first character and before every one after it, and refuses when it is not a text editor.
-    @discardableResult
-    static func awaitRenameFieldFocus(
-        runtime: AXLogicProElements.Runtime,
-        bound: useconds_t = 150_000,
-        step: useconds_t = 10_000,
-        focus: (() -> LogicKeyboardFocus)? = nil,
-        sleepMicros: (useconds_t) -> Void = { usleep($0) }
-    ) -> Bool {
-        let read = focus ?? { readLogicKeyboardFocus(runtime: runtime) }
-        var consecutive = 0
-        var elapsed: useconds_t = 0
-        while true {
-            if case .textEditing = read() { consecutive += 1 } else { consecutive = 0 }
-            if consecutive >= 2 { return true }
-            if elapsed >= bound { return false }
-            sleepMicros(step)
-            elapsed += step
-        }
-    }
-
     private static func raiseTrackWindowForRename(
         index: Int,
         runtime: AXLogicProElements.Runtime = .production
@@ -4200,37 +4119,7 @@ extension AccessibilityChannel {
             return
         }
         _ = AXHelpers.performAction(window, kAXRaiseAction, runtime: runtime.ax)
-        // Wait for the raise to be observable, not for 50 ms: the track's window is Logic's
-        // focused window on two consecutive reads, bounded by the old 50 ms. A window that is
-        // already focused costs two reads; one that never becomes focused costs the old 50 ms and
-        // the rename goes on exactly as before (its own focus gates still refuse).
-        awaitTrackWindowFocused(window: window, runtime: runtime)
-    }
-
-    @discardableResult
-    static func awaitTrackWindowFocused(
-        window: AXUIElement,
-        runtime: AXLogicProElements.Runtime,
-        bound: useconds_t = 50_000,
-        step: useconds_t = 10_000,
-        sleepMicros: (useconds_t) -> Void = { usleep($0) }
-    ) -> Bool {
-        func focused() -> Bool {
-            guard let app = AXLogicProElements.appRoot(runtime: runtime),
-                  let current: AXUIElement = AXHelpers.getAttribute(
-                    app, kAXFocusedWindowAttribute, runtime: runtime.ax)
-            else { return false }
-            return CFEqual(current, window)
-        }
-        var consecutive = 0
-        var elapsed: useconds_t = 0
-        while true {
-            consecutive = focused() ? consecutive + 1 : 0
-            if consecutive >= 2 { return true }
-            if elapsed >= bound { return false }
-            sleepMicros(step)
-            elapsed += step
-        }
+        usleep(50_000)
     }
 
     private static func selectTrackForRename(
@@ -4248,19 +4137,21 @@ extension AccessibilityChannel {
         }
 
         var sawSelectionMetadata = false
-        var disappeared = false
-        let selected = ReadbackPoll.until(bound: 500_000, step: 10_000, confirm: false) {
+        for attempt in 0..<6 {
             let headers = AXLogicProElements.allTrackHeaders(runtime: runtime)
-            guard index < headers.count else { disappeared = true; return true }
+            guard index < headers.count else { return false }
 
             let selectionStates = headers.map { AXValueExtractors.extractSelectedState($0, runtime: runtime.ax) }
             if selectionStates.contains(where: { $0 != nil }) {
                 sawSelectionMetadata = true
             }
-            return selectionStates[index] == true
+            if selectionStates[index] == true {
+                return true
+            }
+            if attempt < 5 {
+                usleep(100_000)
+            }
         }
-        if disappeared { return false }
-        if selected { return true }
         return !sawSelectionMetadata
     }
 

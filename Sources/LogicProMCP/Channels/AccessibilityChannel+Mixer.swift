@@ -632,10 +632,17 @@ extension AccessibilityChannel {
         let settleStart = ProcessInfo.processInfo.systemUptime
         while true {
             let raw = readSlider()
-            let sample = (raw: raw, contract: raw.flatMap { contract(forRaw: $0) })
+            // Ownership is checked AFTER the read that decides the sample, without reading the
+            // value again: a physical strip that left the Mixer while that read was in flight
+            // still answered with its last value, and that answer is not evidence about the
+            // control that was written. A sample whose control is no longer current has no
+            // public value and cannot settle.
+            let owned = raw == nil || controlIsCurrent()
+            let sample = (raw: raw, contract: owned ? raw.flatMap { contract(forRaw: $0) } : nil)
             finalSample = sample
             samplesTaken += 1
-            if let last = lastSample, sample.raw != nil, last.raw == sample.raw {
+            if let last = lastSample, sample.raw != nil, last.raw == sample.raw,
+               sample.contract != nil, last.contract != nil {
                 finalSettled = true
                 break
             }
