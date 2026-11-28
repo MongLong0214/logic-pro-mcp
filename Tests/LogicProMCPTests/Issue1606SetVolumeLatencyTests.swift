@@ -181,7 +181,8 @@ struct Issue1606SetVolumeLatencyTests {
         // raw reading of the target with a public value of the other position.
         let run = try runVolumeAtTarget { n, target in n < 4 || n % 2 == 0 ? target : target + 10 }
         #expect(run.body["state"] as? String != "A")
-        #expect((run.body["verified"] as? Bool) != true)
+        let verified = (run.body["verified"] as? Bool) ?? false
+        #expect(!verified)
         expectCoherent(run.body, range: run.range)
     }
 
@@ -191,7 +192,8 @@ struct Issue1606SetVolumeLatencyTests {
         // first sample (no second agreeing sample) would answer State A here.
         let run = try runVolumeAtTarget { n, target in n <= 4 ? target : target + 10 }
         #expect(run.body["state"] as? String != "A")
-        #expect((run.body["verified"] as? Bool) != true)
+        let verified = (run.body["verified"] as? Bool) ?? false
+        #expect(!verified)
         expectCoherent(run.body, range: run.range)
         let raw = try #require(run.body["observed_raw"] as? Double)
         #expect(abs(raw - (run.target + 10)) < 1e-9, "the verdict must be on where the slider settled")
