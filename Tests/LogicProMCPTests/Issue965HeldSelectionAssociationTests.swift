@@ -13378,6 +13378,409 @@ struct Issue965HeldSelectionAssociationTests {
         }
     }
 
+    /// Logic 13.0 (7801), Mixer in Tracks view: the rail setter is acknowledged
+    /// and inert, and writing strip N as the Mixer's selected child selects
+    /// header N. Before this ordering the third challenge re-tried strip 0, which
+    /// was already header 0's strip, and the whole collection was refused.
+    private func configureTracksViewMixerOrder(_ f: Fixture, headerForStrip: @escaping @Sendable (Int) -> Int?) {
+        f.fault = "no_op"
+        f.builder.setAttributeSettable(f.mixer, kAXSelectedChildrenAttribute as String, true)
+        f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [f.strips[0]])
+        f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, f.strips[0])
+        f.mixerSelection = { candidate in
+            guard let stripIndex = f.strips.firstIndex(where: { CFEqual($0, candidate) }),
+                  let headerIndex = headerForStrip(stripIndex) else { return false }
+            for (index, header) in f.headers.enumerated() {
+                f.builder.setAttribute(header, kAXSelectedAttribute as String, index == headerIndex)
+            }
+            f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [candidate])
+            f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, candidate)
+            return true
+        }
+    }
+
+    private func selectedHeaders(_ f: Fixture) -> [Bool?] {
+        f.headers.map { f.builder.attributeValue($0, kAXSelectedAttribute as String) as? Bool }
+    }
+
+    @Test("Logic 13 Tracks-view Mixer fallback challenges unclaimed strips before strips already paired")
+    func mixerFallbackPrefersStripsNotAlreadyObservedForAnotherHeader() async throws {
+        let f = try Fixture(withViewport: true, fourTracks: true)
+        configureTracksViewMixerOrder(f) { $0 }
+        let gate = LogicMutationGate()
+        let claim = try #require(gate.tryAcquire(operation: "logic_project.inspect_session"))
+        defer { gate.release(claim) }
+        try await OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true,
+            ownsGate: { gate.stillOwns(claim) })) {
+            let association = try #require(AccessibilityChannel.HeldSelectionAssociation(window: f.window,
+                logic: f.logic(), expectedProject: nil, requiresProjectReference: false))
+            let pairs = await association.observe(referenceIsCurrent: { true }, stoppingWhen: { false },
+                allHeldHeaders: true)
+            #expect(f.selections == [1], "The inert rail setter is proven once, then not retried")
+            let written = f.mixerSelectionWrites.map { write in f.strips.firstIndex { CFEqual($0, write) } ?? -1 }
+            #expect(written == [1, 2, 3, 0], "One write per challenge, then the exact original inverse")
+            #expect(pairs.count == 4)
+            for index in f.headers.indices {
+                #expect(pairs.filter { CFEqual($0.track.header, f.headers[index]) && CFEqual($0.strip.strip, f.strips[index]) }.count == 1)
+            }
+            #expect(association.effects.reason == nil)
+            #expect(association.effects.restoration == "restored")
+            #expect(selectedHeaders(f) == [true, false, false, false])
+        }
+    }
+
+    /// The Mixer write lands in two host turns: `first` immediately, the rest of
+    /// header/child/focus after `delay`. Logic 13 was observed to leave the
+    /// selection on a challenge header when the loop read the first turn alone.
+    private func configureTwoTurnMixerLanding(_ f: Fixture, headerFirst: Bool) {
+        f.fault = "no_op"
+        f.builder.setAttributeSettable(f.mixer, kAXSelectedChildrenAttribute as String, true)
+        f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [f.strips[0]])
+        f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, f.strips[0])
+        f.mixerSelection = { candidate in
+            guard let stripIndex = f.strips.firstIndex(where: { CFEqual($0, candidate) }) else { return false }
+            func selectHeader() {
+                for (index, header) in f.headers.enumerated() {
+                    f.builder.setAttribute(header, kAXSelectedAttribute as String, index == stripIndex)
+                }
+            }
+            if headerFirst { selectHeader() } else {
+                selectHeader()
+                f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [candidate])
+            }
+            Task.detached {
+                try? await Task.sleep(for: .milliseconds(50))
+                f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [candidate])
+                f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, candidate)
+            }
+            return true
+        }
+    }
+
+    @Test("A Mixer challenge whose header lands before its selected child settles instead of dropping custody",
+          arguments: [true, false])
+    func mixerFallbackSettlesATwoTurnLanding(headerFirst: Bool) async throws {
+        let f = try Fixture(withViewport: true, fourTracks: true)
+        configureTwoTurnMixerLanding(f, headerFirst: headerFirst)
+        let gate = LogicMutationGate()
+        let claim = try #require(gate.tryAcquire(operation: "logic_project.inspect_session"))
+        defer { gate.release(claim) }
+        try await OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true,
+            ownsGate: { gate.stillOwns(claim) })) {
+            let association = try #require(AccessibilityChannel.HeldSelectionAssociation(window: f.window,
+                logic: f.logic(), expectedProject: nil, requiresProjectReference: false))
+            let pairs = await association.observe(referenceIsCurrent: { true }, stoppingWhen: { false },
+                allHeldHeaders: true)
+            let written = f.mixerSelectionWrites.map { write in f.strips.firstIndex { CFEqual($0, write) } ?? -1 }
+            #expect(written == [1, 2, 3, 0], "Settling adds no write")
+            #expect(pairs.count == 4)
+            #expect(association.effects.reason == nil)
+            #expect(association.effects.restoration == "restored")
+            #expect(selectedHeaders(f) == [true, false, false, false])
+        }
+    }
+
+    /// Measured on Logic 13.0 (7801): the Mixer's selected child and focus land
+    /// first, the header selection follows by up to 46 ms. A reader that samples
+    /// the header and then the child can see the new child under the old header.
+    private func configureChildFirstLanding(_ f: Fixture, headerLag: Duration) {
+        f.fault = "no_op"
+        f.builder.setAttributeSettable(f.mixer, kAXSelectedChildrenAttribute as String, true)
+        f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [f.strips[0]])
+        f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, f.strips[0])
+        f.mixerSelection = { candidate in
+            guard let stripIndex = f.strips.firstIndex(where: { CFEqual($0, candidate) }) else { return false }
+            f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [candidate])
+            f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, candidate)
+            Task.detached {
+                try? await Task.sleep(for: headerLag)
+                for (index, header) in f.headers.enumerated() {
+                    f.builder.setAttribute(header, kAXSelectedAttribute as String, index == stripIndex)
+                }
+            }
+            return true
+        }
+    }
+
+    @Test("A Mixer challenge whose selected child lands before its header keeps custody and restores the original")
+    func mixerFallbackSettlesAChildThatLandsBeforeItsHeader() async throws {
+        let f = try Fixture(withViewport: true, fourTracks: true)
+        configureChildFirstLanding(f, headerLag: .milliseconds(60))
+        let gate = LogicMutationGate()
+        let claim = try #require(gate.tryAcquire(operation: "logic_project.inspect_session"))
+        defer { gate.release(claim) }
+        try await OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true,
+            ownsGate: { gate.stillOwns(claim) })) {
+            let association = try #require(AccessibilityChannel.HeldSelectionAssociation(window: f.window,
+                logic: f.logic(), expectedProject: nil, requiresProjectReference: false))
+            let pairs = await association.observe(referenceIsCurrent: { true }, stoppingWhen: { false },
+                allHeldHeaders: true)
+            // Let any write that is still in flight land before the final readback.
+            try await Task.sleep(for: .milliseconds(200))
+            let written = f.mixerSelectionWrites.map { write in f.strips.firstIndex { CFEqual($0, write) } ?? -1 }
+            #expect(written == [1, 2, 3, 0], "Settling adds no write")
+            #expect(pairs.count == 4)
+            #expect(association.effects.reason == nil)
+            #expect(association.effects.restoration == "restored")
+            #expect(selectedHeaders(f) == [true, false, false, false], "The original selection is back after every late landing")
+        }
+    }
+
+    @Test("An unclaimed Mixer candidate landing on an already paired header still refuses every pair")
+    func mixerFallbackOrderingDoesNotTurnAnOrdinalIntoAPair() async throws {
+        let f = try Fixture(withViewport: true, fourTracks: true)
+        // Strip 3 selects header 1, which strip 1 already selected (for example a
+        // second track on one channel strip); header 3 has no strip of its own.
+        configureTracksViewMixerOrder(f) { $0 == 3 ? 1 : $0 }
+        let gate = LogicMutationGate()
+        let claim = try #require(gate.tryAcquire(operation: "logic_project.inspect_session"))
+        defer { gate.release(claim) }
+        try await OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true,
+            ownsGate: { gate.stillOwns(claim) })) {
+            let association = try #require(AccessibilityChannel.HeldSelectionAssociation(window: f.window,
+                logic: f.logic(), expectedProject: nil, requiresProjectReference: false))
+            let pairs = await association.observe(referenceIsCurrent: { true }, stoppingWhen: { false },
+                allHeldHeaders: true)
+            let written = f.mixerSelectionWrites.map { write in f.strips.firstIndex { CFEqual($0, write) } ?? -1 }
+            #expect(written == [1, 2, 3, 0], "The refused challenge makes exactly one write, then the exact original inverse")
+            #expect(pairs.isEmpty)
+            #expect(association.effects.reason == "association_selection_unverified")
+            #expect(association.effects.restoration == "restored")
+            #expect(selectedHeaders(f) == [true, false, false, false])
+        }
+    }
+
+    private func mixerSelectedChildIndex(_ f: Fixture) -> Int? {
+        guard let selected = f.builder.attributeValue(f.mixer, kAXSelectedChildrenAttribute as String) as? [AXUIElement],
+              selected.count == 1 else { return nil }
+        return f.strips.firstIndex { CFEqual($0, selected[0]) }
+    }
+
+    private func focusedStripIndex(_ f: Fixture) -> Int? {
+        guard let focus = f.builder.attributeValue(f.app, kAXFocusedUIElementAttribute as String) else { return nil }
+        return f.strips.firstIndex { CFEqual($0, focus as! AXUIElement) }
+    }
+
+    @Test("A refused challenge that selects the original header still restores the original Mixer child and focus")
+    func mixerFallbackRestoresTheOriginalChildWhenAChallengeSelectsTheOriginalHeader() async throws {
+        let f = try Fixture(withViewport: true, fourTracks: true)
+        // Strip 2 selects header 0, the header that was selected when the request
+        // started, while its selected child and focus are strip 2.
+        configureTracksViewMixerOrder(f) { $0 == 2 ? 0 : $0 }
+        let gate = LogicMutationGate()
+        let claim = try #require(gate.tryAcquire(operation: "logic_project.inspect_session"))
+        defer { gate.release(claim) }
+        try await OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true,
+            ownsGate: { gate.stillOwns(claim) })) {
+            let association = try #require(AccessibilityChannel.HeldSelectionAssociation(window: f.window,
+                logic: f.logic(), expectedProject: nil, requiresProjectReference: false))
+            let pairs = await association.observe(referenceIsCurrent: { true }, stoppingWhen: { false },
+                allHeldHeaders: true)
+            let written = f.mixerSelectionWrites.map { write in f.strips.firstIndex { CFEqual($0, write) } ?? -1 }
+            #expect(written == [1, 2, 0], "The exact original child is written back although the header already matches")
+            #expect(pairs.isEmpty)
+            #expect(association.effects.reason == "association_selection_unverified")
+            #expect(association.effects.restoration == "restored")
+            #expect(selectedHeaders(f) == [true, false, false, false])
+            #expect(mixerSelectedChildIndex(f) == 0, "The Mixer's selected child is the original strip")
+            #expect(focusedStripIndex(f) == 0, "Focus is the original strip")
+        }
+    }
+
+    @Test("A refused narrow challenge that selects the original header still restores the original Mixer child and focus")
+    func narrowMixerFallbackRestoresTheOriginalChildWhenTheChallengeSelectsTheOriginalHeader() async throws {
+        let f = try Fixture(withViewport: true, fourTracks: true)
+        // Strip 1 selects header 0, the header selected when the request started.
+        configureTracksViewMixerOrder(f) { $0 == 1 ? 0 : $0 }
+        let gate = LogicMutationGate()
+        let claim = try #require(gate.tryAcquire(operation: "logic_project.inspect_session"))
+        defer { gate.release(claim) }
+        try await OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true,
+            ownsGate: { gate.stillOwns(claim) })) {
+            let runtime = f.logic()
+            let association = try #require(AccessibilityChannel.HeldSelectionAssociation(window: f.window,
+                logic: runtime, expectedProject: nil, requiresProjectReference: false))
+            let challenged = AXTrackBinding.Binding(window: f.window, header: f.headers[1],
+                document: association.document, runtime: runtime, observedStackHeader: false,
+                observedHeaders: association.headers)
+            let pairs = await association.observe(referenceIsCurrent: { true }, stoppingWhen: { false },
+                narrowChallengeHeaders: [challenged])
+            let written = f.mixerSelectionWrites.map { write in f.strips.firstIndex { CFEqual($0, write) } ?? -1 }
+            #expect(written == [1, 0], "The exact original child is written back although the header already matches")
+            #expect(pairs.isEmpty)
+            #expect(association.effects.restoration == "restored")
+            #expect(selectedHeaders(f) == [true, false, false, false])
+            #expect(mixerSelectedChildIndex(f) == 0, "The Mixer's selected child is the original strip")
+            #expect(focusedStripIndex(f) == 0, "Focus is the original strip")
+        }
+    }
+
+    private final class ForeignFocusProbe: @unchecked Sendable {
+        var foreignReads = 0
+        var landed = false
+    }
+
+    @Test("A foreign focus read after the Mixer write retires custody instead of adopting a user's scroll")
+    func mixerFallbackRefusesAForeignFocusInsteadOfAdoptingAScroll() async throws {
+        let f = try Fixture(withViewport: true, fourTracks: true)
+        configureTracksViewMixerOrder(f) { $0 }
+        let foreign = f.builder.element(1_965_901)
+        f.builder.setRole(foreign, kAXTextFieldRole as String)
+        let probe = ForeignFocusProbe()
+        // The write selects header, child and a different control in the same window
+        // takes focus; the user scrolls the Tracks area meanwhile. Focus reaches
+        // the strip only after three foreign reads.
+        f.mixerSelection = { candidate in
+            guard let stripIndex = f.strips.firstIndex(where: { CFEqual($0, candidate) }) else { return false }
+            for (index, header) in f.headers.enumerated() {
+                f.builder.setAttribute(header, kAXSelectedAttribute as String, index == stripIndex)
+            }
+            f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [candidate])
+            f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, foreign)
+            f.builder.setAttribute(f.scroll, kAXValueAttribute as String, NSNumber(value: 0.4))
+            f.routingRead = { element, attribute in
+                guard CFEqual(element, f.app), attribute == kAXFocusedUIElementAttribute as String,
+                      !probe.landed else { return }
+                probe.foreignReads += 1
+                if probe.foreignReads >= 3 {
+                    probe.landed = true
+                    f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, candidate)
+                }
+            }
+            return true
+        }
+        let gate = LogicMutationGate()
+        let claim = try #require(gate.tryAcquire(operation: "logic_project.inspect_session"))
+        defer { gate.release(claim) }
+        try await OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true,
+            ownsGate: { gate.stillOwns(claim) })) {
+            let association = try #require(AccessibilityChannel.HeldSelectionAssociation(window: f.window,
+                logic: f.logic(), expectedProject: nil, requiresProjectReference: false))
+            let pairs = await association.observe(referenceIsCurrent: { true }, stoppingWhen: { false },
+                allHeldHeaders: true)
+            #expect(probe.foreignReads >= 1, "The foreign focus was positively read")
+            #expect(!probe.landed, "Nothing waited for the foreign focus to turn into the strip's")
+            #expect(pairs.isEmpty)
+            #expect(f.scrollWrites.isEmpty, "The user's scroll is not written back")
+            #expect((f.builder.attributeValue(f.scroll, kAXValueAttribute as String) as? NSNumber)?.doubleValue == 0.4)
+            #expect(f.mixerSelectionWrites.count == 1, "No inverse follows a refused custody")
+        }
+    }
+
+    private final class ReselectProbe: @unchecked Sendable {
+        var stage = 0
+        var foreignReads = 0
+        var landed = false
+    }
+
+    @Test("A foreign focus read on a later challenge retires custody so a user's reselection is not cleaned up over")
+    func mixerFallbackForeignFocusOnALaterChallengeRetiresCustody() async throws {
+        let f = try Fixture(withViewport: true, fourTracks: true)
+        configureTracksViewMixerOrder(f) { $0 }
+        let foreign = f.builder.element(1_965_902)
+        f.builder.setRole(foreign, kAXTextFieldRole as String)
+        let probe = ReselectProbe()
+        f.mixerSelection = { candidate in
+            guard let stripIndex = f.strips.firstIndex(where: { CFEqual($0, candidate) }) else { return false }
+            for (index, header) in f.headers.enumerated() {
+                f.builder.setAttribute(header, kAXSelectedAttribute as String, index == stripIndex)
+            }
+            f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [candidate])
+            if stripIndex == 1 {
+                // First challenge lands cleanly while the user scrolls the Tracks area.
+                f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, candidate)
+                f.builder.setAttribute(f.scroll, kAXValueAttribute as String, NSNumber(value: 0.4))
+            } else {
+                // Second challenge: a different control in the same window has focus.
+                f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, foreign)
+                f.routingRead = { element, attribute in
+                    if probe.stage == 0 {
+                        if CFEqual(element, f.app), attribute == kAXFocusedUIElementAttribute as String,
+                           let current = f.builder.attributeValue(f.app, kAXFocusedUIElementAttribute as String),
+                           CFEqual(current as! AXUIElement, foreign) {
+                            probe.foreignReads += 1
+                            probe.stage = 1   // this read still returns the foreign focus
+                        }
+                    } else if probe.stage == 1 {
+                        // The user reselects the first challenge's strip before cleanup.
+                        probe.stage = 2
+                        for (index, header) in f.headers.enumerated() {
+                            f.builder.setAttribute(header, kAXSelectedAttribute as String, index == 1)
+                        }
+                        f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [f.strips[1]])
+                        f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, f.strips[1])
+                    }
+                }
+            }
+            return true
+        }
+        let gate = LogicMutationGate()
+        let claim = try #require(gate.tryAcquire(operation: "logic_project.inspect_session"))
+        defer { gate.release(claim) }
+        try await OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true,
+            ownsGate: { gate.stillOwns(claim) })) {
+            let association = try #require(AccessibilityChannel.HeldSelectionAssociation(window: f.window,
+                logic: f.logic(), expectedProject: nil, requiresProjectReference: false))
+            let pairs = await association.observe(referenceIsCurrent: { true }, stoppingWhen: { false },
+                allHeldHeaders: true)
+            let written = f.mixerSelectionWrites.map { write in f.strips.firstIndex { CFEqual($0, write) } ?? -1 }
+            #expect(probe.foreignReads == 1, "The foreign focus was positively read once")
+            #expect(probe.stage == 2 || probe.stage == 1)
+            #expect(written == [1, 2], "No inverse is written once custody is retired")
+            #expect(f.scrollWrites.isEmpty, "The user's scroll is not written back")
+            #expect(pairs.isEmpty)
+        }
+    }
+
+    @Test("In selection scope a child that lands first under a foreign focus is refused before it can adopt a scroll")
+    func narrowMixerFallbackChecksFocusBeforeWaitingForAChildFirstHeader() async throws {
+        let f = try Fixture(withViewport: true, fourTracks: true)
+        // Strip 1 selects header 0, the original header: the child-first branch.
+        configureTracksViewMixerOrder(f) { $0 == 1 ? 0 : $0 }
+        let foreign = f.builder.element(1_965_903)
+        f.builder.setRole(foreign, kAXTextFieldRole as String)
+        let probe = ForeignFocusProbe()
+        f.mixerSelection = { candidate in
+            for (index, header) in f.headers.enumerated() {
+                f.builder.setAttribute(header, kAXSelectedAttribute as String, index == 0)
+            }
+            f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [candidate])
+            f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, foreign)
+            f.builder.setAttribute(f.scroll, kAXValueAttribute as String, NSNumber(value: 0.4))
+            f.routingRead = { element, attribute in
+                guard CFEqual(element, f.app), attribute == kAXFocusedUIElementAttribute as String,
+                      !probe.landed else { return }
+                probe.foreignReads += 1
+                if probe.foreignReads >= 2 {   // focus reaches the strip while the header stays put
+                    probe.landed = true
+                    f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, candidate)
+                }
+            }
+            return true
+        }
+        let gate = LogicMutationGate()
+        let claim = try #require(gate.tryAcquire(operation: "logic_project.inspect_session"))
+        defer { gate.release(claim) }
+        try await OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true,
+            ownsGate: { gate.stillOwns(claim) })) {
+            let runtime = f.logic()
+            let association = try #require(AccessibilityChannel.HeldSelectionAssociation(window: f.window,
+                logic: runtime, expectedProject: nil, requiresProjectReference: false))
+            let challenged = AXTrackBinding.Binding(window: f.window, header: f.headers[1],
+                document: association.document, runtime: runtime, observedStackHeader: false,
+                observedHeaders: association.headers)
+            let pairs = await association.observe(referenceIsCurrent: { true }, stoppingWhen: { false },
+                narrowChallengeHeaders: [challenged])
+            let written = f.mixerSelectionWrites.map { write in f.strips.firstIndex { CFEqual($0, write) } ?? -1 }
+            #expect(probe.foreignReads >= 1, "The foreign focus was positively read")
+            #expect(!probe.landed, "Nothing waited for the foreign focus to turn into the strip's")
+            #expect(written == [1], "No same-header inverse follows a refused custody")
+            #expect(f.scrollWrites.isEmpty, "The user's scroll is not written back")
+            #expect((f.builder.attributeValue(f.scroll, kAXValueAttribute as String) as? NSNumber)?.doubleValue == 0.4)
+            #expect(pairs.isEmpty)
+        }
+    }
+
     @Test("An explicitly requested held Mixer strip is challenged before unrelated held strips")
     func mixerSelectedChildrenPrioritizesTheRequestedPeer() async throws {
         let f = try Fixture(withViewport: true, fourTracks: true)
@@ -13541,8 +13944,18 @@ struct Issue965HeldSelectionAssociationTests {
             if ["missing_peer", "duplicate_peer", "foreign_peer"].contains(mode) {
                 #expect(f.selections.isEmpty && f.mixerSelectionWrites.isEmpty)
             }
-            if mode == "nonreciprocal" || mode == "inverse_failure" || mode == "census_drift" {
+            if mode == "inverse_failure" || mode == "census_drift" {
                 #expect(association.effects.restoration != "restored")
+            }
+            if mode == "nonreciprocal" {
+                // The header never followed the child, so nothing is paired. The
+                // Mixer's selected child did move; the exact original child is
+                // written back and header, child and focus are read to match.
+                let child = try #require(AXHelpers.getAttribute(f.mixer,
+                    kAXSelectedChildrenAttribute as String, runtime: f.logic().ax) as [AXUIElement]?)
+                #expect(child.count == 1 && CFEqual(child[0], f.strips[1]))
+                #expect(selectedHeaders(f) == [true, false])
+                #expect(association.effects.restoration == "restored")
             }
         }
     }
