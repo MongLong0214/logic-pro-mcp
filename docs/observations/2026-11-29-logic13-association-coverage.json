@@ -90,6 +90,13 @@
       "aborted_before_any_write": "1 (a failed open left the project chooser in front), repeated"
     },
     {
+      "what": "repaired product after the second review (foreign focus retires custody, focus is read before the child-first wait), Tracks view, List Editors closed, fresh copy per trial",
+      "trials": 5,
+      "associations": "partial / association_population_not_observed with 4 rows, 5 of 5",
+      "product_restoration": "restored 5 of 5",
+      "independent_selection_before_equals_after": "5 of 5"
+    },
+    {
       "what": "repaired product, 60 inspect_session runs on one open copy, new process each",
       "partial": 60,
       "product_restoration_restored": 60,
@@ -154,7 +161,8 @@
     "The Event List was measured on one 70-note region recorded into one track. The Tempo and Signature lists could not overflow on this fixture, so their scroll behaviour was not measured. Whether the Event List scroll reset restores to the original position through the existing viewport restore was not tested because the open pane's scrollbar still stops the association before any write.",
     "All view stays unstable (a header and strip pairing is refused there) and the Mixer-hidden case stays unavailable; the repair does not change them.",
     "Projects with stacks, hidden tracks, shared channel strips or auxes were not measured.",
-    "The Stereo send test used a single audio strip and ordinal 0 of an empty slot list."
+    "The Stereo send test used a single audio strip and ordinal 0 of an empty slot list.",
+    "The two foreign-focus unit tests fail on the previous head, but in the test fixture the earlier ownership check refuses before a viewport write, so the scroll overwrite itself was argued from the source and not reproduced. No live trial exercises a foreign focus."
   ],
   "supersedes": null,
   "canon_not_applicable": {

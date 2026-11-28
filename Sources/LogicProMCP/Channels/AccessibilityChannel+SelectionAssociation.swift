@@ -2184,6 +2184,25 @@ extension AccessibilityChannel {
                 if case .observed(let child) = selectedChildRead() { selectedChild = child }
                 else { selectedChild = nil }
                 if let selectedIndex, let selectedChild, CFEqual(selectedChild, candidate) {
+                    let observedFocus: AXUIElement? = AXHelpers.getAttribute(app,
+                        kAXFocusedUIElementAttribute as String, runtime: logic.ax)
+                    let focusLanded = observedFocus.map { focus in
+                        CFEqual(focus, candidate) || (originalRailFocus.map({ CFEqual($0, focus) }) == true)
+                    } == true
+                    let pendingFocus = observedFocus.map { CFEqual($0, expectedFocus) } ?? true
+                    // Logic 13 can publish this child before its focus or a
+                    // rebuilt viewport settles. Retry only a state this request
+                    // owns: the focus read failed, the focus has not left the
+                    // preceding strip, or the child's own focus landed and only
+                    // the viewport or header read is still settling. A positively
+                    // observed foreign focus is not a pending landing: the same
+                    // window may hold a user's scroll or reselection that a later
+                    // adoption or inverse would overwrite. Retire custody here,
+                    // before any settlement branch can wait on it.
+                    if observedFocus != nil, !focusLanded, !pendingFocus {
+                        lost = true
+                        return false
+                    }
                     // Logic 13 publishes the selected child before the header
                     // selection (measured on 7801: the header followed the child
                     // by up to 46 ms). The preceding exact header with the new
@@ -2196,21 +2215,8 @@ extension AccessibilityChannel {
                         do { try await Task.sleep(for: Self.selectionSettlementDelays[attempt]) } catch { return false }
                         continue
                     }
-                    let observedFocus: AXUIElement? = AXHelpers.getAttribute(app,
-                        kAXFocusedUIElementAttribute as String, runtime: logic.ax)
-                    let focusLanded = observedFocus.map { focus in
-                        CFEqual(focus, candidate) || (originalRailFocus.map({ CFEqual($0, focus) }) == true)
-                    } == true
-                    // Logic 13 can publish this child before its focus or a
-                    // rebuilt viewport settles. Retry only a state this request
-                    // owns: the focus read failed, the focus has not left the
-                    // preceding strip, or the child's own focus landed and only
-                    // the viewport read failed. A positively observed foreign
-                    // focus is not a pending landing; the same window may hold a
-                    // user's scroll that a later adoption would overwrite.
                     guard focusLanded, let focus = observedFocus,
                           let afterViewport = observedCurrentViewport() else {
-                        let pendingFocus = observedFocus.map { CFEqual($0, expectedFocus) } ?? true
                         if (focusLanded || pendingFocus), attempt < Self.selectionSettlementDelays.count {
                             do { try await Task.sleep(for: Self.selectionSettlementDelays[attempt]) } catch { return false }
                             continue
