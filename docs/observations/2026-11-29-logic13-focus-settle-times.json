@@ -2,7 +2,7 @@
   "schema": 3,
   "id": "2026-11-29-logic13-focus-settle-times",
   "date": "2026-11-29",
-  "subject": "Logic 13 focus and activation timing on the mute, solo, arm, select and rename paths: when Logic reads frontmost, when its Accessibility server answers a focused-window read, and how long the control takes to change after a posted key",
+  "subject": "Logic 13 focus and activation timing on the mute, solo, arm and select paths: when Logic reads frontmost, when its Accessibility server answers a focused-window read, and how long the control takes to change after a posted key",
   "question": "After the server activates Logic from another application, how long until Logic reads frontmost and until its focused window and focused element answer, how much do those reads cost when Logic is already frontmost, and how long after a posted M key does the Mute checkbox value change?",
   "verdict": "works",
   "issues": [],
@@ -22,8 +22,7 @@
   "depends": [
     "Sources/LogicProMCP/Channels/AccessibilityChannel+Tracks.swift:confirmExclusiveSelectionRefusal",
     "Sources/LogicProMCP/Channels/AccessibilityChannel+Tracks.swift:awaitLogicKeyWindowReady",
-    "Sources/LogicProMCP/Channels/AccessibilityChannel+Tracks.swift:awaitLogicFrontmost",
-    "Sources/LogicProMCP/Channels/AccessibilityChannel+Tracks.swift:awaitRenameFieldFocus"
+    "Sources/LogicProMCP/Channels/AccessibilityChannel+Tracks.swift:awaitLogicFrontmost"
   ],
   "evidence": [],
   "method": "A compiled probe activated Finder, waited 300 ms, activated Logic and polled every 5 ms for frontmost, AXFocusedWindow and AXFocusedUIElement, 20 rounds, on a ditto copy of the qualification fixture opened and verified as the front document before the probe. A second loop timed the three reads with Logic already frontmost, 20 rounds. Per-part timings of one mute call came from stderr marks in a throwaway build, steady state, with the track already selected.",
