@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+- `logic_system health` now reports top-level `server_version` and `pid`, the same names as the trace-clear receipt, so a caller can tell which server binary answered (#1626).
 - `insert_plugin` no longer needs `slot` (#1618, #1619). Without it the plug-in goes to the first
   empty Audio FX slot; with it, that slot is used. An occupied slot is still refused, never
   replaced, and a strip with no empty visible slot refuses with `no_free_slot`. The reply reads the
