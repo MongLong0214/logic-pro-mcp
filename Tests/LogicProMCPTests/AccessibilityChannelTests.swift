@@ -2804,6 +2804,44 @@ private func makeTempoSliderFixture(
     #expect((obj["observed"] as? Double) == 128)
 }
 
+@Test func testSetTempoTypedValueSeenOnceAndGoneIsNotStateA() async {
+    // TEMPO-01: the typed entry read as the requested tempo once and then went back to 120, so it
+    // never landed. The poll says so (false), and the answer must follow the poll, not the value it
+    // saw on the way: the fallbacks run and, finding 120, fail closed.
+    final class Phase: @unchecked Sendable { var returned = false; var served = false }
+    let phase = Phase()
+    let builder = FakeAXRuntimeBuilder()
+    let fixture = makeTempoSliderFixture(builder: builder, tempoValue: 120.0)
+    let recorder = ControlBarMouseRecorder()
+    recorder.onKeyEvent = { if $0 == 0x24 { phase.returned = true } }
+    let runtime = builder.makeLogicRuntime(
+        appElement: fixture.app,
+        attributeValueHandler: { element, attribute in
+            guard CFEqual(element, fixture.slider), attribute == kAXValueAttribute as String,
+                  phase.returned, !phase.served else { return nil }
+            phase.served = true
+            return .some(NSNumber(value: 144.0) as AnyObject)
+        },
+        setAttributeHandler: { _, _, _ in false },
+        performActionHandler: { _, _ in true }
+    )
+    let channel = makeAXBackedAccessibilityChannel(
+        builder: builder,
+        app: fixture.app,
+        logicRuntime: runtime,
+        controlBarMouseRuntime: recorder.runtime()
+    )
+
+    let result = await channel.execute(operation: "transport.set_tempo", params: ["tempo": "144"])
+
+    #expect(phase.served)
+    #expect(!result.isSuccess)
+    let obj = decodeAccessibilityJSON(result.message)
+    #expect(obj["state"] as? String != "A")
+    #expect(obj["error"] as? String == "readback_mismatch")
+    #expect((obj["observed"] as? Double) == 120)
+}
+
 @Test func testAccessibilityChannelImportMIDIFileReturnsErrorWhenTrackCountDoesNotIncrease() async throws {
     let tempFile = FileManager.default.temporaryDirectory
         .appendingPathComponent("LogicProMCP-import-mismatch-\(UUID().uuidString).mid")
@@ -3556,6 +3594,8 @@ private func makeTempoSliderFixture(
     // (#1103 review R1: without a focused text field the typing guard posts nothing).
     let renameEditor = builder.element(568)
     builder.setAttribute(renameEditor, kAXRoleAttribute as String, kAXTextFieldRole as String)
+    // The editor holds the name the track had when the menu opened it.
+    builder.setAttribute(renameEditor, kAXValueAttribute as String, "Deluxe Classic")
 
     builder.setAttribute(app, kAXMainWindowAttribute as String, window)
     builder.setAttribute(app, kAXMenuBarAttribute as String, menuBar)
@@ -3641,6 +3681,118 @@ private func makeTempoSliderFixture(
     #expect(mouseRecorder.keyEvents.contains(0x24))
 }
 
+@Test func testIndexedRenameDoesNotTypeIntoAnotherEditorWhileTheTrackEditorIsOpening() async {
+    // RENAME-01: Track > Rename Track was pressed, and another text field of the same AX role
+    // (Notes) holds the keyboard for the first reads; the track's own editor takes it later. Every
+    // key, Return included, must go to the track's editor, and none to Notes.
+    final class Handoff: @unchecked Sendable {
+        var focusReads = 0
+        var current = "none"
+        var events: [(event: String, focus: String)] = []
+    }
+    let handoff = Handoff()
+    let builder = FakeAXRuntimeBuilder()
+    let app = builder.element(580)
+    let window = builder.element(581)
+    let menuBar = builder.element(582)
+    let trackMenu = builder.element(583)
+    let renameItem = builder.element(584)
+    let trackList = builder.element(585)
+    let header = builder.element(586)
+    let nameField = builder.element(587)
+    let renameEditor = builder.element(588)
+    let notes = builder.element(589)
+    builder.setAttribute(renameEditor, kAXRoleAttribute as String, kAXTextFieldRole as String)
+    builder.setAttribute(renameEditor, kAXValueAttribute as String, "Deluxe Classic")
+    builder.setAttribute(renameEditor, kAXWindowAttribute as String, window)
+    builder.setAttribute(notes, kAXRoleAttribute as String, kAXTextFieldRole as String)
+    builder.setAttribute(notes, kAXValueAttribute as String, "Meeting notes")
+    builder.setAttribute(notes, kAXWindowAttribute as String, window)
+
+    builder.setAttribute(app, kAXMainWindowAttribute as String, window)
+    builder.setAttribute(app, kAXMenuBarAttribute as String, menuBar)
+    builder.setChildren(window, [trackList])
+    builder.setAttribute(trackList, kAXRoleAttribute as String, kAXListRole as String)
+    builder.setAttribute(trackList, kAXIdentifierAttribute as String, "Track Headers")
+    builder.setChildren(trackList, [header])
+    builder.setAttribute(header, kAXRoleAttribute as String, kAXLayoutItemRole as String)
+    builder.setAttribute(header, kAXDescriptionAttribute as String, "Track 1 “Deluxe Classic”")
+    builder.setAttribute(header, kAXSelectedAttribute as String, false)
+    builder.setAttribute(header, kAXWindowAttribute as String, window)
+    builder.setChildren(header, [nameField])
+    builder.setAttribute(nameField, kAXRoleAttribute as String, kAXTextFieldRole as String)
+    builder.setAttribute(nameField, kAXDescriptionAttribute as String, "Deluxe Classic")
+    builder.setAttribute(nameField, kAXValueAttribute as String, 0)
+    builder.setChildren(menuBar, [trackMenu])
+    builder.setAttribute(trackMenu, kAXTitleAttribute as String, "Track")
+    builder.setChildren(trackMenu, [renameItem])
+    builder.setAttribute(renameItem, kAXTitleAttribute as String, "Rename Track")
+
+    let recorder = ControlBarMouseRecorder()
+    let session = TrackRenameSession()
+    recorder.onUnicodeScalar = { scalar in
+        handoff.events.append(("char", handoff.current))
+        guard session.editing, handoff.current == "editor", let unicode = UnicodeScalar(scalar) else { return }
+        session.typed.append(Character(unicode))
+    }
+    recorder.onKeyEvent = { keyCode in
+        handoff.events.append(("key \(keyCode)", handoff.current))
+        guard session.editing, keyCode == 0x24, handoff.current == "editor" else { return }
+        builder.setAttribute(nameField, kAXDescriptionAttribute as String, session.typed)
+        builder.setAttribute(header, kAXDescriptionAttribute as String, "Track 1 “\(session.typed)”")
+        builder.setAttribute(app, kAXFocusedUIElementAttribute as String, header)
+        session.editing = false
+    }
+    let logicRuntime = builder.makeLogicRuntime(
+        appElement: app,
+        attributeValueHandler: { element, attribute in
+            guard CFEqual(element, app), attribute == kAXFocusedUIElementAttribute as String,
+                  session.editing else { return nil }
+            handoff.focusReads += 1
+            if handoff.focusReads <= 6 {
+                handoff.current = "notes"
+                return .some(notes as AnyObject)
+            }
+            handoff.current = "editor"
+            return .some(renameEditor as AnyObject)
+        },
+        setAttributeHandler: { element, attribute, value in
+            if attribute == kAXSelectedChildrenAttribute as String || attribute == kAXSelectedAttribute as String {
+                return false
+            }
+            builder.setAttribute(element, attribute, value)
+            return true
+        },
+        performActionHandler: { element, action in
+            if builder.elementID(element) == builder.elementID(header), action == kAXPressAction as String {
+                builder.setAttribute(header, kAXSelectedAttribute as String, true)
+                return true
+            }
+            if builder.elementID(element) == builder.elementID(renameItem), action == kAXPressAction as String {
+                session.editing = true
+                session.typed = ""
+                return true
+            }
+            return true
+        }
+    )
+    let channel = makeAXBackedAccessibilityChannel(
+        builder: builder,
+        app: app,
+        logicRuntime: logicRuntime,
+        trackRenameMouseRuntime: recorder.runtime()
+    )
+
+    let result = await channel.execute(operation: "track.rename", params: ["index": "0", "name": "Track Alpha"])
+
+    #expect(!handoff.events.isEmpty)
+    #expect(handoff.events.allSatisfy { $0.focus == "editor" }, "events and where they went: \(handoff.events)")
+    #expect(result.isSuccess)
+    let obj = decodeAccessibilityJSON(result.message)
+    #expect(obj["state"] as? String == "A")
+    #expect(obj["observed"] as? String == "Track Alpha")
+}
+
 @Test func testAccessibilityChannelTrackRenameReturnsReadbackMismatchWhenTrackMenuDoesNotChangeName() async {
     let builder = FakeAXRuntimeBuilder()
     let app = builder.element(570)
@@ -3653,6 +3805,8 @@ private func makeTempoSliderFixture(
     let nameField = builder.element(577)
     let renameEditor = builder.element(578)
     builder.setAttribute(renameEditor, kAXRoleAttribute as String, kAXTextFieldRole as String)
+    // The editor holds the name the track had when the menu opened it.
+    builder.setAttribute(renameEditor, kAXValueAttribute as String, "Deluxe Classic")
 
     builder.setAttribute(app, kAXMainWindowAttribute as String, window)
     builder.setAttribute(app, kAXMenuBarAttribute as String, menuBar)

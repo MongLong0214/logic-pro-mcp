@@ -2386,6 +2386,22 @@ struct CoordFreeTrackToggleTests {
         #expect(log.total == Int(AccessibilityChannel.logicFrontmostStabilityTimeoutMicros))
     }
 
+    @Test("frontmost gate keeps its two-second ceiling when Logic is frontmost only briefly and keeps losing the front")
+    func exclusiveSelectionGateCeilingCoversTheKeyWindowWait() {
+        // FOCUS-01: Logic is in front for 20 ms of every 820 ms. Each short front starts the
+        // key-window wait, and that wait used to run its full 800 ms outside the two-second
+        // ceiling, cycle after cycle. The time is the sum of the sleeps.
+        let (_, _, logic) = makeKeyWindowFixture()
+        let log = SleepLog()
+        let refusal = AccessibilityChannel.confirmExclusiveSelectionRefusal(
+            index: 0, runtime: logic,
+            processRuntime: noopProcessRuntime(logicIsFrontmost: { log.total % 820_000 < 20_000 }),
+            sleepMicros: log.sleep)
+        #expect(refusal?.error == .logicNotFrontmost)
+        #expect(log.total <= Int(AccessibilityChannel.logicFrontmostStabilityTimeoutMicros))
+        #expect(log.total >= Int(AccessibilityChannel.logicFrontmostStabilityTimeoutMicros) - 10_000)
+    }
+
     @Test("awaitLogicFrontmost exits at once when already frontmost, waits when not, and gives up at the bound")
     func selectFrontmostWaitContract() async {
         let already = await AccessibilityChannel.awaitLogicFrontmost(

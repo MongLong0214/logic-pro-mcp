@@ -6,11 +6,14 @@ struct TransportDispatcher: OperationTraceDispatching {
     static let handledCommands: Set<String> = OperationRegistry.commands(for: .logicTransport)
     /// Logic's public tempo contract. Keep every tempo-writing surface on this one range.
     /// The wait after each unmatched reading of a transport verification, 12 attempts. It starts at
-    /// 10 ms and grows to the old 100 ms-class steps; the 12 entries sum to the old 12 x 100 ms
-    /// bound, so a state that never arrives costs what it did and is reported the same way.
+    /// 10 ms and grows to the old 100 ms-class steps. The first 11 entries sum to the old 1100 ms
+    /// at which the 12th and last reading was taken, so the observation horizon is the old one
+    /// (a transition that holds from 1080 ms on is still seen); with the 12th entry, which only
+    /// play and record wait out after their last reading, the entries sum to the old 12 x 100 ms.
+    /// Stop returns after its last reading and sleeps 11 of them, as it always did.
     static let verifyPollSleepNanoseconds: [UInt64] = [
         10_000_000, 20_000_000, 40_000_000, 80_000_000, 130_000_000, 130_000_000,
-        130_000_000, 130_000_000, 130_000_000, 130_000_000, 130_000_000, 140_000_000,
+        130_000_000, 130_000_000, 130_000_000, 130_000_000, 170_000_000, 100_000_000,
     ]
     static let supportedTempoRange: ClosedRange<Double> = 5.0...999.0
 

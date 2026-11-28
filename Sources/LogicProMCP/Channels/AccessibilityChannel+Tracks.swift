@@ -2474,6 +2474,7 @@ extension AccessibilityChannel {
     static func awaitLogicKeyWindowReady(
         runtime: AXLogicProElements.Runtime,
         processRuntime: ProcessUtils.Runtime,
+        bound: useconds_t = logicKeyWindowSettleMicros,
         sleepMicros: (useconds_t) -> Void
     ) -> Bool {
         func ready() -> Bool {
@@ -2489,7 +2490,7 @@ extension AccessibilityChannel {
         while true {
             consecutive = ready() ? consecutive + 1 : 0
             if consecutive >= logicFrontmostStabilityPollCount { return true }
-            if elapsed >= logicKeyWindowSettleMicros { return false }
+            if elapsed >= bound { return false }
             sleepMicros(logicFrontmostPollIntervalMicros)
             elapsed += logicFrontmostPollIntervalMicros
         }
@@ -3033,9 +3034,12 @@ extension AccessibilityChannel {
         _ = ProcessUtils.activateLogicPro(runtime: processRuntime)
 
         // Frontmost is observed, not slept for: two consecutive positive reads, one poll step
-        // apart, with the old two-second ceiling. A Logic that is already in front costs two
-        // reads. Once it is, the key window and keyboard focus are polled for (still bounded by
-        // the old 800 ms), and the key is only ever posted after the checks below succeed.
+        // apart. ONE acquisition deadline, the old two-second ceiling, covers every wait in this
+        // loop, the key-window wait included: its sleeps are added to `elapsedMicros` and its bound
+        // is cut to what is left, so a Logic that keeps losing the front cannot buy 800 ms per
+        // cycle on top of the ceiling. Once frontmost reads stable, the key window and keyboard
+        // focus are polled for (still bounded by the old 800 ms), and the key is only ever posted
+        // after the checks below succeed.
         var stablePolls = 0
         var elapsedMicros: useconds_t = 0
         var frontmostSettled = false
@@ -3043,11 +3047,18 @@ extension AccessibilityChannel {
             stablePolls = processRuntime.logicIsFrontmost() ? stablePolls + 1 : 0
             if stablePolls >= logicFrontmostStabilityPollCount {
                 _ = awaitLogicKeyWindowReady(
-                    runtime: runtime, processRuntime: processRuntime, sleepMicros: sleepMicros
+                    runtime: runtime, processRuntime: processRuntime,
+                    bound: min(logicKeyWindowSettleMicros,
+                               logicFrontmostStabilityTimeoutMicros - elapsedMicros),
+                    sleepMicros: { micros in
+                        sleepMicros(micros)
+                        elapsedMicros += micros
+                    }
                 )
                 frontmostSettled = processRuntime.logicIsFrontmost()
                 if frontmostSettled { break }
                 stablePolls = 0
+                if elapsedMicros >= logicFrontmostStabilityTimeoutMicros { break }
             }
             sleepMicros(logicFrontmostPollIntervalMicros)
             elapsedMicros += logicFrontmostPollIntervalMicros
@@ -3551,6 +3562,9 @@ extension AccessibilityChannel {
             ))
         }
         raiseTrackWindowForRename(index: index, runtime: runtime)
+        let renamePriorName = observedTrackName()
+        let renameTrackWindow: AXUIElement? = AXLogicProElements.findTrackHeader(at: index, runtime: runtime)
+            .flatMap { AXHelpers.getAttribute($0, kAXWindowAttribute, runtime: runtime.ax) }
 
         let click = clickTrackMenu(
             AXLocalePolicy.renameTrackMenuItem.labels,
@@ -3564,10 +3578,15 @@ extension AccessibilityChannel {
             ))
         }
 
-        awaitRenameFieldFocus(runtime: runtime)
+        // The editor this menu item opens is the requested track's, not whichever text field has
+        // the keyboard: it must be in the track's window and hold the track's name, and once seen
+        // it is the only element that may receive a key, through Return.
+        let editorIdentity = RenameEditorIdentity(
+            window: renameTrackWindow, priorName: renamePriorName, runtime: runtime)
+        awaitRenameFieldFocus(runtime: runtime, focus: { editorIdentity.focus() })
         let typing = typeRenameName(
             truncatedName,
-            focus: { readLogicKeyboardFocus(runtime: runtime) },
+            focus: { editorIdentity.focus() },
             mouseRuntime: mouseRuntime
         )
         if typing != .typed {
@@ -4104,6 +4123,48 @@ extension AccessibilityChannel {
                 "human_dependent_transitions": 0,
             ]) { _, new in new }
         ))
+    }
+
+    /// Which text field may receive the keys of the indexed rename. `focus()` reads Logic's focused
+    /// element once and reports it as `.textEditing` only when it is the requested track's editor:
+    /// in the track's window, holding the track's name before the rename, and, once one such editor
+    /// has been seen, that same element. Any other text field (Notes, a search field, another
+    /// track's editor) reads as `.notTextEditing`, which the rename waits out and never types into.
+    /// Unreadable focus stays unreadable, so the typing still stops at once on it.
+    final class RenameEditorIdentity: @unchecked Sendable {
+        private let window: AXUIElement?
+        private let priorName: String?
+        private let runtime: AXLogicProElements.Runtime
+        private var editor: AXUIElement?
+
+        init(window: AXUIElement?, priorName: String?, runtime: AXLogicProElements.Runtime) {
+            self.window = window
+            self.priorName = priorName
+            self.runtime = runtime
+        }
+
+        func focus() -> LogicKeyboardFocus {
+            guard let app = AXLogicProElements.appRoot(runtime: runtime) else { return .unreadable(.appRoot) }
+            guard let focused: AXUIElement = AXHelpers.getAttribute(
+                app, kAXFocusedUIElementAttribute, runtime: runtime.ax
+            ) else { return .unreadable(.focusedElement) }
+            let reading = AccessibilityChannel.readLogicKeyboardFocus(of: focused, runtime: runtime)
+            guard case .textEditing = reading else { return reading }
+            if let editor { return CFEqual(editor, focused) ? reading : .notTextEditing }
+            if let window {
+                guard let editorWindow: AXUIElement = AXHelpers.getAttribute(
+                    focused, kAXWindowAttribute, runtime: runtime.ax), CFEqual(editorWindow, window)
+                else { return .notTextEditing }
+            }
+            if let priorName {
+                guard let value: String = AXHelpers.getAttribute(
+                    focused, kAXValueAttribute, runtime: runtime.ax),
+                      value.utf8.elementsEqual(priorName.utf8)
+                else { return .notTextEditing }
+            }
+            editor = focused
+            return reading
+        }
     }
 
     /// Polls for the rename field to take the keyboard focus after the menu item, bounded by the

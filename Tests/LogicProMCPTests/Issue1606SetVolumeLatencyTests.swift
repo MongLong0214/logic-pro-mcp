@@ -129,4 +129,71 @@ struct Issue1606SetVolumeLatencyTests {
         let verified = (body["verified"] as? Bool) ?? false
         #expect(!verified)
     }
+    /// Runs one `set_volume` to 0.5 on a header fader that already sits on the target. The slider
+    /// answers `reading(n, target)` to its n-th value read (1-based): reads 1 to 3 belong to the
+    /// opening reads (before value, start position, fine-phase guard) and the later ones are the
+    /// final verification, whatever shape it has.
+    private func runVolumeAtTarget(
+        _ reading: @escaping @Sendable (Int, Double) -> Double
+    ) throws -> (body: [String: Any], target: Double, range: AXValueExtractors.SliderRange) {
+        let range = AXValueExtractors.SliderRange(min: 0, max: 200)
+        let target = AXValueExtractors.logicMixerFaderContractToRaw(0.5, range: range)
+        let b = FakeAXRuntimeBuilder()
+        let app = b.element(1_606_200), window = b.element(1_606_201)
+        b.setAttribute(app, kAXMainWindowAttribute as String, window)
+        let rail = b.element(1_606_210)
+        b.setAttribute(rail, kAXRoleAttribute as String, kAXListRole as String)
+        b.setAttribute(rail, kAXIdentifierAttribute as String, "Track Headers")
+        let header = b.element(1_606_220), slider = b.element(1_606_221)
+        b.setAttribute(header, kAXRoleAttribute as String, kAXLayoutItemRole as String)
+        b.setAttribute(slider, kAXRoleAttribute as String, kAXSliderRole as String)
+        b.setAttribute(slider, kAXDescriptionAttribute as String, "Volume")
+        b.setAttribute(slider, kAXMinValueAttribute as String, 0.0)
+        b.setAttribute(slider, kAXMaxValueAttribute as String, 200.0)
+        b.setChildren(header, [slider]); b.setChildren(rail, [header]); b.setChildren(window, [rail])
+        final class Counter: @unchecked Sendable { var reads = 0 }
+        let counter = Counter()
+        let runtime = b.makeLogicRuntime(
+            appElement: app,
+            attributeValueHandler: { element, attribute in
+                guard CFEqual(element, slider), attribute == kAXValueAttribute as String else { return nil }
+                counter.reads += 1
+                return .some(NSNumber(value: reading(counter.reads, target)) as AnyObject)
+            },
+            setAttributeHandler: { _, _, _ in true },
+            performActionHandler: { _, _ in true })
+        let result = AccessibilityChannel.defaultSetMixerValue(
+            params: ["index": "0", "value": "0.5"], target: .volume, runtime: runtime)
+        let body = try #require(try JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])
+        return (body, target, range)
+    }
+
+    /// The public value a receipt reports must be the one its raw reading converts to.
+    private func expectCoherent(_ body: [String: Any], range: AXValueExtractors.SliderRange) {
+        guard let raw = body["observed_raw"] as? Double, let observed = body["observed"] as? Double else { return }
+        #expect(abs(observed - AXValueExtractors.logicMixerFaderValue(raw: raw, range: range)) < 1e-9,
+                "observed \(observed) does not belong to observed_raw \(raw)")
+    }
+
+    @Test("a slider that alternates between the target and ten units off is not State A and reports one position")
+    func alternatingFinalReadsAreNotA() throws {
+        // MIXER-01: target, target + 10, target, target + 10 ... Two reads per sample used to pair a
+        // raw reading of the target with a public value of the other position.
+        let run = try runVolumeAtTarget { n, target in n < 4 || n % 2 == 0 ? target : target + 10 }
+        #expect(run.body["state"] as? String != "A")
+        #expect((run.body["verified"] as? Bool) != true)
+        expectCoherent(run.body, range: run.range)
+    }
+
+    @Test("a slider that is on the target for one sample and then moves off is not State A")
+    func finalConfirmationCannotBeBypassed() throws {
+        // The first final sample reads the target; every later read is ten units off. Believing the
+        // first sample (no second agreeing sample) would answer State A here.
+        let run = try runVolumeAtTarget { n, target in n <= 4 ? target : target + 10 }
+        #expect(run.body["state"] as? String != "A")
+        #expect((run.body["verified"] as? Bool) != true)
+        expectCoherent(run.body, range: run.range)
+        let raw = try #require(run.body["observed_raw"] as? Double)
+        #expect(abs(raw - (run.target + 10)) < 1e-9, "the verdict must be on where the slider settled")
+    }
 }

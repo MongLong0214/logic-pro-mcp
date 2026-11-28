@@ -502,8 +502,11 @@ extension AccessibilityChannel {
             AXMouseHelper.pressReturn(runtime: mouseRuntime)
             // Reads at once and waits only while the tempo has not reached the typed value (the old
             // fixed 150 ms sleep came first); the bound is the same 150 ms.
+            // The observation counts only when the poll itself succeeded, that is when the value
+            // read as the typed tempo twice in a row. A value seen once and gone again leaves
+            // `landedValue` set but the poll false, and that is not a landing.
             var landedValue: Double?
-            _ = ReadbackPoll.until(bound: 150_000) {
+            let landed = ReadbackPoll.until(bound: 150_000) {
                 if let value = AXHelpers.getValue(slider, runtime: runtime.ax) as? Double,
                    abs(value - tempoValue) < 1.0 {
                     landedValue = value
@@ -511,7 +514,7 @@ extension AccessibilityChannel {
                 }
                 return false
             }
-            if let finalValue = landedValue {
+            if landed, let finalValue = landedValue {
                 return tempoSuccess(observed: finalValue, via: "slider")
             }
 

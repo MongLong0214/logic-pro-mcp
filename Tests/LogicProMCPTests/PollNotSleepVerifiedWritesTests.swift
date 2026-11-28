@@ -41,6 +41,41 @@ private func live(_ playing: Bool) -> String {
 private let stopped = live(false)
 private let playing = live(true)
 
+/// A transport whose reading depends on virtual elapsed time: the state the command asks for
+/// appears at `arrivesAfterNanos` and then holds. Sleeps advance the clock, so a test can say
+/// exactly how late a transition may be and still be observed.
+private final class VirtualTransportClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var elapsed: UInt64 = 0
+    func advance(_ nanos: UInt64) { lock.lock(); elapsed += nanos; lock.unlock() }
+    var nanos: UInt64 { lock.lock(); defer { lock.unlock() }; return elapsed }
+}
+
+private actor TimedTransportChannel: Channel {
+    nonisolated let id: ChannelID = .accessibility
+    private let clock: VirtualTransportClock
+    private let before: String
+    private let after: String
+    private let arrivesAfterNanos: UInt64
+    init(clock: VirtualTransportClock, before: String, after: String, arrivesAfterNanos: UInt64) {
+        self.clock = clock; self.before = before; self.after = after
+        self.arrivesAfterNanos = arrivesAfterNanos
+    }
+    func start() async throws {}
+    func stop() async {}
+    func healthCheck() async -> ChannelHealth { .healthy(detail: "timed") }
+    func execute(operation: String, params: [String: String]) async -> ChannelResult {
+        guard operation == "transport.get_state" else { return .success("Mock: \(operation)") }
+        return .success(clock.nanos >= arrivesAfterNanos ? after : before)
+    }
+}
+
+private func liveState(playing: Bool, recording: Bool) -> String {
+    """
+    {"isPlaying":\(playing),"isRecording":\(recording),"tempo":120.0,"position":"1.1.1.1","timePosition":"00:00:00.000","sampleRate":44100,"isCycleEnabled":false,"isMetronomeEnabled":false,"lastUpdated":"2026-06-19T02:17:42.000Z"}
+    """
+}
+
 @Suite("Poll, not sleep, on verified writes", .serialized)
 struct PollNotSleepVerifiedWritesTests {
     @Test("the poll returns at once when the value is already there")
@@ -174,5 +209,50 @@ struct PollNotSleepVerifiedWritesTests {
         let ok = ReadbackPoll.until(bound: 150_000, now: { clock.now }, sleep: clock.sleep, confirm: false, check: { true })
         #expect(ok)
         #expect(clock.slept.isEmpty)
+    }
+    /// TRANSPORT-01: the old verification read at 0, 100, ... 1100 ms. A transition that is acknowledged
+    /// and then holds from 1080 ms on was seen by the 1100 ms read; the backoff must still make a
+    /// read at or after 1100 ms.
+    private func lateTransition(
+        command: String, before: String, after: String, arrivesAtMillis: UInt64
+    ) async -> String {
+        let clock = VirtualTransportClock()
+        let router = ChannelRouter()
+        await router.register(TimedTransportChannel(
+            clock: clock, before: before, after: after, arrivesAfterNanos: arrivesAtMillis * 1_000_000))
+        let result = await TransportDispatcher.handle(
+            command: command, params: [:], router: router, cache: StateCache(),
+            sleep: { clock.advance($0) }
+        )
+        return sharedToolText(result)
+    }
+
+    @Test("transport.play still sees a transition that holds from 1080 ms")
+    func playSeesATransitionAtTheOldHorizon() async {
+        let text = await lateTransition(command: "play", before: stopped, after: playing, arrivesAtMillis: 1080)
+        #expect(text.contains(#""state":"A""#), "\(text)")
+    }
+
+    @Test("transport.record still sees a transition that holds from 1080 ms")
+    func recordSeesATransitionAtTheOldHorizon() async {
+        let text = await lateTransition(
+            command: "record", before: stopped,
+            after: liveState(playing: true, recording: true), arrivesAtMillis: 1080)
+        #expect(text.contains(#""state":"A""#), "\(text)")
+    }
+
+    @Test("transport.stop still sees a transition that holds from 1080 ms")
+    func stopSeesATransitionAtTheOldHorizon() async {
+        let text = await lateTransition(command: "stop", before: playing, after: stopped, arrivesAtMillis: 1080)
+        #expect(text.contains(#""state":"A""#), "\(text)")
+    }
+
+    @Test("the backoff schedule keeps the old horizon and the old total")
+    func backoffScheduleKeepsTheOldHorizon() {
+        let schedule = TransportDispatcher.verifyPollSleepNanoseconds
+        #expect(schedule.count == 12)
+        // The 12th read is taken after the first 11 sleeps, as the old one was at 1100 ms.
+        #expect(schedule.prefix(11).reduce(0, +) >= 1_100_000_000)
+        #expect(schedule.reduce(0, +) == 12 * 100_000_000)
     }
 }

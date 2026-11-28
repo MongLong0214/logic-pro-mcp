@@ -500,6 +500,23 @@ extension AccessibilityChannel {
         }
         let observedBefore = readContract()
 
+        /// The public value of ONE raw reading, by the same conversion `readContract` applies to
+        /// a fresh read. The final verdict takes its raw and public value from the same reading,
+        /// never from two reads that may have seen different slider positions.
+        func contract(forRaw raw: Double) -> Double? {
+            switch target {
+            case .volume:
+                return AXValueExtractors.logicMixerFaderValue(raw: raw, range: range)
+            case .pan:
+                if physical == nil {
+                    return AXValueExtractors.headerPanContract(raw: raw, range: range)
+                }
+                return range.min < 0 && range.max > 0
+                    ? AXValueExtractors.centeredSliderValue(raw: raw, range: range)
+                    : AXValueExtractors.normalizedSliderValue(raw: raw, range: range)
+            }
+        }
+
         // Desired raw AX value for the requested contract value.
         let targetRaw: Double
         switch target {
@@ -603,19 +620,22 @@ extension AccessibilityChannel {
         // a write that landed correctly and then failed its ONE verification read is reported as
         // unverified, which is honest about the read and wrong about the write. Measured after the
         // loop was fixed — a run that reached its target still came back State B here.
-        // The raw read, the contract read and the verdict come from ONE settled sample: two
-        // consecutive samples one poll step apart must agree before the sample is believed, so a
-        // value passing through the target on its way elsewhere cannot be reported as landed.
+        // The raw value, the public value and the verdict come from ONE settled sample. A sample is
+        // ONE slider read and the public value is derived from that same reading, so the two cannot
+        // describe different positions. Two consecutive samples one poll step apart must agree on
+        // the raw reading before it is believed, so a value passing through the target on its way
+        // elsewhere cannot be reported as landed.
         var lastSample: (raw: Double?, contract: Double?)?
         var finalSample: (raw: Double?, contract: Double?) = (nil, nil)
         var finalSettled = false
         var samplesTaken = 0
         let settleStart = ProcessInfo.processInfo.systemUptime
         while true {
-            let sample = (raw: readSlider(), contract: readContract())
+            let raw = readSlider()
+            let sample = (raw: raw, contract: raw.flatMap { contract(forRaw: $0) })
             finalSample = sample
             samplesTaken += 1
-            if let last = lastSample, sample.raw != nil, last.raw == sample.raw, last.contract == sample.contract {
+            if let last = lastSample, sample.raw != nil, last.raw == sample.raw {
                 finalSettled = true
                 break
             }
