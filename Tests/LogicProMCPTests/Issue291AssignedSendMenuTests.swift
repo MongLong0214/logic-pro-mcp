@@ -708,6 +708,18 @@ struct Issue291AssignedSendMenuTests {
         #expect(probe.pressed.isEmpty)
     }
 
+    @Test("A checked no-op on a Bus send passes although a peer input does not read")
+    func createAuxNoopPassesWithAnUnreadablePeerInput() async throws {
+        let p = try prepare(), probe = SendWriterProbe(p, withBus: true), f = p.f
+        probe.fault = "unreadable_input"
+        describeStrips(f)
+        probe.current = "Bus 1 → Aux 1"; probe.refresh()
+        let body = try #require(sharedJSONObject(await probe.write(destination: "bus:1", expected: "bus:1", createAux: true).message))
+        #expect(body["state"] as? String == "A", "\(body)")
+        #expect(!(try #require(body["changed"] as? Bool)))
+        #expect(probe.pressed.isEmpty)
+    }
+
     @Test("allow_create_aux is refused for anything but a Bus replacement")
     func createAuxIsRefusedForNonBusDestinations() async throws {
         let p = try prepare(), probe = SendWriterProbe(p, withBus: true)
@@ -746,7 +758,8 @@ struct Issue291AssignedSendMenuTests {
     // Logic Pro 13.0 rebuilds every strip element when it creates an Aux, so the peers are carried by their facts.
     @Test("Only the one Aux strip Logic created, reading the Bus, with every peer's facts held, verifies",
           arguments: ["created", "created_last", "nothing_added", "two_added", "peer_changed", "wrong_bus", "owner_moved", "no_input",
-                      "peer_unreadable", "baseline_incomplete", "peer_unreadable_slot"])
+                      "peer_unreadable", "baseline_incomplete", "peer_unreadable_slot", "occupied_peer_unread_values", "occupied_peer_no_display",
+                      "occupied_peer_no_bypass", "occupied_peer_no_level", "occupied_peer_complete"])
     func createdAuxStripAcceptsExactlyTheAuxLogicCreated(fault: String) throws {
         let f = try Issue291PhysicalStripReferenceTests.Fixture()
         defer { try? FileManager.default.removeItem(at: f.bundle) }
@@ -781,6 +794,16 @@ struct Issue291AssignedSendMenuTests {
             current = [owner, aux, peerA, peerB]
             let slot = Facts(description: "Audio 2", slots: [.init(ordinal: 0, state: .unreadable)], input: .noSlot)
             baseline[1] = slot; table[1].1 = slot
+        case "occupied_peer_unread_values":
+            current = [owner, aux, peerA, peerB]
+            let slot = Facts(description: "Audio 2", slots: [.init(ordinal: 0, state: .occupiedUnknownDestination)], input: .noSlot)
+            baseline[1] = slot; table[1].1 = slot
+        case "occupied_peer_no_display", "occupied_peer_no_bypass", "occupied_peer_no_level", "occupied_peer_complete":
+            current = [owner, aux, peerA, peerB]
+            let slot = Facts(description: "Audio 2", slots: [.init(ordinal: 0, state: .occupiedUnknownDestination, levelRaw: fault == "occupied_peer_no_level" ? nil : 0,
+                bypassed: fault == "occupied_peer_no_bypass" ? nil : false,
+                destinationDisplay: fault == "occupied_peer_no_display" ? nil : "Bus 3")], input: .noSlot)
+            baseline[1] = slot; table[1].1 = slot
         case "baseline_incomplete":
             current = [owner, aux, peerA, peerB]
             baseline[2] = Facts(description: "Stereo Out", slots: nil, input: .noSlot)
@@ -792,9 +815,9 @@ struct Issue291AssignedSendMenuTests {
         }
         let found = AccessibilityChannel.createdAuxStrip(current: current, baseline: baseline, ownerIndex: 0,
             renewedOwner: owner, bus: 1) { element in table.first { CFEqual($0.0, element) }?.1 ?? facts("?") }
-        if fault == "created" || fault == "created_last" {
+        if fault == "created" || fault == "created_last" || fault == "occupied_peer_complete" {
             let hit = try #require(found)
-            #expect(CFEqual(hit.strip, aux) && hit.index == (fault == "created" ? 1 : 3))
+            #expect(CFEqual(hit.strip, aux) && hit.index == (fault == "created_last" ? 3 : 1))
         } else { #expect(found == nil, "\(fault) must not verify an Aux") }
     }
 

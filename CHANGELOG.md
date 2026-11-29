@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
-- No caller-facing changes have landed after the v3.20.0 source candidate.
+- `set_send_output_verified` with a Bus now rechecks the Send footprint, its control and Logic's foreground right before the press, no longer treats unread peer values as proof that a new Aux left them unchanged, accepts an already-matching Bus request whose peer inputs do not read, and tells the caller to re-check the same target and retry only the needed step after a stale refusal following earlier Send calls. Refs #1618.
 
 ---
 

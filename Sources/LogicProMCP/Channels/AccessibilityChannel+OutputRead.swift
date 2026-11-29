@@ -468,9 +468,16 @@ extension AccessibilityChannel {
         /// Every fact read. A fact that did not read is not a fact that did not change, so an incomplete peer
         /// can neither be the baseline nor stand for its own preservation.
         var isComplete: Bool {
-            guard description != nil, let slots, slots.allSatisfy({ $0.state != .unreadable }),
-                  let input, input != .unreadable else { return false }
-            return true
+            guard description != nil, let slots, let input, input != .unreadable else { return false }
+            return slots.allSatisfy { slot in
+                switch slot.state {
+                case .observedEmpty: return true
+                case .unreadable: return false
+                case .occupiedUnknownDestination, .occupiedKnownDestination:
+                    return slot.destinationDisplay != nil && slot.bypassed != nil
+                        && (slot.levelRaw != nil || slot.levelDescription != nil)
+                }
+            }
         }
     }
 
@@ -885,7 +892,14 @@ extension AccessibilityChannel {
         let mixerChildAcquisitionDiagnostic = MixerChildAcquisitionDiagnostic()
         var renewalEffects: SessionPopulationObservation.UIEffects?
         func refuse(_ error: HonestContract.FailureError, _ hint: String) -> CheckedOutputReading {
-            .init(result: .error(HonestContract.encodeStateC(error: error, hint: hint, extras: extras)),
+            var details = extras
+            var guidance = hint
+            if sendReplacement != nil, error == .staleSnapshot || error == .staleTargetReference {
+                details["safe_to_retry"] = false
+                guidance += " Earlier Send calls may have changed the project. Read the current strip and Send state, "
+                    + "confirm the same target, then retry only the step still needed. Do not replay the whole sequence."
+            }
+            return .init(result: .error(HonestContract.encodeStateC(error: error, hint: guidance, extras: details)),
                 assignment: nil, renewalEffects: renewalEffects)
         }
         guard params.isEmpty, sendOrdinal.map({ $0 >= 0 }) != false, let physical = AXMixerStripBinding.current else {
@@ -1117,6 +1131,11 @@ extension AccessibilityChannel {
                     creatingAux: request.createAux) {
                 case .receivers(let receivers):
                     extras["bus_receivers"] = receivers
+                    extras["aux_creation_expected"] = false
+                    return nil
+                case .refused(.busHasNoReceiver, _, _) where request.createAux:
+                    // A checked no-op creates nothing and presses nothing: an unread peer input cannot make
+                    // "no receiver proven" a reason to refuse it. Loop and dependency refusals still stand.
                     extras["aux_creation_expected"] = false
                     return nil
                 case .refused(let error, let hint, let facts): return (error, hint, facts)
@@ -2360,8 +2379,23 @@ extension AccessibilityChannel {
                     return closeBeforeRefusal(.staleSnapshot, "Checked Send mode or protected pan state changed at the final boundary; no Send leaf was pressed.")
                 }
             }
-            // The last step: the header and footprint the finish needs are checked after every deciding menu read.
+            // Every read comes first (header, footprint); foreground and popup custody are the last check,
+            // and the press is the next call.
             if let reason = retainedAuthorityRefusal(lastStep: true) { return closeBeforeRefusal(.staleSnapshot, reason) }
+            let requiresSingleton = request.modeChange == nil && request.destination == nil
+                || extras["aux_creation_expected"] as? Bool == true
+            if requiresSingleton {
+                guard let assigned,
+                      let live = soleAssignedSend(in: physical.strip, runtime: runtime.ax),
+                      live.control.matches(assigned), live.slots == protectedSends else {
+                    return closeBeforeRefusal(.staleSnapshot,
+                        "The retained Send footprint or control changed before the press; nothing was selected.")
+                }
+            }
+            guard writerMenuOwned() else {
+                return closeBeforeRefusal(.staleSnapshot,
+                    "Foreground or popup custody changed during the final reads; nothing was selected.")
+            }
             extras["write_attempted"] = true; extras["menu_path"] = path
             _ = AXHelpers.performActionResult(item, kAXPressAction as String, runtime: runtime.ax)
             // Only the attempted destination press may change this display label.
@@ -2497,9 +2531,14 @@ extension AccessibilityChannel {
                     restoringMixerGeometry: sendMixerGeometry,
                     addedStrips: auxExpected ? 1 : 0,
                     observingPeerHeaders: request.occupiedInverse != nil ? [] : observingPeerHeaders)
-                extras["ui_effects"] = ["navigation_performed": renewal.effects.navigationPerformed,
+                var uiEffects: [String: Any] = ["navigation_performed": renewal.effects.navigationPerformed,
                     "attempted": renewal.effects.attempted, "changed": renewal.effects.changed,
                     "restoration": renewal.effects.restoration, "reason": renewal.effects.reason as Any? ?? NSNull()]
+                if auxExpected, renewal.effects.restoration == "restored" {
+                    uiEffects["restoration"] = "not_restored"
+                    uiEffects["reason"] = "association_mixer_viewport_restoration_unverified"
+                }
+                extras["ui_effects"] = uiEffects
                 guard let source = renewal.source, source.permits(runtime: runtime) else {
                     return uncertain("The retired source did not renew through its exact original header with a verified inverse.")
                 }
@@ -2567,11 +2606,12 @@ extension AccessibilityChannel {
                     guard let before = sendMixerGeometry, let aux = createdAux,
                           let layout = source.observation.observedMixerViewportGeometry(),
                           layout.hasSameScrollPosition(as: before, insertedAt: aux.index) else {
-                        extras["ui_effects"] = (extras["ui_effects"] as? [String: Any] ?? [:])
-                            .merging(["restoration": "not_restored", "reason": "association_mixer_viewport_restoration_unverified"]) { _, new in new }
                         return uncertain("The Mixer's layout after the new Aux does not match the one read before the press "
                             + "around the verified insertion; the viewport is not verified as restored.", checkpoint: "created_aux_viewport")
                     }
+                    uiEffects["restoration"] = renewal.effects.restoration
+                    uiEffects["reason"] = renewal.effects.reason as Any? ?? NSNull()
+                    extras["ui_effects"] = uiEffects
                 }
                 if auxExpected {
                     // Independent of the Send's own menu: the strip Logic added must itself read this Bus as its input.
