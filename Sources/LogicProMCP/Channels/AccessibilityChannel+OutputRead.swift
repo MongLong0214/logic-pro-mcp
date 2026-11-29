@@ -463,14 +463,15 @@ extension AccessibilityChannel {
     struct StripFacts: Equatable, Sendable {
         /// A run of Send groups followed by their knobs, the layout in which the reader cannot tell which knob
         /// belongs to which group and so leaves every level of the run empty. What it does expose is each knob's
-        /// raw value; those, as a multiset, are the run's level evidence. A knob that did not read is `nil`.
+        /// raw value; those, in the order the reader sees them, are the run's level evidence. A knob that did not read is `nil`.
         struct KnobCluster: Equatable, Sendable {
             let ordinals: [Int]
             let knobLevels: [Double?]
             init(ordinals: [Int], knobLevels: [Double?]) {
+                // The reader cannot attribute a knob to a group, but it sees the run's knobs in a stable order, so the
+                // ORDERED values are compared: two knobs that swap values are a change, not an unchanged peer.
                 self.ordinals = ordinals
-                // A multiset: the order of the knobs is not evidence of which group they belong to.
-                self.knobLevels = knobLevels.sorted { ($0 ?? -.infinity) < ($1 ?? -.infinity) }
+                self.knobLevels = knobLevels
             }
             var isRead: Bool { knobLevels.count == ordinals.count && knobLevels.allSatisfy { $0 != nil } }
         }
@@ -2438,13 +2439,12 @@ extension AccessibilityChannel {
                             "The Bus receivers changed after the Send footprint was checked; nothing was selected.")
                     }
                 }
-                // Short and read-only: Logic is the focused, frontmost application and exactly this popup is open.
-                // (The full writerMenuOwned() already ran in every boundary before the reads above.)
-                guard runtime.focusedApplicationPID() == pid,
-                      app.flatMap({ AXHelpers.getAttribute($0, kAXFrontmostAttribute as String, runtime: runtime.ax) as Bool? }) == true,
-                      let popups = currentPopupMenus(), popups.count == 1, CFEqual(popups[0], root) else {
+                // Everything the write boundary checks, as the last reads before the press: this popup alone is open,
+                // source facts, owner boundary and request (acquisition) ownership, Logic focused and frontmost with
+                // this window main, and the focused UI element still the one that was allowed. Twice, as the boundary does.
+                guard writerMenuOwned() else {
                     return (.staleSnapshot,
-                        "Foreground or popup custody changed during the final reads; nothing was selected.")
+                        "Foreground, focus, request ownership or popup custody changed during the final reads; nothing was selected.")
                 }
                 return nil
             }

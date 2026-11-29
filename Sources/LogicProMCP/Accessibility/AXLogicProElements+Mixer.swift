@@ -1524,7 +1524,7 @@ extension AXLogicProElements {
                         guard let children = childrenIfRead(leaf.element, runtime: runtime), children.isEmpty else { return nil }
                     }
                     // The run's levels are deliberately not attributed to a group; the knobs are published so a
-                    // caller can compare them as a multiset instead of reading their absence as a failed read.
+                    // caller can compare them in order instead of reading their absence as a failed read.
                     clusters.append(((observations.count ..< observations.count + groups.count).map { $0 },
                                      knobs.map { walk[$0].element }))
                     for (offset, group) in groups.enumerated() {

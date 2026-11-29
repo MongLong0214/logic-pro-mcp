@@ -1046,7 +1046,7 @@ struct Issue291AssignedSendAsDumpedTests {
     }
 
     /// SEND-PEER-01: a peer in the clustered layout, where the reader leaves every level empty, is still a complete
-    /// peer when its knobs read, compared as a multiset; a knob whose read failed is not. The facts come from the
+    /// peer when its knobs read, compared in the order the reader sees them (a swap of two values is a change); a knob whose read failed is not. The facts come from the
     /// actual reader, not from hand-built values.
     @Test("A clustered peer verifies an Aux from the knobs the reader exposes, and a knob that did not read refuses",
           arguments: ["read", "knob_unread", "knob_changed", "knobs_swapped"])
@@ -1101,7 +1101,7 @@ struct Issue291AssignedSendAsDumpedTests {
             if CFEqual(element, owner) { return ownerFacts }
             return AccessibilityChannel.stripFacts(of: element, runtime: runtime)
         }
-        if name == "read" || name == "knobs_swapped" {
+        if name == "read" {
             #expect(try #require(found).index == 1, "The Aux verifies with the clustered peer held (\(name))")
         } else {
             #expect(found == nil, "\(name) must not verify an Aux")

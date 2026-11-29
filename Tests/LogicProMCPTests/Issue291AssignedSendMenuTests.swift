@@ -92,6 +92,7 @@ struct Issue291AssignedSendMenuTests {
         /// Reads of the Send mode check mark: the last ones run right before the destination press.
         var modeMarkReads = 0
         var injectAtModeMarkRead = Int.max
+        var pressesAtInjection: Int?
         var fault: String?
         init(_ p: Prepared, withBus: Bool = false) {
             self.p = p
@@ -178,6 +179,20 @@ struct Issue291AssignedSendMenuTests {
             let f = p.f, base = f.logic
             let ax = f.b.makeAXRuntime(appElement:f.app,
                 attributeValueResultHandler: { [self] node, attribute in
+                    // Inside the final routing census: after the last menu read, the first read of the receiver's input.
+                    if fault == "census_focus_moves" || fault == "census_background", modeMarkReads >= injectAtModeMarkRead,
+                       pressesAtInjection == nil, CFEqual(node, f.b.element(291_983)) {
+                        busLookupFaultReached = true
+                        pressesAtInjection = pressed.count
+                        if fault == "census_background" {
+                            f.b.setAttribute(f.app, kAXFrontmostAttribute as String, false)
+                        } else {
+                            let editor = f.b.element(291_977)
+                            f.b.setRole(editor, kAXTextFieldRole as String); f.b.setChildren(editor, [])
+                            f.b.setChildren(f.window, AXHelpers.getChildren(f.window, runtime: f.logic.ax) + [editor])
+                            f.b.setAttribute(f.app, kAXFocusedUIElementAttribute as String, editor)
+                        }
+                    }
                     if CFEqual(node, mode), attribute == "AXMenuItemMarkChar" {
                         modeMarkReads += 1
                         if modeMarkReads == injectAtModeMarkRead {
@@ -185,6 +200,13 @@ struct Issue291AssignedSendMenuTests {
                             switch fault {
                             case "final_receiver_lost": f.b.setAttribute(f.b.element(291_983), kAXDescriptionAttribute as String, "Input 1")
                             case "final_loop": f.b.setAttribute(f.b.element(291_984), kAXDescriptionAttribute as String, "Bus 1")
+                            case "final_focus_moves":
+                                // Another Logic text field takes keyboard focus while the same menu stays open.
+                                let editor = f.b.element(291_977)
+                                f.b.setRole(editor, kAXTextFieldRole as String); f.b.setChildren(editor, [])
+                                f.b.setChildren(f.window, AXHelpers.getChildren(f.window, runtime: f.logic.ax) + [editor])
+                                f.b.setAttribute(f.app, kAXFocusedUIElementAttribute as String, editor)
+                            case "final_background": f.b.setAttribute(f.app, kAXFrontmostAttribute as String, false)
                             default: break
                             }
                         }
@@ -588,8 +610,9 @@ struct Issue291AssignedSendMenuTests {
         #expect(probe.modeMarkReads == 4, "Three Send mode reads precede the press and one follows it; the late witnesses inject at the 3rd")
     }
 
-    @Test("A receiver that is lost or looped during the last menu read is not pressed through",
-          arguments: ["final_receiver_lost", "final_loop"])
+    @Test("A receiver that is lost or looped, or focus or foreground that is lost, during the last menu read is not pressed through",
+          arguments: ["final_receiver_lost", "final_loop", "final_focus_moves", "final_background",
+                      "census_focus_moves", "census_background"])
     func busSendRenewsItsRoutingProofAfterTheLastMenuRead(fault: String) async throws {
         let p = try prepare(), probe = SendWriterProbe(p, withBus: true), f = p.f
         probe.fault = fault
@@ -602,8 +625,10 @@ struct Issue291AssignedSendMenuTests {
         probe.injectAtModeMarkRead = 3
         let body = try #require(sharedJSONObject(await probe.write(destination: "bus:1").message))
         #expect(probe.busLookupFaultReached, "The change must be made by the last menu read")
+        if fault.hasPrefix("census_") { #expect(probe.pressesAtInjection == 0, "The change must land in the final census, before any press") }
         #expect(body["state"] as? String == "C", "\(body)")
-        #expect(body["error"] as? String == (fault == "final_loop" ? "routing_cycle" : "bus_has_no_receiver"))
+        let expectedError = ["final_loop": "routing_cycle", "final_receiver_lost": "bus_has_no_receiver"][fault] ?? "stale_snapshot"
+        #expect(body["error"] as? String == expectedError)
         #expect(!(try #require(body["write_attempted"] as? Bool)))
         #expect(probe.pressed.isEmpty, "No destination may be pressed on a routing proof that a menu read invalidated")
     }
