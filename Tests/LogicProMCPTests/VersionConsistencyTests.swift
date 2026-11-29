@@ -124,21 +124,21 @@ private func formulaVersionViolations(
     }
     // The two states the release process passes through are accepted.
     #expect(formulaVersionViolations(
-        formulaVersion: "3.18.0", sourceVersion: "3.19.0",
-        registryVersion: "3.18.0", registryReleaseURL: release("3.18.0")).isEmpty)
-    #expect(formulaVersionViolations(
-        formulaVersion: "3.19.0", sourceVersion: "3.19.0",
+        formulaVersion: "3.19.0", sourceVersion: "3.20.0",
         registryVersion: "3.19.0", registryReleaseURL: release("3.19.0")).isEmpty)
+    #expect(formulaVersionViolations(
+        formulaVersion: "3.20.0", sourceVersion: "3.20.0",
+        registryVersion: "3.20.0", registryReleaseURL: release("3.20.0")).isEmpty)
     // Each mismatch is refused on its own.
     let counterexamples: [(formula: String, source: String, registry: String, url: String)] = [
-        ("3.20.0", "3.19.0", "3.20.0", release("3.20.0")),
-        ("3.19.1", "3.19.0", "3.19.1", release("3.19.1")),
-        ("4.0.0", "3.19.0", "4.0.0", release("4.0.0")),
-        ("3.17.0", "3.19.0", "3.18.0", release("3.18.0")),
-        ("3.18.0", "3.19.0", "3.19.0", release("3.19.0")),
-        ("3.18.0", "3.19.0", "3.18.0", release("3.17.0")),
-        ("3.18", "3.19.0", "3.18", release("3.18")),
-        ("3.18.0", "3.19", "3.18.0", release("3.18.0")),
+        ("3.21.0", "3.20.0", "3.21.0", release("3.21.0")),
+        ("3.20.1", "3.20.0", "3.20.1", release("3.20.1")),
+        ("4.0.0", "3.20.0", "4.0.0", release("4.0.0")),
+        ("3.18.0", "3.20.0", "3.19.0", release("3.19.0")),
+        ("3.19.0", "3.20.0", "3.20.0", release("3.20.0")),
+        ("3.19.0", "3.20.0", "3.19.0", release("3.18.0")),
+        ("3.19", "3.20.0", "3.19", release("3.19")),
+        ("3.19.0", "3.20", "3.19.0", release("3.19.0")),
     ]
     for example in counterexamples {
         let violations = formulaVersionViolations(
@@ -263,7 +263,7 @@ private func workflowStep(_ workflow: String, named name: String) -> String? {
     let formulaVersionRange = try #require(Range(formulaVersionMatch.range(at: 1), in: formula))
     let formulaVersion = String(formula[formulaVersionRange])
 
-    #expect(sourceCandidateVersion == "3.19.0")
+    #expect(sourceCandidateVersion == "3.20.0")
     #expect(publishedVersion == "3.19.0")
     #expect(formulaVersion == publishedVersion)
 
