@@ -5,6 +5,16 @@ struct TransportDispatcher: OperationTraceDispatching {
     // Keeps dispatcher cases auditable against the registry so fallback cannot bypass strict validation.
     static let handledCommands: Set<String> = OperationRegistry.commands(for: .logicTransport)
     /// Logic's public tempo contract. Keep every tempo-writing surface on this one range.
+    /// The wait after each unmatched reading of a transport verification, 12 attempts. It starts at
+    /// 10 ms and grows to the old 100 ms-class steps. The first 11 entries sum to the old 1100 ms
+    /// at which the 12th and last reading was taken, so the observation horizon is the old one
+    /// (a transition that holds from 1080 ms on is still seen); with the 12th entry, which only
+    /// play and record wait out after their last reading, the entries sum to the old 12 x 100 ms.
+    /// Stop returns after its last reading and sleeps 11 of them, as it always did.
+    static let verifyPollSleepNanoseconds: [UInt64] = [
+        10_000_000, 20_000_000, 40_000_000, 80_000_000, 130_000_000, 130_000_000,
+        130_000_000, 130_000_000, 130_000_000, 130_000_000, 170_000_000, 100_000_000,
+    ]
     static let supportedTempoRange: ClosedRange<Double> = 5.0...999.0
 
     static let tool = Tool(
@@ -303,7 +313,7 @@ struct TransportDispatcher: OperationTraceDispatching {
             let liveRefresh = await ResourceHandlers.readLiveTransportState(router: router)
             guard let liveState = liveRefresh.state else {
                 refreshError = liveRefresh.errorCode
-                if attempt < 12 { await sleep(100_000_000) }
+                if attempt < 12 { await sleep(Self.verifyPollSleepNanoseconds[attempt - 1]) }
                 continue
             }
 
@@ -319,7 +329,7 @@ struct TransportDispatcher: OperationTraceDispatching {
                 return toolTextResult(HonestContract.encodeStateA(extras: observedExtras))
             }
 
-            if attempt < 12 { await sleep(100_000_000) }
+            if attempt < 12 { await sleep(Self.verifyPollSleepNanoseconds[attempt - 1]) }
         }
 
         guard let afterState else {
@@ -1115,7 +1125,7 @@ struct TransportDispatcher: OperationTraceDispatching {
         let writePayload = jsonValue(from: writeResult.message)
         var attempts = 0
         var afterState: TransportState?
-        for _ in 0..<12 {
+        for attempt in 0..<12 {
             attempts += 1
             if let observed = await readTransportState(router: router) {
                 afterState = observed
@@ -1137,7 +1147,7 @@ struct TransportDispatcher: OperationTraceDispatching {
                     return toolTextResult(.success(HonestContract.encodeStateA(extras: extras)))
                 }
             }
-            await sleep(100_000_000)
+            await sleep(Self.verifyPollSleepNanoseconds[attempt])
         }
 
         guard writeResult.isSuccess else {

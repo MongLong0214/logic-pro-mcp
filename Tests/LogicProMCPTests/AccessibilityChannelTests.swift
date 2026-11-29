@@ -2804,6 +2804,44 @@ private func makeTempoSliderFixture(
     #expect((obj["observed"] as? Double) == 128)
 }
 
+@Test func testSetTempoTypedValueSeenOnceAndGoneIsNotStateA() async {
+    // TEMPO-01: the typed entry read as the requested tempo once and then went back to 120, so it
+    // never landed. The poll says so (false), and the answer must follow the poll, not the value it
+    // saw on the way: the fallbacks run and, finding 120, fail closed.
+    final class Phase: @unchecked Sendable { var returned = false; var served = false }
+    let phase = Phase()
+    let builder = FakeAXRuntimeBuilder()
+    let fixture = makeTempoSliderFixture(builder: builder, tempoValue: 120.0)
+    let recorder = ControlBarMouseRecorder()
+    recorder.onKeyEvent = { if $0 == 0x24 { phase.returned = true } }
+    let runtime = builder.makeLogicRuntime(
+        appElement: fixture.app,
+        attributeValueHandler: { element, attribute in
+            guard CFEqual(element, fixture.slider), attribute == kAXValueAttribute as String,
+                  phase.returned, !phase.served else { return nil }
+            phase.served = true
+            return .some(NSNumber(value: 144.0) as AnyObject)
+        },
+        setAttributeHandler: { _, _, _ in false },
+        performActionHandler: { _, _ in true }
+    )
+    let channel = makeAXBackedAccessibilityChannel(
+        builder: builder,
+        app: fixture.app,
+        logicRuntime: runtime,
+        controlBarMouseRuntime: recorder.runtime()
+    )
+
+    let result = await channel.execute(operation: "transport.set_tempo", params: ["tempo": "144"])
+
+    #expect(phase.served)
+    #expect(!result.isSuccess)
+    let obj = decodeAccessibilityJSON(result.message)
+    #expect(obj["state"] as? String != "A")
+    #expect(obj["error"] as? String == "readback_mismatch")
+    #expect((obj["observed"] as? Double) == 120)
+}
+
 @Test func testAccessibilityChannelImportMIDIFileReturnsErrorWhenTrackCountDoesNotIncrease() async throws {
     let tempFile = FileManager.default.temporaryDirectory
         .appendingPathComponent("LogicProMCP-import-mismatch-\(UUID().uuidString).mid")

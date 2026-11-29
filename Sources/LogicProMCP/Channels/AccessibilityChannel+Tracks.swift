@@ -2069,7 +2069,7 @@ extension AccessibilityChannel {
         // land, then go through the AX-native selection ladder (ADR-001: no
         // coordinate fallback — fail closed if every AX step is rejected).
         _ = processRuntime.activateLogicPro()
-        try? await Task.sleep(nanoseconds: 150_000_000)
+        _ = await awaitLogicFrontmost(processRuntime: processRuntime)
         var writeAttempted = false
         let outcome = AXLogicProElements.selectTrackOutcome(
             at: index,
@@ -2257,12 +2257,10 @@ extension AccessibilityChannel {
         }
 
         func pollMatched(deadlineMs: Int) -> Bool {
-            let deadline = Date().addingTimeInterval(Double(deadlineMs) / 1000.0)
-            repeat {
+            ReadbackPoll.until(bound: UInt32(max(0, deadlineMs)) * 1_000, confirm: false) {
                 if let after = readValue(), after == desired { return true }
-                usleep(40_000)
-            } while Date() < deadline
-            return false
+                return false
+            }
         }
 
         // #106 / ADR-001: coordinate-free per-op actuator ladder. Every rung
@@ -2460,10 +2458,61 @@ extension AccessibilityChannel {
     /// AXPress on the track-header Solo checkbox is a live no-op on Logic 12.3.
     static let trackSoloKeyCode: CGKeyCode = 1
 
-    static let logicFrontmostPollIntervalMicros: useconds_t = 100_000
-    static let logicFrontmostStabilityPollCount = 4
+    /// Frontmost and key-window conditions are polled this far apart and accepted on this many
+    /// consecutive positive reads. The bounds below are the fixed waits these polls replaced.
+    static let logicFrontmostPollIntervalMicros: useconds_t = 10_000
+    static let logicFrontmostStabilityPollCount = 2
     static let logicFrontmostStabilityTimeoutMicros: useconds_t = 2_000_000
     static let logicKeyWindowSettleMicros: useconds_t = 800_000
+    /// Polls until Logic's key window and keyboard focus are readable and safe, bounded by
+    /// `logicKeyWindowSettleMicros`. The condition is: Logic frontmost, an `AXFocusedWindow`
+    /// present, and the focused element reading as no text editor, on two consecutive polls.
+    /// Returns whether it was observed. It never decides whether a key may be posted: a false
+    /// return only means the bound was spent, and the caller's own gates (exclusive selection,
+    /// frontmost, `syntheticKeyFocusRefusal`) still run, so every refusal is unchanged.
+    @discardableResult
+    static func awaitLogicKeyWindowReady(
+        runtime: AXLogicProElements.Runtime,
+        processRuntime: ProcessUtils.Runtime,
+        sleepMicros: (useconds_t) -> Void
+    ) -> Bool {
+        func ready() -> Bool {
+            guard processRuntime.logicIsFrontmost(),
+                  let app = AXLogicProElements.appRoot(runtime: runtime),
+                  let _: AXUIElement = AXHelpers.getAttribute(
+                    app, kAXFocusedWindowAttribute, runtime: runtime.ax)
+            else { return false }
+            return readLogicKeyboardFocus(runtime: runtime).readsAsNoEditor
+        }
+        var consecutive = 0
+        var elapsed: useconds_t = 0
+        while true {
+            consecutive = ready() ? consecutive + 1 : 0
+            if consecutive >= logicFrontmostStabilityPollCount { return true }
+            if elapsed >= logicKeyWindowSettleMicros { return false }
+            sleepMicros(logicFrontmostPollIntervalMicros)
+            elapsed += logicFrontmostPollIntervalMicros
+        }
+    }
+
+    /// Async twin used before an AX selection: polls frontmost on two consecutive reads, bounded
+    /// by `bound`. A Logic already in front costs two reads and one poll step.
+    static func awaitLogicFrontmost(
+        processRuntime: ProcessUtils.Runtime,
+        bound: Duration = .milliseconds(150),
+        step: Duration = .milliseconds(10)
+    ) async -> Bool {
+        var consecutive = 0
+        var elapsed: Duration = .zero
+        while true {
+            consecutive = processRuntime.logicIsFrontmost() ? consecutive + 1 : 0
+            if consecutive >= logicFrontmostStabilityPollCount { return true }
+            if elapsed >= bound { return false }
+            try? await Task.sleep(for: step)
+            elapsed += step
+        }
+    }
+
     static let syntheticKeyRetryAttempts = 3
     static let syntheticKeyRetryPollMs = 600
     static let syntheticKeyRetrySettleMicros: useconds_t = 200_000
@@ -2700,12 +2749,10 @@ extension AccessibilityChannel {
                 runtime: runtime.ax
             )
         }
-        for attempt in 0..<4 {
+        return ReadbackPoll.until(bound: 240_000, step: 8_000, confirm: false) {
             let observed = headers.map { AXValueExtractors.extractSelectedState($0, runtime: runtime.ax) }
-            if observed == priorSelection { return true }
-            if attempt < 3 { usleep(80_000) }
+            return observed == priorSelection
         }
-        return false
     }
 
     /// Exclusive-select track 0, confirm a safe keyboard focus, then post ONLY the
@@ -2775,11 +2822,10 @@ extension AccessibilityChannel {
                 }
                 return anyPosted ? .postedNoFlip : .couldNotPost
             }
-            let deadline = Date().addingTimeInterval(Double(syntheticKeyRetryPollMs) / 1000.0)
-            repeat {
-                if armValue() == expected { return .flipped }   // transition observed after the post
-                usleep(40_000)
-            } while Date() < deadline
+            // transition observed after the post
+            if ReadbackPoll.until(bound: UInt32(syntheticKeyRetryPollMs) * 1_000, confirm: false, check: { armValue() == expected }) {
+                return .flipped
+            }
             if attempt < syntheticKeyRetryAttempts - 1 {
                 keyRuntime.sleepMicros(syntheticKeyRetrySettleMicros)
             }
@@ -2801,11 +2847,9 @@ extension AccessibilityChannel {
             ) else { return false }
             _ = AXHelpers.performAction(record, kAXPressAction, runtime: runtime.ax)
         }
-        for attempt in 0..<4 {
-            if transportRecordingState(runtime: runtime) == prior { return true }
-            if attempt < 3 { usleep(80_000) }
+        return ReadbackPoll.until(bound: 240_000, step: 8_000, confirm: false) {
+            transportRecordingState(runtime: runtime) == prior
         }
-        return false
     }
 
     typealias TrackToggleRung = (
@@ -2947,12 +2991,12 @@ extension AccessibilityChannel {
         guard AXLogicProElements.selectTrackOutcome(at: index, runtime: runtime,
             heldHeader: heldHeader, permittingWrite: permittingWrite, willWrite: willWrite) != .mixerUnsettled
         else { return false }
-        for attempt in 0..<4 {
-            guard permittingWrite?() ?? true else { return false }
-            if selectionIsExclusive(index: index, runtime: runtime) { return true }
-            if attempt < 3 { usleep(80_000) }
+        var permitted = true
+        let exclusive = ReadbackPoll.until(bound: 240_000, step: 8_000, confirm: false) {
+            guard permittingWrite?() ?? true else { permitted = false; return true }
+            return selectionIsExclusive(index: index, runtime: runtime)
         }
-        return false
+        return exclusive && permitted
     }
 
     /// Read-only exclusivity predicate: the target — and ONLY the target — is
@@ -2988,23 +3032,35 @@ extension AccessibilityChannel {
     ) -> RungRefusal? {
         _ = ProcessUtils.activateLogicPro(runtime: processRuntime)
 
+        // Frontmost is observed, not slept for: two consecutive positive reads, one poll step
+        // apart, with the old two-second ceiling. Once frontmost reads stable, the key window and
+        // keyboard focus are polled for with the same full 800 ms bound the fixed wait had, and
+        // the poll returns as soon as they read ready. That wait is never cut short by what is left
+        // of the ceiling, so a key window that appears just after the ceiling is still seen before
+        // the checks below run. Its sleeps are counted against the ceiling, so a Logic that keeps
+        // losing the front cannot repeat it for ever: the worst case is the two-second ceiling
+        // plus one last full key-window wait. The key is only ever posted after the checks below
+        // succeed.
         var stablePolls = 0
         var elapsedMicros: useconds_t = 0
         var frontmostSettled = false
         while elapsedMicros < logicFrontmostStabilityTimeoutMicros {
             stablePolls = processRuntime.logicIsFrontmost() ? stablePolls + 1 : 0
-            sleepMicros(logicFrontmostPollIntervalMicros)
-            elapsedMicros += logicFrontmostPollIntervalMicros
-            if stablePolls == logicFrontmostStabilityPollCount {
-                guard processRuntime.logicIsFrontmost() else {
-                    stablePolls = 0
-                    continue
-                }
-                sleepMicros(logicKeyWindowSettleMicros)
+            if stablePolls >= logicFrontmostStabilityPollCount {
+                _ = awaitLogicKeyWindowReady(
+                    runtime: runtime, processRuntime: processRuntime,
+                    sleepMicros: { micros in
+                        sleepMicros(micros)
+                        elapsedMicros += micros
+                    }
+                )
                 frontmostSettled = processRuntime.logicIsFrontmost()
                 if frontmostSettled { break }
                 stablePolls = 0
+                if elapsedMicros >= logicFrontmostStabilityTimeoutMicros { break }
             }
+            sleepMicros(logicFrontmostPollIntervalMicros)
+            elapsedMicros += logicFrontmostPollIntervalMicros
         }
         guard frontmostSettled else { return logicNotFrontmostRefusal(index: index) }
         guard confirmExclusiveSelection(index: index, runtime: runtime) else {

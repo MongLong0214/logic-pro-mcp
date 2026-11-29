@@ -196,6 +196,13 @@ enum AXValueExtractors {
             // contract.
             return min(max(value, 0.0), 1.0)
         }
+        return logicMixerFaderValue(raw: value, range: range)
+    }
+
+    /// The public volume contract for ONE raw slider reading and a usable range. A caller that
+    /// judges a landing on a raw value and reports a public one must derive both from the same
+    /// reading, so this takes the raw value instead of reading the slider again.
+    static func logicMixerFaderValue(raw value: Double, range: SliderRange) -> Double {
         let position = min(max((value - range.min) / (range.max - range.min), 0.0), 1.0)
         guard isLogicMixerRawFaderRange(range) else {
             return position
@@ -272,6 +279,11 @@ enum AXValueExtractors {
     /// `extractCenteredSliderValue` can't be used here.
     static func headerPanContract(_ element: AXUIElement, range: SliderRange, runtime: AXHelpers.Runtime = .production) -> Double? {
         guard let raw = extractSliderValue(element, runtime: runtime) else { return nil }
+        return headerPanContract(raw: raw, range: range)
+    }
+
+    /// `headerPanContract` for one raw reading already taken.
+    static func headerPanContract(raw: Double, range: SliderRange) -> Double? {
         let center = (range.min + range.max) / 2.0
         let half = (range.max - range.min) / 2.0
         guard half > 0 else { return nil }
@@ -291,11 +303,21 @@ enum AXValueExtractors {
               range.max > 0.0 else {
             return extractNormalizedSliderValue(element, runtime: runtime)
         }
+        return centeredSliderValue(raw: value, range: range)
+    }
+
+    /// `extractCenteredSliderValue` for one raw reading and a range that straddles zero.
+    static func centeredSliderValue(raw value: Double, range: SliderRange) -> Double {
         if value == 0.0 { return 0.0 }
         if value < 0.0 {
             return max(value / abs(range.min), -1.0)
         }
         return min(value / range.max, 1.0)
+    }
+
+    /// `extractNormalizedSliderValue` for one raw reading and a usable range.
+    static func normalizedSliderValue(raw value: Double, range: SliderRange) -> Double {
+        min(max((value - range.min) / (range.max - range.min), 0.0), 1.0)
     }
 
 
