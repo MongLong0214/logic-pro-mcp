@@ -764,7 +764,8 @@ struct Issue291AssignedSendMenuTests {
         default: after = []
         }
         let restored = geometry(after).hasSameScrollPosition(as: before)
-        #expect(restored == (fault == "inserted" || fault == "appended"), "\(fault)")
+        if fault == "inserted" || fault == "appended" { #expect(restored, "\(fault)") }
+        else { #expect(!restored, "\(fault) must not read as restored") }
     }
 
     @Test("A resource-only Send removal requires its retained original-header pair and writes nothing without it")
