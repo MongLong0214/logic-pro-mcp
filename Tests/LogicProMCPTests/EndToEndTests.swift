@@ -658,6 +658,14 @@ func testE2ESystemHealthReturnsValidJSON() async {
 }
 
 @Test(processInspectionUnavailableInSandbox)
+func testE2ESystemHealthCarriesServerVersionAndPid() async {
+    let h = await makeE2EHandlers()
+    let json = e2eJSON(e2eText(await e2eCall(h, tool: "logic_system", command: "health")))
+    #expect(json?["server_version"] as? String == ServerConfig.serverVersion)
+    #expect(json?["pid"] as? Int == Int(ProcessInfo.processInfo.processIdentifier))
+}
+
+@Test(processInspectionUnavailableInSandbox)
 func testE2ESystemHealthChannelsArrayIsComplete() async {
     let h = await makeE2EHandlers()
     let r = await e2eCall(h, tool: "logic_system", command: "health")

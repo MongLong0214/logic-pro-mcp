@@ -2281,4 +2281,163 @@ struct CoordFreeTrackToggleTests {
         #expect(key.keyEvents.isEmpty)
         #expect(f.builder.actionCalls.isEmpty)
     }
+
+    // MARK: - Focus waits are polls, not sleeps
+
+    private final class SleepLog: @unchecked Sendable {
+        var calls: [useconds_t] = []
+        var onSleep: ((Int) -> Void)?
+        var total: Int { calls.reduce(0) { $0 + Int($1) } }
+        func sleep(_ micros: useconds_t) {
+            calls.append(micros)
+            onSleep?(calls.count)
+        }
+    }
+
+    /// A fixture whose app answers an AXFocusedWindow, so the key window reads as present.
+    private func makeKeyWindowFixture(withWindow: Bool = true) -> (ToggleFixture, AXUIElement, AXLogicProElements.Runtime) {
+        let f = makeToggleFixture()
+        let window = f.builder.element(9500)
+        if withWindow { f.builder.setAttribute(f.app, kAXFocusedWindowAttribute as String, window) }
+        let logic = f.builder.makeLogicRuntime(appElement: f.app, setAttributeHandler: nil, performActionHandler: nil)
+        return (f, window, logic)
+    }
+
+    @Test("key-window wait exits after two reads when the window and focus already hold")
+    func keyWindowWaitExitsEarlyWhenConditionAlreadyHolds() {
+        let (_, _, logic) = makeKeyWindowFixture()
+        let log = SleepLog()
+        let ready = AccessibilityChannel.awaitLogicKeyWindowReady(
+            runtime: logic, processRuntime: noopProcessRuntime(), sleepMicros: log.sleep)
+        #expect(ready)
+        #expect(log.calls == [AccessibilityChannel.logicFrontmostPollIntervalMicros])
+    }
+
+    @Test("key-window wait keeps polling until the window appears, within the old bound")
+    func keyWindowWaitWaitsUntilConditionHolds() {
+        let (f, window, logic) = makeKeyWindowFixture(withWindow: false)
+        let log = SleepLog()
+        log.onSleep = { n in
+            if n == 3 { f.builder.setAttribute(f.app, kAXFocusedWindowAttribute as String, window) }
+        }
+        let ready = AccessibilityChannel.awaitLogicKeyWindowReady(
+            runtime: logic, processRuntime: noopProcessRuntime(), sleepMicros: log.sleep)
+        #expect(ready)
+        #expect(log.calls.count == 4)
+        #expect(log.total < Int(AccessibilityChannel.logicKeyWindowSettleMicros))
+    }
+
+    @Test("key-window wait spends exactly the old 800 ms and reports not-ready when the window never comes")
+    func keyWindowWaitIsBoundedByTheOldSettle() {
+        let (_, _, logic) = makeKeyWindowFixture(withWindow: false)
+        let log = SleepLog()
+        let ready = AccessibilityChannel.awaitLogicKeyWindowReady(
+            runtime: logic, processRuntime: noopProcessRuntime(), sleepMicros: log.sleep)
+        #expect(!ready)
+        #expect(log.total == Int(AccessibilityChannel.logicKeyWindowSettleMicros))
+    }
+
+    @Test("key-window wait is never satisfied by a focused text field")
+    func keyWindowWaitRefusesATextFieldFocus() {
+        let (f, _, logic) = makeKeyWindowFixture()
+        let field = f.builder.element(9501)
+        f.builder.setAttribute(field, kAXRoleAttribute as String, kAXTextFieldRole as String)
+        f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, field)
+        let log = SleepLog()
+        let ready = AccessibilityChannel.awaitLogicKeyWindowReady(
+            runtime: logic, processRuntime: noopProcessRuntime(), sleepMicros: log.sleep)
+        #expect(!ready)
+        #expect(log.total == Int(AccessibilityChannel.logicKeyWindowSettleMicros))
+    }
+
+    @Test("frontmost + key-window gate costs two poll steps when Logic is already ready")
+    func exclusiveSelectionGateIsCheapWhenAlreadyFrontmost() {
+        let (_, _, logic) = makeKeyWindowFixture()
+        let log = SleepLog()
+        let refusal = AccessibilityChannel.confirmExclusiveSelectionRefusal(
+            index: 0, runtime: logic, processRuntime: noopProcessRuntime(), sleepMicros: log.sleep)
+        #expect(refusal == nil)
+        #expect(log.total <= 3 * Int(AccessibilityChannel.logicFrontmostPollIntervalMicros))
+    }
+
+    @Test("frontmost gate waits through not-frontmost reads and then proceeds")
+    func exclusiveSelectionGateWaitsForFrontmost() {
+        let (_, _, logic) = makeKeyWindowFixture()
+        let frontmost = FrontmostProbe(falseReads: 5)
+        let log = SleepLog()
+        let refusal = AccessibilityChannel.confirmExclusiveSelectionRefusal(
+            index: 0, runtime: logic,
+            processRuntime: noopProcessRuntime(logicIsFrontmost: { frontmost.read() }),
+            sleepMicros: log.sleep)
+        #expect(refusal == nil)
+        #expect(log.calls.count >= 6)
+    }
+
+    @Test("frontmost gate refuses logic_not_frontmost after the old two-second bound, never earlier")
+    func exclusiveSelectionGateRefusesAtTheOldBound() {
+        let (_, _, logic) = makeKeyWindowFixture()
+        let log = SleepLog()
+        let refusal = AccessibilityChannel.confirmExclusiveSelectionRefusal(
+            index: 0, runtime: logic,
+            processRuntime: noopProcessRuntime(logicIsFrontmost: { false }), sleepMicros: log.sleep)
+        #expect(refusal?.error == .logicNotFrontmost)
+        #expect(log.total == Int(AccessibilityChannel.logicFrontmostStabilityTimeoutMicros))
+    }
+
+    @Test("frontmost gate is bounded when Logic is frontmost only briefly and keeps losing the front")
+    func exclusiveSelectionGateCeilingCoversTheKeyWindowWait() {
+        // FOCUS-01: Logic is in front for 20 ms of every 820 ms. Each short front starts the
+        // key-window wait, and that wait used to run its full 800 ms outside the two-second
+        // ceiling, cycle after cycle (82 s of sleeps). The wait is still given its full 800 ms,
+        // but its sleeps count against the ceiling: the worst case is the ceiling plus one last
+        // full wait. The time is the sum of the sleeps.
+        let (_, _, logic) = makeKeyWindowFixture()
+        let log = SleepLog()
+        let refusal = AccessibilityChannel.confirmExclusiveSelectionRefusal(
+            index: 0, runtime: logic,
+            processRuntime: noopProcessRuntime(logicIsFrontmost: { log.total % 820_000 < 20_000 }),
+            sleepMicros: log.sleep)
+        #expect(refusal?.error == .logicNotFrontmost)
+        let worstCase = Int(AccessibilityChannel.logicFrontmostStabilityTimeoutMicros
+            + AccessibilityChannel.logicKeyWindowSettleMicros)
+        #expect(log.total <= worstCase)
+        #expect(log.total >= Int(AccessibilityChannel.logicFrontmostStabilityTimeoutMicros))
+    }
+
+    @Test("a key window that appears just after the two-second ceiling is still seen before the gate grants permission")
+    func exclusiveSelectionGateWaitsOutTheKeyWindowAfterTheCeiling() {
+        // FOCUS-02: Logic reads frontmost from 1.9 s, and its key window becomes readable at
+        // 2.2 s. The key-window wait keeps its own full 800 ms bound, so readiness is observed
+        // (the poll returned true) before permission is given, not cut off at the 2 s ceiling.
+        let (f, window, logic) = makeKeyWindowFixture(withWindow: false)
+        let log = SleepLog()
+        log.onSleep = { _ in
+            if log.total >= 2_200_000 {
+                f.builder.setAttribute(f.app, kAXFocusedWindowAttribute as String, window)
+            }
+        }
+        let refusal = AccessibilityChannel.confirmExclusiveSelectionRefusal(
+            index: 0, runtime: logic,
+            processRuntime: noopProcessRuntime(logicIsFrontmost: { log.total >= 1_900_000 }),
+            sleepMicros: log.sleep)
+        #expect(refusal == nil)
+        #expect(log.total >= 2_200_000, "permission was given at \(log.total) us, before the key window was readable")
+    }
+
+    @Test("awaitLogicFrontmost exits at once when already frontmost, waits when not, and gives up at the bound")
+    func selectFrontmostWaitContract() async {
+        let already = await AccessibilityChannel.awaitLogicFrontmost(
+            processRuntime: noopProcessRuntime(), bound: .milliseconds(150), step: .milliseconds(10))
+        #expect(already)
+        let late = FrontmostProbe(falseReads: 4)
+        let eventually = await AccessibilityChannel.awaitLogicFrontmost(
+            processRuntime: noopProcessRuntime(logicIsFrontmost: { late.read() }),
+            bound: .milliseconds(150), step: .milliseconds(10))
+        #expect(eventually)
+        #expect(late.checks == 6)
+        let never = await AccessibilityChannel.awaitLogicFrontmost(
+            processRuntime: noopProcessRuntime(logicIsFrontmost: { false }),
+            bound: .milliseconds(30), step: .milliseconds(10))
+        #expect(!never)
+    }
 }

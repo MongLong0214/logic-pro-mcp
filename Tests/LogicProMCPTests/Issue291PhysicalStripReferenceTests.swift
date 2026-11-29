@@ -1383,6 +1383,41 @@ struct Issue291PhysicalStripReferenceTests {
         }
     }
 
+    /// MIXER-02: the final sample of a physical write is one value read. A strip that leaves the
+    /// Mixer while that read is in flight still answers with its last value, so ownership is
+    /// checked again after the read, without reading the value a second time.
+    @Test func physicalVolumeThatLeavesTheMixerDuringTheDecidingSampleIsNotStateA() throws {
+        final class Reads: @unchecked Sendable { var count = 0 }
+        func run(leaveAtRead: Int?) throws -> (state: String?, reads: Int) {
+            let fixture = try Fixture()
+            let reads = Reads()
+            fixture.onAttributeRead = { element, attribute in
+                guard CFEqual(element, fixture.volumes[0]), attribute == kAXValueAttribute as String else { return }
+                reads.count += 1
+                if reads.count == leaveAtRead { fixture.b.setChildren(fixture.mixer, [fixture.strips[1]]) }
+            }
+            let runtime = fixture.logic
+            let binding = AXMixerStripBinding.Binding(
+                window: fixture.window, mixer: fixture.mixer, strip: fixture.strips[0],
+                document: fixture.bundle.absoluteString)
+            let requested = AXValueExtractors.logicMixerFaderPositionToContract(110.0 / 233.0)
+            let result = AXMixerStripBinding.$current.withValue(binding) {
+                AccessibilityChannel.defaultSetMixerValue(
+                    params: ["index": "0", "value": "\(requested)"], target: .volume, runtime: runtime)
+            }
+            let body = try #require(try JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])
+            return (body["state"] as? String, reads.count)
+        }
+        // Dry run: the strip stays, the write lands, and the number of value reads is known. The
+        // last of them is the deciding sample.
+        let dry = try run(leaveAtRead: nil)
+        #expect(dry.state == "A", "the dry run must be State A for the next run to mean anything")
+        #expect(dry.reads >= 3)
+        let left = try run(leaveAtRead: dry.reads)
+        #expect(left.reads == dry.reads, "the second run must follow the same reads")
+        #expect(left.state != "A")
+    }
+
     @Test func publishedReferenceSurvivesSamePhysicalStripReorderForOutput() async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture()

@@ -1,0 +1,201 @@
+@preconcurrency import ApplicationServices
+import Foundation
+import Testing
+@testable import LogicProMCP
+
+// #1606: mixer.set_volume spent most of its time in fixed sleeps and in a whole-window header walk.
+// These tests pin the replacement: a settle that does not wait for a value that has already
+// moved but still waits out a slow one. The header-fader cache that was part of this change is gone:
+// every call locates the fader in the current window again.
+
+@Suite("Issue1606 set_volume latency")
+struct Issue1606SetVolumeLatencyTests {
+    @Test("settle returns at once when the value already moved")
+    func settleExitsEarly() {
+        var sleeps: [UInt32] = []
+        let value = MixerSettle.read(after: 10, sleep: { sleeps.append($0) }, read: { 20 })
+        #expect(value == 20)
+        // One confirming read a step later, nothing more.
+        #expect(sleeps == [2_000])
+    }
+
+    @Test("settle waits for a slow value and stops when it arrives")
+    func settleWaitsForSlowValue() {
+        var sleeps: [UInt32] = []
+        var reads = 0
+        let value = MixerSettle.read(after: 10, sleep: { sleeps.append($0) }, read: {
+            reads += 1
+            return reads < 5 ? 10 : 20
+        })
+        #expect(value == 20)
+        #expect(sleeps.count == 5)
+    }
+
+    @Test("settle gives up at the bound and reports the unchanged value")
+    func settleStopsAtBound() {
+        var slept: UInt32 = 0
+        let value = MixerSettle.read(after: 10, step: 2_000, bound: 25_000, sleep: { slept += $0 }, read: { 10 })
+        #expect(value == 10)
+        #expect(slept >= 25_000 && slept <= 26_000)
+    }
+
+    @Test("settle passes a failed read through")
+    func settleNilRead() {
+        #expect(MixerSettle.read(after: 10, sleep: { _ in }, read: { nil }) == nil)
+    }
+
+    @Test("settle does not accept a value that passes through and moves on")
+    func settleRejectsTransient() {
+        var reads = [20.0, 30.0, 30.0]
+        let value = MixerSettle.read(after: 10, sleep: { _ in }, read: { reads.count > 1 ? reads.removeFirst() : reads[0] })
+        #expect(value == 30)
+    }
+
+    @Test("settle accepts a changed value only after a second agreeing read")
+    func settleNeedsConfirmingRead() {
+        var sleeps = 0
+        let value = MixerSettle.read(after: 10, sleep: { _ in sleeps += 1 }, read: { 20 })
+        #expect(value == 20)
+        #expect(sleeps == 1)
+    }
+
+    @Test("settle keeps polling a changing value to the bound, then returns the last read")
+    func settleChangingToBound() {
+        var n = 0.0
+        var slept: UInt32 = 0
+        let value = MixerSettle.read(after: 10, step: 2_000, bound: 25_000, sleep: { slept += $0 }, read: { n += 1; return 100 + n })
+        #expect(slept <= 27_000)
+        #expect(value == 100 + n)
+    }
+
+    private final class Scripted: @unchecked Sendable {
+        var script: [Double] = []
+        var rest: Double
+        init(rest: Double) { self.rest = rest }
+        func next() -> Double { script.isEmpty ? rest : script.removeFirst() }
+    }
+
+    private func runVolume(transient: Bool) throws -> [String: Any] {
+        let range = AXValueExtractors.SliderRange(min: 0, max: 200)
+        let target = AXValueExtractors.logicMixerFaderContractToRaw(0.5, range: range)
+        let start = target - 40
+        let b = FakeAXRuntimeBuilder()
+        let app = b.element(1_606_100), window = b.element(1_606_101)
+        b.setAttribute(app, kAXMainWindowAttribute as String, window)
+        let rail = b.element(1_606_110)
+        b.setAttribute(rail, kAXRoleAttribute as String, kAXListRole as String)
+        b.setAttribute(rail, kAXIdentifierAttribute as String, "Track Headers")
+        let header = b.element(1_606_120), slider = b.element(1_606_121)
+        b.setAttribute(header, kAXRoleAttribute as String, kAXLayoutItemRole as String)
+        b.setAttribute(slider, kAXRoleAttribute as String, kAXSliderRole as String)
+        b.setAttribute(slider, kAXDescriptionAttribute as String, "Volume")
+        b.setAttribute(slider, kAXMinValueAttribute as String, 0.0)
+        b.setAttribute(slider, kAXMaxValueAttribute as String, 200.0)
+        b.setChildren(header, [slider]); b.setChildren(rail, [header]); b.setChildren(window, [rail])
+        // The slider reads `start`; after an increment it passes through the target once and, in the
+        // transient case, settles ten raw units past it; otherwise it settles on the target.
+        let state = Scripted(rest: start)
+        let runtime = b.makeLogicRuntime(
+            appElement: app,
+            attributeValueHandler: { element, attribute in
+                guard CFEqual(element, slider), attribute == kAXValueAttribute as String else { return nil }
+                return .some(NSNumber(value: state.next()) as AnyObject)
+            },
+            setAttributeHandler: { _, _, _ in true },
+            performActionHandler: { element, action in
+                if CFEqual(element, slider), action == kAXIncrementAction as String {
+                    state.rest = transient ? target + 10 : target
+                    state.script = [target]
+                }
+                return true
+            })
+        let result = AccessibilityChannel.defaultSetMixerValue(
+            params: ["index": "0", "value": "0.5"], target: .volume, runtime: runtime)
+        return try #require(try JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])
+    }
+
+    @Test("a value that settles on the target is State A")
+    func settledOnTargetIsA() throws {
+        let body = try runVolume(transient: false)
+        #expect(body["state"] as? String == "A")
+        let verified = try #require(body["verified"] as? Bool)
+        #expect(verified)
+    }
+
+    @Test("a value that passes through the target and settles elsewhere is not State A")
+    func transientThroughTargetIsNotA() throws {
+        let body = try runVolume(transient: true)
+        #expect(body["state"] as? String != "A")
+        let verified = (body["verified"] as? Bool) ?? false
+        #expect(!verified)
+    }
+    /// Runs one `set_volume` to 0.5 on a header fader that already sits on the target. The slider
+    /// answers `reading(n, target)` to its n-th value read (1-based): reads 1 to 3 belong to the
+    /// opening reads (before value, start position, fine-phase guard) and the later ones are the
+    /// final verification, whatever shape it has.
+    private func runVolumeAtTarget(
+        _ reading: @escaping @Sendable (Int, Double) -> Double
+    ) throws -> (body: [String: Any], target: Double, range: AXValueExtractors.SliderRange) {
+        let range = AXValueExtractors.SliderRange(min: 0, max: 200)
+        let target = AXValueExtractors.logicMixerFaderContractToRaw(0.5, range: range)
+        let b = FakeAXRuntimeBuilder()
+        let app = b.element(1_606_200), window = b.element(1_606_201)
+        b.setAttribute(app, kAXMainWindowAttribute as String, window)
+        let rail = b.element(1_606_210)
+        b.setAttribute(rail, kAXRoleAttribute as String, kAXListRole as String)
+        b.setAttribute(rail, kAXIdentifierAttribute as String, "Track Headers")
+        let header = b.element(1_606_220), slider = b.element(1_606_221)
+        b.setAttribute(header, kAXRoleAttribute as String, kAXLayoutItemRole as String)
+        b.setAttribute(slider, kAXRoleAttribute as String, kAXSliderRole as String)
+        b.setAttribute(slider, kAXDescriptionAttribute as String, "Volume")
+        b.setAttribute(slider, kAXMinValueAttribute as String, 0.0)
+        b.setAttribute(slider, kAXMaxValueAttribute as String, 200.0)
+        b.setChildren(header, [slider]); b.setChildren(rail, [header]); b.setChildren(window, [rail])
+        final class Counter: @unchecked Sendable { var reads = 0 }
+        let counter = Counter()
+        let runtime = b.makeLogicRuntime(
+            appElement: app,
+            attributeValueHandler: { element, attribute in
+                guard CFEqual(element, slider), attribute == kAXValueAttribute as String else { return nil }
+                counter.reads += 1
+                return .some(NSNumber(value: reading(counter.reads, target)) as AnyObject)
+            },
+            setAttributeHandler: { _, _, _ in true },
+            performActionHandler: { _, _ in true })
+        let result = AccessibilityChannel.defaultSetMixerValue(
+            params: ["index": "0", "value": "0.5"], target: .volume, runtime: runtime)
+        let body = try #require(try JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])
+        return (body, target, range)
+    }
+
+    /// The public value a receipt reports must be the one its raw reading converts to.
+    private func expectCoherent(_ body: [String: Any], range: AXValueExtractors.SliderRange) {
+        guard let raw = body["observed_raw"] as? Double, let observed = body["observed"] as? Double else { return }
+        #expect(abs(observed - AXValueExtractors.logicMixerFaderValue(raw: raw, range: range)) < 1e-9,
+                "observed \(observed) does not belong to observed_raw \(raw)")
+    }
+
+    @Test("a slider that alternates between the target and ten units off is not State A and reports one position")
+    func alternatingFinalReadsAreNotA() throws {
+        // MIXER-01: target, target + 10, target, target + 10 ... Two reads per sample used to pair a
+        // raw reading of the target with a public value of the other position.
+        let run = try runVolumeAtTarget { n, target in n < 4 || n % 2 == 0 ? target : target + 10 }
+        #expect(run.body["state"] as? String != "A")
+        let verified = (run.body["verified"] as? Bool) ?? false
+        #expect(!verified)
+        expectCoherent(run.body, range: run.range)
+    }
+
+    @Test("a slider that is on the target for one sample and then moves off is not State A")
+    func finalConfirmationCannotBeBypassed() throws {
+        // The first final sample reads the target; every later read is ten units off. Believing the
+        // first sample (no second agreeing sample) would answer State A here.
+        let run = try runVolumeAtTarget { n, target in n <= 4 ? target : target + 10 }
+        #expect(run.body["state"] as? String != "A")
+        let verified = (run.body["verified"] as? Bool) ?? false
+        #expect(!verified)
+        expectCoherent(run.body, range: run.range)
+        let raw = try #require(run.body["observed_raw"] as? Double)
+        #expect(abs(raw - (run.target + 10)) < 1e-9, "the verdict must be on where the slider settled")
+    }
+}
