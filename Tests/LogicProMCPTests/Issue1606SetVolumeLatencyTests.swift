@@ -135,6 +135,7 @@ struct Issue1606SetVolumeLatencyTests {
     /// final verification, whatever shape it has.
     private func runVolumeAtTarget(
         maxValueFromRead: (read: Int, max: Double)? = nil,
+        batch: (@Sendable (_ call: Int, _ target: Double) -> MixerRangeTestSupport.BatchAnswer)? = nil,
         _ reading: @escaping @Sendable (Int, Double) -> Double
     ) throws -> (body: [String: Any], target: Double, range: AXValueExtractors.SliderRange, reads: Int) {
         let range = AXValueExtractors.SliderRange(min: 0, max: 200)
@@ -169,8 +170,19 @@ struct Issue1606SetVolumeLatencyTests {
             },
             setAttributeHandler: { _, _, _ in true },
             performActionHandler: { _, _ in true })
+        let calls = MixerRangeTestSupport.BatchCalls()
+        var sliderBatch: (@Sendable (AXUIElement, [String]) -> Result<[AnyObject], AXHelpers.AXStatusError>)? = nil
+        if let answer = batch {
+            sliderBatch = { element, names in
+                guard CFEqual(element, slider), names == MixerRangeTestSupport.sliderAttributes else {
+                    return .failure(AXHelpers.AXStatusError(raw: AXError.cannotComplete.rawValue))
+                }
+                calls.count += 1
+                return MixerRangeTestSupport.batchResult(answer(calls.count, target))
+            }
+        }
         let result = AccessibilityChannel.defaultSetMixerValue(
-            params: ["index": "0", "value": "0.5"], target: .volume, runtime: runtime)
+            params: ["index": "0", "value": "0.5"], target: .volume, runtime: runtime, sliderBatch: sliderBatch)
         let body = try #require(try JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])
         return (body, target, range, counter.reads)
     }
@@ -222,5 +234,38 @@ struct Issue1606SetVolumeLatencyTests {
         let live = AXValueExtractors.SliderRange(min: 0, max: 233)
         #expect(abs(observed - AXValueExtractors.logicMixerFaderValue(raw: raw, range: live)) < 1e-9,
                 "observed \(observed) must come from the live scale")
+    }
+    @Test("a header volume whose minimum changes within the final samples is not State A")
+    func headerVolumeEndpointChangeWithinTheFinalSamplesIsNotA() throws {
+        // MIXER-RANGE-01: the slider's own per-attribute reads keep answering 0...200 (a lagging
+        // view), the one batched message answers what the slider is now. From the second final
+        // sample on its minimum is 20, so the same raw value is another public value.
+        let dry = try runVolumeAtTarget(batch: { _, target in .snapshot(raw: target, min: 0, max: 200) }) { _, target in target }
+        #expect(dry.body["state"] as? String == "A", "the dry run must be State A: \(dry.body)")
+        let run = try runVolumeAtTarget(batch: { call, target in
+            .snapshot(raw: target, min: call >= 2 ? 20 : 0, max: 200) }) { _, target in target }
+        #expect(run.body["state"] as? String != "A", "\(run.body)")
+        #expect(run.body["range_changed"] as? Bool == true)
+        #expect(run.body["reached_target"] as? Bool == false)
+        let raw = try #require(run.body["observed_raw"] as? Double)
+        let observed = try #require(run.body["observed"] as? Double)
+        let live = AXValueExtractors.SliderRange(min: 20, max: 200)
+        #expect(abs(observed - AXValueExtractors.logicMixerFaderValue(raw: raw, range: live)) < 1e-9)
+    }
+
+    @Test("a header volume on alternating scales in the final samples does not settle")
+    func headerVolumeAlternatingScalesDoNotSettle() throws {
+        let run = try runVolumeAtTarget(batch: { call, target in
+            .snapshot(raw: target, min: 0, max: call % 2 == 1 ? 233 : 200) }) { _, target in target }
+        #expect(run.body["state"] as? String != "A", "\(run.body)")
+    }
+
+    @Test("a header volume whose slider reports a non-finite maximum keeps its State B receipt")
+    func headerVolumeNonFiniteMaximumKeepsTheReceipt() throws {
+        let run = try runVolumeAtTarget(batch: { _, target in .snapshot(raw: target, min: 0, max: .infinity) }) { _, target in target }
+        #expect(run.body["error"] as? String != "honest_contract_encode_failed", "\(run.body)")
+        #expect(run.body["state"] as? String == "B")
+        #expect(run.body["reason"] as? String == "readback_unavailable")
+        #expect(run.body["range_unusable"] as? Bool == true)
     }
 }

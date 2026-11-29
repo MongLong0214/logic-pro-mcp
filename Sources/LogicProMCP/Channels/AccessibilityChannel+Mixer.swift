@@ -300,7 +300,12 @@ extension AccessibilityChannel {
     static func defaultSetMixerValue(
         params: [String: String],
         target: MixerTarget,
-        runtime: AXLogicProElements.Runtime = .production
+        runtime: AXLogicProElements.Runtime = .production,
+        // The batched read the final samples use (value, minimum and maximum in one message).
+        // Production leaves it nil and uses the runtime's own `AXUIElementCopyMultipleAttributeValues`;
+        // it is a seam so a test can script that one message without changing how every other
+        // lookup in the runtime reads.
+        sliderBatch: (@Sendable (AXUIElement, [String]) -> Result<[AnyObject], AXHelpers.AXStatusError>)? = nil
     ) -> ChannelResult {
         // Accept both `value` (legacy) and `volume`/`pan` (dispatcher-side aliases)
         // — same contract-drift class of bug as transport.set_tempo's bpm/tempo.
@@ -457,7 +462,7 @@ extension AccessibilityChannel {
             ))
         }
         guard let range = AXValueExtractors.extractSliderRange(slider, runtime: runtime.ax),
-              range.max > range.min else {
+              range.min.isFinite, range.max.isFinite, range.max > range.min else {
             return .error(HonestContract.encodeStateC(
                 error: .readbackUnavailable,
                 hint: "\(label) slider for \(physical == nil ? "track" : "Mixer strip") \(position) exposes no AX range",
@@ -519,12 +524,46 @@ extension AccessibilityChannel {
             }
         }
 
-        /// The slider's live range, retried like the value reads: a dropped read is the absence of
-        /// an answer, not a different scale.
-        func readLiveRange() -> AXValueExtractors.SliderRange? {
+        /// One coherent observation of the slider: its value and its range from ONE Accessibility
+        /// message (`AXUIElementCopyMultipleAttributeValues`), so the raw value and the scale it is
+        /// read on describe one slider state. Reads of value, minimum and maximum in separate
+        /// calls can straddle a change of the range. `nil` is no usable observation: the batch
+        /// failed, returned fewer than three values, or carried an AX error or a non-number for
+        /// one of them. A non-finite bound is reported as a missing range, never as a number.
+        /// Only a runtime that has no batch seam at all (a test double; the production runtime
+        /// always has it) falls back to separate reads.
+        struct SliderObservation {
+            let raw: Double
+            let range: AXValueExtractors.SliderRange?
+        }
+        func observeSliderOnce() -> SliderObservation? {
+            guard controlIsCurrent() else { return nil }
+            let names = [kAXValueAttribute as String, kAXMinValueAttribute as String, kAXMaxValueAttribute as String]
+            guard let batch = sliderBatch ?? runtime.ax.attributeValuesResult else {
+                guard let raw = AXValueExtractors.extractSliderValue(slider, runtime: runtime.ax), raw.isFinite
+                else { return nil }
+                let live = AXValueExtractors.extractSliderRange(slider, runtime: runtime.ax)
+                return SliderObservation(raw: raw, range: live.flatMap { $0.min.isFinite && $0.max.isFinite ? $0 : nil })
+            }
+            guard case .success(let values) = batch(slider, names), values.count == names.count else { return nil }
+            func number(_ value: AnyObject) -> Double? {
+                if CFGetTypeID(value) == CFNullGetTypeID() { return nil }
+                if CFGetTypeID(value) == AXValueGetTypeID() { return nil }
+                return (value as? NSNumber)?.doubleValue
+            }
+            let rawValue: Double?
+            if let text = values[0] as? String { rawValue = Double(text) } else { rawValue = number(values[0]) }
+            guard let raw = rawValue, raw.isFinite else { return nil }
+            guard let low = number(values[1]), let high = number(values[2]), low.isFinite, high.isFinite else {
+                return SliderObservation(raw: raw, range: nil)
+            }
+            return SliderObservation(raw: raw, range: AXValueExtractors.SliderRange(min: low, max: high))
+        }
+        /// Retried like the value reads: a dropped read is the absence of an answer.
+        func observeSlider() -> SliderObservation? {
             var wait: UInt32 = 25_000
             for _ in 0..<4 {
-                if let live = AXValueExtractors.extractSliderRange(slider, runtime: runtime.ax) { return live }
+                if let observation = observeSliderOnce() { return observation }
                 usleep(wait)
                 wait *= 2
             }
@@ -650,21 +689,22 @@ extension AccessibilityChannel {
         var samplesTaken = 0
         let settleStart = ProcessInfo.processInfo.systemUptime
         while true {
-            let raw = readSlider()
-            // The range is read in the same cycle as the value. The scale the write was computed
+            // The value and the range come from one read. The scale the write was computed
             // against was read before actuation; a slider whose range changed since then maps the
-            // same raw value to a different public value, so the public value uses THIS range and
-            // a sample on another scale cannot be State A (below).
-            let liveRange = raw == nil ? nil : readLiveRange()
+            // same raw value to a different public value, so the public value uses THIS sample's
+            // range and a sample on another scale cannot be State A (below).
+            let observation = observeSlider()
             // Ownership is checked AFTER the read that decides the sample, without reading the
             // value again: a physical strip that left the Mixer while that read was in flight
             // still answered with its last value, and that answer is not evidence about the
             // control that was written. A sample whose control is no longer current has no
             // public value and cannot settle.
-            let owned = raw == nil || controlIsCurrent()
+            let owned = observation == nil || controlIsCurrent()
             let sample: FinalSample = (
-                raw: raw, range: liveRange,
-                contract: owned ? raw.flatMap { raw in liveRange.flatMap { contract(forRaw: raw, range: $0) } } : nil)
+                raw: observation?.raw, range: observation?.range,
+                contract: owned
+                    ? observation.flatMap { observed in observed.range.flatMap { contract(forRaw: observed.raw, range: $0) } }
+                    : nil)
             finalSample = sample
             samplesTaken += 1
             if let last = lastSample, sample.raw != nil, last.raw == sample.raw,
@@ -677,9 +717,16 @@ extension AccessibilityChannel {
             if samplesTaken >= 2, ProcessInfo.processInfo.systemUptime - settleStart >= 0.025 { break }
             usleep(2_000)
         }
-        // State A is for a write verified on the scale it was computed against.
-        // (A range that could not be read leaves no public value, which State A needs anyway.)
-        let scaleChanged = finalSample.range != nil && !sameScale(finalSample.range, range)
+        // The raw target and every movement judgment below are on the scale the write was computed
+        // for. They mean something only while the slider is still on that scale; on another scale,
+        // or when the final range is missing or unusable, the live raw position and the old raw
+        // target are not comparable, and nothing about reaching or moving toward the target is
+        // asserted.
+        let scaleComparable = sameScale(finalSample.range, range)
+        // A range that read, is finite and differs from the one the write was computed for.
+        let scaleChanged = finalSample.range != nil && !scaleComparable
+        // A sample with a value but no usable finite range (the receipt carries no number for it).
+        let rangeUnusable = finalSample.raw != nil && finalSample.range == nil
         let observedRaw = finalSample.raw
         let observedAfter = finalSample.contract
         if physical != nil, steps == 0, fineSteps == 0, !controlIsCurrent() {
@@ -693,14 +740,15 @@ extension AccessibilityChannel {
         var fineWriteMovedAway = false
         if let from = lastFineWriteFrom {
             if let raw = observedRaw {
-                fineWriteMovedAway = abs(raw - targetRaw) > abs(from - targetRaw)
+                // Across scales the live raw position cannot be compared with the old target.
+                fineWriteMovedAway = scaleComparable && abs(raw - targetRaw) > abs(from - targetRaw)
             } else {
                 fineWriteMovedAway = fineWriteReadMovingAway
             }
         }
         // One detent is ~10 raw units; "verified" means we converged to the
         // nearest AX-representable detent (within ~half a detent of target).
-        let convergedToNearestDetent = observedRaw.map { abs($0 - targetRaw) <= 6.0 } ?? false
+        let convergedToNearestDetent = scaleComparable && (observedRaw.map { abs($0 - targetRaw) <= 6.0 } ?? false)
 
         var baseExtras: [String: Any] = [
             "operation": operation,
@@ -719,7 +767,7 @@ extension AccessibilityChannel {
             "nudge_steps": steps,
             "fine_steps": fineSteps,
             // On a normalized slider rounding would call 0.6 and 0.9 one position, so only equality counts.
-            "reached_exact": observedRaw.map { rawUnitRange ? $0.rounded() == targetRaw.rounded() : $0 == targetRaw } ?? false,
+            "reached_exact": scaleComparable && (observedRaw.map { rawUnitRange ? $0.rounded() == targetRaw.rounded() : $0 == targetRaw } ?? false),
             // #685: `nudge_steps` alone is not checkable — a partial move and a complete one look
             // the same in it. These two are what a caller, a log or an evidence document needs to
             // see that the loop stopped short, without re-reading the fader to find out.
@@ -727,17 +775,24 @@ extension AccessibilityChannel {
             "reached_target": convergedToNearestDetent,
             "quantization_note": "Logic moves this fader in ~10-raw-unit detents, and an AXValue write moved it one raw unit on Logic 12.3.1; reached_exact says whether observed_raw is the whole raw position nearest the request.",
         ]
+        // The scale details belong to every non-A exit, the fine-write exit included. Only finite
+        // numbers are ever put in the receipt: a bound that did not read finite is `null`.
+        if scaleChanged || rangeUnusable {
+            baseExtras["range_at_write"] = ["min": range.min, "max": range.max]
+            baseExtras["range_observed"] = finalSample.range.map { ["min": $0.min, "max": $0.max] as [String: Any] } ?? NSNull()
+            if scaleChanged {
+                baseExtras["range_changed"] = true
+                baseExtras["reason_detail"] = "The slider's range was not the one the write was computed against when it was verified; observed is computed from the live range, nothing is asserted about reaching the target, and the write is not confirmed."
+            } else {
+                baseExtras["range_unusable"] = true
+                baseExtras["reason_detail"] = "The slider's range did not read as finite bounds when the write was verified, so no public value is reported and the write is not confirmed."
+            }
+        }
         if fineWriteMovedAway {
             baseExtras["reason_detail"] = observedRaw == nil
                 ? "An AXValue write was read moving the slider further from the target, and the fine phase stopped there without restoring it; the final read failed, so observed_raw is unknown."
                 : "An AXValue write moved the slider further from the target, and the fine phase stopped there without restoring it; observed_raw is where it was left."
             return .success(HonestContract.encodeStateB(reason: .readbackMismatch, extras: baseExtras))
-        }
-        if scaleChanged {
-            baseExtras["range_changed"] = true
-            baseExtras["range_at_write"] = ["min": range.min, "max": range.max]
-            baseExtras["range_observed"] = finalSample.range.map { ["min": $0.min, "max": $0.max] as [String: Any] } ?? NSNull()
-            baseExtras["reason_detail"] = "The slider's range was not the one the write was computed against when it was verified; observed is computed from the live range and the write is not confirmed."
         }
         if convergedToNearestDetent, finalSettled, !scaleChanged, let actual = observedAfter {
             baseExtras["observed"] = actual
