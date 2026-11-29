@@ -10218,14 +10218,14 @@ struct Issue965HeldSelectionAssociationTests {
                 if fault == nil {
                     // The press is reached once nothing changed: it is the positive counterpart of the refusals.
                     #expect(f.routingDestinationPresses == 1, "An Aux creation with unchanged custody must press: \(sharedToolText(result))")
-                    #expect(body["write_attempted"] as? Bool == true)
+                    #expect(try #require(body["write_attempted"] as? Bool))
                 } else {
                     #expect(f.routingLateScopeInjected, "The deciding read must inject the change")
                     #expect(body["state"] as? String == "C", "\(sharedToolText(result))")
                     #expect(body["error"] as? String == "stale_snapshot")
-                    #expect(body["write_attempted"] as? Bool == false)
+                    #expect(!(try #require(body["write_attempted"] as? Bool)))
                     #expect(f.routingDestinationPresses == 0 && f.routingReplacement == nil)
-                    #expect(body["safe_to_retry"] as? Bool == false)
+                    #expect(!(try #require(body["safe_to_retry"] as? Bool)))
                 }
                 #expect(!gate.isHeldByEntitledHolder())
                 return
@@ -10233,8 +10233,8 @@ struct Issue965HeldSelectionAssociationTests {
             if removing, ["missing_pair", "retired_header", "header_retires_in_final_reads", "second_send_in_final_reads", "foreground_moves_in_final_reads"].contains(fault ?? "") {
                 if fault?.hasSuffix("_in_final_reads") == true {
                     #expect(f.routingLateScopeInjected, "The deciding menu read must inject the change")
-                    #expect(body["safe_to_retry"] as? Bool == false)
-                    #expect((body["hint"] as? String)?.contains("retry only the step still needed") == true)
+                    #expect(!(try #require(body["safe_to_retry"] as? Bool)))
+                    #expect(try #require(body["hint"] as? String).contains("retry only the step still needed"))
                 }
                 // #1618: a removal whose strip reference has no retained original-header association used to press
                 // No Send and then report State B for a slot that was in fact empty. It now refuses before writing.
