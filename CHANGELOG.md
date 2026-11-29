@@ -72,6 +72,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
   echo, and failed volume-root listing confirmation still refuse without claiming selection.
 - Workflow catalog: new read-only `logic.workflow.audio.sample_source_prep` ("Sample Source Preparation"). It chains `logic_audio` `analyze_file`, `analyze_spectrum` and `recommend_eq` on a caller-supplied file to check format, length, channel count, level, silence and spectral balance before sampling, stem splitting or remixing. Logic need not be running and nothing is written. Its declared response fields are tested against the real dispatcher replies on a generated WAV.
 
+Known limits in 3.20.0:
+
+- `set_send_output_verified` with `allow_create_aux`: a peer strip whose send values could not be read on either side is treated as unchanged; a State B receipt after a failed peer check can still say `restoration: restored`; a send added, or the foreground changing, during the last menu read is not re-checked before the press. Measured only for Bus 1 on Logic 13.0 in ko-KR. Logic's created Aux is not removed by any operation. Each step takes about 10 s.
+- `tracks` mute, solo, arm and select: a track-header rail replaced while its selection is being read can still be read as verified; the press fallback does not re-check for a text editor opened during its last lookup; a refusal after a key was posted reports the count but still carries the "key was not posted" hint; the arm-setup key path checks the foreground before its last reads (unchanged from 3.19.0).
+- `mixer.set_volume` and `set_pan`: the slider's range is read once per call, so a range that changed during the call would give a wrong observed value.
+- `tracks.rename` by index, the frontmost budget when Accessibility reads are slow, and a key window that never becomes readable behave as in 3.19.0.
+- Claude Desktop is not a supported client (see #1596 and #1655).
+- 3.20.0 is published on GitHub only: Homebrew and the MCP registry stay on 3.19.0 until 3.20.1.
+
 ---
 
 ## [3.19.0] — 2026-11-14
