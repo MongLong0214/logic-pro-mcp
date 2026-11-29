@@ -60,15 +60,28 @@ enum AXHelpers {
             self.axApp = axApp
             self.attributeValue = attributeValue
             self.attributeIsSettable = attributeIsSettable
-            self.setAttributeValue = setAttributeValue
+            // Every write or action is a census boundary, whoever calls it (see `AXCensusScope`).
+            self.setAttributeValue = { e, a, v in
+                AXCensusScope.boundary(); defer { AXCensusScope.boundary() }
+                return setAttributeValue(e, a, v)
+            }
             self.children = children
-            self.performAction = performAction
+            self.performAction = { e, a in
+                AXCensusScope.boundary(); defer { AXCensusScope.boundary() }
+                return performAction(e, a)
+            }
             self.childCount = childCount
             self.actionNames = actionNames
             self.actionNamesResult = actionNamesResult
             self.childrenResult = childrenResult
             self.attributeValueResult = attributeValueResult
-            self.performActionResult = performActionResult
+            if let perform = performActionResult {
+                let wrapped: @Sendable (AXUIElement, String) -> Result<Void, AXStatusError> = { e, a in
+                    AXCensusScope.boundary(); defer { AXCensusScope.boundary() }
+                    return perform(e, a)
+                }
+                self.performActionResult = wrapped
+            } else { self.performActionResult = nil }
             self.elementAtPosition = elementAtPosition
             self.attributeValuesResult = attributeValuesResult
             self.helpReadsAreGuarded = helpReadsAreGuarded

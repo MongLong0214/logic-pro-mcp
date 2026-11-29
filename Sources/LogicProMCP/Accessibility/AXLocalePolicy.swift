@@ -81,9 +81,6 @@ enum AXLocalePolicy {
             self.rationale = rationale
             self.derivedFrom = derivedFrom
             self.alsoDerivedFrom = alsoDerivedFrom
-        }
-
-        var labels: [String] {
             var result: [String] = []
             for label in [canonical] + variants {
                 let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -91,8 +88,15 @@ enum AXLocalePolicy {
                     result.append(trimmed)
                 }
             }
-            return result
+            self.labels = result
+            self.normalizedLabels = result.map { LabelSet.normalize($0) }
+            self.labelsKey = result.joined(separator: "\u{1}")
         }
+
+        /// Derived once at construction (it was recomputed, with a trim per label, on every read).
+        let labels: [String]
+        private let normalizedLabels: [String]
+        private let labelsKey: String
 
         /// Retain the same policy-owned canonical text and matching semantics when a
         /// caller must distinguish that direction from this set's other variants.
@@ -213,9 +217,11 @@ enum AXLocalePolicy {
         /// too, and it owns the normalization so no call site restates it.
         func containsNormalized(_ text: String?) -> Bool {
             guard let text else { return false }
-            let normalized = LabelSet.normalize(text)
-            guard !normalized.isEmpty else { return false }
-            return labels.contains { LabelSet.normalize($0) == normalized }
+            return memoized(1, text) {
+                let normalized = LabelSet.normalize(text)
+                guard !normalized.isEmpty else { return false }
+                return normalizedLabels.contains(normalized)
+            }
         }
 
         static func normalize(_ text: String) -> String {
@@ -225,10 +231,56 @@ enum AXLocalePolicy {
                 .joined(separator: " ")
         }
 
+        /// The two substring/normalized matchers are pure functions of (label set, text), and a
+        /// census asks them about the same few hundred strings again and again; the answer for a
+        /// pair is remembered. Nothing about any element is kept, only a string pair's answer.
+        private struct MatchKey: Hashable { let kind: UInt8; let canonical: String; let text: String }
+        private static let matchLock = NSLock()
+        nonisolated(unsafe) private static var matchMemo: [MatchKey: Bool] = [:]
+        private func memoized(_ kind: UInt8, _ text: String, _ compute: () -> Bool) -> Bool {
+            let key = MatchKey(kind: kind, canonical: labelsKey, text: text)
+            LabelSet.matchLock.lock()
+            if let hit = LabelSet.matchMemo[key] { LabelSet.matchLock.unlock(); return hit }
+            LabelSet.matchLock.unlock()
+            let value = compute()
+            LabelSet.matchLock.lock()
+            if LabelSet.matchMemo.count > 8192 { LabelSet.matchMemo.removeAll(keepingCapacity: true) }
+            LabelSet.matchMemo[key] = value
+            LabelSet.matchLock.unlock()
+            return value
+        }
+
         func containsAny(in haystack: String) -> Bool {
-            labels.contains { label in
-                haystack.range(of: label, options: [.caseInsensitive]) != nil
+            memoized(0, haystack) { containsAnyUncached(in: haystack) }
+        }
+
+        private func containsAnyUncached(in haystack: String) -> Bool {
+            // Pure-ASCII text has no canonical-equivalence or diacritic cases, so a byte-wise
+            // case-insensitive search answers exactly what `range(of:options:)` would; anything
+            // else keeps the Foundation search.
+            var hayBytes: [UInt8]?
+            if haystack.utf8.allSatisfy({ $0 < 0x80 }) { hayBytes = Array(haystack.utf8) }
+            return labels.contains { label in
+                if let hayBytes, label.utf8.allSatisfy({ $0 < 0x80 }) {
+                    return LabelSet.asciiContainsCaseInsensitive(hayBytes, label)
+                }
+                return haystack.range(of: label, options: [.caseInsensitive]) != nil
             }
+        }
+
+        static func asciiContainsCaseInsensitive(_ hay: [UInt8], _ needle: String) -> Bool {
+            let n = Array(needle.utf8)
+            guard !n.isEmpty, n.count <= hay.count else { return false }
+            @inline(__always) func lower(_ b: UInt8) -> UInt8 { (b >= 65 && b <= 90) ? b + 32 : b }
+            let nl = n.map(lower)
+            var i = 0
+            while i + nl.count <= hay.count {
+                var j = 0
+                while j < nl.count, lower(hay[i + j]) == nl[j] { j += 1 }
+                if j == nl.count { return true }
+                i += 1
+            }
+            return false
         }
 
         /// True when `haystack` BEGINS with one of the labels.

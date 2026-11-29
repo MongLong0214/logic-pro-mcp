@@ -2287,10 +2287,14 @@ actor AccessibilityChannel: Channel {
         case "mixer.set_input_bus_verified":
             return await AccessibilityChannel.setInputBusVerified(params: params, runtime: runtime.logicRuntime)
         case "mixer.set_send_output_verified":
-            return await AccessibilityChannel.setAssignedSendOutputVerified(params: params, runtime: runtime.logicRuntime)
+            return await AXCensusScope.$current.withValue(AXCensusScope()) {
+                await AccessibilityChannel.setAssignedSendOutputVerified(params: params, runtime: runtime.logicRuntime)
+            }
         case "mixer.set_send_level_verified":
-            return await Self.setSendLevelVerified(params: params, runtime: runtime.logicRuntime,
-                mouse: runtime.observationMouseRuntime, canPostEvents: runtime.canPostEvents)
+            return await AXCensusScope.$current.withValue(AXCensusScope()) {
+                await Self.setSendLevelVerified(params: params, runtime: runtime.logicRuntime,
+                    mouse: runtime.observationMouseRuntime, canPostEvents: runtime.canPostEvents)
+            }
         case "mixer.set_send_mode_verified":
             return await Self.setSendModeVerified(params: params, runtime: runtime.logicRuntime)
         case "mixer.get_send_bypass_verified", "mixer.set_send_bypass_verified":
@@ -2309,7 +2313,9 @@ actor AccessibilityChannel: Channel {
                     hint:"A nonnegative assigned-send ordinal is required; no write inputs are accepted.",
                     extras:["operation":operation,"write_attempted":false]))
             }
-            return await AccessibilityChannel.getAssignedSendVerified(ordinal:ordinal, runtime:runtime.logicRuntime)
+            return await AXCensusScope.$current.withValue(AXCensusScope()) {
+                await AccessibilityChannel.getAssignedSendVerified(ordinal:ordinal, runtime:runtime.logicRuntime)
+            }
         // #592: `mixer.set_send` routes `[.mcu]` and MCUChannel implements it, so this arm was
         // unreachable — a reader who grepped the operation found a refusal that is not what it does.
 

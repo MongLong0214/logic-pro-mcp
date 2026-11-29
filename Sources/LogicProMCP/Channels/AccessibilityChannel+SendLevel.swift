@@ -135,7 +135,7 @@ extension AccessibilityChannel {
             extras["changed"] = false; extras["verify_source"] = "ax_send_level_display"
             return .success(HonestContract.encodeStateA(extras: extras))
         }
-        guard let deciding = await readSendBypassSnapshot(ordinal: ordinal, runtime: runtime),
+        guard let deciding = readSendLevelDecidingSnapshot(after: before, ordinal: ordinal, runtime: runtime),
               before.control.matches(deciding.control), deciding.slots == before.slots,
               deciding.assignment == before.assignment, deciding.checks == before.checks else {
             return refused(.staleSnapshot, "The independent deciding route, mode, level or control changed before editor acquisition.")

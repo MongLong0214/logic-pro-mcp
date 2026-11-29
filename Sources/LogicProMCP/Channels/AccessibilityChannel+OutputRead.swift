@@ -285,6 +285,33 @@ extension AccessibilityChannel {
             && (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil
     }
 
+    /// The deciding re-read before a level write, without a second menu press.
+    ///
+    /// `held` is the snapshot whose route and non-routing checks were read through the checked menu.
+    /// The level write uses only the strip, the exact control, the slot census (level, bypass,
+    /// routing flags), the strip population and focus; each of those is read again here, fresh,
+    /// and must equal what `held` saw. The route and checks are carried over from `held`, not
+    /// re-observed: a second press of the same menu moments later re-read nothing the write uses,
+    /// and the after-write snapshot still reads the route through the menu and compares it with
+    /// `held`, so a changed route is still refused. Returns nil when anything differs.
+    static func readSendLevelDecidingSnapshot(
+        after held: SendBypassSnapshot, ordinal: Int, runtime: AXLogicProElements.Runtime
+    ) -> SendBypassSnapshot? {
+        guard (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
+              let physical = AXMixerStripBinding.current, physical.matches(held.physical),
+              let app = AXLogicProElements.appRoot(runtime: runtime),
+              let focus: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String, runtime: runtime.ax),
+              let slots = AXLogicProElements.sendSlotObservations(in: physical.strip, runtime: runtime.ax),
+              let slot = slots.first(where: { $0.ordinal == ordinal }), let value = slot.bypassed,
+              slot.levelRaw?.isFinite == true,
+              let population = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: physical.mixer, runtime: runtime.ax)?.strips,
+              let control = AXLogicProElements.assignedSendMenuControl(in: physical.strip, ordinal: ordinal, runtime: runtime.ax),
+              held.control.matches(control) else { return nil }
+        let deciding = SendBypassSnapshot(physical: physical, control: control, slots: slots, population: population,
+            focus: focus, value: value, assignment: held.assignment, checks: held.checks)
+        return sendBypassCustody(deciding, runtime: runtime) ? deciding : nil
+    }
+
     static func readSendBypassSnapshot(ordinal: Int, runtime: AXLogicProElements.Runtime) async -> SendBypassSnapshot? {
         await readSendBypassSnapshot(ordinal: ordinal, runtime: runtime, refusal: { _ in })
     }
@@ -1047,7 +1074,9 @@ extension AccessibilityChannel {
         // Deciding reads may themselves observe a host transition. Recheck the
         // held physical membership, then the exact current main window/document
         // after those reads. AX still offers no atomic compare-and-act primitive.
-        @Sendable func ownerBoundaryStillCurrent(ownedPopup: AXUIElement? = nil) -> Bool {
+        @Sendable func ownerBoundaryStillCurrent(ownedPopup: AXUIElement? = nil, fresh: Bool = false) -> Bool {
+            // A proof that closes a deciding read must be its own census (see `AXCensusScope`).
+            if fresh { AXCensusScope.boundary() }
             guard !Task.isCancelled, runtime.logicProPID() == pid else { return false }
             let membership = currentPhysicalMembership(ownedPopup: ownedPopup)
             guard membership.index != nil else { return false }
@@ -1094,7 +1123,7 @@ extension AccessibilityChannel {
             // membership; a latched ownership refusal cannot be undone by the
             // later original-header observation. Keep the deciding bookend too.
             (!inputBusOnly || ownerBoundaryStillCurrent(ownedPopup: ownedPopup))
-                && sourceFactsCurrent() && ownerBoundaryStillCurrent(ownedPopup: ownedPopup)
+                && sourceFactsCurrent() && AXCensusScope.decided() && ownerBoundaryStillCurrent(ownedPopup: ownedPopup)
         }
         /// The peers' facts as the last bus check read them: the one baseline an Aux is verified against, and the
         /// one the receiver-absence decision was made from. A later check that reads different peers refuses.
@@ -1784,7 +1813,7 @@ extension AccessibilityChannel {
                   label.utf8.elementsEqual(originalLabel.utf8),
                   transportStillStopped(),
                   !AXLogicProElements.dialogPresenceReason(runtime: runtime).isBlocked else { return false }
-            return ownerBoundaryStillCurrent()
+            return ownerBoundaryStillCurrent(fresh: true)
                 && (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil
         }
         @Sendable func cleanupMenuOwned() -> Bool {
@@ -1974,7 +2003,8 @@ extension AccessibilityChannel {
             if preservingOriginalLabel, exactOrdinaryOutputReadCustody() { return true }
             guard sourceFactsCurrent(preservingOriginalLabel: preservingOriginalLabel),
                   let current = currentPopupMenus() else { return false }
-            return current.count == 1 && CFEqual(current[0], root) && ownerBoundaryStillCurrent(ownedPopup: root)
+            return current.count == 1 && CFEqual(current[0], root) && AXCensusScope.decided()
+                && ownerBoundaryStillCurrent(ownedPopup: root)
         }
         // Two agreeing reads bracketed by the same source/menu, not an atomic graph snapshot.
         func checkedChoice(observingBusNumbers: (([Int]) -> Void)? = nil) -> OutputAssignment? {
@@ -2120,7 +2150,8 @@ extension AccessibilityChannel {
                 } else { focusAllowed = false }
                 guard focusAllowed,
                       let finalFocus: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String, runtime: runtime.ax),
-                      CFEqual(focus, finalFocus), sourceFactsCurrent(preservingOriginalLabel: preservingOriginalLabel), ownerBoundaryStillCurrent(ownedPopup: ownedPopup),
+                      CFEqual(focus, finalFocus), AXCensusScope.decided(),
+                      sourceFactsCurrent(preservingOriginalLabel: preservingOriginalLabel), ownerBoundaryStillCurrent(ownedPopup: ownedPopup),
                       runtime.focusedApplicationPID() == pid,
                       AXHelpers.getAttribute(app, kAXFrontmostAttribute as String, runtime: runtime.ax) as Bool? == true else { return false }
                 return (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil
@@ -2977,7 +3008,7 @@ extension AccessibilityChannel {
             let sourceAfterTransport = sourceFactsCurrent(requiringStoppedTransport: false)
             inputTransportReceipt["source_after_transport_1"] = sourceAfterTransport
             guard sourceAfterTransport else { return fail("source_after_transport_1") }
-            let ownerAfterTransport = ownerBoundaryStillCurrent()
+            let ownerAfterTransport = ownerBoundaryStillCurrent(fresh: true)
             inputTransportReceipt["owner_1"] = ownerAfterTransport
             guard ownerAfterTransport else { return fail("owner_1") }
             let popupAbsent = popupAbsenceObserved()
@@ -2986,7 +3017,7 @@ extension AccessibilityChannel {
             let sourceBookend = sourceFactsCurrent(requiringStoppedTransport: false)
             inputTransportReceipt["source_2"] = sourceBookend
             guard sourceBookend else { return fail("source_2") }
-            let ownerBookend = ownerBoundaryStillCurrent()
+            let ownerBookend = ownerBoundaryStillCurrent(fresh: true)
             inputTransportReceipt["owner_2"] = ownerBookend
             guard ownerBookend else { return fail("owner_2") }
             freshTransportFallbackAccepted = true
@@ -3037,9 +3068,9 @@ extension AccessibilityChannel {
         func freshTransportFallbackPublicationCurrent() -> Bool {
             guard freshTransportFallbackAccepted == true,
                   sourceFactsCurrent(requiringStoppedTransport: false),
-                  ownerBoundaryStillCurrent(), popupAbsenceObserved(),
+                  ownerBoundaryStillCurrent(fresh: true), popupAbsenceObserved(),
                   sourceFactsCurrent(requiringStoppedTransport: false),
-                  ownerBoundaryStillCurrent() else { return false }
+                  ownerBoundaryStillCurrent(fresh: true) else { return false }
             return true
         }
         // The temporary menu can make either the held batch capture or its

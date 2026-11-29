@@ -70,6 +70,7 @@ enum AXLogicProElements {
             let up = CGEvent(keyboardEventSource: source, virtualKey: 53, keyDown: false)
             down?.post(tap: .cghidEventTap)
             up?.post(tap: .cghidEventTap)
+            AXCensusScope.boundary()
         }
 
         static let production = Runtime(

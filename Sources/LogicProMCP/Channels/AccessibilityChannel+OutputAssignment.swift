@@ -1534,6 +1534,8 @@ extension AccessibilityChannel {
         cleaner: PluginPopupMenuCleaner,
         permittingCleanup: () -> Bool = { true }
     ) async -> [String: Any] {
+        AXCensusScope.boundary()
+        defer { AXCensusScope.boundary() }
         if waitForSelfClose {
             let deadline = Date().addingTimeInterval(Double(timing.popupCloseTimeoutMs) / 1000.0)
             repeat {

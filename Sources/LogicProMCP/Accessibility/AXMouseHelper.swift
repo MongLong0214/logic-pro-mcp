@@ -169,7 +169,7 @@ enum AXMouseHelper {
                     mouseButton: .left
                 ) else { return false }
                 event.setIntegerValueField(.mouseEventClickState, value: clickCount)
-                event.post(tap: .cghidEventTap)
+                event.post(tap: .cghidEventTap); AXCensusScope.boundary()
                 return true
             },
             postKeyEvent: { keyCode in
@@ -179,8 +179,8 @@ enum AXMouseHelper {
                     keyCode: keyCode,
                     flags: CGEventFlags(rawValue: 0)
                 ) else { return false }
-                events.down.post(tap: .cghidEventTap)
-                events.up.post(tap: .cghidEventTap)
+                events.down.post(tap: .cghidEventTap); AXCensusScope.boundary()
+                events.up.post(tap: .cghidEventTap); AXCensusScope.boundary()
                 return true
             },
             postUnicodeScalar: { scalar in
@@ -193,8 +193,8 @@ enum AXMouseHelper {
                 var u16 = [scalar]
                 events.down.keyboardSetUnicodeString(stringLength: u16.count, unicodeString: &u16)
                 events.up.keyboardSetUnicodeString(stringLength: u16.count, unicodeString: &u16)
-                events.down.post(tap: .cghidEventTap)
-                events.up.post(tap: .cghidEventTap)
+                events.down.post(tap: .cghidEventTap); AXCensusScope.boundary()
+                events.up.post(tap: .cghidEventTap); AXCensusScope.boundary()
                 return true
             },
             sleepMicros: { usleep($0) },
@@ -205,7 +205,7 @@ enum AXMouseHelper {
                     flags: flags,
                     arm: { StuckModifierRecovery.arm(keyCode: $0, flags: $1) },
                     disarm: { StuckModifierRecovery.disarm() },
-                    post: { $0.post(tap: .cghidEventTap) },
+                    post: { $0.post(tap: .cghidEventTap); AXCensusScope.boundary() },
                     makeEvents: { keyCode, flags in
                         keyboardEvents(
                             source: source,
@@ -224,8 +224,8 @@ enum AXMouseHelper {
                     mouseCursorPosition: point, mouseButton: .left) else { return nil }
                 down.setIntegerValueField(.mouseEventClickState, value: clickCount)
                 up.setIntegerValueField(.mouseEventClickState, value: clickCount)
-                return .init(postDown: { down.post(tap: .cghidEventTap); return true },
-                             postUp: { up.post(tap: .cghidEventTap); return true })
+                return .init(postDown: { down.post(tap: .cghidEventTap); AXCensusScope.boundary(); return true },
+                             postUp: { up.post(tap: .cghidEventTap); AXCensusScope.boundary(); return true })
             }
         )
     }

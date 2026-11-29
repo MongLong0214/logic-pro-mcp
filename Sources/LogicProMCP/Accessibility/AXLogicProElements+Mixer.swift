@@ -33,6 +33,18 @@ enum AXMixerStripBinding {
         }
 
         func currentIndex(runtime: AXLogicProElements.Runtime) -> Int? {
+            let scope = AXCensusScope.current
+            if let scope, let served = scope.served(window: window, mixer: mixer, strip: strip, document: document) {
+                return served
+            }
+            let started = AXCensusScope.generationNow
+            guard let index = currentIndexRead(runtime: runtime) else { return nil }
+            scope?.record(window: window, mixer: mixer, strip: strip, document: document,
+                          index: index, startedAt: started)
+            return index
+        }
+
+        private func currentIndexRead(runtime: AXLogicProElements.Runtime) -> Int? {
             guard !Task.isCancelled,
                   case .found(let currentWindow) = AXLogicProElements.arrangeWindowRead(runtime: runtime),
                   CFEqual(window, currentWindow),
@@ -683,26 +695,29 @@ extension AXLogicProElements {
         // A completely observed forest of leaf controls (including a slider's
         // leaf readout/knob) contains no eligible Mixer container or strip.
         // Legacy IDs, unknown reads, other roles and deeper subtrees retain Help.
-        let controlRoles = [kAXRadioButtonRole, kAXSplitterRole, kAXDisclosureTriangleRole,
-                            kAXCheckBoxRole, kAXButtonRole, kAXSliderRole,
-                            kAXTextFieldRole, kAXStaticTextRole, kAXValueIndicatorRole] as [String]
-        let scalarLeafRoles = [kAXValueIndicatorRole, kAXSliderRole, kAXStaticTextRole] as [String]
+        let controlRoles = Self.leafControlRoles
+        let scalarLeafRoles = Self.scalarLeafRoles
+        // The leaf-forest walk below reads each control and its leaves once; when it completes,
+        // those are the nodes the visit loop would re-read, so they are accounted for, not revisited.
+        var leafForest: [AXUIElement] = []
         var hasOnlyControlLeaves = false
         if requiresCompleteAbsence, !sawIncompleteAbsence, !canBeEmptyLegacyMixer, depth < maximumDepth,
            let observedChildren, observedChildren.count <= remainingNodes {
             hasOnlyControlLeaves = true
+            leafForest = observedChildren
             var remainingLeafNodes = remainingNodes - observedChildren.count
             for child in observedChildren {
                 try check()
-                let childRole = AXHelpers.getRole(child, runtime: runtime)
+                let childRead = roleAndChildrenIfRead(child, runtime: runtime, permittingRead: { (try? check()) != nil })
+                try check()
+                let childRole = childRead.role
                 observingExposure?.observeRole(element: child, role: childRole)
                 guard let childRole, controlRoles.contains(childRole) else {
                     if childRole == nil { sawIncompleteAbsence = true }
                     hasOnlyControlLeaves = false
                     break
                 }
-                try check()
-                guard let grandchildren = childrenIfRead(child, runtime: runtime) else {
+                guard let grandchildren = childRead.children else {
                     sawIncompleteAbsence = true
                     hasOnlyControlLeaves = false
                     break
@@ -714,16 +729,18 @@ extension AXLogicProElements {
                         hasOnlyControlLeaves = false; break
                     }
                     remainingLeafNodes -= grandchildren.count
+                    leafForest.append(contentsOf: grandchildren)
                     for grandchild in grandchildren {
                         try check()
-                        let grandchildRole = AXHelpers.getRole(grandchild, runtime: runtime)
+                        let grandRead = roleAndChildrenIfRead(grandchild, runtime: runtime, permittingRead: { (try? check()) != nil })
+                        try check()
+                        let grandchildRole = grandRead.role
                         observingExposure?.observeRole(element: grandchild, role: grandchildRole)
                         guard let grandchildRole, scalarLeafRoles.contains(grandchildRole) else {
                             if grandchildRole == nil { sawIncompleteAbsence = true }
                             hasOnlyControlLeaves = false; break
                         }
-                        try check()
-                        guard let leaves = childrenIfRead(grandchild, runtime: runtime) else {
+                        guard let leaves = grandRead.children else {
                             sawIncompleteAbsence = true
                             hasOnlyControlLeaves = false; break
                         }
@@ -791,6 +808,20 @@ extension AXLogicProElements {
             }
         }
 
+        // Pruning (see `leafForest`): when the look-ahead read every child as a leaf control (a slider
+        // only with scalar leaves, all childless), no node below this one can be a Mixer candidate:
+        // a candidate needs a Group, ScrollArea or LayoutArea role, and each of these was read, at
+        // this census, as a leaf control role with no children. Their own metadata could not change
+        // that, so re-reading them would add no fact. They still spend the node budget the visit
+        // would have spent, and a cycle or a short budget falls back to the full visit.
+        if hasOnlyControlLeaves, !leafForest.isEmpty, leafForest.count <= remainingNodes,
+           decidingChildren.map({ $0.count == observedChildren?.count }) == true,
+           !leafForest.contains(where: { node in
+               CFEqual(node, element) || ancestors.contains(where: { CFEqual($0, node) })
+           }) {
+            remainingNodes -= leafForest.count
+            return false
+        }
         for child in children {
             if try collectMixerAreaCandidates(
                 child,
@@ -814,6 +845,11 @@ extension AXLogicProElements {
         }
         return false
     }
+
+    private static let leafControlRoles = [kAXRadioButtonRole, kAXSplitterRole, kAXDisclosureTriangleRole,
+        kAXCheckBoxRole, kAXButtonRole, kAXSliderRole, kAXTextFieldRole, kAXStaticTextRole,
+        kAXValueIndicatorRole, kAXPopUpButtonRole, kAXMenuButtonRole] as [String]
+    private static let scalarLeafRoles = [kAXValueIndicatorRole, kAXSliderRole, kAXStaticTextRole] as [String]
 
     static func isMixerContainerRole(_ role: String?) -> Bool {
         guard let role else { return false }
@@ -1053,6 +1089,31 @@ extension AXLogicProElements {
     /// An element's children, or nil when they did not read (#982). -25205 and -25212 are answers
     /// that the element has no children, so they read as []; any other failure is unknown, not
     /// empty.
+    /// An element's role and children in one native message, with exactly the outcomes the two
+    /// separate reads gave (`AXHelpers.getRole` and `childrenIfRead`): a role that did not read as a
+    /// string is nil, children that failed other than by definitive absence are nil. Runtimes with
+    /// no batch seam, and a refused read, keep the two individual reads.
+    static func roleAndChildrenIfRead(
+        _ element: AXUIElement, runtime: AXHelpers.Runtime, permittingRead: () -> Bool = { true }
+    ) -> (role: String?, children: [AXUIElement]?) {
+        guard runtime.attributeValuesResult != nil else {
+            return (AXHelpers.getRole(element, runtime: runtime), childrenIfRead(element, runtime: runtime))
+        }
+        let values = AXHelpers.getNonHelpAttributes(
+            element, [kAXRoleAttribute as String, kAXChildrenAttribute as String],
+            runtime: runtime, permittingRead: permittingRead)
+        var role: String?
+        if case .success(.some(let value)) = values[0] { role = value as? String }
+        let children: [AXUIElement]?
+        switch values[1] {
+        case .success(let value):
+            if case .success(let read) = AXHelpers.projectChildrenStatus(.success, value) { children = read }
+            else { children = nil }
+        case .failure(let error): children = error.isDefinitiveAbsence ? [] : nil
+        }
+        return (role, children)
+    }
+
     static func childrenIfRead(_ element: AXUIElement, runtime: AXHelpers.Runtime) -> [AXUIElement]? {
         switch AXHelpers.childrenResult(element, runtime: runtime) {
         case let .success(children): return children
