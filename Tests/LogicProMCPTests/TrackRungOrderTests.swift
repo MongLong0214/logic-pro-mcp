@@ -36,6 +36,15 @@ private final class ToggleRig: @unchecked Sendable {
     /// Reads of the Mute checkbox's value so far, and a hook run after each one with that count.
     private(set) var muteValueReads = 0
     var onMuteValueRead: ((Int) -> Void)?
+    /// Called for every read of a header's AXSelected.
+    var onSelectedRead: (() -> Void)?
+    /// Called for every `logicIsFrontmost` read, before it is answered.
+    var onFrontmostRead: (() -> Void)?
+    let arm: AXUIElement
+    let transportRecord: AXUIElement
+    let controlBar: AXUIElement
+    /// A posted flagged key (the arm chord) starts transport recording instead of arming.
+    var armKeyStartsRecording = false
 
     init(document: String? = "file:///tmp/RungOrder.logicx", groupRail: Bool = false) {
         app = b.element(7000)
@@ -44,6 +53,9 @@ private final class ToggleRig: @unchecked Sendable {
         header = b.element(7003)
         mute = b.element(7004)
         solo = b.element(7005)
+        arm = b.element(7006)
+        transportRecord = b.element(7007)
+        controlBar = b.element(7008)
         b.setAttribute(app, kAXMainWindowAttribute as String, window)
         b.setAttribute(app, kAXWindowsAttribute as String, [AXUIElement]())
         b.setAttribute(app, kAXFocusedUIElementAttribute as String, rail)
@@ -63,9 +75,18 @@ private final class ToggleRig: @unchecked Sendable {
             b.setAttribute(control, kAXDescriptionAttribute as String, description)
             b.setAttribute(control, kAXValueAttribute as String, 0)
         }
-        b.setChildren(header, [mute, solo])
+        b.setAttribute(arm, kAXRoleAttribute as String, kAXCheckBoxRole as String)
+        b.setAttribute(arm, kAXDescriptionAttribute as String, "Record Enable")
+        b.setAttribute(arm, kAXValueAttribute as String, 0)
+        b.setAttribute(controlBar, kAXRoleAttribute as String, kAXGroupRole as String)
+        b.setAttribute(controlBar, kAXDescriptionAttribute as String, "Control Bar")
+        b.setAttribute(transportRecord, kAXRoleAttribute as String, kAXCheckBoxRole as String)
+        b.setAttribute(transportRecord, kAXTitleAttribute as String, "Record")
+        b.setAttribute(transportRecord, kAXValueAttribute as String, 0)
+        b.setChildren(controlBar, [transportRecord])
+        b.setChildren(header, [mute, solo, arm])
         b.setChildren(rail, [header])
-        b.setChildren(window, [rail])
+        b.setChildren(window, [rail, controlBar])
         b.setChildren(app, [window])
         keyFlips = [AccessibilityChannel.trackMuteKeyCode: mute, AccessibilityChannel.trackSoloKeyCode: solo]
     }
@@ -77,16 +98,16 @@ private final class ToggleRig: @unchecked Sendable {
     /// A second rail appears in the same window and document, as discovery prefers it (an AXList
     /// identified as Track Headers), and reports its only row as not selected.
     @discardableResult
-    func installReplacementRail() -> AXUIElement {
+    func installReplacementRail(rowSelected: Bool = false) -> AXUIElement {
         let list = b.element(7200)
         let row = b.element(7201)
         b.setAttribute(list, kAXRoleAttribute as String, kAXListRole as String)
         b.setAttribute(list, kAXIdentifierAttribute as String, "Track Headers")
         b.setAttribute(row, kAXRoleAttribute as String, kAXLayoutItemRole as String)
-        b.setAttribute(row, kAXSelectedAttribute as String, false)
+        b.setAttribute(row, kAXSelectedAttribute as String, rowSelected)
         b.setChildren(row, [])
         b.setChildren(list, [row])
-        b.setChildren(window, [rail, list])
+        b.setChildren(window, [rail, controlBar, list])
         return list
     }
 
@@ -106,6 +127,7 @@ private final class ToggleRig: @unchecked Sendable {
                         muteValueReads += 1
                         onMuteValueRead?(muteValueReads)
                     }
+                    if attribute == kAXSelectedAttribute as String, CFEqual(element, header) { onSelectedRead?() }
                     return nil
                 },
                 setAttributeHandler: nil,
@@ -134,7 +156,13 @@ private final class ToggleRig: @unchecked Sendable {
             },
             postUnicodeScalar: { _ in false },
             sleepMicros: { _ in },
-            postFlaggedKeyEvent: { _, _ in true }
+            postFlaggedKeyEvent: { [self] _, _ in
+                keys.append(AccessibilityChannel.defaultArmKeyCode)
+                order.append("armkey")
+                if armKeyStartsRecording { b.setAttribute(transportRecord, kAXValueAttribute as String, 1) }
+                else if keysLand { flip(arm) }
+                return true
+            }
         )
     }
 
@@ -148,6 +176,7 @@ private final class ToggleRig: @unchecked Sendable {
                 return true
             },
             logicIsFrontmost: { [self] in
+                onFrontmostRead?()
                 if !readScript.isEmpty { return readScript.removeFirst() }
                 if let limit = frontmostLostAfterKeys, keys.count >= limit { return false }
                 return frontmost
@@ -392,6 +421,111 @@ struct TrackRungOrderTests {
         #expect(result["error"] as? String == "logic_not_frontmost")
         #expect(rig.keys.isEmpty)
         #expect(rig.activations == 1)
+    }
+
+    @Test func aForegroundSwitchDuringTheGateReadsStopsTheKey() throws {
+        let rig = ToggleRig()
+        let logic = rig.logic
+        rig.toggle("Mute", true, runtime: logic)
+        let keysBefore = rig.keys.count
+        let readsAtStart = rig.muteValueReads
+        var armed = false
+        var switched = false
+        rig.onMuteValueRead = { count in if count == readsAtStart + 3 { armed = true } }
+        // The first read of a header's selection after the read in front of the key belongs to the gate
+        // that reads the rail; Logic loses the keyboard to another application during it.
+        rig.onSelectedRead = {
+            if armed, !switched { switched = true; rig.frontmost = false; rig.activationFails = true }
+        }
+        let refused = rig.toggle("Mute", false, runtime: logic)
+        #expect(switched, "the gate reads were never reached")
+        #expect(refused["state"] as? String == "C")
+        #expect(refused["error"] as? String == "logic_not_frontmost")
+        #expect(rig.keys.count == keysBefore, "a key was posted although Logic lost the keyboard during the gate reads")
+    }
+
+    @Test func aRetiredRowThatReadsSelectedDoesNotAuthoriseTheKey() throws {
+        let rig = ToggleRig(groupRail: true)
+        let logic = rig.logic
+        rig.toggle("Mute", true, runtime: logic)
+        let keysBefore = rig.keys.count
+        let readsAtStart = rig.muteValueReads
+        // The replacement list reads its only row as selected, but the row is not the one the Mute
+        // control lies in.
+        rig.onMuteValueRead = { count in
+            if count == readsAtStart + 3 { rig.installReplacementRail(rowSelected: true) }
+        }
+        let refused = rig.toggle("Mute", false, runtime: logic)
+        #expect(rig.muteValueReads >= readsAtStart + 3)
+        #expect(refused["state"] as? String == "C")
+        #expect(refused["error"] as? String == "selection_not_exclusive")
+        #expect(rig.keys.count == keysBefore, "a key was posted for a control that is not in the selected row")
+    }
+
+    @Test func aPressIsNotTriedOnceAnEditorHasOpenedAfterTheForegroundRefusalSkippedTheFocusCheck() throws {
+        let rig = ToggleRig()
+        let logic = rig.logic
+        rig.toggle("Mute", true, runtime: logic)
+        #expect(rig.presses == ["Mute"])
+        rig.frontmost = false
+        rig.activationFails = true
+        rig.pressesLand = true
+        // The key rung's own focus check has passed when the first foreground read happens; an editor
+        // opens then, and the foreground refusal never reaches the focus check in front of the post.
+        let field = rig.b.element(7100)
+        rig.b.setAttribute(field, kAXRoleAttribute as String, kAXTextFieldRole as String)
+        var opened = false
+        rig.onFrontmostRead = {
+            if !opened { opened = true; rig.b.setAttribute(rig.app, kAXFocusedUIElementAttribute as String, field) }
+        }
+        let result = rig.toggle("Mute", false, runtime: logic)
+        #expect(opened)
+        #expect(result["state"] as? String == "C")
+        #expect(rig.presses == ["Mute"], "a press was made while a text editor had focus")
+        #expect(rig.value(rig.mute))
+    }
+
+    @Test func aPressIsNotTriedAfterThisCallWroteTheSelection() throws {
+        let rig = ToggleRig()
+        let logic = rig.logic
+        rig.toggle("Mute", true, runtime: logic)
+        // The track is no longer selected, and the selection does not take, so the confirm writes it
+        // and the call is refused; a press that would work must not follow a selection write.
+        rig.b.setAttribute(rig.header, kAXSelectedAttribute as String, false)
+        rig.pressesLand = true
+        let result = rig.toggle("Mute", false, runtime: logic)
+        #expect(result["state"] as? String == "C")
+        #expect(result["error"] as? String == "selection_not_exclusive")
+        #expect(rig.presses == ["Mute"], "a press followed a selection write")
+    }
+
+    @Test func aRefusalAfterAKeyWasPostedSaysSoAndCarriesThePostHistory() throws {
+        let rig = ToggleRig()
+        let logic = rig.logic
+        rig.toggle("Mute", true, runtime: logic)
+        rig.keysLand = false
+        rig.frontmostLostAfterKeys = rig.keys.count + 1
+        let result = rig.toggle("Mute", false, runtime: logic)
+        #expect(result["error"] as? String == "logic_not_frontmost")
+        #expect(result["keys_posted"] as? Int == 1)
+        let written = try #require(result["write_attempted"] as? Bool)
+        #expect(written)
+        let hint = try #require(result["hint"] as? String)
+        #expect(hint.contains("key post(s) were made"))
+        #expect(!hint.hasPrefix("track"), "the reply still opens with the claim that no key was posted")
+    }
+
+    @Test func armChecksTheTransportBeforeReturningARefusalAfterAKeyWasPosted() throws {
+        let rig = ToggleRig()
+        // The arm chord starts transport recording, and Logic then loses the keyboard before the retry.
+        rig.armKeyStartsRecording = true
+        rig.frontmostLostAfterKeys = 1
+        let result = rig.toggle("Record", true)
+        #expect(result["state"] as? String == "C")
+        #expect(result["error"] as? String == "ax_write_failed")
+        let recording = try #require(result["recording_started"] as? Bool)
+        #expect(recording)
+        #expect(result["keys_posted"] as? Int == 1)
     }
 
     @Test func memoryDropsEverythingWhenTheScopeChanges() {

@@ -559,7 +559,9 @@ extension AXLogicProElements {
         func permitted() -> Bool {
             guard permittingWrite?() ?? true else { return false }
             guard let heldHeader else { return true }
-            guard findTrackHeader(at: index, runtime: runtime).map({ CFEqual($0, heldHeader) }) ?? false else {
+            // A permission that decides a write reads the rail as discovery finds it now.
+            guard TrackRailSession.fresh({ findTrackHeader(at: index, runtime: runtime) })
+                .map({ CFEqual($0, heldHeader) }) ?? false else {
                 return false
             }
             // The last AX lookup can revoke custody; permission must follow it.
@@ -570,7 +572,7 @@ extension AXLogicProElements {
         // This is the one mechanism that ACTUALLY moves Logic's track selection
         // (live-verified: 10/10 indices on a 10-track project). Every other AX
         // action on the track header is a no-op for selection purposes.
-        if let headersGroup = getTrackHeaders(runtime: runtime) {
+        if getTrackHeaders(runtime: runtime) != nil {
             // Where this process and document were already seen to acknowledge the rail write and
             // not move the selection (`TrackRungMemory`), the Mixer's setter goes first and the
             // rail write is the fallback. A header that already is the only selected row needs no
@@ -606,8 +608,12 @@ extension AXLogicProElements {
             }
             let arr = [header] as CFArray
             guard permitted() else { return .failed }
+            // The rail the write goes to is the one discovery finds now, and it holds the retained
+            // header: a write to a rail that was retired in the meantime would land nowhere.
+            guard let railNow = TrackRailSession.fresh({ getTrackHeaders(runtime: runtime) }),
+                  isElement(header, within: railNow, runtime: runtime) else { return .failed }
             willWrite?()
-            if AXHelpers.setAttribute(headersGroup, kAXSelectedChildrenAttribute, arr, runtime: runtime.ax) {
+            if AXHelpers.setAttribute(railNow, kAXSelectedChildrenAttribute, arr, runtime: runtime.ax) {
                 // Measured on Logic 13.0 (7801): this setter returns success and the selection does
                 // not move (the rail, the row's AXSelected and AXFocused, AXPress on the row or its
                 // radio button all return 0 and change nothing). Only this same retained header,
@@ -691,6 +697,20 @@ extension AXLogicProElements {
         return .failed
     }
 
+    /// True when `element` is `container` or lies under it, by its parent chain (bounded). An
+    /// element whose parent chain does not read is not within anything.
+    static func isElement(_ element: AXUIElement, within container: AXUIElement, runtime: Runtime,
+                          maximumDepth: Int = 24) -> Bool {
+        var cursor = element
+        for _ in 0..<maximumDepth {
+            if CFEqual(cursor, container) { return true }
+            guard let parent: AXUIElement = AXHelpers.getAttribute(
+                cursor, kAXParentAttribute, runtime: runtime.ax) else { return false }
+            cursor = parent
+        }
+        return false
+    }
+
     /// The only selected track header and its row, or nil when no row, several rows, or any row
     /// whose selection did not read.
     private static func exclusivelySelectedRow(runtime: Runtime) -> (index: Int, header: AXUIElement)? {
@@ -705,7 +725,9 @@ extension AXLogicProElements {
     /// up to ~600 ms.
     private static func waitForExclusiveSelection(of header: AXUIElement, at index: Int, runtime: Runtime) -> Bool {
         ReadbackPoll.until(bound: 600_000, step: 10_000, confirm: false) {
-            if let row = exclusivelySelectedRow(runtime: runtime), row.index == index, CFEqual(row.header, header) {
+            // Every poll of a settle reads the rail as discovery finds it now.
+            if let row = TrackRailSession.fresh({ exclusivelySelectedRow(runtime: runtime) }),
+               row.index == index, CFEqual(row.header, header) {
                 return true
             }
             return false
@@ -788,11 +810,17 @@ extension AXLogicProElements {
         }
         let source = AXMixerStripBinding.Binding(window: window, mixer: mixer, strip: originalChild, document: document)
         let candidate = AXMixerStripBinding.Binding(window: window, mixer: mixer, strip: census[index], document: document)
-        func rowHeld(_ row: Int, _ element: AXUIElement) -> Bool {
-            findTrackHeader(at: row, runtime: runtime).map { CFEqual($0, element) } ?? false
+        // Custody and settlement are deciding reads: one resolution of the rail, as discovery
+        // finds it now, answers every row asked about in one call.
+        func rowsHeld(_ checks: [(row: Int, element: AXUIElement)]) -> Bool {
+            let rows = TrackRailSession.fresh { allTrackHeaders(runtime: runtime) }
+            return checks.allSatisfy { check in
+                rows.indices.contains(check.row) && CFEqual(rows[check.row], check.element)
+            }
         }
         func settled(_ row: Int, _ element: AXUIElement, child: AXUIElement) -> Bool {
-            guard let selected = exclusivelySelectedRow(runtime: runtime), selected.index == row,
+            guard let selected = TrackRailSession.fresh({ exclusivelySelectedRow(runtime: runtime) }),
+                  selected.index == row,
                   CFEqual(selected.header, element),
                   case .observed(let current) = AXMixerStripBinding.selectedChildRead(
                     of: mixer, census: census, runtime: runtime.ax) else { return false }
@@ -802,7 +830,7 @@ extension AXLogicProElements {
         // caller's permission is asked after them, with no read in between.
         guard candidate.currentIndex(runtime: runtime) == index,
               source.currentIndex(runtime: runtime) == original.index,
-              rowHeld(index, header), rowHeld(original.index, original.header) else {
+              rowsHeld([(index, header), (original.index, original.header)]) else {
             return .refused("mixer_or_header_changed_before_write")
         }
         guard permitted() else { return .custodyLost }
@@ -810,18 +838,25 @@ extension AXLogicProElements {
         _ = AXHelpers.setAttribute(mixer, kAXSelectedChildrenAttribute, [candidate.strip] as CFArray,
                                    runtime: runtime.ax)
         var unchanged = false
+        // Any sample that shows the selection anywhere but where it started, or that does not read,
+        // is movement: a selection that went to a third row and came back is not "nothing moved".
+        var sawMovement = false
         let landed = ReadbackPoll.until(bound: 600_000, step: 10_000, confirm: false) {
             if settled(index, header, child: candidate.strip) { return true }
             unchanged = settled(original.index, original.header, child: originalChild)
+            if !unchanged { sawMovement = true }
             return false
         }
         if landed { return .selected }
-        // Nothing moved: there is nothing to restore and the selection is as it was.
-        if unchanged { return .unsettledUnchanged }
+        // Nothing moved at any sample: there is nothing to restore and the selection is as it was.
+        if unchanged, !sawMovement { return .unsettledUnchanged }
+        // It moved and came back: the selection is where it started, so nothing is restored, and
+        // the write is not repeated by any rung.
+        if unchanged { return .unsettled }
         // From here the answer is `.unsettled` whatever the restore does: the requested header
         // did not settle, so no caller may read the row back as selected.
         guard source.currentIndex(runtime: runtime) == original.index,
-              rowHeld(original.index, original.header), permitted() else { return .unsettled }
+              rowsHeld([(original.index, original.header)]), permitted() else { return .unsettled }
         willWrite?()
         _ = AXHelpers.setAttribute(mixer, kAXSelectedChildrenAttribute, [originalChild] as CFArray,
                                    runtime: runtime.ax)

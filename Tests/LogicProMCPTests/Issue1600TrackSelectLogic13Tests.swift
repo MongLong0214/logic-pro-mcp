@@ -44,6 +44,15 @@ final class Logic13SelectFixture: @unchecked Sendable {
     /// Refuse every Mixer write after this many, without moving anything.
     var mixerWritesAccepted: Int?
     private var mixerWrites = 0
+    /// Called for every attribute read of every element, before the value is answered.
+    var onAttributeRead: ((AXUIElement, String) -> Void)?
+    private(set) var selectedRow = 0
+    /// The Mixer write sends the selection to this row instead of the requested one, and the
+    /// selection returns to where it was after this many reads of any row's AXSelected.
+    var wanderRowOnMixerWrite: Int?
+    var wanderReadsBeforeReturn = 0
+    private var wanderReturnRow: Int?
+    private var wanderCountdown = 0
     /// The rail's AXSelectedChildren write moves the selection, as on Logic 12.
     var railWriteMoves = false
     /// Logic's process id as the runtime answers it.
@@ -146,6 +155,7 @@ final class Logic13SelectFixture: @unchecked Sendable {
     /// Select one row exclusively, as Logic does, and give the Mixer that row's strip as its
     /// selected child.
     private func selectRow(_ target: Int) {
+        selectedRow = target
         if recycleRowOnSelect == target {
             let replacement = b.element(1_600_150 + target)
             b.setAttribute(replacement, kAXRoleAttribute as String, kAXLayoutItemRole as String)
@@ -201,6 +211,11 @@ final class Logic13SelectFixture: @unchecked Sendable {
         b.makeLogicRuntime(
             pid: pid, appElement: app,
             attributeValueHandler: { [self] element, attribute in
+                onAttributeRead?(element, attribute)
+                if wanderCountdown > 0, attribute == kAXSelectedAttribute as String {
+                    wanderCountdown -= 1
+                    if wanderCountdown == 0, let back = wanderReturnRow { wanderReturnRow = nil; selectRow(back) }
+                }
                 if attribute == kAXHelpAttribute as String { helpReads += 1 }
                 if revokeOnStripRead, strips.contains(where: { CFEqual($0, element) }),
                    ![kAXRoleAttribute as String, kAXIdentifierAttribute as String,
@@ -226,6 +241,12 @@ final class Logic13SelectFixture: @unchecked Sendable {
                     events.append("mixer_write:\(i)")
                     mixerWrites += 1
                     if let accepted = mixerWritesAccepted, mixerWrites > accepted { return false }
+                    if let wander = wanderRowOnMixerWrite {
+                        wanderReturnRow = selectedRow
+                        wanderCountdown = wanderReadsBeforeReturn
+                        selectRow(wander)
+                        return true
+                    }
                     if let owner = owners[i] {
                         selectRow(owner)
                     }
@@ -568,6 +589,18 @@ struct TrackSelectRungOrderTests {
         #expect(f.events == ["rail_write", "mixer_write:0", "mixer_write:1", "rail_write"])
     }
 
+    @Test func aSelectionThatWentToAThirdRowAndCameBackIsNotTreatedAsUnchanged() {
+        let f = fixture()
+        let logic = f.sharedRuntime
+        _ = AXLogicProElements.selectTrackOutcome(at: 0, runtime: logic)
+        // The Mixer write sends the selection to row 2, and it returns to row 0 a few reads later.
+        f.wanderRowOnMixerWrite = 2
+        f.wanderReadsBeforeReturn = 9
+        let before = f.events.count
+        #expect(AXLogicProElements.selectTrackOutcome(at: 1, runtime: logic) == .mixerUnsettled)
+        #expect(Array(f.events[before...]) == ["mixer_write:1"], "a second write followed a selection that had moved")
+    }
+
     @Test func aMixerWriteThatMovedTheSelectionElsewhereStaysTerminalWithoutARailWrite() {
         let f = fixture()
         let logic = f.sharedRuntime
@@ -810,10 +843,12 @@ struct TrackRailSessionTests {
         }
     }
 
-    /// A new Track Headers list appears in the same window and document. Discovery prefers it; the
-    /// held group still reads as a rail. The verdict of a verification must come from the list.
-    @Test func verificationReadsTheRailDiscoveryFindsNowNotTheOneHeld() async {
-        let f = fixture()
+    /// The first poll of a verification reads the rail; before the second, a new Track Headers list
+    /// appears in the same window and document (discovery prefers it) and the retired group now
+    /// reads the target as the only selected row. Every poll resolves the rail as discovery finds
+    /// it, so the verdict comes from the list.
+    @Test func aRailReplacedBetweenVerificationPollsDecidesFromTheNewRail() async {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 3, withWalkProbe: true)
         let logic = f.runtime
         let list = f.b.element(1_600_800)
         var listRows: [AXUIElement] = []
@@ -827,13 +862,36 @@ struct TrackRailSessionTests {
         f.b.setAttribute(list, kAXRoleAttribute as String, kAXListRole as String)
         f.b.setAttribute(list, kAXIdentifierAttribute as String, "Track Headers")
         f.b.setChildren(list, listRows)
+        var armed = false
+        var replaced = false
+        f.onAttributeRead = { element, attribute in
+            guard attribute == kAXSelectedAttribute as String else {
+                // The first read of anything after the last row was read in poll 1.
+                if armed, !replaced {
+                    replaced = true
+                    f.b.setAttribute(f.rows[3], kAXSelectedAttribute as String, NSNumber(value: 0))
+                    f.b.setAttribute(f.rows[2], kAXSelectedAttribute as String, NSNumber(value: 1))
+                    f.b.setChildren(f.window, [f.rail, list])
+                }
+                return
+            }
+            if CFEqual(element, f.rows[3]) { armed = true }
+        }
+        // Inside a region that holds the rail, as the lookups before the verification run.
         let verdict = await TrackRailSession.scoped { () async -> AccessibilityChannel.TrackSelectionVerification in
-            // Row 2 is the selected one on the held rail.
-            #expect(AXLogicProElements.allTrackHeaders(runtime: logic).count == 4)
-            f.b.setChildren(f.window, [f.rail, list])
+            _ = AXLogicProElements.allTrackHeaders(runtime: logic)
             return await AccessibilityChannel.verifyTrackSelection(index: 2, runtime: logic)
         }
+        #expect(replaced, "the replacement was never installed")
         #expect(verdict == .mismatch(selectedIndex: 0))
+    }
+
+    @Test func aVerificationTiedToTheRetainedTargetDoesNotVerifyAnotherElementInTheRow() async {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
+        let logic = f.runtime
+        let other = f.b.element(1_609_001)
+        #expect(await AccessibilityChannel.verifyTrackSelection(index: 2, runtime: logic, retained: f.rows[2]) == .verified)
+        #expect(await AccessibilityChannel.verifyTrackSelection(index: 2, runtime: logic, retained: other) != .verified)
     }
 
     @Test func aRailWhoseRoleChangedIsNotServedFromTheHeldRail() {
@@ -847,7 +905,7 @@ struct TrackRailSessionTests {
         }
     }
 
-    @Test func droppingTheHeldRailMakesTheNextLookupWalkAgain() {
+    @Test func aLookupUnderFreshWalksEvenInsideAScope() {
         let f = fixture()
         let perWalk = readsPerWalk(f)
         let logic = f.runtime
@@ -855,7 +913,7 @@ struct TrackRailSessionTests {
         TrackRailSession.scoped {
             _ = AXLogicProElements.allTrackHeaders(runtime: logic)
             _ = AXLogicProElements.allTrackHeaders(runtime: logic)
-            TrackRailSession.current?.drop()
+            TrackRailSession.fresh { _ = AXLogicProElements.allTrackHeaders(runtime: logic) }
             _ = AXLogicProElements.allTrackHeaders(runtime: logic)
         }
         #expect(f.probeReads - before == 2 * perWalk)
@@ -871,7 +929,7 @@ struct TrackRailSessionTests {
         #expect(f.probeReads - before == 3 * perWalk)
     }
 
-    @Test func publicSelectResolvesTheRailAtMostThreeTimes() async {
+    @Test func publicSelectWalksForTheRailOnlyWhereItDecides() async {
         let f = fixture()
         let logic = f.sharedRuntime
         // Learn the rail write is inert so the measured call is the steady state.
@@ -883,8 +941,9 @@ struct TrackRailSessionTests {
             params: ["index": "3"], runtime: logic, processRuntime: f.processRuntime)
         guard case .success(let text) = result else { Issue.record("expected success, got \(result)"); return }
         #expect(text.contains("\"state\":\"A\"") || text.contains("\"state\" : \"A\""))
-        // Three resolutions of the rail: the entry check, the one in front of the selection write
-        // and the one that starts the verification. Every other read of the headers reuses one of them.
-        #expect(f.probeReads - before <= 3 * perWalk, "reads \(f.probeReads - before), one walk \(perWalk)")
+        // The entry check, the first lookup of the selection (reused by the reads that prepare the
+        // write), the custody read in front of the write, at least one settle poll and at least one
+        // verification poll each walk; the Mixer lookups walk the window too.
+        #expect(f.probeReads - before <= 12 * perWalk, "reads \(f.probeReads - before), one walk \(perWalk)")
     }
 }

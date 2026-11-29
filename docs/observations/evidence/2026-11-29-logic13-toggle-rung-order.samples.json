@@ -2,8 +2,9 @@
  "host": "Logic Pro 13.0 build 7801, ko-KR, macOS 26.3, one machine, fixture copy per run, project closed without saving",
  "binaries": {
   "base": "release build of origin/main a5c892ec",
-  "after2_310b3ea4": "release build of the first pushed revision (310b3ea4), before the review fixes",
-  "after3_final": "release build of the final source of this branch (rail resolved again at the selection write, in front of each key and at the verification; press and rail-write fallbacks; bounded foreground acquisition before a selection write)"
+  "after2_310b3ea4": "first pushed revision 310b3ea4",
+  "after3_71a98833": "second pushed revision 71a98833",
+  "after6_final": "release build of the final source (the deciding reads of the second review round)"
  },
  "per_call": {
   "base1": [
@@ -1104,7 +1105,7 @@
     "action": null
    }
   ],
-  "after3_final": [
+  "after3_71a98833": [
    {
     "call": "mute0",
     "ms": 823,
@@ -1470,7 +1471,7 @@
     "action": null
    }
   ],
-  "cold1_final_two_documents_no_warmup": [
+  "cold1_71a98833_two_documents_no_warmup": [
    {
     "call": "docA_mute0",
     "ms": 590,
@@ -1639,6 +1640,542 @@
     "verified": true,
     "action": null
    }
+  ],
+  "after6_final": [
+   {
+    "call": "mute0",
+    "ms": 953,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute1",
+    "ms": 344,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute2",
+    "ms": 301,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute3",
+    "ms": 334,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute4",
+    "ms": 318,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute5",
+    "ms": 401,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute6",
+    "ms": 925,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute7",
+    "ms": 334,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute8",
+    "ms": 338,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute9",
+    "ms": 327,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "solo0",
+    "ms": 636,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo1",
+    "ms": 348,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo2",
+    "ms": 315,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo3",
+    "ms": 314,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo4",
+    "ms": 333,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo5",
+    "ms": 322,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo6",
+    "ms": 312,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo7",
+    "ms": 315,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo8",
+    "ms": 330,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo9",
+    "ms": 346,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "arm0",
+    "ms": 695,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm1",
+    "ms": 398,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm2",
+    "ms": 396,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm3",
+    "ms": 398,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm4",
+    "ms": 416,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm5",
+    "ms": 412,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm6",
+    "ms": 523,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm7",
+    "ms": 931,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm8",
+    "ms": 363,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm9",
+    "ms": 375,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "select0",
+    "ms": 762,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select1",
+    "ms": 800,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select2",
+    "ms": 737,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select3",
+    "ms": 797,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select4",
+    "ms": 741,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select5",
+    "ms": 741,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select6",
+    "ms": 696,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select7",
+    "ms": 731,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select8",
+    "ms": 685,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select9",
+    "ms": 762,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "finder_mute0",
+    "ms": 1026,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "finder_mute1",
+    "ms": 1146,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "finder_mute2",
+    "ms": 643,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "finder_solo0",
+    "ms": 1147,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "finder_solo1",
+    "ms": 647,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "finder_solo2",
+    "ms": 613,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "finder_arm0",
+    "ms": 860,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "finder_arm1",
+    "ms": 720,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "finder_arm2",
+    "ms": 1151,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "finder_select0",
+    "ms": 1059,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "finder_select1",
+    "ms": 1126,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "finder_select2",
+    "ms": 1046,
+    "state": "A",
+    "verified": true,
+    "action": null
+   }
+  ],
+  "cold5_final_two_documents_no_warmup": [
+   {
+    "call": "docA_mute0",
+    "ms": 1001,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "docA_mute1",
+    "ms": 729,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "docA_mute2",
+    "ms": 712,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "docA_solo0",
+    "ms": 1024,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "docA_solo1",
+    "ms": 731,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "docA_solo2",
+    "ms": 725,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "docA_arm0",
+    "ms": 1163,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "docA_arm1",
+    "ms": 1351,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "docA_arm2",
+    "ms": 800,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "docA_select0",
+    "ms": 1486,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "docA_select1",
+    "ms": 744,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "docA_select2",
+    "ms": 669,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "docB_mute0",
+    "ms": 1014,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "docB_mute1",
+    "ms": 758,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "docB_mute2",
+    "ms": 713,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "docB_solo0",
+    "ms": 1008,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "docB_solo1",
+    "ms": 741,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "docB_solo2",
+    "ms": 737,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "docB_arm0",
+    "ms": 1096,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "docB_arm1",
+    "ms": 813,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "docB_arm2",
+    "ms": 793,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "docB_select0",
+    "ms": 1459,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "docB_select1",
+    "ms": 745,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "docB_select2",
+    "ms": 686,
+    "state": "A",
+    "verified": true,
+    "action": null
+   }
   ]
  },
  "profile_marks_ms_with_ax_call_counts": {
@@ -1701,6 +2238,6 @@
   ]
  },
  "note": "per_call ms is the round trip of one tools/call over stdio from the client; the first call of each operation includes the probing that this change remembers.",
- "load_note": "uptime load averages: about 12 during base1, base2 and after2; 18 / 32 / 42 (1, 5, 15 minutes) when after3 and cold1 were run, from other workers' builds on the same machine.",
- "cold1_protocol": "One server process, two ditto copies of the fixture opened one after the other (document A, closed without saving, then document B). Per document: 3 calls each of mute, solo, arm, select on track 2 (select alternating 3 and 1), no warm-up select. The first call of each operation in document A and again in document B is the scope reset and first probe; the next two calls run on the remembered order."
+ "load_note": "uptime load averages (1, 5, 15 minutes): about 12 during base1, base2 and after2; 18, 32 and 42 during after3 and cold1; 9.8, 11.7 and 20.4 when after6 started and 9.1, 10.9 and 19.4 when cold5 started.",
+ "cold_protocol": "One server process, two ditto copies of the fixture opened one after the other (document A, closed without saving, then document B). Per document: 3 calls each of mute, solo, arm, select on track 2 (select alternating 3 and 1), no warm-up select. The first call of each operation in document A and again in document B is the scope reset and first probe; the next two calls run on the remembered order."
 }

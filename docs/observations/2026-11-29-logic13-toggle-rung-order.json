@@ -17,7 +17,7 @@
   "reverify": {
     "kind": "manual",
     "command": "On a fresh ditto copy of a four-track project open in Logic 13 with the Mixer shown in Tracks view, start one server process and call logic_tracks mute, solo and arm on track 2 ten times each (enabled alternating), then logic_tracks select alternating index 3 and 1 ten times; repeat with Finder activated 0.8 s before each of three calls per operation. Run it once with the origin/main binary and once with this branch's.",
-    "expected": "Every call is State A with verified true. On Logic 13.0 7801 the first call of each of mute, solo and arm in a document probes the press (about 0.6 s) and the first select in a document probes the rail write (1.2 to 1.8 s); the rest run in about 0.25 s (mute, solo), 0.3 s (arm) and 0.6 s (select) with Logic frontmost, on a loaded machine; the origin/main binary needs about 1.4 s, 1.4 s, 1.4 s and 2.0 s. A press that changes the value, or a rail write that moves the selection, is not remembered and the ladder keeps its old order.",
+    "expected": "Every call is State A with verified true. On Logic 13.0 7801 the first call of each of mute, solo and arm in a document probes the press (about 1.0 s on a loaded machine) and the first select in a document probes the rail write (1.5 s); once a select has moved the selection, the rest run in about 0.35 s (mute, solo), 0.4 s (arm) and 0.75 s (select) with Logic frontmost; before any select has moved the selection every call still writes and polls the rail and takes about 0.7 s; the origin/main binary needs about 1.4 s, 1.4 s, 1.4 s and 2.0 s. A press that changes the value, or a rail write that moves the selection, is not remembered and the ladder keeps its old order.",
     "cost": "A disposable project copy, closed without saving; about 3 minutes per binary."
   },
   "depends": [
@@ -93,47 +93,57 @@
       "note": "before the review fixes; the rail was read from the held copy at the selection write, in front of each key and at the verification"
     },
     {
-      "what": "final source, 10 calls per operation, Logic frontmost, median / max ms (machine load averages 18, 32 and 42)",
+      "what": "second pushed revision 71a98833, 10 calls per operation, Logic frontmost, median / max ms (machine load averages 18, 32 and 42)",
       "mute": "235 / 823",
       "solo": "246 / 541",
       "arm": "313 / 864",
       "select": "591 / 827",
+      "note": "before the second review round"
+    },
+    {
+      "what": "final source, 10 calls per operation, Logic frontmost, median / max ms (machine load averages 9.8, 11.7 and 20.4)",
+      "mute": "336 / 953",
+      "solo": "326 / 636",
+      "arm": "405 / 931",
+      "select": "741 / 800",
       "states": "all State A, verified; every mute, solo and arm call had action keyboard-*",
-      "note": "the maxima are the largest single call of the ten: mute0 823, solo0 541, arm4 864, select1 827. arm4 and select1 are not the first call of their operation, so they are load spikes, not the probe"
+      "note": "the maxima are the largest single call of the ten: mute0 953, solo0 636, arm7 931, select1 800; mute6 925 and arm7 931 are not the first call of their operation, so they are load spikes, not the probe"
     },
     {
       "what": "final source, Finder frontmost before each of 3 calls, median / max ms",
-      "mute": "553 / 806",
-      "solo": "554 / 633",
-      "arm": "777 / 1147",
-      "select": "873 / 1123",
+      "mute": "1026 / 1146",
+      "solo": "647 / 1147",
+      "arm": "860 / 1151",
+      "select": "1059 / 1126",
       "states": "all State A, verified; Finder read frontmost before every call and Logic after it"
     },
     {
       "what": "final source, cold run: first call of each operation after the process starts (document A) and after the document changes (document B), ms",
-      "mute": "590 (A), 584 (B)",
-      "solo": "635 (A), 569 (B)",
-      "arm": "695 (A), 647 (B)",
-      "select": "1825 (A), 1245 (B)",
-      "then": "the next two calls of the same document: mute 277 and 278, 282 and 259; solo 283 and 269, 271 and 279; arm 353 and 511, 345 and 356; select 658 and 573, 654 and 608",
+      "mute": "1001 (A), 1014 (B)",
+      "solo": "1024 (A), 1008 (B)",
+      "arm": "1163 (A), 1096 (B)",
+      "select": "1486 (A), 1459 (B)",
+      "then": "the next two calls of the same document, with the rail write not yet seen to do nothing because no select had moved the selection: mute 729 and 712, 758 and 713; solo 731 and 725, 741 and 737; arm 1351 and 800, 813 and 793; select 744 and 669, 745 and 686",
       "states": "all 24 calls State A, verified"
     },
     {
-      "what": "machine load average while each run was made",
+      "what": "machine load average (1, 5, 15 minutes) while each run was made",
       "base1, base2 and the first revision": "about 12 (1 minute)",
-      "final runs (after3, cold1)": "18, 32 and 42 (1, 5 and 15 minutes)",
+      "second revision (after3, cold1)": "18, 32 and 42",
+      "final source (after6, cold5)": "9.8, 11.7 and 20.4; 9.1, 10.9 and 19.4",
       "note": "other workers' builds on the same machine"
     }
   ],
-  "conclusion": "On this host the press never changes the value and the rail write never moves the selection, so the 250 ms press poll and the 600 ms rail poll were spent in full by every call, and the tree walk that locates the track-header rail (about 3200 Accessibility calls, 85 ms) ran four times in each exclusive-selection confirm and again at every other read of the headers. Remembering, for the process and the document, that a rung was seen to do nothing, holding the rail for the length of one call, and not activating a Logic that already owns the keyboard took the median call with Logic frontmost from 1431 ms to 235 ms (mute), from 1402 ms to 246 ms (solo), from 1458 ms to 313 ms (arm) and from 2085 ms to 591 ms (select), every call still State A on a settled read-back of the target. The first review round made the selection write, the gate in front of each key and the verification read the rail as discovery finds it now: the first pushed revision, which reused the held rail there, measured 154 ms, 165 ms, 258 ms and 380 ms; the difference is the fresh walks and the load of the later run (load averages of 18 to 42 against about 12). The first call after the document changes still probes the rung: 584 to 590 ms for mute, 569 to 635 ms for solo, 647 to 695 ms for arm and 1245 to 1825 ms for select, whose probe is the 600 ms rail poll. With Finder frontmost before the call the medians are 553 ms, 554 ms, 777 ms and 873 ms, because Logic has to be brought to the front and to own the keyboard before a key is posted.",
+  "conclusion": "On this host the press never changes the value and the rail write never moves the selection, so the 250 ms press poll and the 600 ms rail poll were spent in full by every call, and the tree walk that locates the track-header rail (about 3200 Accessibility calls, 85 ms) ran four times in each exclusive-selection confirm and again at every other read of the headers. Remembering, for the process and the document, that a rung was seen to do nothing, holding the rail for the reads that only prepare a decision, and not activating a Logic that already owns the keyboard took the median call with Logic frontmost from 1431 ms to 336 ms (mute), from 1402 ms to 326 ms (solo), from 1458 ms to 405 ms (arm) and from 2085 ms to 741 ms (select), every call still State A on a settled read-back of the target. Every read that can decide, the custody read in front of a selection write, each settle poll, the gate in front of a key and each verification poll, resolves the rail as discovery finds it now. The earlier revisions held the rail for those reads too and measured 154 ms, 165 ms, 258 ms and 380 ms (310b3ea4) and 235 ms, 246 ms, 313 ms and 591 ms (71a98833); the difference is those fresh walks, the key gate now reading the rail and the control's row before the keyboard ownership check, and the load of the later runs. The first call after the document changes still probes the rung: 1001 ms and 1014 ms for mute, 1024 ms and 1008 ms for solo, 1163 ms and 1096 ms for arm and 1486 ms and 1459 ms for select. Until a select has moved the selection in the process, the rail write has not been seen to do nothing and each toggle still writes and polls the rail: 712 to 758 ms for mute and solo in the cold run against 336 ms and 326 ms after it. With Finder frontmost before the call the medians are 1026 ms, 647 ms, 860 ms and 1059 ms, because Logic has to be brought to the front and to own the keyboard before a key is posted.",
   "limits": [
-    "One Logic 13.0 build 7801 host, ko-KR only, one four-track fixture copy per run, one machine shared with other builds: the final runs saw load averages of 18, 32 and 42, the base runs about 12, so the final medians are, if anything, pessimistic and the comparison with the first pushed revision is not like for like.",
+    "One Logic 13.0 build 7801 host, ko-KR only, one four-track fixture copy per run, one machine shared with other builds: load averages ranged from about 9 to 42 across the runs, the base runs about 12, so the comparison between revisions is not like for like and single maxima are noise.",
     "Logic 12 was not measured. The code keeps the old order wherever a press or a rail write is seen to work, and that path is covered by unit tests with doubles only (a Solo press that flips; a rail write that moves the selection).",
     "Other locales and other Logic 13 builds were not measured.",
     "'Nothing typed into the other application' is the property of the existing gates (a key is posted only after Logic reads as frontmost and owning the keyboard); the run shows State A and Logic frontmost afterwards and cannot observe a key that did not arrive. A key that had reached Finder instead of Logic would not have flipped the Logic control.",
     "The per-stage breakdown is from an instrumented build of origin/main and is not a measurement of the shipped binary; the shipped binary's per-call totals are the table above.",
-    "The held rail is proven by the main window element, the window's document, the rail's role and parent chain and the rail's own predicate, read at every reuse. A second rail that discovery would now prefer, within one call, is not detected by those reads; the selection write, the gate in front of each key and the verification therefore read the rail again, and the reads in between may use the held one.",
-    "Calls that fall back (a press tried after the key route refused before any key, a rail write tried after the Mixer setter did nothing, a refusal to select when Logic cannot be brought to the front) were exercised with doubles only, not live."
+    "Calls that fall back (a press tried after the key route refused before any key, a rail write tried after the Mixer setter did nothing, a refusal to select when Logic cannot be brought to the front) were exercised with doubles only, not live.",
+    "The held rail is proven by the main window element, the window's document, the rail's role and parent chain and the rail's own predicate. A second rail that discovery would now prefer is not detected by those reads; none of the reads that decide uses the held rail, and the reads that prepare a decision (the exclusive-selection confirms in front of a key, the first lookup of a selection, the Mixer route's reads before its custody read) may.",
+    "The keyboard ownership check is the last read before the key is posted, with the key post as the next call; an application that takes the keyboard in the few microseconds between them is not detected."
   ],
   "supersedes": null,
   "canon_not_applicable": {

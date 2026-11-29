@@ -1,12 +1,12 @@
 import ApplicationServices
 import Foundation
 
-/// The track-header rail one track operation found, held for the length of that operation only.
+/// The track-header rail found by the first read of a region, held for that region only, for reads
+/// that prepare a decision.
 ///
-/// Locating the rail walks Logic's window tree and costs about 80 ms on Logic 13. A mute, solo,
-/// arm or select call used to do it a dozen times, once per read of the headers. Inside a session
-/// the first walk's result is held and each later lookup proves it is still the rail before it
-/// is used. Anything that cannot be proven falls back to the same walk as before. What is proven:
+/// Locating the rail walks Logic's window tree and costs about 80 ms on Logic 13. Inside a region
+/// the first walk's result is held and each later lookup proves it is still a track-header rail of
+/// the same window and document before using it; anything that cannot be proven walks again:
 ///
 /// - the main window is still the window the rail was found in (same element), and still shows the
 ///   same document, read as a non-empty string;
@@ -15,14 +15,13 @@ import Foundation
 /// - the rail still passes the predicate that found it (layout-item children, one of them selected,
 ///   or the Track Headers description).
 ///
-/// The proof is that this element is still a track-header rail of the current window and document,
-/// not that the walk would pick it first among several: a rail that discovery would now prefer (a
-/// new `Track Headers` list in the same window) is not detected by it. The reads that decide
-/// something, the selection write, the gate in front of a key and the verification, therefore drop
-/// the held rail first and read the one discovery finds. Only a rail found by the group predicate,
-/// the shape Logic 12 and 13 expose, is held: that is the one predicate that can be re-run on the
-/// element alone. A session is created by an operation and
-/// dropped when it returns; nothing is kept between operations.
+/// The proof is that the element is still a track-header rail of the current window and document,
+/// not that discovery would pick it first among several: a new `Track Headers` list in the same
+/// window is not detected by it. So a region never contains a read that can decide: the gate in
+/// front of a key, the poll that settles a selection, the custody read in front of a write and the
+/// verification all run under `TrackRailSession.fresh`, or outside any region, and walk. Only a
+/// rail found by the group predicate, the shape Logic 12 and 13 expose, is held. Nothing is kept
+/// after the region returns.
 final class TrackRailSession: @unchecked Sendable {
     @TaskLocal static var current: TrackRailSession?
 
@@ -56,8 +55,10 @@ final class TrackRailSession: @unchecked Sendable {
         lock.withLock { held = Held(window: window, group: group, document: document) }
     }
 
-    /// Forget the held rail: the next lookup walks for it again and holds what discovery finds.
-    func drop() { lock.withLock { held = nil } }
+    /// Run `operation` with no session: every rail lookup inside it walks for the rail.
+    static func fresh<T>(_ operation: () throws -> T) rethrows -> T {
+        try $current.withValue(nil, operation: operation)
+    }
 
     /// The held rail when every condition above is read to hold now, else nil (and the hold is
     /// dropped).
@@ -79,13 +80,7 @@ final class TrackRailSession: @unchecked Sendable {
 
     static func isAttached(_ element: AXUIElement, under window: AXUIElement,
                            runtime: AXLogicProElements.Runtime) -> Bool {
-        var cursor = element
-        for _ in 0..<maximumAncestorDepth {
-            guard let parent: AXUIElement = AXHelpers.getAttribute(
-                cursor, kAXParentAttribute, runtime: runtime.ax) else { return false }
-            if CFEqual(parent, window) { return true }
-            cursor = parent
-        }
-        return false
+        !CFEqual(element, window) && AXLogicProElements.isElement(
+            element, within: window, runtime: runtime, maximumDepth: maximumAncestorDepth)
     }
 }
