@@ -59,12 +59,30 @@
       "note": "each call locates the fader in the current window again (70 to 95 ms) plus the confirmed reads"
     },
     {
-      "what": "release build of main (v3.20.0) against the same code with the slider range read in every final sample, 10 calls each on one track in one server process, wall ms",
-      "set_volume_main": {"median": 90, "max": 99, "states": "A 10/10"},
-      "set_volume_range_read_per_final_sample": {"median": 91, "max": 93, "states": "A 10/10"},
-      "set_pan_main": {"median": 73, "max": 78, "states": "A 10/10"},
-      "set_pan_range_read_per_final_sample": {"median": 71.5, "max": 76, "states": "A 10/10"},
-      "note": "the extra range read per final sample did not change the median beyond the run-to-run spread; a slider whose range changes during a call is covered by unit tests with a scripted range, not measured live"
+      "what": "release build of main (v3.20.0) against the build whose final samples read value, minimum and maximum in one batched message and check the range, 10 calls each on one track in one server process, wall ms",
+      "set_volume_main": {
+        "median": 94.5,
+        "max": 99,
+        "states": "A 10/10"
+      },
+      "set_pan_main": {
+        "median": 77.5,
+        "max": 622,
+        "states": "A 10/10",
+        "note": "one call in 10 took about 600 ms"
+      },
+      "note": "the batched range read did not change the medians beyond the run-to-run spread; a slider whose range changes during a call is covered by unit tests with a scripted range, not measured live",
+      "set_volume_batched_range_read": {
+        "median": 92,
+        "max": 98,
+        "states": "A 10/10"
+      },
+      "set_pan_batched_range_read": {
+        "median": 72.5,
+        "max": 616,
+        "states": "A 10/10",
+        "note": "one call in 10 took about 600 ms"
+      }
     }
   ],
   "conclusion": "On this host the header Volume fader reads its new AXValue immediately after each write; the fixed 25 ms sleep before every readback was most of a call. Polling from the first read, accepting a changed value only when a second read one step later agrees, took the median from 530 ms to about 105 ms with the same State A; the remaining time is the full current-window locate on every call.",
