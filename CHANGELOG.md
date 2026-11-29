@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+- No caller-facing changes have landed after the v3.20.0 source candidate.
+
+---
+
 ## [3.20.0] — 2026-11-29
 
 - `goto_bar` and `goto_position` now answer State A on Logic 13's default Beats & Project display, where the playhead reads only bar and beat (#1601). They are verified at that precision (`verified_precision: "bar.beat"`, with the unread components listed in `unobserved_position_components`) when the unread components of the request are 1; a request with another sub-beat value still answers State B `readback_unavailable`. The dialog no longer sleeps between its steps, so a call is about 0.4 s shorter (about 2.9 s before, about 2.5 s after, one Logic 13.0 host in ko-KR).
