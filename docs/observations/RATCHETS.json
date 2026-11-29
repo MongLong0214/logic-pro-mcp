@@ -1192,9 +1192,11 @@
       "2026-11-08-logic13-control-bar-toolbar",
       "2026-11-28-logic13-export-panel-list-view-destination",
       "2026-11-28-logic13-goto-readback-display-precision",
+      "2026-11-28-logic13-set-volume-header-fader-latency",
       "2026-11-28-logic13-stop-button-and-beats-display",
       "2026-11-28-logic13-toggle-after-name-field-focus",
-      "2026-11-28-logic13-track-select-mixer-strip"
+      "2026-11-28-logic13-track-select-mixer-strip",
+      "2026-11-29-logic13-focus-settle-times"
     ],
     "records_from_a_superseded_build": [
       "2026-09-03-sort-settle-witness-accepts-prescroll-order",
@@ -1639,8 +1641,10 @@
       "2026-10-21-midi-import-panel-drops-an-early-go-to-key-and-holds-its-buttons-directly",
       "2026-11-08-logic13-control-bar-toolbar",
       "2026-11-28-logic13-export-panel-list-view-destination",
+      "2026-11-28-logic13-set-volume-header-fader-latency",
       "2026-11-28-logic13-toggle-after-name-field-focus",
-      "2026-11-28-logic13-track-select-mixer-strip"
+      "2026-11-28-logic13-track-select-mixer-strip",
+      "2026-11-29-logic13-focus-settle-times"
     ],
     "schema_v1_records": [
       "2026-09-03-sort-settle-witness-accepts-prescroll-order",
@@ -3083,13 +3087,12 @@
       "reason": "ko-KR re-read on 13.0 (7801)"
     },
     "manual_reverify": {
-      "date": "2026-11-28",
+      "date": "2026-11-29",
       "members": [
-        "2026-11-28-logic13-export-panel-list-view-destination",
-        "2026-11-28-logic13-goto-readback-display-precision",
-        "2026-11-28-logic13-toggle-after-name-field-focus"
+        "2026-11-28-logic13-set-volume-header-fader-latency",
+        "2026-11-29-logic13-focus-settle-times"
       ],
-      "reason": "#1601, #1553 and #1604: admit exactly the three named Logic 13.0 build 7801 / ko-KR observations (the goto readback at the default display's bar and beat precision, the Export panel's List-view destination selection, and the track toggle after focus on an unchanged name field) as manual-reverification gaps. Replay needs a live Logic 13 and disposable project copies; the trials are transcribed in each record. No other build, locale, display mode or browser view is claimed."
+      "reason": "#1606 and the focus-wait polls: admit exactly the two named Logic 13.0 build 7801 / ko-KR timing observations (the set_volume header fader readback and the focus and activation settle times) as manual-reverification gaps. They are live measurements whose evidence files stay in the author's cache; replay needs a live Logic 13 and a disposable project copy. No other build, locale or operation is claimed."
     },
     "records_from_a_superseded_build": {
       "date": "2026-11-17",
@@ -3466,12 +3469,12 @@
       "reason": "ko-KR re-read on 13.0 (7801)"
     },
     "records_without_evidence": {
-      "date": "2026-11-28",
+      "date": "2026-11-29",
       "members": [
-        "2026-11-28-logic13-export-panel-list-view-destination",
-        "2026-11-28-logic13-toggle-after-name-field-focus"
+        "2026-11-28-logic13-set-volume-header-fader-latency",
+        "2026-11-29-logic13-focus-settle-times"
       ],
-      "reason": "#1601, #1553 and #1604: admit exactly the three named Logic 13.0 build 7801 / ko-KR observations (the goto readback at the default display's bar and beat precision, the Export panel's List-view destination selection, and the track toggle after focus on an unchanged name field) as manual-reverification gaps. Replay needs a live Logic 13 and disposable project copies; the trials are transcribed in each record. No other build, locale, display mode or browser view is claimed."
+      "reason": "#1606 and the focus-wait polls: admit exactly the two named Logic 13.0 build 7801 / ko-KR timing observations (the set_volume header fader readback and the focus and activation settle times) as manual-reverification gaps. They are live measurements whose evidence files stay in the author's cache; replay needs a live Logic 13 and a disposable project copy. No other build, locale or operation is claimed."
     },
     "surfaces_without_records": {
       "date": "2026-11-20",

@@ -500,6 +500,23 @@ extension AccessibilityChannel {
         }
         let observedBefore = readContract()
 
+        /// The public value of ONE raw reading, by the same conversion `readContract` applies to
+        /// a fresh read. The final verdict takes its raw and public value from the same reading,
+        /// never from two reads that may have seen different slider positions.
+        func contract(forRaw raw: Double) -> Double? {
+            switch target {
+            case .volume:
+                return AXValueExtractors.logicMixerFaderValue(raw: raw, range: range)
+            case .pan:
+                if physical == nil {
+                    return AXValueExtractors.headerPanContract(raw: raw, range: range)
+                }
+                return range.min < 0 && range.max > 0
+                    ? AXValueExtractors.centeredSliderValue(raw: raw, range: range)
+                    : AXValueExtractors.normalizedSliderValue(raw: raw, range: range)
+            }
+        }
+
         // Desired raw AX value for the requested contract value.
         let targetRaw: Double
         switch target {
@@ -552,8 +569,7 @@ extension AccessibilityChannel {
             guard controlIsCurrent() else { break }
             _ = AXHelpers.performAction(slider, goingUp ? kAXIncrementAction : kAXDecrementAction, runtime: runtime.ax)
             steps += 1
-            usleep(25_000)
-            guard var next = readSlider() else { break }
+            guard var next = MixerSettle.read(after: cur, read: readSlider) else { break }
             if next == cur {
                 usleep(150_000)
                 next = readSlider() ?? next
@@ -564,7 +580,7 @@ extension AccessibilityChannel {
                 if abs(cur - targetRaw) < abs(next - targetRaw) {
                     guard controlIsCurrent() else { break }
                     _ = AXHelpers.performAction(slider, goingUp ? kAXDecrementAction : kAXIncrementAction, runtime: runtime.ax)
-                    usleep(25_000)
+                    _ = MixerSettle.read(after: next, read: readSlider)
                 }
                 break
             }
@@ -588,8 +604,7 @@ extension AccessibilityChannel {
             ) else { break }
             fineSteps += 1
             lastFineWriteFrom = cur
-            usleep(25_000)
-            var next = readSlider()
+            var next = MixerSettle.read(after: cur, read: readSlider)
             if next == cur {
                 usleep(150_000)
                 next = readSlider()
@@ -605,8 +620,39 @@ extension AccessibilityChannel {
         // a write that landed correctly and then failed its ONE verification read is reported as
         // unverified, which is honest about the read and wrong about the write. Measured after the
         // loop was fixed — a run that reached its target still came back State B here.
-        let observedRaw = readSlider()
-        let observedAfter = readContract()
+        // The raw value, the public value and the verdict come from ONE settled sample. A sample is
+        // ONE slider read and the public value is derived from that same reading, so the two cannot
+        // describe different positions. Two consecutive samples one poll step apart must agree on
+        // the raw reading before it is believed, so a value passing through the target on its way
+        // elsewhere cannot be reported as landed.
+        var lastSample: (raw: Double?, contract: Double?)?
+        var finalSample: (raw: Double?, contract: Double?) = (nil, nil)
+        var finalSettled = false
+        var samplesTaken = 0
+        let settleStart = ProcessInfo.processInfo.systemUptime
+        while true {
+            let raw = readSlider()
+            // Ownership is checked AFTER the read that decides the sample, without reading the
+            // value again: a physical strip that left the Mixer while that read was in flight
+            // still answered with its last value, and that answer is not evidence about the
+            // control that was written. A sample whose control is no longer current has no
+            // public value and cannot settle.
+            let owned = raw == nil || controlIsCurrent()
+            let sample = (raw: raw, contract: owned ? raw.flatMap { contract(forRaw: $0) } : nil)
+            finalSample = sample
+            samplesTaken += 1
+            if let last = lastSample, sample.raw != nil, last.raw == sample.raw,
+               sample.contract != nil, last.contract != nil {
+                finalSettled = true
+                break
+            }
+            lastSample = sample
+            // At least two samples are always taken; after that the old 25 ms bound applies.
+            if samplesTaken >= 2, ProcessInfo.processInfo.systemUptime - settleStart >= 0.025 { break }
+            usleep(2_000)
+        }
+        let observedRaw = finalSample.raw
+        let observedAfter = finalSample.contract
         if physical != nil, steps == 0, fineSteps == 0, !controlIsCurrent() {
             return .error(HonestContract.encodeStateC(error: .staleTargetReference,
                 hint: "The referenced physical control changed before actuation; nothing was written.",
@@ -658,13 +704,13 @@ extension AccessibilityChannel {
                 : "An AXValue write moved the slider further from the target, and the fine phase stopped there without restoring it; observed_raw is where it was left."
             return .success(HonestContract.encodeStateB(reason: .readbackMismatch, extras: baseExtras))
         }
-        if convergedToNearestDetent, let actual = observedAfter {
+        if convergedToNearestDetent, finalSettled, let actual = observedAfter {
             baseExtras["observed"] = actual
             return .success(HonestContract.encodeStateA(extras: baseExtras))
         }
         return .success(HonestContract.encodeStateB(
             reason: observedAfter == nil ? .readbackUnavailable : .readbackMismatch,
-            extras: baseExtras
+            extras: baseExtras.merging(["settled_sample": finalSettled]) { _, new in new }
         ))
     }
 
