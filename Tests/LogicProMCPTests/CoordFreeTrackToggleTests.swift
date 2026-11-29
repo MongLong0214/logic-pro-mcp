@@ -1204,7 +1204,8 @@ struct CoordFreeTrackToggleTests {
             return false
         }())
         #expect(key.keyEvents.count == 2)
-        #expect(activation.calls == 1)
+        // Logic already owns the keyboard (the process double reads frontmost): nothing to activate.
+        #expect(activation.calls == 0)
     }
 
     @Test("retry halt barrier: late first post lands → no second synthetic key")
@@ -1240,7 +1241,8 @@ struct CoordFreeTrackToggleTests {
             return false
         }())
         #expect(key.keyEvents.count == 1)
-        #expect(activation.calls == 1)
+        // Logic already owns the keyboard (the process double reads frontmost): nothing to activate.
+        #expect(activation.calls == 0)
         let v1 = try #require(readValue())
         #expect(v1)
     }
@@ -1275,7 +1277,8 @@ struct CoordFreeTrackToggleTests {
             return false
         }())
         #expect(key.keyEvents.count == 3)
-        #expect(activation.calls == 1)
+        // Logic already owns the keyboard (the process double reads frontmost): nothing to activate.
+        #expect(activation.calls == 0)
     }
 
     private final class LateTrackValuePublication: @unchecked Sendable {
@@ -1447,13 +1450,17 @@ struct CoordFreeTrackToggleTests {
         key.onKeyEvent = { _ in
             f.builder.setAttribute(f.mute[0], kAXValueAttribute as String, 1)
         }
+        // Logic is not frontmost at first, so it is activated, and the activation is what moves the
+        // focus into a text field. (With Logic already frontmost nothing is activated.)
+        let frontmost = FrontmostProbe(falseReads: 1)
         let channel = makeChannel(
             f,
             keyRuntime: key.runtime(),
             activateLogicPro: {
                 f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, textField)
                 return true
-            }
+            },
+            logicIsFrontmost: { frontmost.read() }
         )
 
         let result = await channel.execute(

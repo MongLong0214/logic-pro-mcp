@@ -1,0 +1,2243 @@
+{
+ "host": "Logic Pro 13.0 build 7801, ko-KR, macOS 26.3, one machine, fixture copy per run, project closed without saving",
+ "binaries": {
+  "base": "release build of origin/main a5c892ec",
+  "after2_310b3ea4": "first pushed revision 310b3ea4",
+  "after3_71a98833": "second pushed revision 71a98833",
+  "after6_final": "release build of the final source (the deciding reads of the second review round)"
+ },
+ "per_call": {
+  "base1": [
+   {
+    "call": "mute0",
+    "ms": 2600,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute1",
+    "ms": 1436,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute2",
+    "ms": 1504,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute3",
+    "ms": 1942,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute4",
+    "ms": 1359,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute5",
+    "ms": 1433,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute6",
+    "ms": 1429,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute7",
+    "ms": 1406,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute8",
+    "ms": 1362,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute9",
+    "ms": 1374,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "solo0",
+    "ms": 1390,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo1",
+    "ms": 1422,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo2",
+    "ms": 1382,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo3",
+    "ms": 1414,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo4",
+    "ms": 1423,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo5",
+    "ms": 1462,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo6",
+    "ms": 1379,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo7",
+    "ms": 1383,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo8",
+    "ms": 1390,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo9",
+    "ms": 1416,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "arm0",
+    "ms": 1494,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm1",
+    "ms": 1442,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm2",
+    "ms": 1425,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm3",
+    "ms": 1455,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm4",
+    "ms": 1483,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm5",
+    "ms": 2009,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm6",
+    "ms": 1487,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm7",
+    "ms": 1426,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm8",
+    "ms": 1457,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm9",
+    "ms": 1459,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "select0",
+    "ms": 2064,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select1",
+    "ms": 2052,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select2",
+    "ms": 2154,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select3",
+    "ms": 2067,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select4",
+    "ms": 2103,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select5",
+    "ms": 2117,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select6",
+    "ms": 2031,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select7",
+    "ms": 2147,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select8",
+    "ms": 1972,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select9",
+    "ms": 2146,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "finder_mute0",
+    "ms": 2631,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "finder_mute1",
+    "ms": 1414,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "finder_mute2",
+    "ms": 1399,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "finder_solo0",
+    "ms": 1426,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "finder_solo1",
+    "ms": 1428,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "finder_solo2",
+    "ms": 1446,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "finder_arm0",
+    "ms": 1476,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "finder_arm1",
+    "ms": 1492,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "finder_arm2",
+    "ms": 1512,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "finder_select0",
+    "ms": 2007,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "finder_select1",
+    "ms": 2287,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "finder_select2",
+    "ms": 2064,
+    "state": "A",
+    "verified": true,
+    "action": null
+   }
+  ],
+  "base2": [
+   {
+    "call": "mute0",
+    "ms": 2533,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute1",
+    "ms": 1344,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute2",
+    "ms": 1370,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute3",
+    "ms": 1364,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute4",
+    "ms": 1412,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute5",
+    "ms": 1398,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute6",
+    "ms": 1408,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute7",
+    "ms": 1431,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute8",
+    "ms": 1432,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute9",
+    "ms": 1417,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "solo0",
+    "ms": 1491,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo1",
+    "ms": 1389,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo2",
+    "ms": 1350,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo3",
+    "ms": 1345,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo4",
+    "ms": 1412,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo5",
+    "ms": 1419,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo6",
+    "ms": 1372,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo7",
+    "ms": 1342,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo8",
+    "ms": 1381,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo9",
+    "ms": 1414,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "arm0",
+    "ms": 1415,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm1",
+    "ms": 1421,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm2",
+    "ms": 1415,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm3",
+    "ms": 1430,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm4",
+    "ms": 1452,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm5",
+    "ms": 1430,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm6",
+    "ms": 1428,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm7",
+    "ms": 1447,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm8",
+    "ms": 1432,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm9",
+    "ms": 1432,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "select0",
+    "ms": 1939,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select1",
+    "ms": 2065,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select2",
+    "ms": 1955,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select3",
+    "ms": 2065,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select4",
+    "ms": 2006,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select5",
+    "ms": 2054,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select6",
+    "ms": 2036,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select7",
+    "ms": 2099,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select8",
+    "ms": 2003,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select9",
+    "ms": 2116,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "finder_mute0",
+    "ms": 3085,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "finder_mute1",
+    "ms": 1879,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "finder_mute2",
+    "ms": 1398,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "finder_solo0",
+    "ms": 1440,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "finder_solo1",
+    "ms": 1445,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "finder_solo2",
+    "ms": 1403,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "finder_arm0",
+    "ms": 1823,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "finder_arm1",
+    "ms": 1598,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "finder_arm2",
+    "ms": 1606,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "finder_select0",
+    "ms": 2126,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "finder_select1",
+    "ms": 2276,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "finder_select2",
+    "ms": 2211,
+    "state": "A",
+    "verified": true,
+    "action": null
+   }
+  ],
+  "after2_310b3ea4": [
+   {
+    "call": "mute0",
+    "ms": 718,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute1",
+    "ms": 154,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute2",
+    "ms": 160,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute3",
+    "ms": 142,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute4",
+    "ms": 154,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute5",
+    "ms": 144,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute6",
+    "ms": 151,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute7",
+    "ms": 154,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute8",
+    "ms": 155,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute9",
+    "ms": 153,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "solo0",
+    "ms": 498,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo1",
+    "ms": 733,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo2",
+    "ms": 158,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo3",
+    "ms": 153,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo4",
+    "ms": 163,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo5",
+    "ms": 164,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo6",
+    "ms": 169,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo7",
+    "ms": 157,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo8",
+    "ms": 166,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo9",
+    "ms": 171,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "arm0",
+    "ms": 532,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm1",
+    "ms": 236,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm2",
+    "ms": 236,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm3",
+    "ms": 313,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm4",
+    "ms": 817,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm5",
+    "ms": 223,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm6",
+    "ms": 226,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm7",
+    "ms": 251,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm8",
+    "ms": 274,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm9",
+    "ms": 266,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "select0",
+    "ms": 383,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select1",
+    "ms": 415,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select2",
+    "ms": 365,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select3",
+    "ms": 446,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select4",
+    "ms": 366,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select5",
+    "ms": 426,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select6",
+    "ms": 366,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select7",
+    "ms": 441,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select8",
+    "ms": 364,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select9",
+    "ms": 377,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "finder_mute0",
+    "ms": 624,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "finder_mute1",
+    "ms": 408,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "finder_mute2",
+    "ms": 416,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "finder_solo0",
+    "ms": 504,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "finder_solo1",
+    "ms": 385,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "finder_solo2",
+    "ms": 370,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "finder_arm0",
+    "ms": 475,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "finder_arm1",
+    "ms": 498,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "finder_arm2",
+    "ms": 460,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "finder_select0",
+    "ms": 611,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "finder_select1",
+    "ms": 640,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "finder_select2",
+    "ms": 617,
+    "state": "A",
+    "verified": true,
+    "action": null
+   }
+  ],
+  "after3_71a98833": [
+   {
+    "call": "mute0",
+    "ms": 823,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute1",
+    "ms": 232,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute2",
+    "ms": 237,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute3",
+    "ms": 223,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute4",
+    "ms": 233,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute5",
+    "ms": 386,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute6",
+    "ms": 774,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute7",
+    "ms": 236,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute8",
+    "ms": 230,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute9",
+    "ms": 234,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "solo0",
+    "ms": 541,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo1",
+    "ms": 240,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo2",
+    "ms": 250,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo3",
+    "ms": 242,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo4",
+    "ms": 246,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo5",
+    "ms": 249,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo6",
+    "ms": 237,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo7",
+    "ms": 245,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo8",
+    "ms": 250,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo9",
+    "ms": 236,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "arm0",
+    "ms": 627,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm1",
+    "ms": 305,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm2",
+    "ms": 320,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm3",
+    "ms": 375,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm4",
+    "ms": 864,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm5",
+    "ms": 309,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm6",
+    "ms": 311,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm7",
+    "ms": 310,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm8",
+    "ms": 315,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm9",
+    "ms": 310,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "select0",
+    "ms": 579,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select1",
+    "ms": 827,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select2",
+    "ms": 624,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select3",
+    "ms": 612,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select4",
+    "ms": 562,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select5",
+    "ms": 585,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select6",
+    "ms": 570,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select7",
+    "ms": 620,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select8",
+    "ms": 552,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select9",
+    "ms": 597,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "finder_mute0",
+    "ms": 806,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "finder_mute1",
+    "ms": 534,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "finder_mute2",
+    "ms": 553,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "finder_solo0",
+    "ms": 473,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "finder_solo1",
+    "ms": 554,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "finder_solo2",
+    "ms": 633,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "finder_arm0",
+    "ms": 777,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "finder_arm1",
+    "ms": 670,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "finder_arm2",
+    "ms": 1147,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "finder_select0",
+    "ms": 838,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "finder_select1",
+    "ms": 1123,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "finder_select2",
+    "ms": 873,
+    "state": "A",
+    "verified": true,
+    "action": null
+   }
+  ],
+  "cold1_71a98833_two_documents_no_warmup": [
+   {
+    "call": "docA_mute0",
+    "ms": 590,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "docA_mute1",
+    "ms": 277,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "docA_mute2",
+    "ms": 278,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "docA_solo0",
+    "ms": 635,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "docA_solo1",
+    "ms": 283,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "docA_solo2",
+    "ms": 269,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "docA_arm0",
+    "ms": 695,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "docA_arm1",
+    "ms": 353,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "docA_arm2",
+    "ms": 511,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "docA_select0",
+    "ms": 1825,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "docA_select1",
+    "ms": 658,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "docA_select2",
+    "ms": 573,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "docB_mute0",
+    "ms": 584,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "docB_mute1",
+    "ms": 282,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "docB_mute2",
+    "ms": 259,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "docB_solo0",
+    "ms": 569,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "docB_solo1",
+    "ms": 271,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "docB_solo2",
+    "ms": 279,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "docB_arm0",
+    "ms": 647,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "docB_arm1",
+    "ms": 345,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "docB_arm2",
+    "ms": 356,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "docB_select0",
+    "ms": 1245,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "docB_select1",
+    "ms": 654,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "docB_select2",
+    "ms": 608,
+    "state": "A",
+    "verified": true,
+    "action": null
+   }
+  ],
+  "after6_final": [
+   {
+    "call": "mute0",
+    "ms": 953,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute1",
+    "ms": 344,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute2",
+    "ms": 301,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute3",
+    "ms": 334,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute4",
+    "ms": 318,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute5",
+    "ms": 401,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute6",
+    "ms": 925,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute7",
+    "ms": 334,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute8",
+    "ms": 338,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "mute9",
+    "ms": 327,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "solo0",
+    "ms": 636,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo1",
+    "ms": 348,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo2",
+    "ms": 315,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo3",
+    "ms": 314,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo4",
+    "ms": 333,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo5",
+    "ms": 322,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo6",
+    "ms": 312,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo7",
+    "ms": 315,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo8",
+    "ms": 330,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "solo9",
+    "ms": 346,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "arm0",
+    "ms": 695,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm1",
+    "ms": 398,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm2",
+    "ms": 396,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm3",
+    "ms": 398,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm4",
+    "ms": 416,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm5",
+    "ms": 412,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm6",
+    "ms": 523,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm7",
+    "ms": 931,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm8",
+    "ms": 363,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "arm9",
+    "ms": 375,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "select0",
+    "ms": 762,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select1",
+    "ms": 800,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select2",
+    "ms": 737,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select3",
+    "ms": 797,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select4",
+    "ms": 741,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select5",
+    "ms": 741,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select6",
+    "ms": 696,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select7",
+    "ms": 731,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select8",
+    "ms": 685,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "select9",
+    "ms": 762,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "finder_mute0",
+    "ms": 1026,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "finder_mute1",
+    "ms": 1146,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "finder_mute2",
+    "ms": 643,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "finder_solo0",
+    "ms": 1147,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "finder_solo1",
+    "ms": 647,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "finder_solo2",
+    "ms": 613,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "finder_arm0",
+    "ms": 860,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "finder_arm1",
+    "ms": 720,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "finder_arm2",
+    "ms": 1151,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "finder_select0",
+    "ms": 1059,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "finder_select1",
+    "ms": 1126,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "finder_select2",
+    "ms": 1046,
+    "state": "A",
+    "verified": true,
+    "action": null
+   }
+  ],
+  "cold5_final_two_documents_no_warmup": [
+   {
+    "call": "docA_mute0",
+    "ms": 1001,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "docA_mute1",
+    "ms": 729,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "docA_mute2",
+    "ms": 712,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "docA_solo0",
+    "ms": 1024,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "docA_solo1",
+    "ms": 731,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "docA_solo2",
+    "ms": 725,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "docA_arm0",
+    "ms": 1163,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "docA_arm1",
+    "ms": 1351,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "docA_arm2",
+    "ms": 800,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "docA_select0",
+    "ms": 1486,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "docA_select1",
+    "ms": 744,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "docA_select2",
+    "ms": 669,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "docB_mute0",
+    "ms": 1014,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "docB_mute1",
+    "ms": 758,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "docB_mute2",
+    "ms": 713,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-mute"
+   },
+   {
+    "call": "docB_solo0",
+    "ms": 1008,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "docB_solo1",
+    "ms": 741,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "docB_solo2",
+    "ms": 737,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-solo"
+   },
+   {
+    "call": "docB_arm0",
+    "ms": 1096,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "docB_arm1",
+    "ms": 813,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "docB_arm2",
+    "ms": 793,
+    "state": "A",
+    "verified": true,
+    "action": "keyboard-arm"
+   },
+   {
+    "call": "docB_select0",
+    "ms": 1459,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "docB_select1",
+    "ms": 745,
+    "state": "A",
+    "verified": true,
+    "action": null
+   },
+   {
+    "call": "docB_select2",
+    "ms": 686,
+    "state": "A",
+    "verified": true,
+    "action": null
+   }
+  ]
+ },
+ "profile_marks_ms_with_ax_call_counts": {
+  "baseline_code_instrumented_mute_call": [
+   "PROF toggle-enter +95ms ax_calls=14 ax_ms=0",
+   "PROF focus-checked +0ms ax_calls=3 ax_ms=0",
+   "PROF button-found +89ms ax_calls=3224 ax_ms=87",
+   "PROF pre-ladder +0ms ax_calls=1 ax_ms=0",
+   "PROF press-start +0ms ax_calls=1 ax_ms=0",
+   "PROF press-done +0ms ax_calls=1 ax_ms=0",
+   "PROF key-rung-enter(after press poll) +251ms ax_calls=43 ax_ms=8",
+   "PROF focus-refusal-1 +4ms ax_calls=17 ax_ms=1",
+   "PROF confirmRefusal-enter +0ms ax_calls=0 ax_ms=0",
+   "PROF activate +140ms ax_calls=0 ax_ms=0",
+   "PROF frontmost+keywindow +35ms ax_calls=8 ax_ms=0",
+   "PROF    sTO-enter +17ms ax_calls=0 ax_ms=0",
+   "PROF    sTO-findTrackHeader +101ms ax_calls=3165 ax_ms=97",
+   "PROF    sTO-getTrackHeaders +86ms ax_calls=3159 ax_ms=84",
+   "PROF    sTO-railWrite +0ms ax_calls=1 ax_ms=0",
+   "PROF    sTO-waitForExclusive landed=true +84ms ax_calls=3169 ax_ms=82",
+   "PROF   cES.selectTrackOutcome +0ms ax_calls=0 ax_ms=0",
+   "PROF confirm-1 +86ms ax_calls=3169 ax_ms=84",
+   "PROF    sTO-enter +0ms ax_calls=0 ax_ms=0",
+   "PROF    sTO-findTrackHeader +84ms ax_calls=3165 ax_ms=82",
+   "PROF    sTO-getTrackHeaders +86ms ax_calls=3159 ax_ms=83",
+   "PROF    sTO-railWrite +0ms ax_calls=1 ax_ms=0",
+   "PROF    sTO-waitForExclusive landed=true +88ms ax_calls=3169 ax_ms=85",
+   "PROF   cES.selectTrackOutcome +0ms ax_calls=0 ax_ms=0",
+   "PROF confirm-2 +83ms ax_calls=3169 ax_ms=80",
+   "PROF confirm-refusal-done +1ms ax_calls=0 ax_ms=0",
+   "PROF loop-readValue +0ms ax_calls=1 ax_ms=0",
+   "PROF loop-frontmost +1ms ax_calls=0 ax_ms=0",
+   "PROF loop-selectionIsExclusive +83ms ax_calls=3169 ax_ms=81",
+   "PROF loop-focus-refusal +1ms ax_calls=17 ax_ms=0",
+   "PROF key-posted +0ms ax_calls=0 ax_ms=0",
+   "PROF value-landed +6ms ax_calls=2 ax_ms=0",
+   "PROF ladder-done +0ms ax_calls=0 ax_ms=0",
+   "PROF toggle-exit +0ms ax_calls=0 ax_ms=0"
+  ],
+  "baseline_code_instrumented_select_call": [
+   "PROF select-enter +87ms ax_calls=14 ax_ms=0",
+   "PROF select-focus-checked +0ms ax_calls=3 ax_ms=0",
+   "PROF select-header-found +101ms ax_calls=3707 ax_ms=99",
+   "PROF select-activate +111ms ax_calls=0 ax_ms=0",
+   "PROF select-frontmost +17ms ax_calls=0 ax_ms=0",
+   "PROF    sTO-enter +0ms ax_calls=0 ax_ms=0",
+   "PROF    sTO-findTrackHeader +103ms ax_calls=3707 ax_ms=100",
+   "PROF    sTO-getTrackHeaders +100ms ax_calls=3701 ax_ms=97",
+   "PROF    sTO-railWrite +0ms ax_calls=1 ax_ms=0",
+   "PROF    sTO-waitForExclusive landed=false +658ms ax_calls=22266 ax_ms=584",
+   "PROF      mixer-exclRow +99ms ax_calls=3711 ax_ms=96",
+   "PROF      mixer-lookups+census +65ms ax_calls=411 ax_ms=12",
+   "PROF      mixer-layout +103ms ax_calls=3794 ax_ms=99",
+   "PROF      mixer-prewrite-reads +342ms ax_calls=8243 ax_ms=225",
+   "PROF      mixer-write +0ms ax_calls=1 ax_ms=0",
+   "PROF      mixer-settle-poll landed=true +141ms ax_calls=3277 ax_ms=139",
+   "PROF select-outcome +0ms ax_calls=0 ax_ms=0",
+   "PROF select-verify +169ms ax_calls=6412 ax_ms=165",
+   "PROF select-exit +0ms ax_calls=0 ax_ms=0"
+  ]
+ },
+ "note": "per_call ms is the round trip of one tools/call over stdio from the client; the first call of each operation includes the probing that this change remembers.",
+ "load_note": "uptime load averages (1, 5, 15 minutes): about 12 during base1, base2 and after2; 18, 32 and 42 during after3 and cold1; 9.8, 11.7 and 20.4 when after6 started and 9.1, 10.9 and 19.4 when cold5 started.",
+ "cold_protocol": "One server process, two ditto copies of the fixture opened one after the other (document A, closed without saving, then document B). Per document: 3 calls each of mute, solo, arm, select on track 2 (select alternating 3 and 1), no warm-up select. The first call of each operation in document A and again in document B is the scope reset and first probe; the next two calls run on the remembered order."
+}

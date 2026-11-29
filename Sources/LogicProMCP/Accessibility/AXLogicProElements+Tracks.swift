@@ -403,6 +403,10 @@ extension AXLogicProElements {
     /// `track.get_tracks` to surface Inspector field labels (`Mute:`,
     /// `Loop:`, ...) as track names — the v3.1.4 regression reported in #3.
     static func getTrackHeaders(runtime: Runtime = .production) -> AXUIElement? {
+        // Inside one track operation the rail found by its first walk is reused while it is proven
+        // to still be the rail of the same window and document (`TrackRailSession`).
+        let session = TrackRailSession.current
+        if let rail = session?.provenRail(runtime: runtime) { return rail }
         guard let window = mainWindow(runtime: runtime) else { return nil }
         if projectPickerPreventsTrackRead(window, runtime: runtime) { return nil }
         // Contracted / test-path lookups first.
@@ -425,6 +429,7 @@ extension AXLogicProElements {
         if let headerGroup = groups.first(where: {
             isTrackHeadersGroup($0, runtime: runtime.ax)
         }) {
+            session?.hold(window: window, group: headerGroup, runtime: runtime)
             return headerGroup
         }
 
@@ -554,7 +559,9 @@ extension AXLogicProElements {
         func permitted() -> Bool {
             guard permittingWrite?() ?? true else { return false }
             guard let heldHeader else { return true }
-            guard findTrackHeader(at: index, runtime: runtime).map({ CFEqual($0, heldHeader) }) ?? false else {
+            // A permission that decides a write reads the rail as discovery finds it now.
+            guard TrackRailSession.fresh({ findTrackHeader(at: index, runtime: runtime) })
+                .map({ CFEqual($0, heldHeader) }) ?? false else {
                 return false
             }
             // The last AX lookup can revoke custody; permission must follow it.
@@ -565,26 +572,75 @@ extension AXLogicProElements {
         // This is the one mechanism that ACTUALLY moves Logic's track selection
         // (live-verified: 10/10 indices on a 10-track project). Every other AX
         // action on the track header is a no-op for selection purposes.
-        if let headersGroup = getTrackHeaders(runtime: runtime) {
-            let arr = [header] as CFArray
-            guard permitted() else { return .failed }
-            willWrite?()
-            if AXHelpers.setAttribute(headersGroup, kAXSelectedChildrenAttribute, arr, runtime: runtime.ax) {
-                // Measured on Logic 13.0 (7801): this setter returns success and the selection does
-                // not move (the rail, the row's AXSelected and AXFocused, AXPress on the row or its
-                // radio button all return 0 and change nothing). Only this same retained header,
-                // settled as the only selected row, counts as done.
-                if waitForExclusiveSelection(of: header, at: index, runtime: runtime) { return .selected }
-                // The rail write was acknowledged without effect. The main Mixer's own
-                // AXSelectedChildren is the one setter measured to move the selection.
+        if getTrackHeaders(runtime: runtime) != nil {
+            // Where this process and document were already seen to acknowledge the rail write and
+            // not move the selection (`TrackRungMemory`), the Mixer's setter goes first and the
+            // rail write is the fallback. A header that already is the only selected row needs no
+            // write at all. The Mixer route settles on the same retained header it always did.
+            let rungScope = trackRungScope(runtime: runtime)
+            let railIsInert = runtime.rungMemory.isInert(.railSelectionWrite, in: rungScope)
+            var mixerRefusal: String?
+            var mixerUnchanged = false
+            if railIsInert {
+                if let row = exclusivelySelectedRow(runtime: runtime), row.index == index,
+                   CFEqual(row.header, header) {
+                    // No write is needed, but the caller's custody is asked as the write would
+                    // have asked it: a caller that lost permission is never told `.selected`.
+                    return permitted() ? .selected : .failed
+                }
                 switch selectViaMixerStrip(header: header, index: index, runtime: runtime,
                                            permitted: permitted, willWrite: willWrite) {
                 case .selected: return .selected
                 case .custodyLost: return .failed
+                case .unsettled:
+                    // A strip was written and the selection moved somewhere else: terminal.
+                    runtime.rungMemory.forget(.railSelectionWrite)
+                    return .mixerUnsettled
+                case .unsettledUnchanged:
+                    // The Mixer write did nothing. What was remembered is an order, so the rail
+                    // write is still tried below, as it would have been first.
+                    runtime.rungMemory.forget(.railSelectionWrite)
+                    mixerUnchanged = true
+                // The Mixer route cannot be used for this layout: the rail write below is the
+                // only rung left, as it was before anything was remembered.
+                case .refused(let reason): mixerRefusal = reason
+                }
+            }
+            let arr = [header] as CFArray
+            guard permitted() else { return .failed }
+            // The rail the write goes to is the one discovery finds now, and it holds the retained
+            // header: a write to a rail that was retired in the meantime would land nowhere.
+            guard let railNow = TrackRailSession.fresh({ getTrackHeaders(runtime: runtime) }),
+                  isElement(header, within: railNow, runtime: runtime) else { return .failed }
+            willWrite?()
+            if AXHelpers.setAttribute(railNow, kAXSelectedChildrenAttribute, arr, runtime: runtime.ax) {
+                // Measured on Logic 13.0 (7801): this setter returns success and the selection does
+                // not move (the rail, the row's AXSelected and AXFocused, AXPress on the row or its
+                // radio button all return 0 and change nothing). Only this same retained header,
+                // settled as the only selected row, counts as done.
+                if waitForExclusiveSelection(of: header, at: index, runtime: runtime) {
+                    // The rail write did work here: it is not inert.
+                    runtime.rungMemory.forget(.railSelectionWrite)
+                    return .selected
+                }
+                // Already tried and refused above: the refusal stands.
+                if let mixerRefusal { return .mixerRefused(mixerRefusal) }
+                // Already written and ignored above: the rail write did not land either.
+                if mixerUnchanged { return .mixerUnsettled }
+                // The rail write was acknowledged without effect. The main Mixer's own
+                // AXSelectedChildren is the one setter measured to move the selection.
+                switch selectViaMixerStrip(header: header, index: index, runtime: runtime,
+                                           permitted: permitted, willWrite: willWrite) {
+                case .selected:
+                    // The rail write was acknowledged, the selection did not move through the
+                    // whole poll, and the Mixer write then moved it.
+                    runtime.rungMemory.recordInert(.railSelectionWrite, in: rungScope)
+                    return .selected
+                case .custodyLost: return .failed
                 // Nothing was written to the Mixer: the caller's read-back reports the selection
                 // the rail write left, which no write of ours moved to another header.
                 case .refused(let reason): return .mixerRefused(reason)
-                case .unsettled: return .mixerUnsettled
+                case .unsettled, .unsettledUnchanged: return .mixerUnsettled
                 }
             }
         }
@@ -641,6 +697,20 @@ extension AXLogicProElements {
         return .failed
     }
 
+    /// True when `element` is `container` or lies under it, by its parent chain (bounded). An
+    /// element whose parent chain does not read is not within anything.
+    static func isElement(_ element: AXUIElement, within container: AXUIElement, runtime: Runtime,
+                          maximumDepth: Int = 24) -> Bool {
+        var cursor = element
+        for _ in 0..<maximumDepth {
+            if CFEqual(cursor, container) { return true }
+            guard let parent: AXUIElement = AXHelpers.getAttribute(
+                cursor, kAXParentAttribute, runtime: runtime.ax) else { return false }
+            cursor = parent
+        }
+        return false
+    }
+
     /// The only selected track header and its row, or nil when no row, several rows, or any row
     /// whose selection did not read.
     private static func exclusivelySelectedRow(runtime: Runtime) -> (index: Int, header: AXUIElement)? {
@@ -655,7 +725,9 @@ extension AXLogicProElements {
     /// up to ~600 ms.
     private static func waitForExclusiveSelection(of header: AXUIElement, at index: Int, runtime: Runtime) -> Bool {
         ReadbackPoll.until(bound: 600_000, step: 10_000, confirm: false) {
-            if let row = exclusivelySelectedRow(runtime: runtime), row.index == index, CFEqual(row.header, header) {
+            // Every poll of a settle reads the rail as discovery finds it now.
+            if let row = TrackRailSession.fresh({ exclusivelySelectedRow(runtime: runtime) }),
+               row.index == index, CFEqual(row.header, header) {
                 return true
             }
             return false
@@ -670,6 +742,9 @@ extension AXLogicProElements {
         case refused(String)
         /// A strip was written and the retained header did not settle as the only selected row.
         case unsettled
+        /// The strip write was refused or ignored and the selection is still what it was before:
+        /// nothing changed, so nothing needs to be restored.
+        case unsettledUnchanged
         /// The caller's permission did not hold at a write boundary; nothing was written there.
         case custodyLost
     }
@@ -735,11 +810,17 @@ extension AXLogicProElements {
         }
         let source = AXMixerStripBinding.Binding(window: window, mixer: mixer, strip: originalChild, document: document)
         let candidate = AXMixerStripBinding.Binding(window: window, mixer: mixer, strip: census[index], document: document)
-        func rowHeld(_ row: Int, _ element: AXUIElement) -> Bool {
-            findTrackHeader(at: row, runtime: runtime).map { CFEqual($0, element) } ?? false
+        // Custody and settlement are deciding reads: one resolution of the rail, as discovery
+        // finds it now, answers every row asked about in one call.
+        func rowsHeld(_ checks: [(row: Int, element: AXUIElement)]) -> Bool {
+            let rows = TrackRailSession.fresh { allTrackHeaders(runtime: runtime) }
+            return checks.allSatisfy { check in
+                rows.indices.contains(check.row) && CFEqual(rows[check.row], check.element)
+            }
         }
         func settled(_ row: Int, _ element: AXUIElement, child: AXUIElement) -> Bool {
-            guard let selected = exclusivelySelectedRow(runtime: runtime), selected.index == row,
+            guard let selected = TrackRailSession.fresh({ exclusivelySelectedRow(runtime: runtime) }),
+                  selected.index == row,
                   CFEqual(selected.header, element),
                   case .observed(let current) = AXMixerStripBinding.selectedChildRead(
                     of: mixer, census: census, runtime: runtime.ax) else { return false }
@@ -749,7 +830,7 @@ extension AXLogicProElements {
         // caller's permission is asked after them, with no read in between.
         guard candidate.currentIndex(runtime: runtime) == index,
               source.currentIndex(runtime: runtime) == original.index,
-              rowHeld(index, header), rowHeld(original.index, original.header) else {
+              rowsHeld([(index, header), (original.index, original.header)]) else {
             return .refused("mixer_or_header_changed_before_write")
         }
         guard permitted() else { return .custodyLost }
@@ -757,16 +838,25 @@ extension AXLogicProElements {
         _ = AXHelpers.setAttribute(mixer, kAXSelectedChildrenAttribute, [candidate.strip] as CFArray,
                                    runtime: runtime.ax)
         var unchanged = false
+        // Any sample that shows the selection anywhere but where it started, or that does not read,
+        // is movement: a selection that went to a third row and came back is not "nothing moved".
+        var sawMovement = false
         let landed = ReadbackPoll.until(bound: 600_000, step: 10_000, confirm: false) {
             if settled(index, header, child: candidate.strip) { return true }
             unchanged = settled(original.index, original.header, child: originalChild)
+            if !unchanged { sawMovement = true }
             return false
         }
         if landed { return .selected }
+        // Nothing moved at any sample: there is nothing to restore and the selection is as it was.
+        if unchanged, !sawMovement { return .unsettledUnchanged }
+        // It moved and came back: the selection is where it started, so nothing is restored, and
+        // the write is not repeated by any rung.
+        if unchanged { return .unsettled }
         // From here the answer is `.unsettled` whatever the restore does: the requested header
         // did not settle, so no caller may read the row back as selected.
-        guard !unchanged, source.currentIndex(runtime: runtime) == original.index,
-              rowHeld(original.index, original.header), permitted() else { return .unsettled }
+        guard source.currentIndex(runtime: runtime) == original.index,
+              rowsHeld([(original.index, original.header)]), permitted() else { return .unsettled }
         willWrite?()
         _ = AXHelpers.setAttribute(mixer, kAXSelectedChildrenAttribute, [originalChild] as CFArray,
                                    runtime: runtime.ax)

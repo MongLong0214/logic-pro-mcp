@@ -2054,7 +2054,7 @@ extension AccessibilityChannel {
                 extras: ["requested": index].merging(refusal.extras) { _, new in new }
             ))
         }
-        guard AXLogicProElements.findTrackHeader(at: index, runtime: runtime) != nil else {
+        guard let target = AXLogicProElements.findTrackHeader(at: index, runtime: runtime) else {
             // v3.1.0 (T3) — missing track is a hard failure; no retry will
             // help. Keep legacy error-string path for ChannelResult.error so
             // existing callers that look at .isSuccess still see a failure,
@@ -2068,14 +2068,28 @@ extension AccessibilityChannel {
         // v3.0.3+ — activate Logic so the frontmost-dependent AX selection can
         // land, then go through the AX-native selection ladder (ADR-001: no
         // coordinate fallback — fail closed if every AX step is rejected).
-        _ = processRuntime.activateLogicPro()
-        _ = await awaitLogicFrontmost(processRuntime: processRuntime)
+        // Logic is activated only when a read says it is not frontmost, at the first such read of a
+        // bounded wait for two stable reads. A selection write needs Logic in front, so when that
+        // cannot be acquired nothing is written.
+        guard await acquireLogicFrontmost(processRuntime: processRuntime) else {
+            return .error(HonestContract.encodeStateC(
+                error: .logicNotFrontmost,
+                hint: "Logic could not be confirmed frontmost before selecting track \(index); nothing was "
+                    + "written and the invocation terminated after bounded acquisition.",
+                extras: terminalNoHumanExtras(["requested": index, "frontmost_error": "logic_not_frontmost"])
+            ))
+        }
         var writeAttempted = false
-        let outcome = AXLogicProElements.selectTrackOutcome(
-            at: index,
-            runtime: runtime,
-            willWrite: { writeAttempted = true }
-        )
+        // The reads that prepare the write may reuse the rail their first lookup found
+        // (`TrackRailSession`); the custody read in front of each write, every settle poll and the
+        // verification below read the rail as discovery finds it now.
+        let outcome = TrackRailSession.scoped {
+            AXLogicProElements.selectTrackOutcome(
+                at: index,
+                runtime: runtime,
+                willWrite: { writeAttempted = true }
+            )
+        }
         if outcome == .mixerUnsettled {
             // A Mixer strip was written and the requested header did not settle as the only
             // selected row. Whatever row reads selected now, it is not proven to be the requested
@@ -2125,7 +2139,7 @@ extension AccessibilityChannel {
         // the outcome as a 3-state Honest Contract response rather than the
         // legacy free-form text. Existing `verified:true/false` JSON path
         // stays valid because the new envelope still contains those keys.
-        let verification = await verifyTrackSelection(index: index, runtime: runtime)
+        let verification = await verifyTrackSelection(index: index, runtime: runtime, retained: target)
         var base: [String: Any] = ["requested": index, "selected": index]
         if case .mixerRefused(let reason) = outcome {
             // The Logic 13 Mixer route wrote nothing: the read-back below is the selection as it was.
@@ -2278,31 +2292,112 @@ extension AccessibilityChannel {
         let recordingBaselineState: Bool? =
             (buttonName == "Record") ? transportRecordingState(runtime: runtime) : nil
 
-        let outcome = runTrackToggleLadder(
-            rungs: trackToggleLadder(
+        // The press rung is skipped only where this process and this document were already seen
+        // to acknowledge a press of this button and change nothing (`TrackRungMemory`). The key
+        // rung it falls to has every gate it always had.
+        let rungScope = AXLogicProElements.trackRungScope(runtime: runtime)
+        let pressRemembered = TrackRungMemory.Rung.press(buttonName)
+        let pressIsInert = runtime.rungMemory.isInert(pressRemembered, in: rungScope)
+
+        let posts = KeyPostCounter()
+        let countingKeys = posts.counting(keyRuntime)
+        let selectionWrites = KeyPostCounter()
+        func ladder(includePress: Bool) -> [TrackToggleRung] {
+            trackToggleLadder(
                 button: button,
                 buttonName: buttonName,
                 index: index,
                 desired: desired,
                 readValue: readValue,
                 runtime: runtime,
-                keyRuntime: keyRuntime,
+                keyRuntime: countingKeys,
                 processRuntime: processRuntime,
-                environment: environment
-            ),
+                environment: environment,
+                includePress: includePress,
+                onSelectionWrite: { selectionWrites.increment() }
+            )
+        }
+        var outcome = runTrackToggleLadder(
+            rungs: ladder(includePress: !pressIsInert),
             desired: desired,
             readValue: readValue,
             pollMatched: { pollMatched(deadlineMs: $0) }
         )
+        // What was remembered is an order, not a removal. A key route that refused before any key
+        // was posted has written nothing, so the press the original ladder would have tried first
+        // is still open, and a press that does work is no longer remembered as inert.
+        // A refusal because the focus is a text editor or a modal is the exception: the entry guard
+        // refuses to touch the header in that state, and a press would end the edit. That guard is
+        // run again directly in front of the press, because the refusal that got here may have come
+        // before the focus was read, and the control must still lie in the track's row. No
+        // selection write and no key post may have been made in this call.
+        if pressIsInert, case .refused(let refusal) = outcome, posts.count == 0,
+           selectionWrites.count == 0, refusal.error != .unsafeFocusForSyntheticKey,
+           textEditorFocusedRefusal(runtime: runtime) == nil,
+           !AXLogicProElements.dialogPresent(runtime: runtime),
+           AXLogicProElements.findTrackHeader(at: index, runtime: runtime).map({
+               AXLogicProElements.isElement(button, within: $0, runtime: runtime)
+           }) ?? false {
+            let pressOnly = runTrackToggleLadder(
+                rungs: Array(ladder(includePress: true).prefix(1)),
+                desired: desired,
+                readValue: readValue,
+                pollMatched: { pollMatched(deadlineMs: $0) }
+            )
+            if case .landed = pressOnly {
+                runtime.rungMemory.forget(pressRemembered)
+                outcome = pressOnly
+            }
+        }
+
+        // A key posted after a press whose whole poll window passed without a change is the
+        // observation that the press does nothing here. The ladder reads the value before every
+        // post, so a press that published late would have ended it as the press's own landing.
+        switch outcome {
+        case .landed(let action) where !pressIsInert && action.hasPrefix("keyboard"):
+            runtime.rungMemory.recordInert(pressRemembered, in: rungScope)
+        case .exhausted where pressIsInert:
+            // The key alone did not deliver: probe from the full ladder again next time.
+            runtime.rungMemory.forget(pressRemembered)
+        default:
+            break
+        }
 
         switch outcome {
         case .refused(let refusal):
-            // A refused rung posted NO key, so our action caused no transport
-            // side effect — return the distinct fail-closed reason directly.
+            let keysPosted = posts.count
+            guard keysPosted > 0 else {
+                // A refused rung posted NO key, so our action caused no transport
+                // side effect — return the distinct fail-closed reason directly.
+                return .error(HonestContract.encodeStateC(
+                    error: refusal.error,
+                    hint: refusal.hint,
+                    extras: baseExtras.merging(refusal.extras) { _, new in new }
+                ))
+            }
+            // A retry was refused after a key had been posted: the control may have changed, and for
+            // arm the key may have started transport recording instead. The reply says so and
+            // carries the post history; it does not claim that no key was posted.
+            if buttonName == "Record",
+               let post = transportRecordingState(runtime: runtime),
+               post, recordingBaselineState != true {
+                return .error(HonestContract.encodeStateC(
+                    error: .axWriteFailed,
+                    hint: armRecordingStartedHint(index: index),
+                    extras: baseExtras.merging(terminalNoHumanExtras([
+                        "recording_started": true,
+                        "keys_posted": keysPosted,
+                        "write_attempted": true,
+                    ])) { _, new in new }
+                ))
+            }
             return .error(HonestContract.encodeStateC(
                 error: refusal.error,
-                hint: refusal.hint,
+                hint: "\(keysPosted) key post(s) were made before this refusal, so the control may have "
+                    + "changed and was not read back to the requested value. The refusal that ended the "
+                    + "retry: \(refusal.hint)",
                 extras: baseExtras.merging(refusal.extras) { _, new in new }
+                    .merging(["keys_posted": keysPosted, "write_attempted": true]) { _, new in new }
             ))
 
         case .landed(let action):
@@ -2497,6 +2592,32 @@ extension AccessibilityChannel {
 
     /// Async twin used before an AX selection: polls frontmost on two consecutive reads, bounded
     /// by `bound`. A Logic already in front costs two reads and one poll step.
+    /// Bounded acquisition of the foreground before a selection write: two consecutive positive
+    /// reads, one poll step apart. The first negative read activates Logic, once; a Logic that
+    /// answers true and then false is activated at that point. Returns false when the bound passes
+    /// without two stable reads.
+    static func acquireLogicFrontmost(
+        processRuntime: ProcessUtils.Runtime,
+        bound: Duration = .seconds(2),
+        step: Duration = .milliseconds(10)
+    ) async -> Bool {
+        var activated = false
+        var consecutive = 0
+        var elapsed: Duration = .zero
+        while true {
+            let frontmost = processRuntime.logicIsFrontmost()
+            if !frontmost, !activated {
+                activated = true
+                _ = processRuntime.activateLogicPro()
+            }
+            consecutive = frontmost ? consecutive + 1 : 0
+            if consecutive >= logicFrontmostStabilityPollCount { return true }
+            if elapsed >= bound { return false }
+            try? await Task.sleep(for: step)
+            elapsed += step
+        }
+    }
+
     static func awaitLogicFrontmost(
         processRuntime: ProcessUtils.Runtime,
         bound: Duration = .milliseconds(150),
@@ -2852,6 +2973,33 @@ extension AccessibilityChannel {
         }
     }
 
+    /// Counts the key posts a toggle makes, so a refusal can be told from a refusal after a write.
+    final class KeyPostCounter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var posts = 0
+
+        var count: Int { lock.withLock { posts } }
+
+        func increment() { lock.withLock { posts += 1 } }
+
+        func counting(_ base: AXMouseHelper.Runtime) -> AXMouseHelper.Runtime {
+            AXMouseHelper.Runtime(
+                postMouseEvent: base.postMouseEvent,
+                postKeyEvent: { [self] code in
+                    lock.withLock { posts += 1 }
+                    return base.postKeyEvent(code)
+                },
+                postUnicodeScalar: base.postUnicodeScalar,
+                sleepMicros: base.sleepMicros,
+                postFlaggedKeyEvent: { [self] code, flags in
+                    lock.withLock { posts += 1 }
+                    return base.postFlaggedKeyEvent(code, flags)
+                },
+                prepareMouseClick: base.prepareMouseClick
+            )
+        }
+    }
+
     typealias TrackToggleRung = (
         name: String,
         pollMs: Int,
@@ -2874,7 +3022,9 @@ extension AccessibilityChannel {
         runtime: AXLogicProElements.Runtime,
         keyRuntime: AXMouseHelper.Runtime,
         processRuntime: ProcessUtils.Runtime,
-        environment: [String: String] = ProcessInfo.processInfo.environment
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        includePress: Bool = true,
+        onSelectionWrite: (() -> Void)? = nil
     ) -> [TrackToggleRung] {
         let pressRung: TrackToggleRung = ("press", 250, { _ in
             _ = AXHelpers.performAction(button, kAXPressAction, runtime: runtime.ax)
@@ -2892,7 +3042,8 @@ extension AccessibilityChannel {
                 index: index,
                 runtime: runtime,
                 processRuntime: processRuntime,
-                sleepMicros: keyRuntime.sleepMicros
+                sleepMicros: keyRuntime.sleepMicros,
+                onSelectionWrite: onSelectionWrite
             ) { return .refused(refusal) }
 
             for attempt in 0..<syntheticKeyRetryAttempts {
@@ -2901,14 +3052,20 @@ extension AccessibilityChannel {
                 if readValue() == desired {
                     return attempt == 0 ? .alreadyLanded : .landed
                 }
-                guard processRuntime.logicIsFrontmost() else {
-                    return .refused(logicNotFrontmostRefusal(index: index))
-                }
-                guard selectionIsExclusive(index: index, runtime: runtime) else {
+                // Every read comes first: the rail as discovery finds it now, tied to the control this
+                // call reads its result from, and the focus. Whether Logic owns the keyboard is the
+                // last thing read, directly in front of the post, so a foreground change during
+                // any of the reads above is seen by it.
+                guard TrackRailSession.fresh({
+                    selectionIsExclusive(index: index, runtime: runtime, owning: button)
+                }) else {
                     return .refused(selectionNotExclusiveRefusal(index: index))
                 }
                 if let refusal = syntheticKeyFocusRefusal(runtime: runtime) {
                     return .refused(refusal)
+                }
+                guard processRuntime.logicIsFrontmost() else {
+                    return .refused(logicNotFrontmostRefusal(index: index))
                 }
                 postKey()
                 if pollMatched(syntheticKeyRetryPollMs) { return .landed }
@@ -2926,14 +3083,14 @@ extension AccessibilityChannel {
                     _ = keyRuntime.postKeyEvent(trackSoloKeyCode)
                 }
             })
-            return [pressRung, keyRung]
+            return includePress ? [pressRung, keyRung] : [keyRung]
         case "Mute":
             let keyRung: TrackToggleRung = ("keyboard-mute", syntheticKeyRetryPollMs, { poll in
                 retryingKeyOutcome(pollMatched: poll) {
                     _ = keyRuntime.postKeyEvent(trackMuteKeyCode)
                 }
             })
-            return [pressRung, keyRung]
+            return includePress ? [pressRung, keyRung] : [keyRung]
         case "Record":
             let keyRung: TrackToggleRung = ("keyboard-arm", syntheticKeyRetryPollMs, { poll in
                 // #7 configurable chord — a present-but-invalid override is a
@@ -2967,7 +3124,7 @@ extension AccessibilityChannel {
                     _ = keyRuntime.postFlaggedKeyEvent(code, flags)
                 }
             })
-            return [pressRung, keyRung]
+            return includePress ? [pressRung, keyRung] : [keyRung]
         default:
             return [pressRung]
         }
@@ -3007,12 +3164,23 @@ extension AccessibilityChannel {
     /// target itself must read a definitive `true`.
     static func selectionIsExclusive(
         index: Int,
-        runtime: AXLogicProElements.Runtime
+        runtime: AXLogicProElements.Runtime,
+        owning control: AXUIElement? = nil
     ) -> Bool {
         let headers = AXLogicProElements.allTrackHeaders(runtime: runtime)
         guard index >= 0, index < headers.count else { return false }
+        // The control the caller will read its result from must lie in the row that is selected.
+        if let control, !AXLogicProElements.isElement(control, within: headers[index], runtime: runtime) {
+            return false
+        }
         let states = headers.map { AXValueExtractors.extractSelectedState($0, runtime: runtime.ax) }
-        guard states[index] == true else { return false }
+        return selectionStatesAreExclusive(states, index: index)
+    }
+
+    /// The same predicate over states already read: the target reads `true` and every other row
+    /// reads a definitive `false`.
+    static func selectionStatesAreExclusive(_ states: [Bool?], index: Int) -> Bool {
+        guard index >= 0, index < states.count, states[index] == true else { return false }
         return states.enumerated().allSatisfy { offset, state in
             offset == index || state == false
         }
@@ -3028,9 +3196,20 @@ extension AccessibilityChannel {
         index: Int,
         runtime: AXLogicProElements.Runtime,
         processRuntime: ProcessUtils.Runtime,
-        sleepMicros: (useconds_t) -> Void
+        sleepMicros: (useconds_t) -> Void,
+        onSelectionWrite: (() -> Void)? = nil
     ) -> RungRefusal? {
-        _ = ProcessUtils.activateLogicPro(runtime: processRuntime)
+        // Logic is brought to the front only when a read says it is not there. Activation costs about
+        // 135 ms (AppKit activate plus an osascript) and does nothing for a Logic that already owns
+        // the keyboard; whether it does is `logicIsFrontmost`, the same read the gates below use.
+        // A read that is false at any later point of the wait below activates at that point, once.
+        var activated = false
+        func activateOnce() {
+            guard !activated else { return }
+            activated = true
+            _ = ProcessUtils.activateLogicPro(runtime: processRuntime)
+        }
+        if !processRuntime.logicIsFrontmost() { activateOnce() }
 
         // Frontmost is observed, not slept for: two consecutive positive reads, one poll step
         // apart, with the old two-second ceiling. Once frontmost reads stable, the key window and
@@ -3045,7 +3224,9 @@ extension AccessibilityChannel {
         var elapsedMicros: useconds_t = 0
         var frontmostSettled = false
         while elapsedMicros < logicFrontmostStabilityTimeoutMicros {
-            stablePolls = processRuntime.logicIsFrontmost() ? stablePolls + 1 : 0
+            let frontmostNow = processRuntime.logicIsFrontmost()
+            if !frontmostNow { activateOnce() }
+            stablePolls = frontmostNow ? stablePolls + 1 : 0
             if stablePolls >= logicFrontmostStabilityPollCount {
                 _ = awaitLogicKeyWindowReady(
                     runtime: runtime, processRuntime: processRuntime,
@@ -3063,13 +3244,18 @@ extension AccessibilityChannel {
             elapsedMicros += logicFrontmostPollIntervalMicros
         }
         guard frontmostSettled else { return logicNotFrontmostRefusal(index: index) }
-        guard confirmExclusiveSelection(index: index, runtime: runtime) else {
-            return selectionNotExclusiveRefusal(index: index)
+        // Both confirms prepare the gate that sits directly in front of the key, which reads the rail
+        // afresh and decides; they may share the rail their first lookup found.
+        let confirmed = TrackRailSession.scoped { () -> Bool in
+            guard confirmExclusiveSelection(index: index, runtime: runtime, willWrite: onSelectionWrite) else {
+                return false
+            }
+            // Re-confirm atomically right before the key — selection can change
+            // between the first confirm and the post (multi-select, user shift-click,
+            // Logic reselection). If it no longer holds, fail closed without posting.
+            return confirmExclusiveSelection(index: index, runtime: runtime, willWrite: onSelectionWrite)
         }
-        // Re-confirm atomically right before the key — selection can change
-        // between the first confirm and the post (multi-select, user shift-click,
-        // Logic reselection). If it no longer holds, fail closed without posting.
-        guard confirmExclusiveSelection(index: index, runtime: runtime) else {
+        guard confirmed else {
             return selectionNotExclusiveRefusal(index: index)
         }
         guard processRuntime.logicIsFrontmost() else {
@@ -4174,27 +4360,31 @@ extension AccessibilityChannel {
     /// times, 100 ms apart, so a deselection Logic publishes late is waited for.
     static func verifyTrackSelection(
         index: Int,
-        runtime: AXLogicProElements.Runtime
+        runtime: AXLogicProElements.Runtime,
+        retained: AXUIElement? = nil
     ) async -> TrackSelectionVerification {
         var sawSelectionMetadata = false
         var targetSelected = false
         var alsoSelected: [Int] = []
         var unreadable: [Int] = []
 
+        // Every poll reads the rail as discovery finds it now, once, and decides from that one
+        // read; when the caller holds the target header, the row must still be that element.
         for attempt in 0..<6 {
-            let headers = AXLogicProElements.allTrackHeaders(runtime: runtime)
+            let headers = TrackRailSession.fresh { AXLogicProElements.allTrackHeaders(runtime: runtime) }
             guard index >= 0 && index < headers.count else {
                 return .trackDisappeared
             }
+            let isRetainedTarget = retained.map { CFEqual($0, headers[index]) } ?? true
 
             let states = headers.map { AXValueExtractors.extractSelectedState($0, runtime: runtime.ax) }
             if states.contains(where: { $0 != nil }) {
                 sawSelectionMetadata = true
             }
-            if selectionIsExclusive(index: index, runtime: runtime) {
+            if isRetainedTarget, selectionStatesAreExclusive(states, index: index) {
                 return .verified
             }
-            targetSelected = states[index] == true
+            targetSelected = isRetainedTarget && states[index] == true
             alsoSelected = states.enumerated().compactMap { $0.offset != index && $0.element == true ? $0.offset : nil }
             unreadable = states.enumerated().compactMap { $0.offset != index && $0.element == nil ? $0.offset : nil }
 
@@ -4210,7 +4400,7 @@ extension AccessibilityChannel {
             return .notExclusive(alsoSelected: alsoSelected, unreadable: unreadable)
         }
 
-        let headers = AXLogicProElements.allTrackHeaders(runtime: runtime)
+        let headers = TrackRailSession.fresh { AXLogicProElements.allTrackHeaders(runtime: runtime) }
         let selectedIndex = headers.enumerated().first {
             AXValueExtractors.extractSelectedState($0.element, runtime: runtime.ax) == true
         }?.offset
