@@ -578,6 +578,7 @@ extension AXLogicProElements {
             let rungScope = trackRungScope(runtime: runtime)
             let railIsInert = runtime.rungMemory.isInert(.railSelectionWrite, in: rungScope)
             var mixerRefusal: String?
+            var mixerUnchanged = false
             if railIsInert {
                 if let row = exclusivelySelectedRow(runtime: runtime), row.index == index,
                    CFEqual(row.header, header) {
@@ -590,9 +591,14 @@ extension AXLogicProElements {
                 case .selected: return .selected
                 case .custodyLost: return .failed
                 case .unsettled:
-                    // The write that was meant to replace the rail's did not settle: probe both.
+                    // A strip was written and the selection moved somewhere else: terminal.
                     runtime.rungMemory.forget(.railSelectionWrite)
                     return .mixerUnsettled
+                case .unsettledUnchanged:
+                    // The Mixer write did nothing. What was remembered is an order, so the rail
+                    // write is still tried below, as it would have been first.
+                    runtime.rungMemory.forget(.railSelectionWrite)
+                    mixerUnchanged = true
                 // The Mixer route cannot be used for this layout: the rail write below is the
                 // only rung left, as it was before anything was remembered.
                 case .refused(let reason): mixerRefusal = reason
@@ -613,6 +619,8 @@ extension AXLogicProElements {
                 }
                 // Already tried and refused above: the refusal stands.
                 if let mixerRefusal { return .mixerRefused(mixerRefusal) }
+                // Already written and ignored above: the rail write did not land either.
+                if mixerUnchanged { return .mixerUnsettled }
                 // The rail write was acknowledged without effect. The main Mixer's own
                 // AXSelectedChildren is the one setter measured to move the selection.
                 switch selectViaMixerStrip(header: header, index: index, runtime: runtime,
@@ -626,7 +634,7 @@ extension AXLogicProElements {
                 // Nothing was written to the Mixer: the caller's read-back reports the selection
                 // the rail write left, which no write of ours moved to another header.
                 case .refused(let reason): return .mixerRefused(reason)
-                case .unsettled: return .mixerUnsettled
+                case .unsettled, .unsettledUnchanged: return .mixerUnsettled
                 }
             }
         }
@@ -712,6 +720,9 @@ extension AXLogicProElements {
         case refused(String)
         /// A strip was written and the retained header did not settle as the only selected row.
         case unsettled
+        /// The strip write was refused or ignored and the selection is still what it was before:
+        /// nothing changed, so nothing needs to be restored.
+        case unsettledUnchanged
         /// The caller's permission did not hold at a write boundary; nothing was written there.
         case custodyLost
     }
@@ -805,9 +816,11 @@ extension AXLogicProElements {
             return false
         }
         if landed { return .selected }
+        // Nothing moved: there is nothing to restore and the selection is as it was.
+        if unchanged { return .unsettledUnchanged }
         // From here the answer is `.unsettled` whatever the restore does: the requested header
         // did not settle, so no caller may read the row back as selected.
-        guard !unchanged, source.currentIndex(runtime: runtime) == original.index,
+        guard source.currentIndex(runtime: runtime) == original.index,
               rowHeld(original.index, original.header), permitted() else { return .unsettled }
         willWrite?()
         _ = AXHelpers.setAttribute(mixer, kAXSelectedChildrenAttribute, [originalChild] as CFArray,

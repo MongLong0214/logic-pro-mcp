@@ -31,8 +31,13 @@ private final class ToggleRig: @unchecked Sendable {
     var activationFails = false
     /// The first reads answer from this script, one per read; later reads answer `frontmost`.
     var readScript: [Bool] = []
+    /// When set, `logicIsFrontmost` answers false once this many keys were posted.
+    var frontmostLostAfterKeys: Int?
+    /// Reads of the Mute checkbox's value so far, and a hook run after each one with that count.
+    private(set) var muteValueReads = 0
+    var onMuteValueRead: ((Int) -> Void)?
 
-    init(document: String? = "file:///tmp/RungOrder.logicx") {
+    init(document: String? = "file:///tmp/RungOrder.logicx", groupRail: Bool = false) {
         app = b.element(7000)
         window = b.element(7001)
         rail = b.element(7002)
@@ -44,8 +49,13 @@ private final class ToggleRig: @unchecked Sendable {
         b.setAttribute(app, kAXFocusedUIElementAttribute as String, rail)
         b.setAttribute(window, kAXRoleAttribute as String, kAXWindowRole as String)
         if let document { b.setAttribute(window, kAXDocumentAttribute as String, document) }
-        b.setAttribute(rail, kAXRoleAttribute as String, kAXListRole as String)
-        b.setAttribute(rail, kAXIdentifierAttribute as String, "Track Headers")
+        if groupRail {
+            b.setAttribute(rail, kAXRoleAttribute as String, kAXGroupRole as String)
+            b.setAttribute(rail, kAXDescriptionAttribute as String, "Track Headers")
+        } else {
+            b.setAttribute(rail, kAXRoleAttribute as String, kAXListRole as String)
+            b.setAttribute(rail, kAXIdentifierAttribute as String, "Track Headers")
+        }
         b.setAttribute(header, kAXRoleAttribute as String, kAXLayoutItemRole as String)
         b.setAttribute(header, kAXSelectedAttribute as String, true)
         for (control, description) in [(mute, "Mute"), (solo, "Solo")] {
@@ -64,6 +74,22 @@ private final class ToggleRig: @unchecked Sendable {
         (b.attributeValue(control, kAXValueAttribute as String) as? NSNumber)?.boolValue ?? false
     }
 
+    /// A second rail appears in the same window and document, as discovery prefers it (an AXList
+    /// identified as Track Headers), and reports its only row as not selected.
+    @discardableResult
+    func installReplacementRail() -> AXUIElement {
+        let list = b.element(7200)
+        let row = b.element(7201)
+        b.setAttribute(list, kAXRoleAttribute as String, kAXListRole as String)
+        b.setAttribute(list, kAXIdentifierAttribute as String, "Track Headers")
+        b.setAttribute(row, kAXRoleAttribute as String, kAXLayoutItemRole as String)
+        b.setAttribute(row, kAXSelectedAttribute as String, false)
+        b.setChildren(row, [])
+        b.setChildren(list, [row])
+        b.setChildren(window, [rail, list])
+        return list
+    }
+
     func setDocument(_ document: String) { b.setAttribute(window, kAXDocumentAttribute as String, document) }
 
     private func flip(_ control: AXUIElement) {
@@ -75,6 +101,13 @@ private final class ToggleRig: @unchecked Sendable {
             logicProPID: { [self] in pid },
             ax: b.makeAXRuntime(
                 appElement: app,
+                attributeValueHandler: { [self] element, attribute in
+                    if CFEqual(element, mute), attribute == kAXValueAttribute as String {
+                        muteValueReads += 1
+                        onMuteValueRead?(muteValueReads)
+                    }
+                    return nil
+                },
                 setAttributeHandler: nil,
                 performActionHandler: { [self] element, action in
                     if action == kAXPressAction as String {
@@ -116,6 +149,7 @@ private final class ToggleRig: @unchecked Sendable {
             },
             logicIsFrontmost: { [self] in
                 if !readScript.isEmpty { return readScript.removeFirst() }
+                if let limit = frontmostLostAfterKeys, keys.count >= limit { return false }
                 return frontmost
             },
             logicProBundleURL: { nil }
@@ -226,19 +260,84 @@ struct TrackRungOrderTests {
         #expect(rig.presses == ["Mute", "Mute"], "a failed key must send the next call back through the full ladder")
     }
 
-    @Test func theKeyRungKeepsEveryGateWhenThePressIsSkipped() {
+    @Test func theWarmedKeyRungStillRefusesAFocusThatTurnsUnsafeAfterEveryEarlierGate() throws {
         let rig = ToggleRig()
         let logic = rig.logic
         rig.toggle("Mute", true, runtime: logic)
-        // Focus moves into a text field: the skipped press must not have taken the focus gate with it.
+        #expect(rig.presses == ["Mute"])
+        let keysBefore = rig.keys.count
+        // The call enters with a safe focus. The text field appears after the third read of the Mute
+        // value: the entry read, the halt barrier and the read in front of the key. Only the focus
+        // gate that sits directly in front of the post can still see it.
         let field = rig.b.element(7100)
         rig.b.setAttribute(field, kAXRoleAttribute as String, kAXTextFieldRole as String)
-        rig.b.setAttribute(rig.app, kAXFocusedUIElementAttribute as String, field)
-        let keysBefore = rig.keys.count
+        let readsAtStart = rig.muteValueReads
+        rig.onMuteValueRead = { count in
+            if count == readsAtStart + 3 { rig.b.setAttribute(rig.app, kAXFocusedUIElementAttribute as String, field) }
+        }
         let refused = rig.toggle("Mute", false, runtime: logic)
+        #expect(rig.muteValueReads >= readsAtStart + 3, "the warmed key rung was not reached")
         #expect(refused["state"] as? String == "C")
+        #expect(refused["error"] as? String == "unsafe_focus_for_synthetic_key")
         #expect(rig.keys.count == keysBefore)
+        #expect(rig.presses == ["Mute"], "the press was not skipped")
         #expect(rig.value(rig.mute))
+    }
+
+    @Test func aRailThatDiscoveryWouldNowPreferIsReadByTheGateInFrontOfTheKey() throws {
+        let rig = ToggleRig(groupRail: true)
+        let logic = rig.logic
+        rig.toggle("Mute", true, runtime: logic)
+        let keysBefore = rig.keys.count
+        let readsAtStart = rig.muteValueReads
+        // After the read in front of the key a new Track Headers list appears in the same window and
+        // document; its only row is not selected. The held group still says the row is.
+        rig.onMuteValueRead = { count in
+            if count == readsAtStart + 3 { rig.installReplacementRail() }
+        }
+        let refused = rig.toggle("Mute", false, runtime: logic)
+        #expect(rig.muteValueReads >= readsAtStart + 3)
+        #expect(refused["state"] as? String == "C")
+        #expect(refused["error"] as? String == "selection_not_exclusive")
+        #expect(rig.keys.count == keysBefore, "a key was posted on the strength of a retired rail")
+        #expect(rig.value(rig.mute))
+    }
+
+    @Test func aPressThatWorksIsStillTriedWhenTheKeyRouteRefusesBeforeAnyKey() throws {
+        let rig = ToggleRig()
+        let logic = rig.logic
+        rig.toggle("Mute", true, runtime: logic)
+        #expect(rig.presses == ["Mute"])
+        // Logic cannot be brought to the front, so the key route refuses; the press now works.
+        rig.frontmost = false
+        rig.activationFails = true
+        rig.pressesLand = true
+        let keysBefore = rig.keys.count
+        let result = rig.toggle("Mute", false, runtime: logic)
+        #expect(result["state"] as? String == "A")
+        #expect(result["action"] as? String == "press")
+        #expect(rig.presses == ["Mute", "Mute"])
+        #expect(rig.keys.count == keysBefore)
+        #expect(!rig.value(rig.mute))
+        // A press that works is no longer remembered as inert.
+        rig.frontmost = true
+        rig.pressesLand = true
+        rig.toggle("Mute", true, runtime: logic)
+        #expect(rig.presses == ["Mute", "Mute", "Mute"])
+    }
+
+    @Test func aRefusalAfterAKeyWasPostedStaysTerminalAndNothingIsPressed() throws {
+        let rig = ToggleRig()
+        let logic = rig.logic
+        rig.toggle("Mute", true, runtime: logic)
+        rig.keysLand = false
+        rig.pressesLand = true
+        rig.frontmostLostAfterKeys = rig.keys.count + 1
+        let result = rig.toggle("Mute", false, runtime: logic)
+        #expect(result["state"] as? String == "C")
+        #expect(result["error"] as? String == "logic_not_frontmost")
+        #expect(rig.keys.count == 2, "exactly the one key before the refusal")
+        #expect(rig.presses == ["Mute"], "a press after a key was posted could toggle twice")
     }
 
     @Test func theLadderWithoutPressStartsAtTheKeyRung() {

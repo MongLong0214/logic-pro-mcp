@@ -10,12 +10,16 @@ import Foundation
 ///
 /// - the main window is still the window the rail was found in (same element), and still shows the
 ///   same document, read as a non-empty string;
-/// - the rail is still attached under that window (its parent chain reaches it); and
+/// - the rail still has the role discovery looks for (a group) and is still attached under that
+///   window (its parent chain reaches it); and
 /// - the rail still passes the predicate that found it (layout-item children, one of them selected,
 ///   or the Track Headers description).
 ///
 /// The proof is that this element is still a track-header rail of the current window and document,
-/// not that the walk would pick it first among several. Only a rail found by the group predicate,
+/// not that the walk would pick it first among several: a rail that discovery would now prefer (a
+/// new `Track Headers` list in the same window) is not detected by it. The reads that decide
+/// something, the selection write, the gate in front of a key and the verification, therefore drop
+/// the held rail first and read the one discovery finds. Only a rail found by the group predicate,
 /// the shape Logic 12 and 13 expose, is held: that is the one predicate that can be re-run on the
 /// element alone. A session is created by an operation and
 /// dropped when it returns; nothing is kept between operations.
@@ -52,6 +56,9 @@ final class TrackRailSession: @unchecked Sendable {
         lock.withLock { held = Held(window: window, group: group, document: document) }
     }
 
+    /// Forget the held rail: the next lookup walks for it again and holds what discovery finds.
+    func drop() { lock.withLock { held = nil } }
+
     /// The held rail when every condition above is read to hold now, else nil (and the hold is
     /// dropped).
     func provenRail(runtime: AXLogicProElements.Runtime) -> AXUIElement? {
@@ -61,6 +68,7 @@ final class TrackRailSession: @unchecked Sendable {
               case .success(.some(let document)) = AXLogicProElements.projectPickerDocumentRead(
                 window, runtime: runtime),
               document == current.document,
+              AXHelpers.getRole(current.group, runtime: runtime.ax) == (kAXGroupRole as String),
               Self.isAttached(current.group, under: window, runtime: runtime),
               AXLogicProElements.isTrackHeadersGroup(current.group, runtime: runtime.ax) else {
             lock.withLock { held = nil }

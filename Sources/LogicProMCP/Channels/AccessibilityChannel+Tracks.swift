@@ -2078,10 +2078,20 @@ extension AccessibilityChannel {
         // v3.0.3+ — activate Logic so the frontmost-dependent AX selection can
         // land, then go through the AX-native selection ladder (ADR-001: no
         // coordinate fallback — fail closed if every AX step is rejected).
-        // Activation only for a Logic that is not already frontmost (see
-        // `confirmExclusiveSelectionRefusal`); the wait below still needs two stable reads.
-        if !processRuntime.logicIsFrontmost() { _ = processRuntime.activateLogicPro() }
-        _ = await awaitLogicFrontmost(processRuntime: processRuntime)
+        // Logic is activated only when a read says it is not frontmost, at the first such read of a
+        // bounded wait for two stable reads. A selection write needs Logic in front, so when that
+        // cannot be acquired nothing is written.
+        guard await acquireLogicFrontmost(processRuntime: processRuntime) else {
+            return .error(HonestContract.encodeStateC(
+                error: .logicNotFrontmost,
+                hint: "Logic could not be confirmed frontmost before selecting track \(index); nothing was "
+                    + "written and the invocation terminated after bounded acquisition.",
+                extras: terminalNoHumanExtras(["requested": index, "frontmost_error": "logic_not_frontmost"])
+            ))
+        }
+        // The rail the selection is written through is resolved again here, not carried over from
+        // the lookups before the activation (`TrackRailSession`).
+        TrackRailSession.current?.drop()
         var writeAttempted = false
         let outcome = AXLogicProElements.selectTrackOutcome(
             at: index,
@@ -2313,23 +2323,46 @@ extension AccessibilityChannel {
         let pressRemembered = TrackRungMemory.Rung.press(buttonName)
         let pressIsInert = runtime.rungMemory.isInert(pressRemembered, in: rungScope)
 
-        let outcome = runTrackToggleLadder(
-            rungs: trackToggleLadder(
+        let posts = KeyPostCounter()
+        let countingKeys = posts.counting(keyRuntime)
+        func ladder(includePress: Bool) -> [TrackToggleRung] {
+            trackToggleLadder(
                 button: button,
                 buttonName: buttonName,
                 index: index,
                 desired: desired,
                 readValue: readValue,
                 runtime: runtime,
-                keyRuntime: keyRuntime,
+                keyRuntime: countingKeys,
                 processRuntime: processRuntime,
                 environment: environment,
-                includePress: !pressIsInert
-            ),
+                includePress: includePress
+            )
+        }
+        var outcome = runTrackToggleLadder(
+            rungs: ladder(includePress: !pressIsInert),
             desired: desired,
             readValue: readValue,
             pollMatched: { pollMatched(deadlineMs: $0) }
         )
+        // What was remembered is an order, not a removal. A key route that refused before any key
+        // was posted has written nothing, so the press the original ladder would have tried first
+        // is still open, and a press that does work is no longer remembered as inert.
+        // A refusal because the focus is a text editor or a modal is the exception: the entry guard
+        // refuses to touch the header in that state, and a press would end the edit.
+        if pressIsInert, case .refused(let refusal) = outcome, posts.count == 0,
+           refusal.error != .unsafeFocusForSyntheticKey {
+            let pressOnly = runTrackToggleLadder(
+                rungs: Array(ladder(includePress: true).prefix(1)),
+                desired: desired,
+                readValue: readValue,
+                pollMatched: { pollMatched(deadlineMs: $0) }
+            )
+            if case .landed = pressOnly {
+                runtime.rungMemory.forget(pressRemembered)
+                outcome = pressOnly
+            }
+        }
 
         // A key posted after a press whose whole poll window passed without a change is the
         // observation that the press does nothing here. The ladder reads the value before every
@@ -2546,6 +2579,32 @@ extension AccessibilityChannel {
 
     /// Async twin used before an AX selection: polls frontmost on two consecutive reads, bounded
     /// by `bound`. A Logic already in front costs two reads and one poll step.
+    /// Bounded acquisition of the foreground before a selection write: two consecutive positive
+    /// reads, one poll step apart. The first negative read activates Logic, once; a Logic that
+    /// answers true and then false is activated at that point. Returns false when the bound passes
+    /// without two stable reads.
+    static func acquireLogicFrontmost(
+        processRuntime: ProcessUtils.Runtime,
+        bound: Duration = .seconds(2),
+        step: Duration = .milliseconds(10)
+    ) async -> Bool {
+        var activated = false
+        var consecutive = 0
+        var elapsed: Duration = .zero
+        while true {
+            let frontmost = processRuntime.logicIsFrontmost()
+            if !frontmost, !activated {
+                activated = true
+                _ = processRuntime.activateLogicPro()
+            }
+            consecutive = frontmost ? consecutive + 1 : 0
+            if consecutive >= logicFrontmostStabilityPollCount { return true }
+            if elapsed >= bound { return false }
+            try? await Task.sleep(for: step)
+            elapsed += step
+        }
+    }
+
     static func awaitLogicFrontmost(
         processRuntime: ProcessUtils.Runtime,
         bound: Duration = .milliseconds(150),
@@ -2901,6 +2960,31 @@ extension AccessibilityChannel {
         }
     }
 
+    /// Counts the key posts a toggle makes, so a refusal can be told from a refusal after a write.
+    final class KeyPostCounter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var posts = 0
+
+        var count: Int { lock.withLock { posts } }
+
+        func counting(_ base: AXMouseHelper.Runtime) -> AXMouseHelper.Runtime {
+            AXMouseHelper.Runtime(
+                postMouseEvent: base.postMouseEvent,
+                postKeyEvent: { [self] code in
+                    lock.withLock { posts += 1 }
+                    return base.postKeyEvent(code)
+                },
+                postUnicodeScalar: base.postUnicodeScalar,
+                sleepMicros: base.sleepMicros,
+                postFlaggedKeyEvent: { [self] code, flags in
+                    lock.withLock { posts += 1 }
+                    return base.postFlaggedKeyEvent(code, flags)
+                },
+                prepareMouseClick: base.prepareMouseClick
+            )
+        }
+    }
+
     typealias TrackToggleRung = (
         name: String,
         pollMs: Int,
@@ -2954,6 +3038,9 @@ extension AccessibilityChannel {
                 guard processRuntime.logicIsFrontmost() else {
                     return .refused(logicNotFrontmostRefusal(index: index))
                 }
+                // The gate in front of the key reads the rail as discovery finds it now, not the one
+                // the lookups before it held.
+                TrackRailSession.current?.drop()
                 guard selectionIsExclusive(index: index, runtime: runtime) else {
                     return .refused(selectionNotExclusiveRefusal(index: index))
                 }
@@ -4243,6 +4330,8 @@ extension AccessibilityChannel {
         var alsoSelected: [Int] = []
         var unreadable: [Int] = []
 
+        // The verdict reads the rail as discovery finds it now; the polls below reuse that one.
+        TrackRailSession.current?.drop()
         for attempt in 0..<6 {
             let headers = AXLogicProElements.allTrackHeaders(runtime: runtime)
             guard index >= 0 && index < headers.count else {

@@ -245,13 +245,20 @@ final class Logic13SelectFixture: @unchecked Sendable {
     var processRuntime: ProcessUtils.Runtime {
         ProcessUtils.Runtime(
             logicProPID: { 1_600_900 }, fallbackLogicProPID: { 1_600_900 }, logicProRunning: { true },
-            activateLogicPro: { [self] in activations += 1; frontmost = true; return true },
-            logicIsFrontmost: { [self] in frontmost }, logicProBundleURL: { nil }
+            activateLogicPro: { [self] in activations += 1; if !activationFails { frontmost = true }; return true },
+            logicIsFrontmost: { [self] in
+                if !frontmostScript.isEmpty { return frontmostScript.removeFirst() }
+                return frontmost
+            },
+            logicProBundleURL: { nil }
         )
     }
 
-    /// What `logicIsFrontmost` answers. An activation makes it true.
+    /// What `logicIsFrontmost` answers. An activation makes it true unless `activationFails`.
     var frontmost = true
+    var activationFails = false
+    /// The first reads answer from this script, one per read; later reads answer `frontmost`.
+    var frontmostScript: [Bool] = []
 
     func select(_ index: Int) -> Bool {
         AXLogicProElements.selectTrackViaAX(at: index, runtime: runtime)
@@ -536,6 +543,66 @@ struct TrackSelectRungOrderTests {
         #expect(f.events == ["rail_write", "mixer_write:0"])
     }
 
+    @Test func aMixerSetterThatDoesNothingFallsBackToARailWriteThatWorks() {
+        let f = fixture()
+        let logic = f.sharedRuntime
+        #expect(AXLogicProElements.selectTrackOutcome(at: 0, runtime: logic) == .selected)
+        // The rail write has started to work and the Mixer's setter now refuses without moving anything.
+        f.railWriteMoves = true
+        f.mixerWritesAccepted = 1
+        #expect(AXLogicProElements.selectTrackOutcome(at: 1, runtime: logic) == .selected)
+        #expect(f.events == ["rail_write", "mixer_write:0", "mixer_write:1", "rail_write"])
+        // The rail write landed: it is not remembered as inert any more.
+        f.mixerWritesAccepted = nil
+        f.railWriteMoves = false
+        #expect(AXLogicProElements.selectTrackOutcome(at: 3, runtime: logic) == .selected)
+        #expect(f.events.suffix(2) == ["rail_write", "mixer_write:3"])
+    }
+
+    @Test func aMixerSetterThatDoesNothingAndARailThatDoesNothingEndsUnsettled() {
+        let f = fixture()
+        let logic = f.sharedRuntime
+        _ = AXLogicProElements.selectTrackOutcome(at: 0, runtime: logic)
+        f.mixerWritesAccepted = 1
+        #expect(AXLogicProElements.selectTrackOutcome(at: 1, runtime: logic) == .mixerUnsettled)
+        #expect(f.events == ["rail_write", "mixer_write:0", "mixer_write:1", "rail_write"])
+    }
+
+    @Test func aMixerWriteThatMovedTheSelectionElsewhereStaysTerminalWithoutARailWrite() {
+        let f = fixture()
+        let logic = f.sharedRuntime
+        _ = AXLogicProElements.selectTrackOutcome(at: 0, runtime: logic)
+        f.recycleRowOnSelect = 1
+        let before = f.events.count
+        #expect(AXLogicProElements.selectTrackOutcome(at: 1, runtime: logic) == .mixerUnsettled)
+        #expect(!f.events[before...].contains("rail_write"))
+    }
+
+    @Test func publicSelectActivatesALogicThatAnswersTrueOnceAndThenFalse() async {
+        let f = fixture()
+        f.frontmost = false
+        f.frontmostScript = [true]
+        let result = await AccessibilityChannel.defaultSelectTrack(
+            params: ["index": "3"], runtime: f.runtime, processRuntime: f.processRuntime)
+        guard case .success(let text) = result else { Issue.record("expected success, got \(result)"); return }
+        #expect(text.contains("\"state\":\"A\"") || text.contains("\"state\" : \"A\""))
+        #expect(f.activations == 1)
+        #expect(f.events.contains("mixer_write:3"))
+    }
+
+    @Test func publicSelectRefusesWithoutWritingWhenTheForegroundCannotBeAcquired() async {
+        let f = fixture()
+        f.frontmost = false
+        f.activationFails = true
+        let result = await AccessibilityChannel.defaultSelectTrack(
+            params: ["index": "3"], runtime: f.runtime, processRuntime: f.processRuntime)
+        guard case .error(let text) = result else { Issue.record("expected a refusal, got \(result)"); return }
+        #expect(text.contains("logic_not_frontmost"))
+        #expect(f.events.isEmpty)
+        #expect(f.activations == 1)
+        #expect(await f.verify(2) == .verified)
+    }
+
     @Test func aCallerWhosePermissionIsWithdrawnIsNeverToldSelectedForARowThatNeedsNoWrite() {
         let f = fixture()
         let logic = f.sharedRuntime
@@ -743,6 +810,57 @@ struct TrackRailSessionTests {
         }
     }
 
+    /// A new Track Headers list appears in the same window and document. Discovery prefers it; the
+    /// held group still reads as a rail. The verdict of a verification must come from the list.
+    @Test func verificationReadsTheRailDiscoveryFindsNowNotTheOneHeld() async {
+        let f = fixture()
+        let logic = f.runtime
+        let list = f.b.element(1_600_800)
+        var listRows: [AXUIElement] = []
+        for i in 0..<4 {
+            let row = f.b.element(1_600_810 + i)
+            f.b.setAttribute(row, kAXRoleAttribute as String, kAXLayoutItemRole as String)
+            f.b.setAttribute(row, kAXSelectedAttribute as String, NSNumber(value: i == 0 ? 1 : 0))
+            f.b.setChildren(row, [])
+            listRows.append(row)
+        }
+        f.b.setAttribute(list, kAXRoleAttribute as String, kAXListRole as String)
+        f.b.setAttribute(list, kAXIdentifierAttribute as String, "Track Headers")
+        f.b.setChildren(list, listRows)
+        let verdict = await TrackRailSession.scoped { () async -> AccessibilityChannel.TrackSelectionVerification in
+            // Row 2 is the selected one on the held rail.
+            #expect(AXLogicProElements.allTrackHeaders(runtime: logic).count == 4)
+            f.b.setChildren(f.window, [f.rail, list])
+            return await AccessibilityChannel.verifyTrackSelection(index: 2, runtime: logic)
+        }
+        #expect(verdict == .mismatch(selectedIndex: 0))
+    }
+
+    @Test func aRailWhoseRoleChangedIsNotServedFromTheHeldRail() {
+        let f = fixture()
+        let logic = f.runtime
+        TrackRailSession.scoped {
+            #expect(AXLogicProElements.allTrackHeaders(runtime: logic).count == 4)
+            f.b.setAttribute(f.rail, kAXRoleAttribute as String, kAXScrollAreaRole as String)
+            let now = AXLogicProElements.allTrackHeaders(runtime: logic)
+            #expect(!now.contains { row in f.rows.contains { CFEqual($0, row) } })
+        }
+    }
+
+    @Test func droppingTheHeldRailMakesTheNextLookupWalkAgain() {
+        let f = fixture()
+        let perWalk = readsPerWalk(f)
+        let logic = f.runtime
+        let before = f.probeReads
+        TrackRailSession.scoped {
+            _ = AXLogicProElements.allTrackHeaders(runtime: logic)
+            _ = AXLogicProElements.allTrackHeaders(runtime: logic)
+            TrackRailSession.current?.drop()
+            _ = AXLogicProElements.allTrackHeaders(runtime: logic)
+        }
+        #expect(f.probeReads - before == 2 * perWalk)
+    }
+
     @Test func aDocumentThatDoesNotReadIsNeverHeld() {
         let f = fixture()
         f.b.removeAttribute(f.window, kAXDocumentAttribute as String)
@@ -753,7 +871,7 @@ struct TrackRailSessionTests {
         #expect(f.probeReads - before == 3 * perWalk)
     }
 
-    @Test func publicSelectWalksOnceWhateverNumberOfReadsItMakes() async {
+    @Test func publicSelectResolvesTheRailAtMostThreeTimes() async {
         let f = fixture()
         let logic = f.sharedRuntime
         // Learn the rail write is inert so the measured call is the steady state.
@@ -765,8 +883,8 @@ struct TrackRailSessionTests {
             params: ["index": "3"], runtime: logic, processRuntime: f.processRuntime)
         guard case .success(let text) = result else { Issue.record("expected success, got \(result)"); return }
         #expect(text.contains("\"state\":\"A\"") || text.contains("\"state\" : \"A\""))
-        // The first lookup, and at most the walks the Mixer lookups make themselves; the header
-        // rail itself is not walked again.
-        #expect(f.probeReads - before <= perWalk, "reads \(f.probeReads - before), one walk \(perWalk)")
+        // Three resolutions of the rail: the entry check, the one in front of the selection write
+        // and the one that starts the verification. Every other read of the headers reuses one of them.
+        #expect(f.probeReads - before <= 3 * perWalk, "reads \(f.probeReads - before), one walk \(perWalk)")
     }
 }
