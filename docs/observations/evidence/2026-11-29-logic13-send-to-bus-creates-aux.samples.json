@@ -42,6 +42,50 @@
   },
   "final": {
    "inspect": [
+    4.49,
+    3,
+    4.39,
+    4.49
+   ],
+   "inspect-again": [
+    4.58,
+    6,
+    4.34,
+    4.74
+   ],
+   "send-bus": [
+    13.44,
+    3,
+    13.37,
+    13.76
+   ],
+   "send-create": [
+    11.54,
+    3,
+    11.3,
+    11.71
+   ],
+   "send-dest": [
+    2.57,
+    3,
+    2.56,
+    2.61
+   ],
+   "send-level": [
+    9.96,
+    3,
+    9.87,
+    10.0
+   ],
+   "send-remove": [
+    9.88,
+    3,
+    9.83,
+    9.94
+   ]
+  },
+  "head_after_round_1": {
+   "inspect": [
     4.48,
     6,
     4.39,
@@ -160,7 +204,8 @@
  },
  "refusals_state_C": {
   "bus_without_receiver_guard": [],
-  "final": [
+  "final": [],
+  "head_after_round_1": [
    {
     "error": "stale_snapshot",
     "op": "send-remove",
@@ -765,6 +810,989 @@
    }
   ],
   "final": [
+   {
+    "binary": "LPM-r2 (head after review round 2)",
+    "independent": [
+     {
+      "after": "ind-0",
+      "input_button": [
+       "모니터링",
+       "채널 모드"
+      ],
+      "send_group_desc": [],
+      "send_knob_value": [],
+      "strips": [
+       "오디오 1",
+       "오디오 2",
+       "Deluxe Classic",
+       "Studio Grand",
+       "Stereo Out",
+       "Master"
+      ]
+     },
+     {
+      "after": "ind-after-create",
+      "input_button": [
+       "모니터링",
+       "채널 모드"
+      ],
+      "send_group_desc": [
+       "스테레오 출력"
+      ],
+      "send_knob_value": [
+       "0"
+      ],
+      "strips": [
+       "오디오 1",
+       "오디오 2",
+       "Deluxe Classic",
+       "Studio Grand",
+       "Stereo Out",
+       "Master"
+      ]
+     },
+     {
+      "mixer_resource": "mix-after-create-strip0",
+      "n_strips": 6,
+      "send_slots": [
+       {
+        "ordinal": 0,
+        "state": "observed_empty"
+       },
+       {
+        "bypassed": false,
+        "destination_display": "스테레오 출력",
+        "level_description": "-∞",
+        "level_raw": 0,
+        "ordinal": 1,
+        "state": "occupied_unknown_destination"
+       }
+      ]
+     },
+     {
+      "after": "ind-after-bus:1",
+      "input_button": [
+       "모니터링",
+       "채널 모드"
+      ],
+      "send_group_desc": [
+       "버스 1"
+      ],
+      "send_knob_value": [
+       "0"
+      ],
+      "strips": [
+       "오디오 1",
+       "오디오 2",
+       "Deluxe Classic",
+       "Studio Grand",
+       "Aux 1",
+       "Stereo Out",
+       "Master"
+      ]
+     },
+     {
+      "mixer_resource": "mix-after-bus:1-strip0",
+      "n_strips": 7,
+      "send_slots": [
+       {
+        "ordinal": 0,
+        "state": "observed_empty"
+       },
+       {
+        "bypassed": false,
+        "destination_display": "버스 1",
+        "level_description": "-∞",
+        "level_raw": 0,
+        "ordinal": 1,
+        "state": "occupied_unknown_destination"
+       }
+      ]
+     },
+     {
+      "after": "ind-aux",
+      "input_button": [
+       "채널 모드",
+       "버스 1"
+      ],
+      "send_group_desc": [],
+      "send_knob_value": [],
+      "strips": [
+       "오디오 1",
+       "오디오 2",
+       "Deluxe Classic",
+       "Studio Grand",
+       "Aux 1",
+       "Stereo Out",
+       "Master"
+      ]
+     },
+     {
+      "after": "ind-after-dest",
+      "input_button": [
+       "모니터링",
+       "채널 모드"
+      ],
+      "send_group_desc": [
+       "버스 1"
+      ],
+      "send_knob_value": [
+       "0"
+      ],
+      "strips": [
+       "오디오 1",
+       "오디오 2",
+       "Deluxe Classic",
+       "Studio Grand",
+       "Aux 1",
+       "Stereo Out",
+       "Master"
+      ]
+     },
+     {
+      "mixer_resource": "mix-after-dest-strip0",
+      "n_strips": 7,
+      "send_slots": [
+       {
+        "ordinal": 0,
+        "state": "observed_empty"
+       },
+       {
+        "bypassed": false,
+        "destination_display": "버스 1",
+        "level_description": "-∞",
+        "level_raw": 0,
+        "ordinal": 1,
+        "state": "occupied_unknown_destination"
+       }
+      ]
+     },
+     {
+      "after": "ind-after-level:-∞:-6",
+      "input_button": [
+       "모니터링",
+       "채널 모드"
+      ],
+      "send_group_desc": [
+       "버스 1"
+      ],
+      "send_knob_value": [
+       "1.070043e+09"
+      ],
+      "strips": [
+       "오디오 1",
+       "오디오 2",
+       "Deluxe Classic",
+       "Studio Grand",
+       "Aux 1",
+       "Stereo Out",
+       "Master"
+      ]
+     },
+     {
+      "mixer_resource": "mix-after-level:-∞:-6-strip0",
+      "n_strips": 7,
+      "send_slots": [
+       {
+        "ordinal": 0,
+        "state": "observed_empty"
+       },
+       {
+        "bypassed": false,
+        "destination_display": "버스 1",
+        "level_description": "-6.0",
+        "level_raw": 1070042944,
+        "ordinal": 1,
+        "state": "occupied_unknown_destination"
+       }
+      ]
+     },
+     {
+      "after": "ind-after-remove:bus=1",
+      "input_button": [
+       "모니터링",
+       "채널 모드"
+      ],
+      "send_group_desc": [],
+      "send_knob_value": [],
+      "strips": [
+       "오디오 1",
+       "오디오 2",
+       "Deluxe Classic",
+       "Studio Grand",
+       "Aux 1",
+       "Stereo Out",
+       "Master"
+      ]
+     },
+     {
+      "mixer_resource": "mix-after-remove:bus=1-strip0",
+      "n_strips": 7,
+      "send_slots": [
+       {
+        "ordinal": 0,
+        "state": "observed_empty"
+       }
+      ]
+     }
+    ],
+    "ops": [
+     {
+      "associations": "partial",
+      "op": "inspect",
+      "s": 4.49
+     },
+     {
+      "after": {
+       "kind": "stereo_output"
+      },
+      "before": {
+       "state": "observed_empty"
+      },
+      "changed": true,
+      "level_raw": 0,
+      "op": "send-create",
+      "s": 11.54,
+      "state": "A",
+      "strip_count_after": 6,
+      "strip_count_before": 6,
+      "verified": true,
+      "verify_source": "ax_send_menu_checkmark",
+      "write_attempted": true
+     },
+     {
+      "associations": "partial",
+      "op": "inspect-again",
+      "s": 4.52
+     },
+     {
+      "after": {
+       "kind": "bus",
+       "number": 1
+      },
+      "before": {
+       "kind": "stereo_output"
+      },
+      "bus_receivers": [],
+      "changed": true,
+      "created_aux": {
+       "input": {
+        "kind": "bus",
+        "number": 1
+       },
+       "strip_index": 4
+      },
+      "op": "send-bus",
+      "s": 13.44,
+      "state": "A",
+      "strip_count_after": 7,
+      "strip_count_before": 6,
+      "verified": true,
+      "verify_source": "ax_send_menu_checkmark",
+      "write_attempted": true
+     },
+     {
+      "op": "send-dest",
+      "s": 2.56,
+      "state": "A",
+      "verified": true,
+      "verify_source": "ax_send_menu_checkmark",
+      "write_attempted": false
+     },
+     {
+      "before": "-∞",
+      "changed": true,
+      "level_db": "-6.0",
+      "level_raw": 1070042944,
+      "op": "send-level",
+      "s": 9.87,
+      "state": "A",
+      "verified": true,
+      "verify_source": "ax_owned_send_numeric_editor",
+      "write_attempted": true
+     },
+     {
+      "associations": "partial",
+      "op": "inspect-again",
+      "s": 4.72
+     },
+     {
+      "after": {
+       "state": "observed_empty"
+      },
+      "before": {
+       "kind": "bus",
+       "number": 1
+      },
+      "changed": true,
+      "op": "send-remove",
+      "s": 9.88,
+      "state": "A",
+      "strip_count_after": 7,
+      "strip_count_before": 7,
+      "verified": true,
+      "verify_source": "ax_complete_send_census",
+      "write_attempted": true
+     }
+    ],
+    "trial": "T1"
+   },
+   {
+    "binary": "LPM-r2 (head after review round 2)",
+    "independent": [
+     {
+      "after": "ind-0",
+      "input_button": [
+       "모니터링",
+       "채널 모드"
+      ],
+      "send_group_desc": [],
+      "send_knob_value": [],
+      "strips": [
+       "오디오 1",
+       "오디오 2",
+       "Deluxe Classic",
+       "Studio Grand",
+       "Stereo Out",
+       "Master"
+      ]
+     },
+     {
+      "after": "ind-after-create",
+      "input_button": [
+       "모니터링",
+       "채널 모드"
+      ],
+      "send_group_desc": [
+       "스테레오 출력"
+      ],
+      "send_knob_value": [
+       "0"
+      ],
+      "strips": [
+       "오디오 1",
+       "오디오 2",
+       "Deluxe Classic",
+       "Studio Grand",
+       "Stereo Out",
+       "Master"
+      ]
+     },
+     {
+      "mixer_resource": "mix-after-create-strip0",
+      "n_strips": 6,
+      "send_slots": [
+       {
+        "ordinal": 0,
+        "state": "observed_empty"
+       },
+       {
+        "bypassed": false,
+        "destination_display": "스테레오 출력",
+        "level_description": "-∞",
+        "level_raw": 0,
+        "ordinal": 1,
+        "state": "occupied_unknown_destination"
+       }
+      ]
+     },
+     {
+      "after": "ind-after-bus:1",
+      "input_button": [
+       "모니터링",
+       "채널 모드"
+      ],
+      "send_group_desc": [
+       "버스 1"
+      ],
+      "send_knob_value": [
+       "0"
+      ],
+      "strips": [
+       "오디오 1",
+       "오디오 2",
+       "Deluxe Classic",
+       "Studio Grand",
+       "Aux 1",
+       "Stereo Out",
+       "Master"
+      ]
+     },
+     {
+      "mixer_resource": "mix-after-bus:1-strip0",
+      "n_strips": 7,
+      "send_slots": [
+       {
+        "ordinal": 0,
+        "state": "observed_empty"
+       },
+       {
+        "bypassed": false,
+        "destination_display": "버스 1",
+        "level_description": "-∞",
+        "level_raw": 0,
+        "ordinal": 1,
+        "state": "occupied_unknown_destination"
+       }
+      ]
+     },
+     {
+      "after": "ind-aux",
+      "input_button": [
+       "채널 모드",
+       "버스 1"
+      ],
+      "send_group_desc": [],
+      "send_knob_value": [],
+      "strips": [
+       "오디오 1",
+       "오디오 2",
+       "Deluxe Classic",
+       "Studio Grand",
+       "Aux 1",
+       "Stereo Out",
+       "Master"
+      ]
+     },
+     {
+      "after": "ind-after-dest",
+      "input_button": [
+       "모니터링",
+       "채널 모드"
+      ],
+      "send_group_desc": [
+       "버스 1"
+      ],
+      "send_knob_value": [
+       "0"
+      ],
+      "strips": [
+       "오디오 1",
+       "오디오 2",
+       "Deluxe Classic",
+       "Studio Grand",
+       "Aux 1",
+       "Stereo Out",
+       "Master"
+      ]
+     },
+     {
+      "mixer_resource": "mix-after-dest-strip0",
+      "n_strips": 7,
+      "send_slots": [
+       {
+        "ordinal": 0,
+        "state": "observed_empty"
+       },
+       {
+        "bypassed": false,
+        "destination_display": "버스 1",
+        "level_description": "-∞",
+        "level_raw": 0,
+        "ordinal": 1,
+        "state": "occupied_unknown_destination"
+       }
+      ]
+     },
+     {
+      "after": "ind-after-level:-∞:-6",
+      "input_button": [
+       "모니터링",
+       "채널 모드"
+      ],
+      "send_group_desc": [
+       "버스 1"
+      ],
+      "send_knob_value": [
+       "1.070043e+09"
+      ],
+      "strips": [
+       "오디오 1",
+       "오디오 2",
+       "Deluxe Classic",
+       "Studio Grand",
+       "Aux 1",
+       "Stereo Out",
+       "Master"
+      ]
+     },
+     {
+      "mixer_resource": "mix-after-level:-∞:-6-strip0",
+      "n_strips": 7,
+      "send_slots": [
+       {
+        "ordinal": 0,
+        "state": "observed_empty"
+       },
+       {
+        "bypassed": false,
+        "destination_display": "버스 1",
+        "level_description": "-6.0",
+        "level_raw": 1070042944,
+        "ordinal": 1,
+        "state": "occupied_unknown_destination"
+       }
+      ]
+     },
+     {
+      "after": "ind-after-remove:bus=1",
+      "input_button": [
+       "모니터링",
+       "채널 모드"
+      ],
+      "send_group_desc": [],
+      "send_knob_value": [],
+      "strips": [
+       "오디오 1",
+       "오디오 2",
+       "Deluxe Classic",
+       "Studio Grand",
+       "Aux 1",
+       "Stereo Out",
+       "Master"
+      ]
+     },
+     {
+      "mixer_resource": "mix-after-remove:bus=1-strip0",
+      "n_strips": 7,
+      "send_slots": [
+       {
+        "ordinal": 0,
+        "state": "observed_empty"
+       }
+      ]
+     }
+    ],
+    "ops": [
+     {
+      "associations": "partial",
+      "op": "inspect",
+      "s": 4.49
+     },
+     {
+      "after": {
+       "kind": "stereo_output"
+      },
+      "before": {
+       "state": "observed_empty"
+      },
+      "changed": true,
+      "level_raw": 0,
+      "op": "send-create",
+      "s": 11.71,
+      "state": "A",
+      "strip_count_after": 6,
+      "strip_count_before": 6,
+      "verified": true,
+      "verify_source": "ax_send_menu_checkmark",
+      "write_attempted": true
+     },
+     {
+      "associations": "partial",
+      "op": "inspect-again",
+      "s": 4.44
+     },
+     {
+      "after": {
+       "kind": "bus",
+       "number": 1
+      },
+      "before": {
+       "kind": "stereo_output"
+      },
+      "bus_receivers": [],
+      "changed": true,
+      "created_aux": {
+       "input": {
+        "kind": "bus",
+        "number": 1
+       },
+       "strip_index": 4
+      },
+      "op": "send-bus",
+      "s": 13.76,
+      "state": "A",
+      "strip_count_after": 7,
+      "strip_count_before": 6,
+      "verified": true,
+      "verify_source": "ax_send_menu_checkmark",
+      "write_attempted": true
+     },
+     {
+      "op": "send-dest",
+      "s": 2.61,
+      "state": "A",
+      "verified": true,
+      "verify_source": "ax_send_menu_checkmark",
+      "write_attempted": false
+     },
+     {
+      "before": "-∞",
+      "changed": true,
+      "level_db": "-6.0",
+      "level_raw": 1070042944,
+      "op": "send-level",
+      "s": 9.96,
+      "state": "A",
+      "verified": true,
+      "verify_source": "ax_owned_send_numeric_editor",
+      "write_attempted": true
+     },
+     {
+      "associations": "partial",
+      "op": "inspect-again",
+      "s": 4.65
+     },
+     {
+      "after": {
+       "state": "observed_empty"
+      },
+      "before": {
+       "kind": "bus",
+       "number": 1
+      },
+      "changed": true,
+      "op": "send-remove",
+      "s": 9.94,
+      "state": "A",
+      "strip_count_after": 7,
+      "strip_count_before": 7,
+      "verified": true,
+      "verify_source": "ax_complete_send_census",
+      "write_attempted": true
+     }
+    ],
+    "trial": "T2"
+   },
+   {
+    "binary": "LPM-r2 (head after review round 2)",
+    "independent": [
+     {
+      "after": "ind-0",
+      "input_button": [
+       "모니터링",
+       "채널 모드"
+      ],
+      "send_group_desc": [],
+      "send_knob_value": [],
+      "strips": [
+       "오디오 1",
+       "오디오 2",
+       "Deluxe Classic",
+       "Studio Grand",
+       "Stereo Out",
+       "Master"
+      ]
+     },
+     {
+      "after": "ind-after-create",
+      "input_button": [
+       "모니터링",
+       "채널 모드"
+      ],
+      "send_group_desc": [
+       "스테레오 출력"
+      ],
+      "send_knob_value": [
+       "0"
+      ],
+      "strips": [
+       "오디오 1",
+       "오디오 2",
+       "Deluxe Classic",
+       "Studio Grand",
+       "Stereo Out",
+       "Master"
+      ]
+     },
+     {
+      "mixer_resource": "mix-after-create-strip0",
+      "n_strips": 6,
+      "send_slots": [
+       {
+        "ordinal": 0,
+        "state": "observed_empty"
+       },
+       {
+        "bypassed": false,
+        "destination_display": "스테레오 출력",
+        "level_description": "-∞",
+        "level_raw": 0,
+        "ordinal": 1,
+        "state": "occupied_unknown_destination"
+       }
+      ]
+     },
+     {
+      "after": "ind-after-bus:1",
+      "input_button": [
+       "모니터링",
+       "채널 모드"
+      ],
+      "send_group_desc": [
+       "버스 1"
+      ],
+      "send_knob_value": [
+       "0"
+      ],
+      "strips": [
+       "오디오 1",
+       "오디오 2",
+       "Deluxe Classic",
+       "Studio Grand",
+       "Aux 1",
+       "Stereo Out",
+       "Master"
+      ]
+     },
+     {
+      "mixer_resource": "mix-after-bus:1-strip0",
+      "n_strips": 7,
+      "send_slots": [
+       {
+        "ordinal": 0,
+        "state": "observed_empty"
+       },
+       {
+        "bypassed": false,
+        "destination_display": "버스 1",
+        "level_description": "-∞",
+        "level_raw": 0,
+        "ordinal": 1,
+        "state": "occupied_unknown_destination"
+       }
+      ]
+     },
+     {
+      "after": "ind-aux",
+      "input_button": [
+       "채널 모드",
+       "버스 1"
+      ],
+      "send_group_desc": [],
+      "send_knob_value": [],
+      "strips": [
+       "오디오 1",
+       "오디오 2",
+       "Deluxe Classic",
+       "Studio Grand",
+       "Aux 1",
+       "Stereo Out",
+       "Master"
+      ]
+     },
+     {
+      "after": "ind-after-dest",
+      "input_button": [
+       "모니터링",
+       "채널 모드"
+      ],
+      "send_group_desc": [
+       "버스 1"
+      ],
+      "send_knob_value": [
+       "0"
+      ],
+      "strips": [
+       "오디오 1",
+       "오디오 2",
+       "Deluxe Classic",
+       "Studio Grand",
+       "Aux 1",
+       "Stereo Out",
+       "Master"
+      ]
+     },
+     {
+      "mixer_resource": "mix-after-dest-strip0",
+      "n_strips": 7,
+      "send_slots": [
+       {
+        "ordinal": 0,
+        "state": "observed_empty"
+       },
+       {
+        "bypassed": false,
+        "destination_display": "버스 1",
+        "level_description": "-∞",
+        "level_raw": 0,
+        "ordinal": 1,
+        "state": "occupied_unknown_destination"
+       }
+      ]
+     },
+     {
+      "after": "ind-after-level:-∞:-6",
+      "input_button": [
+       "모니터링",
+       "채널 모드"
+      ],
+      "send_group_desc": [
+       "버스 1"
+      ],
+      "send_knob_value": [
+       "1.070043e+09"
+      ],
+      "strips": [
+       "오디오 1",
+       "오디오 2",
+       "Deluxe Classic",
+       "Studio Grand",
+       "Aux 1",
+       "Stereo Out",
+       "Master"
+      ]
+     },
+     {
+      "mixer_resource": "mix-after-level:-∞:-6-strip0",
+      "n_strips": 7,
+      "send_slots": [
+       {
+        "ordinal": 0,
+        "state": "observed_empty"
+       },
+       {
+        "bypassed": false,
+        "destination_display": "버스 1",
+        "level_description": "-6.0",
+        "level_raw": 1070042944,
+        "ordinal": 1,
+        "state": "occupied_unknown_destination"
+       }
+      ]
+     },
+     {
+      "after": "ind-after-remove:bus=1",
+      "input_button": [
+       "모니터링",
+       "채널 모드"
+      ],
+      "send_group_desc": [],
+      "send_knob_value": [],
+      "strips": [
+       "오디오 1",
+       "오디오 2",
+       "Deluxe Classic",
+       "Studio Grand",
+       "Aux 1",
+       "Stereo Out",
+       "Master"
+      ]
+     },
+     {
+      "mixer_resource": "mix-after-remove:bus=1-strip0",
+      "n_strips": 7,
+      "send_slots": [
+       {
+        "ordinal": 0,
+        "state": "observed_empty"
+       }
+      ]
+     }
+    ],
+    "ops": [
+     {
+      "associations": "partial",
+      "op": "inspect",
+      "s": 4.39
+     },
+     {
+      "after": {
+       "kind": "stereo_output"
+      },
+      "before": {
+       "state": "observed_empty"
+      },
+      "changed": true,
+      "level_raw": 0,
+      "op": "send-create",
+      "s": 11.3,
+      "state": "A",
+      "strip_count_after": 6,
+      "strip_count_before": 6,
+      "verified": true,
+      "verify_source": "ax_send_menu_checkmark",
+      "write_attempted": true
+     },
+     {
+      "associations": "partial",
+      "op": "inspect-again",
+      "s": 4.34
+     },
+     {
+      "after": {
+       "kind": "bus",
+       "number": 1
+      },
+      "before": {
+       "kind": "stereo_output"
+      },
+      "bus_receivers": [],
+      "changed": true,
+      "created_aux": {
+       "input": {
+        "kind": "bus",
+        "number": 1
+       },
+       "strip_index": 4
+      },
+      "op": "send-bus",
+      "s": 13.37,
+      "state": "A",
+      "strip_count_after": 7,
+      "strip_count_before": 6,
+      "verified": true,
+      "verify_source": "ax_send_menu_checkmark",
+      "write_attempted": true
+     },
+     {
+      "op": "send-dest",
+      "s": 2.57,
+      "state": "A",
+      "verified": true,
+      "verify_source": "ax_send_menu_checkmark",
+      "write_attempted": false
+     },
+     {
+      "before": "-∞",
+      "changed": true,
+      "level_db": "-6.0",
+      "level_raw": 1070042944,
+      "op": "send-level",
+      "s": 10.0,
+      "state": "A",
+      "verified": true,
+      "verify_source": "ax_owned_send_numeric_editor",
+      "write_attempted": true
+     },
+     {
+      "associations": "partial",
+      "op": "inspect-again",
+      "s": 4.74
+     },
+     {
+      "after": {
+       "state": "observed_empty"
+      },
+      "before": {
+       "kind": "bus",
+       "number": 1
+      },
+      "changed": true,
+      "op": "send-remove",
+      "s": 9.83,
+      "state": "A",
+      "strip_count_after": 7,
+      "strip_count_before": 7,
+      "verified": true,
+      "verify_source": "ax_complete_send_census",
+      "write_attempted": true
+     }
+    ],
+    "trial": "T3"
+   }
+  ],
+  "head_after_round_1": [
    {
     "binary": "LPM-r1 (head after review round 1)",
     "independent": [

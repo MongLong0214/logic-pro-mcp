@@ -866,6 +866,7 @@ struct Issue965HeldSelectionAssociationTests {
         var routingOpenedOutputIndex: Int?
         var routingScalarControls: [AXUIElement] = []
         var routingClassifierHelpReads = 0
+        var routingModeMarkReads = 0
         var routingClassifierControls: [AXUIElement] = []
         var routingWrongSourcePressed = false
         var expireRetainedCapture = false
@@ -5893,7 +5894,7 @@ struct Issue965HeldSelectionAssociationTests {
         try await assertOccupiedSingleSendRenewal(fault, removing: true)
     }
 
-    @Test(arguments: ["multiple_occupied", "footprint", "foreign_project", "foreign_focus", "unreadable", "missing_pair", "retired_header"])
+    @Test(arguments: ["multiple_occupied", "footprint", "foreign_project", "foreign_focus", "unreadable", "missing_pair", "retired_header", "header_retires_in_final_reads"])
     func removedSingleSendCannotAdoptAmbiguityOrLostOwnership(fault: String) async throws {
         try await assertOccupiedSingleSendRenewal(fault, removing: true)
     }
@@ -7529,6 +7530,14 @@ struct Issue965HeldSelectionAssociationTests {
                 }
             }
             f.routingReadResult = { element, attribute in
+                if removing, CFEqual(element, mode), attribute == "AXMenuItemMarkChar" {
+                    f.routingModeMarkReads += 1
+                    // The deciding menu reads right before the press: the Arrange header retires during the last one.
+                    if fault == "header_retires_in_final_reads", f.routingModeMarkReads == 3, !f.routingLateScopeInjected {
+                        f.routingLateScopeInjected = true
+                        b.setChildren(f.rail, Array(f.headers.dropFirst()))
+                    }
+                }
                 if inverseNameMenu, CFEqual(element, f.rail),
                    [kAXValueAttribute, kAXSelectedTextAttribute, kAXNumberOfCharactersAttribute,
                     kAXInsertionPointLineNumberAttribute].map({ $0 as String }).contains(attribute) {
@@ -10176,7 +10185,7 @@ struct Issue965HeldSelectionAssociationTests {
                 #expect(!gate.isHeldByEntitledHolder())
                 return
             }
-            if removing, fault == "missing_pair" || fault == "retired_header" {
+            if removing, ["missing_pair", "retired_header", "header_retires_in_final_reads"].contains(fault ?? "") {
                 // #1618: a removal whose strip reference has no retained original-header association used to press
                 // No Send and then report State B for a slot that was in fact empty. It now refuses before writing.
                 #expect(body["state"] as? String == "C", "A removal without its retained pair must refuse before the write: \(sharedToolText(result))")

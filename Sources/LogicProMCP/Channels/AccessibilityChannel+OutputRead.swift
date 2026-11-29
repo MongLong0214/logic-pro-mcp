@@ -468,7 +468,8 @@ extension AccessibilityChannel {
         /// Every fact read. A fact that did not read is not a fact that did not change, so an incomplete peer
         /// can neither be the baseline nor stand for its own preservation.
         var isComplete: Bool {
-            guard description != nil, slots != nil, let input, input != .unreadable else { return false }
+            guard description != nil, let slots, slots.allSatisfy({ $0.state != .unreadable }),
+                  let input, input != .unreadable else { return false }
             return true
         }
     }
@@ -1110,26 +1111,44 @@ extension AccessibilityChannel {
                   let index = census.strips.firstIndex(where: { CFEqual($0, physical.strip) }) else {
                 return (.staleTargetReference, "The bus check lost its original physical source and complete population", [:])
             }
+            // An Aux is only ever created by a destination write; a checked no-op needs none of this evidence.
+            guard request.createAux, request.destination != request.expected else {
+                switch busCheck(into: number, from: index, strips: census.strips, runtime: runtime.ax,
+                    creatingAux: request.createAux) {
+                case .receivers(let receivers):
+                    extras["bus_receivers"] = receivers
+                    extras["aux_creation_expected"] = false
+                    return nil
+                case .refused(let error, let hint, let facts): return (error, hint, facts)
+                }
+            }
+            // ONE snapshot of every strip: the receiver decision reads its inputs, the baseline is these same
+            // values, and a later check must read the same peers or refuse.
+            let read = census.strips.map { stripFacts(of: $0, runtime: runtime.ax) }
+            var peerInputs: [Int: AXLogicProElements.InputSlotReading] = [:]
+            for peer in read.indices where peer != index { peerInputs[peer] = read[peer].input ?? .unreadable }
             switch busCheck(into: number, from: index, strips: census.strips, runtime: runtime.ax,
-                creatingAux: request.createAux) {
+                creatingAux: true, peerInputs: peerInputs) {
             case .receivers(let receivers):
                 extras["bus_receivers"] = receivers
                 // No strip reads this Bus and the caller allowed it: Logic creates the receiving Aux itself.
-                extras["aux_creation_expected"] = request.createAux && receivers.isEmpty
-                if request.createAux, receivers.isEmpty {
-                    let read = census.strips.map { stripFacts(of: $0, runtime: runtime.ax) }
+                extras["aux_creation_expected"] = receivers.isEmpty
+                if receivers.isEmpty {
                     let unread = read.indices.filter { $0 != index && !read[$0].isComplete }
                     guard unread.isEmpty else {
                         return (.routingDependencyUnknown, "A peer strip did not read completely (its description, Sends "
                             + "or input), so what Logic's new Aux leaves unchanged cannot be established",
                             ["strips_not_read": unread])
                     }
-                    if let prior = auxEvidence.facts, prior.count == read.count,
-                       !read.indices.allSatisfy({ $0 == index || read[$0] == prior[$0] }) || auxEvidence.ownerIndex != index {
-                        return (.staleSnapshot, "A peer strip changed between the two bus checks", [:])
+                    // Any earlier check, whatever it decided, must have read these same peers.
+                    if let prior = auxEvidence.facts {
+                        guard prior.count == read.count, auxEvidence.ownerIndex == index,
+                              read.indices.allSatisfy({ $0 == index || read[$0] == prior[$0] }) else {
+                            return (.staleSnapshot, "A peer strip changed between the two bus checks", [:])
+                        }
                     }
-                    auxEvidence.facts = read; auxEvidence.ownerIndex = index
                 }
+                auxEvidence.facts = read; auxEvidence.ownerIndex = index
                 return nil
             case .refused(let error, let hint, let facts): return (error, hint, facts)
             }
@@ -2135,7 +2154,7 @@ extension AccessibilityChannel {
             /// so a pair that is present but whose Arrange header has retired, or a removal whose footprint is not
             /// one empty and one occupied Send, is refused before anything is selected. A missing pair is the
             /// dispatcher's refusal; callers that supply none keep their own custody rules.
-            func retainedAuthorityRefusal() -> String? {
+            func retainedAuthorityRefusal(lastStep: Bool = false) -> String? {
                 guard request.modeChange == nil, request.restoration == nil, request.occupiedInverse == nil,
                       request.destination == nil || request.creation != nil || request.destination != request.expected
                 else { return nil }
@@ -2143,6 +2162,15 @@ extension AccessibilityChannel {
                     guard pair.strip.matches(physical), pair.track.currentIndex() != nil else {
                         return "The send's retained original-header association no longer holds (its Arrange header or "
                             + "source was retired); nothing was selected."
+                    }
+                }
+                if lastStep, extras["aux_creation_expected"] as? Bool == true {
+                    // Post-press renewal needs the singleton source footprint and the pre-press layout.
+                    guard singleton != nil else {
+                        return "An Aux is created only from a source with exactly one occupied Send and a complete empty-slot footprint; nothing was selected."
+                    }
+                    guard sendMixerGeometry != nil else {
+                        return "The Mixer layout before the press was not captured, so the new Aux's effect on it could not be verified; nothing was selected."
                     }
                 }
                 if request.destination == nil {
@@ -2332,6 +2360,8 @@ extension AccessibilityChannel {
                     return closeBeforeRefusal(.staleSnapshot, "Checked Send mode or protected pan state changed at the final boundary; no Send leaf was pressed.")
                 }
             }
+            // The last step: the header and footprint the finish needs are checked after every deciding menu read.
+            if let reason = retainedAuthorityRefusal(lastStep: true) { return closeBeforeRefusal(.staleSnapshot, reason) }
             extras["write_attempted"] = true; extras["menu_path"] = path
             _ = AXHelpers.performActionResult(item, kAXPressAction as String, runtime: runtime.ax)
             // Only the attempted destination press may change this display label.
@@ -2532,6 +2562,16 @@ extension AccessibilityChannel {
                       renewed.control.matches(final.control), normalized(final.slots) == normalized(singleton.slots),
                       populationPreserved(), source.permits(runtime: runtime) else {
                     return uncertain("Fresh checked destination, unique occupied slot or protected source facts did not survive renewal and the deciding read.")
+                }
+                if auxExpected {
+                    guard let before = sendMixerGeometry, let aux = createdAux,
+                          let layout = source.observation.observedMixerViewportGeometry(),
+                          layout.hasSameScrollPosition(as: before, insertedAt: aux.index) else {
+                        extras["ui_effects"] = (extras["ui_effects"] as? [String: Any] ?? [:])
+                            .merging(["restoration": "not_restored", "reason": "association_mixer_viewport_restoration_unverified"]) { _, new in new }
+                        return uncertain("The Mixer's layout after the new Aux does not match the one read before the press "
+                            + "around the verified insertion; the viewport is not verified as restored.", checkpoint: "created_aux_viewport")
+                    }
                 }
                 if auxExpected {
                     // Independent of the Send's own menu: the strip Logic added must itself read this Bus as its input.

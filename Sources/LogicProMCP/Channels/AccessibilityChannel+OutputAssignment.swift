@@ -801,6 +801,13 @@ extension AccessibilityChannel {
               observation.headers.filter({ CFEqual($0, originalPair.track.header) }).count == 1,
               !selectedHeaderRequired || CFEqual(observation.headers[observation.originalIndex], originalPair.track.header)
         else { return (nil, .init()) }
+        if addedStrips > 0, restoringMixerGeometry == nil {
+            // No pre-press layout was captured: a post-press layout would only compare with itself.
+            var effects = SessionPopulationObservation.UIEffects()
+            effects.restoration = "not_restored"
+            effects.reason = "association_mixer_viewport_baseline_unavailable"
+            return (nil, effects)
+        }
         if let geometry = restoringMixerGeometry {
             // Geometry restores presentation only; it cannot rebind a source.
             // A caller's pre-popup duty must belong to this exact native scope.
@@ -821,20 +828,17 @@ extension AccessibilityChannel {
         }, stoppingWhen: { (try? SessionPopulationObservation.requireOwnedAcquisition()) == nil },
             allHeldHeaders: true, prioritizingHeader: originalPair.track,
             observingPeerHeaders: observingPeerHeaders, observingPeerStrips: observingPeerStrips)
-        if let originalMixerGeometry, observation.effects.restoration == "restored" {
+        // With strips added, frames necessarily moved: the caller compares the layout once it has verified
+        // which strip is new (`hasSameScrollPosition(as:insertedAt:)`), and this recovery would try to undo it.
+        if let originalMixerGeometry, addedStrips == 0, observation.effects.restoration == "restored" {
             // The hidden Mixer bar is absent from the ordinary viewport census.
             // An original-header inverse must not retain a source after leaving
             // its controls offscreen. Reuse the existing owned native recovery;
             // an acknowledgement without exact layout readback is not restoration.
             let mixerRestored: Bool
             if let currentGeometry = observation.observedMixerViewportGeometry() {
-                if addedStrips == 0 ? currentGeometry.hasSameViewportPosition(as: originalMixerGeometry)
-                    : currentGeometry.hasSameScrollPosition(as: originalMixerGeometry) { mixerRestored = true }
-                else if addedStrips > 0 {
-                    // New strips moved the frames, so the layout cannot be restored by frame; the scroll
-                    // position is what a bounded recovery would have to put back, and it did not match.
-                    mixerRestored = false
-                } else {
+                if currentGeometry.hasSameViewportPosition(as: originalMixerGeometry) { mixerRestored = true }
+                else {
                     mixerRestored = await observation.recoverMixerReadability(restoring: originalMixerGeometry,
                         referenceIsCurrent: { originalPair.track.currentIndex(in: observation) != nil },
                         stoppingWhen: { (try? SessionPopulationObservation.requireOwnedAcquisition()) == nil })
@@ -1404,11 +1408,16 @@ extension AccessibilityChannel {
         from index: Int,
         strips: [AXUIElement],
         runtime: AXHelpers.Runtime,
-        creatingAux: Bool = false
+        creatingAux: Bool = false,
+        peerInputs: [Int: AXLogicProElements.InputSlotReading]? = nil
     ) -> BusCheck {
-        var inputs: [Int: AXLogicProElements.InputSlotReading] = [:]
-        for (ordinal, other) in strips.enumerated() where ordinal != index {
-            inputs[ordinal] = AXLogicProElements.inputSlotReading(in: other, runtime: runtime)
+        // `peerInputs` is one snapshot the caller also keeps as its baseline, so the receiver decision and
+        // the baseline cannot come from two reads.
+        var inputs: [Int: AXLogicProElements.InputSlotReading] = peerInputs ?? [:]
+        if peerInputs == nil {
+            for (ordinal, other) in strips.enumerated() where ordinal != index {
+                inputs[ordinal] = AXLogicProElements.inputSlotReading(in: other, runtime: runtime)
+            }
         }
         // The loop check comes first: a strip that is the only reader of its own input bus has
         // no other receiver, and would otherwise be refused as if no strip read that bus.
