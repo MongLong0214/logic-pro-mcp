@@ -79,6 +79,7 @@ Known limits in 3.20.0:
 - `mixer.set_volume` and `set_pan`: the slider's range is read once per call, so a range that changed during the call would give a wrong observed value.
 - `tracks.rename` by index, the frontmost budget when Accessibility reads are slow, and a key window that never becomes readable behave as in 3.19.0.
 - Claude Desktop is not a supported client (see #1596 and #1655).
+- 3.20.0 is published on GitHub only: Homebrew and the MCP registry stay on 3.19.0 until 3.20.1.
 
 ---
 

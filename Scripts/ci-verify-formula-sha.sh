@@ -14,8 +14,8 @@
 #   ci-verify-formula-sha.sh                       # fetch the named release from GitHub
 #   ci-verify-formula-sha.sh <SHA256SUMS.txt>      # compare against a local file (used by the test)
 #
-# Test seams: LPM_GH_BIN, LPM_FORMULA_RETRY_DELAY, LPM_FORMULA_PATH and
-# LPM_SERVER_CONFIG_PATH. The local sums argument checks only checksum agreement.
+# Test seams: LPM_GH_BIN, LPM_FORMULA_RETRY_DELAY, LPM_FORMULA_PATH,
+# LPM_SERVER_CONFIG_PATH and LPM_HELD_RELEASES. The local sums argument checks only checksum agreement.
 #
 # The Formula always names a published stable archive. During source release preparation
 # it may remain at the newest published version; once the source version is published,
@@ -29,6 +29,18 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # be aimed at a fixture cannot be shown to fail.
 FORMULA="${LPM_FORMULA_PATH:-$ROOT/Formula/logic-pro-mcp.rb}"
 ASSET="LogicProMCP-macOS-universal.tar.gz"
+# Published releases held back from Homebrew, as exact pairs `held:distributed`: GitHub's newest
+# release is `held`, and the Formula must name exactly `distributed`.
+# 3.20.0:3.19.0 -- held: an independent review found State A counterexamples; superseded by 3.20.1.
+# The Formula itself is still checked in full (published stable release, hash of its own artifact).
+# A pair only lifts "the Formula must be the newest release" and "the source release is published,
+# move the Formula"; any other Formula version (a rollback, say) or newer release keeps both rules.
+HELD_RELEASES="${LPM_HELD_RELEASES-3.20.0:3.19.0}"
+is_held() {  # is_held HELD DISTRIBUTED
+  local pair
+  for pair in $HELD_RELEASES; do [ "$pair" = "$1:$2" ] && return 0; done
+  return 1
+}
 LOCAL_SUMS="${1:-}"
 
 [ -f "$FORMULA" ] || { echo "no Formula at $FORMULA"; exit 2; }
@@ -123,13 +135,20 @@ except (KeyError, IndexError, TypeError, ValueError):
     lookup latest
     [ "$STATUS" = "200" ] || { echo "latest release could not be read (HTTP ${STATUS:-none})"; exit 1; }
     STATE=$(release_state) || { echo "latest release metadata could not be read"; exit 1; }
-    [ "$STATE" = "published $VERSION" ] || { echo "Formula v$VERSION is not the newest published stable release ($STATE)"; exit 1; }
+    LATEST_VERSION="${STATE#published }"
+    if [ "$STATE" != "published $VERSION" ]; then
+      if [ "${STATE%% *}" = published ] && is_held "$LATEST_VERSION" "$VERSION"; then
+        :
+      else
+        echo "Formula v$VERSION is not the newest published stable release ($STATE)"; exit 1
+      fi
+    fi
     lookup "tags/v$SOURCE_VERSION"
     case "$STATUS" in
       404) : ;;
       200)
         STATE=$(release_state) || { echo "source release metadata could not be read"; exit 1; }
-        [ "$STATE" = "draft $SOURCE_VERSION" ] || {
+        [ "$STATE" = "draft $SOURCE_VERSION" ] || { [ "$STATE" = "published $SOURCE_VERSION" ] && is_held "$SOURCE_VERSION" "$VERSION" && is_held "$LATEST_VERSION" "$VERSION"; } || {
           echo "source v$SOURCE_VERSION is published; update Formula version and SHA256 together"
           exit 1
         } ;;

@@ -64,7 +64,15 @@ if [ "$1" = "api" ]; then
       fi ;;
   esac
   if [ -n "$status" ]; then
-    printf 'HTTP/2.0 %s Fake\ncontent-type: application/json\n\n%s\n' "$status" "$body"
+    printf 'HTTP/2.0 %s Fake\ncontent-type: application/json\n' "$status"
+    # Padding header lines, so a response can be far larger than a pipe buffer without
+    # an environment variable that large.
+    i=0
+    while [ "$i" -lt "${FAKE_PAD_LINES:-0}" ]; do
+      printf 'x-pad: %01000d\n' 0
+      i=$((i + 1))
+    done
+    printf '\n%s\n' "$body"
   fi
   [ "$status" = "200" ] && exit 0
   exit 1
@@ -82,12 +90,12 @@ exit 1
 def _release(tag, draft=False):
     import json
     return json.dumps({"tag_name": tag, "draft": draft, "prerelease": False,
-                       "published_at": None if draft else "2026-09-28T13:26:55Z"})
+                                              "published_at": None if draft else "2026-09-28T13:26:55Z"})
 
 
 def _run_network(formula_text, status, sums=None, stderr="", release_prep=False,
                  latest_tag=None, latest_status=None, source_version=None,
-                 source_status=404, draft=False, source_draft=False):
+                 source_status=404, draft=False, source_draft=False, padding=0, held=None):
     """Run the guard's NETWORK branch against a fake `gh`; return (exit code, output).
 
     No local sums argument, so the rule takes the branch that asks GitHub. The fake is what makes
@@ -116,6 +124,7 @@ def _run_network(formula_text, status, sums=None, stderr="", release_prep=False,
                    FAKE_LATEST_BODY=_release(latest_tag or "v" + version),
                    LPM_FORMULA_RETRY_DELAY="0",
                    FAKE_STATUS=str(status),
+                   FAKE_PAD_LINES=str(padding),
                    FAKE_STDERR=stderr)
         env.pop("FAKE_SUMS", None)
         env.pop("LPM_FORMULA_RELEASE_PREPARATION", None)
@@ -127,6 +136,10 @@ def _run_network(formula_text, status, sums=None, stderr="", release_prep=False,
             env["FAKE_LATEST_STATUS"] = str(latest_status)
         if sums is not None:
             env["FAKE_SUMS"] = sums
+        if held is not None:
+            env["LPM_HELD_RELEASES"] = held
+        else:
+            env.pop("LPM_HELD_RELEASES", None)
         if release_prep:
             env["LPM_FORMULA_RELEASE_PREPARATION"] = "1"
         proc = subprocess.run(["bash", str(GUARD)], capture_output=True, text=True, env=env)
@@ -245,6 +258,48 @@ def main():
     # 200 and the manifest agrees -- the whole path, fake `gh` and all.
     rc, out = _run_network(formula, 200, sums=f"{GOOD}  {ASSET}\n")
     check("200 with an agreeing manifest passes", rc == 0, f"exit {rc}: {out.strip()[:200]}")
+
+    # A release response bigger than a pipe buffer. Piping it into `head -1` made `printf` die of
+    # SIGPIPE ("Broken pipe") and `set -o pipefail` failed the check on a release whose notes had
+    # simply grown; the status line is read without a pipe now.
+    rc, out = _run_network(formula, 200, sums=f"{GOOD}  {ASSET}\n", padding=2000)
+    check("200 with a response larger than a pipe buffer passes", rc == 0,
+          f"exit {rc}: {out.strip()[:200]}")
+
+    # --- A published release held back from Homebrew (3.20.0 by default). ---
+    f319 = _formula("3.19.0", GOOD)
+    good = f"{GOOD}  {ASSET}\n"
+    rc, out = _run_network(f319, 200, sums=good, latest_tag="v3.20.0", source_version="3.20.0",
+                           source_status=200)
+    check("held latest, source published, Formula one behind passes", rc == 0,
+          f"exit {rc}: {out.strip()[:200]}")
+    rc, out = _run_network(f319, 200, sums=f"{OTHER}  {ASSET}\n", latest_tag="v3.20.0",
+                           source_version="3.20.0", source_status=200)
+    check("held latest with a wrong checksum still fails", rc == 1,
+          f"exit {rc}: {out.strip()[:200]}")
+    rc, out = _run_network(f319, 200, sums=good, latest_tag="v3.20.1", source_version="3.20.1",
+                           source_status=200)
+    check("latest past the held release fails again", rc == 1, f"exit {rc}: {out.strip()[:200]}")
+    rc, out = _run_network(f319, 200, sums=good, latest_tag="v3.20.1", source_version="3.20.0",
+                           source_status=200)
+    check("latest newer than the held release fails with a held source", rc == 1,
+          f"exit {rc}: {out.strip()[:200]}")
+    rc, out = _run_network(f319, 200, sums=good, latest_tag="v3.20.0", source_version="3.20.1",
+                           source_status=404)
+    check("held latest, newer source unreleased, passes", rc == 0,
+          f"exit {rc}: {out.strip()[:200]}")
+    rc, out = _run_network(f319, 200, sums=good, latest_tag="v3.20.0", source_version="3.20.0",
+                           source_status=200, held="")
+    check("with nothing held the newest release must be the Formula's", rc == 1,
+          f"exit {rc}: {out.strip()[:200]}")
+    f318 = _formula("3.18.0", GOOD)
+    rc, out = _run_network(f318, 200, sums=good, latest_tag="v3.20.0", source_version="3.20.0",
+                           source_status=200)
+    check("held latest with a rolled-back 3.18 Formula fails", rc == 1,
+          f"exit {rc}: {out.strip()[:200]}")
+    rc, out = _run_network(f319, 200, sums=good, latest_tag="v3.21.0", source_version="3.21.0",
+                           source_status=200)
+    check("a newer release that is not held fails", rc == 1, f"exit {rc}: {out.strip()[:200]}")
 
     # 200 and the manifest disagrees -- #775 through the network branch.
     rc, out = _run_network(formula, 200, sums=f"{OTHER}  {ASSET}\n")

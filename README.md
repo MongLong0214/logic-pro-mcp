@@ -31,7 +31,7 @@ A local [Model Context Protocol](https://modelcontextprotocol.io) server that le
 | Read resources | 19 static resources: health, transport, Tempo List, tracks, mixer, markers, project info/audit/cleanup plan, MIDI ports, MCU state, library inventory, stock plugins and instruments, Session Players, workflow skills |
 | Resource templates | 12 templates: operation catalog, per-track, region, mixer strip, plug-in and instrument lookup/search, Session Player, session plan, workflow lookup/search |
 
-`v3.19.0` is the current published stable. The source is at 3.20.0, which is not published yet. The Formula and `server.json` name `v3.19.0`, and the installer URLs below pin it. The 3.19.0 installer line is also in [docs/SETUP.md](docs/SETUP.md).
+`v3.19.0` is the current published stable. The source is at 3.20.0, which is not published yet. The Formula and `server.json` name `v3.19.0`, and the installer URLs below pin it. The 3.19.0 installer line is also in [docs/SETUP.md](docs/SETUP.md). Homebrew and the MCP registry stay on 3.19.0: 3.20.0 is a GitHub release only, and they move to 3.20.1.
 
 ## Install
 
