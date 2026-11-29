@@ -1555,9 +1555,28 @@ extension AccessibilityChannel {
                     && Self.samePosition(vertical, other.vertical)
             }
 
-            /// Scroll positions only: strips added to the Mixer move every frame after them.
+            /// This layout is `other` with exactly one strip inserted and nothing scrolled. Frames are the evidence,
+            /// because an unreadable scrollbar reads as no position at all: the strips before the insertion keep
+            /// their exact frames (at least one must, so a scroll cannot pass as an insertion), and every strip after
+            /// it is the earlier strip moved by one common horizontal offset, same size and row. Observed scroll
+            /// positions must still agree. Any other shape, or no frames, is not restored.
             func hasSameScrollPosition(as other: Self) -> Bool {
-                Self.samePosition(horizontal, other.horizontal) && Self.samePosition(vertical, other.vertical)
+                guard frames.count == other.frames.count + 1, !other.frames.isEmpty,
+                      Self.samePosition(horizontal, other.horizontal), Self.samePosition(vertical, other.vertical) else { return false }
+                var kept = 0
+                while kept < other.frames.count, frames[kept] == other.frames[kept] { kept += 1 }
+                guard kept >= 1 else { return false }
+                if kept == other.frames.count { return true }
+                // The new strip takes the slot of the strip it displaces.
+                guard frames[kept].origin == other.frames[kept].origin else { return false }
+                let shift = frames[kept + 1].origin.x - other.frames[kept].origin.x
+                guard shift > 0 else { return false }
+                for index in kept..<other.frames.count {
+                    let moved = frames[index + 1], before = other.frames[index]
+                    guard moved.size == before.size, moved.origin.y == before.origin.y,
+                          moved.origin.x - before.origin.x == shift else { return false }
+                }
+                return true
             }
 
             static func samePosition(_ lhs: MixerViewportPosition?, _ rhs: MixerViewportPosition?) -> Bool {

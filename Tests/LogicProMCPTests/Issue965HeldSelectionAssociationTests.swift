@@ -5893,7 +5893,7 @@ struct Issue965HeldSelectionAssociationTests {
         try await assertOccupiedSingleSendRenewal(fault, removing: true)
     }
 
-    @Test(arguments: ["multiple_occupied", "footprint", "foreign_project", "foreign_focus", "unreadable", "missing_pair"])
+    @Test(arguments: ["multiple_occupied", "footprint", "foreign_project", "foreign_focus", "unreadable", "missing_pair", "retired_header"])
     func removedSingleSendCannotAdoptAmbiguityOrLostOwnership(fault: String) async throws {
         try await assertOccupiedSingleSendRenewal(fault, removing: true)
     }
@@ -8946,6 +8946,8 @@ struct Issue965HeldSelectionAssociationTests {
             }
             let initialSelections = f.selections
             if fault == "missing_pair" || fault == "expired_pair" || fault == "expired_noop" { f.expireRetainedCapture = true }
+            // The cached pair is still issued, but its Arrange header has retired: the press must not run.
+            if fault == "retired_header" { b.setChildren(f.rail, Array(f.headers.dropFirst())) }
             if fault == "expired_pair" || fault == "expired_noop" {
                 #expect(await cache.retainedInspection(id: id) == nil)
                 #expect(await cache.retainedMixerAssociation(reference: reference, source: originalPair.strip,
@@ -10174,7 +10176,7 @@ struct Issue965HeldSelectionAssociationTests {
                 #expect(!gate.isHeldByEntitledHolder())
                 return
             }
-            if removing, fault == "missing_pair" {
+            if removing, fault == "missing_pair" || fault == "retired_header" {
                 // #1618: a removal whose strip reference has no retained original-header association used to press
                 // No Send and then report State B for a slot that was in fact empty. It now refuses before writing.
                 #expect(body["state"] as? String == "C", "A removal without its retained pair must refuse before the write: \(sharedToolText(result))")

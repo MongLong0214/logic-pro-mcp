@@ -1434,7 +1434,8 @@ extension AccessibilityChannel {
         let receivers = ordinals.filter { busNumber(feeding: inputs[$0]) == number }
         // `creatingAux` is the caller's explicit opt-in for the Aux strip Logic creates itself when a Send is
         // pointed at an unused bus (measured on Logic Pro 13.0: Bus 1 gave "Aux 1", one strip more).
-        if receivers.isEmpty, creatingAux { return .receivers([]) }
+        // An input that did not read could be this bus's receiver, so unreadable evidence never stands for absence.
+        if receivers.isEmpty, creatingAux, !inputs.values.contains(.unreadable) { return .receivers([]) }
         guard !receivers.isEmpty else {
             return .refused(.busHasNoReceiver, "No other strip in the Mixer reads Bus \(number) as its "
                 + "input. Logic creates an aux when a strip is sent to an unused bus; pass allow_create_aux:true on "

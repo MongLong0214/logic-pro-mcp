@@ -464,6 +464,13 @@ extension AccessibilityChannel {
         let description: String?
         let slots: [SendSlotObservation]?
         let input: AXLogicProElements.InputSlotReading?
+
+        /// Every fact read. A fact that did not read is not a fact that did not change, so an incomplete peer
+        /// can neither be the baseline nor stand for its own preservation.
+        var isComplete: Bool {
+            guard description != nil, slots != nil, let input, input != .unreadable else { return false }
+            return true
+        }
     }
 
     static func stripFacts(of strip: AXUIElement, runtime: AXHelpers.Runtime) -> StripFacts {
@@ -481,13 +488,18 @@ extension AccessibilityChannel {
         renewedOwner: AXUIElement, bus: Int, facts: (AXUIElement) -> StripFacts)
         -> (index: Int, strip: AXUIElement)? {
         guard current.count == baseline.count + 1, baseline.indices.contains(ownerIndex),
+              baseline.indices.allSatisfy({ $0 == ownerIndex || baseline[$0].isComplete }),
               current.filter({ CFEqual($0, renewedOwner) }).count == 1 else { return nil }
         var matches: [Int] = []
         for added in current.indices where !CFEqual(current[added], renewedOwner) {
             var rest = current
             rest.remove(at: added)
             guard CFEqual(rest[ownerIndex], renewedOwner) else { continue }
-            let peersHeld = rest.indices.allSatisfy { $0 == ownerIndex || facts(rest[$0]) == baseline[$0] }
+            let peersHeld = rest.indices.allSatisfy { index in
+                guard index != ownerIndex else { return true }
+                let read = facts(rest[index])
+                return read.isComplete && read == baseline[index]
+            }
             guard peersHeld, busNumber(feeding: facts(current[added]).input) == bus else { continue }
             matches.append(added)
         }
@@ -1084,6 +1096,13 @@ extension AccessibilityChannel {
             (!inputBusOnly || ownerBoundaryStillCurrent(ownedPopup: ownedPopup))
                 && sourceFactsCurrent() && ownerBoundaryStillCurrent(ownedPopup: ownedPopup)
         }
+        /// The peers' facts as the last bus check read them: the one baseline an Aux is verified against, and the
+        /// one the receiver-absence decision was made from. A later check that reads different peers refuses.
+        final class AuxEvidence: @unchecked Sendable {
+            var facts: [StripFacts]?
+            var ownerIndex: Int?
+        }
+        let auxEvidence = AuxEvidence()
         func sendBusFailure() -> (HonestContract.FailureError, String, [String: Any])? {
             guard let request = sendReplacement, case .bus(let number) = request.destination else { return nil }
             guard let census = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: physical.mixer, runtime: runtime.ax),
@@ -1097,6 +1116,20 @@ extension AccessibilityChannel {
                 extras["bus_receivers"] = receivers
                 // No strip reads this Bus and the caller allowed it: Logic creates the receiving Aux itself.
                 extras["aux_creation_expected"] = request.createAux && receivers.isEmpty
+                if request.createAux, receivers.isEmpty {
+                    let read = census.strips.map { stripFacts(of: $0, runtime: runtime.ax) }
+                    let unread = read.indices.filter { $0 != index && !read[$0].isComplete }
+                    guard unread.isEmpty else {
+                        return (.routingDependencyUnknown, "A peer strip did not read completely (its description, Sends "
+                            + "or input), so what Logic's new Aux leaves unchanged cannot be established",
+                            ["strips_not_read": unread])
+                    }
+                    if let prior = auxEvidence.facts, prior.count == read.count,
+                       !read.indices.allSatisfy({ $0 == index || read[$0] == prior[$0] }) || auxEvidence.ownerIndex != index {
+                        return (.staleSnapshot, "A peer strip changed between the two bus checks", [:])
+                    }
+                    auxEvidence.facts = read; auxEvidence.ownerIndex = index
+                }
                 return nil
             case .refused(let error, let hint, let facts): return (error, hint, facts)
             }
@@ -2028,9 +2061,6 @@ extension AccessibilityChannel {
                     && current.otherChecks == before.otherChecks
             }
             let population = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: physical.mixer, runtime: runtime.ax)?.strips
-            // Read before the press only when the caller allowed Logic to create an Aux; see `StripFacts`.
-            let auxBaseline: [StripFacts]? = request.createAux
-                ? population.map { strips in strips.map { stripFacts(of: $0, runtime: runtime.ax) } } : nil
             let protectedSends = AXLogicProElements.sendSlotObservations(in: physical.strip, runtime: runtime.ax)
             let singleton = soleAssignedSend(in: physical.strip, runtime: runtime.ax)
             let modePeerFootprints: [[SendSlotObservation]]?
@@ -2101,8 +2131,31 @@ extension AccessibilityChannel {
                     && menuOwned(preservingOriginalLabel: preservingOriginalLabel)
                     && writerContextCurrent(ownedPopup: root, preservingOriginalLabel: preservingOriginalLabel)
             }
+            /// A write that Logic 13 answers by retiring the source needs the original-header association to finish,
+            /// so a pair that is present but whose Arrange header has retired, or a removal whose footprint is not
+            /// one empty and one occupied Send, is refused before anything is selected. A missing pair is the
+            /// dispatcher's refusal; callers that supply none keep their own custody rules.
+            func retainedAuthorityRefusal() -> String? {
+                guard request.modeChange == nil, request.restoration == nil, request.occupiedInverse == nil,
+                      request.destination == nil || request.creation != nil || request.destination != request.expected
+                else { return nil }
+                if let pair = AXMixerStripBinding.outputAssociation {
+                    guard pair.strip.matches(physical), pair.track.currentIndex() != nil else {
+                        return "The send's retained original-header association no longer holds (its Arrange header or "
+                            + "source was retired); nothing was selected."
+                    }
+                }
+                if request.destination == nil {
+                    guard let protectedSends, protectedSends.count == 2,
+                          protectedSends.filter({ $0.state == .observedEmpty }).count == 1,
+                          protectedSends.filter({ $0.state == .occupiedUnknownDestination }).count == 1 else {
+                        return "A removal needs exactly one empty and one occupied Send observed on this strip; nothing was selected."
+                    }
+                }
+                return nil
+            }
             func writeBoundary() -> Bool {
-                guard writerMenuOwned(), let population, let protectedSends,
+                guard retainedAuthorityRefusal() == nil, writerMenuOwned(), let population, let protectedSends,
                       let fresh = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: physical.mixer, runtime: runtime.ax)?.strips,
                       fresh.count == population.count, zip(fresh, population).allSatisfy({ CFEqual($0, $1) }),
                       AXLogicProElements.sendSlotObservations(in: physical.strip, runtime: runtime.ax) == protectedSends,
@@ -2148,6 +2201,7 @@ extension AccessibilityChannel {
             guard dataOwned, expectedCheckedBefore() else {
                 return closeBeforeRefusal(.staleSnapshot, "Checked current send did not agree with expected_current; no destination was pressed.")
             }
+            if let reason = retainedAuthorityRefusal() { return closeBeforeRefusal(.staleSnapshot, reason) }
             let slotState = request.restoration?.before ?? protectedSends?.first(where: { $0.ordinal == sendOrdinal })
             guard let population, let protectedSends,
                   request.creation != nil || (slotState?.bypassed != nil && slotState?.levelRaw?.isFinite == true),
@@ -2428,8 +2482,9 @@ extension AccessibilityChannel {
                     let expected = population.map { CFEqual($0, physical.strip) ? renewedOwner.strip : $0 }
                     if auxExpected {
                         // Exactly one strip Logic created; every other strip repeats its pre-press facts, in order.
-                        guard let baseline = auxBaseline, case .bus(let bus)? = request.destination,
-                              let ownerIndex = population.firstIndex(where: { CFEqual($0, physical.strip) }),
+                        guard let baseline = auxEvidence.facts, case .bus(let bus)? = request.destination,
+                              let ownerIndex = auxEvidence.ownerIndex, baseline.count == population.count,
+                              population.firstIndex(where: { CFEqual($0, physical.strip) }) == ownerIndex,
                               let added = createdAuxStrip(current: current, baseline: baseline, ownerIndex: ownerIndex,
                                 renewedOwner: renewedOwner.strip, bus: bus,
                                 facts: { stripFacts(of: $0, runtime: runtime.ax) }) else { return false }

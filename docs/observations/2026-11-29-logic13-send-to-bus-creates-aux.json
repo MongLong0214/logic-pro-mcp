@@ -19,8 +19,8 @@
  "reverify": {
   "kind": "script",
   "command": "swift Scripts/observations/ax-send-slots.swift A13.logicx 0",
-  "expected": "Run on a fresh copy of a four-track project named A13.logicx that is the front document in Logic 13 (Tracks view, List Editors closed) after one Send on the first track was created to Stereo Output, replaced with Bus 1 through set_send_output_verified with allow_create_aux:true and given level -6 through set_send_level_verified. It prints seven strips with the fifth named Aux 1 (six before the Bus write), and for strip 0 a send group named for Bus 1 whose knob value is nonzero. The strip, Aux and knob facts are read independently of the product; the allow_create_aux response, the refusals and the latencies in this record were produced by the product and are not reproduced by the script. Scripts/observations/ax-send-knob-editor.swift reproduces the numeric-editor transition on the knob (focus lands on the selected strip, not the clicked one).",
-  "cost": "A disposable project copy; no save; a few minutes by hand. Both scripts abort before any action unless the front document's path contains the given substring."
+  "expected": "Run on a fresh copy of a four-track project named A13.logicx that is the front document in Logic 13 (Tracks view, List Editors closed) after one Send on the first track was created to Stereo Output, replaced with Bus 1 through set_send_output_verified with allow_create_aux:true and given level -6 through set_send_level_verified. It prints seven strips with the fifth named Aux 1 (six before the Bus write), and for strip 0 a send group named for Bus 1 whose knob value is nonzero. The strip, Aux and knob facts are read independently of the product; the allow_create_aux response, the refusals and the latencies in this record were produced by the product and are not reproduced by the script.",
+  "cost": "A disposable project copy; no save; a few minutes by hand. The script is read-only and aborts before reading anything unless the front document's path contains the given substring."
  },
  "depends": [
   "Sources/LogicProMCP/Channels/AccessibilityChannel+OutputRead.swift:AccessibilityChannel.createdAuxStrip",
@@ -31,7 +31,7 @@
  "evidence": [
   "evidence/2026-11-29-logic13-send-to-bus-creates-aux.samples.json"
  ],
- "method": "Fixture QualFixtureR11 copied with ditto for every trial (never opened from the source), opened through the product on Logic 13.0 build 7801, Mixer in Tracks view and the List Editors pane closed through the control-bar checkbox, so inspect_session reports associations partial with four rows; the front document was checked to be the copy before every write; every copy was closed without saving. Baseline on origin/main e31e6fc3 (3 trials): create a Stereo Send, read it back, set its level, remove it. Bus without the guard (3 trials): the same binary with the bus_has_no_receiver refusal bypassed for measurement only (never shipped), Stereo Send replaced with Bus 1 on a strip that no other strip reads. Final head (6 trials): trials F1-F3 create a Stereo Send, run inspect_session, replace with Bus 1 and allow_create_aux:true, read the destination back, set level -6, run inspect_session and remove the Send; trials G1-G3 create a Stereo Send, try to remove it with the strip reference issued by the creation (no inspect_session), set its level to -6, run inspect_session and remove it. Independent reads came from a separate Accessibility process (Scripts/observations/ax-send-slots.swift): the strip list, the Send group's name, the Send knob's value and the new strip's input button. A raw double-click on the knob (Scripts/observations/ax-send-knob-editor.swift) was run twice on the baseline binary to see where focus goes and whether the numeric editor opens. Latencies are the product call's wall time in the harness (median of the trials listed with n, min and max); no latency was optimised.",
+ "method": "Fixture QualFixtureR11 copied with ditto for every trial (never opened from the source), opened through the product on Logic 13.0 build 7801, Mixer in Tracks view and the List Editors pane closed through the control-bar checkbox, so inspect_session reports associations partial with four rows; the front document was checked to be the copy before every write; every copy was closed without saving. Baseline on origin/main e31e6fc3 (3 trials): create a Stereo Send, read it back, set its level, remove it. Bus without the guard (3 trials): the same binary with the bus_has_no_receiver refusal bypassed for measurement only (never shipped), Stereo Send replaced with Bus 1 on a strip that no other strip reads. Final head (6 trials): trials F1-F3 create a Stereo Send, run inspect_session, replace with Bus 1 and allow_create_aux:true, read the destination back, set level -6, run inspect_session and remove the Send; trials G1-G3 create a Stereo Send, try to remove it with the strip reference issued by the creation (no inspect_session), set its level to -6, run inspect_session and remove it. Independent reads came from a separate Accessibility process (Scripts/observations/ax-send-slots.swift): the strip list, the Send group's name, the Send knob's value and the new strip's input button. A raw double-click on the knob, from a scratch probe that is not part of the repository because it posts global clicks at cached coordinates, was run twice on the baseline binary on a disposable copy to see where focus goes and whether the numeric editor opens. Latencies are the product call's wall time in the harness (median of the trials listed with n, min and max); no latency was optimised.",
  "observations": [
   {
    "what": "Bus 1 chosen on a Send of a strip no other strip reads, bus guard bypassed, 3 trials",
@@ -73,7 +73,7 @@
    "retained_pair_for_the_new_reference": "none; with a fresh inspect_session reference the same removal gave State A (trials s5 and the F trials)"
   },
   {
-   "what": "final head, trials F1-F3: create Stereo, inspect, Bus 1 with allow_create_aux, destination read, level -6, inspect, remove",
+   "what": "previous head c307e44f, trials F1-F3: create Stereo, inspect, Bus 1 with allow_create_aux, destination read, level -6, inspect, remove",
    "states": "create A, bus A, destination A, level A, remove A in 3 of 3",
    "strip_count_before_bus": 6,
    "strip_count_after_bus": 7,
@@ -83,54 +83,83 @@
      "kind": "bus",
      "number": 1
     }
-   },
-   "independent_reader": "strips: Aux 1 fifth, 7 in all; strip 0 Send group named 버스 1; the Aux's input button named 버스 1; Send knob value 1.070043e+09 after the level; after the removal the Send group and knob were gone and the Aux remained, 3 of 3"
+   }
   },
   {
-   "what": "final head, trials G1-G3: removal with the strip reference issued by the creation, then level -6, inspect, removal",
+   "what": "previous head c307e44f, trials G1-G3: removal with the strip reference issued by the creation, then level -6, inspect, removal",
    "first_removal": "C stale_snapshot, write_attempted false, 3 of 3; the independent reader still showed the Send",
    "level": "A, 3 of 3 on a Stereo Send, focus on the selected strip, ui_effects restoration not_restored",
    "second_removal_after_inspect": "A, 3 of 3"
   },
   {
-   "what": "product latency in seconds, final head, median (n, min, max)",
+   "what": "head after review round 1, trials Q1-Q3 and R3: the same sequence as F1-F3",
+   "states": "create A, bus A, destination A, level A, remove A in 4 of 4",
+   "strip_count_before_bus": 6,
+   "strip_count_after_bus": 7,
+   "created_aux": {
+    "strip_index": 4,
+    "input": {
+     "kind": "bus",
+     "number": 1
+    }
+   },
+   "independent_reader": "7 strips with Aux 1 fifth after the Bus write; strip 0's Send group named 버스 1; the Aux's input button named 버스 1; the Send knob value nonzero (1.070043e+09) after the level; the Send group and knob gone after the removal and the Aux still present, 4 of 4"
+  },
+  {
+   "what": "head after review round 1, trial R1: second inspect_session after the level write, then removal",
+   "second_inspect": "associations unavailable, no_observed_association_evidence, no navigation attempted, 1.57 s (the same step gave partial with four rows in the other 5 trials)",
+   "removal": "C stale_snapshot, write_attempted false, 0.0 s; the Send was left in place",
+   "note": "honest refusal; the caller has to run inspect_session again"
+  },
+  {
+   "what": "head after review round 1, trial R2: first create",
+   "create": "C readback_unavailable, write_attempted false, 2.79 s: the press did not establish one popup owned by the unchanged source",
+   "note": "nothing was written; the next three trials, run with a harness that repeats such a refusal once, needed no repeat"
+  },
+  {
+   "what": "product latency in seconds, head after review round 1, median (n, min, max); refusals excluded",
    "inspect_session": [
-    4.58,
+    4.48,
     6,
-    4.42,
-    4.68
+    4.39,
+    4.58
+   ],
+   "inspect_session_again": [
+    4.6,
+    11,
+    1.57,
+    5.13
    ],
    "create_stereo_send": [
-    11.33,
-    6,
-    11.21,
-    11.75
+    11.71,
+    5,
+    11.54,
+    11.94
    ],
    "replace_with_bus_and_aux": [
-    13.39,
-    3,
-    13.3,
-    13.66
+    13.94,
+    5,
+    13.73,
+    14.53
    ],
    "get_send_destination": [
-    2.62,
-    3,
+    2.67,
+    5,
     2.61,
-    2.65
+    2.7
    ],
    "set_send_level": [
+    10.14,
+    5,
+    9.89,
+    10.86
+   ],
+   "remove_send": [
     9.95,
-    6,
-    9.76,
-    10.25
-   ],
-   "remove_send_with_association": [
-    9.5,
-    6,
-    9.19,
-    10.01
-   ],
-   "remove_send_without_association": "0.0 in 3 of 3, refused before any action"
+    4,
+    9.74,
+    10.16
+   ]
   },
   {
    "what": "product latency in seconds, baseline origin/main, median (n, min, max)",
@@ -161,7 +190,7 @@
    ]
   }
  ],
- "conclusion": "Choosing an unused Bus in a Send's menu makes this Logic build create the receiving Aux itself: 3 of 3 trials went from 6 strips to 7 with a new Aux 1 reading Bus 1, and the Send reads Bus 1. That also rebuilds the strip elements, so a verifier that compares strips by element identity and by frame count cannot confirm it; the product verified it in 3 of 3 final trials by renewing the original strip through its original header and requiring exactly one added strip that reads the Bus, the renewed source in place and every other strip's description, Send footprint and input unchanged. The Send level could not be set on the baseline (3 of 3 refused) because the first knob click leaves focus on the already selected strip instead of the clicked strip, which the product did not admit; admitting that one landing, while the Mixer's selected strip is unchanged, set -6 in 6 of 6 final trials (3 on a Bus send, 3 on a Stereo send). A removal with the strip reference issued by the creation reported State B for a slot that was empty because that reference has no retained original-header association; with a fresh inspect_session reference it reported State A in 6 of 6 final trials, and without it the product now refuses before writing (3 of 3). The sequence create Stereo Send, replace with a Bus (and the Aux), set level, remove, verified State A at every step in 3 of 3 trials, each step also read by an independent Accessibility process. Median product latency is 11.33 s to create, 13.39 s to replace with a Bus and Aux, 9.95 s to set the level and 9.5 s to remove.",
+ "conclusion": "Choosing an unused Bus in a Send's menu makes this Logic build create the receiving Aux itself: 3 of 3 trials went from 6 strips to 7 with a new Aux 1 reading Bus 1, and the Send reads Bus 1. That also rebuilds the strip elements, so a verifier that compares strips by element identity and by frame count cannot confirm it; the product verified it in 4 of 4 trials that completed on the head after review (and 3 of 3 on the commit before) by renewing the original strip through its original header and requiring exactly one added strip that reads the Bus, the renewed source in place and every other strip's description, Send footprint and input complete and unchanged. The Send level could not be set on the baseline (3 of 3 refused) because the first knob click leaves focus on the already selected strip instead of the clicked strip; admitting that one landing, while the Mixer's selected strip is unchanged, set -6 in every trial that reached it, on the head after review and on the commit before. A removal with the strip reference issued by the creation reported State B for a slot that was empty because that reference has no retained original-header association; with a fresh inspect_session reference it reported State A, and without it the product refuses before writing (3 of 3). Of 6 sequences on the head after review, 4 were State A at every step and each step also read by an independent Accessibility process; one was refused at the removal because the second inspect_session returned association unavailable, and one was refused at the creation because the popup was not established, both before any write. Median product latency is 11.71 s to create, 13.94 s to replace with a Bus and Aux, 10.14 s to set the level and 9.95 s to remove.",
  "limits": [
   "One Logic 13.0 build 7801 host, ko-KR, one four-track fixture; Logic 12 and every other locale were not measured. The menu path, Aux name and strip descriptions are ko-KR readings.",
   "Only Bus 1 on a strip that no other strip reads was exercised, with the Aux created at the fifth strip position; an existing receiving Aux was not re-measured with the new code (the existing-receiver path is unchanged and covered by unit tests). Bus numbers above 1, a Bus already used as an output, stacks, hidden or shared strips and a Mixer scrolled horizontally were not measured.",
@@ -169,7 +198,9 @@
   "Peers carried across the rebuild are identified by description, complete Send footprint and input reading, not by element identity, which Logic does not keep; two peers with the same description are told apart only by their order.",
   "Level -6 was verified through the product's own numeric-editor display and the knob's raw value; only the qualified levels -95, -6 and -∞ are accepted. The Send level display is Logic's, not an independent dB measurement. After the level the keyboard focus is on the selected strip and the product reports ui_effects restoration not_restored.",
   "Latency is wall time from the harness on an idle host, one trial each per sequence step; the largest share is the product's own source renewal and readbacks and was not profiled or optimised.",
-  "The raw double-click was run twice on the baseline binary and the level write once there; the level behaviour of the shipped code is carried by the six final trials."
+  "The raw double-click was run twice on the baseline binary and the level write once there; the level behaviour of the shipped code is carried by the final trials.",
+  "Two of 6 complete sequences on the head after review were refused before any write (a second inspect_session that reported association unavailable, and a create whose popup was not established). Their cause was not found; the product refused honestly both times, and a caller has to repeat inspect_session or the call.",
+  "The Aux's frame anchors are the evidence that adding it did not scroll the Mixer; a Mixer scrolled horizontally was not measured."
  ],
  "supersedes": null,
  "canon_not_applicable": {
