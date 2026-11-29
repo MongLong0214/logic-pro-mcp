@@ -500,10 +500,12 @@ extension AccessibilityChannel {
         }
         let observedBefore = readContract()
 
-        /// The public value of ONE raw reading, by the same conversion `readContract` applies to
-        /// a fresh read. The final verdict takes its raw and public value from the same reading,
-        /// never from two reads that may have seen different slider positions.
-        func contract(forRaw raw: Double) -> Double? {
+        /// The public value of ONE raw reading under the range read in the same sample, by the same
+        /// conversion `readContract` applies to a fresh read. The final verdict takes its raw and
+        /// public value from the same reading, never from two reads that may have seen different
+        /// slider positions, and never against a scale other than the one the slider has now.
+        func contract(forRaw raw: Double, range: AXValueExtractors.SliderRange) -> Double? {
+            guard range.max > range.min else { return nil }
             switch target {
             case .volume:
                 return AXValueExtractors.logicMixerFaderValue(raw: raw, range: range)
@@ -515,6 +517,22 @@ extension AccessibilityChannel {
                     ? AXValueExtractors.centeredSliderValue(raw: raw, range: range)
                     : AXValueExtractors.normalizedSliderValue(raw: raw, range: range)
             }
+        }
+
+        /// The slider's live range, retried like the value reads: a dropped read is the absence of
+        /// an answer, not a different scale.
+        func readLiveRange() -> AXValueExtractors.SliderRange? {
+            var wait: UInt32 = 25_000
+            for _ in 0..<4 {
+                if let live = AXValueExtractors.extractSliderRange(slider, runtime: runtime.ax) { return live }
+                usleep(wait)
+                wait *= 2
+            }
+            return nil
+        }
+        func sameScale(_ a: AXValueExtractors.SliderRange?, _ b: AXValueExtractors.SliderRange?) -> Bool {
+            guard let a, let b else { return false }
+            return a.min == b.min && a.max == b.max
         }
 
         // Desired raw AX value for the requested contract value.
@@ -625,24 +643,32 @@ extension AccessibilityChannel {
         // describe different positions. Two consecutive samples one poll step apart must agree on
         // the raw reading before it is believed, so a value passing through the target on its way
         // elsewhere cannot be reported as landed.
-        var lastSample: (raw: Double?, contract: Double?)?
-        var finalSample: (raw: Double?, contract: Double?) = (nil, nil)
+        typealias FinalSample = (raw: Double?, range: AXValueExtractors.SliderRange?, contract: Double?)
+        var lastSample: FinalSample?
+        var finalSample: FinalSample = (nil, nil, nil)
         var finalSettled = false
         var samplesTaken = 0
         let settleStart = ProcessInfo.processInfo.systemUptime
         while true {
             let raw = readSlider()
+            // The range is read in the same cycle as the value. The scale the write was computed
+            // against was read before actuation; a slider whose range changed since then maps the
+            // same raw value to a different public value, so the public value uses THIS range and
+            // a sample on another scale cannot be State A (below).
+            let liveRange = raw == nil ? nil : readLiveRange()
             // Ownership is checked AFTER the read that decides the sample, without reading the
             // value again: a physical strip that left the Mixer while that read was in flight
             // still answered with its last value, and that answer is not evidence about the
             // control that was written. A sample whose control is no longer current has no
             // public value and cannot settle.
             let owned = raw == nil || controlIsCurrent()
-            let sample = (raw: raw, contract: owned ? raw.flatMap { contract(forRaw: $0) } : nil)
+            let sample: FinalSample = (
+                raw: raw, range: liveRange,
+                contract: owned ? raw.flatMap { raw in liveRange.flatMap { contract(forRaw: raw, range: $0) } } : nil)
             finalSample = sample
             samplesTaken += 1
             if let last = lastSample, sample.raw != nil, last.raw == sample.raw,
-               sample.contract != nil, last.contract != nil {
+               sameScale(last.range, sample.range), sample.contract != nil, last.contract != nil {
                 finalSettled = true
                 break
             }
@@ -651,6 +677,9 @@ extension AccessibilityChannel {
             if samplesTaken >= 2, ProcessInfo.processInfo.systemUptime - settleStart >= 0.025 { break }
             usleep(2_000)
         }
+        // State A is for a write verified on the scale it was computed against.
+        // (A range that could not be read leaves no public value, which State A needs anyway.)
+        let scaleChanged = finalSample.range != nil && !sameScale(finalSample.range, range)
         let observedRaw = finalSample.raw
         let observedAfter = finalSample.contract
         if physical != nil, steps == 0, fineSteps == 0, !controlIsCurrent() {
@@ -704,7 +733,13 @@ extension AccessibilityChannel {
                 : "An AXValue write moved the slider further from the target, and the fine phase stopped there without restoring it; observed_raw is where it was left."
             return .success(HonestContract.encodeStateB(reason: .readbackMismatch, extras: baseExtras))
         }
-        if convergedToNearestDetent, finalSettled, let actual = observedAfter {
+        if scaleChanged {
+            baseExtras["range_changed"] = true
+            baseExtras["range_at_write"] = ["min": range.min, "max": range.max]
+            baseExtras["range_observed"] = finalSample.range.map { ["min": $0.min, "max": $0.max] as [String: Any] } ?? NSNull()
+            baseExtras["reason_detail"] = "The slider's range was not the one the write was computed against when it was verified; observed is computed from the live range and the write is not confirmed."
+        }
+        if convergedToNearestDetent, finalSettled, !scaleChanged, let actual = observedAfter {
             baseExtras["observed"] = actual
             return .success(HonestContract.encodeStateA(extras: baseExtras))
         }

@@ -134,8 +134,9 @@ struct Issue1606SetVolumeLatencyTests {
     /// opening reads (before value, start position, fine-phase guard) and the later ones are the
     /// final verification, whatever shape it has.
     private func runVolumeAtTarget(
+        maxValueFromRead: (read: Int, max: Double)? = nil,
         _ reading: @escaping @Sendable (Int, Double) -> Double
-    ) throws -> (body: [String: Any], target: Double, range: AXValueExtractors.SliderRange) {
+    ) throws -> (body: [String: Any], target: Double, range: AXValueExtractors.SliderRange, reads: Int) {
         let range = AXValueExtractors.SliderRange(min: 0, max: 200)
         let target = AXValueExtractors.logicMixerFaderContractToRaw(0.5, range: range)
         let b = FakeAXRuntimeBuilder()
@@ -156,7 +157,13 @@ struct Issue1606SetVolumeLatencyTests {
         let runtime = b.makeLogicRuntime(
             appElement: app,
             attributeValueHandler: { element, attribute in
-                guard CFEqual(element, slider), attribute == kAXValueAttribute as String else { return nil }
+                guard CFEqual(element, slider) else { return nil }
+                // The slider's scale changes during the call: from read `read` on it answers a new max.
+                if attribute == kAXMaxValueAttribute as String, let change = maxValueFromRead,
+                   counter.reads >= change.read {
+                    return .some(NSNumber(value: change.max) as AnyObject)
+                }
+                guard attribute == kAXValueAttribute as String else { return nil }
                 counter.reads += 1
                 return .some(NSNumber(value: reading(counter.reads, target)) as AnyObject)
             },
@@ -165,7 +172,7 @@ struct Issue1606SetVolumeLatencyTests {
         let result = AccessibilityChannel.defaultSetMixerValue(
             params: ["index": "0", "value": "0.5"], target: .volume, runtime: runtime)
         let body = try #require(try JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])
-        return (body, target, range)
+        return (body, target, range, counter.reads)
     }
 
     /// The public value a receipt reports must be the one its raw reading converts to.
@@ -197,5 +204,23 @@ struct Issue1606SetVolumeLatencyTests {
         expectCoherent(run.body, range: run.range)
         let raw = try #require(run.body["observed_raw"] as? Double)
         #expect(abs(raw - (run.target + 10)) < 1e-9, "the verdict must be on where the slider settled")
+    }
+    @Test("a header volume slider whose scale changes during the call is not State A and reports the live scale")
+    func headerVolumeRangeChangeIsNotA() throws {
+        // MIXER-03: the slider answers 0...200 when the write is computed and 0...233 from the
+        // final samples on, while its raw value holds on the target. Read against the scale the
+        // write was computed for it looks like 0.5; read against the live scale it is not.
+        let dry = try runVolumeAtTarget { _, target in target }
+        #expect(dry.body["state"] as? String == "A", "the dry run must be State A for the next run to mean anything")
+        let run = try runVolumeAtTarget(maxValueFromRead: (read: dry.reads - 1, max: 233)) { _, target in target }
+        #expect(run.reads == dry.reads, "the second run must follow the same reads")
+        #expect(run.body["state"] as? String != "A")
+        let verified = (run.body["verified"] as? Bool) ?? false
+        #expect(!verified)
+        let raw = try #require(run.body["observed_raw"] as? Double)
+        let observed = try #require(run.body["observed"] as? Double)
+        let live = AXValueExtractors.SliderRange(min: 0, max: 233)
+        #expect(abs(observed - AXValueExtractors.logicMixerFaderValue(raw: raw, range: live)) < 1e-9,
+                "observed \(observed) must come from the live scale")
     }
 }

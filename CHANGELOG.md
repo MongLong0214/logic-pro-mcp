@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
-- No caller-facing changes have landed after the v3.20.0 source candidate.
+- `mixer.set_volume` and `set_pan` no longer answer State A when the slider's range changes during the call (#1651 follow-up): the range is read with every final sample, the observed value is computed from the live range, and a write verified on a different scale answers State B; set_volume stays at about 90 ms and set_pan at about 72 ms (medians of 10 calls before and after, Logic 13.0 in ko-KR).
 
 ---
 

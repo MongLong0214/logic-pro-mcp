@@ -1390,6 +1390,9 @@ struct Issue291PhysicalStripReferenceTests {
         final class Reads: @unchecked Sendable { var count = 0 }
         func run(leaveAtRead: Int?) throws -> (state: String?, reads: Int) {
             let fixture = try Fixture()
+            // The callback holds the fixture; clear it on the way out so `deinit` can remove the
+            // fixture's temporary projects.
+            defer { fixture.onAttributeRead = nil }
             let reads = Reads()
             fixture.onAttributeRead = { element, attribute in
                 guard CFEqual(element, fixture.volumes[0]), attribute == kAXValueAttribute as String else { return }
@@ -1416,6 +1419,100 @@ struct Issue291PhysicalStripReferenceTests {
         let left = try run(leaveAtRead: dry.reads)
         #expect(left.reads == dry.reads, "the second run must follow the same reads")
         #expect(left.state != "A")
+    }
+
+    /// MIXER-03: a slider whose scale changes during the call. The write is computed against the
+    /// range read before it; the final samples read the range again, and a different scale
+    /// withholds State A and is reported through the live scale.
+    private struct RangeRun {
+        var state: String?
+        var observed: Double?
+        var raw: Double?
+        var reads: Int
+    }
+
+    private func rangeRun(
+        physical: Bool, target: AccessibilityChannel.MixerTarget, value: Double,
+        changeFromRead: Int?, liveRange: (min: Double, max: Double)
+    ) throws -> RangeRun {
+        final class Reads: @unchecked Sendable { var count = 0 }
+        let fixture = try Fixture()
+        defer { fixture.onAttributeRead = nil; fixture.attributeReadResult = nil }
+        let slider: AXUIElement
+        switch (physical, target) {
+        case (true, .volume): slider = fixture.volumes[0]
+        case (true, .pan): slider = fixture.pans[0]
+        case (false, .volume): slider = fixture.headerVolumes[0]
+        case (false, .pan): slider = fixture.headerPans[0]
+        }
+        let reads = Reads()
+        fixture.onAttributeRead = { element, attribute in
+            if CFEqual(element, slider), attribute == kAXValueAttribute as String { reads.count += 1 }
+        }
+        fixture.attributeReadResult = { element, attribute in
+            guard CFEqual(element, slider), let from = changeFromRead, reads.count >= from else { return nil }
+            if attribute == kAXMinValueAttribute as String { return .success(NSNumber(value: liveRange.min)) }
+            if attribute == kAXMaxValueAttribute as String { return .success(NSNumber(value: liveRange.max)) }
+            return nil
+        }
+        let runtime = fixture.logic
+        let binding = AXMixerStripBinding.Binding(
+            window: fixture.window, mixer: fixture.mixer, strip: fixture.strips[0],
+            document: fixture.bundle.absoluteString)
+        let result: ChannelResult
+        if physical {
+            result = AXMixerStripBinding.$current.withValue(binding) {
+                AccessibilityChannel.defaultSetMixerValue(
+                    params: ["index": "0", "value": "\(value)"], target: target, runtime: runtime)
+            }
+        } else {
+            result = AccessibilityChannel.defaultSetMixerValue(
+                params: ["index": "0", "value": "\(value)"], target: target, runtime: runtime)
+        }
+        let body = try #require(try JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])
+        return RangeRun(state: body["state"] as? String, observed: body["observed"] as? Double,
+                        raw: body["observed_raw"] as? Double, reads: reads.count)
+    }
+
+    /// Dry run (the scale never changes: State A), then the same run with the scale changing from
+    /// the second-to-last value read on, which is where the two final samples are.
+    private func expectRangeChangeWithholdsStateA(
+        physical: Bool, target: AccessibilityChannel.MixerTarget, value: Double,
+        liveRange: (min: Double, max: Double),
+        expectedObserved: (_ raw: Double, _ live: AXValueExtractors.SliderRange) -> Double?
+    ) throws {
+        let dry = try rangeRun(physical: physical, target: target, value: value,
+                               changeFromRead: nil, liveRange: liveRange)
+        #expect(dry.state == "A", "the dry run must be State A for the next run to mean anything")
+        let changed = try rangeRun(physical: physical, target: target, value: value,
+                                   changeFromRead: dry.reads - 1, liveRange: liveRange)
+        #expect(changed.reads == dry.reads, "the second run must follow the same reads")
+        #expect(changed.state != "A")
+        let raw = try #require(changed.raw)
+        let observed = try #require(changed.observed)
+        let live = AXValueExtractors.SliderRange(min: liveRange.min, max: liveRange.max)
+        let expected = try #require(expectedObserved(raw, live))
+        #expect(abs(observed - expected) < 1e-9, "observed \(observed) must come from the live scale (\(expected))")
+    }
+
+    @Test func physicalVolumeWhoseScaleChangesDuringTheCallIsNotStateA() throws {
+        try expectRangeChangeWithholdsStateA(
+            physical: true, target: .volume,
+            value: AXValueExtractors.logicMixerFaderPositionToContract(110.0 / 233.0),
+            liveRange: (min: 0, max: 200),
+            expectedObserved: { raw, live in AXValueExtractors.logicMixerFaderValue(raw: raw, range: live) })
+    }
+
+    @Test func physicalPanWhoseScaleChangesDuringTheCallIsNotStateA() throws {
+        try expectRangeChangeWithholdsStateA(
+            physical: true, target: .pan, value: 1.0, liveRange: (min: -64, max: 126),
+            expectedObserved: { raw, live in AXValueExtractors.centeredSliderValue(raw: raw, range: live) })
+    }
+
+    @Test func headerPanWhoseScaleChangesDuringTheCallIsNotStateA() throws {
+        try expectRangeChangeWithholdsStateA(
+            physical: false, target: .pan, value: 0.0, liveRange: (min: 0, max: 255),
+            expectedObserved: { raw, live in AXValueExtractors.headerPanContract(raw: raw, range: live) })
     }
 
     @Test func publishedReferenceSurvivesSamePhysicalStripReorderForOutput() async throws {
