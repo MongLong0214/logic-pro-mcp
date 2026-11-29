@@ -304,6 +304,32 @@ def main():
                            source_status=200)
     check("a newer release that is not held fails", rc == 1, f"exit {rc}: {out.strip()[:200]}")
 
+    # The pipe fix, two ways. Structurally: no early-exiting reader after a pipe on the two paths
+    # that read a response or a manifest. Behaviourally: a response of several megabytes must
+    # not make the producer die of SIGPIPE; five runs, each must be clean and exit 0.
+    script = GUARD.read_text(encoding="utf-8")
+    check("no `| head` remains in the guard", not re.search(r"\|\s*head\b", script.replace("`head -1`", "")),
+          "a producer piped into head dies of SIGPIPE under pipefail")
+    for n in range(5):
+        rc, out = _run_network(formula, 200, sums=f"{GOOD}  {ASSET}\n", padding=4000)
+        check(f"a multi-megabyte response is clean (run {n + 1})",
+              rc == 0 and "Broken pipe" not in out, f"exit {rc}: {out.strip()[:200]}")
+
+    # A held release is GitHub only: the Formula must never name it, even when source and latest
+    # agree with it and the hash is right.
+    f320 = _formula("3.20.0", GOOD)
+    rc, out = _run_network(f320, 200, sums=good, latest_tag="v3.20.0", source_version="3.20.0",
+                           source_status=200)
+    check("a Formula naming the held release fails", rc == 1 and "held back from Homebrew" in out,
+          f"exit {rc}: {out.strip()[:200]}")
+    rc, out = _run_network(f320, 200, sums=good, latest_tag="v3.20.0", source_version="3.20.1",
+                           source_status=404)
+    check("a Formula naming the held release fails whatever the source is",
+          rc == 1 and "held back from Homebrew" in out, f"exit {rc}: {out.strip()[:200]}")
+    rc, out = _run_network(_formula("3.20.1", GOOD), 200, sums=good, latest_tag="v3.20.1",
+                           source_version="3.20.1", source_status=200)
+    check("Formula 3.20.1 once 3.20.1 is latest passes", rc == 0, f"exit {rc}: {out.strip()[:200]}")
+
     # 200 and the manifest disagrees -- #775 through the network branch.
     rc, out = _run_network(formula, 200, sums=f"{OTHER}  {ASSET}\n")
     check("200 with a stale hash fails", rc == 1, f"exit {rc}: {out.strip()[:200]}")
