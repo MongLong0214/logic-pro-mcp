@@ -38,7 +38,50 @@ struct MixerDispatcher: OperationTraceDispatching {
         commandDescription: "Mixer command to execute"
     )
 
+    /// What every refusal of a Send write that says "stale" must also say: earlier Send calls in the same sequence may
+    /// already have changed the project, so the caller re-checks the same target and repeats only the step still
+    /// needed instead of replaying the sequence. The channel's own refusals carry the same advice.
+    static let sendStaleGuidance =
+        " Earlier Send calls may have changed the project. Read the current strip and Send state, confirm the same "
+        + "target, then repeat only the step still needed. Do not replay the whole sequence."
+
+    /// One place for the registered command: the dispatcher's early refusals (missing retained association, expired
+    /// reference) return before the channel is reached and used to carry neither the guidance nor a consistent
+    /// `safe_to_retry`.
+    static func withSendStaleGuidance(_ result: CallTool.Result) -> CallTool.Result {
+        guard case .text(let raw, _, _)? = result.content.first,
+              let data = raw.data(using: .utf8),
+              var body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              body["state"] as? String == "C",
+              ["stale_snapshot", "stale_target_reference"].contains(body["error"] as? String ?? ""),
+              body["write_attempted"] as? Bool == false else { return result }
+        body["safe_to_retry"] = false
+        let hint = body["hint"] as? String ?? ""
+        if !hint.contains("repeat only the step still needed"), !hint.contains("retry only the step still needed") {
+            body["hint"] = hint + sendStaleGuidance
+        }
+        guard let rewritten = try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys]),
+              let text = String(data: rewritten, encoding: .utf8) else { return result }
+        return toolTextResult(text, isError: result.isError ?? false)
+    }
+
     static func handle(
+        command: String,
+        params: [String: Value],
+        router: ChannelRouter,
+        cache: StateCache,
+        targetRegistry: TargetRegistry? = nil,
+        liveTrackName: (@Sendable (Int) -> String?)? = nil,
+        liveTrackNames: (@Sendable () -> [Int: String]?)? = nil,
+        verifiedGate: VerifiedOpGate = .shared
+    ) async -> CallTool.Result {
+        let result = await handleCommand(command: command, params: params, router: router, cache: cache,
+            targetRegistry: targetRegistry, liveTrackName: liveTrackName, liveTrackNames: liveTrackNames,
+            verifiedGate: verifiedGate)
+        return command == "set_send_output_verified" ? withSendStaleGuidance(result) : result
+    }
+
+    private static func handleCommand(
         command: String,
         params: [String: Value],
         router: ChannelRouter,

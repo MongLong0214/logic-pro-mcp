@@ -89,6 +89,9 @@ struct Issue291AssignedSendMenuTests {
         var cancelProjectInjected = false
         var foregroundLost = false
         var busLookupFaultReached = false
+        /// Reads of the Send mode check mark: the last ones run right before the destination press.
+        var modeMarkReads = 0
+        var injectAtModeMarkRead = Int.max
         var fault: String?
         init(_ p: Prepared, withBus: Bool = false) {
             self.p = p
@@ -174,7 +177,18 @@ struct Issue291AssignedSendMenuTests {
         var runtime: AXLogicProElements.Runtime {
             let f = p.f, base = f.logic
             let ax = f.b.makeAXRuntime(appElement:f.app,
-                attributeValueResultHandler: { [self] node, _ in
+                attributeValueResultHandler: { [self] node, attribute in
+                    if CFEqual(node, mode), attribute == "AXMenuItemMarkChar" {
+                        modeMarkReads += 1
+                        if modeMarkReads == injectAtModeMarkRead {
+                            busLookupFaultReached = true
+                            switch fault {
+                            case "final_receiver_lost": f.b.setAttribute(f.b.element(291_983), kAXDescriptionAttribute as String, "Input 1")
+                            case "final_loop": f.b.setAttribute(f.b.element(291_984), kAXDescriptionAttribute as String, "Bus 1")
+                            default: break
+                            }
+                        }
+                    }
                     if fault == "late_unreadable_input", busLookupFaultReached, CFEqual(node, f.b.element(291_983)) {
                         return .failure(.init(raw: AXError.cannotComplete.rawValue))
                     }
@@ -554,11 +568,63 @@ struct Issue291AssignedSendMenuTests {
         #expect(!(try #require(body["human_intervention_required"] as? Bool)))
         #expect(try #require(body["human_intervention_requests"] as? Int) == 0)
         #expect(try #require(body["human_dependent_transitions"] as? Int) == 0)
+        #expect(hint.contains("repeat only the step still needed"), "The registered command carries the stale-sequence guidance: \(hint)")
         #expect(probe.menuOpens == 0 && probe.cancels == 0 && probe.pressed.isEmpty)
         #expect(probe.current == "Stereo Output")
         #expect(AXLogicProElements.sendSlotObservations(in: p.f.strips[0], runtime: probe.runtime.ax) == before)
         #expect(!probe.open)
         #expect(dependencies.mutationGate?.currentOperation() == nil)
+    }
+
+    // The routing proof is renewed after the last menu read: a receiver that changes during that read must not be
+    // pressed through. The Send mode check mark is read last before the press.
+    @Test("An unchanged Bus Send reaches its press", arguments: [0])
+    func busSendPressesWhenNothingChanges(_: Int) async throws {
+        let p = try prepare(), probe = SendWriterProbe(p, withBus: true), f = p.f
+        describeStrips(f)
+        let body = try #require(sharedJSONObject(await probe.write(destination: "bus:1").message))
+        #expect(body["state"] as? String == "A", "\(body)")
+        #expect(probe.pressed == ["Bus 1 → Aux 1"])
+        #expect(probe.modeMarkReads == 4, "Three Send mode reads precede the press and one follows it; the late witnesses inject at the 3rd")
+    }
+
+    @Test("A receiver that is lost or looped during the last menu read is not pressed through",
+          arguments: ["final_receiver_lost", "final_loop"])
+    func busSendRenewsItsRoutingProofAfterTheLastMenuRead(fault: String) async throws {
+        let p = try prepare(), probe = SendWriterProbe(p, withBus: true), f = p.f
+        probe.fault = fault
+        describeStrips(f)
+        let input = f.b.element(291_984)
+        f.b.setButton(input, description: "Bus 2", help: "Input slot. Choose the channel strip input source.",
+            x: 0, y: 120, width: 60, height: 20)
+        f.b.setChildren(input, [])
+        f.b.setChildren(f.strips[0], AXHelpers.getChildren(f.strips[0], runtime: f.logic.ax) + [input])
+        probe.injectAtModeMarkRead = 3
+        let body = try #require(sharedJSONObject(await probe.write(destination: "bus:1").message))
+        #expect(probe.busLookupFaultReached, "The change must be made by the last menu read")
+        #expect(body["state"] as? String == "C", "\(body)")
+        #expect(body["error"] as? String == (fault == "final_loop" ? "routing_cycle" : "bus_has_no_receiver"))
+        #expect(!(try #require(body["write_attempted"] as? Bool)))
+        #expect(probe.pressed.isEmpty, "No destination may be pressed on a routing proof that a menu read invalidated")
+    }
+
+    // The dispatcher refuses before the channel is reached: an expired or unknown reference says what the channel's own
+    // stale refusals say, and never claims the call is safe to retry blindly.
+    @Test("An expired or unknown strip reference on a Send write carries the stale-sequence guidance")
+    func expiredReferenceRefusalCarriesTheStaleSequenceGuidance() async throws {
+        let params: [String: Value] = ["target_ref": .string("mix_expired_reference"), "ordinal": .int(1),
+            "destination": .object(["kind": .string("bus"), "number": .int(1)]),
+            "expected_current": .object(["kind": .string("stereo_output")]), "replace_existing": .bool(true)]
+        let result = await FeatureFlags.withAdr002TargetRefForTests(true) {
+            await MixerDispatcher.handle(command: "set_send_output_verified", params: params, router: ChannelRouter(),
+                cache: StateCache(), targetRegistry: TargetRegistry(), verifiedGate: VerifiedOpGate())
+        }
+        let body = try #require(sharedJSONObject(sharedToolText(result)))
+        #expect(body["state"] as? String == "C", "\(body)")
+        #expect(body["error"] as? String == "stale_target_reference")
+        #expect(!(try #require(body["write_attempted"] as? Bool)))
+        #expect(!(try #require(body["safe_to_retry"] as? Bool)))
+        #expect(try #require(body["hint"] as? String).contains("repeat only the step still needed"))
     }
 
     @Test(arguments: ["no_receiver", "loop", "dependency", "ambiguous", "late_receiver",

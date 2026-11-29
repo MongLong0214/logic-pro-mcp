@@ -461,12 +461,27 @@ extension AccessibilityChannel {
     /// What a strip says about itself that a Send write does not touch. Logic Pro 13.0 rebuilds every strip's AX
     /// element when it creates an Aux, so these facts, not element identity, are what carries a peer across.
     struct StripFacts: Equatable, Sendable {
+        /// A run of Send groups followed by their knobs, the layout in which the reader cannot tell which knob
+        /// belongs to which group and so leaves every level of the run empty. What it does expose is each knob's
+        /// raw value; those, as a multiset, are the run's level evidence. A knob that did not read is `nil`.
+        struct KnobCluster: Equatable, Sendable {
+            let ordinals: [Int]
+            let knobLevels: [Double?]
+            init(ordinals: [Int], knobLevels: [Double?]) {
+                self.ordinals = ordinals
+                // A multiset: the order of the knobs is not evidence of which group they belong to.
+                self.knobLevels = knobLevels.sorted { ($0 ?? -.infinity) < ($1 ?? -.infinity) }
+            }
+            var isRead: Bool { knobLevels.count == ordinals.count && knobLevels.allSatisfy { $0 != nil } }
+        }
         let description: String?
         let slots: [SendSlotObservation]?
         let input: AXLogicProElements.InputSlotReading?
+        var clusters: [KnobCluster] = []
 
         /// Every fact read. A fact that did not read is not a fact that did not change, so an incomplete peer
-        /// can neither be the baseline nor stand for its own preservation.
+        /// can neither be the baseline nor stand for its own preservation. A slot without a level is complete
+        /// only as part of a clustered run whose knobs all read; any other missing level is a failed read.
         var isComplete: Bool {
             guard description != nil, let slots, let input, input != .unreadable else { return false }
             return slots.allSatisfy { slot in
@@ -474,17 +489,27 @@ extension AccessibilityChannel {
                 case .observedEmpty: return true
                 case .unreadable: return false
                 case .occupiedUnknownDestination, .occupiedKnownDestination:
-                    return slot.destinationDisplay != nil && slot.bypassed != nil
-                        && (slot.levelRaw != nil || slot.levelDescription != nil)
+                    guard slot.destinationDisplay != nil, slot.bypassed != nil else { return false }
+                    if slot.levelRaw != nil || slot.levelDescription != nil { return true }
+                    return clusters.contains { $0.ordinals.contains(slot.ordinal) && $0.isRead }
                 }
             }
         }
     }
 
     static func stripFacts(of strip: AXUIElement, runtime: AXHelpers.Runtime) -> StripFacts {
-        StripFacts(description: AXHelpers.getAttribute(strip, kAXDescriptionAttribute as String, runtime: runtime) as String?,
-            slots: AXLogicProElements.sendSlotObservations(in: strip, runtime: runtime),
-            input: AXLogicProElements.inputSlotReading(in: strip, runtime: runtime))
+        var clusters: [StripFacts.KnobCluster] = []
+        let slots = AXLogicProElements.sendSlotObservations(in: strip, runtime: runtime,
+            observingClusteredKnobs: { ordinals, knobs in
+                clusters.append(.init(ordinals: ordinals, knobLevels: knobs.map { knob in
+                    guard case .success(let raw) = AXHelpers.getAttributeResult(knob, kAXValueAttribute as String, runtime: runtime)
+                            as Result<AnyObject?, AXHelpers.AXStatusError>,
+                          let number = raw as? NSNumber, number.doubleValue.isFinite else { return nil }
+                    return number.doubleValue
+                }))
+            })
+        return StripFacts(description: AXHelpers.getAttribute(strip, kAXDescriptionAttribute as String, runtime: runtime) as String?,
+            slots: slots, input: AXLogicProElements.inputSlotReading(in: strip, runtime: runtime), clusters: clusters)
     }
 
     /// The Aux strip Logic created for an unused Bus, found in `current` (the population after the press): the
@@ -2379,23 +2404,52 @@ extension AccessibilityChannel {
                     return closeBeforeRefusal(.staleSnapshot, "Checked Send mode or protected pan state changed at the final boundary; no Send leaf was pressed.")
                 }
             }
-            // Every read comes first (header, footprint); foreground and popup custody are the last check,
-            // and the press is the next call.
-            if let reason = retainedAuthorityRefusal(lastStep: true) { return closeBeforeRefusal(.staleSnapshot, reason) }
-            let requiresSingleton = request.modeChange == nil && request.destination == nil
-                || extras["aux_creation_expected"] as? Bool == true
-            if requiresSingleton {
-                guard let assigned,
-                      let live = soleAssignedSend(in: physical.strip, runtime: runtime.ax),
-                      live.control.matches(assigned), live.slots == protectedSends else {
-                    return closeBeforeRefusal(.staleSnapshot,
-                        "The retained Send footprint or control changed before the press; nothing was selected.")
+            /// The last step before the press. Kept out of the surrounding function: that function is at the size
+            /// where more code in its own frame makes the saga fixtures crash (signal 10), with or without this check.
+            func finalBoundary() -> (HonestContract.FailureError, String)? {
+                // The order of the last step, and the only place it is decided. A press cannot be atomic with its
+                // checks; each later check is short and nothing that reads the target runs after the one before the press:
+                //   (1) every read of the target and its menu (above)
+                //   (2) the original header and the live Send footprint and control
+                //   (3) the routing proof (receivers, cycle) for a Bus destination, which a menu read can change
+                //   (4) foreground, focus and popup custody
+                //   (5) the press, the very next call
+                if let reason = retainedAuthorityRefusal(lastStep: true) { return (.staleSnapshot, reason) }
+                let auxExpectedAtFootprint = extras["aux_creation_expected"] as? Bool
+                let requiresSingleton = request.modeChange == nil && request.destination == nil
+                    || auxExpectedAtFootprint == true
+                if requiresSingleton {
+                    guard let assigned,
+                          let live = soleAssignedSend(in: physical.strip, runtime: runtime.ax),
+                          live.control.matches(assigned), live.slots == protectedSends else {
+                        return (.staleSnapshot,
+                            "The retained Send footprint or control changed before the press; nothing was selected.")
+                    }
                 }
+                if case .bus = request.destination {
+                    if let (error, hint, facts) = sendBusFailure() {
+                        extras.merge(facts) { _, new in new }
+                        return (error, hint + "; read with the popup open after the final menu reads, nothing was selected.")
+                    }
+                    // The footprint above was decided for one answer on whether an Aux is created; a different one
+                    // is a receiver that changed since, and is not the request that was checked.
+                    guard extras["aux_creation_expected"] as? Bool == auxExpectedAtFootprint else {
+                        return (.staleSnapshot,
+                            "The Bus receivers changed after the Send footprint was checked; nothing was selected.")
+                    }
+                }
+                // Short and read-only: Logic is the focused, frontmost application and exactly this popup is open.
+                // (The full writerMenuOwned() already ran in every boundary before the reads above.)
+                guard runtime.focusedApplicationPID() == pid,
+                      app.flatMap({ AXHelpers.getAttribute($0, kAXFrontmostAttribute as String, runtime: runtime.ax) as Bool? }) == true,
+                      let popups = currentPopupMenus(), popups.count == 1, CFEqual(popups[0], root) else {
+                    return (.staleSnapshot,
+                        "Foreground or popup custody changed during the final reads; nothing was selected.")
+                }
+                return nil
             }
-            guard writerMenuOwned() else {
-                return closeBeforeRefusal(.staleSnapshot,
-                    "Foreground or popup custody changed during the final reads; nothing was selected.")
-            }
+            // The last step (order documented in finalBoundary): a refusal, or nothing and the press follows.
+            if let (error, hint) = finalBoundary() { return closeBeforeRefusal(error, hint) }
             extras["write_attempted"] = true; extras["menu_path"] = path
             _ = AXHelpers.performActionResult(item, kAXPressAction as String, runtime: runtime.ax)
             // Only the attempted destination press may change this display label.

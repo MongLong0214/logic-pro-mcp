@@ -130,46 +130,46 @@
   },
   "head_after_safety_fix": {
    "inspect": [
-    4.32,
+    4.3,
     3,
-    4.17,
-    4.38
+    4.27,
+    4.34
    ],
    "inspect-again": [
-    4.44,
+    4.5,
     6,
-    4.28,
-    4.56
+    4.18,
+    5.18
    ],
    "send-bus": [
-    13.74,
+    13.24,
     3,
-    13.62,
-    13.93
+    12.83,
+    14.43
    ],
    "send-create": [
-    11.81,
+    11.22,
     3,
-    11.59,
-    12.1
+    11.04,
+    11.81
    ],
    "send-dest": [
-    2.56,
+    2.58,
     3,
-    2.53,
-    2.63
+    2.55,
+    2.6
    ],
    "send-level": [
-    9.86,
+    9.89,
     3,
-    9.82,
-    9.94
+    9.75,
+    9.98
    ],
    "send-remove": [
-    10.09,
+    9.45,
     3,
-    9.8,
-    10.21
+    9.07,
+    9.68
    ]
   },
   "main_baseline": {
@@ -3777,7 +3777,7 @@
      {
       "associations": "partial",
       "op": "inspect",
-      "s": 4.32
+      "s": 4.34
      },
      {
       "after": {
@@ -3789,7 +3789,7 @@
       "changed": true,
       "level_raw": 0,
       "op": "send-create",
-      "s": 12.1,
+      "s": 11.81,
       "state": "A",
       "strip_count_after": 6,
       "strip_count_before": 6,
@@ -3800,7 +3800,7 @@
      {
       "associations": "partial",
       "op": "inspect-again",
-      "s": 4.28
+      "s": 4.47
      },
      {
       "after": {
@@ -3820,7 +3820,7 @@
        "strip_index": 4
       },
       "op": "send-bus",
-      "s": 13.62,
+      "s": 14.43,
       "state": "A",
       "strip_count_after": 7,
       "strip_count_before": 6,
@@ -3830,7 +3830,7 @@
      },
      {
       "op": "send-dest",
-      "s": 2.56,
+      "s": 2.6,
       "state": "A",
       "verified": true,
       "verify_source": "ax_send_menu_checkmark",
@@ -3842,7 +3842,7 @@
       "level_db": "-6.0",
       "level_raw": 1070042944,
       "op": "send-level",
-      "s": 9.86,
+      "s": 9.89,
       "state": "A",
       "verified": true,
       "verify_source": "ax_owned_send_numeric_editor",
@@ -3851,7 +3851,7 @@
      {
       "associations": "partial",
       "op": "inspect-again",
-      "s": 4.45
+      "s": 4.54
      },
      {
       "after": {
@@ -3863,7 +3863,7 @@
       },
       "changed": true,
       "op": "send-remove",
-      "s": 10.09,
+      "s": 9.68,
       "state": "A",
       "strip_count_after": 7,
       "strip_count_before": 7,
@@ -4104,7 +4104,7 @@
      {
       "associations": "partial",
       "op": "inspect",
-      "s": 4.38
+      "s": 4.3
      },
      {
       "after": {
@@ -4116,7 +4116,7 @@
       "changed": true,
       "level_raw": 0,
       "op": "send-create",
-      "s": 11.81,
+      "s": 11.22,
       "state": "A",
       "strip_count_after": 6,
       "strip_count_before": 6,
@@ -4127,7 +4127,7 @@
      {
       "associations": "partial",
       "op": "inspect-again",
-      "s": 4.38
+      "s": 4.19
      },
      {
       "after": {
@@ -4147,7 +4147,7 @@
        "strip_index": 4
       },
       "op": "send-bus",
-      "s": 13.74,
+      "s": 13.24,
       "state": "A",
       "strip_count_after": 7,
       "strip_count_before": 6,
@@ -4157,7 +4157,7 @@
      },
      {
       "op": "send-dest",
-      "s": 2.63,
+      "s": 2.55,
       "state": "A",
       "verified": true,
       "verify_source": "ax_send_menu_checkmark",
@@ -4169,7 +4169,7 @@
       "level_db": "-6.0",
       "level_raw": 1070042944,
       "op": "send-level",
-      "s": 9.94,
+      "s": 9.75,
       "state": "A",
       "verified": true,
       "verify_source": "ax_owned_send_numeric_editor",
@@ -4178,7 +4178,7 @@
      {
       "associations": "partial",
       "op": "inspect-again",
-      "s": 4.56
+      "s": 5.18
      },
      {
       "after": {
@@ -4190,7 +4190,7 @@
       },
       "changed": true,
       "op": "send-remove",
-      "s": 10.21,
+      "s": 9.07,
       "state": "A",
       "strip_count_after": 7,
       "strip_count_before": 7,
@@ -4431,7 +4431,7 @@
      {
       "associations": "partial",
       "op": "inspect",
-      "s": 4.17
+      "s": 4.27
      },
      {
       "after": {
@@ -4443,7 +4443,7 @@
       "changed": true,
       "level_raw": 0,
       "op": "send-create",
-      "s": 11.59,
+      "s": 11.04,
       "state": "A",
       "strip_count_after": 6,
       "strip_count_before": 6,
@@ -4454,7 +4454,7 @@
      {
       "associations": "partial",
       "op": "inspect-again",
-      "s": 4.43
+      "s": 4.18
      },
      {
       "after": {
@@ -4474,7 +4474,7 @@
        "strip_index": 4
       },
       "op": "send-bus",
-      "s": 13.93,
+      "s": 12.83,
       "state": "A",
       "strip_count_after": 7,
       "strip_count_before": 6,
@@ -4484,7 +4484,7 @@
      },
      {
       "op": "send-dest",
-      "s": 2.53,
+      "s": 2.58,
       "state": "A",
       "verified": true,
       "verify_source": "ax_send_menu_checkmark",
@@ -4496,7 +4496,7 @@
       "level_db": "-6.0",
       "level_raw": 1070042944,
       "op": "send-level",
-      "s": 9.82,
+      "s": 9.98,
       "state": "A",
       "verified": true,
       "verify_source": "ax_owned_send_numeric_editor",
@@ -4505,7 +4505,7 @@
      {
       "associations": "partial",
       "op": "inspect-again",
-      "s": 4.44
+      "s": 4.55
      },
      {
       "after": {
@@ -4517,7 +4517,7 @@
       },
       "changed": true,
       "op": "send-remove",
-      "s": 9.8,
+      "s": 9.45,
       "state": "A",
       "strip_count_after": 7,
       "strip_count_before": 7,

@@ -1045,6 +1045,69 @@ struct Issue291AssignedSendAsDumpedTests {
         #expect(builder.actionCalls.isEmpty)
     }
 
+    /// SEND-PEER-01: a peer in the clustered layout, where the reader leaves every level empty, is still a complete
+    /// peer when its knobs read, compared as a multiset; a knob whose read failed is not. The facts come from the
+    /// actual reader, not from hand-built values.
+    @Test("A clustered peer verifies an Aux from the knobs the reader exposes, and a knob that did not read refuses",
+          arguments: ["read", "knob_unread", "knob_changed", "knobs_swapped"])
+    func clusteredPeerFactsComeFromTheActualReader(case name: String) throws {
+        let builder = FakeAXRuntimeBuilder()
+        func rows(_ first: Double, _ second: Double) -> [DumpRow] {
+            func group(_ path: String, _ title: String) -> [DumpRow] {
+                [DumpRow(path: path, role: "AXGroup", description: title, help: nil, value: nil, valueDescription: nil),
+                 DumpRow(path: path + ".0", role: "AXCheckBox", description: "바이패스", help: nil, value: .number(0), valueDescription: nil),
+                 DumpRow(path: path + ".1", role: "AXButton", description: "목록", help: nil, value: nil, valueDescription: nil)]
+            }
+            func knob(_ path: String, _ value: Double) -> DumpRow {
+                DumpRow(path: path, role: "AXSlider", description: "센드 노브",
+                        help: "센드 레벨 노브. Aux 채널 스트립으로 전송되는 신호의 양을 제어합니다.",
+                        value: .number(value), valueDescription: "\(value) dB")
+            }
+            return [DumpRow(path: "0", role: "AXButton", description: "보내기 버튼",
+                            help: "센드 슬롯. 신호를 Aux 채널 스트립으로 라우팅합니다.", value: nil, valueDescription: nil)]
+                + group("1", "버스 3") + group("2", "버스 2") + [knob("3", first), knob("4", second)]
+        }
+        let peerRows = rows(0.2, 0.8)
+        let peer = strip(peerRows, builder: builder, id: 33_700)
+        let firstKnob = builder.element(33_700 + 1 + 7), secondKnob = builder.element(33_700 + 1 + 8)
+        let owner = strip([], builder: builder, id: 33_900), aux = strip([], builder: builder, id: 33_950)
+        builder.setAttribute(peer, kAXDescriptionAttribute as String, "Audio 2")
+        builder.setAttribute(owner, kAXDescriptionAttribute as String, "Audio 1")
+        builder.setAttribute(aux, kAXDescriptionAttribute as String, "Aux 1")
+        let failingRead = name == "knob_unread"
+        let runtime = builder.makeAXRuntime(attributeValueResultHandler: { node, attribute in
+            guard failingRead, CFEqual(node, firstKnob), attribute == kAXValueAttribute as String else { return nil }
+            return .failure(.init(raw: AXError.cannotComplete.rawValue))
+        }, setAttributeHandler: nil, performActionHandler: nil)
+        let baseline = AccessibilityChannel.stripFacts(of: peer, runtime: runtime)
+        let slots = try #require(baseline.slots)
+        let occupied = slots.filter { $0.state == .occupiedUnknownDestination }
+        #expect(occupied.count == 2 && occupied.allSatisfy { $0.levelRaw == nil && $0.levelDescription == nil },
+                "The reader leaves a clustered run's levels empty on purpose: \(slots)")
+        #expect(baseline.clusters.count == 1)
+        #expect(baseline.isComplete == !failingRead, "A clustered peer is complete exactly when its knobs read: \(baseline)")
+        switch name {
+        case "knob_changed": builder.setAttribute(firstKnob, kAXValueAttribute as String, 0.5)
+        case "knobs_swapped":
+            builder.setAttribute(firstKnob, kAXValueAttribute as String, 0.8)
+            builder.setAttribute(secondKnob, kAXValueAttribute as String, 0.2)
+        default: break
+        }
+        let auxFacts = AccessibilityChannel.StripFacts(description: "Aux 1", slots: [], input: .source("Bus 1"))
+        let ownerFacts = AccessibilityChannel.StripFacts(description: "Audio 1", slots: [], input: .noSlot)
+        let found = AccessibilityChannel.createdAuxStrip(current: [owner, aux, peer],
+            baseline: [ownerFacts, baseline], ownerIndex: 0, renewedOwner: owner, bus: 1) { (element: AXUIElement) -> AccessibilityChannel.StripFacts in
+            if CFEqual(element, aux) { return auxFacts }
+            if CFEqual(element, owner) { return ownerFacts }
+            return AccessibilityChannel.stripFacts(of: element, runtime: runtime)
+        }
+        if name == "read" || name == "knobs_swapped" {
+            #expect(try #require(found).index == 1, "The Aux verifies with the clustered peer held (\(name))")
+        } else {
+            #expect(found == nil, "\(name) must not verify an Aux")
+        }
+    }
+
     private func multipleAssignedStrip(_ builder: FakeAXRuntimeBuilder, id: Int) throws -> (
         strip: AXUIElement, groups: [AXUIElement], knobs: [AXUIElement], children: [AXUIElement]
     ) {
