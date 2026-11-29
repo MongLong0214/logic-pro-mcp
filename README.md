@@ -1,6 +1,6 @@
 # Logic Pro MCP
 
-A local [Model Context Protocol](https://modelcontextprotocol.io) server that lets an MCP client (Claude Code, Claude Desktop, Cursor, Codex, VS Code and others) drive Logic Pro on macOS: transport, tracks, mixer, MIDI, plug-ins, navigation, project lifecycle and audio-file analysis. It talks to the client over stdio, and every write is checked against what Logic reports back.
+A local [Model Context Protocol](https://modelcontextprotocol.io) server that lets an MCP client (Claude Code, Cursor, Codex, VS Code and others) drive Logic Pro on macOS: transport, tracks, mixer, MIDI, plug-ins, navigation, project lifecycle and audio-file analysis. It talks to the client over stdio, and every write is checked against what Logic reports back.
 
 <p align="center">
   <a href="https://claude.com/contact-sales/claude-for-oss"><img src="https://img.shields.io/badge/Claude_for_Open_Source-Selected-D97757.svg?style=flat-square&logo=anthropic&logoColor=white" alt="Claude for Open Source — Selected" /></a>
@@ -86,7 +86,7 @@ Claude Code:
 claude mcp add --scope user logic-pro -- LogicProMCP
 ```
 
-Claude Desktop, Cursor, VS Code, Codex and any other client that accepts a stdio server entry use the same shape. Where the config file lives and which key wraps it is defined by each client:
+Cursor, VS Code, Codex and any other client that accepts a stdio server entry use the same shape. Where the config file lives and which key wraps it is defined by each client:
 
 ```json
 {
@@ -97,6 +97,8 @@ Claude Desktop, Cursor, VS Code, Codex and any other client that accepts a stdio
   }
 }
 ```
+
+Supported clients are those macOS holds responsible for the server they start, for example Claude Code run from Terminal. Claude Desktop is not a supported client (see #1596 and #1655): macOS may evaluate the `LogicProMCP` binary itself, and a permission grant on the client app does not apply.
 
 For a source build, set `command` to the absolute path of `.build/release/LogicProMCP`.
 
