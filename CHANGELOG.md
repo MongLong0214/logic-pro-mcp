@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
-- `mixer.set_volume` and `set_pan` no longer answer State A when the slider's range changes during the call (#1651 follow-up): the range is read together with the value in one Accessibility message for every final sample, the observed value is computed from the live range, and a write verified on a different scale (or with an unusable range) answers State B without claiming the target was reached; set_volume stays at about 92 ms and set_pan at about 73 ms (medians of 10 calls, main 94 and 78, Logic 13.0 in ko-KR).
+- `mixer.set_volume` and `set_pan` no longer answer State A when the slider's range changes during the call (#1651 follow-up): the range is read together with the value in one Accessibility message for every final sample, the observed value is computed from the live range, and a write verified on a different scale (or with an unusable range) answers State B without claiming the target was reached; set_volume stays at about 94 ms and set_pan at about 75 ms (medians of 10 calls, main 89 and 72, Logic 13.0 in ko-KR).
 
 ---
 

@@ -59,29 +59,27 @@
       "note": "each call locates the fader in the current window again (70 to 95 ms) plus the confirmed reads"
     },
     {
-      "what": "release build of main (v3.20.0) against the build whose final samples read value, minimum and maximum in one batched message and check the range, 10 calls each on one track in one server process, wall ms",
+      "what": "release build of main (v3.20.0) against the final build (value, minimum and maximum read in one batched message and the range checked in every final sample), 10 calls each on one track in one server process, wall ms",
       "set_volume_main": {
-        "median": 94.5,
-        "max": 99,
+        "median": 88.5,
+        "max": 91,
         "states": "A 10/10"
       },
       "set_pan_main": {
-        "median": 77.5,
-        "max": 622,
-        "states": "A 10/10",
-        "note": "one call in 10 took about 600 ms"
+        "median": 72,
+        "max": 75,
+        "states": "A 10/10"
       },
-      "note": "the batched range read did not change the medians beyond the run-to-run spread; a slider whose range changes during a call is covered by unit tests with a scripted range, not measured live",
+      "note": "the final build was 2.5 to 5 ms slower at the median in this run; an earlier run of an earlier build of the same change measured it 2 to 5 ms faster, so the difference is within the run-to-run spread; both are far below the 530 ms of the sleeping version. A slider whose range changes during a call is covered by unit tests with a scripted range or batch, not measured live",
       "set_volume_batched_range_read": {
-        "median": 92,
-        "max": 98,
+        "median": 93.5,
+        "max": 96,
         "states": "A 10/10"
       },
       "set_pan_batched_range_read": {
-        "median": 72.5,
-        "max": 616,
-        "states": "A 10/10",
-        "note": "one call in 10 took about 600 ms"
+        "median": 74.5,
+        "max": 77,
+        "states": "A 10/10"
       }
     }
   ],
