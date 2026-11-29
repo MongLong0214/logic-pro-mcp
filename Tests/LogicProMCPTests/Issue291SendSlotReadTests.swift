@@ -1136,7 +1136,8 @@ struct Issue291AssignedSendAsDumpedTests {
         let baseline = AccessibilityChannel.stripFacts(of: peer, runtime: runtime)
         let occupied = try #require(baseline.slots).filter { $0.state == .occupiedUnknownDestination }
         #expect(occupied.count == 1 && occupied[0].destinationDisplay != nil && occupied[0].bypassed != nil)
-        #expect(baseline.isComplete == (name != "raw_fails_in_baseline"), "\(name): \(baseline)")
+        if name == "raw_fails_in_baseline" { #expect(!baseline.isComplete, "\(name): \(baseline)") }
+        else { #expect(baseline.isComplete, "\(name): \(baseline)") }
         raw.set(name != "healthy")
         let ownerFacts = AccessibilityChannel.StripFacts(description: "Audio 1", slots: [], input: .noSlot)
         let auxFacts = AccessibilityChannel.StripFacts(description: "Aux 1", slots: [], input: .source("Bus 1"))
