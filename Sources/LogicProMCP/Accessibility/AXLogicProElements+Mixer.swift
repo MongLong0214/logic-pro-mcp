@@ -1407,7 +1407,8 @@ extension AXLogicProElements {
         in strip: AXUIElement,
         runtime: AXHelpers.Runtime = .production,
         observingAssignedGroup: ((AssignedSendMenuControl) -> Void)? = nil,
-        observingEmptySlot: ((EmptySendMenuControl) -> Void)? = nil
+        observingEmptySlot: ((EmptySendMenuControl) -> Void)? = nil,
+        observingClusteredKnobs: ((_ ordinals: [Int], _ knobs: [AXUIElement]) -> Void)? = nil
     ) -> [SendSlotObservation]? {
         guard let walk = preOrderDescendants(of: strip, maxDepth: 4, runtime: runtime) else {
             return nil
@@ -1417,6 +1418,7 @@ extension AXLogicProElements {
         var recognizedControls: [AXUIElement] = []
         var assignedControls: [AssignedSendMenuControl] = []
         var emptyControls: [EmptySendMenuControl] = []
+        var clusters: [(ordinals: [Int], knobs: [AXUIElement])] = []
         // This path comes from the already-read source walk, not a later AXParent lookup
         // that could adopt a group after it migrated to another strip.
         func sourcePath(at index: Int) -> [AXUIElement]? {
@@ -1521,6 +1523,10 @@ extension AXLogicProElements {
                     for leaf in walk where leaf.depth == 4 {
                         guard let children = childrenIfRead(leaf.element, runtime: runtime), children.isEmpty else { return nil }
                     }
+                    // The run's levels are deliberately not attributed to a group; the knobs are published so a
+                    // caller can compare them in order instead of reading their absence as a failed read.
+                    clusters.append(((observations.count ..< observations.count + groups.count).map { $0 },
+                                     knobs.map { walk[$0].element }))
                     for (offset, group) in groups.enumerated() {
                         consumedGroups.insert(group)
                         let originalParent: AXUIElement? = AXHelpers.getAttribute(walk[group].element, kAXParentAttribute as String, runtime: runtime)
@@ -1575,6 +1581,7 @@ extension AXLogicProElements {
         // No partial walk may publish an ordinal/control selection to an acquisition caller.
         assignedControls.forEach { observingAssignedGroup?($0) }
         emptyControls.forEach { observingEmptySlot?($0) }
+        clusters.forEach { observingClusteredKnobs?($0.ordinals, $0.knobs) }
         return observations
     }
 

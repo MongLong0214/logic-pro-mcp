@@ -5894,7 +5894,7 @@ struct Issue965HeldSelectionAssociationTests {
         try await assertOccupiedSingleSendRenewal(fault, removing: true)
     }
 
-    @Test(arguments: ["multiple_occupied", "footprint", "foreign_project", "foreign_focus", "unreadable", "missing_pair", "retired_header", "header_retires_in_final_reads"])
+    @Test(arguments: ["multiple_occupied", "footprint", "foreign_project", "foreign_focus", "unreadable", "missing_pair", "retired_header", "header_retires_in_final_reads", "second_send_in_final_reads", "foreground_moves_in_final_reads"])
     func removedSingleSendCannotAdoptAmbiguityOrLostOwnership(fault: String) async throws {
         try await assertOccupiedSingleSendRenewal(fault, removing: true)
     }
@@ -6703,6 +6703,15 @@ struct Issue965HeldSelectionAssociationTests {
         }
     }
 
+    // #1618: the Aux creation reaches the press with a complete footprint, and refuses when the footprint, the
+    // control or the foreground changes during the last reads.
+    @Test("An Aux creation presses once its custody holds, and refuses a change in the last reads",
+          arguments: [nil, "second_send_in_final_reads", "foreground_moves_in_final_reads", "clustered_peer",
+                      "clustered_peer_unread_knob"] as [String?])
+    func auxCreationPressesOnlyWithItsFinalCustody(fault: String?) async throws {
+        try await assertOccupiedSingleSendRenewal(fault, existingBus: true, sendGeometry: true, auxCreation: true)
+    }
+
     @Test("An occupied Send retains the actual pre-popup geometry through post-press source renewal")
     func occupiedSendRenewalRetainsPrePopupMixerGeometry() async throws {
         try await assertOccupiedSingleSendRenewal(sendGeometry: true)
@@ -6835,6 +6844,7 @@ struct Issue965HeldSelectionAssociationTests {
                                                canonicalMatching: Bool = false,
                                                matchingFault: String? = nil,
                                                sendGeometry: Bool = false,
+                                               auxCreation: Bool = false,
                                                decidingSendFault: String? = nil,
                                                scopedInputAdditionalWindow: Bool = false,
                                                captureInputReadScope: String? = nil,
@@ -7230,6 +7240,19 @@ struct Issue965HeldSelectionAssociationTests {
                     b.setChildren(menu, [destination]); b.setChildren(busMenu, [stereo])
                 }
             }
+            if auxCreation {
+                // Nothing reads Bus 1: Logic creates the receiving Aux itself, and every peer says what it is.
+                b.setAttribute(b.element(1_965_2680), kAXDescriptionAttribute as String, "Input 1")
+                for (index, strip) in f.strips.enumerated() { b.setAttribute(strip, kAXDescriptionAttribute as String, "Strip \(index)") }
+                if fault?.hasPrefix("clustered_peer") == true {
+                    // A peer in the layout whose levels the reader leaves empty on purpose: two groups, then their knobs.
+                    let first = send(1_965_3100), second = send(1_965_3110)
+                    b.setAttribute(first[2], kAXValueAttribute as String, 0.2)
+                    b.setAttribute(second[2], kAXValueAttribute as String, 0.8)
+                    b.setChildren(f.strips[0], b.makeAXRuntime().children(f.strips[0])
+                        + [first[0], first[1], second[1], first[2], second[2]])
+                }
+            }
             if let noOpDestination, noOpDestination != .stereoOutput {
                 b.setAttribute(echo, kAXTitleAttribute as String, existingBus ? "Bus 1 → Existing" : "Output 3-4")
                 b.setAttribute(stereo, "AXMenuItemMarkChar", "")
@@ -7530,12 +7553,29 @@ struct Issue965HeldSelectionAssociationTests {
                 }
             }
             f.routingReadResult = { element, attribute in
-                if removing, CFEqual(element, mode), attribute == "AXMenuItemMarkChar" {
+                if auxCreation, fault == "clustered_peer_unread_knob", CFEqual(element, b.element(1_965_3104)),
+                   attribute == kAXValueAttribute as String {
+                    return .failure(.init(raw: AXError.cannotComplete.rawValue))
+                }
+                // Foreground ownership moves during the last header lookup, after every menu read: the header and
+                // document stay current, so only the final foreground check can refuse it.
+                if removing || auxCreation, fault == "foreground_moves_in_final_reads", f.routingModeMarkReads >= 3, !f.routingLateScopeInjected,
+                   CFEqual(element, f.rail) || f.headers.contains(where: { CFEqual($0, element) }) {
+                    f.routingLateScopeInjected = true
+                    b.setAttribute(f.app, kAXFrontmostAttribute as String, false)
+                }
+                if removing || auxCreation, CFEqual(element, mode), attribute == "AXMenuItemMarkChar" {
                     f.routingModeMarkReads += 1
                     // The deciding menu reads right before the press: the Arrange header retires during the last one.
-                    if fault == "header_retires_in_final_reads", f.routingModeMarkReads == 3, !f.routingLateScopeInjected {
-                        f.routingLateScopeInjected = true
-                        b.setChildren(f.rail, Array(f.headers.dropFirst()))
+                    if f.routingModeMarkReads == 3, !f.routingLateScopeInjected {
+                        if fault == "header_retires_in_final_reads" {
+                            f.routingLateScopeInjected = true
+                            b.setChildren(f.rail, Array(f.headers.dropFirst()))
+                        } else if fault == "second_send_in_final_reads" {
+                            f.routingLateScopeInjected = true
+                            let children = b.attributeValue(f.strips[1], kAXChildrenAttribute as String) as? [AXUIElement] ?? []
+                            b.setChildren(f.strips[1], children + extraSend)
+                        }
                     }
                 }
                 if inverseNameMenu, CFEqual(element, f.rail),
@@ -9900,6 +9940,7 @@ struct Issue965HeldSelectionAssociationTests {
                 preparedParams["destination"] = value
                 preparedParams["expected_current"] = value
             }
+            if auxCreation { preparedParams["allow_create_aux"] = .bool(true) }
             let params = preparedParams
             if let sagaMode {
                 let journal = SagaJournal(maxRecords: 1)
@@ -10185,10 +10226,42 @@ struct Issue965HeldSelectionAssociationTests {
                 #expect(!gate.isHeldByEntitledHolder())
                 return
             }
-            if removing, ["missing_pair", "retired_header", "header_retires_in_final_reads"].contains(fault ?? "") {
+            if auxCreation {
+                #expect(f.routingModeMarkReads >= 3 || fault == "clustered_peer_unread_knob", "The deciding menu reads must run")
+                if fault == nil || fault == "clustered_peer" {
+                    // The press is reached once nothing changed: it is the positive counterpart of the refusals.
+                    #expect(f.routingDestinationPresses == 1, "An Aux creation with unchanged custody must press: \(sharedToolText(result))")
+                    #expect(try #require(body["write_attempted"] as? Bool))
+                } else if fault == "clustered_peer_unread_knob" {
+                    #expect(body["state"] as? String == "C", "\(sharedToolText(result))")
+                    #expect(body["error"] as? String == "routing_dependency_unknown")
+                    #expect(!(try #require(body["write_attempted"] as? Bool)))
+                    #expect(f.routingDestinationPresses == 0 && f.routingReplacement == nil)
+                } else {
+                    #expect(f.routingLateScopeInjected, "The deciding read must inject the change")
+                    #expect(body["state"] as? String == "C", "\(sharedToolText(result))")
+                    #expect(body["error"] as? String == "stale_snapshot")
+                    #expect(!(try #require(body["write_attempted"] as? Bool)))
+                    #expect(f.routingDestinationPresses == 0 && f.routingReplacement == nil)
+                    #expect(!(try #require(body["safe_to_retry"] as? Bool)))
+                }
+                #expect(!gate.isHeldByEntitledHolder())
+                return
+            }
+            if removing, ["missing_pair", "retired_header", "header_retires_in_final_reads", "second_send_in_final_reads", "foreground_moves_in_final_reads"].contains(fault ?? "") {
+                if fault?.hasSuffix("_in_final_reads") == true {
+                    #expect(f.routingLateScopeInjected, "The deciding menu read must inject the change")
+                    #expect(!(try #require(body["safe_to_retry"] as? Bool)))
+                    #expect(try #require(body["hint"] as? String).contains("retry only the step still needed"))
+                }
                 // #1618: a removal whose strip reference has no retained original-header association used to press
                 // No Send and then report State B for a slot that was in fact empty. It now refuses before writing.
                 #expect(body["state"] as? String == "C", "A removal without its retained pair must refuse before the write: \(sharedToolText(result))")
+                if fault == "missing_pair" {
+                    // The R1 shape: the dispatcher refuses before the channel, and says what the channel's refusals say.
+                    #expect(!(try #require(body["safe_to_retry"] as? Bool)))
+                    #expect(try #require(body["hint"] as? String).contains("repeat only the step still needed"))
+                }
                 #expect(body["error"] as? String == "stale_snapshot")
                 let attempted = try #require(body["write_attempted"] as? Bool)
                 #expect(!attempted)

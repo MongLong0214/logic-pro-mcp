@@ -89,6 +89,10 @@ struct Issue291AssignedSendMenuTests {
         var cancelProjectInjected = false
         var foregroundLost = false
         var busLookupFaultReached = false
+        /// Reads of the Send mode check mark: the last ones run right before the destination press.
+        var modeMarkReads = 0
+        var injectAtModeMarkRead = Int.max
+        var pressesAtInjection: Int?
         var fault: String?
         init(_ p: Prepared, withBus: Bool = false) {
             self.p = p
@@ -174,7 +178,39 @@ struct Issue291AssignedSendMenuTests {
         var runtime: AXLogicProElements.Runtime {
             let f = p.f, base = f.logic
             let ax = f.b.makeAXRuntime(appElement:f.app,
-                attributeValueResultHandler: { [self] node, _ in
+                attributeValueResultHandler: { [self] node, attribute in
+                    // Inside the final routing census: after the last menu read, the first read of the receiver's input.
+                    if fault == "census_focus_moves" || fault == "census_background", modeMarkReads >= injectAtModeMarkRead,
+                       pressesAtInjection == nil, CFEqual(node, f.b.element(291_983)) {
+                        busLookupFaultReached = true
+                        pressesAtInjection = pressed.count
+                        if fault == "census_background" {
+                            f.b.setAttribute(f.app, kAXFrontmostAttribute as String, false)
+                        } else {
+                            let editor = f.b.element(291_977)
+                            f.b.setRole(editor, kAXTextFieldRole as String); f.b.setChildren(editor, [])
+                            f.b.setChildren(f.window, AXHelpers.getChildren(f.window, runtime: f.logic.ax) + [editor])
+                            f.b.setAttribute(f.app, kAXFocusedUIElementAttribute as String, editor)
+                        }
+                    }
+                    if CFEqual(node, mode), attribute == "AXMenuItemMarkChar" {
+                        modeMarkReads += 1
+                        if modeMarkReads == injectAtModeMarkRead {
+                            busLookupFaultReached = true
+                            switch fault {
+                            case "final_receiver_lost": f.b.setAttribute(f.b.element(291_983), kAXDescriptionAttribute as String, "Input 1")
+                            case "final_loop": f.b.setAttribute(f.b.element(291_984), kAXDescriptionAttribute as String, "Bus 1")
+                            case "final_focus_moves":
+                                // Another Logic text field takes keyboard focus while the same menu stays open.
+                                let editor = f.b.element(291_977)
+                                f.b.setRole(editor, kAXTextFieldRole as String); f.b.setChildren(editor, [])
+                                f.b.setChildren(f.window, AXHelpers.getChildren(f.window, runtime: f.logic.ax) + [editor])
+                                f.b.setAttribute(f.app, kAXFocusedUIElementAttribute as String, editor)
+                            case "final_background": f.b.setAttribute(f.app, kAXFrontmostAttribute as String, false)
+                            default: break
+                            }
+                        }
+                    }
                     if fault == "late_unreadable_input", busLookupFaultReached, CFEqual(node, f.b.element(291_983)) {
                         return .failure(.init(raw: AXError.cannotComplete.rawValue))
                     }
@@ -554,11 +590,66 @@ struct Issue291AssignedSendMenuTests {
         #expect(!(try #require(body["human_intervention_required"] as? Bool)))
         #expect(try #require(body["human_intervention_requests"] as? Int) == 0)
         #expect(try #require(body["human_dependent_transitions"] as? Int) == 0)
+        #expect(hint.contains("repeat only the step still needed"), "The registered command carries the stale-sequence guidance: \(hint)")
         #expect(probe.menuOpens == 0 && probe.cancels == 0 && probe.pressed.isEmpty)
         #expect(probe.current == "Stereo Output")
         #expect(AXLogicProElements.sendSlotObservations(in: p.f.strips[0], runtime: probe.runtime.ax) == before)
         #expect(!probe.open)
         #expect(dependencies.mutationGate?.currentOperation() == nil)
+    }
+
+    // The routing proof is renewed after the last menu read: a receiver that changes during that read must not be
+    // pressed through. The Send mode check mark is read last before the press.
+    @Test("An unchanged Bus Send reaches its press", arguments: [0])
+    func busSendPressesWhenNothingChanges(_: Int) async throws {
+        let p = try prepare(), probe = SendWriterProbe(p, withBus: true), f = p.f
+        describeStrips(f)
+        let body = try #require(sharedJSONObject(await probe.write(destination: "bus:1").message))
+        #expect(body["state"] as? String == "A", "\(body)")
+        #expect(probe.pressed == ["Bus 1 → Aux 1"])
+        #expect(probe.modeMarkReads == 4, "Three Send mode reads precede the press and one follows it; the late witnesses inject at the 3rd")
+    }
+
+    @Test("A receiver that is lost or looped, or focus or foreground that is lost, during the last menu read is not pressed through",
+          arguments: ["final_receiver_lost", "final_loop", "final_focus_moves", "final_background",
+                      "census_focus_moves", "census_background"])
+    func busSendRenewsItsRoutingProofAfterTheLastMenuRead(fault: String) async throws {
+        let p = try prepare(), probe = SendWriterProbe(p, withBus: true), f = p.f
+        probe.fault = fault
+        describeStrips(f)
+        let input = f.b.element(291_984)
+        f.b.setButton(input, description: "Bus 2", help: "Input slot. Choose the channel strip input source.",
+            x: 0, y: 120, width: 60, height: 20)
+        f.b.setChildren(input, [])
+        f.b.setChildren(f.strips[0], AXHelpers.getChildren(f.strips[0], runtime: f.logic.ax) + [input])
+        probe.injectAtModeMarkRead = 3
+        let body = try #require(sharedJSONObject(await probe.write(destination: "bus:1").message))
+        #expect(probe.busLookupFaultReached, "The change must be made by the last menu read")
+        if fault.hasPrefix("census_") { #expect(probe.pressesAtInjection == 0, "The change must land in the final census, before any press") }
+        #expect(body["state"] as? String == "C", "\(body)")
+        let expectedError = ["final_loop": "routing_cycle", "final_receiver_lost": "bus_has_no_receiver"][fault] ?? "stale_snapshot"
+        #expect(body["error"] as? String == expectedError)
+        #expect(!(try #require(body["write_attempted"] as? Bool)))
+        #expect(probe.pressed.isEmpty, "No destination may be pressed on a routing proof that a menu read invalidated")
+    }
+
+    // The dispatcher refuses before the channel is reached: an expired or unknown reference says what the channel's own
+    // stale refusals say, and never claims the call is safe to retry blindly.
+    @Test("An expired or unknown strip reference on a Send write carries the stale-sequence guidance")
+    func expiredReferenceRefusalCarriesTheStaleSequenceGuidance() async throws {
+        let params: [String: Value] = ["target_ref": .string("mix_expired_reference"), "ordinal": .int(1),
+            "destination": .object(["kind": .string("bus"), "number": .int(1)]),
+            "expected_current": .object(["kind": .string("stereo_output")]), "replace_existing": .bool(true)]
+        let result = await FeatureFlags.withAdr002TargetRefForTests(true) {
+            await MixerDispatcher.handle(command: "set_send_output_verified", params: params, router: ChannelRouter(),
+                cache: StateCache(), targetRegistry: TargetRegistry(), verifiedGate: VerifiedOpGate())
+        }
+        let body = try #require(sharedJSONObject(sharedToolText(result)))
+        #expect(body["state"] as? String == "C", "\(body)")
+        #expect(body["error"] as? String == "stale_target_reference")
+        #expect(!(try #require(body["write_attempted"] as? Bool)))
+        #expect(!(try #require(body["safe_to_retry"] as? Bool)))
+        #expect(try #require(body["hint"] as? String).contains("repeat only the step still needed"))
     }
 
     @Test(arguments: ["no_receiver", "loop", "dependency", "ambiguous", "late_receiver",
@@ -708,6 +799,18 @@ struct Issue291AssignedSendMenuTests {
         #expect(probe.pressed.isEmpty)
     }
 
+    @Test("A checked no-op on a Bus send passes although a peer input does not read")
+    func createAuxNoopPassesWithAnUnreadablePeerInput() async throws {
+        let p = try prepare(), probe = SendWriterProbe(p, withBus: true), f = p.f
+        probe.fault = "unreadable_input"
+        describeStrips(f)
+        probe.current = "Bus 1 → Aux 1"; probe.refresh()
+        let body = try #require(sharedJSONObject(await probe.write(destination: "bus:1", expected: "bus:1", createAux: true).message))
+        #expect(body["state"] as? String == "A", "\(body)")
+        #expect(!(try #require(body["changed"] as? Bool)))
+        #expect(probe.pressed.isEmpty)
+    }
+
     @Test("allow_create_aux is refused for anything but a Bus replacement")
     func createAuxIsRefusedForNonBusDestinations() async throws {
         let p = try prepare(), probe = SendWriterProbe(p, withBus: true)
@@ -746,7 +849,8 @@ struct Issue291AssignedSendMenuTests {
     // Logic Pro 13.0 rebuilds every strip element when it creates an Aux, so the peers are carried by their facts.
     @Test("Only the one Aux strip Logic created, reading the Bus, with every peer's facts held, verifies",
           arguments: ["created", "created_last", "nothing_added", "two_added", "peer_changed", "wrong_bus", "owner_moved", "no_input",
-                      "peer_unreadable", "baseline_incomplete", "peer_unreadable_slot"])
+                      "peer_unreadable", "baseline_incomplete", "peer_unreadable_slot", "occupied_peer_unread_values", "occupied_peer_no_display",
+                      "occupied_peer_no_bypass", "occupied_peer_no_level", "occupied_peer_complete"])
     func createdAuxStripAcceptsExactlyTheAuxLogicCreated(fault: String) throws {
         let f = try Issue291PhysicalStripReferenceTests.Fixture()
         defer { try? FileManager.default.removeItem(at: f.bundle) }
@@ -781,6 +885,16 @@ struct Issue291AssignedSendMenuTests {
             current = [owner, aux, peerA, peerB]
             let slot = Facts(description: "Audio 2", slots: [.init(ordinal: 0, state: .unreadable)], input: .noSlot)
             baseline[1] = slot; table[1].1 = slot
+        case "occupied_peer_unread_values":
+            current = [owner, aux, peerA, peerB]
+            let slot = Facts(description: "Audio 2", slots: [.init(ordinal: 0, state: .occupiedUnknownDestination)], input: .noSlot)
+            baseline[1] = slot; table[1].1 = slot
+        case "occupied_peer_no_display", "occupied_peer_no_bypass", "occupied_peer_no_level", "occupied_peer_complete":
+            current = [owner, aux, peerA, peerB]
+            let slot = Facts(description: "Audio 2", slots: [.init(ordinal: 0, state: .occupiedUnknownDestination, levelRaw: fault == "occupied_peer_no_level" ? nil : 0,
+                bypassed: fault == "occupied_peer_no_bypass" ? nil : false,
+                destinationDisplay: fault == "occupied_peer_no_display" ? nil : "Bus 3")], input: .noSlot)
+            baseline[1] = slot; table[1].1 = slot
         case "baseline_incomplete":
             current = [owner, aux, peerA, peerB]
             baseline[2] = Facts(description: "Stereo Out", slots: nil, input: .noSlot)
@@ -792,9 +906,9 @@ struct Issue291AssignedSendMenuTests {
         }
         let found = AccessibilityChannel.createdAuxStrip(current: current, baseline: baseline, ownerIndex: 0,
             renewedOwner: owner, bus: 1) { element in table.first { CFEqual($0.0, element) }?.1 ?? facts("?") }
-        if fault == "created" || fault == "created_last" {
+        if fault == "created" || fault == "created_last" || fault == "occupied_peer_complete" {
             let hit = try #require(found)
-            #expect(CFEqual(hit.strip, aux) && hit.index == (fault == "created" ? 1 : 3))
+            #expect(CFEqual(hit.strip, aux) && hit.index == (fault == "created_last" ? 3 : 1))
         } else { #expect(found == nil, "\(fault) must not verify an Aux") }
     }
 
