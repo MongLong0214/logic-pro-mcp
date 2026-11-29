@@ -95,7 +95,7 @@ def _release(tag, draft=False):
 
 def _run_network(formula_text, status, sums=None, stderr="", release_prep=False,
                  latest_tag=None, latest_status=None, source_version=None,
-                 source_status=404, draft=False, source_draft=False, padding=0, held=None):
+                 source_status=404, draft=False, source_draft=False, padding=0, env_extra=None):
     """Run the guard's NETWORK branch against a fake `gh`; return (exit code, output).
 
     No local sums argument, so the rule takes the branch that asks GitHub. The fake is what makes
@@ -136,10 +136,9 @@ def _run_network(formula_text, status, sums=None, stderr="", release_prep=False,
             env["FAKE_LATEST_STATUS"] = str(latest_status)
         if sums is not None:
             env["FAKE_SUMS"] = sums
-        if held is not None:
-            env["LPM_HELD_RELEASES"] = held
-        else:
-            env.pop("LPM_HELD_RELEASES", None)
+        env.pop("LPM_HELD_RELEASES", None)
+        if env_extra:
+            env.update(env_extra)
         if release_prep:
             env["LPM_FORMULA_RELEASE_PREPARATION"] = "1"
         proc = subprocess.run(["bash", str(GUARD)], capture_output=True, text=True, env=env)
@@ -288,10 +287,14 @@ def main():
                            source_status=404)
     check("held latest, newer source unreleased, passes", rc == 0,
           f"exit {rc}: {out.strip()[:200]}")
-    rc, out = _run_network(f319, 200, sums=good, latest_tag="v3.20.0", source_version="3.20.0",
-                           source_status=200, held="")
-    check("with nothing held the newest release must be the Formula's", rc == 1,
-          f"exit {rc}: {out.strip()[:200]}")
+    rc, out = _run_network(f319, 200, sums=good, latest_tag="v3.16.0", source_version="3.16.0",
+                           source_status=200)
+    check("a non-held newer latest still fails", rc == 1, f"exit {rc}: {out.strip()[:200]}")
+    # The pair is fixed in the script: an environment variable cannot add one.
+    f318 = _formula("3.18.0", GOOD)
+    rc, out = _run_network(f318, 200, sums=good, latest_tag="v3.20.0", source_version="3.20.0",
+                           source_status=200, env_extra={"LPM_HELD_RELEASES": "3.20.0:3.18.0"})
+    check("the environment cannot add a held pair", rc == 1, f"exit {rc}: {out.strip()[:200]}")
     f318 = _formula("3.18.0", GOOD)
     rc, out = _run_network(f318, 200, sums=good, latest_tag="v3.20.0", source_version="3.20.0",
                            source_status=200)

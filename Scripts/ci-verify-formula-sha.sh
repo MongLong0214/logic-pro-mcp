@@ -15,7 +15,7 @@
 #   ci-verify-formula-sha.sh <SHA256SUMS.txt>      # compare against a local file (used by the test)
 #
 # Test seams: LPM_GH_BIN, LPM_FORMULA_RETRY_DELAY, LPM_FORMULA_PATH,
-# LPM_SERVER_CONFIG_PATH and LPM_HELD_RELEASES. The local sums argument checks only checksum agreement.
+# LPM_SERVER_CONFIG_PATH. The local sums argument checks only checksum agreement.
 #
 # The Formula always names a published stable archive. During source release preparation
 # it may remain at the newest published version; once the source version is published,
@@ -35,7 +35,7 @@ ASSET="LogicProMCP-macOS-universal.tar.gz"
 # The Formula itself is still checked in full (published stable release, hash of its own artifact).
 # A pair only lifts "the Formula must be the newest release" and "the source release is published,
 # move the Formula"; any other Formula version (a rollback, say) or newer release keeps both rules.
-HELD_RELEASES="${LPM_HELD_RELEASES-3.20.0:3.19.0}"
+HELD_RELEASES="3.20.0:3.19.0"
 is_held() {  # is_held HELD DISTRIBUTED
   local pair
   for pair in $HELD_RELEASES; do [ "$pair" = "$1:$2" ] && return 0; done
