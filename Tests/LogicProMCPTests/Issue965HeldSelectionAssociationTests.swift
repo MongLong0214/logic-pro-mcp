@@ -940,6 +940,7 @@ struct Issue965HeldSelectionAssociationTests {
             builder.setFrame(source, x: 100, y: top, width: 100, height: 300)
         }
         var inputMenuHadOwnedClaim = false
+        var routingKnobReads = 0
         var inputSagaForwardVerified = false
         var inputInverseLeafObserved = false
         var inputInverseDocumentRead = false
@@ -6707,7 +6708,7 @@ struct Issue965HeldSelectionAssociationTests {
     // control or the foreground changes during the last reads.
     @Test("An Aux creation presses once its custody holds, and refuses a change in the last reads",
           arguments: [nil, "second_send_in_final_reads", "foreground_moves_in_final_reads", "clustered_peer",
-                      "clustered_peer_unread_knob"] as [String?])
+                      "clustered_peer_unread_knob", "census_level_changes"] as [String?])
     func auxCreationPressesOnlyWithItsFinalCustody(fault: String?) async throws {
         try await assertOccupiedSingleSendRenewal(fault, existingBus: true, sendGeometry: true, auxCreation: true)
     }
@@ -7553,6 +7554,17 @@ struct Issue965HeldSelectionAssociationTests {
                 }
             }
             f.routingReadResult = { element, attribute in
+                // The source's own raw level moves during the final routing census, on the 14th read of its knob after
+                // the third mode check mark read (the last one custody makes); identities,
+                // popup, focus and receiver stay as they were. The unchanged run reads it 15 times before the press (14 without the comparison).
+                if auxCreation, fault == "census_level_changes", f.routingModeMarkReads >= 3, f.routingDestinationPresses == 0,
+                   CFEqual(element, b.element(1_965_2624)), attribute == kAXValueAttribute as String {
+                    f.routingKnobReads += 1
+                    if f.routingKnobReads == 14, !f.routingLateScopeInjected {
+                        f.routingLateScopeInjected = true
+                        b.setAttribute(b.element(1_965_2624), kAXValueAttribute as String, 1)
+                    }
+                }
                 if auxCreation, fault == "clustered_peer_unread_knob", CFEqual(element, b.element(1_965_3104)),
                    attribute == kAXValueAttribute as String {
                     return .failure(.init(raw: AXError.cannotComplete.rawValue))
@@ -10244,6 +10256,8 @@ struct Issue965HeldSelectionAssociationTests {
                     #expect(!(try #require(body["write_attempted"] as? Bool)))
                     #expect(f.routingDestinationPresses == 0 && f.routingReplacement == nil)
                     #expect(!(try #require(body["safe_to_retry"] as? Bool)))
+                    // Nothing was created: the Mixer still has exactly its original strips.
+                    if fault == "census_level_changes" { #expect(b.makeAXRuntime().children(f.mixer).count == f.strips.count) }
                 }
                 #expect(!gate.isHeldByEntitledHolder())
                 return

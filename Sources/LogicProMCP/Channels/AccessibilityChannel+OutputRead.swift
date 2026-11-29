@@ -491,7 +491,10 @@ extension AccessibilityChannel {
                 case .unreadable: return false
                 case .occupiedUnknownDestination, .occupiedKnownDestination:
                     guard slot.destinationDisplay != nil, slot.bypassed != nil else { return false }
-                    if slot.levelRaw != nil || slot.levelDescription != nil { return true }
+                    // The level is evidence only as a finite raw reading: the display text is read separately, so a
+                    // peer whose raw read failed and whose display stayed the same would otherwise count as unchanged.
+                    // A clustered run has no per-slot level by design; its knobs, in order, stand for it.
+                    if slot.levelRaw != nil { return true }
                     return clusters.contains { $0.ordinals.contains(slot.ordinal) && $0.isRead }
                 }
             }
@@ -2413,7 +2416,7 @@ extension AccessibilityChannel {
                 //   (1) every read of the target and its menu (above)
                 //   (2) the original header and the live Send footprint and control
                 //   (3) the routing proof (receivers, cycle) for a Bus destination, which a menu read can change
-                //   (4) foreground, focus and popup custody
+                //   (4) foreground, focus and popup custody, then the protected Send values as the very last read
                 //   (5) the press, the very next call
                 if let reason = retainedAuthorityRefusal(lastStep: true) { return (.staleSnapshot, reason) }
                 let auxExpectedAtFootprint = extras["aux_creation_expected"] as? Bool
@@ -2445,6 +2448,12 @@ extension AccessibilityChannel {
                 guard writerMenuOwned() else {
                     return (.staleSnapshot,
                         "Foreground, focus, request ownership or popup custody changed during the final reads; nothing was selected.")
+                }
+                // The protected Send values (level, bypass, display of every slot) are the very last read: a census or
+                // custody read can coincide with a change of the source's own Send that identity-only custody does not
+                // see, and a value that cannot be read stops here too (the comparison is then not equal).
+                guard AXLogicProElements.sendSlotObservations(in: physical.strip, runtime: runtime.ax) == protectedSends else {
+                    return (.staleSnapshot, "The protected Send values changed or could not be read during the final reads; nothing was selected.")
                 }
                 return nil
             }

@@ -1108,6 +1108,48 @@ struct Issue291AssignedSendAsDumpedTests {
         }
     }
 
+    private final class RawReadSwitch: @unchecked Sendable {
+        private let lock = NSLock()
+        private var failing = false
+        var isFailing: Bool { lock.withLock { failing } }
+        func set(_ value: Bool) { lock.withLock { failing = value } }
+    }
+
+    /// SEND-PEER-01: an unclustered peer Send is complete only with a finite raw AXValue on both sides. The display text
+    /// is read separately; a failed raw read with an unchanged display must not stand for "level unchanged".
+    @Test("An unclustered peer whose raw level did not read is no evidence the Aux left it unchanged",
+          arguments: ["healthy", "raw_fails_in_baseline", "raw_fails_after_press"])
+    func unclusteredPeerNeedsItsRawLevelOnBothSides(case name: String) throws {
+        let builder = FakeAXRuntimeBuilder()
+        let peer = strip(assignedSendStripKo, builder: builder, id: 34_000)
+        let knob = try element(at: "14", role: kAXSliderRole as String, in: assignedSendStripKo, builder: builder, stripID: 34_000)
+        let owner = strip([], builder: builder, id: 34_900), aux = strip([], builder: builder, id: 34_950)
+        builder.setAttribute(peer, kAXDescriptionAttribute as String, "Audio 2")
+        builder.setAttribute(owner, kAXDescriptionAttribute as String, "Audio 1")
+        builder.setAttribute(aux, kAXDescriptionAttribute as String, "Aux 1")
+        let raw = RawReadSwitch()
+        let runtime = builder.makeAXRuntime(attributeValueResultHandler: { node, attribute in
+            guard raw.isFailing, CFEqual(node, knob), attribute == kAXValueAttribute as String else { return nil }
+            return .failure(.init(raw: AXError.cannotComplete.rawValue))
+        }, setAttributeHandler: nil, performActionHandler: nil)
+        raw.set(name == "raw_fails_in_baseline")
+        let baseline = AccessibilityChannel.stripFacts(of: peer, runtime: runtime)
+        let occupied = try #require(baseline.slots).filter { $0.state == .occupiedUnknownDestination }
+        #expect(occupied.count == 1 && occupied[0].destinationDisplay != nil && occupied[0].bypassed != nil)
+        #expect(baseline.isComplete == (name != "raw_fails_in_baseline"), "\(name): \(baseline)")
+        raw.set(name != "healthy")
+        let ownerFacts = AccessibilityChannel.StripFacts(description: "Audio 1", slots: [], input: .noSlot)
+        let auxFacts = AccessibilityChannel.StripFacts(description: "Aux 1", slots: [], input: .source("Bus 1"))
+        let found = AccessibilityChannel.createdAuxStrip(current: [owner, aux, peer],
+            baseline: [ownerFacts, baseline], ownerIndex: 0, renewedOwner: owner, bus: 1) { (element: AXUIElement) -> AccessibilityChannel.StripFacts in
+            if CFEqual(element, aux) { return auxFacts }
+            if CFEqual(element, owner) { return ownerFacts }
+            return AccessibilityChannel.stripFacts(of: element, runtime: runtime)
+        }
+        if name == "healthy" { #expect(try #require(found).index == 1) }
+        else { #expect(found == nil, "\(name) must not verify an Aux (no State A)") }
+    }
+
     private func multipleAssignedStrip(_ builder: FakeAXRuntimeBuilder, id: Int) throws -> (
         strip: AXUIElement, groups: [AXUIElement], knobs: [AXUIElement], children: [AXUIElement]
     ) {

@@ -180,12 +180,23 @@ struct Issue291AssignedSendMenuTests {
             let ax = f.b.makeAXRuntime(appElement:f.app,
                 attributeValueResultHandler: { [self] node, attribute in
                     // Inside the final routing census: after the last menu read, the first read of the receiver's input.
-                    if fault == "census_focus_moves" || fault == "census_background", modeMarkReads >= injectAtModeMarkRead,
+                    // After the census injection the source's own knob stops reading: a protected value that cannot be read.
+                    if fault == "census_level_unreadable", pressesAtInjection != nil, CFEqual(node, p.knob),
+                       attribute == kAXValueAttribute as String {
+                        return .failure(.init(raw: AXError.cannotComplete.rawValue))
+                    }
+                    if ["census_focus_moves", "census_background", "census_level_changes", "census_level_unreadable"].contains(fault ?? ""),
+                       modeMarkReads >= injectAtModeMarkRead,
                        pressesAtInjection == nil, CFEqual(node, f.b.element(291_983)) {
                         busLookupFaultReached = true
                         pressesAtInjection = pressed.count
                         if fault == "census_background" {
                             f.b.setAttribute(f.app, kAXFrontmostAttribute as String, false)
+                        } else if fault == "census_level_changes" {
+                            // Identities, popup, focus and receiver unchanged: only the source's own raw level moves.
+                            f.b.setAttribute(p.knob, kAXValueAttribute as String, 1)
+                        } else if fault == "census_level_unreadable" {
+                            // Handled by the read failure above.
                         } else {
                             let editor = f.b.element(291_977)
                             f.b.setRole(editor, kAXTextFieldRole as String); f.b.setChildren(editor, [])
@@ -612,7 +623,7 @@ struct Issue291AssignedSendMenuTests {
 
     @Test("A receiver that is lost or looped, or focus or foreground that is lost, during the last menu read is not pressed through",
           arguments: ["final_receiver_lost", "final_loop", "final_focus_moves", "final_background",
-                      "census_focus_moves", "census_background"])
+                      "census_focus_moves", "census_background", "census_level_changes", "census_level_unreadable"])
     func busSendRenewsItsRoutingProofAfterTheLastMenuRead(fault: String) async throws {
         let p = try prepare(), probe = SendWriterProbe(p, withBus: true), f = p.f
         probe.fault = fault
