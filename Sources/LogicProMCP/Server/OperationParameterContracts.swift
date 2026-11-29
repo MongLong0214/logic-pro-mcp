@@ -281,6 +281,7 @@ extension OperationRegistry {
                 "destination": .enforced(.object, .object(["kind": "physical", "ports": .array([.int(3), .int(4)])])),
                 "expected_current": .enforced(.object, .object(["kind": "stereo_output"])),
                 "replace_existing": .enforced(.boolean, .bool(true)),
+                "allow_create_aux": .enforced(.boolean, .bool(false)),
             ], required: [["target_ref"], ["ordinal"], ["destination"], ["expected_current"], ["replace_existing"]]),
 
             // logic_navigate

@@ -1555,6 +1555,11 @@ extension AccessibilityChannel {
                     && Self.samePosition(vertical, other.vertical)
             }
 
+            /// Scroll positions only: strips added to the Mixer move every frame after them.
+            func hasSameScrollPosition(as other: Self) -> Bool {
+                Self.samePosition(horizontal, other.horizontal) && Self.samePosition(vertical, other.vertical)
+            }
+
             static func samePosition(_ lhs: MixerViewportPosition?, _ rhs: MixerViewportPosition?) -> Bool {
                 switch (lhs, rhs) {
                 case (.none, .none): return true
