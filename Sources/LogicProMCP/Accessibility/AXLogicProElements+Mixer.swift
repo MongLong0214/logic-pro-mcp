@@ -697,14 +697,10 @@ extension AXLogicProElements {
         // Legacy IDs, unknown reads, other roles and deeper subtrees retain Help.
         let controlRoles = Self.leafControlRoles
         let scalarLeafRoles = Self.scalarLeafRoles
-        // The leaf-forest walk below reads each control and its leaves once; when it completes,
-        // those are the nodes the visit loop would re-read, so they are accounted for, not revisited.
-        var leafForest: [AXUIElement] = []
         var hasOnlyControlLeaves = false
         if requiresCompleteAbsence, !sawIncompleteAbsence, !canBeEmptyLegacyMixer, depth < maximumDepth,
            let observedChildren, observedChildren.count <= remainingNodes {
             hasOnlyControlLeaves = true
-            leafForest = observedChildren
             var remainingLeafNodes = remainingNodes - observedChildren.count
             for child in observedChildren {
                 try check()
@@ -729,7 +725,6 @@ extension AXLogicProElements {
                         hasOnlyControlLeaves = false; break
                     }
                     remainingLeafNodes -= grandchildren.count
-                    leafForest.append(contentsOf: grandchildren)
                     for grandchild in grandchildren {
                         try check()
                         let grandRead = roleAndChildrenIfRead(grandchild, runtime: runtime, permittingRead: { (try? check()) != nil })
@@ -808,20 +803,6 @@ extension AXLogicProElements {
             }
         }
 
-        // Pruning (see `leafForest`): when the look-ahead read every child as a leaf control (a slider
-        // only with scalar leaves, all childless), no node below this one can be a Mixer candidate:
-        // a candidate needs a Group, ScrollArea or LayoutArea role, and each of these was read, at
-        // this census, as a leaf control role with no children. Their own metadata could not change
-        // that, so re-reading them would add no fact. They still spend the node budget the visit
-        // would have spent, and a cycle or a short budget falls back to the full visit.
-        if hasOnlyControlLeaves, !leafForest.isEmpty, leafForest.count <= remainingNodes,
-           decidingChildren.map({ $0.count == observedChildren?.count }) == true,
-           !leafForest.contains(where: { node in
-               CFEqual(node, element) || ancestors.contains(where: { CFEqual($0, node) })
-           }) {
-            remainingNodes -= leafForest.count
-            return false
-        }
         for child in children {
             if try collectMixerAreaCandidates(
                 child,
@@ -848,7 +829,7 @@ extension AXLogicProElements {
 
     private static let leafControlRoles = [kAXRadioButtonRole, kAXSplitterRole, kAXDisclosureTriangleRole,
         kAXCheckBoxRole, kAXButtonRole, kAXSliderRole, kAXTextFieldRole, kAXStaticTextRole,
-        kAXValueIndicatorRole, kAXPopUpButtonRole, kAXMenuButtonRole] as [String]
+        kAXValueIndicatorRole] as [String]
     private static let scalarLeafRoles = [kAXValueIndicatorRole, kAXSliderRole, kAXStaticTextRole] as [String]
 
     static func isMixerContainerRole(_ role: String?) -> Bool {

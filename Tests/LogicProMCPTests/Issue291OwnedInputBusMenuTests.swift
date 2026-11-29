@@ -406,7 +406,10 @@ struct Issue291OwnedInputBusMenuTests {
         f.onChildrenResultRead = { node in
             if state == "final_document", probe.freshPlayReads >= 5, CFEqual(node, f.strips[0]) {
                 probe.postFreshStripReads += 1
-                if probe.postFreshStripReads == 8 {
+                // The drift must land after the fresh-transport receipt completed and before its publication check. The
+                // census now batches its leaf look-ahead (fewer typed child reads), which moved that window from
+                // the 8th strip read to reads 9-14; 11 is its middle.
+                if probe.postFreshStripReads == 11 {
                     probe.finalDriftInjected = true
                     f.b.setAttribute(f.window, kAXDocumentAttribute as String, "file:///foreign.logicx")
                 }

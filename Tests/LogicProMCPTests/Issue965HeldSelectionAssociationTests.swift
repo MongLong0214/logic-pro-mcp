@@ -748,6 +748,8 @@ struct Issue965HeldSelectionAssociationTests {
         var routingMainOutputPresses = 0
         var canonicalOutputCaptureSelectionCount = 0
         var routingBeforeSendMenuOpens = 0
+        /// Presses of the original Send list control (each opens its menu), counted for the level write.
+        var routingLevelMenuPresses = 0
         var routingDecidingSendFaultInjected = false
         var routingDecidingLeafActionsRead = false
         var routingDecidingModeRead = false
@@ -7371,6 +7373,7 @@ struct Issue965HeldSelectionAssociationTests {
                     if f.routingInputReadRenewed, f.routingDestinationPresses == 1 {
                         f.routingInverseRenewedSendMenuOpens += 1
                     }
+                    f.routingLevelMenuPresses += 1
                     if captureInputReadScope != nil, !f.routingInputReadRenewalArmed {
                         f.routingOutputOpenDiscoveryStart = f.coupledGuardPopulationScans
                     }
@@ -9305,6 +9308,7 @@ struct Issue965HeldSelectionAssociationTests {
                     #expect(f.routingLevelWrites.count == 2 && f.routingLevelCommits == 2)
                     return
                 }
+                f.routingLevelMenuPresses = 0
                 let result = await LogicProServer.runWithDeadline(tool: "logic_mixer", command: "set_send_level_verified",
                     commandParams: params, mutationGate: gate) {
                     if ["expired_deadline", "lost_gate", "deferred_cancel", "return_window_gate"].contains(levelMode ?? "") {
@@ -9391,6 +9395,10 @@ struct Issue965HeldSelectionAssociationTests {
                 }
                 #expect(f.routingLevelWrites == [desired] && f.routingLevelClicks == [1, 2] && f.routingLevelCommits == 1)
                 #expect(f.routingDestinationPresses == 0 && f.routingBypassPresses == 0)
+                if levelMode == "roundtrip" {
+                    #expect(f.routingLevelMenuPresses == 2,
+                        "one menu read before the write (route and checks baseline) and one after it; the deciding re-read does not press")
+                }
                 let inverse = params.merging(["level_db": Value.string("-∞"), "expected_current": .string(minus95 ? "-95" : "-6")]) { _, new in new }
                 let restored = await LogicProServer.runWithDeadline(tool: "logic_mixer", command: "set_send_level_verified",
                     commandParams: inverse, mutationGate: gate) { await set(dependencies, inverse) }

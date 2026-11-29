@@ -79,6 +79,9 @@ extension AccessibilityChannel {
             return true
         }
         func custody(allowingLevelChange: Bool = false, pairingSecondClick: Bool = false) -> Bool {
+            // Every custody proof follows reads the write path decides on (hit test, frame, focus,
+            // editor field), so each one is its own census, never one served from an earlier proof.
+            AXCensusScope.boundary()
             guard (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
                   let pid = runtime.logicProPID(), runtime.focusedApplicationPID() == pid,
                   pairingSecondClick ? pairedClickWindowHeld() : before.physical.currentIndex(runtime: runtime) != nil,

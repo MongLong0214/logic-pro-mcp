@@ -114,7 +114,8 @@ struct Issue965MixerPresentationWitnessTests {
                 return base.attributeValueResult!(element, attribute)
             }, attributeValuesResult: { element, requested in
                 _ = batches.next()
-                #expect(requested == attributes, "Help must remain a separately guarded read")
+                #expect(requested == attributes || requested == [kAXRoleAttribute as String, kAXChildrenAttribute as String],
+                        "Help must remain a separately guarded read; a leaf look-ahead asks only role and children")
                 if fault == "cancel" || fault == "null" {
                     if fault == "cancel" { stopped?.observe(stop: true) }
                     // Null would require individual status reads without a cutoff.
@@ -165,8 +166,8 @@ struct Issue965MixerPresentationWitnessTests {
             runtime: batchedCensusRuntime(fixture, batches: batches, singles: singles, help: help,
                 childReads: childReads, noncandidateHelp: noncandidateHelp), requiresCompleteAbsence: true)
         #expect(CFEqual(try #require(result.binding).mixer, fixture.layout))
-        #expect(childReads.count == help.count + fixture.modeControls.count + fixture.filterControls.count,
-            "Performed Help keeps its deciding census; observed control leaves also require a typed child read")
+        #expect(childReads.count == help.count,
+            "Performed Help keeps its deciding census; the leaf look-ahead's child read rides in its role batch")
         #expect(noncandidateHelp.count == 0)
         #expect(batches.count > help.count)
         #expect(fixture.builder.setCalls.isEmpty && fixture.builder.actionCalls.isEmpty)
@@ -956,6 +957,109 @@ struct Issue965MixerPresentationWitnessTests {
         }
         #expect(stopped.isStopped && stopped.laterReads == 0)
         #expect(fixture.builder.setCalls.isEmpty && fixture.builder.actionCalls.isEmpty)
+    }
+
+    // MARK: send-path latency: the census reads a leaf forest once, and one census serves a stretch
+
+    private final class RequestLog: @unchecked Sendable {
+        private let lock = NSLock()
+        private var rows: [(AXUIElement, [String])] = []
+        func add(_ element: AXUIElement, _ attributes: [String]) { lock.withLock { rows.append((element, attributes)) } }
+        func requests(for element: AXUIElement) -> [[String]] {
+            lock.withLock { rows.filter { CFEqual($0.0, element) }.map { $0.1 } }
+        }
+    }
+
+    private func loggingRuntime(_ fixture: Fixture, log: RequestLog, counters: (Counter, Counter, Counter)) -> AXLogicProElements.Runtime {
+        let base = batchedCensusRuntime(fixture, batches: counters.0, singles: counters.1, help: counters.2)
+        let ax = base.ax
+        let observed = AXHelpers.Runtime(axApp: ax.axApp, attributeValue: ax.attributeValue,
+            attributeIsSettable: ax.attributeIsSettable, setAttributeValue: ax.setAttributeValue,
+            children: ax.children, performAction: ax.performAction, childCount: ax.childCount,
+            actionNames: ax.actionNames, actionNamesResult: ax.actionNamesResult, childrenResult: ax.childrenResult,
+            attributeValueResult: ax.attributeValueResult,
+            attributeValuesResult: { element, requested in
+                log.add(element, requested)
+                return ax.attributeValuesResult!(element, requested)
+            })
+        return AXLogicProElements.Runtime(logicProPID: { 4242 }, ax: observed,
+            executeAppleScript: { _ in .error("fixture forbids scripts") })
+    }
+
+    /// The look-ahead asks a control for its role and children in ONE message (it used to be two),
+    /// and the deciding walk still reads every node afresh with the five-attribute batch.
+    @Test func theLeafLookAheadIsOneMessageAndTheWalkStillRereadsEveryNode() throws {
+        let fixture = Fixture(), log = RequestLog()
+        let runtime = loggingRuntime(fixture, log: log, counters: (Counter(), Counter(), Counter()))
+        let result = try AXLogicProElements.mixerPopulationAreaLookup(in: fixture.window,
+            runtime: runtime, requiresCompleteAbsence: true)
+        #expect(CFEqual(try #require(result.binding).mixer, fixture.layout))
+        let five = [kAXRoleAttribute, kAXIdentifierAttribute, kAXDescriptionAttribute,
+                    kAXTitleAttribute, kAXChildrenAttribute] as [String]
+        for control in fixture.modeControls + fixture.filterControls {
+            let requests = log.requests(for: control)
+            #expect(requests.contains([kAXRoleAttribute as String, kAXChildrenAttribute as String]))
+            #expect(requests.contains(five), "each node is still observed again by the deciding walk")
+        }
+    }
+
+    /// Inside one scope a second proof of the same held binding is served; any boundary, or a deciding
+    /// read, makes the next one a fresh census; outside a scope nothing is ever served.
+    @Test func oneCensusServesTheStretchBetweenTwoBoundaries() throws {
+        let fixture = Fixture(), batches = Counter(), singles = Counter(), help = Counter()
+        fixture.builder.setAttribute(fixture.app, kAXWindowsAttribute as String, [fixture.window])
+        fixture.builder.setAttribute(fixture.window, kAXDocumentAttribute as String, "file:///tmp/HeldMixer.logicx")
+        let runtime = batchedCensusRuntime(fixture, batches: batches, singles: singles, help: help)
+        let strip = try #require(AXHelpers.getChildren(fixture.layout, runtime: runtime.ax).first)
+        let source = AXMixerStripBinding.Binding(window: fixture.window, mixer: fixture.layout,
+            strip: strip, document: "file:///tmp/HeldMixer.logicx")
+
+        #expect(source.currentIndex(runtime: runtime) == 0)
+        let outside = batches.count
+        #expect(source.currentIndex(runtime: runtime) == 0)
+        #expect(batches.count > outside, "no scope: every proof is its own census")
+
+        AXCensusScope.$current.withValue(AXCensusScope()) {
+            #expect(source.currentIndex(runtime: runtime) == 0)
+            let first = batches.count
+            #expect(source.currentIndex(runtime: runtime) == 0)
+            #expect(batches.count == first, "same stretch: served, no new census")
+
+            _ = runtime.ax.performAction(fixture.layout, kAXPressAction as String)
+            #expect(source.currentIndex(runtime: runtime) == 0)
+            let afterPress = batches.count
+            #expect(afterPress > first, "an AX action is a boundary")
+
+            AXCensusScope.decided()
+            #expect(source.currentIndex(runtime: runtime) == 0)
+            #expect(batches.count > afterPress, "a deciding read must be followed by a fresh census")
+
+            let settled = batches.count
+            _ = runtime.ax.setAttributeValue(fixture.layout, kAXValueAttribute as String, 1 as NSNumber)
+            #expect(source.currentIndex(runtime: runtime) == 0)
+            #expect(batches.count > settled, "an attribute write is a boundary")
+
+            let beforeEvent = batches.count
+            AXCensusScope.boundary()
+            #expect(source.currentIndex(runtime: runtime) == 0)
+            #expect(batches.count > beforeEvent, "a posted event or cleanup boundary invalidates")
+        }
+    }
+
+    /// A census that was started before a boundary must not be served after it.
+    @Test func aCensusThatSpannedABoundaryIsNeverServed() throws {
+        let fixture = Fixture()
+        let scope = AXCensusScope()
+        let started = AXCensusScope.generationNow
+        AXCensusScope.boundary()
+        scope.record(window: fixture.window, mixer: fixture.layout, strip: fixture.owner,
+                     document: "d", index: 0, startedAt: started)
+        #expect(scope.served(window: fixture.window, mixer: fixture.layout, strip: fixture.owner, document: "d") == nil)
+        scope.record(window: fixture.window, mixer: fixture.layout, strip: fixture.owner,
+                     document: "d", index: 3, startedAt: AXCensusScope.generationNow)
+        #expect(scope.served(window: fixture.window, mixer: fixture.layout, strip: fixture.owner, document: "d") == 3)
+        #expect(scope.served(window: fixture.window, mixer: fixture.layout, strip: fixture.owner, document: "other") == nil,
+                "a different document is a different binding")
     }
 
     private func actualFocusReader(
