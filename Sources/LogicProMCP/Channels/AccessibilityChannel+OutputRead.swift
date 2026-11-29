@@ -416,7 +416,15 @@ extension AccessibilityChannel {
         let creating = params["replace_existing"] == "false" && params["expected_current"] == "no_send"
             && params["destination"] == OutputAssignment.stereoOutput.token
         let expected = params["expected_current"].flatMap(OutputAssignment.init(token:))
-        guard params.keys.allSatisfy({ ["destination", "expected_current", "replace_existing", "send_ordinal"].contains($0) }),
+        let createAux = params["allow_create_aux"] == "true"
+        if params["allow_create_aux"] != nil {
+            guard createAux, !creating, case .bus? = params["destination"].flatMap(OutputAssignment.init(token:)) else {
+                return .error(HonestContract.encodeStateC(error: .invalidParams,
+                    hint: "allow_create_aux:true applies only to replacing an occupied send with a Bus destination.",
+                    extras: ["operation": "mixer.set_send_output_verified", "write_attempted": false]))
+            }
+        }
+        guard params.keys.allSatisfy({ ["destination", "expected_current", "replace_existing", "send_ordinal", "allow_create_aux"].contains($0) }),
               creating || params["replace_existing"] == "true", let ordinal = params["send_ordinal"].flatMap(Int.init), ordinal >= 0,
               params["destination"] == "no_send" || params["destination"].flatMap(OutputAssignment.init(token:)).map(isSink) == true,
               creating || expected.map(isSink) == true,
@@ -444,9 +452,60 @@ extension AccessibilityChannel {
         } else { creation = nil }
         return await getCheckedRoutingDestination(params: [:], sendOrdinal: ordinal,
             runtime: runtime, timing: timing, sendReplacement: .init(expected: expected,
-                destination: params["destination"].flatMap(OutputAssignment.init(token:)), creation: creation),
+                destination: params["destination"].flatMap(OutputAssignment.init(token:)), creation: creation,
+                createAux: createAux),
             observingPeerHeaders: SendRemovalSagaAdapter.checkedReadPeerHeaders,
             readingOriginalScope: SendRemovalSagaAdapter.checkedReadRenewal?.observation).result
+    }
+
+    /// What a strip says about itself that a Send write does not touch. Logic Pro 13.0 rebuilds every strip's AX
+    /// element when it creates an Aux, so these facts, not element identity, are what carries a peer across.
+    struct StripFacts: Equatable, Sendable {
+        let description: String?
+        let slots: [SendSlotObservation]?
+        let input: AXLogicProElements.InputSlotReading?
+
+        /// Every fact read. A fact that did not read is not a fact that did not change, so an incomplete peer
+        /// can neither be the baseline nor stand for its own preservation.
+        var isComplete: Bool {
+            guard description != nil, let slots, slots.allSatisfy({ $0.state != .unreadable }),
+                  let input, input != .unreadable else { return false }
+            return true
+        }
+    }
+
+    static func stripFacts(of strip: AXUIElement, runtime: AXHelpers.Runtime) -> StripFacts {
+        StripFacts(description: AXHelpers.getAttribute(strip, kAXDescriptionAttribute as String, runtime: runtime) as String?,
+            slots: AXLogicProElements.sendSlotObservations(in: strip, runtime: runtime),
+            input: AXLogicProElements.inputSlotReading(in: strip, runtime: runtime))
+    }
+
+    /// The Aux strip Logic created for an unused Bus, found in `current` (the population after the press): the
+    /// renewed owner is exactly `current[baseline owner position]` once the one added strip is taken out, every
+    /// other strip repeats its pre-press facts in order, and the added strip itself reads `bus` as its input.
+    /// Nil for any other shape (nothing added, two added, a peer changed, a second candidate), so it never verifies
+    /// an Aux that did not appear. Peer element identity is not available here; see `StripFacts`.
+    static func createdAuxStrip(current: [AXUIElement], baseline: [StripFacts], ownerIndex: Int,
+        renewedOwner: AXUIElement, bus: Int, facts: (AXUIElement) -> StripFacts)
+        -> (index: Int, strip: AXUIElement)? {
+        guard current.count == baseline.count + 1, baseline.indices.contains(ownerIndex),
+              baseline.indices.allSatisfy({ $0 == ownerIndex || baseline[$0].isComplete }),
+              current.filter({ CFEqual($0, renewedOwner) }).count == 1 else { return nil }
+        var matches: [Int] = []
+        for added in current.indices where !CFEqual(current[added], renewedOwner) {
+            var rest = current
+            rest.remove(at: added)
+            guard CFEqual(rest[ownerIndex], renewedOwner) else { continue }
+            let peersHeld = rest.indices.allSatisfy { index in
+                guard index != ownerIndex else { return true }
+                let read = facts(rest[index])
+                return read.isComplete && read == baseline[index]
+            }
+            guard peersHeld, busNumber(feeding: facts(current[added]).input) == bus else { continue }
+            matches.append(added)
+        }
+        guard matches.count == 1 else { return nil }
+        return (matches[0], current[matches[0]])
     }
 
     /// Invocation-local immutable AX handles. Sendability grants no action
@@ -467,6 +526,8 @@ extension AccessibilityChannel {
         /// Fresh current native empty control, not a removed-send capsule.
         var creation: FreshSendCreation? = nil
         var modeChange: SendModeChange? = nil
+        /// The caller's opt-in to the Aux strip Logic creates for a Bus no strip reads as its input.
+        var createAux = false
     }
 
     private struct SendModeChange: Sendable {
@@ -1036,6 +1097,13 @@ extension AccessibilityChannel {
             (!inputBusOnly || ownerBoundaryStillCurrent(ownedPopup: ownedPopup))
                 && sourceFactsCurrent() && ownerBoundaryStillCurrent(ownedPopup: ownedPopup)
         }
+        /// The peers' facts as the last bus check read them: the one baseline an Aux is verified against, and the
+        /// one the receiver-absence decision was made from. A later check that reads different peers refuses.
+        final class AuxEvidence: @unchecked Sendable {
+            var facts: [StripFacts]?
+            var ownerIndex: Int?
+        }
+        let auxEvidence = AuxEvidence()
         func sendBusFailure() -> (HonestContract.FailureError, String, [String: Any])? {
             guard let request = sendReplacement, case .bus(let number) = request.destination else { return nil }
             guard let census = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: physical.mixer, runtime: runtime.ax),
@@ -1043,9 +1111,44 @@ extension AccessibilityChannel {
                   let index = census.strips.firstIndex(where: { CFEqual($0, physical.strip) }) else {
                 return (.staleTargetReference, "The bus check lost its original physical source and complete population", [:])
             }
-            switch busCheck(into: number, from: index, strips: census.strips, runtime: runtime.ax) {
+            // An Aux is only ever created by a destination write; a checked no-op needs none of this evidence.
+            guard request.createAux, request.destination != request.expected else {
+                switch busCheck(into: number, from: index, strips: census.strips, runtime: runtime.ax,
+                    creatingAux: request.createAux) {
+                case .receivers(let receivers):
+                    extras["bus_receivers"] = receivers
+                    extras["aux_creation_expected"] = false
+                    return nil
+                case .refused(let error, let hint, let facts): return (error, hint, facts)
+                }
+            }
+            // ONE snapshot of every strip: the receiver decision reads its inputs, the baseline is these same
+            // values, and a later check must read the same peers or refuse.
+            let read = census.strips.map { stripFacts(of: $0, runtime: runtime.ax) }
+            var peerInputs: [Int: AXLogicProElements.InputSlotReading] = [:]
+            for peer in read.indices where peer != index { peerInputs[peer] = read[peer].input ?? .unreadable }
+            switch busCheck(into: number, from: index, strips: census.strips, runtime: runtime.ax,
+                creatingAux: true, peerInputs: peerInputs) {
             case .receivers(let receivers):
                 extras["bus_receivers"] = receivers
+                // No strip reads this Bus and the caller allowed it: Logic creates the receiving Aux itself.
+                extras["aux_creation_expected"] = receivers.isEmpty
+                if receivers.isEmpty {
+                    let unread = read.indices.filter { $0 != index && !read[$0].isComplete }
+                    guard unread.isEmpty else {
+                        return (.routingDependencyUnknown, "A peer strip did not read completely (its description, Sends "
+                            + "or input), so what Logic's new Aux leaves unchanged cannot be established",
+                            ["strips_not_read": unread])
+                    }
+                    // Any earlier check, whatever it decided, must have read these same peers.
+                    if let prior = auxEvidence.facts {
+                        guard prior.count == read.count, auxEvidence.ownerIndex == index,
+                              read.indices.allSatisfy({ $0 == index || read[$0] == prior[$0] }) else {
+                            return (.staleSnapshot, "A peer strip changed between the two bus checks", [:])
+                        }
+                    }
+                }
+                auxEvidence.facts = read; auxEvidence.ownerIndex = index
                 return nil
             case .refused(let error, let hint, let facts): return (error, hint, facts)
             }
@@ -2047,8 +2150,40 @@ extension AccessibilityChannel {
                     && menuOwned(preservingOriginalLabel: preservingOriginalLabel)
                     && writerContextCurrent(ownedPopup: root, preservingOriginalLabel: preservingOriginalLabel)
             }
+            /// A write that Logic 13 answers by retiring the source needs the original-header association to finish,
+            /// so a pair that is present but whose Arrange header has retired, or a removal whose footprint is not
+            /// one empty and one occupied Send, is refused before anything is selected. A missing pair is the
+            /// dispatcher's refusal; callers that supply none keep their own custody rules.
+            func retainedAuthorityRefusal(lastStep: Bool = false) -> String? {
+                guard request.modeChange == nil, request.restoration == nil, request.occupiedInverse == nil,
+                      request.destination == nil || request.creation != nil || request.destination != request.expected
+                else { return nil }
+                if let pair = AXMixerStripBinding.outputAssociation {
+                    guard pair.strip.matches(physical), pair.track.currentIndex() != nil else {
+                        return "The send's retained original-header association no longer holds (its Arrange header or "
+                            + "source was retired); nothing was selected."
+                    }
+                }
+                if lastStep, extras["aux_creation_expected"] as? Bool == true {
+                    // Post-press renewal needs the singleton source footprint and the pre-press layout.
+                    guard singleton != nil else {
+                        return "An Aux is created only from a source with exactly one occupied Send and a complete empty-slot footprint; nothing was selected."
+                    }
+                    guard sendMixerGeometry != nil else {
+                        return "The Mixer layout before the press was not captured, so the new Aux's effect on it could not be verified; nothing was selected."
+                    }
+                }
+                if request.destination == nil {
+                    guard let protectedSends, protectedSends.count == 2,
+                          protectedSends.filter({ $0.state == .observedEmpty }).count == 1,
+                          protectedSends.filter({ $0.state == .occupiedUnknownDestination }).count == 1 else {
+                        return "A removal needs exactly one empty and one occupied Send observed on this strip; nothing was selected."
+                    }
+                }
+                return nil
+            }
             func writeBoundary() -> Bool {
-                guard writerMenuOwned(), let population, let protectedSends,
+                guard retainedAuthorityRefusal() == nil, writerMenuOwned(), let population, let protectedSends,
                       let fresh = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: physical.mixer, runtime: runtime.ax)?.strips,
                       fresh.count == population.count, zip(fresh, population).allSatisfy({ CFEqual($0, $1) }),
                       AXLogicProElements.sendSlotObservations(in: physical.strip, runtime: runtime.ax) == protectedSends,
@@ -2094,6 +2229,7 @@ extension AccessibilityChannel {
             guard dataOwned, expectedCheckedBefore() else {
                 return closeBeforeRefusal(.staleSnapshot, "Checked current send did not agree with expected_current; no destination was pressed.")
             }
+            if let reason = retainedAuthorityRefusal() { return closeBeforeRefusal(.staleSnapshot, reason) }
             let slotState = request.restoration?.before ?? protectedSends?.first(where: { $0.ordinal == sendOrdinal })
             guard let population, let protectedSends,
                   request.creation != nil || (slotState?.bypassed != nil && slotState?.levelRaw?.isFinite == true),
@@ -2224,6 +2360,8 @@ extension AccessibilityChannel {
                     return closeBeforeRefusal(.staleSnapshot, "Checked Send mode or protected pan state changed at the final boundary; no Send leaf was pressed.")
                 }
             }
+            // The last step: the header and footprint the finish needs are checked after every deciding menu read.
+            if let reason = retainedAuthorityRefusal(lastStep: true) { return closeBeforeRefusal(.staleSnapshot, reason) }
             extras["write_attempted"] = true; extras["menu_path"] = path
             _ = AXHelpers.performActionResult(item, kAXPressAction as String, runtime: runtime.ax)
             // Only the attempted destination press may change this display label.
@@ -2310,6 +2448,7 @@ extension AccessibilityChannel {
             // replacement Send on a surviving source.
             let survivingDestination = observingChange && contextAfterPress && controlAfterPress
                 && axPopupAbsent && cgPopupAbsent && sameOriginalSendControl()
+            let auxExpected = extras["aux_creation_expected"] as? Bool == true
             if observingChange || !(contextAfterPress && controlAfterPress && axPopupAbsent && cgPopupAbsent) {
                 // Diagnostic reads of the retained originals only; a readable
                 // replacement or a zero AX status never restores action authority.
@@ -2356,6 +2495,7 @@ extension AccessibilityChannel {
                     runtime: runtime, selectedHeaderRequired: false,
                     sourceDisposition: originalCount == 0 ? .retiredOriginal : .survivingOriginal,
                     restoringMixerGeometry: sendMixerGeometry,
+                    addedStrips: auxExpected ? 1 : 0,
                     observingPeerHeaders: request.occupiedInverse != nil ? [] : observingPeerHeaders)
                 extras["ui_effects"] = ["navigation_performed": renewal.effects.navigationPerformed,
                     "attempted": renewal.effects.attempted, "changed": renewal.effects.changed,
@@ -2365,10 +2505,23 @@ extension AccessibilityChannel {
                 }
                 let renewedOwner = source.pair.strip
                 var verifiedPopulation: [AXUIElement]?
+                var createdAux: (index: Int, strip: AXUIElement)?
                 func populationPreserved() -> Bool {
                     guard let current = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: physical.mixer,
                         runtime: runtime.ax)?.strips else { return false }
                     let expected = population.map { CFEqual($0, physical.strip) ? renewedOwner.strip : $0 }
+                    if auxExpected {
+                        // Exactly one strip Logic created; every other strip repeats its pre-press facts, in order.
+                        guard let baseline = auxEvidence.facts, case .bus(let bus)? = request.destination,
+                              let ownerIndex = auxEvidence.ownerIndex, baseline.count == population.count,
+                              population.firstIndex(where: { CFEqual($0, physical.strip) }) == ownerIndex,
+                              let added = createdAuxStrip(current: current, baseline: baseline, ownerIndex: ownerIndex,
+                                renewedOwner: renewedOwner.strip, bus: bus,
+                                facts: { stripFacts(of: $0, runtime: runtime.ax) }) else { return false }
+                        createdAux = added
+                        verifiedPopulation = current
+                        return true
+                    }
                     guard current.count == expected.count && zip(current, expected).allSatisfy({ CFEqual($0, $1) }),
                           modePeersHeld(current, currentSource: renewedOwner.strip) else { return false }
                     verifiedPopulation = current
@@ -2410,6 +2563,25 @@ extension AccessibilityChannel {
                       populationPreserved(), source.permits(runtime: runtime) else {
                     return uncertain("Fresh checked destination, unique occupied slot or protected source facts did not survive renewal and the deciding read.")
                 }
+                if auxExpected {
+                    guard let before = sendMixerGeometry, let aux = createdAux,
+                          let layout = source.observation.observedMixerViewportGeometry(),
+                          layout.hasSameScrollPosition(as: before, insertedAt: aux.index) else {
+                        extras["ui_effects"] = (extras["ui_effects"] as? [String: Any] ?? [:])
+                            .merging(["restoration": "not_restored", "reason": "association_mixer_viewport_restoration_unverified"]) { _, new in new }
+                        return uncertain("The Mixer's layout after the new Aux does not match the one read before the press "
+                            + "around the verified insertion; the viewport is not verified as restored.", checkpoint: "created_aux_viewport")
+                    }
+                }
+                if auxExpected {
+                    // Independent of the Send's own menu: the strip Logic added must itself read this Bus as its input.
+                    guard case .bus(let busNumber)? = request.destination, let aux = createdAux,
+                          Self.busNumber(feeding: AXLogicProElements.inputSlotReading(in: aux.strip, runtime: runtime.ax)) == busNumber else {
+                        return uncertain("The strip Logic added does not read the destination Bus as its input.",
+                            checkpoint: "created_aux_input")
+                    }
+                    extras["created_aux"] = ["strip_index": aux.index, "input": request.destination?.json as Any]
+                }
                 if request.modeChange != nil {
                     guard let deciding = soleAssignedSend(in: renewedOwner.strip, runtime: runtime.ax),
                           final.control.matches(deciding.control), deciding.slots == singleton.slots,
@@ -2422,11 +2594,12 @@ extension AccessibilityChannel {
                 extras["source_index_after"] = source.index
                 if let mode = request.modeChange { extras["after"] = mode.desired.rawValue }
                 else { extras["after"] = after.assignment?.json }
-                extras["strip_count_after"] = population.count
+                extras["strip_count_after"] = population.count + (auxExpected ? 1 : 0)
                 extras["changed"] = true
                 extras["verify_source"] = "ax_send_menu_checkmark"; extras["snapshot_atomic"] = false
                 let change: ChangedSendObservation?
-                if observingChange, let checkedAfter = after.assignment, let checkedBefore = request.expected, let verifiedPopulation {
+                // An Aux strip Logic created has no inverse in this operation: no compensation proof is published.
+                if observingChange, !auxExpected, let checkedAfter = after.assignment, let checkedBefore = request.expected, let verifiedPopulation {
                     let proof = ChangedSendObservation(source: source, control: final.control, footprint: final.slots,
                         checkedBefore: checkedBefore, checkedAfter: checkedAfter,
                         nonRoutingChecks: sendChecks, population: verifiedPopulation)
@@ -2448,6 +2621,12 @@ extension AccessibilityChannel {
                     restoredSend: request.occupiedInverse == nil ? nil : change.map {
                         .init(source: $0.source, control: $0.control, population: $0.population)
                     }, changedSend: change)
+            }
+            // A Bus nobody read was to get its Aux from Logic. Reaching here means the original controls survived
+            // and no renewal ran, so no added strip was observed: the Send alone never stands for the Aux.
+            guard !auxExpected else {
+                return uncertain("The Aux strip Logic should have created for this Bus was not observed.",
+                    checkpoint: "created_aux_absent")
             }
             let after = await getOutputObservation(runtime: runtime, sendOrdinal: sendOrdinal, timing: timing,
                 observingSendMode: request.modeChange != nil)

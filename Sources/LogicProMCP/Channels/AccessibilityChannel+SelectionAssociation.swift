@@ -1555,6 +1555,28 @@ extension AccessibilityChannel {
                     && Self.samePosition(vertical, other.vertical)
             }
 
+            /// This layout is `other` with exactly one strip inserted at `index` and nothing scrolled, `index` being the
+            /// one the caller verified (the new strip itself). Frames are the evidence, because an unreadable scrollbar
+            /// reads as no position at all: every strip before the insertion keeps its exact frame (at least one must,
+            /// so `index` 0 is never accepted), the new strip takes the slot it displaced, and every later strip is the
+            /// earlier one moved by one common horizontal offset, same size and row. Observed scroll positions must
+            /// still agree. Any other shape is not restored.
+            func hasSameScrollPosition(as other: Self, insertedAt index: Int) -> Bool {
+                guard frames.count == other.frames.count + 1, index >= 1, index <= other.frames.count,
+                      Self.samePosition(horizontal, other.horizontal), Self.samePosition(vertical, other.vertical) else { return false }
+                for earlier in 0..<index where frames[earlier] != other.frames[earlier] { return false }
+                if index == other.frames.count { return true }
+                guard frames[index].origin == other.frames[index].origin else { return false }
+                let shift = frames[index + 1].origin.x - other.frames[index].origin.x
+                guard shift > 0 else { return false }
+                for later in index..<other.frames.count {
+                    let moved = frames[later + 1], before = other.frames[later]
+                    guard moved.size == before.size, moved.origin.y == before.origin.y,
+                          moved.origin.x - before.origin.x == shift else { return false }
+                }
+                return true
+            }
+
             static func samePosition(_ lhs: MixerViewportPosition?, _ rhs: MixerViewportPosition?) -> Bool {
                 switch (lhs, rhs) {
                 case (.none, .none): return true

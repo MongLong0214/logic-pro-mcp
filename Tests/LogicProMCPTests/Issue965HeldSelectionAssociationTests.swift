@@ -866,6 +866,7 @@ struct Issue965HeldSelectionAssociationTests {
         var routingOpenedOutputIndex: Int?
         var routingScalarControls: [AXUIElement] = []
         var routingClassifierHelpReads = 0
+        var routingModeMarkReads = 0
         var routingClassifierControls: [AXUIElement] = []
         var routingWrongSourcePressed = false
         var expireRetainedCapture = false
@@ -5313,6 +5314,16 @@ struct Issue965HeldSelectionAssociationTests {
         try await assertOccupiedSingleSendRenewal(emptyModeMenu: true, levelMode: "first_click_source_focus")
     }
 
+    // Logic Pro 13.0 lands the first knob click's focus on the strip the Mixer already has selected, not the
+    // clicked strip (measured live). Only that held selected child, still the sole selected child, is admitted.
+    @Test func registeredSendLevelOwnsTheFirstClickFocusLandingOnTheHeldSelectedChild() async throws {
+        try await assertOccupiedSingleSendRenewal(emptyModeMenu: true, levelMode: "first_click_selected_child_focus")
+    }
+
+    @Test func registeredSendLevelRefusesAFirstClickFocusOnAStripThatStoppedBeingSelected() async throws {
+        try await assertOccupiedSingleSendRenewal(emptyModeMenu: true, levelMode: "first_click_selected_child_moved")
+    }
+
     @Test func registeredSendLevelObservesItsDelayedFirstClickSourceFocus() async throws {
         try await assertOccupiedSingleSendRenewal(emptyModeMenu: true, levelMode: "first_click_deferred_source_focus")
     }
@@ -5883,7 +5894,7 @@ struct Issue965HeldSelectionAssociationTests {
         try await assertOccupiedSingleSendRenewal(fault, removing: true)
     }
 
-    @Test(arguments: ["multiple_occupied", "footprint", "foreign_project", "foreign_focus", "unreadable", "missing_pair"])
+    @Test(arguments: ["multiple_occupied", "footprint", "foreign_project", "foreign_focus", "unreadable", "missing_pair", "retired_header", "header_retires_in_final_reads"])
     func removedSingleSendCannotAdoptAmbiguityOrLostOwnership(fault: String) async throws {
         try await assertOccupiedSingleSendRenewal(fault, removing: true)
     }
@@ -7026,7 +7037,9 @@ struct Issue965HeldSelectionAssociationTests {
                     }
                     b.setAttribute(f.app, kAXWindowsAttribute as String, [f.window])
                     b.setAttribute(f.app, kAXFocusedWindowAttribute as String, f.window)
-                    b.setAttribute(f.app, kAXFocusedUIElementAttribute as String, f.strips[1])
+                    // Logic 13 leaves the focus on the Mixer's selected strip after the editor closes.
+                    b.setAttribute(f.app, kAXFocusedUIElementAttribute as String,
+                        levelMode == "first_click_selected_child_focus" ? f.strips[0] : f.strips[1])
                     f.routingLevelCommitPending = false
                 }
                 f.routingLevelMouse = .init(postMouseEvent: { type, _, count in
@@ -7039,7 +7052,11 @@ struct Issue965HeldSelectionAssociationTests {
                            levelMode != "first_click_deferred_source_focus" {
                             f.routingLateScopeInjected = true
                             b.setAttribute(f.app, kAXFocusedUIElementAttribute as String,
-                                levelMode == "first_click_foreign_focus" ? f.strips[0] : f.strips[1])
+                                ["first_click_foreign_focus", "first_click_selected_child_focus",
+                                 "first_click_selected_child_moved"].contains(levelMode ?? "") ? f.strips[0] : f.strips[1])
+                            if levelMode == "first_click_selected_child_moved" {
+                                b.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [f.strips[1]])
+                            }
                             if levelMode == "first_click_document" {
                                 b.setAttribute(f.window, kAXDocumentAttribute as String, "file:///tmp/Foreign.logicx")
                             }
@@ -7513,6 +7530,14 @@ struct Issue965HeldSelectionAssociationTests {
                 }
             }
             f.routingReadResult = { element, attribute in
+                if removing, CFEqual(element, mode), attribute == "AXMenuItemMarkChar" {
+                    f.routingModeMarkReads += 1
+                    // The deciding menu reads right before the press: the Arrange header retires during the last one.
+                    if fault == "header_retires_in_final_reads", f.routingModeMarkReads == 3, !f.routingLateScopeInjected {
+                        f.routingLateScopeInjected = true
+                        b.setChildren(f.rail, Array(f.headers.dropFirst()))
+                    }
+                }
                 if inverseNameMenu, CFEqual(element, f.rail),
                    [kAXValueAttribute, kAXSelectedTextAttribute, kAXNumberOfCharactersAttribute,
                     kAXInsertionPointLineNumberAttribute].map({ $0 as String }).contains(attribute) {
@@ -8930,6 +8955,8 @@ struct Issue965HeldSelectionAssociationTests {
             }
             let initialSelections = f.selections
             if fault == "missing_pair" || fault == "expired_pair" || fault == "expired_noop" { f.expireRetainedCapture = true }
+            // The cached pair is still issued, but its Arrange header has retired: the press must not run.
+            if fault == "retired_header" { b.setChildren(f.rail, Array(f.headers.dropFirst())) }
             if fault == "expired_pair" || fault == "expired_noop" {
                 #expect(await cache.retainedInspection(id: id) == nil)
                 #expect(await cache.retainedMixerAssociation(reference: reference, source: originalPair.strip,
@@ -9044,6 +9071,9 @@ struct Issue965HeldSelectionAssociationTests {
                 let knob = b.element(1_965_2624), field = b.element(1_965_2801)
                 if levelMode?.hasPrefix("first_click_") == true {
                     b.setAttribute(f.app, kAXFocusedUIElementAttribute as String, f.rail)
+                }
+                if ["first_click_selected_child_focus", "first_click_selected_child_moved"].contains(levelMode ?? "") {
+                    b.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [f.strips[0]])
                 }
                 let minus95 = ["minus95", "deferred_minus95", "return_window_minus95"].contains(levelMode ?? "")
                 let desired = minus95 ? "-95.0" : "-6.0"
@@ -9303,7 +9333,7 @@ struct Issue965HeldSelectionAssociationTests {
                     return await set(dependencies, params)
                 }
                 let body = try #require(sharedJSONObject(sharedToolText(result)))
-                if !["roundtrip", "slow_pair", "slow_transport_pair", "first_click_source_focus", "first_click_deferred_source_focus", "minus95", "noop", "deferred", "deferred_minus95", "return_window", "return_window_minus95", "return_window_before_fields", "return_window_before_fields_retired_peer"].contains(levelMode ?? "") {
+                if !["roundtrip", "slow_pair", "slow_transport_pair", "first_click_source_focus", "first_click_selected_child_focus", "first_click_deferred_source_focus", "minus95", "noop", "deferred", "deferred_minus95", "return_window", "return_window_minus95", "return_window_before_fields", "return_window_before_fields_retired_peer"].contains(levelMode ?? "") {
                     if ["setter_ack_only", "commit_ack_only", "source_lost_after", "route_changed_after",
                         "deferred_foreign", "deferred_window", "deferred_source", "deferred_cancel", "deferred_never",
                         "return_window_foreign_focus", "return_window_foreign_window", "return_window_source", "return_window_gate",
@@ -9343,7 +9373,7 @@ struct Issue965HeldSelectionAssociationTests {
                     return
                 }
                 #expect(body["state"] as? String == "A", "\(sharedToolText(result))")
-                if ["first_click_source_focus", "first_click_deferred_source_focus"].contains(levelMode ?? "") {
+                if ["first_click_source_focus", "first_click_selected_child_focus", "first_click_deferred_source_focus"].contains(levelMode ?? "") {
                     #expect(f.routingLateScopeInjected && f.routingLevelClicks == [1, 2],
                         "Reach the native-shaped exact-source focus landing after the first paired click")
                     #expect((body["ui_effects"] as? [String: Any])?["restoration"] as? String == "not_restored",
@@ -9355,7 +9385,7 @@ struct Issue965HeldSelectionAssociationTests {
                             "Reach the costly discovery between the actual paired clicks")
                         return
                     }
-                    if ["first_click_source_focus", "first_click_deferred_source_focus"].contains(levelMode ?? "") { return }
+                    if ["first_click_source_focus", "first_click_selected_child_focus", "first_click_deferred_source_focus"].contains(levelMode ?? "") { return }
                     if levelMode?.hasPrefix("return_window") == true {
                         #expect(f.routingLevelCommits == 1 && f.routingLevelReturnTransitions == 1 && !f.routingLevelCommitPending)
                     } else {
@@ -10148,6 +10178,18 @@ struct Issue965HeldSelectionAssociationTests {
             }
             if fault == "expired_pair" {
                 #expect(body["state"] as? String == "C", "An expired restoration tether must refuse before the send mutation")
+                let attempted = try #require(body["write_attempted"] as? Bool)
+                #expect(!attempted)
+                #expect(f.routingDestinationPresses == 0 && f.routingReplacement == nil)
+                #expect(f.selections == initialSelections)
+                #expect(!gate.isHeldByEntitledHolder())
+                return
+            }
+            if removing, ["missing_pair", "retired_header", "header_retires_in_final_reads"].contains(fault ?? "") {
+                // #1618: a removal whose strip reference has no retained original-header association used to press
+                // No Send and then report State B for a slot that was in fact empty. It now refuses before writing.
+                #expect(body["state"] as? String == "C", "A removal without its retained pair must refuse before the write: \(sharedToolText(result))")
+                #expect(body["error"] as? String == "stale_snapshot")
                 let attempted = try #require(body["write_attempted"] as? Bool)
                 #expect(!attempted)
                 #expect(f.routingDestinationPresses == 0 && f.routingReplacement == nil)

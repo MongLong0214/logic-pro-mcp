@@ -103,10 +103,27 @@ extension AccessibilityChannel {
                 && AXLogicProElements.readControlBarCheckboxValue(matching: AXLocalePolicy.transportRecordControl, runtime: runtime) == false
         }
         var observedOwnSourceFocus = false
+        // Logic Pro 13.0 lands the first knob click's focus on the strip the Mixer already has selected, not on
+        // the clicked strip (measured: strip 0's knob, strip 2 selected, focus went to strip 2, selection unchanged).
+        // Only that exact held selected child, still the sole selected child, is admitted, once, after our own click.
+        var observedSelectedChildFocus = false
+        let selectedChildBefore: AXUIElement? = {
+            guard case .observed(let child) = AXMixerStripBinding.selectedChildRead(of: before.physical.mixer,
+                census: before.population, runtime: runtime.ax) else { return nil }
+            return child
+        }()
+        func selectedChildHeld() -> Bool {
+            guard let selectedChildBefore,
+                  case .observed(let child) = AXMixerStripBinding.selectedChildRead(of: before.physical.mixer,
+                    census: before.population, runtime: runtime.ax) else { return false }
+            return CFEqual(child, selectedChildBefore)
+        }
         func ordinaryFocus() -> Bool {
             guard let focus: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String, runtime: runtime.ax),
                   CFEqual(focus, before.focus) || CFEqual(focus, knob)
-                    || (observedOwnSourceFocus && CFEqual(focus, before.physical.strip)),
+                    || (observedOwnSourceFocus && CFEqual(focus, before.physical.strip))
+                    || (observedSelectedChildFocus && selectedChildBefore.map { CFEqual(focus, $0) } == true
+                        && selectedChildHeld()),
                   let window: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedWindowAttribute as String, runtime: runtime.ax),
                   CFEqual(window, before.physical.window) else { return false }
             return AXHelpers.getRole(focus, runtime: runtime.ax) != kAXTextFieldRole as String
@@ -183,12 +200,17 @@ extension AccessibilityChannel {
                 // Observe only this actual paired-click transition; another
                 // strip, editor or document never gains focus authority.
                 if let focus: AXUIElement = AXHelpers.getAttribute(app,
-                    kAXFocusedUIElementAttribute as String, runtime: runtime.ax),
-                   CFEqual(focus, before.physical.strip), !CFEqual(focus, before.focus) {
-                    observedOwnSourceFocus = true
-                    extras["ui_effects"] = ["navigation_performed": true,
-                        "attempted": ["send_numeric_editor"], "changed": ["keyboard_focus"],
-                        "restoration": "not_restored"]
+                    kAXFocusedUIElementAttribute as String, runtime: runtime.ax), !CFEqual(focus, before.focus) {
+                    if CFEqual(focus, before.physical.strip) {
+                        observedOwnSourceFocus = true
+                    } else if let selectedChildBefore, CFEqual(focus, selectedChildBefore), selectedChildHeld() {
+                        observedSelectedChildFocus = true
+                    }
+                    if observedOwnSourceFocus || observedSelectedChildFocus {
+                        extras["ui_effects"] = ["navigation_performed": true,
+                            "attempted": ["send_numeric_editor"], "changed": ["keyboard_focus"],
+                            "restoration": "not_restored"]
+                    }
                 }
             }
         }

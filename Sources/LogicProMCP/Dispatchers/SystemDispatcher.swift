@@ -302,6 +302,8 @@ struct SystemDispatcher: OperationTraceDispatching {
             }
         }
 
+        let serverVersion: String
+        let pid: Int
         let logicProRunning: Bool
         let logicProHasWindow: Bool
         let logicProHasDocument: Bool
@@ -321,6 +323,8 @@ struct SystemDispatcher: OperationTraceDispatching {
 
         enum CodingKeys: String, CodingKey {
             case logicLiveness = "logic_liveness"
+            case serverVersion = "server_version"
+            case pid
             case logicProRunning = "logic_pro_running"
             case logicProHasWindow = "logic_pro_has_window"
             case logicProHasDocument = "logic_pro_has_document"
@@ -572,6 +576,8 @@ struct SystemDispatcher: OperationTraceDispatching {
                 ? false
                 : await cache.getHasDocument()
             let health = HealthResponse(
+                serverVersion: ServerConfig.serverVersion,
+                pid: Int(ProcessInfo.processInfo.processIdentifier),
                 logicProRunning: logicObservation.running,
                 logicProHasWindow: logicProHasWindow,
                 logicProHasDocument: logicProHasDocument,

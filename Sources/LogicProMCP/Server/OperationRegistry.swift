@@ -622,7 +622,7 @@ enum OperationRegistry {
         (.mixerGetOutputVerified, "get_output_verified", .none, .acceptsStableTarget, []),
         (.mixerGetInputBusVerified, "get_input_bus_verified", .none, .acceptsStableTarget, []),
         (.mixerSetInputBusVerified, "set_input_bus_verified", .none, .acceptsStableTarget, ["destination", "expected_current", "replace_existing"]),
-        (.mixerSetSendOutputVerified, "set_send_output_verified", .none, .acceptsStableTarget, ["ordinal", "destination", "expected_current", "replace_existing"]),
+        (.mixerSetSendOutputVerified, "set_send_output_verified", .none, .acceptsStableTarget, ["ordinal", "destination", "expected_current", "replace_existing", "allow_create_aux"]),
         (.mixerGetSendDestinationVerified, "get_send_destination_verified", .none, .acceptsStableTarget, ["ordinal"]),
         (.mixerGetSendBypassVerified, "get_send_bypass_verified", .none, .acceptsStableTarget, ["ordinal"]),
         (.mixerSetSendBypassVerified, "set_send_bypass_verified", .none, .acceptsStableTarget, ["ordinal", "bypassed", "expected_current"]),

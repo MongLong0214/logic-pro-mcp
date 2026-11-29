@@ -178,6 +178,9 @@ struct Issue291AssignedSendMenuTests {
                     if fault == "late_unreadable_input", busLookupFaultReached, CFEqual(node, f.b.element(291_983)) {
                         return .failure(.init(raw: AXError.cannotComplete.rawValue))
                     }
+                    if fault == "unreadable_input", CFEqual(node, f.b.element(291_983)) {
+                        return .failure(.init(raw: AXError.cannotComplete.rawValue))
+                    }
                     guard fault == "strip_invalid", !pressed.isEmpty, CFEqual(node, f.strips[0]) else { return nil }
                     return .failure(.init(raw: -25202))
                 },
@@ -197,6 +200,7 @@ struct Issue291AssignedSendMenuTests {
                         case "late_dependency": f.b.removeAttribute(f.outputs[1], kAXDescriptionAttribute as String)
                         case "late_loop": f.b.setAttribute(f.b.element(291_984), kAXDescriptionAttribute as String, "Bus 1")
                         case "late_unreadable_input": break
+                        case "late_peer_changed": f.b.setAttribute(f.b.element(291_983), kAXDescriptionAttribute as String, "Bus 2")
                         default: return nil
                         }
                         busLookupFaultReached = true
@@ -245,7 +249,7 @@ struct Issue291AssignedSendMenuTests {
                 observeFrontmost:base.observeFrontmost)
         }
         func write(destination: String = "physical:3-4", expected: String = "stereo_output",
-                   replacement: Bool = true, ordinal: Int = 1,
+                   replacement: Bool = true, ordinal: Int = 1, createAux: Bool = false,
                    timing: AccessibilityChannel.OutputAssignmentTiming = .immediate) async -> ChannelResult {
             let f = p.f, gate = LogicMutationGate()
             guard let claim = gate.tryAcquire(operation:"logic_mixer.set_send_output_verified") else { return .error("gate") }
@@ -256,7 +260,8 @@ struct Issue291AssignedSendMenuTests {
                     strip:f.strips[0],document:f.bundle.absoluteString)) {
                     await AccessibilityChannel.setAssignedSendOutputVerified(params:["destination":destination,
                         "expected_current":expected,"replace_existing":replacement ? "true" : "false",
-                        "send_ordinal":String(ordinal)],runtime:runtime,timing:timing)
+                        "send_ordinal":String(ordinal)].merging(createAux ? ["allow_create_aux": "true"] : [:]) { a, _ in a },
+                        runtime:runtime,timing:timing)
                 }
             }
         }
@@ -438,7 +443,7 @@ struct Issue291AssignedSendMenuTests {
         let spec = try #require(OperationRegistry.spec(tool:"logic_mixer",command:command))
         #expect(spec.mutability == .mutating)
         #expect(spec.indexBinding == .refRequired)
-        #expect(spec.allowedParams == Set(["target_ref","project_ref","ordinal","destination","expected_current","replace_existing"]))
+        #expect(spec.allowedParams == Set(["target_ref","project_ref","ordinal","destination","expected_current","replace_existing","allow_create_aux"]))
         let handler = try #require(OperationHandlerRegistry.handler(tool:"logic_mixer",command:command))
         let p = try prepare(), probe = SendWriterProbe(p)
         let cache = StateCache(), registry = TargetRegistry(), router = ChannelRouter()
@@ -591,6 +596,280 @@ struct Issue291AssignedSendMenuTests {
         default: expectedError = "stale_target_reference"
         }
         #expect(body["error"] as? String == expectedError)
+    }
+
+    /// Peers are verified by what they say about themselves, so the fixture's strips need a description.
+    private func describeStrips(_ f: Issue291PhysicalStripReferenceTests.Fixture) {
+        for (index, strip) in f.strips.enumerated() {
+            f.b.setAttribute(strip, kAXDescriptionAttribute as String, "Strip \(index)")
+        }
+    }
+
+    // #1618: Logic creates an Aux when a Send is pointed at a Bus no strip reads. That is a side effect of the
+    // press, so the no-receiver refusal is lifted only by the caller's explicit allow_create_aux, and an Aux that did
+    // not appear is never verified.
+    @Test("allow_create_aux lifts only the no-receiver refusal; the Aux is pressed only with its pre-press layout",
+          arguments: [false, true])
+    func createAuxLiftsOnlyTheNoReceiverRefusal(createAux: Bool) async throws {
+        let p = try prepare(), probe = SendWriterProbe(p, withBus: true), f = p.f
+        describeStrips(f)
+        f.b.setAttribute(f.b.element(291_983), kAXDescriptionAttribute as String, "Input 1")
+        let body = try #require(sharedJSONObject(await probe.write(destination: "bus:1", createAux: createAux).message))
+        if createAux {
+            // The receiver refusal is lifted, but the Aux creates an unverifiable effect unless the layout read before
+            // the press and the original-header association exist; this fixture has neither, so nothing is pressed.
+            #expect(body["error"] as? String == "stale_snapshot", "\(body)")
+            #expect(try #require(body["hint"] as? String).contains("layout before the press"))
+            #expect(!(try #require(body["write_attempted"] as? Bool)))
+            #expect(probe.pressed.isEmpty, "An Aux whose effect cannot be verified must not be created")
+        } else {
+            #expect(body["error"] as? String == "bus_has_no_receiver")
+            #expect(probe.pressed.isEmpty)
+            #expect(try #require(body["hint"] as? String).contains("allow_create_aux"))
+        }
+    }
+
+    // The opt-in never turns unreadable evidence into "no receiver" or "peers unchanged".
+    @Test("allow_create_aux with a peer input that does not read presses nothing",
+          arguments: ["unreadable_input"])
+    func createAuxRefusesAPeerInputThatDoesNotRead(fault: String) async throws {
+        let p = try prepare(), probe = SendWriterProbe(p, withBus: true), f = p.f
+        probe.fault = fault
+        describeStrips(f)
+        f.b.setAttribute(f.b.element(291_983), kAXDescriptionAttribute as String, "Input 1")
+        let body = try #require(sharedJSONObject(await probe.write(destination: "bus:1", createAux: true).message))
+        #expect(body["state"] as? String == "C", "\(body)")
+        #expect(["bus_has_no_receiver", "routing_dependency_unknown"].contains(try #require(body["error"] as? String)))
+        #expect(!(try #require(body["write_attempted"] as? Bool)))
+        #expect(probe.pressed.isEmpty, "An input that did not read could be the receiver; nothing may be pressed")
+    }
+
+    @Test("allow_create_aux authorizes against the peers the final bus check read, not an earlier read")
+    func createAuxRefusesAPeerThatChangesBetweenTheTwoBusChecks() async throws {
+        let p = try prepare(), probe = SendWriterProbe(p, withBus: true), f = p.f
+        probe.fault = "late_peer_changed"
+        describeStrips(f)
+        f.b.setAttribute(f.b.element(291_983), kAXDescriptionAttribute as String, "Input 1")
+        let body = try #require(sharedJSONObject(await probe.write(destination: "bus:1", createAux: true).message))
+        #expect(body["state"] as? String == "C", "\(body)")
+        #expect(body["error"] as? String == "stale_snapshot")
+        #expect(!(try #require(body["write_attempted"] as? Bool)))
+        #expect(probe.busLookupFaultReached, "The peer must change after the first check and before the final one")
+        #expect(probe.pressed.isEmpty)
+    }
+
+    @Test("allow_create_aux presses nothing when the strip has more than one occupied Send")
+    func createAuxRequiresTheSingletonSourceFootprint() async throws {
+        let p = try prepare(), probe = SendWriterProbe(p, withBus: true), f = p.f
+        describeStrips(f)
+        f.b.setAttribute(f.b.element(291_983), kAXDescriptionAttribute as String, "Input 1")
+        let anchor = f.b.element(291_920), group = f.b.element(291_921), bypass = f.b.element(291_922)
+        let knob = f.b.element(291_923), list = f.b.element(291_924)
+        f.b.setButton(anchor, description: "send button", help: "Send slot. Route signal.", x: 0, y: 0, width: 1, height: 1)
+        f.b.setChildren(anchor, [])
+        f.b.setRole(group, kAXGroupRole as String)
+        f.b.setRole(bypass, kAXCheckBoxRole as String); f.b.setAttribute(bypass, kAXValueAttribute as String, 0)
+        f.b.setChildren(bypass, [])
+        f.b.setAttribute(list, kAXDescriptionAttribute as String, "list"); f.b.setActionNames(list, [kAXPressAction as String])
+        f.b.setChildren(group, [bypass, list])
+        f.b.setRole(knob, kAXSliderRole as String)
+        f.b.setAttribute(knob, kAXHelpAttribute as String, "Send Level knob. Set level.")
+        f.b.setAttribute(knob, kAXValueAttribute as String, 0); f.b.setChildren(knob, [])
+        f.b.setChildren(f.strips[0], AXHelpers.getChildren(f.strips[0], runtime: f.logic.ax) + [anchor, group, knob])
+        let body = try #require(sharedJSONObject(await probe.write(destination: "bus:1", createAux: true).message))
+        #expect(body["state"] as? String == "C", "\(body)")
+        #expect(try #require(body["hint"] as? String).contains("exactly one occupied Send"))
+        #expect(probe.pressed.isEmpty)
+    }
+
+    @Test("allow_create_aux authorizes against the peers the final bus check read, also when a receiver was there at the first")
+    func createAuxRefusesAReceiverThatIsGoneAtTheFinalCheck() async throws {
+        let p = try prepare(), probe = SendWriterProbe(p, withBus: true), f = p.f
+        probe.fault = "late_peer_changed"
+        describeStrips(f)
+        // Bus 1 has a receiver at the first check; it reads Bus 2 at the final one.
+        let body = try #require(sharedJSONObject(await probe.write(destination: "bus:1", createAux: true).message))
+        #expect(body["state"] as? String == "C", "\(body)")
+        #expect(body["error"] as? String == "stale_snapshot")
+        #expect(try #require(body["hint"] as? String).contains("changed between the two bus checks"))
+        #expect(probe.busLookupFaultReached)
+        #expect(probe.pressed.isEmpty)
+    }
+
+    @Test("A checked no-op on a Bus send needs none of the Aux evidence")
+    func createAuxDoesNotDemandPeerEvidenceForACheckedNoop() async throws {
+        let p = try prepare(), probe = SendWriterProbe(p, withBus: true), f = p.f
+        // No receiver and a peer strip with no description: enough to refuse an Aux, irrelevant to a no-op.
+        f.b.setAttribute(f.b.element(291_983), kAXDescriptionAttribute as String, "Input 1")
+        probe.current = "Bus 1 → Aux 1"; probe.refresh()
+        let body = try #require(sharedJSONObject(await probe.write(destination: "bus:1", expected: "bus:1", createAux: true).message))
+        #expect(body["state"] as? String == "A", "\(body)")
+        #expect(!(try #require(body["changed"] as? Bool)))
+        #expect(probe.pressed.isEmpty)
+    }
+
+    @Test("allow_create_aux is refused for anything but a Bus replacement")
+    func createAuxIsRefusedForNonBusDestinations() async throws {
+        let p = try prepare(), probe = SendWriterProbe(p, withBus: true)
+        let body = try #require(sharedJSONObject(await probe.write(destination: "physical:3-4", createAux: true).message))
+        #expect(body["error"] as? String == "invalid_params")
+        #expect(!(try #require(body["write_attempted"] as? Bool)))
+        #expect(probe.pressed.isEmpty)
+    }
+
+    @Test("allow_create_aux must be a literal boolean, and true applies only to replacing a Send with a Bus",
+          arguments: ["string", "stereo", "creation", "removal"])
+    func createAuxParameterIsStrict(case name: String) async throws {
+        var params: [String: Value] = ["target_ref": .string("mix_x"), "ordinal": .int(1),
+            "destination": .object(["kind": .string("bus"), "number": .int(1)]),
+            "expected_current": .object(["kind": .string("stereo_output")]), "replace_existing": .bool(true),
+            "allow_create_aux": .bool(true)]
+        switch name {
+        case "string": params["allow_create_aux"] = .string("true")
+        case "stereo": params["destination"] = .object(["kind": .string("stereo_output")])
+            params["expected_current"] = .object(["kind": .string("physical"), "ports": .array([.int(3), .int(4)])])
+        case "creation":
+            // An otherwise valid fresh Stereo creation: only the Aux scope can refuse it.
+            params["ordinal"] = .int(0)
+            params["destination"] = .object(["kind": .string("stereo_output")])
+            params["expected_current"] = .object(["kind": .string("no_send")]); params["replace_existing"] = .bool(false)
+        default: params["destination"] = .object(["kind": .string("no_send")])
+        }
+        let result = await MixerDispatcher.handle(command: "set_send_output_verified", params: params,
+            router: ChannelRouter(), cache: StateCache(), verifiedGate: VerifiedOpGate())
+        let body = try #require(sharedJSONObject(sharedToolText(result)))
+        #expect(body["error"] as? String == "invalid_params", "\(body)")
+        let hint = try #require(body["hint"] as? String)
+        #expect(hint.contains(name == "string" ? "must be a literal boolean" : "applies only to replacing an occupied send"), "\(hint)")
+    }
+
+    // Logic Pro 13.0 rebuilds every strip element when it creates an Aux, so the peers are carried by their facts.
+    @Test("Only the one Aux strip Logic created, reading the Bus, with every peer's facts held, verifies",
+          arguments: ["created", "created_last", "nothing_added", "two_added", "peer_changed", "wrong_bus", "owner_moved", "no_input",
+                      "peer_unreadable", "baseline_incomplete", "peer_unreadable_slot"])
+    func createdAuxStripAcceptsExactlyTheAuxLogicCreated(fault: String) throws {
+        let f = try Issue291PhysicalStripReferenceTests.Fixture()
+        defer { try? FileManager.default.removeItem(at: f.bundle) }
+        typealias Facts = AccessibilityChannel.StripFacts
+        func facts(_ name: String, input: AXLogicProElements.InputSlotReading? = .noSlot) -> Facts {
+            Facts(description: name, slots: [.init(ordinal: 0, state: .observedEmpty)], input: input)
+        }
+        let unread = Facts(description: nil, slots: nil, input: .unreadable)
+        var baseline = [facts("Audio 1"), facts("Audio 2"), facts("Stereo Out")]
+        let owner = f.b.element(291_990), peerA = f.b.element(291_991), peerB = f.b.element(291_992)
+        let aux = f.b.element(291_993), extra = f.b.element(291_994)
+        var table: [(AXUIElement, Facts)] = [(owner, facts("Audio 1")), (peerA, facts("Audio 2")),
+            (peerB, facts("Stereo Out")), (aux, facts("Aux 1", input: .source("Bus 1"))), (extra, facts("Aux 2", input: .source("Bus 2")))]
+        var current: [AXUIElement]
+        switch fault {
+        case "created": current = [owner, aux, peerA, peerB]
+        case "created_last": current = [owner, peerA, peerB, aux]
+        case "nothing_added": current = [owner, peerA, peerB]
+        case "two_added": current = [owner, aux, extra, peerA, peerB]
+        case "peer_changed":
+            current = [owner, aux, peerA, peerB]
+            table[1].1 = Facts(description: "Audio 2", slots: [.init(ordinal: 0, state: .observedEmpty), .init(ordinal: 1, state: .observedEmpty)], input: .noSlot)
+        case "wrong_bus":
+            current = [owner, aux, peerA, peerB]
+            table[3].1 = facts("Aux 1", input: .source("Bus 2"))
+        case "peer_unreadable":
+            // The same missing facts before and after must not read as "held".
+            current = [owner, aux, peerA, peerB]
+            baseline[1] = unread; table[1].1 = unread
+        case "peer_unreadable_slot":
+            // A slot that did not read, the same before and after, is not a Send that held.
+            current = [owner, aux, peerA, peerB]
+            let slot = Facts(description: "Audio 2", slots: [.init(ordinal: 0, state: .unreadable)], input: .noSlot)
+            baseline[1] = slot; table[1].1 = slot
+        case "baseline_incomplete":
+            current = [owner, aux, peerA, peerB]
+            baseline[2] = Facts(description: "Stereo Out", slots: nil, input: .noSlot)
+            table[2].1 = baseline[2]
+        case "no_input":
+            current = [owner, aux, peerA, peerB]
+            table[3].1 = facts("Aux 1", input: nil)
+        default: current = [peerA, owner, aux, peerB]
+        }
+        let found = AccessibilityChannel.createdAuxStrip(current: current, baseline: baseline, ownerIndex: 0,
+            renewedOwner: owner, bus: 1) { element in table.first { CFEqual($0.0, element) }?.1 ?? facts("?") }
+        if fault == "created" || fault == "created_last" {
+            let hit = try #require(found)
+            #expect(CFEqual(hit.strip, aux) && hit.index == (fault == "created" ? 1 : 3))
+        } else { #expect(found == nil, "\(fault) must not verify an Aux") }
+    }
+
+    // Strip frames are the evidence that an insertion did not scroll the Mixer; an unreadable scrollbar is no position,
+    // and the anchor is tied to the insertion index the caller verified.
+    @Test("A Mixer with one strip inserted is restored only when the earlier strips kept their frames and the later ones moved together",
+          arguments: ["inserted", "appended", "scrolled", "reflowed", "row_moved", "resized", "two_inserted", "no_frames",
+                      "index_zero_same_width", "wrong_index"])
+    func insertedStripGeometryIsRestoredOnlyByFrameAnchors(fault: String) throws {
+        let f = try Issue291PhysicalStripReferenceTests.Fixture()
+        defer { try? FileManager.default.removeItem(at: f.bundle) }
+        func frame(_ x: CGFloat, _ width: CGFloat = 70) -> CGRect { CGRect(x: x, y: 40, width: width, height: 700) }
+        func geometry(_ frames: [CGRect]) -> AccessibilityChannel.HeldSelectionAssociation.MixerViewportGeometry {
+            .init(window: f.window, mixer: f.mixer, headers: [], document: f.bundle.absoluteString, frames: frames,
+                  horizontal: nil, vertical: nil)
+        }
+        let before = geometry([frame(0), frame(70), frame(140), frame(210)])
+        var index = 2
+        let after: [CGRect]
+        switch fault {
+        case "inserted": after = [frame(0), frame(70), frame(140, 90), frame(230), frame(300)]
+        case "appended": after = [frame(0), frame(70), frame(140), frame(210), frame(280)]; index = 4
+        case "scrolled": after = [frame(-70), frame(0), frame(70), frame(140), frame(210)]
+        case "reflowed": after = [frame(0), frame(70), frame(140), frame(240), frame(320)]
+        case "row_moved": after = [frame(0), frame(70), frame(140), frame(280).offsetBy(dx: 0, dy: 5), frame(350).offsetBy(dx: 0, dy: 5)]
+        case "resized": after = [frame(0), frame(70), frame(140), frame(280, 60), frame(350)]
+        case "two_inserted": after = [frame(0), frame(70), frame(140), frame(210), frame(280), frame(350)]
+        case "index_zero_same_width": after = [frame(0), frame(70), frame(140), frame(210), frame(280)]; index = 0
+        case "wrong_index": after = [frame(0), frame(70), frame(140, 90), frame(230), frame(300)]; index = 3
+        default: after = []
+        }
+        let restored = geometry(after).hasSameScrollPosition(as: before, insertedAt: index)
+        if fault == "inserted" || fault == "appended" { #expect(restored, "\(fault)") }
+        else { #expect(!restored, "\(fault) must not read as restored") }
+    }
+
+    @Test("A resource-only Send removal requires its retained original-header pair and writes nothing without it")
+    func registeredSendRemovalRequiresRetainedPair() async throws {
+        let p = try prepare(), probe = SendWriterProbe(p, withBus: true)
+        let cache = StateCache(), registry = TargetRegistry(), router = ChannelRouter()
+        let channel = p.f.channel(logicOverride: probe.runtime)
+        await router.register(channel)
+        let poller = StatePoller(axChannel: channel, cache: cache,
+            runtime: .init(hasVisibleWindow: { true }, dialogPresent: { false }, blockingDialogInfo: { nil },
+                projectFileReader: .unavailable, keyboardFocus: { .notTextEditing }))
+        #expect(await poller.refreshNow())
+        let resource = try await ResourceHandlers.read(uri: "logic://mixer", cache: cache, router: router,
+            targetRegistry: registry, fileReader: .unavailable)
+        let rows = try #require(sharedJSONObject(sharedResourceText(resource))?["strips"] as? [[String: Any]])
+        var references: [String] = []
+        for value in rows.compactMap({ $0["mixer_strip_ref"] as? String }) {
+            if let binding = await registry.resolve(.init(rawValue: value))?.physicalMixerStrip,
+               CFEqual(binding.strip, p.f.strips[0]) { references.append(value) }
+        }
+        let reference = try #require(references.first)
+        let dependencies = HandlerDependencies(router: router, cache: cache, targetRegistry: registry,
+            poller: poller, dialogPresent: { false }, supportBundleExporter: nil, mutationGate: LogicMutationGate(),
+            liveTrackNames: { [:] }, projectFileReader: .unavailable)
+        let handler = try #require(OperationHandlerRegistry.handler(tool: "logic_mixer", command: "set_send_output_verified"))
+        let before = AXLogicProElements.sendSlotObservations(in: p.f.strips[0], runtime: probe.runtime.ax)
+        let params: [String: Value] = ["target_ref": .string(reference), "ordinal": .int(1),
+            "destination": .object(["kind": .string("no_send")]),
+            "expected_current": .object(["kind": .string("stereo_output")]), "replace_existing": .bool(true)]
+        let result = await LogicProServer.runWithDeadline(tool: "logic_mixer", command: "set_send_output_verified",
+            commandParams: params, mutationGate: dependencies.mutationGate) {
+            await FeatureFlags.withAdr002TargetRefForTests(true) { await handler(dependencies, params) }
+        }
+        let body = try #require(sharedJSONObject(sharedToolText(result)))
+        #expect(body["state"] as? String == "C", "\(sharedToolText(result))")
+        #expect(body["error"] as? String == "stale_snapshot")
+        #expect(!(try #require(body["write_attempted"] as? Bool)))
+        #expect(try #require(body["hint"] as? String).contains("inspect_session"))
+        #expect(probe.menuOpens == 0 && probe.cancels == 0 && probe.pressed.isEmpty)
+        #expect(AXLogicProElements.sendSlotObservations(in: p.f.strips[0], runtime: probe.runtime.ax) == before)
+        #expect(dependencies.mutationGate?.currentOperation() == nil)
     }
 
     @Test("Routing actions reuse the exact occupied census control, never an empty anchor or a lookalike",
