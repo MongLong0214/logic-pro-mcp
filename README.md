@@ -21,7 +21,7 @@ A local [Model Context Protocol](https://modelcontextprotocol.io) server that le
 
 | Item | Value |
 |------|-------|
-| Server version | 3.20.0 (`ServerConfig.serverVersion`), not yet published |
+| Server version | 3.20.1 (`ServerConfig.serverVersion`), not yet published |
 | Release state | **Current published stable**: [`v3.19.0`](https://github.com/MongLong0214/logic-pro-mcp/releases/tag/v3.19.0) |
 | Logic Pro | Desktop Logic Pro (`com.apple.logic10`). The current version is declared once, in `AXLocalePolicy.currentLogicVersion`, and `LogicProSupport.latestValidatedLogicVersion` is derived from it (Logic 13.0 build 7801 is what `docs/canon/MANIFEST.json` pins today); the supported floor is 12.0.1 (`minimumSupportedLogicVersion`), best effort. Apple Creator Studio's Logic Pro is recognized, not supported |
 | macOS | 14 or later (`Package.swift`: `.macOS(.v14)`) |
@@ -31,7 +31,7 @@ A local [Model Context Protocol](https://modelcontextprotocol.io) server that le
 | Read resources | 19 static resources: health, transport, Tempo List, tracks, mixer, markers, project info/audit/cleanup plan, MIDI ports, MCU state, library inventory, stock plugins and instruments, Session Players, workflow skills |
 | Resource templates | 12 templates: operation catalog, per-track, region, mixer strip, plug-in and instrument lookup/search, Session Player, session plan, workflow lookup/search |
 
-`v3.19.0` is the current published stable. The source is at 3.20.0, which is not published yet. The Formula and `server.json` name `v3.19.0`, and the installer URLs below pin it. The 3.19.0 installer line is also in [docs/SETUP.md](docs/SETUP.md). Homebrew and the MCP registry stay on 3.19.0: 3.20.0 is a GitHub release only, and they move to 3.20.1.
+`v3.19.0` is the current published stable. The source is at 3.20.1, which is not published yet. The Formula and `server.json` name `v3.19.0`, and the installer URLs below pin it. The 3.19.0 installer line is also in [docs/SETUP.md](docs/SETUP.md). Homebrew and the MCP registry stay on 3.19.0: 3.20.0 is a GitHub release only, and they move to 3.20.1.
 
 ## Install
 
