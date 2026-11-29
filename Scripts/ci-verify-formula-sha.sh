@@ -62,6 +62,13 @@ fi
 PINNED=$(grep -m1 -E '^[[:space:]]*sha256[[:space:]]+"' "$FORMULA" | sed -E 's/.*"([0-9a-f]{64})".*/\1/')
 
 [ -n "$VERSION" ] || { echo "could not read version from the Formula"; exit 2; }
+# A held release is on GitHub only: the Formula must never name it, whatever the source version is.
+for pair in $HELD_RELEASES; do
+  if [ "${pair%%:*}" = "$VERSION" ]; then
+    echo "v$VERSION is held back from Homebrew; the Formula must not name it"
+    exit 1
+  fi
+done
 printf '%s' "$PINNED" | grep -qE '^[0-9a-f]{64}$' || { echo "could not read a sha256 from the Formula"; exit 2; }
 
 if [ -n "$LOCAL_SUMS" ]; then
@@ -88,7 +95,9 @@ else
     local endpoint="$1" attempt
     for attempt in 1 2 3; do
       RESP=$("$GH" api "repos/$SLUG/releases/$endpoint" -i 2>"$TMP/gh-err") || true
-      STATUS=$(printf '%s\n' "$RESP" | head -1 | awk '{print $2}')
+      # No pipe into an early-exiting reader: when the response outgrows the pipe buffer the
+      # producer dies of SIGPIPE ("printf: write error: Broken pipe") under `pipefail`.
+      STATUS=$(awk 'NR == 1 { print $2 } { exit }' <<<"$RESP")
       case "$STATUS" in
         5??|"") if [ "$attempt" -lt 3 ]; then sleep "$RETRY_DELAY"; continue; fi ;;
       esac
@@ -180,7 +189,7 @@ if [ "$COUNT" -gt 1 ]; then
   echo "rule may answer by taking the first one."
   exit 1
 fi
-PUBLISHED=$(printf '%s\n' "$MATCHES" | head -1)
+PUBLISHED=$(awk 'NR == 1 { print } { exit }' <<<"$MATCHES")
 if ! printf '%s' "$PUBLISHED" | grep -qE '^[0-9a-f]{64}$'; then
   echo "the manifest's hash for $ASSET is not 64 hex characters: '$PUBLISHED'"
   exit 1

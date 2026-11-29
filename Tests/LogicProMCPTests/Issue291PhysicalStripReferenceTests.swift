@@ -1390,6 +1390,9 @@ struct Issue291PhysicalStripReferenceTests {
         final class Reads: @unchecked Sendable { var count = 0 }
         func run(leaveAtRead: Int?) throws -> (state: String?, reads: Int) {
             let fixture = try Fixture()
+            // The callback holds the fixture; clear it on the way out so `deinit` can remove the
+            // fixture's temporary projects.
+            defer { fixture.onAttributeRead = nil }
             let reads = Reads()
             fixture.onAttributeRead = { element, attribute in
                 guard CFEqual(element, fixture.volumes[0]), attribute == kAXValueAttribute as String else { return }
@@ -1416,6 +1419,374 @@ struct Issue291PhysicalStripReferenceTests {
         let left = try run(leaveAtRead: dry.reads)
         #expect(left.reads == dry.reads, "the second run must follow the same reads")
         #expect(left.state != "A")
+    }
+
+    /// MIXER-03: a slider whose scale changes during the call. The write is computed against the
+    /// range read before it; the final samples read the range again, and a different scale
+    /// withholds State A and is reported through the live scale.
+    private struct RangeRun {
+        var body: [String: Any]
+        var reads: Int
+        var batchCalls: Int
+        var sleeps: [UInt32]
+        var state: String? { body["state"] as? String }
+    }
+
+    /// What the slider answers during a run. `separate` answers per-attribute reads (a runtime with
+    /// no batch seam): from value read `from` on the range, and the raw value scaled by
+    /// `rawFactor` (or replaced by `rawValue`), answer the new scale. `rescaleAfterFineWrite`
+    /// rescales the slider (range and raw value, keeping the public value) from the first value
+    /// read after the first fine write, and makes every later value read fail. `batch` installs the
+    /// batched-read seam and answers the value, minimum and maximum of each final sample in one
+    /// message.
+    private enum SliderScript {
+        case separate(from: Int?, min: Double, max: Double, rawFactor: Double, rawValue: Double?)
+        case rescaleAfterFineWrite(min: Double, max: Double, rawFactor: Double)
+        case batch(@Sendable (_ call: Int, _ raw: Double) -> MixerRangeTestSupport.BatchAnswer)
+
+        static func separate(from: Int?, min: Double, max: Double, rawFactor: Double) -> SliderScript {
+            .separate(from: from, min: min, max: max, rawFactor: rawFactor, rawValue: nil)
+        }
+    }
+
+    private func rangeRun(
+        physical: Bool, target: AccessibilityChannel.MixerTarget, value: Double, script: SliderScript,
+        leaveAtRead: Int? = nil,
+        onBatchCall: (@Sendable (_ call: Int, _ fixture: Fixture, _ clock: MixerRangeTestSupport.VirtualClock) -> Void)? = nil
+    ) throws -> RangeRun {
+        final class Reads: @unchecked Sendable { var count = 0; var fineWriteDone = false; var served = false }
+        let fixture = try Fixture()
+        defer { fixture.onAttributeRead = nil; fixture.attributeReadResult = nil }
+        let slider: AXUIElement
+        switch (physical, target) {
+        case (true, .volume): slider = fixture.volumes[0]
+        case (true, .pan): slider = fixture.pans[0]
+        case (false, .volume): slider = fixture.headerVolumes[0]
+        case (false, .pan): slider = fixture.headerPans[0]
+        }
+        let reads = Reads()
+        let calls = MixerRangeTestSupport.BatchCalls()
+        let clock = MixerRangeTestSupport.VirtualClock()
+        fixture.onAttributeRead = { element, attribute in
+            guard CFEqual(element, slider), attribute == kAXValueAttribute as String else { return }
+            reads.count += 1
+            if reads.count == leaveAtRead { fixture.b.setChildren(fixture.mixer, [fixture.strips[1]]) }
+        }
+        let runtime = fixture.logic
+        var sliderBatch: (@Sendable (AXUIElement, [String]) -> Result<[AnyObject], AXHelpers.AXStatusError>)?
+        switch script {
+        case .separate(let from, let low, let high, let rawFactor, let rawValue):
+            fixture.attributeReadResult = { element, attribute in
+                guard CFEqual(element, slider), let from, reads.count >= from else { return nil }
+                if attribute == kAXMinValueAttribute as String { return .success(NSNumber(value: low)) }
+                if attribute == kAXMaxValueAttribute as String { return .success(NSNumber(value: high)) }
+                if attribute == kAXValueAttribute as String {
+                    if let rawValue { return .success(NSNumber(value: rawValue)) }
+                    if rawFactor != 1, let raw = fixture.value(slider) { return .success(NSNumber(value: raw * rawFactor)) }
+                }
+                return nil
+            }
+        case .rescaleAfterFineWrite(let low, let high, let rawFactor):
+            fixture.attributeReadResult = { element, attribute in
+                guard CFEqual(element, slider) else { return nil }
+                if !reads.fineWriteDone {
+                    reads.fineWriteDone = fixture.mutations.contains { CFEqual($0.0, slider) && $0.1 == kAXValueAttribute as String }
+                }
+                guard reads.fineWriteDone else { return nil }
+                if attribute == kAXMinValueAttribute as String { return .success(NSNumber(value: low)) }
+                if attribute == kAXMaxValueAttribute as String { return .success(NSNumber(value: high)) }
+                if attribute == kAXValueAttribute as String {
+                    // The first value read after the fine write is the fine phase's own, on the new
+                    // scale; every later one (the final samples) fails.
+                    if !reads.served, let raw = fixture.value(slider) {
+                        reads.served = true
+                        return .success(NSNumber(value: raw * rawFactor))
+                    }
+                    return .failure(.init(raw: AXError.cannotComplete.rawValue))
+                }
+                return nil
+            }
+        case .batch(let answer):
+            sliderBatch = { element, names in
+                guard CFEqual(element, slider), names == MixerRangeTestSupport.sliderAttributes else {
+                    return .failure(.init(raw: AXError.cannotComplete.rawValue))
+                }
+                calls.count += 1
+                onBatchCall?(calls.count, fixture, clock)
+                return MixerRangeTestSupport.batchResult(answer(calls.count, fixture.value(slider) ?? 0))
+            }
+        }
+        let binding = AXMixerStripBinding.Binding(
+            window: fixture.window, mixer: fixture.mixer, strip: fixture.strips[0],
+            document: fixture.bundle.absoluteString)
+        let finalBatch = sliderBatch
+        let result: ChannelResult
+        if physical {
+            result = AXMixerStripBinding.$current.withValue(binding) {
+                AccessibilityChannel.defaultSetMixerValue(
+                    params: ["index": "0", "value": "\(value)"], target: target, runtime: runtime,
+                    sliderBatch: finalBatch, sleep: { clock.sleep($0) }, uptime: { clock.now })
+            }
+        } else {
+            result = AccessibilityChannel.defaultSetMixerValue(
+                params: ["index": "0", "value": "\(value)"], target: target, runtime: runtime,
+                sliderBatch: finalBatch, sleep: { clock.sleep($0) }, uptime: { clock.now })
+        }
+        let body = try #require(try JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])
+        return RangeRun(body: body, reads: reads.count, batchCalls: calls.count, sleeps: clock.sleeps)
+    }
+
+    /// Dry run (the scale never changes: State A), then the same run with the scale changing from
+    /// the second-to-last value read on, which is where the two final samples are.
+    private func expectRangeChangeWithholdsStateA(
+        physical: Bool, target: AccessibilityChannel.MixerTarget, value: Double,
+        liveRange: (min: Double, max: Double),
+        expectedObserved: (_ raw: Double, _ live: AXValueExtractors.SliderRange) -> Double?
+    ) throws {
+        let dry = try rangeRun(physical: physical, target: target, value: value,
+                               script: .separate(from: nil, min: 0, max: 0, rawFactor: 1))
+        #expect(dry.state == "A", "the dry run must be State A for the next run to mean anything")
+        let changed = try rangeRun(physical: physical, target: target, value: value,
+                                   script: .separate(from: dry.reads - 1, min: liveRange.min, max: liveRange.max, rawFactor: 1))
+        #expect(changed.reads == dry.reads, "the second run must follow the same reads")
+        #expect(changed.state != "A")
+        let raw = try #require(changed.body["observed_raw"] as? Double)
+        let observed = try #require(changed.body["observed"] as? Double)
+        let live = AXValueExtractors.SliderRange(min: liveRange.min, max: liveRange.max)
+        let expected = try #require(expectedObserved(raw, live))
+        #expect(abs(observed - expected) < 1e-9, "observed \(observed) must come from the live scale (\(expected))")
+        // MIXER-RANGE-02: on another scale the old raw target says nothing about the write.
+        let flagchangedbodyreachedtarget = try #require(changed.body["reached_target"] as? Bool)
+        #expect(!flagchangedbodyreachedtarget)
+        let flagchangedbodyreachedexact = try #require(changed.body["reached_exact"] as? Bool)
+        #expect(!flagchangedbodyreachedexact)
+        let flagchangedbodyrangechanged = try #require(changed.body["range_changed"] as? Bool)
+        #expect(flagchangedbodyrangechanged)
+    }
+
+    @Test func physicalVolumeWhoseScaleChangesDuringTheCallIsNotStateA() throws {
+        try expectRangeChangeWithholdsStateA(
+            physical: true, target: .volume,
+            value: AXValueExtractors.logicMixerFaderPositionToContract(110.0 / 233.0),
+            liveRange: (min: 0, max: 200),
+            expectedObserved: { raw, live in AXValueExtractors.logicMixerFaderValue(raw: raw, range: live) })
+    }
+
+    @Test func physicalPanWhoseScaleChangesDuringTheCallIsNotStateA() throws {
+        try expectRangeChangeWithholdsStateA(
+            physical: true, target: .pan, value: 1.0, liveRange: (min: -64, max: 126),
+            expectedObserved: { raw, live in AXValueExtractors.centeredSliderValue(raw: raw, range: live) })
+    }
+
+    @Test func headerPanWhoseScaleChangesDuringTheCallIsNotStateA() throws {
+        try expectRangeChangeWithholdsStateA(
+            physical: false, target: .pan, value: 0.0, liveRange: (min: 0, max: 255),
+            expectedObserved: { raw, live in AXValueExtractors.headerPanContract(raw: raw, range: live) })
+    }
+
+    // MARK: - MIXER-RANGE-01: one coherent read of value, minimum and maximum
+
+    /// The slider's own per-attribute reads keep answering the scale of the write (a lagging view),
+    /// while one batched message, which is what the verifier must use, answers what the slider is
+    /// now: from the second final sample on its minimum is 32. Two matching tuples from separate
+    /// reads showed State A with the pan of the old scale.
+    @Test(arguments: [(false, AccessibilityChannel.MixerTarget.pan, 0.0, 63.5, 0.0, 127.0, 32.0, 127.0),
+                      (true, AccessibilityChannel.MixerTarget.pan, 1.0, 63.0, -64.0, 63.0, -32.0, 63.0)])
+    func anEndpointThatChangesWithinTheFinalSamplesIsNotStateA(
+        physical: Bool, target: AccessibilityChannel.MixerTarget, value: Double,
+        raw: Double, writeMin: Double, writeMax: Double, liveMin: Double, liveMax: Double
+    ) throws {
+        let dry = try rangeRun(physical: physical, target: target, value: value, script: .batch({ _, now in
+            .snapshot(raw: now, min: writeMin, max: writeMax) }))
+        #expect(dry.state == "A", "the dry run must be State A: \(dry.body)")
+        #expect(dry.batchCalls >= 2, "\(dry.body)")
+        let changed = try rangeRun(physical: physical, target: target, value: value, script: .batch({ call, now in
+            .snapshot(raw: now, min: call >= 2 ? liveMin : writeMin, max: call >= 2 ? liveMax : writeMax) }))
+        #expect(changed.state != "A", "\(changed.body)")
+        let flagchangedbodyrangechanged = try #require(changed.body["range_changed"] as? Bool)
+        #expect(flagchangedbodyrangechanged)
+        let flagchangedbodyreachedtarget = try #require(changed.body["reached_target"] as? Bool)
+        #expect(!flagchangedbodyreachedtarget)
+    }
+
+    /// The consecutive-range check: the final samples read the write's own scale every other time.
+    /// Two samples of the same raw value on different scales are not one settled sample, so this
+    /// is not State A (without the check, the second sample would settle on the write's scale).
+    @Test(arguments: [(false, AccessibilityChannel.MixerTarget.pan, 0.0, 0.0, 127.0, 0.0, 255.0),
+                      (true, AccessibilityChannel.MixerTarget.pan, 1.0, -64.0, 63.0, -64.0, 126.0)])
+    func finalSamplesOnAlternatingScalesDoNotSettle(
+        physical: Bool, target: AccessibilityChannel.MixerTarget, value: Double,
+        writeMin: Double, writeMax: Double, otherMin: Double, otherMax: Double
+    ) throws {
+        // The first final sample is on the other scale and the next one on the write's own scale,
+        // and so on; no two consecutive samples agree.
+        let run = try rangeRun(physical: physical, target: target, value: value, script: .batch({ call, now in
+            call % 2 == 1 ? .snapshot(raw: now, min: otherMin, max: otherMax)
+                          : .snapshot(raw: now, min: writeMin, max: writeMax) }))
+        #expect(run.state != "A", "\(run.body)")
+        // MIXER-RANGE-02: no settled sample on the write's scale, so no attainment is claimed.
+        let reachedTarget = try #require(run.body["reached_target"] as? Bool)
+        #expect(!reachedTarget)
+        let reachedExact = try #require(run.body["reached_exact"] as? Bool)
+        #expect(!reachedExact)
+        let settled = try #require(run.body["settled_sample"] as? Bool)
+        #expect(!settled)
+    }
+
+    /// A batched read that cannot return all three values is not a usable sample.
+    @Test(arguments: [false, true])
+    func aBatchThatCannotReturnAllThreeValuesIsReadbackUnavailable(failureNotShort: Bool) throws {
+        let run = try rangeRun(physical: false, target: .pan, value: 0.0, script: .batch({ _, now in
+            failureNotShort ? .failure : .twoValuesOnly(raw: now, min: 0) }))
+        #expect(run.state == "B", "\(run.body)")
+        #expect(run.body["reason"] as? String == "readback_unavailable")
+    }
+
+    // MARK: - MIXER-RANGE-02: no attainment or movement claims across scales
+
+    /// A fine write moves the slider toward the request; the slider is then rescaled so the public
+    /// value is unchanged and the raw value doubles. Compared with the old raw target the doubled
+    /// raw value looks like movement away from it; across scales nothing is claimed, and the
+    /// receipt carries the scale details.
+    @Test func aRescaleAfterAFineWriteIsNotReadAsMovingAwayFromTheTarget() throws {
+        let value = 0.3
+        let dry = try rangeRun(physical: false, target: .pan, value: value,
+                               script: .separate(from: nil, min: 0, max: 0, rawFactor: 1))
+        #expect(dry.state == "A", "the dry run must be State A: \(dry.body)")
+        #expect((dry.body["fine_steps"] as? Int ?? 0) >= 1, "the run must contain a fine write: \(dry.body)")
+        let rescaled = try rangeRun(physical: false, target: .pan, value: value,
+                                    script: .separate(from: dry.reads - 1, min: 0, max: 254, rawFactor: 2))
+        #expect(rescaled.reads == dry.reads)
+        #expect(rescaled.state != "A")
+        let rescaleFlag = try #require(rescaled.body["range_changed"] as? Bool, "\(rescaled.body)")
+        #expect(rescaleFlag)
+        #expect(rescaled.body["range_at_write"] != nil)
+        #expect(rescaled.body["range_observed"] != nil)
+        let flagrescaledbodyreachedtarget = try #require(rescaled.body["reached_target"] as? Bool)
+        #expect(!flagrescaledbodyreachedtarget)
+        let detail = rescaled.body["reason_detail"] as? String ?? ""
+        #expect(!detail.contains("further from the target"), "no movement is attributed across scales: \(detail)")
+    }
+
+    /// The final reads all fail after a fine write and a rescale that kept the public value. The
+    /// fine phase's own read is on the new scale; with no settled final sample it must not be read
+    /// as the write moving away, and the range that still reads says the scale changed.
+    @Test func aRescaleFollowedByFailingFinalReadsIsNotReadAsMovingAwayFromTheTarget() throws {
+        let run = try rangeRun(physical: false, target: .pan, value: 0.3,
+                               script: .rescaleAfterFineWrite(min: 0, max: 254, rawFactor: 2))
+        #expect(run.state != "A", "\(run.body)")
+        let fine = run.body["fine_steps"] as? Int ?? 0
+        #expect(fine >= 1, "the run must contain a fine write: \(run.body)")
+        let detail = run.body["reason_detail"] as? String ?? ""
+        #expect(!detail.contains("further from the target"), "no movement is attributed across scales: \(detail)")
+        let rangeChanged = try #require(run.body["range_changed"] as? Bool, "\(run.body)")
+        #expect(rangeChanged)
+        let reachedTarget = try #require(run.body["reached_target"] as? Bool)
+        #expect(!reachedTarget)
+    }
+
+    // MARK: - ROUND1-ESCAPE-01: a stale sample from a control that left during the deciding read
+
+    /// A physical control is removed during the deciding read and that read is the last one the
+    /// settling window allows (the read itself takes 30 ms of virtual time). The sample still has a
+    /// raw value, but it has no public value and was never settled, so neither attainment flag is
+    /// true.
+    @Test(arguments: [AccessibilityChannel.MixerTarget.volume, AccessibilityChannel.MixerTarget.pan])
+    func aControlThatLeavesDuringTheDecidingReadClaimsNoAttainment(target: AccessibilityChannel.MixerTarget) throws {
+        let value = target == .volume ? AXValueExtractors.logicMixerFaderPositionToContract(110.0 / 233.0) : 1.0
+        let range: (min: Double, max: Double) = target == .volume ? (0, 233) : (-64, 63)
+        let answer: @Sendable (Int, Double) -> MixerRangeTestSupport.BatchAnswer = { _, raw in
+            .snapshot(raw: raw, min: range.min, max: range.max)
+        }
+        let dry = try rangeRun(physical: true, target: target, value: value, script: .batch(answer))
+        #expect(dry.state == "A", "the dry run must be State A: \(dry.body)")
+        let left = try rangeRun(physical: true, target: target, value: value, script: .batch(answer),
+                                onBatchCall: { call, fixture, clock in
+            if call == 2 {
+                fixture.b.setChildren(fixture.mixer, [fixture.strips[1]])
+                clock.now += 0.030
+            }
+        })
+        #expect(left.state != "A", "\(left.body)")
+        #expect(left.body["observed"] is NSNull, "\(left.body)")
+        let reachedTarget = try #require(left.body["reached_target"] as? Bool)
+        #expect(!reachedTarget)
+        let reachedExact = try #require(left.body["reached_exact"] as? Bool)
+        #expect(!reachedExact)
+    }
+
+    // MARK: - MIXER-RANGE-04: the retry of the final read
+
+    /// A valid value with a maximum that is missing for two attempts: the read is retried with the
+    /// same backoff as a dropped value read (25 ms, then 50 ms) and recovers, State A.
+    @Test(arguments: [false, true])
+    func aBoundThatIsTemporarilyMissingIsRetriedAndRecovers(physical: Bool) throws {
+        let target = AccessibilityChannel.MixerTarget.pan
+        let value = physical ? 1.0 : 0.0
+        let range: (min: Double, max: Double) = physical ? (-64, 63) : (0, 127)
+        let run = try rangeRun(physical: physical, target: target, value: value, script: .batch({ call, raw in
+            call <= 2 ? .missingMaximum(raw: raw, min: range.min) : .snapshot(raw: raw, min: range.min, max: range.max) }))
+        #expect(run.state == "A", "\(run.body)")
+        #expect(Array(run.sleeps.prefix(2)) == [25_000, 50_000], "\(run.sleeps)")
+    }
+
+    /// A physical control that is already gone when the final read starts is not retried: no
+    /// backoff sleep is taken, only the settle loop's own short steps (virtual time).
+    @Test(arguments: [AccessibilityChannel.MixerTarget.volume, AccessibilityChannel.MixerTarget.pan])
+    func aControlThatIsGoneIsNotRetried(target: AccessibilityChannel.MixerTarget) throws {
+        let value = target == .volume ? AXValueExtractors.logicMixerFaderPositionToContract(110.0 / 233.0) : 1.0
+        let dry = try rangeRun(physical: true, target: target, value: value,
+                               script: .separate(from: nil, min: 0, max: 0, rawFactor: 1))
+        #expect(dry.state == "A", "the dry run must be State A: \(dry.body)")
+        // The strip leaves right after the last read before the two final samples.
+        let gone = try rangeRun(physical: true, target: target, value: value,
+                                script: .separate(from: nil, min: 0, max: 0, rawFactor: 1),
+                                leaveAtRead: dry.reads - 2)
+        #expect(gone.state != "A", "\(gone.body)")
+        #expect(gone.reads == dry.reads - 2, "no value is read once the control is gone")
+        #expect(gone.sleeps.allSatisfy { $0 == 2_000 }, "no retry backoff for a control that is gone: \(gone.sleeps)")
+        #expect(gone.sleeps.reduce(0, { $0 + Int($1) }) <= 30_000)
+    }
+
+    // MARK: - MIXER-RANGE-03: a non-finite bound never reaches the receipt
+
+    /// Finite endpoints can still make an unusable range: the span overflows, and normalization
+    /// of a raw value at the upper bound comes out NaN. The conversion result is checked too.
+    @Test func aRangeWhoseSpanOverflowsKeepsTheReceipt() throws {
+        let value = AXValueExtractors.logicMixerFaderPositionToContract(110.0 / 233.0)
+        let dry = try rangeRun(physical: true, target: .volume, value: value,
+                               script: .separate(from: nil, min: 0, max: 0, rawFactor: 1))
+        #expect(dry.state == "A", "the dry run must be State A: \(dry.body)")
+        let broken = try rangeRun(
+            physical: true, target: .volume, value: value,
+            script: .separate(from: dry.reads - 1, min: -Double.greatestFiniteMagnitude,
+                              max: Double.greatestFiniteMagnitude, rawFactor: 1,
+                              rawValue: Double.greatestFiniteMagnitude))
+        #expect(broken.body["error"] as? String != "honest_contract_encode_failed", "\(broken.body)")
+        #expect(broken.state == "B")
+        #expect(broken.body["reason"] as? String == "readback_unavailable")
+        let unusable = try #require(broken.body["range_unusable"] as? Bool, "\(broken.body)")
+        #expect(unusable)
+        let reachedTarget = try #require(broken.body["reached_target"] as? Bool)
+        #expect(!reachedTarget)
+    }
+
+    @Test(arguments: [(true, AccessibilityChannel.MixerTarget.volume), (false, AccessibilityChannel.MixerTarget.pan)])
+    func aNonFiniteBoundAfterActuationKeepsTheReceipt(
+        physical: Bool, target: AccessibilityChannel.MixerTarget
+    ) throws {
+        let value = target == .volume ? AXValueExtractors.logicMixerFaderPositionToContract(110.0 / 233.0) : 0.4
+        let dry = try rangeRun(physical: physical, target: target, value: value,
+                               script: .separate(from: nil, min: 0, max: 0, rawFactor: 1))
+        #expect(dry.state == "A", "the dry run must be State A: \(dry.body)")
+        let broken = try rangeRun(physical: physical, target: target, value: value,
+                                  script: .separate(from: dry.reads - 1, min: 0, max: .infinity, rawFactor: 1))
+        #expect(broken.body["error"] as? String != "honest_contract_encode_failed", "\(broken.body)")
+        #expect(broken.state == "B")
+        #expect(broken.body["reason"] as? String == "readback_unavailable")
+        let flagbrokenbodyrangeunusable = try #require(broken.body["range_unusable"] as? Bool)
+        #expect(flagbrokenbodyrangeunusable)
+        #expect(broken.body["observed_raw"] is Double, "the write evidence that is available stays")
     }
 
     @Test func publishedReferenceSurvivesSamePhysicalStripReorderForOutput() async throws {
