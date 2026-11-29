@@ -114,7 +114,7 @@ struct OperationCatalogTests {
         .mixerSetPan: ["pan", "value"],
         .mixerSetOutputVerified: ["destination", "expected_current"],
         .mixerSetInputBusVerified: ["destination", "expected_current", "replace_existing"],
-        .mixerSetSendOutputVerified: ["ordinal", "destination", "expected_current", "replace_existing"],
+        .mixerSetSendOutputVerified: ["ordinal", "destination", "expected_current", "replace_existing", "allow_create_aux"],
         .mixerGetSendDestinationVerified: ["ordinal"],
         .mixerGetSendBypassVerified: ["ordinal"],
         .mixerSetSendBypassVerified: ["ordinal", "bypassed", "expected_current"],

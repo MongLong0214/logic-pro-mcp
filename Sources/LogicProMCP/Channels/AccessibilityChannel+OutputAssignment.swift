@@ -753,6 +753,7 @@ extension AccessibilityChannel {
         runtime: AXLogicProElements.Runtime, selectedHeaderRequired: Bool = true,
         sourceDisposition: OriginalHeaderSourceDisposition = .retiredOriginal,
         restoringMixerGeometry: HeldSelectionAssociation.MixerViewportGeometry? = nil,
+        addedStrips: Int = 0,
         observingReadFocus: @Sendable (HeldSelectionAssociation) -> Void = { _ in },
         observingPeerHeaders: [AXTrackBinding.Binding]? = nil,
         observingPeerStrips: [AXMixerStripBinding.Binding]? = nil,
@@ -771,6 +772,7 @@ extension AccessibilityChannel {
                 selectedHeaderRequired: selectedHeaderRequired,
                 sourceDisposition: sourceDisposition,
                 restoringMixerGeometry: restoringMixerGeometry,
+                addedStrips: addedStrips,
                 observingReadFocus: observingReadFocus,
                 observingPeerHeaders: observingPeerHeaders,
                 observingPeerStrips: observingPeerStrips,
@@ -799,6 +801,13 @@ extension AccessibilityChannel {
               observation.headers.filter({ CFEqual($0, originalPair.track.header) }).count == 1,
               !selectedHeaderRequired || CFEqual(observation.headers[observation.originalIndex], originalPair.track.header)
         else { return (nil, .init()) }
+        if addedStrips > 0, restoringMixerGeometry == nil {
+            // No pre-press layout was captured: a post-press layout would only compare with itself.
+            var effects = SessionPopulationObservation.UIEffects()
+            effects.restoration = "not_restored"
+            effects.reason = "association_mixer_viewport_baseline_unavailable"
+            return (nil, effects)
+        }
         if let geometry = restoringMixerGeometry {
             // Geometry restores presentation only; it cannot rebind a source.
             // A caller's pre-popup duty must belong to this exact native scope.
@@ -806,7 +815,7 @@ extension AccessibilityChannel {
                   geometry.document.utf8.elementsEqual(original.document.utf8),
                   geometry.headers.count == observation.headers.count,
                   zip(geometry.headers, observation.headers).allSatisfy({ CFEqual($0, $1) }),
-                  geometry.frames.count == observation.strips.count else { return (nil, .init()) }
+                  geometry.frames.count + addedStrips == observation.strips.count else { return (nil, .init()) }
         }
         // The same fully qualified starting witness used by registered association
         // acquisition permits passive Help during this owned selection excursion.
@@ -819,7 +828,9 @@ extension AccessibilityChannel {
         }, stoppingWhen: { (try? SessionPopulationObservation.requireOwnedAcquisition()) == nil },
             allHeldHeaders: true, prioritizingHeader: originalPair.track,
             observingPeerHeaders: observingPeerHeaders, observingPeerStrips: observingPeerStrips)
-        if let originalMixerGeometry, observation.effects.restoration == "restored" {
+        // With strips added, frames necessarily moved: the caller compares the layout once it has verified
+        // which strip is new (`hasSameScrollPosition(as:insertedAt:)`), and this recovery would try to undo it.
+        if let originalMixerGeometry, addedStrips == 0, observation.effects.restoration == "restored" {
             // The hidden Mixer bar is absent from the ordinary viewport census.
             // An original-header inverse must not retain a source after leaving
             // its controls offscreen. Reuse the existing owned native recovery;
@@ -1378,7 +1389,7 @@ extension AccessibilityChannel {
     }
 
     /// A strip's input as a bus number, or `nil` when it is anything else or did not read.
-    private static func busNumber(feeding reading: AXLogicProElements.InputSlotReading?) -> Int? {
+    static func busNumber(feeding reading: AXLogicProElements.InputSlotReading?) -> Int? {
         guard case .source(let label) = reading else { return nil }
         let (classification, bus) = RoutingGraphPublication.classifyOutputLabel(label)
         return classification == .bus ? bus : nil
@@ -1396,11 +1407,17 @@ extension AccessibilityChannel {
         into number: Int,
         from index: Int,
         strips: [AXUIElement],
-        runtime: AXHelpers.Runtime
+        runtime: AXHelpers.Runtime,
+        creatingAux: Bool = false,
+        peerInputs: [Int: AXLogicProElements.InputSlotReading]? = nil
     ) -> BusCheck {
-        var inputs: [Int: AXLogicProElements.InputSlotReading] = [:]
-        for (ordinal, other) in strips.enumerated() where ordinal != index {
-            inputs[ordinal] = AXLogicProElements.inputSlotReading(in: other, runtime: runtime)
+        // `peerInputs` is one snapshot the caller also keeps as its baseline, so the receiver decision and
+        // the baseline cannot come from two reads.
+        var inputs: [Int: AXLogicProElements.InputSlotReading] = peerInputs ?? [:]
+        if peerInputs == nil {
+            for (ordinal, other) in strips.enumerated() where ordinal != index {
+                inputs[ordinal] = AXLogicProElements.inputSlotReading(in: other, runtime: runtime)
+            }
         }
         // The loop check comes first: a strip that is the only reader of its own input bus has
         // no other receiver, and would otherwise be refused as if no strip read that bus.
@@ -1424,10 +1441,14 @@ extension AccessibilityChannel {
         // never counted as "not a receiver" — the refusal stands either way.
         let ordinals = inputs.keys.sorted()
         let receivers = ordinals.filter { busNumber(feeding: inputs[$0]) == number }
+        // `creatingAux` is the caller's explicit opt-in for the Aux strip Logic creates itself when a Send is
+        // pointed at an unused bus (measured on Logic Pro 13.0: Bus 1 gave "Aux 1", one strip more).
+        // An input that did not read could be this bus's receiver, so unreadable evidence never stands for absence.
+        if receivers.isEmpty, creatingAux, !inputs.values.contains(.unreadable) { return .receivers([]) }
         guard !receivers.isEmpty else {
             return .refused(.busHasNoReceiver, "No other strip in the Mixer reads Bus \(number) as its "
-                + "input. Logic creates an aux when a strip is sent to an unused bus, and this "
-                + "operation may not create one (#967)",
+                + "input. Logic creates an aux when a strip is sent to an unused bus; pass allow_create_aux:true on "
+                + "set_send_output_verified to allow it (a track output and an input never create one, #967)",
                 ["bus": number, "strips_with_input_not_read": ordinals.filter { inputs[$0] == .unreadable }])
         }
         return .receivers(receivers)
