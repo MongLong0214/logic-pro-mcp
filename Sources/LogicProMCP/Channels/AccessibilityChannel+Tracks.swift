@@ -2039,6 +2039,16 @@ extension AccessibilityChannel {
         runtime: AXLogicProElements.Runtime = .production,
         processRuntime: ProcessUtils.Runtime = .production
     ) async -> ChannelResult {
+        await TrackRailSession.scoped {
+            await selectTrack(params: params, runtime: runtime, processRuntime: processRuntime)
+        }
+    }
+
+    private static func selectTrack(
+        params: [String: String],
+        runtime: AXLogicProElements.Runtime,
+        processRuntime: ProcessUtils.Runtime
+    ) async -> ChannelResult {
         guard let indexStr = params["index"], let index = Int(indexStr) else {
             return .error("Missing or invalid 'index' parameter")
         }
@@ -2068,7 +2078,9 @@ extension AccessibilityChannel {
         // v3.0.3+ — activate Logic so the frontmost-dependent AX selection can
         // land, then go through the AX-native selection ladder (ADR-001: no
         // coordinate fallback — fail closed if every AX step is rejected).
-        _ = processRuntime.activateLogicPro()
+        // Activation only for a Logic that is not already frontmost (see
+        // `confirmExclusiveSelectionRefusal`); the wait below still needs two stable reads.
+        if !processRuntime.logicIsFrontmost() { _ = processRuntime.activateLogicPro() }
         _ = await awaitLogicFrontmost(processRuntime: processRuntime)
         var writeAttempted = false
         let outcome = AXLogicProElements.selectTrackOutcome(
@@ -2190,6 +2202,22 @@ extension AccessibilityChannel {
         processRuntime: ProcessUtils.Runtime = .production,
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> ChannelResult {
+        TrackRailSession.scoped {
+            setTrackToggle(
+                params: params, button: buttonName, runtime: runtime, keyRuntime: keyRuntime,
+                processRuntime: processRuntime, environment: environment
+            )
+        }
+    }
+
+    private static func setTrackToggle(
+        params: [String: String],
+        button buttonName: String,
+        runtime: AXLogicProElements.Runtime,
+        keyRuntime: AXMouseHelper.Runtime,
+        processRuntime: ProcessUtils.Runtime,
+        environment: [String: String]
+    ) -> ChannelResult {
         guard let indexStr = params["index"], let index = Int(indexStr) else {
             return .error("Missing or invalid 'index' parameter")
         }
@@ -2278,6 +2306,13 @@ extension AccessibilityChannel {
         let recordingBaselineState: Bool? =
             (buttonName == "Record") ? transportRecordingState(runtime: runtime) : nil
 
+        // The press rung is skipped only where this process and this document were already seen
+        // to acknowledge a press of this button and change nothing (`TrackRungMemory`). The key
+        // rung it falls to has every gate it always had.
+        let rungScope = AXLogicProElements.trackRungScope(runtime: runtime)
+        let pressRemembered = TrackRungMemory.Rung.press(buttonName)
+        let pressIsInert = runtime.rungMemory.isInert(pressRemembered, in: rungScope)
+
         let outcome = runTrackToggleLadder(
             rungs: trackToggleLadder(
                 button: button,
@@ -2288,12 +2323,26 @@ extension AccessibilityChannel {
                 runtime: runtime,
                 keyRuntime: keyRuntime,
                 processRuntime: processRuntime,
-                environment: environment
+                environment: environment,
+                includePress: !pressIsInert
             ),
             desired: desired,
             readValue: readValue,
             pollMatched: { pollMatched(deadlineMs: $0) }
         )
+
+        // A key posted after a press whose whole poll window passed without a change is the
+        // observation that the press does nothing here. The ladder reads the value before every
+        // post, so a press that published late would have ended it as the press's own landing.
+        switch outcome {
+        case .landed(let action) where !pressIsInert && action.hasPrefix("keyboard"):
+            runtime.rungMemory.recordInert(pressRemembered, in: rungScope)
+        case .exhausted where pressIsInert:
+            // The key alone did not deliver: probe from the full ladder again next time.
+            runtime.rungMemory.forget(pressRemembered)
+        default:
+            break
+        }
 
         switch outcome {
         case .refused(let refusal):
@@ -2874,7 +2923,8 @@ extension AccessibilityChannel {
         runtime: AXLogicProElements.Runtime,
         keyRuntime: AXMouseHelper.Runtime,
         processRuntime: ProcessUtils.Runtime,
-        environment: [String: String] = ProcessInfo.processInfo.environment
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        includePress: Bool = true
     ) -> [TrackToggleRung] {
         let pressRung: TrackToggleRung = ("press", 250, { _ in
             _ = AXHelpers.performAction(button, kAXPressAction, runtime: runtime.ax)
@@ -2926,14 +2976,14 @@ extension AccessibilityChannel {
                     _ = keyRuntime.postKeyEvent(trackSoloKeyCode)
                 }
             })
-            return [pressRung, keyRung]
+            return includePress ? [pressRung, keyRung] : [keyRung]
         case "Mute":
             let keyRung: TrackToggleRung = ("keyboard-mute", syntheticKeyRetryPollMs, { poll in
                 retryingKeyOutcome(pollMatched: poll) {
                     _ = keyRuntime.postKeyEvent(trackMuteKeyCode)
                 }
             })
-            return [pressRung, keyRung]
+            return includePress ? [pressRung, keyRung] : [keyRung]
         case "Record":
             let keyRung: TrackToggleRung = ("keyboard-arm", syntheticKeyRetryPollMs, { poll in
                 // #7 configurable chord — a present-but-invalid override is a
@@ -2967,7 +3017,7 @@ extension AccessibilityChannel {
                     _ = keyRuntime.postFlaggedKeyEvent(code, flags)
                 }
             })
-            return [pressRung, keyRung]
+            return includePress ? [pressRung, keyRung] : [keyRung]
         default:
             return [pressRung]
         }
@@ -3030,7 +3080,17 @@ extension AccessibilityChannel {
         processRuntime: ProcessUtils.Runtime,
         sleepMicros: (useconds_t) -> Void
     ) -> RungRefusal? {
-        _ = ProcessUtils.activateLogicPro(runtime: processRuntime)
+        // Logic is brought to the front only when a read says it is not there. Activation costs about
+        // 135 ms (AppKit activate plus an osascript) and does nothing for a Logic that already owns
+        // the keyboard; whether it does is `logicIsFrontmost`, the same read the gates below use.
+        // A read that is false at any later point of the wait below activates at that point, once.
+        var activated = false
+        func activateOnce() {
+            guard !activated else { return }
+            activated = true
+            _ = ProcessUtils.activateLogicPro(runtime: processRuntime)
+        }
+        if !processRuntime.logicIsFrontmost() { activateOnce() }
 
         // Frontmost is observed, not slept for: two consecutive positive reads, one poll step
         // apart, with the old two-second ceiling. Once frontmost reads stable, the key window and
@@ -3045,7 +3105,9 @@ extension AccessibilityChannel {
         var elapsedMicros: useconds_t = 0
         var frontmostSettled = false
         while elapsedMicros < logicFrontmostStabilityTimeoutMicros {
-            stablePolls = processRuntime.logicIsFrontmost() ? stablePolls + 1 : 0
+            let frontmostNow = processRuntime.logicIsFrontmost()
+            if !frontmostNow { activateOnce() }
+            stablePolls = frontmostNow ? stablePolls + 1 : 0
             if stablePolls >= logicFrontmostStabilityPollCount {
                 _ = awaitLogicKeyWindowReady(
                     runtime: runtime, processRuntime: processRuntime,

@@ -31,6 +31,9 @@ enum AXLogicProElements {
         let observeFrontmost: (@Sendable () -> ProcessUtils.KeyboardOwnershipObservation)?
         /// Capture metadata for the exact observed PID; fake runtimes remain unknown by default.
         let observeHost: @Sendable (pid_t) -> ProcessUtils.LogicHostObservation?
+        /// Which actuation rungs this process and document were observed to ignore. Production
+        /// shares one; every other runtime starts with its own empty one.
+        let rungMemory: TrackRungMemory
 
         init(
             logicProPID: @escaping @Sendable () -> pid_t?,
@@ -43,7 +46,8 @@ enum AXLogicProElements {
             postPopupMenuEscape: @escaping @Sendable () -> Void = Runtime.livePostPopupMenuEscape,
             focusedApplicationPID: @escaping @Sendable () -> pid_t? = { nil },
             observeFrontmost: (@Sendable () -> ProcessUtils.KeyboardOwnershipObservation)? = nil,
-            observeHost: @escaping @Sendable (pid_t) -> ProcessUtils.LogicHostObservation? = { _ in nil }
+            observeHost: @escaping @Sendable (pid_t) -> ProcessUtils.LogicHostObservation? = { _ in nil },
+            rungMemory: TrackRungMemory = TrackRungMemory()
         ) {
             self.logicProPID = logicProPID
             self.ax = ax
@@ -56,6 +60,7 @@ enum AXLogicProElements {
             self.focusedApplicationPID = focusedApplicationPID
             self.observeFrontmost = observeFrontmost
             self.observeHost = observeHost
+            self.rungMemory = rungMemory
         }
 
         static let liveOnScreenWindowList: @Sendable () -> [[String: Any]]? = {
@@ -81,7 +86,8 @@ enum AXLogicProElements {
             },
             focusedApplicationPID: { ProcessUtils.focusedApplicationPID() },
             observeFrontmost: { ProcessUtils.keyboardOwnershipObservation() },
-            observeHost: { ProcessUtils.logicHostObservation(pid: $0) }
+            observeHost: { ProcessUtils.logicHostObservation(pid: $0) },
+            rungMemory: .shared
         )
     }
 

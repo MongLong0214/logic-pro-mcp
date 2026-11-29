@@ -1,0 +1,315 @@
+@preconcurrency import ApplicationServices
+import Foundation
+import Testing
+@testable import LogicProMCP
+
+/// Models Logic Pro 13.0 (7801): AXPress on the track-header Mute, Solo and Record Enable checkboxes
+/// is acknowledged and changes nothing; the posted key command is what flips the value. A rung that
+/// did nothing is remembered for one process and one open document and skipped afterwards.
+private final class ToggleRig: @unchecked Sendable {
+    let b = FakeAXRuntimeBuilder()
+    let app: AXUIElement
+    let window: AXUIElement
+    let rail: AXUIElement
+    let mute: AXUIElement
+    let solo: AXUIElement
+    let header: AXUIElement
+    private(set) var presses: [String] = []
+    private(set) var keys: [CGKeyCode] = []
+    private(set) var order: [String] = []
+    /// Which key code flips which control.
+    var keyFlips: [CGKeyCode: AXUIElement] = [:]
+    /// When false, a posted key changes nothing.
+    var keysLand = true
+    /// When true, a press flips the checkbox (Logic 12.3 for Solo).
+    var pressesLand = false
+    var pid: pid_t = 4242
+    let memory = TrackRungMemory()
+    private(set) var activations = 0
+    /// What `logicIsFrontmost` answers; it reads true after an activation unless `activationFails`.
+    var frontmost = true
+    var activationFails = false
+    /// The first reads answer from this script, one per read; later reads answer `frontmost`.
+    var readScript: [Bool] = []
+
+    init(document: String? = "file:///tmp/RungOrder.logicx") {
+        app = b.element(7000)
+        window = b.element(7001)
+        rail = b.element(7002)
+        header = b.element(7003)
+        mute = b.element(7004)
+        solo = b.element(7005)
+        b.setAttribute(app, kAXMainWindowAttribute as String, window)
+        b.setAttribute(app, kAXWindowsAttribute as String, [AXUIElement]())
+        b.setAttribute(app, kAXFocusedUIElementAttribute as String, rail)
+        b.setAttribute(window, kAXRoleAttribute as String, kAXWindowRole as String)
+        if let document { b.setAttribute(window, kAXDocumentAttribute as String, document) }
+        b.setAttribute(rail, kAXRoleAttribute as String, kAXListRole as String)
+        b.setAttribute(rail, kAXIdentifierAttribute as String, "Track Headers")
+        b.setAttribute(header, kAXRoleAttribute as String, kAXLayoutItemRole as String)
+        b.setAttribute(header, kAXSelectedAttribute as String, true)
+        for (control, description) in [(mute, "Mute"), (solo, "Solo")] {
+            b.setAttribute(control, kAXRoleAttribute as String, kAXCheckBoxRole as String)
+            b.setAttribute(control, kAXDescriptionAttribute as String, description)
+            b.setAttribute(control, kAXValueAttribute as String, 0)
+        }
+        b.setChildren(header, [mute, solo])
+        b.setChildren(rail, [header])
+        b.setChildren(window, [rail])
+        b.setChildren(app, [window])
+        keyFlips = [AccessibilityChannel.trackMuteKeyCode: mute, AccessibilityChannel.trackSoloKeyCode: solo]
+    }
+
+    func value(_ control: AXUIElement) -> Bool {
+        (b.attributeValue(control, kAXValueAttribute as String) as? NSNumber)?.boolValue ?? false
+    }
+
+    func setDocument(_ document: String) { b.setAttribute(window, kAXDocumentAttribute as String, document) }
+
+    private func flip(_ control: AXUIElement) {
+        b.setAttribute(control, kAXValueAttribute as String, value(control) ? 0 : 1)
+    }
+
+    var logic: AXLogicProElements.Runtime {
+        AXLogicProElements.Runtime(
+            logicProPID: { [self] in pid },
+            ax: b.makeAXRuntime(
+                appElement: app,
+                setAttributeHandler: nil,
+                performActionHandler: { [self] element, action in
+                    if action == kAXPressAction as String {
+                        let name = CFEqual(element, mute) ? "Mute" : CFEqual(element, solo) ? "Solo" : "other"
+                        presses.append(name)
+                        order.append("press:\(name)")
+                        if pressesLand { flip(element) }
+                    }
+                    return true
+                }
+            ),
+            rungMemory: memory
+        )
+    }
+
+    var keyRuntime: AXMouseHelper.Runtime {
+        AXMouseHelper.Runtime(
+            postMouseEvent: { _, _, _ in true },
+            postKeyEvent: { [self] code in
+                keys.append(code)
+                order.append("key:\(code)")
+                if keysLand, let control = keyFlips[code] { flip(control) }
+                return true
+            },
+            postUnicodeScalar: { _ in false },
+            sleepMicros: { _ in },
+            postFlaggedKeyEvent: { _, _ in true }
+        )
+    }
+
+    var processRuntime: ProcessUtils.Runtime {
+        ProcessUtils.Runtime(
+            logicProPID: { 4242 }, fallbackLogicProPID: { 4242 }, logicProRunning: { true },
+            activateLogicPro: { [self] in
+                activations += 1
+                order.append("activate")
+                if !activationFails { frontmost = true }
+                return true
+            },
+            logicIsFrontmost: { [self] in
+                if !readScript.isEmpty { return readScript.removeFirst() }
+                return frontmost
+            },
+            logicProBundleURL: { nil }
+        )
+    }
+
+    @discardableResult
+    func toggle(_ button: String, _ enabled: Bool, runtime: AXLogicProElements.Runtime? = nil) -> [String: Any] {
+        let result = AccessibilityChannel.defaultSetTrackToggle(
+            params: ["index": "0", "enabled": enabled ? "true" : "false"], button: button,
+            runtime: runtime ?? logic, keyRuntime: keyRuntime, processRuntime: processRuntime
+        )
+        return (try? JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any]) ?? [:]
+    }
+}
+
+@Suite("track toggles: rung order follows what this process and document were seen to do")
+struct TrackRungOrderTests {
+    @Test func aPressThatDidNothingIsNotRepeatedOnTheNextCallInTheSameProcessAndDocument() throws {
+        let rig = ToggleRig()
+        let logic = rig.logic
+        let first = rig.toggle("Mute", true, runtime: logic)
+        #expect(first["state"] as? String == "A")
+        #expect(first["action"] as? String == "keyboard-mute")
+        #expect(rig.presses == ["Mute"])
+        let second = rig.toggle("Mute", false, runtime: logic)
+        #expect(second["state"] as? String == "A")
+        let verified = try #require(second["verified"] as? Bool)
+        #expect(verified)
+        #expect(rig.presses == ["Mute"], "the press was repeated although it was seen to do nothing")
+        #expect(rig.keys == [AccessibilityChannel.trackMuteKeyCode, AccessibilityChannel.trackMuteKeyCode])
+        #expect(!rig.value(rig.mute))
+    }
+
+    @Test func theRememberedPressIsPerButton() {
+        let rig = ToggleRig()
+        let logic = rig.logic
+        rig.toggle("Mute", true, runtime: logic)
+        let solo = rig.toggle("Solo", true, runtime: logic)
+        #expect(solo["state"] as? String == "A")
+        #expect(rig.presses == ["Mute", "Solo"], "Solo was never seen to ignore a press")
+    }
+
+    @Test func anotherDocumentProbesThePressAgain() {
+        let rig = ToggleRig()
+        let logic = rig.logic
+        rig.toggle("Mute", true, runtime: logic)
+        rig.setDocument("file:///tmp/Another.logicx")
+        let second = rig.toggle("Mute", false, runtime: logic)
+        #expect(second["state"] as? String == "A")
+        #expect(rig.presses == ["Mute", "Mute"])
+    }
+
+    @Test func anotherProcessProbesThePressAgain() {
+        let rig = ToggleRig()
+        rig.toggle("Mute", true)
+        rig.pid = 4343
+        let second = rig.toggle("Mute", false)
+        #expect(second["state"] as? String == "A")
+        #expect(rig.presses == ["Mute", "Mute"])
+    }
+
+    @Test func comingBackToTheFirstDocumentDoesNotRestoreWhatWasForgotten() {
+        let rig = ToggleRig()
+        rig.toggle("Mute", true)
+        rig.setDocument("file:///tmp/Another.logicx")
+        rig.toggle("Mute", false)
+        #expect(rig.presses == ["Mute", "Mute"])
+        rig.setDocument("file:///tmp/RungOrder.logicx")
+        rig.toggle("Mute", true)
+        // The second document's probe ended in a key too, so its scope was remembered; going back
+        // to the first scope drops that and probes once more.
+        #expect(rig.presses == ["Mute", "Mute", "Mute"])
+    }
+
+    @Test func aDocumentThatDoesNotReadIsNeverAScope() {
+        let rig = ToggleRig(document: nil)
+        let logic = rig.logic
+        rig.toggle("Mute", true, runtime: logic)
+        rig.toggle("Mute", false, runtime: logic)
+        #expect(rig.presses == ["Mute", "Mute"])
+    }
+
+    @Test func aPressThatLandsIsNeverRemembered() {
+        let rig = ToggleRig()
+        rig.pressesLand = true
+        let logic = rig.logic
+        let first = rig.toggle("Solo", true, runtime: logic)
+        let second = rig.toggle("Solo", false, runtime: logic)
+        #expect(first["action"] as? String == "press")
+        #expect(second["action"] as? String == "press")
+        #expect(rig.presses == ["Solo", "Solo"])
+        #expect(rig.keys.isEmpty)
+    }
+
+    @Test func aKeyThatDoesNotLandMakesTheNextCallTryThePressAgain() {
+        let rig = ToggleRig()
+        let logic = rig.logic
+        rig.toggle("Mute", true, runtime: logic)
+        #expect(rig.presses == ["Mute"])
+        rig.keysLand = false
+        let failed = rig.toggle("Mute", false, runtime: logic)
+        #expect(failed["state"] as? String == "C")
+        #expect(rig.presses == ["Mute"], "the press was still skipped on the call that failed")
+        rig.keysLand = true
+        let third = rig.toggle("Mute", false, runtime: logic)
+        #expect(third["state"] as? String == "A")
+        #expect(rig.presses == ["Mute", "Mute"], "a failed key must send the next call back through the full ladder")
+    }
+
+    @Test func theKeyRungKeepsEveryGateWhenThePressIsSkipped() {
+        let rig = ToggleRig()
+        let logic = rig.logic
+        rig.toggle("Mute", true, runtime: logic)
+        // Focus moves into a text field: the skipped press must not have taken the focus gate with it.
+        let field = rig.b.element(7100)
+        rig.b.setAttribute(field, kAXRoleAttribute as String, kAXTextFieldRole as String)
+        rig.b.setAttribute(rig.app, kAXFocusedUIElementAttribute as String, field)
+        let keysBefore = rig.keys.count
+        let refused = rig.toggle("Mute", false, runtime: logic)
+        #expect(refused["state"] as? String == "C")
+        #expect(rig.keys.count == keysBefore)
+        #expect(rig.value(rig.mute))
+    }
+
+    @Test func theLadderWithoutPressStartsAtTheKeyRung() {
+        let rig = ToggleRig()
+        let rungs = AccessibilityChannel.trackToggleLadder(
+            button: rig.mute, buttonName: "Mute", index: 0, desired: true, readValue: { nil },
+            runtime: rig.logic, keyRuntime: rig.keyRuntime, processRuntime: rig.processRuntime,
+            includePress: false)
+        #expect(rungs.map(\.name) == ["keyboard-mute"])
+        let full = AccessibilityChannel.trackToggleLadder(
+            button: rig.mute, buttonName: "Mute", index: 0, desired: true, readValue: { nil },
+            runtime: rig.logic, keyRuntime: rig.keyRuntime, processRuntime: rig.processRuntime)
+        #expect(full.map(\.name) == ["press", "keyboard-mute"])
+    }
+
+    @Test func aLogicThatOwnsTheKeyboardIsNotActivated() {
+        let rig = ToggleRig()
+        let result = rig.toggle("Mute", true)
+        #expect(result["state"] as? String == "A")
+        #expect(rig.activations == 0)
+        #expect(rig.keys == [AccessibilityChannel.trackMuteKeyCode])
+    }
+
+    @Test func aLogicThatIsNotFrontmostIsActivatedOnceBeforeAnyKey() {
+        let rig = ToggleRig()
+        rig.frontmost = false
+        let result = rig.toggle("Mute", true)
+        #expect(result["state"] as? String == "A")
+        #expect(rig.activations == 1)
+        let activate = rig.order.firstIndex(of: "activate")
+        let key = rig.order.firstIndex(of: "key:\(AccessibilityChannel.trackMuteKeyCode)")
+        #expect(activate != nil && key != nil && activate! < key!)
+    }
+
+    @Test func aLogicThatLosesTheFrontAfterTheFirstReadIsActivatedAtThatPoint() {
+        let rig = ToggleRig()
+        // The first read says frontmost, so nothing is activated up front; the next two say it is
+        // not, and the first of those activates; afterwards Logic reads frontmost again.
+        rig.readScript = [true, false, false]
+        let result = rig.toggle("Mute", true)
+        #expect(result["state"] as? String == "A")
+        #expect(rig.activations == 1)
+        #expect(rig.keys == [AccessibilityChannel.trackMuteKeyCode])
+    }
+
+    @Test func aLogicThatNeverReachesTheFrontGetsNoKey() {
+        let rig = ToggleRig()
+        rig.frontmost = false
+        rig.activationFails = true
+        let result = rig.toggle("Mute", true)
+        #expect(result["state"] as? String == "C")
+        #expect(result["error"] as? String == "logic_not_frontmost")
+        #expect(rig.keys.isEmpty)
+        #expect(rig.activations == 1)
+    }
+
+    @Test func memoryDropsEverythingWhenTheScopeChanges() {
+        let memory = TrackRungMemory()
+        let a = TrackRungMemory.Scope(pid: 1, document: "a")
+        let b = TrackRungMemory.Scope(pid: 1, document: "b")
+        let c = TrackRungMemory.Scope(pid: 2, document: "a")
+        memory.recordInert(.press("Mute"), in: a)
+        #expect(memory.isInert(.press("Mute"), in: a))
+        #expect(!memory.isInert(.press("Mute"), in: b))
+        memory.recordInert(.railSelectionWrite, in: b)
+        #expect(!memory.isInert(.press("Mute"), in: b))
+        #expect(memory.isInert(.railSelectionWrite, in: b))
+        #expect(!memory.isInert(.railSelectionWrite, in: c))
+        #expect(!memory.isInert(.railSelectionWrite, in: nil))
+        memory.recordInert(.press("Solo"), in: nil)
+        #expect(!memory.isInert(.press("Solo"), in: nil))
+        #expect(!memory.isInert(.press("Solo"), in: c))
+    }
+}

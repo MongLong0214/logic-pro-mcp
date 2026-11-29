@@ -403,6 +403,10 @@ extension AXLogicProElements {
     /// `track.get_tracks` to surface Inspector field labels (`Mute:`,
     /// `Loop:`, ...) as track names — the v3.1.4 regression reported in #3.
     static func getTrackHeaders(runtime: Runtime = .production) -> AXUIElement? {
+        // Inside one track operation the rail found by its first walk is reused while it is proven
+        // to still be the rail of the same window and document (`TrackRailSession`).
+        let session = TrackRailSession.current
+        if let rail = session?.provenRail(runtime: runtime) { return rail }
         guard let window = mainWindow(runtime: runtime) else { return nil }
         if projectPickerPreventsTrackRead(window, runtime: runtime) { return nil }
         // Contracted / test-path lookups first.
@@ -425,6 +429,7 @@ extension AXLogicProElements {
         if let headerGroup = groups.first(where: {
             isTrackHeadersGroup($0, runtime: runtime.ax)
         }) {
+            session?.hold(window: window, group: headerGroup, runtime: runtime)
             return headerGroup
         }
 
@@ -566,6 +571,33 @@ extension AXLogicProElements {
         // (live-verified: 10/10 indices on a 10-track project). Every other AX
         // action on the track header is a no-op for selection purposes.
         if let headersGroup = getTrackHeaders(runtime: runtime) {
+            // Where this process and document were already seen to acknowledge the rail write and
+            // not move the selection (`TrackRungMemory`), the Mixer's setter goes first and the
+            // rail write is the fallback. A header that already is the only selected row needs no
+            // write at all. The Mixer route settles on the same retained header it always did.
+            let rungScope = trackRungScope(runtime: runtime)
+            let railIsInert = runtime.rungMemory.isInert(.railSelectionWrite, in: rungScope)
+            var mixerRefusal: String?
+            if railIsInert {
+                if let row = exclusivelySelectedRow(runtime: runtime), row.index == index,
+                   CFEqual(row.header, header) {
+                    // No write is needed, but the caller's custody is asked as the write would
+                    // have asked it: a caller that lost permission is never told `.selected`.
+                    return permitted() ? .selected : .failed
+                }
+                switch selectViaMixerStrip(header: header, index: index, runtime: runtime,
+                                           permitted: permitted, willWrite: willWrite) {
+                case .selected: return .selected
+                case .custodyLost: return .failed
+                case .unsettled:
+                    // The write that was meant to replace the rail's did not settle: probe both.
+                    runtime.rungMemory.forget(.railSelectionWrite)
+                    return .mixerUnsettled
+                // The Mixer route cannot be used for this layout: the rail write below is the
+                // only rung left, as it was before anything was remembered.
+                case .refused(let reason): mixerRefusal = reason
+                }
+            }
             let arr = [header] as CFArray
             guard permitted() else { return .failed }
             willWrite?()
@@ -574,12 +606,22 @@ extension AXLogicProElements {
                 // not move (the rail, the row's AXSelected and AXFocused, AXPress on the row or its
                 // radio button all return 0 and change nothing). Only this same retained header,
                 // settled as the only selected row, counts as done.
-                if waitForExclusiveSelection(of: header, at: index, runtime: runtime) { return .selected }
+                if waitForExclusiveSelection(of: header, at: index, runtime: runtime) {
+                    // The rail write did work here: it is not inert.
+                    runtime.rungMemory.forget(.railSelectionWrite)
+                    return .selected
+                }
+                // Already tried and refused above: the refusal stands.
+                if let mixerRefusal { return .mixerRefused(mixerRefusal) }
                 // The rail write was acknowledged without effect. The main Mixer's own
                 // AXSelectedChildren is the one setter measured to move the selection.
                 switch selectViaMixerStrip(header: header, index: index, runtime: runtime,
                                            permitted: permitted, willWrite: willWrite) {
-                case .selected: return .selected
+                case .selected:
+                    // The rail write was acknowledged, the selection did not move through the
+                    // whole poll, and the Mixer write then moved it.
+                    runtime.rungMemory.recordInert(.railSelectionWrite, in: rungScope)
+                    return .selected
                 case .custodyLost: return .failed
                 // Nothing was written to the Mixer: the caller's read-back reports the selection
                 // the rail write left, which no write of ours moved to another header.
