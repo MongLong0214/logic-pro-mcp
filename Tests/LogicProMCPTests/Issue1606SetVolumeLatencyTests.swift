@@ -245,8 +245,10 @@ struct Issue1606SetVolumeLatencyTests {
         let run = try runVolumeAtTarget(batch: { call, target in
             .snapshot(raw: target, min: call >= 2 ? 20 : 0, max: 200) }) { _, target in target }
         #expect(run.body["state"] as? String != "A", "\(run.body)")
-        #expect(run.body["range_changed"] as? Bool == true)
-        #expect(run.body["reached_target"] as? Bool == false)
+        let flagrunbodyrangechanged = try #require(run.body["range_changed"] as? Bool)
+        #expect(flagrunbodyrangechanged)
+        let flagrunbodyreachedtarget = try #require(run.body["reached_target"] as? Bool)
+        #expect(!flagrunbodyreachedtarget)
         let raw = try #require(run.body["observed_raw"] as? Double)
         let observed = try #require(run.body["observed"] as? Double)
         let live = AXValueExtractors.SliderRange(min: 20, max: 200)
@@ -266,6 +268,7 @@ struct Issue1606SetVolumeLatencyTests {
         #expect(run.body["error"] as? String != "honest_contract_encode_failed", "\(run.body)")
         #expect(run.body["state"] as? String == "B")
         #expect(run.body["reason"] as? String == "readback_unavailable")
-        #expect(run.body["range_unusable"] as? Bool == true)
+        let flagrunbodyrangeunusable = try #require(run.body["range_unusable"] as? Bool)
+        #expect(flagrunbodyrangeunusable)
     }
 }

@@ -1520,9 +1520,12 @@ struct Issue291PhysicalStripReferenceTests {
         let expected = try #require(expectedObserved(raw, live))
         #expect(abs(observed - expected) < 1e-9, "observed \(observed) must come from the live scale (\(expected))")
         // MIXER-RANGE-02: on another scale the old raw target says nothing about the write.
-        #expect(changed.body["reached_target"] as? Bool == false)
-        #expect(changed.body["reached_exact"] as? Bool == false)
-        #expect(changed.body["range_changed"] as? Bool == true)
+        let flagchangedbodyreachedtarget = try #require(changed.body["reached_target"] as? Bool)
+        #expect(!flagchangedbodyreachedtarget)
+        let flagchangedbodyreachedexact = try #require(changed.body["reached_exact"] as? Bool)
+        #expect(!flagchangedbodyreachedexact)
+        let flagchangedbodyrangechanged = try #require(changed.body["range_changed"] as? Bool)
+        #expect(flagchangedbodyrangechanged)
     }
 
     @Test func physicalVolumeWhoseScaleChangesDuringTheCallIsNotStateA() throws {
@@ -1564,8 +1567,10 @@ struct Issue291PhysicalStripReferenceTests {
         let changed = try rangeRun(physical: physical, target: target, value: value, script: .batch({ call, now in
             .snapshot(raw: now, min: call >= 2 ? liveMin : writeMin, max: call >= 2 ? liveMax : writeMax) }))
         #expect(changed.state != "A", "\(changed.body)")
-        #expect(changed.body["range_changed"] as? Bool == true)
-        #expect(changed.body["reached_target"] as? Bool == false)
+        let flagchangedbodyrangechanged = try #require(changed.body["range_changed"] as? Bool)
+        #expect(flagchangedbodyrangechanged)
+        let flagchangedbodyreachedtarget = try #require(changed.body["reached_target"] as? Bool)
+        #expect(!flagchangedbodyreachedtarget)
     }
 
     /// The consecutive-range check: the final samples read the write's own scale every other time.
@@ -1610,10 +1615,12 @@ struct Issue291PhysicalStripReferenceTests {
                                     script: .separate(from: dry.reads - 1, min: 0, max: 254, rawFactor: 2))
         #expect(rescaled.reads == dry.reads)
         #expect(rescaled.state != "A")
-        #expect(rescaled.body["range_changed"] as? Bool == true, "\(rescaled.body)")
+        let rescaleFlag = try #require(rescaled.body["range_changed"] as? Bool, "\(rescaled.body)")
+        #expect(rescaleFlag)
         #expect(rescaled.body["range_at_write"] != nil)
         #expect(rescaled.body["range_observed"] != nil)
-        #expect(rescaled.body["reached_target"] as? Bool == false)
+        let flagrescaledbodyreachedtarget = try #require(rescaled.body["reached_target"] as? Bool)
+        #expect(!flagrescaledbodyreachedtarget)
         let detail = rescaled.body["reason_detail"] as? String ?? ""
         #expect(!detail.contains("further from the target"), "no movement is attributed across scales: \(detail)")
     }
@@ -1633,7 +1640,8 @@ struct Issue291PhysicalStripReferenceTests {
         #expect(broken.body["error"] as? String != "honest_contract_encode_failed", "\(broken.body)")
         #expect(broken.state == "B")
         #expect(broken.body["reason"] as? String == "readback_unavailable")
-        #expect(broken.body["range_unusable"] as? Bool == true)
+        let flagbrokenbodyrangeunusable = try #require(broken.body["range_unusable"] as? Bool)
+        #expect(flagbrokenbodyrangeunusable)
         #expect(broken.body["observed_raw"] is Double, "the write evidence that is available stays")
     }
 
