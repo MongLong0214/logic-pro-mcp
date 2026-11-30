@@ -741,6 +741,13 @@ actor LogicProServer {
                     externallyManagedMutation: isSagaExecute,
                     livenessProbe: LogicLivenessProbe.live
                 ) {
+                    // #1602: one pre-write blocking-dialog check for every write family whose
+                    // dispatcher does not run its own (transport, tracks and project do).
+                    if let refusal = Self.preWriteBlockingDialogRefusal(
+                        tool: name, command: command, dialogPresent: dialogPresent
+                    ) {
+                        return refusal
+                    }
                     if let handler {
                         return await handler(dispatchDependencies, cmdParams)
                     }
@@ -790,6 +797,41 @@ actor LogicProServer {
     }
 
     // MARK: - #112 command deadline (stdio-loop liveness backstop)
+
+    /// Tools whose own dispatcher already refuses a write while a blocking dialog is open.
+    static let toolsWithOwnPreWriteDialogCheck: Set<ToolID> = [.logicTransport, .logicTracks, .logicProject]
+    /// Mutating operations that never touch Logic's UI, so an alert over Logic is irrelevant to them.
+    /// `export_support_bundle` only writes local files; it must still work when Logic is stopped.
+    /// The setup_* operations drive Logic's UI, so a blocking dialog must refuse them.
+    private static let writesIndependentOfLogicUI: Set<String> = [
+        "\(ToolID.logicMidi.rawValue).create_virtual_port",
+        "\(ToolID.logicSystem.rawValue).saga_execute",
+        "\(ToolID.logicSystem.rawValue).saga_cancel",
+        "\(ToolID.logicSystem.rawValue).export_support_bundle",
+        // Its consent check lives in the dispatcher and must answer before any refusal here (#1667 review).
+        "\(ToolID.logicSystem.rawValue).setup_control_surface",
+    ]
+
+    /// Whether a registered operation is a Logic write that needs the shared pre-write check here.
+    static func needsSharedPreWriteDialogCheck(tool: String, command: String) -> Bool {
+        guard let spec = OperationRegistry.spec(tool: tool, command: command),
+              spec.mutability == Mutability.`mutating`,
+              !toolsWithOwnPreWriteDialogCheck.contains(spec.tool),
+              !writesIndependentOfLogicUI.contains("\(tool).\(command)")
+        else { return false }
+        return true
+    }
+
+    static func preWriteBlockingDialogRefusal(
+        tool: String,
+        command: String,
+        dialogPresent: @Sendable () -> Bool
+    ) -> CallTool.Result? {
+        guard needsSharedPreWriteDialogCheck(tool: tool, command: command), dialogPresent() else { return nil }
+        let operation = OperationRegistry.spec(tool: tool, command: command)?.id.rawValue
+            ?? operationName(tool: tool, command: command)
+        return blockingLogicDialogResult(operation: operation)
+    }
 
     /// Per-command server-side deadline in seconds. Set far above each
     /// command's healthy completion time (sub-second for the fast tier) so a

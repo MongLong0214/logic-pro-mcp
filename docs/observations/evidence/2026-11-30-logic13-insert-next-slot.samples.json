@@ -1,0 +1,85 @@
+{
+ "host": "Logic Pro 13.0 build 7801, ko-KR, macOS 26.3; fixture QualFixtureR11 copied with ditto per trial, closed without saving",
+ "strip_rows_after_inserts": {
+  "after_1_insert(DeEsser 2)": [
+   [
+    "오디오 플러그인",
+    "y564",
+    "h11"
+   ],
+   [
+    "오디오 플러그인",
+    "y543",
+    "h22"
+   ],
+   [
+    "DeEsser 2",
+    "y523",
+    "h20"
+   ],
+   [
+    "Channel EQ",
+    "y502",
+    "h20"
+   ]
+  ],
+  "after_2_inserts(+Compressor)": [
+   [
+    "오디오 플러그인",
+    "y564",
+    "h11"
+   ],
+   [
+    "Compressor",
+    "y544",
+    "h20"
+   ],
+   [
+    "DeEsser 2",
+    "y523",
+    "h20"
+   ],
+   [
+    "Channel EQ",
+    "y502",
+    "h20"
+   ]
+  ],
+  "start": [
+   [
+    "오디오 플러그인",
+    "y564",
+    "h11"
+   ],
+   [
+    "오디오 플러그인",
+    "y543",
+    "h22"
+   ],
+   [
+    "오디오 플러그인",
+    "y522",
+    "h22"
+   ],
+   [
+    "Channel EQ",
+    "y502",
+    "h20"
+   ]
+  ]
+ },
+ "insert_chain_origin_main": {
+  "DeEsser 2": "A slot 1",
+  "Compressor": "A slot 2",
+  "Pitch Correction": "C no_free_slot visible_slots 3",
+  "ChromaVerb": "C no_free_slot visible_slots 3"
+ },
+ "insert_chain_fix": {
+  "DeEsser 2": "A slot 1",
+  "Compressor": "A slot 2",
+  "Pitch Correction": "A slot 3 observed 'PitchCor'",
+  "ChromaVerb": "A slot 4",
+  "set_param_verified Compressor slot 2 threshold 40 percent": "A observed 40 %"
+ },
+ "slot_name_pitch_correction": "PitchCor (slot readback and AX group description); editor header static text: Pitch Correction"
+}

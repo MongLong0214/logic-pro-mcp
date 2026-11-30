@@ -1,0 +1,1262 @@
+#!/usr/bin/env python3
+"""Cases for Scripts/release_pipeline.py, Scripts/release_notes.py and Scripts/check-readme-release-notes.py.
+
+`gh` is stubbed through the LPM_GH_BIN seam (a script that answers from a JSON route table and logs
+every call), `git` is real, and the Logic-facing steps (`prepare_logic`, `run_native`) are replaced:
+no test here drives Logic Pro, GitHub or the network.
+"""
+import contextlib
+import importlib.util
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+SCRIPTS = Path(__file__).resolve().parent
+REPO = SCRIPTS.parent
+sys.path.insert(0, str(SCRIPTS))
+import release_notes as N  # noqa: E402
+import release_pipeline as P  # noqa: E402
+
+_SHARD = P.script_module("ci-test-shard-manifest.py")
+SPEC = importlib.util.spec_from_file_location("check_readme_notes", SCRIPTS / "check-readme-release-notes.py")
+CHECK = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(CHECK)
+
+FAKE_GH = '''#!/usr/bin/env python3
+import json, os, sys
+state = json.load(open(os.environ["FAKE_GH"]))
+args = sys.argv[1:]
+with open(os.environ["FAKE_GH_LOG"], "a") as log:
+    log.write(" ".join(args) + "\\n")
+line = " ".join(args)
+for route in state["routes"]:
+    if route["match"] in line:
+        out = route.get("out", "")
+        if isinstance(out, list):
+            out = out.pop(0) if len(out) > 1 else out[0]
+            json.dump(state, open(os.environ["FAKE_GH"], "w"))
+        sys.stdout.write(out if isinstance(out, str) else json.dumps(out))
+        sys.stderr.write(route.get("err", ""))
+        sys.exit(route.get("rc", 0))
+sys.stderr.write("fake gh: no route for " + line + "\\n")
+sys.exit(99)
+'''
+
+CHANGELOG = """# Changelog
+
+---
+
+## [Unreleased]
+
+- A new thing (#1). It does more.
+  Continued line.
+- **Bold title (#2).** And the body.
+
+---
+
+## [1.2.0] — 2026-01-02
+
+Intro prose.
+
+- Older thing.
+
+---
+
+## [1.1.0] — 2025-12-01
+
+- Oldest.
+"""
+
+
+class Fake:
+    """A temp dir holding a fake `gh`, its route table and its call log."""
+
+    def __init__(self, routes):
+        self.dir = tempfile.TemporaryDirectory()
+        base = Path(self.dir.name)
+        self.bin, self.state, self.log = base / "gh", base / "state.json", base / "log.txt"
+        self.bin.write_text(FAKE_GH)
+        self.bin.chmod(self.bin.stat().st_mode | stat.S_IXUSR)
+        self.state.write_text(json.dumps({"routes": routes}))
+        self.log.write_text("")
+
+    def calls(self):
+        return self.log.read_text().splitlines()
+
+    def env(self):
+        return mock.patch.dict(os.environ, {"FAKE_GH": str(self.state), "FAKE_GH_LOG": str(self.log)})
+
+    def __enter__(self):
+        self._patches = [self.env(), mock.patch.object(P, "GH", str(self.bin)), mock.patch.object(P, "sleep", lambda s: None)]
+        for patch in self._patches:
+            patch.start()
+        return self
+
+    def __exit__(self, *exc):
+        for patch in reversed(self._patches):
+            patch.stop()
+        self.dir.cleanup()
+
+
+def ctx(version="v1.3.0", dry=False, root=REPO):
+    c = P.Ctx(version, dry, root=root)
+    c.work, c.date = Path(tempfile.mkdtemp()) / "work-not-created-yet", "2026-02-03"
+    return c
+
+
+def view(state="OPEN", head="a" * 40, checks=None, merge=None):
+    return {"state": state, "headRefOid": head, "headRefName": "release/v1.3.0", "mergeCommit": merge,
+            "statusCheckRollup": checks if checks is not None else [{"name": "build", "conclusion": "SUCCESS"}]}
+
+
+@contextlib.contextmanager
+def fake_worktree(ctx_, name, ref):
+    yield f"/nonexistent/{name}"
+
+
+class CutTests(unittest.TestCase):
+    def test_changelog_cut_refuses_an_empty_unreleased(self):
+        for body in ("", "- No caller-facing changes have landed after the v1.2.0 source candidate.\n"):
+            text = CHANGELOG.replace("- A new thing (#1). It does more.\n  Continued line.\n- **Bold title (#2).** And the body.\n", body)
+            with self.assertRaises(P.Stop) as caught:
+                P.changelog_cut(text, "1.3.0", "2026-02-03")
+            self.assertEqual(caught.exception.status, "failed")
+            self.assertIn("unreleased-empty", caught.exception.detail)
+
+    def test_changelog_cut_moves_entries_and_writes_the_placeholder(self):
+        out = P.changelog_cut(CHANGELOG, "1.3.0", "2026-02-03")
+        unreleased = out.split("## [Unreleased]", 1)[1].split("## [1.3.0]", 1)[0]
+        self.assertIn("- No caller-facing changes have landed after the v1.3.0 source candidate.", unreleased)
+        self.assertNotIn("A new thing", unreleased)
+        dated = out.split("## [1.3.0] — 2026-02-03", 1)[1].split("## [1.2.0]", 1)[0]
+        self.assertIn("- A new thing (#1). It does more.\n  Continued line.", dated)
+        self.assertIn("- **Bold title (#2).** And the body.", dated)
+        self.assertIn("\n---\n\n## [1.3.0]", out)
+        self.assertNotIn("\n\n\n", out)
+
+    def test_cutting_twice_refuses_because_only_the_placeholder_is_left(self):
+        once = P.changelog_cut(CHANGELOG, "1.3.0", "2026-02-03")
+        with self.assertRaises(P.Stop):
+            P.changelog_cut(once, "1.4.0", "2026-03-03")
+
+    def test_version_file_discovery_equals_the_files_of_pr_1656(self):
+        probe = subprocess.run(["git", "-C", str(REPO), "cat-file", "-e", "2935b271"], capture_output=True)
+        if probe.returncode != 0:
+            self.skipTest("commit 2935b271 (the tree PR #1656 cut from) is not in this clone")
+        found = P.discover(REPO, "3.20.0", "2026-11-29", tree="2935b271")
+        self.assertEqual(sorted(found), sorted([
+            "CHANGELOG.md", "README.md", "Scripts/install.sh",
+            "Sources/LogicProMCP/Resources/ResourceProvider.swift", "Sources/LogicProMCP/Server/ServerConfig.swift",
+            "Tests/LogicProMCPTests/LogicProServerTransportTests.swift", "Tests/LogicProMCPTests/ResourceProviderTests.swift",
+            "Tests/LogicProMCPTests/VersionConsistencyTests.swift", "docs/SETUP.md", "manifest.json"]))
+
+    def test_version_matrix_moves_relative_counterexamples(self):
+        text = '("3.21.0", "3.20.0", "3.21.0")\n("3.20.1", "3.20.0", "3.20.1")\n("3.19.0", "3.20.0", "3.19.0")\n'
+        self.assertEqual(P.matrix_version(text, "3.20.0", "3.20.1"),
+                         '("3.21.0", "3.20.1", "3.21.0")\n("3.20.2", "3.20.1", "3.20.2")\n("3.19.0", "3.20.1", "3.19.0")\n')
+        self.assertIn('("3.22.0", "3.21.0", "3.22.0")', P.matrix_version('("3.21.0", "3.20.1", "3.21.0")', "3.20.1", "3.21.0"))
+
+    def test_a_duplicated_server_version_row_is_refused(self):
+        row = "| Server version | 1.2.0 (`ServerConfig.serverVersion`), not yet published |\nThe source is at 1.2.0, which is not published yet.\n"
+        with self.assertRaises(P.Stop):
+            P.readme_cut(row + row, "1.2.0", "1.3.0")
+
+    WITNESS_IDS = ["M.W/changelogSupersedesRemovedCoordinateFreeControl()", "M.W/readme_version_references_match_server_version()",
+                   "M.W/versionReleaseTimestamp_matches_latest_changelog_release_date()"]
+
+    def cut_run(self, skipped=(), list_ids=None, listed=None):
+        seen = {}
+        inventory = list_ids if list_ids is not None else ["M.ReadsDocsTests/a()", "M.Other/b()"] + self.WITNESS_IDS
+
+        def fake_run(argv, **kw):
+            argv = [str(a) for a in argv]
+            if argv[:3] == ["swift", "test", "list"]:
+                return cp(0, "\n".join(inventory) + "\n")
+            seen["argv"] = argv
+            cases = "".join(f'<testcase classname="M.{i.split(".")[1].split("/")[0]}" name="{i.split("/")[1]}">'
+                            f'{"<skipped/>" if i in skipped else ""}</testcase>'
+                            for i in inventory if i.split(".")[1].split("/")[0] in ("ReadsDocsTests", "W"))
+            Path(argv[argv.index("--xunit-output") + 1]).write_text(f"<testsuites><testsuite>{cases}</testsuite></testsuites>")
+            return cp(0)
+
+        with mock.patch.object(P, "run", fake_run), mock.patch.object(P, "derive_test_names", return_value={"ReadsDocsTests", "W"}), \
+                mock.patch.object(_SHARD, "read_not_run", return_value={i: 1 for i in (listed or [])}):
+            return seen, P.run_cut_tests(str(REPO))
+
+
+    def test_the_cut_test_filter_is_the_hosted_builder_and_matches_the_source_location_suffix(self):
+        seen, counts = self.cut_run()
+        pattern = seen["argv"][seen["argv"].index("--filter") + 1]
+        for form in ("M.ReadsDocsTests/a()", "M.ReadsDocsTests/a()/ReadsDocs.swift:10:5", self.WITNESS_IDS[0] + "/F.swift:1:2"):
+            self.assertRegex(form, pattern)
+        self.assertNotRegex("M.Other/b()", pattern)
+        self.assertEqual(counts, (4, 0))
+
+    def test_a_listed_skip_is_reported_as_a_skip_and_a_skipped_witness_fails(self):
+        _, counts = self.cut_run(skipped=["M.ReadsDocsTests/a()"], listed=["M.ReadsDocsTests/a()"])
+        self.assertEqual(counts, (3, 1), "reported as ran/skipped, not as 'every test ran'")
+        with self.assertRaises(P.Stop) as caught:
+            self.cut_run(skipped=[self.WITNESS_IDS[0]], listed=[self.WITNESS_IDS[0]])  # even listed as not-run
+        self.assertIn("was skipped", caught.exception.detail)
+
+    def test_a_renamed_witness_fails_the_step_instead_of_silently_not_running(self):
+        with self.assertRaises(P.Stop) as caught:
+            self.cut_run(list_ids=["M.ReadsDocsTests/a()"] + self.WITNESS_IDS[1:])
+        self.assertIn("witness test not in the selection", caught.exception.detail)
+
+    def test_replace_version_does_not_touch_longer_numbers(self):
+        self.assertEqual(P.replace_version("v3.20.0 3.20.01 13.20.0 3.20.0.1", "3.20.0", "3.20.1"), "v3.20.1 3.20.01 13.20.0 3.20.0.1")
+
+    def test_readme_cut_needs_both_pins(self):
+        text = "| Server version | 1.2.0 (`ServerConfig.serverVersion`), not yet published |\nThe source is at 1.2.0, which is not published yet.\n"
+        out = P.readme_cut(text, "1.2.0", "1.3.0")
+        self.assertIn("| Server version | 1.3.0 (", out)
+        self.assertIn("The source is at 1.3.0,", out)
+        with self.assertRaises(P.Stop):
+            P.readme_cut("nothing here", "1.2.0", "1.3.0")
+
+    def test_apply_cut_bumps_a_tree_and_stamps_the_date(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            files = {
+                "Sources/Server/ServerConfig.swift": 'static let serverVersion = "1.2.0"\n',
+                "Sources/Res.swift": 'let stamp = "2026-01-02T00:00:00Z"\n',
+                "manifest.json": '{"version": "1.2.0"}\n',
+                "README.md": "| Server version | 1.2.0 (`ServerConfig.serverVersion`), not yet published |\nThe source is at 1.2.0, which is not published yet.\n",
+                "CHANGELOG.md": CHANGELOG,
+                "docs/observations/old.json": '"v1.2.0"',
+            }
+            for name, text in files.items():
+                path = Path(tmp) / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+            subprocess.run(["git", "-C", tmp, "init", "-q"], check=True)
+            subprocess.run(["git", "-C", tmp, "add", "-A"], check=True)
+            changed = P.apply_cut(tmp, ctx(), "1.2.0", "2026-01-02")
+            self.assertEqual(sorted(changed), ["CHANGELOG.md", "README.md", "Sources/Res.swift",
+                                               "Sources/Server/ServerConfig.swift", "manifest.json"])
+            self.assertIn('"1.3.0"', (Path(tmp) / "manifest.json").read_text())
+            self.assertIn("2026-02-03T00:00:00Z", (Path(tmp) / "Sources/Res.swift").read_text())
+            self.assertEqual((Path(tmp) / "docs/observations/old.json").read_text(), '"v1.2.0"')
+
+    def test_test_names_are_derived_from_the_tests_that_read_docs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tests = Path(tmp) / "Tests"
+            tests.mkdir()
+            (tests / "ReadsDocs.swift").write_text('struct ReadsDocsTests {\n}\nstruct InstallerFixture {\n}\n@Test func readsTheChangelog() {\n  _ = "CHANGELOG.md"\n}\n')
+            (tests / "Other.swift").write_text('struct UnrelatedTests {\n}\n')
+            subprocess.run(["git", "-C", tmp, "init", "-q"], check=True)
+            subprocess.run(["git", "-C", tmp, "add", "-A"], check=True)
+            self.assertEqual(P.derive_test_names(tmp), {"ReadsDocsTests", "InstallerFixture", "readsTheChangelog"})
+
+    def test_selection_uses_exact_inventory_ids_and_ignores_helper_types(self):
+        inventory = ["M.ReadsDocsTests/a()", "M.ReadsDocsTests/b()", "M.readsTheChangelog()", "M.UnrelatedTests/c()"]
+        chosen = P.select_ids(inventory, {"ReadsDocsTests", "InstallerFixture", "readsTheChangelog"})
+        self.assertEqual(chosen, ["M.ReadsDocsTests/a()", "M.ReadsDocsTests/b()", "M.readsTheChangelog()"])
+
+    def test_a_missing_intended_test_fails_even_when_the_others_ran(self):
+        ids = ["M.ReadsDocsTests/a()", "M.ReadsDocsTests/b()"]
+
+        def xunit(cases):
+            body = "".join(f'<testcase classname="{c}" name="{n}">{extra}</testcase>' for c, n, extra in cases)
+            directory = tempfile.mkdtemp()
+            Path(directory, "r.xml").write_text(f"<testsuites><testsuite>{body}</testsuite></testsuites>")
+            return directory
+
+        P.verify_executed(ids, xunit([("M.ReadsDocsTests", "a()", ""), ("M.ReadsDocsTests", "b()", "")]))
+        with self.assertRaises(P.Stop) as missing:
+            P.verify_executed(ids, xunit([("M.ReadsDocsTests", "a()", ""), ("M.Other", "x()", "")]))
+        self.assertIn("did not run", missing.exception.detail)
+        with self.assertRaises(P.Stop):
+            P.verify_executed(ids, xunit([("M.ReadsDocsTests", "a()", ""), ("M.ReadsDocsTests", "b()", "<failure/>")]))
+        with self.assertRaises(P.Stop):
+            P.verify_executed(ids, xunit([("M.ReadsDocsTests", "a()", ""), ("M.ReadsDocsTests", "b()", "<skipped/>")]))
+        skipped = xunit([("M.ReadsDocsTests", "a()", ""), ("M.ReadsDocsTests", "b()", "<skipped/>")])
+        P.verify_executed(ids, skipped, may_skip={"M.ReadsDocsTests/b()"})  # a test the repo lists as not run here
+
+    def test_publication_output_feeds_the_next_cut(self):
+        candidate = ("published_stable-v1.1.0-blue\n| Server version | 1.2.0 (`ServerConfig.serverVersion`), not yet published |\n"
+                     "| Release state | **Current published stable**: [`v1.1.0`](https://x/tag/v1.1.0) |\n"
+                     "`v1.1.0` is the current published stable. The source is at 1.2.0, which is not published yet. The Formula and "
+                     "`server.json` name `v1.1.0`, and the installer URLs below pin it.\n/v1.1.0/Scripts/install.sh\n"
+                     "names the published registry release (`v1.1.0`)\n")
+        published = P.readme_published(candidate, "1.1.0", "1.2.0")
+        self.assertNotIn("not yet published", published)
+        again = P.readme_cut(published, "1.2.0", "1.3.0")
+        self.assertIn("| Server version | 1.3.0 (`ServerConfig.serverVersion`), not yet published |", again)
+        self.assertIn("`v1.2.0` is the current published stable. The source is at 1.3.0, which is not published yet. The Formula", again)
+        self.assertEqual(P.readme_cut(candidate, "1.2.0", "1.3.0").count("1.3.0"), 2)
+
+    def test_ci_doc_checks_are_read_from_ci_yml(self):
+        found = P.ci_doc_checks(Path(REPO / ".github/workflows/ci.yml").read_text())
+        self.assertIn("python3 Scripts/check-readme-release-notes.py", found)
+        self.assertIn("python3 Scripts/check-observation-records.py", found)
+
+
+def cp(code=0, out="", err=""):
+    return subprocess.CompletedProcess([], code, out, err)
+
+
+class HoldAndTagTests(unittest.TestCase):
+    def run_stage(self, release_result, remote=None):
+        sha, calls = "b" * 40, []
+
+        def release_sh(c, run_id, env):
+            calls.append(env)
+            return release_result
+
+        note = f"Release v1.3.0\nNative-qualified: {sha}\nCandidate-run-id: 42\n"
+        with mock.patch.object(P, "fetch"), mock.patch.object(P, "main_head", return_value=sha), \
+                mock.patch.object(P, "remote_tag", side_effect=[None, remote or (sha, sha)]), mock.patch.object(P, "sync_checkout"), \
+                mock.patch.object(P, "candidate_run", return_value={"id": 42}), mock.patch.object(P, "prepare_logic"), \
+                mock.patch.object(P, "git", return_value=cp(0, note)), mock.patch.object(P, "release_sh", release_sh):
+            try:
+                return P.stage_qualify_and_tag(ctx()), calls
+            except P.Stop as stop:
+                return (stop.status, stop.detail), calls
+
+    def test_qualification_and_tag_are_one_release_sh_invocation(self):
+        (status, detail), calls = self.run_stage(cp(0))
+        self.assertEqual(status, "done", detail)
+        self.assertEqual(calls, [{}], "one call, with no qualification-skipping input")
+
+    def test_a_hold_reported_by_release_sh_is_held_and_the_next_run_qualifies_again(self):
+        (status, detail), calls = self.run_stage(cp(3, "", "HELD: waiting for the external review"))
+        self.assertEqual(status, "held")
+        self.assertIn("external review", detail)
+        (status, _), again = self.run_stage(cp(0))
+        self.assertEqual((status, again), ("done", [{}]))
+
+    def test_the_hold_reason_is_the_one_release_sh_printed_not_the_qualification_output(self):
+        (status, detail), _ = self.run_stage(cp(3, "qualification output line\n", "noise\nHELD: external review open\n"))
+        self.assertEqual(status, "held")
+        self.assertIn("external review open", detail)
+        self.assertNotIn("qualification output", detail)
+
+    def test_a_tag_for_another_sha_is_refused(self):
+        (status, detail), _ = self.run_stage(cp(0), remote=("t" * 40, "c" * 40))
+        self.assertEqual(status, "failed")
+
+    def test_a_hold_file_at_the_repo_root_is_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertIsNone(P.hold_reason(tmp))
+            Path(tmp, ".release-hold").write_text("\nreview open on #123\nsecond line\n")
+            self.assertEqual(P.hold_reason(tmp), "review open on #123")
+            Path(tmp, ".release-hold").write_text("\n")
+            self.assertIn("no reason", P.hold_reason(tmp))
+
+    def test_preflight_reports_a_hold_before_the_checkout_checks(self):
+        with mock.patch.dict(os.environ, {"RELEASE_HOLD": "review"}), mock.patch.object(P, "fetch"), \
+                mock.patch.object(P, "remote_tag", return_value=None), mock.patch.object(P, "git") as git:
+            with self.assertRaises(P.Stop) as caught:
+                P.stage_preflight(ctx())
+        self.assertEqual(caught.exception.status, "held")
+        git.assert_not_called()
+
+    def test_a_rerun_after_the_tag_push_does_not_fail_preflight(self):
+        with mock.patch.object(P, "fetch"), mock.patch.object(P, "remote_tag", return_value=("t", "s")):
+            self.assertEqual(P.stage_preflight(ctx())[0], "skipped")
+
+
+class ReleaseShTests(unittest.TestCase):
+    """Run the real Scripts/release.sh against a local origin with a stubbed gh, verifier and qualifier."""
+
+    STUB_VERIFIER = """#!/usr/bin/env python3
+import json, os, sys
+cmd = sys.argv[1]
+if cmd == "run":
+    print(json.dumps({"run_attempt": 1, "artifact_id": 5, "artifact_digest": "sha256:" + "d" * 64}))
+elif cmd == "extract":
+    directory = sys.argv[sys.argv.index("--directory") + 1]
+    os.makedirs(directory, exist_ok=True)
+    open(os.path.join(directory, "LogicProMCP"), "w").write("binary")
+elif cmd == "package":
+    print(json.dumps({"manifest_sha256": "m" * 64}))
+"""
+    STUB_GH = """#!/bin/sh
+case "$*" in
+  *--slurp*) echo '[]' ;;
+  "auth status") ;;
+  *) echo '{"run_attempt": 1}' ;;
+esac
+"""
+
+    def sandbox(self, qualifier_exit):
+        if not os.path.isdir("/Library/Developer/CommandLineTools"):
+            self.skipTest("release.sh requires the Command Line Tools directory")
+        tmp = Path(tempfile.mkdtemp())
+        git = lambda *a: subprocess.run(["git", "-C", str(tmp / "work"), *a], check=True, capture_output=True, text=True)
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(tmp / "origin.git")], check=True)
+        subprocess.run(["git", "init", "-q", "-b", "main", str(tmp / "work")], check=True)
+        (tmp / "work/Scripts").mkdir()
+        (tmp / "work/Scripts/release.sh").write_text((SCRIPTS / "release.sh").read_text())
+        (tmp / "work/Scripts/release-verify-candidate.py").write_text(self.STUB_VERIFIER)
+        (tmp / "work/Scripts/release-qualify.sh").write_text(f'#!/bin/sh\ntouch "{tmp}/qualified"\nexit {qualifier_exit}\n')
+        (tmp / "work/Package.resolved").write_text("{}")
+        (tmp / "work/.gitignore").write_text(".release-hold\n")
+        (tmp / "bin").mkdir()
+        (tmp / "bin/gh").write_text(self.STUB_GH)
+        (tmp / "bin/gh").chmod(0o755)
+        git("config", "user.email", "t@example.com")
+        git("config", "user.name", "t")
+        git("remote", "add", "origin", str(tmp / "origin.git"))
+        # release.sh insists origin is the exact GitHub URL; answer only that question with it.
+        (tmp / "bin/git").write_text('#!/bin/sh\nif [ "$1" = remote ] && [ "$2" = get-url ]; then\n'
+                                     '  echo https://github.com/MongLong0214/logic-pro-mcp.git; exit 0\nfi\n'
+                                     f'exec {shutil.which("git")} "$@"\n')
+        (tmp / "bin/git").chmod(0o755)
+        git("add", "-A")
+        git("commit", "-q", "-m", "x")
+        git("push", "-q", "origin", "main")
+        return tmp, git
+
+    def release(self, tmp, **env):
+        merged = {**os.environ, "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}", "TMPDIR": str(tmp), **env}
+        return subprocess.run(["bash", str(tmp / "work/Scripts/release.sh"), "v1.0.0", "123"], env=merged, capture_output=True, text=True)
+
+    def tags(self, tmp):
+        return subprocess.run(["git", "-C", str(tmp / "origin.git"), "tag", "--list"], capture_output=True, text=True).stdout.split()
+
+    def test_valid_artifact_identity_without_a_qualification_run_does_not_tag(self):
+        tmp, git = self.sandbox(qualifier_exit=1)
+        # The inputs the removed seam read, with whatever identity a caller wants to claim:
+        done = self.release(tmp, SKIP_QUALIFICATION="1", EXPECT_BINDING="whatever")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertTrue((tmp / "qualified").exists(), "the qualifier ran in this invocation despite the skip request")
+        self.assertEqual(self.tags(tmp), [])
+        self.assertEqual(git("tag", "--list").stdout.split(), [])
+
+    def test_a_passing_qualification_tags_in_the_same_invocation(self):
+        tmp, git = self.sandbox(qualifier_exit=0)
+        done = self.release(tmp)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.tags(tmp), ["v1.0.0"])
+        self.assertIn("Native-qualified:", git("for-each-ref", "--format=%(contents)", "refs/tags/v1.0.0").stdout)
+
+    def test_a_hold_stops_after_qualification_and_before_the_tag(self):
+        tmp, git = self.sandbox(qualifier_exit=0)
+        done = self.release(tmp, RELEASE_HOLD="external review open")
+        self.assertEqual(done.returncode, 3)
+        self.assertIn("external review open", done.stderr)
+        self.assertTrue((tmp / "qualified").exists())
+        self.assertEqual(self.tags(tmp), [])
+        (tmp / "work/.release-hold").write_text("review file\n")
+        done = self.release(tmp)
+        self.assertEqual((done.returncode, self.tags(tmp)), (3, []))
+
+    def test_dry_run_prints_the_binding_and_never_tags(self):
+        tmp, _ = self.sandbox(qualifier_exit=0)
+        done = self.release(tmp, DRY_RUN="1")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("QUALIFIED_BINDING sha=", done.stdout)
+        self.assertEqual(self.tags(tmp), [])
+
+
+class World:
+    """A stand-in for GitHub and git around `land`: one PR whose head and main can move."""
+
+    def __init__(self, test, natives, ci_status="in_progress", ci_conclusion=None, update_ok=True, has_main=True, rerun_ok=True):
+        self.head, self.main, self.merged_oid = "a" * 40, "x", None
+        self.natives, self.native_calls, self.gh_calls = list(natives), [], []
+        self.ci = {"id": 9, "status": ci_status, "conclusion": ci_conclusion, "created_at": "2026-01-01", "pull_requests": [{"number": 7}]}
+        self.update_ok, self.rerun_ok = update_ok, rerun_ok
+        self.on_native = None
+        self.first_parent = None  # what the merge commit's first parent turns out to be (None: the qualified base)
+        self.tree_of_merge = "tree"
+        self.detail = None  # a callable returning the `run view` document, to change what the run looks like
+        stack = contextlib.ExitStack()
+        test.addCleanup(stack.close)
+        for name, value in (("fetch", None), ("prepare_logic", None)):
+            stack.enter_context(mock.patch.object(P, name, return_value=value))
+        stack.enter_context(mock.patch.object(P, "branch_has_main", return_value=has_main))
+        stack.enter_context(mock.patch.object(P, "merge_ref_for", return_value="m" * 40))
+        stack.enter_context(mock.patch.object(P, "worktree", fake_worktree))
+        stack.enter_context(mock.patch.object(P, "sleep", lambda s: None))
+        stack.enter_context(mock.patch.object(P, "pr_view", self.pr_view))
+        stack.enter_context(mock.patch.object(P, "newest_pr_run", lambda head: self.ci))
+        stack.enter_context(mock.patch.object(P, "gh_json", self.gh_json))
+        stack.enter_context(mock.patch.object(P, "gh", self.gh))
+        stack.enter_context(mock.patch.object(P, "git", self.git))
+        stack.enter_context(mock.patch.object(P, "run_native", self.run_native))
+
+    def pr_view(self, pr):
+        merged = self.merged_oid is not None
+        return {"state": "MERGED" if merged else "OPEN", "headRefOid": self.head, "headRefName": "release/v1.3.0",
+                "mergeCommit": {"oid": self.merged_oid} if merged else None,
+                "statusCheckRollup": [{"name": "build", "conclusion": "SUCCESS"}]}
+
+    def gh_json(self, args):
+        if args[:2] == ["run", "view"]:
+            if self.detail:
+                return self.detail(self)
+            return {"status": "in_progress", "conclusion": None, "jobs": [
+                {"name": "release-build", "conclusion": "success"},
+                {"name": "native-logic-e2e", "status": "in_progress", "conclusion": None,
+                 "steps": [{"name": "Require successful exact-artifact native Logic qualification", "conclusion": None}]}]}
+        if args[0] == "api":
+            return {**self.ci, "status": "in_progress", "conclusion": None}
+        raise AssertionError(args)
+
+    def gh(self, args, check=True, stdin=None):
+        self.gh_calls.append(" ".join(args))
+        if args[:2] == ["pr", "update-branch"]:
+            return cp(0 if self.update_ok else 1)
+        if args[:2] == ["run", "rerun"]:
+            return cp(0 if self.rerun_ok else 1)
+        if args[:2] == ["pr", "merge"]:
+            self.merged_oid = "e" * 40
+            return cp(0)
+        raise AssertionError(args)
+
+    def git(self, args, cwd, check=True):
+        joined = " ".join(args)
+        if "^2" in joined:
+            return cp(0, self.head + "\n")
+        if "^{tree}" in joined:
+            return cp(0, (self.tree_of_merge if "e" * 40 in joined else "tree") + "\n")
+        if "^1" in joined and "e" * 40 in joined:
+            return cp(0, (self.first_parent or self.main) + "\n")
+        if "origin/main" in joined or "^1" in joined:
+            return cp(0, self.main + "\n")
+        return cp(0, "x\n")
+
+    def run_native(self, ctx_, merged, run_id, trusted, candidate):
+        self.native_calls.append(merged)
+        if self.on_native:
+            self.on_native(self)
+        code, out = self.natives.pop(0)
+        return code, out
+
+    def merges(self):
+        return [call for call in self.gh_calls if call.startswith("pr merge")]
+
+
+class LandTests(unittest.TestCase):
+    def test_land_stops_when_update_branch_fails(self):
+        world = World(self, [], update_ok=False, has_main=False)
+        with self.assertRaises(P.Stop) as caught:
+            P.land(ctx(), 7)
+        self.assertIn("update-branch-failed", caught.exception.detail)
+        self.assertEqual((world.native_calls, world.merges()), ([], []))
+
+    def test_a_native_test_failure_is_never_retried(self):
+        world = World(self, [(1, "✘ Test thing() recorded an issue\n✘ Test run with 3 tests failed after 2 seconds")])
+        with self.assertRaises(P.Stop) as caught:
+            P.land(ctx(), 7)
+        self.assertIn("not retried", caught.exception.detail)
+        self.assertEqual((len(world.native_calls), world.merges()), (1, []))
+
+    def test_frontmost_mixed_with_a_failed_test_is_not_retried(self):
+        world = World(self, [(1, "✘ Test x() failed\nlogic_not_frontmost"), (0, "ok")])
+        with self.assertRaises(P.Stop):
+            P.land(ctx(), 7)
+        self.assertEqual(len(world.native_calls), 1)
+
+    def test_an_environmental_failure_is_retried_once_then_lands(self):
+        world = World(self, [(1, "stage: logic_not_frontmost"), (0, "ok")])
+        status, detail = P.land(ctx(), 7)
+        self.assertEqual((status, len(world.native_calls)), ("done", 2))
+        self.assertEqual(world.merges(), [f"pr merge 7 -R {P.REPO} --merge --match-head-commit {'a' * 40}"])
+        self.assertIn("merged as eeeeeeee", detail)
+
+    def test_two_environmental_failures_stop_after_the_one_retry(self):
+        world = World(self, [(1, "HTTP Error 502: Bad Gateway"), (1, "HTTP Error 502: Bad Gateway"), (0, "ok")])
+        with self.assertRaises(P.Stop) as caught:
+            P.land(ctx(), 7)
+        self.assertEqual(len(world.native_calls), 2)
+        self.assertIn("twice", caught.exception.detail)
+
+    def test_a_push_during_qualification_restarts_and_merges_only_the_qualified_head(self):
+        world = World(self, [(0, "ok"), (0, "ok")])
+
+        def push(w):
+            if len(w.native_calls) == 1:
+                w.head = "b" * 40  # someone pushed while native ran on head a
+
+        world.on_native = push
+        status, _ = P.land(ctx(), 7)
+        self.assertEqual(status, "done")
+        self.assertEqual(len(world.native_calls), 2, "the new head was qualified again")
+        self.assertEqual(world.merges(), [f"pr merge 7 -R {P.REPO} --merge --match-head-commit {'b' * 40}"])
+
+    def test_main_moving_during_qualification_restarts_it(self):
+        world = World(self, [(0, "ok"), (0, "ok")])
+        world.on_native = lambda w: setattr(w, "main", "y") if len(w.native_calls) == 1 else None
+        P.land(ctx(), 7)
+        self.assertEqual(len(world.native_calls), 2)
+
+    def test_restarts_are_bounded(self):
+        world = World(self, [(0, "ok")] * 5)
+        world.on_native = lambda w: setattr(w, "head", f"{len(w.native_calls):x}" * 40)
+        with self.assertRaises(P.Stop) as caught:
+            P.land(ctx(), 7)
+        self.assertEqual((len(world.native_calls), world.merges()), (3, []))
+        self.assertIn("three times", caught.exception.detail)
+
+    def test_a_run_that_already_succeeded_is_reused_without_calling_native(self):
+        world = World(self, [], ci_status="completed", ci_conclusion="success")
+        world.detail = lambda w: {"status": "completed", "conclusion": "success", "jobs": []}
+        status, _ = P.land(ctx(), 7)
+        self.assertEqual((status, world.native_calls, len(world.merges())), ("done", [], 1))
+
+    def test_main_moving_in_the_merge_race_is_reported_not_called_done(self):
+        world = World(self, [(0, "ok")])
+        world.first_parent = "zzz"  # the merge commit landed on a base native never saw
+        with self.assertRaises(P.Stop) as caught:
+            P.land(ctx(), 7)
+        self.assertIn("merged-on-unqualified-base", caught.exception.detail)
+
+    def test_a_merge_commit_whose_tree_is_not_the_qualified_one_is_reported(self):
+        world = World(self, [(0, "ok")])
+        world.tree_of_merge = "other-tree"
+        with self.assertRaises(P.Stop) as caught:
+            P.land(ctx(), 7)
+        self.assertIn("merged-tree-differs", caught.exception.detail)
+
+    def test_a_run_that_finishes_during_the_wait_is_reused_without_calling_native(self):
+        world = World(self, [])
+        world.detail = lambda w: {"status": "completed", "conclusion": "success", "jobs": []}
+        status, _ = P.land(ctx(), 7)
+        self.assertEqual((status, world.native_calls), ("done", []))
+
+    def test_a_run_exempt_from_native_by_affirmative_evidence_does_not_call_the_wrapper(self):
+        world = World(self, [])
+        world.detail = lambda w: {"status": "in_progress", "conclusion": None, "jobs": [
+            {"name": "release-build", "conclusion": "success"},
+            {"name": "native-logic-e2e", "status": "completed", "conclusion": "success", "steps": [
+                {"name": "Require successful exact-artifact native Logic qualification", "conclusion": "skipped"}]}]}
+        self.assertEqual(P.land(ctx(), 7)[0], "done")
+        self.assertEqual(world.native_calls, [])
+
+    def test_a_job_list_without_the_native_job_is_not_known_yet_never_exempt(self):
+        world = World(self, [(0, "ok")])
+        seen = {"n": 0}
+
+        def detail(w):
+            seen["n"] += 1
+            jobs = [{"name": "release-build", "conclusion": "success"}]
+            if seen["n"] >= 4:  # the native job appears later, and its step will run
+                jobs.append({"name": "native-logic-e2e", "status": "in_progress", "conclusion": None, "steps": [
+                    {"name": "Require successful exact-artifact native Logic qualification", "conclusion": None}]})
+            return {"status": "in_progress", "conclusion": None, "jobs": jobs}
+
+        world.detail = detail
+        self.assertEqual(P.land(ctx(), 7)[0], "done")
+        self.assertEqual(len(world.native_calls), 1, "native ran once the job showed the step is required")
+
+    def test_a_completed_run_started_for_another_pr_is_not_reused(self):
+        world = World(self, [], ci_status="completed", ci_conclusion="success")
+        world.ci["pull_requests"] = [{"number": 99}]
+        world.detail = lambda w: {"status": "completed", "conclusion": "success", "jobs": []}
+        with self.assertRaises(P.Stop) as caught:
+            P.land(ctx(), 7)
+        self.assertIn("run-not-bound-to-pr", caught.exception.detail)
+        self.assertEqual((world.native_calls, world.merges()), ([], []))
+
+    def test_a_run_that_ends_failed_during_the_wait_is_not_qualified(self):
+        world = World(self, [])
+        world.detail = lambda w: {"status": "completed", "conclusion": "failure", "jobs": []}
+        with self.assertRaises(P.Stop):
+            P.land(ctx(), 7)
+        self.assertEqual(world.native_calls, [])
+
+    def test_only_the_ci_workflow_run_for_this_head_is_a_candidate_for_reuse(self):
+        head = "a" * 40
+        good = {"id": 2, "head_sha": head, "event": "pull_request", "path": ".github/workflows/ci.yml@refs/pull/7/merge", "created_at": "1"}
+        other = {"id": 3, "head_sha": head, "event": "pull_request", "path": ".github/workflows/release.yml@refs/heads/x", "created_at": "2"}
+        stale = {"id": 4, "head_sha": "b" * 40, "event": "pull_request", "path": ".github/workflows/ci.yml", "created_at": "3"}
+        with Fake([{"match": "actions/runs?head_sha", "out": json.dumps({"workflow_runs": [other, stale, good]})}]):
+            self.assertEqual(P.newest_pr_run(head)["id"], 2)
+
+    def test_an_ended_run_is_rerun_with_failed_jobs_only(self):
+        world = World(self, [(0, "ok")], ci_status="completed", ci_conclusion="failure")
+        P.land(ctx(), 7)
+        reruns = [call for call in world.gh_calls if "run rerun" in call]
+        self.assertEqual(len(reruns), 1)
+        self.assertIn("--failed", reruns[0])
+
+    def test_a_refused_failed_only_rerun_never_falls_back_to_a_full_rerun(self):
+        world = World(self, [], ci_status="completed", ci_conclusion="failure", rerun_ok=False)
+        with self.assertRaises(P.Stop):
+            P.land(ctx(), 7)
+        reruns = [call for call in world.gh_calls if "run rerun" in call]
+        self.assertEqual(len(reruns), 1)
+        self.assertIn("--failed", reruns[0])
+
+    def test_an_already_merged_pr_is_skipped_and_a_dry_run_changes_nothing(self):
+        world = World(self, [])
+        world.merged_oid = "f" * 40
+        self.assertEqual(P.land(ctx(), 7)[0], "skipped")
+        world.merged_oid = None
+        self.assertEqual(P.land(ctx(dry=True), 7)[0], "skipped")
+        self.assertEqual(world.gh_calls, [])
+
+    def test_native_failure_classification(self):
+        self.assertEqual(P.classify_native("... logic_not_frontmost ..."), "frontmost-app-not-logic")
+        self.assertEqual(P.classify_native("urllib.error.HTTPError: HTTP Error 502: Bad Gateway"), "github-5xx")
+        self.assertIsNone(P.classify_native("✘ Test x() failed\nHTTP Error 502: Bad Gateway"))
+        self.assertIsNone(P.classify_native("✘ Test x() failed\nlogic_not_frontmost"))
+        self.assertIsNone(P.classify_native("set_tempo restore mismatch"))
+
+
+class LogicTests(unittest.TestCase):
+    def prepare(self, fronts, **env):
+        calls = []
+        base = {"LPM_QUAL_FIXTURE": "/fixture/Q.logicx", "LPM_FOCUS_BIN": "/bin/focus", "LPM_FIXTURE_DIR": tempfile.mkdtemp()}
+        with mock.patch.dict(os.environ, {**base, **env}), mock.patch.object(P, "sleep", lambda s: None), \
+                mock.patch.object(P, "front_document_path", side_effect=fronts), \
+                mock.patch.object(P, "run", side_effect=lambda argv, **kw: calls.append([str(a) for a in argv]) or cp(0)):
+            try:
+                P.prepare_logic()
+                error = None
+            except P.Stop as stop:
+                error = stop
+        return calls, error, base["LPM_FIXTURE_DIR"] if "LPM_FIXTURE_DIR" not in env else env["LPM_FIXTURE_DIR"]
+
+    def test_an_unrelated_open_project_gets_no_close_or_discard_action(self):
+        calls, error, _ = self.prepare(["/Users/x/Music/My Song.logicx"])
+        self.assertIn("foreign-logic-document-open", error.detail)
+        self.assertEqual(calls, [], "nothing was clicked, copied or opened")
+
+    def test_a_document_that_cannot_be_identified_is_left_alone(self):
+        calls = []
+        done = [cp(1), cp(1)]
+        with mock.patch.object(P, "run", side_effect=lambda argv, **kw: calls.append(argv) or done.pop(0)):
+            with self.assertRaises(P.Stop) as caught:
+                P.front_document_path()
+        self.assertIn("foreign-logic-document-open", caught.exception.detail)
+        self.assertFalse([c for c in calls if "click" in " ".join(map(str, c))])
+
+    def test_the_exact_fixture_copy_is_closed_by_document_reference_and_must_come_back_front(self):
+        directory = tempfile.mkdtemp()
+        own = str(Path(directory, "fx-release-pipeline.logicx"))
+        Path(directory, "fx-release-pipeline.logicx.owned").write_text("created by the pipeline")
+        calls, error, _ = self.prepare([own, own], LPM_FIXTURE_DIR=directory)
+        self.assertIsNone(error)
+        closes = [c for c in calls if c[0] == "osascript"]
+        self.assertEqual(len(closes), 1)
+        self.assertIn("close (first document whose path is", closes[0][2])
+        self.assertIn("saving no", closes[0][2])
+        self.assertFalse([c for c in calls if "click" in " ".join(c)], "no menu or dialog-button clicking")
+        self.assertTrue([c for c in calls if c[0] == "ditto"])
+        calls, error, _ = self.prepare([None, "/Users/x/Other.logicx"], LPM_FIXTURE_DIR=directory)
+        self.assertIn("fixture-not-front-document", error.detail)
+
+    def test_an_unrelated_project_at_the_fixed_path_without_the_ownership_marker_is_left_alone(self):
+        directory = tempfile.mkdtemp()
+        own = Path(directory, "fx-release-pipeline.logicx")
+        own.mkdir()
+        (own / "projectData").write_text("somebody's unsaved work")
+        for fronts in ([str(own)], [None]):  # open in Logic, or sitting on disk
+            calls, error, _ = self.prepare(fronts, LPM_FIXTURE_DIR=directory)
+            self.assertIn("foreign-logic-document-open", error.detail)
+            self.assertEqual(calls, [], "no close, no removal, no copy")
+            self.assertEqual((own / "projectData").read_text(), "somebody's unsaved work")
+
+    def test_a_source_fixture_that_overlaps_the_copy_is_refused_before_anything_is_removed(self):
+        directory = tempfile.mkdtemp()
+        own = Path(directory, "fx-release-pipeline.logicx")
+        own.mkdir()
+        (own / "projectData").write_text("the only copy")
+        Path(directory, "fx-release-pipeline.logicx.owned").write_text("x")
+        for source in (str(own), directory, str(own / "projectData")):
+            calls = []
+            with mock.patch.dict(os.environ, {"LPM_QUAL_FIXTURE": source, "LPM_FOCUS_BIN": "/bin/focus", "LPM_FIXTURE_DIR": directory}), \
+                    mock.patch.object(P, "front_document_path", return_value=str(own)), \
+                    mock.patch.object(P, "run", side_effect=lambda argv, **kw: calls.append(argv) or cp(0)):
+                with self.assertRaises(P.Stop) as caught:
+                    P.prepare_logic()
+            self.assertIn("fixture-overlaps-copy", caught.exception.detail)
+            self.assertEqual(calls, [])
+            self.assertEqual((own / "projectData").read_text(), "the only copy")
+
+    def test_another_fx_document_in_the_fixture_directory_is_foreign(self):
+        directory = tempfile.mkdtemp()
+        calls, error, _ = self.prepare([str(Path(directory, "fx-private.logicx"))], LPM_FIXTURE_DIR=directory)
+        self.assertIn("foreign-logic-document-open", error.detail)
+        self.assertEqual(calls, [], "zero actions")
+
+    def test_a_close_logic_refuses_leaves_the_document_open_and_says_why(self):
+        directory = tempfile.mkdtemp()
+        own = str(Path(directory, "fx-release-pipeline.logicx"))
+        Path(directory, "fx-release-pipeline.logicx.owned").write_text("x")
+        calls = []
+
+        def fake_run(argv, **kw):
+            calls.append([str(a) for a in argv])
+            return cp(1, "", "execution error: Logic Pro got an error: Can't get document. (-1728)") if argv[0] == "osascript" else cp(0)
+
+        with mock.patch.dict(os.environ, {"LPM_QUAL_FIXTURE": "/f.logicx", "LPM_FOCUS_BIN": "/bin/focus", "LPM_FIXTURE_DIR": directory}), \
+                mock.patch.object(P, "sleep", lambda s: None), mock.patch.object(P, "front_document_path", return_value=own), \
+                mock.patch.object(P, "run", side_effect=fake_run):
+            with self.assertRaises(P.Stop) as caught:
+                P.prepare_logic()
+        self.assertIn("logic-close-unsupported", caught.exception.detail)
+        self.assertIn("-1728", caught.exception.detail)
+        self.assertEqual([c[0] for c in calls], ["osascript"], "no click fallback, no copy, no open")
+
+
+class ResumeTests(unittest.TestCase):
+    def repos(self):
+        tmp = Path(tempfile.mkdtemp())
+        git = lambda cwd, *a: subprocess.run(["git", "-C", str(cwd), *a], check=True, capture_output=True, text=True).stdout
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(tmp / "o.git")], check=True)
+        for name in ("a", "b"):
+            subprocess.run(["git", "clone", "-q", str(tmp / "o.git"), str(tmp / name)], check=True, capture_output=True)
+            git(tmp / name, "config", "user.email", "t@e.com")
+            git(tmp / name, "config", "user.name", "t")
+            git(tmp / name, "checkout", "-q", "-B", "main")
+        (tmp / "a/f").write_text("1")
+        git(tmp / "a", "add", "-A")
+        git(tmp / "a", "commit", "-q", "-m", "1")
+        git(tmp / "a", "push", "-q", "origin", "main")
+        git(tmp / "b", "pull", "-q", "origin", "main")
+        return tmp, git
+
+    def test_after_land_advances_main_the_checkout_fast_forwards_to_it(self):
+        tmp, git = self.repos()
+        (tmp / "a/f").write_text("2")
+        git(tmp / "a", "commit", "-q", "-am", "landed")
+        git(tmp / "a", "push", "-q", "origin", "main")
+        git(tmp / "b", "fetch", "-q", "origin")
+        self.assertNotEqual(git(tmp / "b", "rev-parse", "HEAD"), git(tmp / "b", "rev-parse", "origin/main"))
+        P.sync_checkout(ctx(root=tmp / "b"))
+        self.assertEqual(git(tmp / "b", "rev-parse", "HEAD"), git(tmp / "b", "rev-parse", "origin/main"))
+
+    def test_the_same_command_right_after_land_fast_forwards_and_passes_preflight(self):
+        tmp, git = self.repos()
+        (tmp / "a/f").write_text("landed")
+        git(tmp / "a", "commit", "-q", "-am", "landed")
+        git(tmp / "a", "push", "-q", "origin", "main")
+        c = ctx(root=tmp / "b")
+        with mock.patch.object(P, "latest_stable", return_value="v1.2.0"), \
+                mock.patch.object(P, "gh", return_value=cp(0)):
+            status, detail = P.stage_preflight(c)
+        self.assertEqual(status, "done", detail)
+        self.assertEqual(git(tmp / "b", "rev-parse", "HEAD"), git(tmp / "b", "rev-parse", "origin/main"))
+
+    def test_preflight_does_not_move_a_dirty_or_diverged_checkout(self):
+        tmp, git = self.repos()
+        (tmp / "a/f").write_text("landed")
+        git(tmp / "a", "commit", "-q", "-am", "landed")
+        git(tmp / "a", "push", "-q", "origin", "main")
+        (tmp / "b/f").write_text("local edit")
+        with mock.patch.object(P, "latest_stable", return_value="v1.2.0"), mock.patch.object(P, "gh", return_value=cp(0)):
+            with self.assertRaises(P.Stop):
+                P.stage_preflight(ctx(root=tmp / "b"))
+        self.assertEqual(git(tmp / "b", "show", "HEAD:f"), "1")
+
+    def test_a_dirty_checkout_is_not_moved(self):
+        tmp, git = self.repos()
+        (tmp / "b/f").write_text("local edit")
+        with self.assertRaises(P.Stop) as caught:
+            P.sync_checkout(ctx(root=tmp / "b"))
+        self.assertIn("not clean", caught.exception.detail)
+
+    def recover(self, changed, complete):
+        edited, bodies, created = [], [], []
+
+        def gh_call(args, check=True, stdin=None):
+            created.append(args)
+            return cp(0, "https://github.com/x/y/pull/9\n")
+
+        def git_call(args, cwd, check=True):
+            if args[0] == "ls-remote":
+                return cp(0, "refs/heads/release/v1.3.0-metadata\n")
+            if args[0] == "diff":
+                return cp(0, "\n".join(changed) + "\n")
+            return cp(0, "branch file text")
+
+        with mock.patch.object(P, "pr_for_branch", return_value=None), mock.patch.object(P, "git", git_call), mock.patch.object(P, "gh", gh_call), \
+                mock.patch.object(P, "land", return_value=("done", "#9 merged")) as land:
+            try:
+                result = P.pr_stage(ctx(), "metadata", "release/v1.3.0-metadata", "t", lambda wt: edited.append(wt) or [],
+                                    lambda wt: [], lambda c: bodies.append(c) or "body", ("README.md", "server.json"), complete)
+            except P.Stop as stop:
+                result = stop
+        return result, edited, bodies, created, land
+
+    def test_a_pushed_branch_that_is_this_stages_output_gets_its_pr_without_a_second_edit(self):
+        result, edited, bodies, created, land = self.recover(["README.md"], lambda read: read("README.md") == "branch file text")
+        self.assertEqual((result[0], edited, bodies), ("done", [], [["README.md"]]))
+        land.assert_called_once_with(mock.ANY, 9)
+
+    def test_a_pushed_branch_with_an_unexpected_source_file_is_refused_before_any_pr(self):
+        result, edited, bodies, created, land = self.recover(["Sources/LogicProMCP/Server/ServerConfig.swift"], lambda read: True)
+        self.assertIsInstance(result, P.Stop)
+        self.assertIn("branch-has-unexpected-paths", result.detail)
+        self.assertEqual((created, land.call_count), ([], 0))
+
+    def test_a_pushed_branch_that_fails_the_stages_own_predicate_is_refused(self):
+        result, _, _, created, land = self.recover(["README.md"], lambda read: False)
+        self.assertIsInstance(result, P.Stop)
+        self.assertIn("does-not-contain", result.detail)
+        self.assertEqual((created, land.call_count), ([], 0))
+
+    def test_a_merged_pr_whose_output_is_missing_is_not_reported_done(self):
+        with mock.patch.object(P, "pr_for_branch", return_value={"number": 9, "state": "MERGED"}):
+            with self.assertRaises(P.Stop) as caught:
+                P.pr_stage(ctx(), "docs", "b", "t", lambda wt: [], lambda wt: [], lambda c: "", (), lambda read: True)
+        self.assertIn("main does not carry", caught.exception.detail)
+
+    def test_metadata_that_lands_stale_is_not_reported_done_and_docs_for_another_version_neither(self):
+        c = ctx()
+        stale = {"Formula/logic-pro-mcp.rb": self.FORMULA_OLD, "server.json": "{}", "README.md": "x"}
+        with mock.patch.object(P, "fetch"), mock.patch.object(P, "main_file", side_effect=lambda ctx_, path: stale.get(path, "")), \
+                mock.patch.object(P, "verify_release", return_value="a" * 64), mock.patch.object(P, "remote_tag", return_value=("t", "s")), \
+                mock.patch.object(P, "pr_stage", return_value=("done", "#9 merged")):
+            with self.assertRaises(P.Stop) as caught:
+                P.stage_metadata(c)
+        self.assertIn("do not name the requested version", caught.exception.detail)
+
+    FORMULA_OLD = 'class X\n  version "1.2.0"\n  on_macos do\n    sha256 "' + "a" * 64 + '"\n  end\nend\n'
+
+    def test_a_site_commit_pushed_but_not_deployed_is_deployed_on_the_rerun(self):
+        c = ctx("v1.2.0")
+        clone = c.work / "site"
+        (clone / "app/content").mkdir(parents=True)
+        (clone / "app/content/product-facts.ts").write_text("import './release-facts.json'")
+        commands = []
+
+        def git_call(args, cwd, check=True):
+            commands.append(args[0])
+            return cp(0, "")  # status --porcelain: nothing to commit, the facts were committed and pushed already
+
+        shown = iter([False, True])
+        with mock.patch.object(P, "site_shows", side_effect=lambda v: next(shown)), mock.patch.object(P, "main_file", return_value=CHANGELOG), \
+                mock.patch.object(P, "git", git_call), mock.patch.object(P, "poll", lambda what, probe, **kw: probe()), \
+                mock.patch.object(P, "run", side_effect=lambda argv, **kw: commands.append(argv[0]) or cp(0)):
+            status, detail = P.stage_site(c)
+        self.assertEqual(status, "done", detail)
+        self.assertNotIn("commit", commands)
+        self.assertIn("vercel", commands)
+
+
+class StageStateTests(unittest.TestCase):
+    """Each stage decides 'already done' from stubbed API and ref state."""
+
+    def test_cut_is_done_when_main_carries_the_version_or_a_pr_exists(self):
+        server = 'static let serverVersion = "1.3.0"'
+        with mock.patch.object(P, "fetch"), mock.patch.object(P, "main_file", return_value=server):
+            self.assertEqual(P.stage_cut(ctx()), ("skipped", "main-already-at-1.3.0"))
+        server = 'static let serverVersion = "1.2.0"'
+        with Fake([{"match": "pr list", "out": json.dumps([{"number": 5, "state": "OPEN"}])}]), \
+                mock.patch.object(P, "fetch"), mock.patch.object(P, "main_file", return_value=server):
+            self.assertEqual(P.stage_cut(ctx()), ("skipped", "pr#5-open"))
+
+    def test_candidate_is_done_when_a_dispatch_run_succeeded_for_the_head(self):
+        runs = {"workflow_runs": [{"id": 3, "head_sha": "s" * 40, "created_at": "1", "status": "completed", "conclusion": "success"}]}
+        with Fake([{"match": "workflows/release.yml/runs", "out": json.dumps(runs)}]), mock.patch.object(P, "fetch"), \
+                mock.patch.object(P, "candidate_reusable", return_value=True), \
+                mock.patch.object(P, "main_head", return_value="s" * 40), mock.patch.object(P, "remote_tag", return_value=None), \
+                mock.patch.object(P, "main_file", return_value='static let serverVersion = "1.3.0"'):
+            self.assertEqual(P.stage_candidate(ctx())[0], "skipped")
+
+    def test_a_successful_run_with_an_unusable_artifact_is_not_reused(self):
+        sha = "s" * 40
+        runs = {"workflow_runs": [{"id": 3, "head_sha": sha, "created_at": "2026-01-01T00:00:00Z", "status": "completed", "conclusion": "success"}]}
+        with Fake([{"match": "workflows/release.yml/runs", "out": json.dumps(runs)}]), \
+                mock.patch.object(P, "candidate_reusable", return_value=False):
+            self.assertIsNone(P.candidate_run(ctx(), sha))
+        with Fake([{"match": "workflows/release.yml/runs", "out": json.dumps(runs)}]), mock.patch.object(P, "fetch"), \
+                mock.patch.object(P, "candidate_reusable", return_value=False), \
+                mock.patch.object(P, "main_head", return_value=sha), mock.patch.object(P, "remote_tag", return_value=None), \
+                mock.patch.object(P, "main_file", return_value='static let serverVersion = "1.3.0"'):
+            status, detail = P.stage_candidate(ctx(dry=True))
+        self.assertIn("would dispatch", detail)
+
+    def test_the_candidate_verifier_decides_reuse(self):
+        calls = []
+
+        def fake_gh(args, check=True, stdin=None):
+            calls.append(args)
+            return cp(0, "{}")
+
+        def fake_run(argv, **kw):
+            calls.append(argv)
+            return cp(1 if "release-verify-candidate.py" in str(argv[1]) else 0)
+
+        with mock.patch.object(P, "gh", fake_gh), mock.patch.object(P, "run", fake_run):
+            self.assertFalse(P.candidate_reusable(ctx(), {"id": 3, "run_attempt": 1}, "s" * 40))
+        verifier = [c for c in calls if "release-verify-candidate.py" in str(c[1])][0]
+        self.assertEqual(verifier[2], "run")
+        self.assertIn("--source-sha", verifier)
+
+    def test_tag_runs_are_those_of_this_tag_name_and_commit(self):
+        runs = {"workflow_runs": [{"id": 1, "head_branch": "v1.2.0", "head_sha": "s", "created_at": "1"},
+                                  {"id": 2, "head_branch": "v9.9.9", "head_sha": "s", "created_at": "2"}]}
+        with Fake([{"match": "release.yml/runs", "out": json.dumps(runs)}]):
+            self.assertEqual([r["id"] for r in P.tag_runs(ctx("v1.2.0"), ("t", "s"))], [1])
+
+    def test_candidate_dry_run_dispatches_nothing(self):
+        with Fake([{"match": "workflows/release.yml/runs", "out": json.dumps({"workflow_runs": []})}]) as fake, mock.patch.object(P, "fetch"), \
+                mock.patch.object(P, "main_head", return_value="s" * 40), mock.patch.object(P, "remote_tag", return_value=None), \
+                mock.patch.object(P, "main_file", return_value='static let serverVersion = "1.3.0"'):
+            status, detail = P.stage_candidate(ctx(dry=True))
+            self.assertEqual(status, "skipped")
+            self.assertIn("would dispatch", detail)
+            self.assertFalse([c for c in fake.calls() if "workflow run" in c])
+
+    def test_a_failed_dispatch_is_retried_at_most_twice(self):
+        sha, dispatched = "s" * 40, []
+
+        def dispatch(workflow, head, inputs):
+            dispatched.append(workflow)
+            return {"id": len(dispatched), "status": "completed", "conclusion": "failure", "run_attempt": 1}
+
+        with mock.patch.object(P, "fetch"), mock.patch.object(P, "main_head", return_value=sha), \
+                mock.patch.object(P, "remote_tag", return_value=None), mock.patch.object(P, "candidate_run", return_value=None), \
+                mock.patch.object(P, "main_file", return_value='static let serverVersion = "1.3.0"'), mock.patch.object(P, "sync_checkout"), \
+                mock.patch.object(P, "dispatch_and_wait", dispatch):
+            with self.assertRaises(P.Stop) as caught:
+                P.stage_candidate(ctx())
+        self.assertEqual(len(dispatched), 3, "one dispatch and two retries")
+        self.assertIn("3 times", caught.exception.detail)
+
+    def runs_payload(self, *runs):
+        return mock.patch.object(P, "gh_json", return_value={"workflow_runs": list(runs)})
+
+    def test_a_dispatch_is_matched_to_its_own_run_among_concurrent_ones(self):
+        sha = "s" * 40
+        run = lambda i, **kw: {"id": i, "head_sha": sha, "event": "workflow_dispatch", "created_at": "2026-01-01T00:10:00Z", **kw}
+        with self.runs_payload(run(5), run(4, head_sha="o" * 40), run(2, created_at="2026-01-01T00:00:00Z")):
+            self.assertEqual(P.new_run("publish-mcp.yml", sha, 3, "2026-01-01T00:09:00Z")["id"], 5)
+        with self.runs_payload(run(2)):
+            self.assertIsNone(P.new_run("publish-mcp.yml", sha, 3, "2026-01-01T00:09:00Z"), "older than the id seen before dispatching")
+        with self.runs_payload(run(5), run(6)):
+            with self.assertRaises(P.Stop) as caught:
+                P.new_run("publish-mcp.yml", sha, 3, "2026-01-01T00:09:00Z")
+        self.assertIn("ambiguous-dispatch", caught.exception.detail)
+
+    def test_a_second_matching_run_appearing_during_the_wait_is_ambiguous_not_adopted(self):
+        sha = "s" * 40
+        run = lambda i: {"id": i, "head_sha": sha, "event": "workflow_dispatch", "created_at": "2999-01-01T00:00:00Z", "status": "completed", "conclusion": "success"}
+        polls = {"n": 0}
+
+        def gh_json(args):
+            endpoint = args[1]
+            if "/actions/runs/" in endpoint:
+                return {**run(5), "status": "in_progress"} if polls["n"] < 2 else run(5)
+            if "event=workflow_dispatch" in endpoint:
+                polls["n"] += 1
+                return {"workflow_runs": [run(5)] if polls["n"] < 2 else [run(5), run(6)]}
+            return {"workflow_runs": [{"id": 3}]}
+
+        with mock.patch.object(P, "gh_json", gh_json), mock.patch.object(P, "gh", return_value=cp(0)), mock.patch.object(P, "sleep", lambda s: None):
+            with self.assertRaises(P.Stop) as caught:
+                P.dispatch_and_wait("publish-mcp.yml", sha, {"expected_sha": sha})
+        self.assertIn("ambiguous-dispatch", caught.exception.detail)
+
+    def test_the_registry_stage_does_not_adopt_another_runs_failure(self):
+        sha = "s" * 40
+        seen = {}
+
+        def dispatch(workflow, head, inputs):
+            seen.update(workflow=workflow, inputs=inputs)
+            return {"id": 8, "status": "completed", "conclusion": "success"}
+
+        with mock.patch.object(P, "registry_lists", side_effect=[False, True]), mock.patch.object(P, "fetch"), \
+                mock.patch.object(P, "main_head", return_value=sha), mock.patch.object(P, "main_file", return_value='version "1.3.0"'), \
+                mock.patch.object(P, "dispatch_and_wait", dispatch), mock.patch.object(P, "poll", lambda what, probe, **kw: probe()):
+            self.assertEqual(P.stage_registry(ctx())[0], "done")
+        self.assertEqual((seen["workflow"], seen["inputs"]), ("publish-mcp.yml", {"expected_sha": sha, "expected_version": "v1.3.0"}))
+
+    def test_qualify_and_tag_is_done_when_the_tag_is_on_origin(self):
+        with mock.patch.object(P, "fetch"), mock.patch.object(P, "main_head", return_value="s" * 40), \
+                mock.patch.object(P, "remote_tag", return_value=("t" * 40, "s" * 40)):
+            self.assertEqual(P.stage_qualify_and_tag(ctx())[0], "skipped")
+
+    FORMULA = ('class X\n  version "1.3.0"\n  on_macos do\n'
+               '    url "https://github.com/MongLong0214/logic-pro-mcp/releases/download/v#{version}/LogicProMCP-macOS-universal.tar.gz"\n'
+               '    sha256 "' + "a" * 64 + '"\n  end\nend\n')
+    README_OK = ("published_stable-v1.3.0-blue\n`v1.3.0` is the current published stable. The Formula\n"
+                 "https://raw.githubusercontent.com/x/y/v1.3.0/Scripts/install.sh\nhttps://raw.githubusercontent.com/x/y/v1.3.0/Scripts/install.sh\n"
+                 "names the published registry release (`v1.3.0`)\n")
+    SERVER = {"version": "1.3.0", "_meta": {"io.modelcontextprotocol.registry/publisher-provided": {
+        "distribution": {"release": "https://github.com/MongLong0214/logic-pro-mcp/releases/tag/v1.3.0"}}}}
+
+    def test_metadata_is_done_only_with_version_checksum_release_and_readme(self):
+        readme = self.README_OK
+        c = ctx()
+        with mock.patch.object(P, "verify_release", return_value="a" * 64):
+            self.assertTrue(P.metadata_complete(c, self.FORMULA, self.SERVER, readme))
+        with mock.patch.object(P, "verify_release", return_value="b" * 64):
+            self.assertFalse(P.metadata_complete(c, self.FORMULA, self.SERVER, readme), "stale checksum")
+        with mock.patch.object(P, "verify_release", side_effect=P.Stop("failed", "no release")):
+            self.assertFalse(P.metadata_complete(c, self.FORMULA, self.SERVER, readme), "the release it names is absent")
+        stale = json.loads(json.dumps(self.SERVER))
+        stale["_meta"]["io.modelcontextprotocol.registry/publisher-provided"]["distribution"]["release"] = "https://x/tag/v1.2.0"
+        with mock.patch.object(P, "verify_release", return_value="a" * 64):
+            self.assertFalse(P.metadata_complete(c, self.FORMULA, stale, readme), "stale distribution record")
+            self.assertFalse(P.metadata_complete(c, self.FORMULA, self.SERVER, "published_stable-v1.2.0-blue\n`v1.2.0` is the current published stable."), "README wording")
+            self.assertFalse(P.metadata_complete(c, self.FORMULA.replace("MongLong0214/logic-pro-mcp", "someone/else"), self.SERVER, readme), "wrong Formula URL")
+            self.assertFalse(P.metadata_complete(c, self.FORMULA, self.SERVER, readme.replace("/v1.3.0/Scripts", "/v1.2.0/Scripts", 1)), "stale installer link")
+
+    def test_metadata_needs_the_canonical_release_url_and_the_published_sentence(self):
+        readme = self.README_OK
+        c = ctx()
+        with mock.patch.object(P, "verify_release", return_value="a" * 64):
+            self.assertTrue(P.metadata_complete(c, self.FORMULA, self.SERVER, readme))
+            foreign = json.loads(json.dumps(self.SERVER))
+            foreign["_meta"]["io.modelcontextprotocol.registry/publisher-provided"]["distribution"]["release"] = \
+                "https://github.com/someone/else/releases/tag/v1.3.0"
+            self.assertFalse(P.metadata_complete(c, self.FORMULA, foreign, readme), "foreign repository URL")
+            self.assertFalse(P.metadata_complete(c, self.FORMULA, self.SERVER, "published_stable-v1.3.0-blue"), "badge only")
+
+    def test_registry_and_site_read_their_own_state(self):
+        with mock.patch.object(P, "registry_lists", return_value=True):
+            self.assertEqual(P.stage_registry(ctx())[0], "skipped")
+        with mock.patch.object(P, "site_shows", return_value=True):
+            self.assertEqual(P.stage_site(ctx())[0], "skipped")
+
+    def test_docs_is_done_only_when_the_readme_block_and_the_roadmap_agree_with_github(self):
+        readme = N.apply("x\n<!-- release-notes:begin 1.1.0 -->\n<!-- release-notes:end -->\n", CHANGELOG, "1.2.0")
+        roadmap = "| #5 | does x |\n"
+        state = {"v": "OPEN"}
+        files = {"README.md": readme, "docs/roadmap/README.md": roadmap}
+        with mock.patch.object(P, "fetch"), mock.patch.object(P, "issue_state", side_effect=lambda n: state["v"]), \
+                mock.patch.object(P, "main_file", side_effect=lambda c, p: files.get(p, CHANGELOG)):
+            self.assertEqual(P.stage_docs(ctx("v1.2.0"))[0], "skipped")
+            state["v"] = "CLOSED"
+            landed = {"README.md": readme, "docs/roadmap/README.md": "| #5 (closed) | does x |\n"}
+
+            def land_pr(*args, **kwargs):
+                files.update(landed)  # the PR merged: main now carries the complete output
+                return ("done", "opened")
+
+            with mock.patch.object(P, "pr_stage", side_effect=land_pr) as opened:
+                self.assertEqual(P.stage_docs(ctx("v1.2.0"))[0], "done")
+            opened.assert_called_once()
+
+    def test_a_docs_pr_that_lands_without_the_whole_output_is_not_done(self):
+        readme = N.apply("x\n<!-- release-notes:begin 1.1.0 -->\n<!-- release-notes:end -->\n", CHANGELOG, "1.2.0")
+        stale_main = {"README.md": readme, "docs/roadmap/README.md": "| #5 | does x |\n"}
+        with mock.patch.object(P, "fetch"), mock.patch.object(P, "issue_state", return_value="CLOSED"), \
+                mock.patch.object(P, "main_file", side_effect=lambda c, p: stale_main.get(p, CHANGELOG)), \
+                mock.patch.object(P, "pr_stage", return_value=("done", "#9 merged")):
+            with self.assertRaises(P.Stop) as caught:
+                P.stage_docs(ctx("v1.2.0"))
+        self.assertIn("still incomplete", caught.exception.detail)
+
+    def test_a_docs_pr_that_lands_a_block_for_another_version_is_not_done(self):
+        other = N.apply("x\n<!-- release-notes:begin 1.1.0 -->\n<!-- release-notes:end -->\n", CHANGELOG, "1.1.0")
+        files = {"README.md": other, "docs/roadmap/README.md": "| #5 | does x |\n"}
+        with mock.patch.object(P, "fetch"), mock.patch.object(P, "issue_state", return_value="OPEN"), \
+                mock.patch.object(P, "main_file", side_effect=lambda c, p: files.get(p, CHANGELOG)), \
+                mock.patch.object(P, "pr_stage", return_value=("done", "#9 merged")):
+            with self.assertRaises(P.Stop) as caught:
+                P.stage_docs(ctx("v1.2.0"))
+        self.assertIn("still incomplete", caught.exception.detail)
+
+    def test_the_site_is_judged_by_its_published_release_line(self):
+        page = lambda line, body="": f"# Logic Pro MCP\n{body}\n{line}\nLicense: MIT\n"
+        cases = [(page("Published release: [v1.2.0](https://x)", "history mentions 1.3.0 and v1.3.0"), False),
+                 (page("Published release: [v1.3.0-rc.1](https://x)"), False),
+                 (page("Published release: [v1.3.0](https://x)"), True)]
+        for text, expected in cases:
+            with mock.patch.object(P, "http_get", return_value=text):
+                self.assertEqual(P.site_shows("1.3.0"), expected, text)
+
+    def sums_file(self, text):
+        path = Path(tempfile.mkdtemp()) / "SHA256SUMS.txt"
+        path.write_text(text)
+        return path
+
+    def manifest(self, universal, arm="1" * 64, binary="2" * 64):
+        return f"{universal}  {P.ASSET}\n{arm}  LogicProMCP-macOS-arm64.tar.gz\n{binary}  LogicProMCP\n"
+
+    def test_checksum_manifest_follows_the_candidate_verifiers_rules(self):
+        self.assertEqual(P.parse_sums(self.sums_file(self.manifest("a" * 64)))[P.ASSET], "a" * 64)
+        for bad in (self.manifest("a" * 64) + f"{'b' * 64}  {P.ASSET}\n",                       # repeated name
+                    self.manifest("a" * 64).replace(f"  {P.ASSET}", f" *{P.ASSET}"),             # binary-mode form
+                    f"{'a' * 64}  {P.ASSET}\n{'c' * 64}  *{P.ASSET}\n" + self.manifest("a" * 64).split("\n", 1)[1],
+                    f"{'a' * 64}  {P.ASSET}\n", "not a row\n"):
+            with self.assertRaises(P.Stop, msg=bad):
+                P.parse_sums(self.sums_file(bad))
+
+    def verify_with(self, sums_text, archive=b"bytes", assets=None):
+        release = {"draft": False, "prerelease": False, "assets": [{"name": n} for n in assets or (
+            "LogicProMCP", P.ASSET, "LogicProMCP-macOS-arm64.tar.gz", "RELEASE-METADATA.json", "SHA256SUMS.txt")]}
+
+        def fake_gh(args, check=True, stdin=None):
+            directory = Path(args[args.index("--dir") + 1])
+            (directory / P.ASSET).write_bytes(archive)
+            (directory / "SHA256SUMS.txt").write_text(sums_text)
+            return cp(0)
+
+        with mock.patch.object(P, "release_of", return_value=release), mock.patch.object(P, "latest_stable", return_value="v1.3.0"), \
+                mock.patch.object(P, "gh", fake_gh):
+            return P.verify_release(ctx())
+
+    def test_release_verification_reads_the_manifest_strictly(self):
+        digest = __import__("hashlib").sha256(b"bytes").hexdigest()
+        self.assertEqual(self.verify_with(self.manifest(digest)), digest)
+        with self.assertRaises(P.Stop):  # a starred twin of the same file, the downloaded bytes match the plain row
+            self.verify_with(self.manifest(digest) + f"{'0' * 64}  *{P.ASSET}\n")
+        with self.assertRaises(P.Stop) as missing:
+            self.verify_with(self.manifest(digest), assets=("LogicProMCP", P.ASSET))
+        self.assertIn("lacks assets", missing.exception.detail)
+        with self.assertRaises(P.Stop):
+            self.verify_with(self.manifest("0" * 64))
+
+
+class DocsTests(unittest.TestCase):
+    def test_generator_output_is_what_the_check_accepts(self):
+        readme = N.apply("top\n<!-- release-notes:begin 1.1.0 -->\nold\n<!-- release-notes:end -->\nbottom [What changed in 1.1.0](#what-changed-in-110)\n",
+                         CHANGELOG, "1.2.0")
+        self.assertIn("<!-- release-notes:begin 1.2.0 -->\n## What changed in 1.2.0\n\nCompared with v1.1.0.", readme)
+        self.assertIn("Intro prose.\n\n- Older thing.\n<!-- release-notes:end -->", readme)
+        self.assertIn("[What changed in 1.2.0](#what-changed-in-120)", readme)
+        self.assertEqual(N.problems(readme, CHANGELOG), [])
+
+    def test_a_readme_that_disagrees_with_the_generator_fails_the_check(self):
+        readme = N.apply("<!-- release-notes:begin 1.1.0 -->\n<!-- release-notes:end -->\n", CHANGELOG, "1.2.0")
+        self.assertTrue(N.problems(readme.replace("Older thing.", "Hand edit."), CHANGELOG))
+        self.assertTrue(N.problems(readme, CHANGELOG.replace("Older thing.", "Changed thing.")))
+        self.assertTrue(N.problems("no markers", CHANGELOG))
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "README.md").write_text(readme.replace("Older thing.", "Hand edit."))
+            Path(tmp, "CHANGELOG.md").write_text(CHANGELOG)
+            with mock.patch.object(CHECK, "REPO", tmp), mock.patch("sys.stderr"):
+                self.assertEqual(CHECK.main(), 1)
+            Path(tmp, "README.md").write_text(readme)
+            with mock.patch.object(CHECK, "REPO", tmp):
+                self.assertEqual(CHECK.main(), 0)
+
+    def test_the_repository_readme_matches_its_generator(self):
+        self.assertEqual(CHECK.main(), 0)
+
+    def test_item_summary_stops_at_the_first_sentence_outside_backticks(self):
+        self.assertEqual(N.first_sentence("Uses `a. b` here. More."), "Uses `a. b` here.")
+        self.assertEqual(N.first_sentence("**Title (#1).** Body text."), "**Title (#1).**")
+        self.assertTrue(N.first_sentence("word " * 200).endswith("…"))
+
+    def test_roadmap_rows_follow_the_issue_state_and_prose_is_untouched(self):
+        text = "prose #5 stays\n| #5 | does x |\n| #6 (closed) | does y |\n| other | z |\n"
+        out = P.roadmap_states(text, lambda n: "CLOSED" if n == 5 else "OPEN")
+        self.assertEqual(out, "prose #5 stays\n| #5 (closed) | does x |\n| #6 | does y |\n| other | z |\n")
+        self.assertEqual(P.roadmap_states(out, lambda n: "CLOSED" if n == 5 else "OPEN"), out)
+
+    def test_metadata_edits(self):
+        formula = 'class X\n  version "1.2.0"\n  on_macos do\n    sha256 "' + "a" * 64 + '"\n  end\nend\n'
+        out = P.formula_cut(formula, "1.3.0", "b" * 64)
+        self.assertIn('version "1.3.0"', out)
+        self.assertIn("b" * 64, out)
+        readme = ("published_stable-v1.2.0-blue\n| Server version | 1.3.0 (`ServerConfig.serverVersion`), not yet published |\n"
+                  "| Release state | **Current published stable**: [`v1.2.0`](https://x/tag/v1.2.0) |\n"
+                  "`v1.2.0` is the current published stable. The source is at 1.3.0.\n/v1.2.0/Scripts/install.sh\n"
+                  "names the published registry release (`v1.2.0`)\n")
+        out = P.readme_published(readme, "1.2.0", "1.3.0")
+        self.assertNotIn("1.2.0", out)
+        self.assertNotIn("not yet published", out)
+        self.assertIn("`v1.3.0` is the current published stable. The Formula and `server.json` name it", out)
+
+
+if __name__ == "__main__":
+    unittest.main()

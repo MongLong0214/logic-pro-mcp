@@ -116,6 +116,7 @@ jobs:
           python3 Scripts/check-observation-records.py
           python3 Scripts/check-observation-ratchets.py
           python3 Scripts/check-observation-size.py
+          python3 Scripts/check-readme-release-notes.py
 
       - name: Mutation drives prove tampering, stale canon and wrong locale maps fail
         run: |
@@ -145,6 +146,7 @@ jobs:
             Scripts/test_observation_records.py
             Scripts/test_observation_ratchets.py
             Scripts/test_release_verify_candidate.py
+            Scripts/test_release_pipeline.py
             Scripts/test_required_verification_workflow.py
           )
           for test_file in "${tests[@]}"; do
