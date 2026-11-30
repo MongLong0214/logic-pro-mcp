@@ -248,16 +248,22 @@ non-zero on `failed` (1) and `held` (3).
 - **Cut.** Moves `## [Unreleased]` into `## [X.Y.Z] — date` (refusing an empty one, and leaving the
   placeholder line `Issue425ContractTests` needs), bumps every file that pins the previous version,
   runs the build, the serial tests of every file that reads CHANGELOG/README/version/docs, and the CI doc
-  checks, then opens the pull request. Prose that explains the release (a "supersedes" line, a known-limit
-  that was fixed) is yours: edit the branch, then run `land`.
+  checks, then opens the pull request. Explanatory prose (a "supersedes" line, a known-limit that was fixed) is not
+  generated; commit it to the release branch before `land`.
 - **Land.** Native qualification runs on this Mac. Set `LPM_QUAL_FIXTURE` (the `.logicx` to copy) and
   `LPM_FOCUS_BIN` (the program that focuses Logic). It is retried once, and only for Logic not being
-  frontmost or a GitHub 5xx, never for a test failure. A finished run is rerun with `--failed` only.
+  frontmost or a GitHub 5xx, never for a test failure (a failed test wins over any retryable cause). A
+  finished run is rerun with `--failed` only, and an exact CI run that already succeeded is reused. If the PR
+  head or `main` moves while native runs, qualification restarts (at most twice). The runner closes a Logic
+  project only if it is its own `fx-*.logicx` copy under `LPM_FIXTURE_DIR`; any other open project stops the
+  stage with `foreign-logic-document-open` and nothing is touched.
 - **Hold.** To stop the release before any tag exists (for example while a review is open), write the
-  reason on one line in `.release-hold` at the repo root (untracked), or set `RELEASE_HOLD=<reason>` in CI.
-  `qualify-and-tag` still qualifies, then stops with `status=held` and the reason; `Scripts/release.sh`
-  refuses to tag under it too. Remove the file and re-run `--from qualify-and-tag`. A hold present at
-  `preflight` also stops there; continue the earlier stages with `--from cut --until candidate`.
+  reason on one line in `.release-hold` at the repo root, or set `RELEASE_HOLD=<reason>` in CI. The file is
+  deliberately untracked (it is git-ignored and local to the release host); `RELEASE_HOLD` is the CI form.
+  `release.sh` qualifies, then checks the hold, then tags, all in one invocation, so a hold ends the stage
+  with `status=held` and the reason. Remove the hold and re-run `--from qualify-and-tag`: that runs
+  `release.sh` again and qualifies again (about 15 minutes); no earlier result is reused to tag. A hold
+  present at `preflight` also stops there; run `--from cut --until candidate` to continue the earlier stages.
 - **README.** "What changed in X.Y.Z" is generated from the CHANGELOG section (`python3
   Scripts/release_notes.py write`); `Scripts/check-readme-release-notes.py` fails CI when they disagree.
 - **Site.** The landing site (`logic-pro-mcp-site`) pins its version in `product-facts.ts`, in claim-ledger

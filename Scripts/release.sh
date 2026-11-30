@@ -7,12 +7,6 @@ RUN_ID="${2:-}"
 REPO="MongLong0214/logic-pro-mcp"
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd -P)"
 DRY_RUN="${DRY_RUN:-0}"
-# Scripts/release-pipeline.sh qualifies once (DRY_RUN=1, which prints the QUALIFIED_BINDING line) and
-# then tags from that result: SKIP_QUALIFICATION=1 with EXPECT_BINDING set to the line's
-# "sha attempt artifact_id digest manifest_sha256" fields. The bindings are re-derived from the
-# candidate here and must equal the expected ones; only the live qualification run is skipped.
-SKIP_QUALIFICATION="${SKIP_QUALIFICATION:-0}"
-EXPECT_BINDING="${EXPECT_BINDING:-}"
 export DEVELOPER_DIR=/Library/Developer/CommandLineTools
 
 if [ "$#" -ne 2 ] || ! [[ "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*))?$ ]] || ! [[ "$RUN_ID" =~ ^[1-9][0-9]*$ ]]; then
@@ -161,14 +155,7 @@ python3 Scripts/release-verify-candidate.py package \
 MANIFEST_SHA="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["manifest_sha256"])' "$EVIDENCE_DIR/package-before.json")"
 CANDIDATE_SHA="$(shasum -a 256 "$CANDIDATE_DIR/LogicProMCP" | awk '{print $1}')"
 
-if [ "$SKIP_QUALIFICATION" = 1 ]; then
-  test "$EXPECT_BINDING" = "$QUALIFIED $RUN_ATTEMPT $ARTIFACT_ID $ARTIFACT_DIGEST $MANIFEST_SHA" || {
-    echo "Error: the candidate does not carry the bindings that were qualified." >&2
-    exit 1
-  }
-else
-  bash Scripts/release-qualify.sh "$CANDIDATE_DIR/LogicProMCP"
-fi
+bash Scripts/release-qualify.sh "$CANDIDATE_DIR/LogicProMCP"
 git diff --exit-code Package.resolved
 test "$CANDIDATE_SHA" = "$(shasum -a 256 "$CANDIDATE_DIR/LogicProMCP" | awk '{print $1}')"
 python3 Scripts/release-verify-candidate.py package \
@@ -191,6 +178,7 @@ if [ "$LOCAL_TAG_PRESENT" = 1 ]; then
 fi
 
 if [ "$DRY_RUN" = 1 ]; then
+  # Information only: nothing consumes this line to tag. Qualification and the tag stay in one run.
   echo "QUALIFIED_BINDING sha=$QUALIFIED run_id=$RUN_ID attempt=$RUN_ATTEMPT artifact_id=$ARTIFACT_ID digest=$ARTIFACT_DIGEST manifest_sha256=$MANIFEST_SHA"
   echo "DRY_RUN: exact candidate and native qualification passed; no tag was created."
   exit 0

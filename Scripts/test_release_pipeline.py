@@ -9,6 +9,7 @@ import contextlib
 import importlib.util
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -195,15 +196,51 @@ class CutTests(unittest.TestCase):
             self.assertIn("2026-02-03T00:00:00Z", (Path(tmp) / "Sources/Res.swift").read_text())
             self.assertEqual((Path(tmp) / "docs/observations/old.json").read_text(), '"v1.2.0"')
 
-    def test_test_filter_is_derived_from_the_tests_that_read_docs(self):
+    def test_test_names_are_derived_from_the_tests_that_read_docs(self):
         with tempfile.TemporaryDirectory() as tmp:
             tests = Path(tmp) / "Tests"
             tests.mkdir()
-            (tests / "ReadsDocs.swift").write_text('struct ReadsDocsTests {\n}\n@Test func readsTheChangelog() {\n  _ = "CHANGELOG.md"\n}\n')
+            (tests / "ReadsDocs.swift").write_text('struct ReadsDocsTests {\n}\nstruct InstallerFixture {\n}\n@Test func readsTheChangelog() {\n  _ = "CHANGELOG.md"\n}\n')
             (tests / "Other.swift").write_text('struct UnrelatedTests {\n}\n')
             subprocess.run(["git", "-C", tmp, "init", "-q"], check=True)
             subprocess.run(["git", "-C", tmp, "add", "-A"], check=True)
-            self.assertEqual(P.derive_test_filter(tmp), "ReadsDocsTests|readsTheChangelog")
+            self.assertEqual(P.derive_test_names(tmp), {"ReadsDocsTests", "InstallerFixture", "readsTheChangelog"})
+
+    def test_selection_uses_exact_inventory_ids_and_ignores_helper_types(self):
+        inventory = ["M.ReadsDocsTests/a()", "M.ReadsDocsTests/b()", "M.readsTheChangelog()", "M.UnrelatedTests/c()"]
+        chosen = P.select_ids(inventory, {"ReadsDocsTests", "InstallerFixture", "readsTheChangelog"})
+        self.assertEqual(chosen, ["M.ReadsDocsTests/a()", "M.ReadsDocsTests/b()", "M.readsTheChangelog()"])
+
+    def test_a_missing_intended_test_fails_even_when_the_others_ran(self):
+        ids = ["M.ReadsDocsTests/a()", "M.ReadsDocsTests/b()"]
+
+        def xunit(cases):
+            body = "".join(f'<testcase classname="{c}" name="{n}">{extra}</testcase>' for c, n, extra in cases)
+            directory = tempfile.mkdtemp()
+            Path(directory, "r.xml").write_text(f"<testsuites><testsuite>{body}</testsuite></testsuites>")
+            return directory
+
+        P.verify_executed(ids, xunit([("M.ReadsDocsTests", "a()", ""), ("M.ReadsDocsTests", "b()", "")]))
+        with self.assertRaises(P.Stop) as missing:
+            P.verify_executed(ids, xunit([("M.ReadsDocsTests", "a()", ""), ("M.Other", "x()", "")]))
+        self.assertIn("did not run", missing.exception.detail)
+        with self.assertRaises(P.Stop):
+            P.verify_executed(ids, xunit([("M.ReadsDocsTests", "a()", ""), ("M.ReadsDocsTests", "b()", "<failure/>")]))
+        with self.assertRaises(P.Stop):
+            P.verify_executed(ids, xunit([("M.ReadsDocsTests", "a()", ""), ("M.ReadsDocsTests", "b()", "<skipped/>")]))
+
+    def test_publication_output_feeds_the_next_cut(self):
+        candidate = ("published_stable-v1.1.0-blue\n| Server version | 1.2.0 (`ServerConfig.serverVersion`), not yet published |\n"
+                     "| Release state | **Current published stable**: [`v1.1.0`](https://x/tag/v1.1.0) |\n"
+                     "`v1.1.0` is the current published stable. The source is at 1.2.0, which is not published yet. The Formula and "
+                     "`server.json` name `v1.1.0`, and the installer URLs below pin it.\n/v1.1.0/Scripts/install.sh\n"
+                     "names the published registry release (`v1.1.0`)\n")
+        published = P.readme_published(candidate, "1.1.0", "1.2.0")
+        self.assertNotIn("not yet published", published)
+        again = P.readme_cut(published, "1.2.0", "1.3.0")
+        self.assertIn("| Server version | 1.3.0 (`ServerConfig.serverVersion`), not yet published |", again)
+        self.assertIn("`v1.2.0` is the current published stable. The source is at 1.3.0, which is not published yet. The Formula", again)
+        self.assertEqual(P.readme_cut(candidate, "1.2.0", "1.3.0").count("1.3.0"), 2)
 
     def test_ci_doc_checks_are_read_from_ci_yml(self):
         found = P.ci_doc_checks(Path(REPO / ".github/workflows/ci.yml").read_text())
@@ -211,36 +248,43 @@ class CutTests(unittest.TestCase):
         self.assertIn("python3 Scripts/check-observation-records.py", found)
 
 
-class HoldAndTagTests(unittest.TestCase):
-    BINDING = ("QUALIFIED_BINDING sha={sha} run_id={run} attempt=1 artifact_id=7 digest=sha256:{d} manifest_sha256={m}\n"
-               "DRY_RUN: exact candidate and native qualification passed; no tag was created.\n")
+def cp(code=0, out="", err=""):
+    return subprocess.CompletedProcess([], code, out, err)
 
-    def run_stage(self, binding_sha, binding_run, hold=None):
+
+class HoldAndTagTests(unittest.TestCase):
+    def run_stage(self, release_result, remote=None):
         sha, calls = "b" * 40, []
 
         def release_sh(c, run_id, env):
             calls.append(env)
-            if env.get("DRY_RUN") == "1":
-                out = self.BINDING.format(sha=binding_sha, run=binding_run, d="d" * 64, m="m" * 64)
-                return subprocess.CompletedProcess([], 0, out, "")
-            return subprocess.CompletedProcess([], 0, "", "")
+            return release_result
 
-        c = ctx()
-        env = {"RELEASE_HOLD": hold} if hold else {}
-        with mock.patch.dict(os.environ, env), mock.patch.object(P, "fetch"), mock.patch.object(P, "main_head", return_value=sha), \
-                mock.patch.object(P, "remote_tag", side_effect=[None, (sha, sha)]), \
+        note = f"Release v1.3.0\nNative-qualified: {sha}\nCandidate-run-id: 42\n"
+        with mock.patch.object(P, "fetch"), mock.patch.object(P, "main_head", return_value=sha), \
+                mock.patch.object(P, "remote_tag", side_effect=[None, remote or (sha, sha)]), mock.patch.object(P, "sync_checkout"), \
                 mock.patch.object(P, "candidate_run", return_value={"id": 42}), mock.patch.object(P, "prepare_logic"), \
-                mock.patch.object(P, "release_sh", release_sh):
+                mock.patch.object(P, "git", return_value=cp(0, note)), mock.patch.object(P, "release_sh", release_sh):
             try:
-                return P.stage_qualify_and_tag(c), calls
+                return P.stage_qualify_and_tag(ctx()), calls
             except P.Stop as stop:
                 return (stop.status, stop.detail), calls
 
-    def test_a_hold_stops_before_any_tag_push(self):
-        (status, detail), calls = self.run_stage("b" * 40, "42", hold="waiting for the external review")
+    def test_qualification_and_tag_are_one_release_sh_invocation(self):
+        (status, detail), calls = self.run_stage(cp(0))
+        self.assertEqual(status, "done", detail)
+        self.assertEqual(calls, [{}], "one call, with no qualification-skipping input")
+
+    def test_a_hold_reported_by_release_sh_is_held_and_the_next_run_qualifies_again(self):
+        (status, detail), calls = self.run_stage(cp(3, "", "HELD: waiting for the external review"))
         self.assertEqual(status, "held")
-        self.assertIn("waiting for the external review", detail)
-        self.assertEqual([c.get("DRY_RUN") for c in calls], ["1"], "only the qualification pass ran; nothing tagged")
+        self.assertIn("external review", detail)
+        (status, _), again = self.run_stage(cp(0))
+        self.assertEqual((status, again), ("done", [{}]))
+
+    def test_a_tag_for_another_sha_is_refused(self):
+        (status, detail), _ = self.run_stage(cp(0), remote=("t" * 40, "c" * 40))
+        self.assertEqual(status, "failed")
 
     def test_a_hold_file_at_the_repo_root_is_read(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -250,122 +294,398 @@ class HoldAndTagTests(unittest.TestCase):
             Path(tmp, ".release-hold").write_text("\n")
             self.assertIn("no reason", P.hold_reason(tmp))
 
-    def test_without_a_hold_the_tag_is_made_from_the_qualified_bindings(self):
-        (status, detail), calls = self.run_stage("b" * 40, "42")
-        self.assertEqual(status, "done", detail)
-        self.assertEqual(calls[1]["SKIP_QUALIFICATION"], "1")
-        self.assertEqual(calls[1]["EXPECT_BINDING"], f"{'b' * 40} 1 7 sha256:{'d' * 64} {'m' * 64}")
-
-    def test_a_result_for_another_sha_or_run_does_not_tag(self):
-        for sha, run in (("c" * 40, "42"), ("b" * 40, "41")):
-            (status, detail), calls = self.run_stage(sha, run)
-            self.assertEqual(status, "failed", detail)
-            self.assertEqual(len(calls), 1, "no tagging call after a mismatching qualification")
-
-    def test_release_sh_checks_the_hold_before_it_creates_the_tag(self):
-        script = (SCRIPTS / "release.sh").read_text()
-        self.assertLess(script.index("exit 3"), script.index('git tag --no-sign -a'))
-        self.assertLess(script.index("QUALIFIED_BINDING"), script.index("exit 3"))
-        self.assertIn("SKIP_QUALIFICATION", script)
-
-    def test_preflight_reports_a_hold_before_touching_anything(self):
-        with mock.patch.dict(os.environ, {"RELEASE_HOLD": "review"}), mock.patch.object(P, "fetch") as fetch:
+    def test_preflight_reports_a_hold_before_the_checkout_checks(self):
+        with mock.patch.dict(os.environ, {"RELEASE_HOLD": "review"}), mock.patch.object(P, "fetch"), \
+                mock.patch.object(P, "remote_tag", return_value=None), mock.patch.object(P, "git") as git:
             with self.assertRaises(P.Stop) as caught:
                 P.stage_preflight(ctx())
         self.assertEqual(caught.exception.status, "held")
-        fetch.assert_not_called()
+        git.assert_not_called()
+
+    def test_a_rerun_after_the_tag_push_does_not_fail_preflight(self):
+        with mock.patch.object(P, "fetch"), mock.patch.object(P, "remote_tag", return_value=("t", "s")):
+            self.assertEqual(P.stage_preflight(ctx())[0], "skipped")
+
+
+class ReleaseShTests(unittest.TestCase):
+    """Run the real Scripts/release.sh against a local origin with a stubbed gh, verifier and qualifier."""
+
+    STUB_VERIFIER = """#!/usr/bin/env python3
+import json, os, sys
+cmd = sys.argv[1]
+if cmd == "run":
+    print(json.dumps({"run_attempt": 1, "artifact_id": 5, "artifact_digest": "sha256:" + "d" * 64}))
+elif cmd == "extract":
+    directory = sys.argv[sys.argv.index("--directory") + 1]
+    os.makedirs(directory, exist_ok=True)
+    open(os.path.join(directory, "LogicProMCP"), "w").write("binary")
+elif cmd == "package":
+    print(json.dumps({"manifest_sha256": "m" * 64}))
+"""
+    STUB_GH = """#!/bin/sh
+case "$*" in
+  *--slurp*) echo '[]' ;;
+  "auth status") ;;
+  *) echo '{"run_attempt": 1}' ;;
+esac
+"""
+
+    def sandbox(self, qualifier_exit):
+        if not os.path.isdir("/Library/Developer/CommandLineTools"):
+            self.skipTest("release.sh requires the Command Line Tools directory")
+        tmp = Path(tempfile.mkdtemp())
+        git = lambda *a: subprocess.run(["git", "-C", str(tmp / "work"), *a], check=True, capture_output=True, text=True)
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(tmp / "origin.git")], check=True)
+        subprocess.run(["git", "init", "-q", "-b", "main", str(tmp / "work")], check=True)
+        (tmp / "work/Scripts").mkdir()
+        (tmp / "work/Scripts/release.sh").write_text((SCRIPTS / "release.sh").read_text())
+        (tmp / "work/Scripts/release-verify-candidate.py").write_text(self.STUB_VERIFIER)
+        (tmp / "work/Scripts/release-qualify.sh").write_text(f'#!/bin/sh\ntouch "{tmp}/qualified"\nexit {qualifier_exit}\n')
+        (tmp / "work/Package.resolved").write_text("{}")
+        (tmp / "work/.gitignore").write_text(".release-hold\n")
+        (tmp / "bin").mkdir()
+        (tmp / "bin/gh").write_text(self.STUB_GH)
+        (tmp / "bin/gh").chmod(0o755)
+        git("config", "user.email", "t@example.com")
+        git("config", "user.name", "t")
+        git("remote", "add", "origin", str(tmp / "origin.git"))
+        # release.sh insists origin is the exact GitHub URL; answer only that question with it.
+        (tmp / "bin/git").write_text('#!/bin/sh\nif [ "$1" = remote ] && [ "$2" = get-url ]; then\n'
+                                     '  echo https://github.com/MongLong0214/logic-pro-mcp.git; exit 0\nfi\n'
+                                     f'exec {shutil.which("git")} "$@"\n')
+        (tmp / "bin/git").chmod(0o755)
+        git("add", "-A")
+        git("commit", "-q", "-m", "x")
+        git("push", "-q", "origin", "main")
+        return tmp, git
+
+    def release(self, tmp, **env):
+        merged = {**os.environ, "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}", "TMPDIR": str(tmp), **env}
+        return subprocess.run(["bash", str(tmp / "work/Scripts/release.sh"), "v1.0.0", "123"], env=merged, capture_output=True, text=True)
+
+    def tags(self, tmp):
+        return subprocess.run(["git", "-C", str(tmp / "origin.git"), "tag", "--list"], capture_output=True, text=True).stdout.split()
+
+    def test_valid_artifact_identity_without_a_qualification_run_does_not_tag(self):
+        tmp, git = self.sandbox(qualifier_exit=1)
+        # The inputs the removed seam read, with whatever identity a caller wants to claim:
+        done = self.release(tmp, SKIP_QUALIFICATION="1", EXPECT_BINDING="whatever")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertTrue((tmp / "qualified").exists(), "the qualifier ran in this invocation despite the skip request")
+        self.assertEqual(self.tags(tmp), [])
+        self.assertEqual(git("tag", "--list").stdout.split(), [])
+
+    def test_a_passing_qualification_tags_in_the_same_invocation(self):
+        tmp, git = self.sandbox(qualifier_exit=0)
+        done = self.release(tmp)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.tags(tmp), ["v1.0.0"])
+        self.assertIn("Native-qualified:", git("for-each-ref", "--format=%(contents)", "refs/tags/v1.0.0").stdout)
+
+    def test_a_hold_stops_after_qualification_and_before_the_tag(self):
+        tmp, git = self.sandbox(qualifier_exit=0)
+        done = self.release(tmp, RELEASE_HOLD="external review open")
+        self.assertEqual(done.returncode, 3)
+        self.assertIn("external review open", done.stderr)
+        self.assertTrue((tmp / "qualified").exists())
+        self.assertEqual(self.tags(tmp), [])
+        (tmp / "work/.release-hold").write_text("review file\n")
+        done = self.release(tmp)
+        self.assertEqual((done.returncode, self.tags(tmp)), (3, []))
+
+    def test_dry_run_prints_the_binding_and_never_tags(self):
+        tmp, _ = self.sandbox(qualifier_exit=0)
+        done = self.release(tmp, DRY_RUN="1")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("QUALIFIED_BINDING sha=", done.stdout)
+        self.assertEqual(self.tags(tmp), [])
+
+
+class World:
+    """A stand-in for GitHub and git around `land`: one PR whose head and main can move."""
+
+    def __init__(self, test, natives, ci_status="in_progress", ci_conclusion=None, update_ok=True, has_main=True, rerun_ok=True):
+        self.head, self.main, self.merged_oid = "a" * 40, "x", None
+        self.natives, self.native_calls, self.gh_calls = list(natives), [], []
+        self.ci = {"id": 9, "status": ci_status, "conclusion": ci_conclusion, "created_at": "2026-01-01"}
+        self.update_ok, self.rerun_ok = update_ok, rerun_ok
+        self.on_native = None
+        stack = contextlib.ExitStack()
+        test.addCleanup(stack.close)
+        for name, value in (("fetch", None), ("prepare_logic", None)):
+            stack.enter_context(mock.patch.object(P, name, return_value=value))
+        stack.enter_context(mock.patch.object(P, "branch_has_main", return_value=has_main))
+        stack.enter_context(mock.patch.object(P, "merge_ref_for", return_value="m" * 40))
+        stack.enter_context(mock.patch.object(P, "worktree", fake_worktree))
+        stack.enter_context(mock.patch.object(P, "sleep", lambda s: None))
+        stack.enter_context(mock.patch.object(P, "pr_view", self.pr_view))
+        stack.enter_context(mock.patch.object(P, "newest_pr_run", lambda head: self.ci))
+        stack.enter_context(mock.patch.object(P, "gh_json", self.gh_json))
+        stack.enter_context(mock.patch.object(P, "gh", self.gh))
+        stack.enter_context(mock.patch.object(P, "git", self.git))
+        stack.enter_context(mock.patch.object(P, "run_native", self.run_native))
+
+    def pr_view(self, pr):
+        merged = self.merged_oid is not None
+        return {"state": "MERGED" if merged else "OPEN", "headRefOid": self.head, "headRefName": "release/v1.3.0",
+                "mergeCommit": {"oid": self.merged_oid} if merged else None,
+                "statusCheckRollup": [{"name": "build", "conclusion": "SUCCESS"}]}
+
+    def gh_json(self, args):
+        if args[:2] == ["run", "view"]:
+            return {"status": "in_progress", "conclusion": None, "jobs": [{"name": "release-build", "conclusion": "success"}]}
+        if args[0] == "api":
+            return {**self.ci, "status": "in_progress", "conclusion": None}
+        raise AssertionError(args)
+
+    def gh(self, args, check=True, stdin=None):
+        self.gh_calls.append(" ".join(args))
+        if args[:2] == ["pr", "update-branch"]:
+            return cp(0 if self.update_ok else 1)
+        if args[:2] == ["run", "rerun"]:
+            return cp(0 if self.rerun_ok else 1)
+        if args[:2] == ["pr", "merge"]:
+            self.merged_oid = "e" * 40
+            return cp(0)
+        raise AssertionError(args)
+
+    def git(self, args, cwd, check=True):
+        joined = " ".join(args)
+        if "^2" in joined:
+            return cp(0, self.head + "\n")
+        if "origin/main" in joined or "^1" in joined:
+            return cp(0, self.main + "\n")
+        return cp(0, "x\n")
+
+    def run_native(self, ctx_, merged, run_id, trusted, candidate):
+        self.native_calls.append(merged)
+        if self.on_native:
+            self.on_native(self)
+        code, out = self.natives.pop(0)
+        return code, out
+
+    def merges(self):
+        return [call for call in self.gh_calls if call.startswith("pr merge")]
 
 
 class LandTests(unittest.TestCase):
-    def setup_land(self, fake, natives, update_ok=True):
-        head = "a" * 40
-        stack = contextlib.ExitStack()
-        stack.enter_context(fake)
-        for name, value in (("fetch", None), ("branch_has_main", update_ok is True), ("prepare_logic", None)):
-            stack.enter_context(mock.patch.object(P, name, **({"return_value": value} if name == "branch_has_main" else {})))
-        stack.enter_context(mock.patch.object(P, "merge_ref_for", return_value="m" * 40))
-        stack.enter_context(mock.patch.object(P, "worktree", fake_worktree))
-        stack.enter_context(mock.patch.object(P, "run_native", side_effect=natives))
-        stack.enter_context(mock.patch.object(P, "git", side_effect=lambda args, cwd, check=True: subprocess.CompletedProcess(
-            [], 0, ("a" * 40 if "^2" in " ".join(args) else "x") + "\n", "")))
-        self.addCleanup(stack.close)
-        return head
-
-    def routes(self, run_status="in_progress", conclusion=None, extra=None):
-        run = {"id": 9, "status": run_status, "conclusion": conclusion, "created_at": "2026-01-01"}
-        merged = view("MERGED", merge={"oid": "e" * 40})
-        return (extra or []) + [
-            {"match": "pr view 7", "out": [json.dumps(view()), json.dumps(view()), json.dumps(view()), json.dumps(merged)]},
-            {"match": "actions/runs?head_sha", "out": json.dumps({"workflow_runs": [run]})},
-            {"match": "run view 9", "out": json.dumps({"status": "in_progress", "conclusion": None,
-                                                         "jobs": [{"name": "release-build", "conclusion": "success"}]})},
-            {"match": "pr merge", "out": ""},
-            {"match": "run rerun", "out": ""},
-        ]
-
     def test_land_stops_when_update_branch_fails(self):
-        fake = Fake(self.routes(extra=[{"match": "pr update-branch", "rc": 1, "err": "conflict"}]))
-        self.setup_land(fake, [], update_ok=False)
+        world = World(self, [], update_ok=False, has_main=False)
         with self.assertRaises(P.Stop) as caught:
             P.land(ctx(), 7)
         self.assertIn("update-branch-failed", caught.exception.detail)
-        self.assertFalse([c for c in fake.calls() if "pr merge" in c or "run rerun" in c])
-        P.run_native.assert_not_called()
+        self.assertEqual((world.native_calls, world.merges()), ([], []))
 
     def test_a_native_test_failure_is_never_retried(self):
-        fake = Fake(self.routes())
-        self.setup_land(fake, [(1, "✘ Test thing() recorded an issue\n✘ Test run with 3 tests failed after 2 seconds")])
+        world = World(self, [(1, "✘ Test thing() recorded an issue\n✘ Test run with 3 tests failed after 2 seconds")])
         with self.assertRaises(P.Stop) as caught:
             P.land(ctx(), 7)
         self.assertIn("not retried", caught.exception.detail)
-        self.assertEqual(P.run_native.call_count, 1)
-        self.assertFalse([c for c in fake.calls() if "pr merge" in c])
+        self.assertEqual((len(world.native_calls), world.merges()), (1, []))
+
+    def test_frontmost_mixed_with_a_failed_test_is_not_retried(self):
+        world = World(self, [(1, "✘ Test x() failed\nlogic_not_frontmost"), (0, "ok")])
+        with self.assertRaises(P.Stop):
+            P.land(ctx(), 7)
+        self.assertEqual(len(world.native_calls), 1)
 
     def test_an_environmental_failure_is_retried_once_then_lands(self):
-        fake = Fake(self.routes())
-        self.setup_land(fake, [(1, "stage: logic_not_frontmost"), (0, "ok")])
+        world = World(self, [(1, "stage: logic_not_frontmost"), (0, "ok")])
         status, detail = P.land(ctx(), 7)
-        self.assertEqual((status, P.run_native.call_count), ("done", 2))
-        self.assertTrue([c for c in fake.calls() if "pr merge 7" in c and "--match-head-commit " + "a" * 40 in c and "--merge" in c])
+        self.assertEqual((status, len(world.native_calls)), ("done", 2))
+        self.assertEqual(world.merges(), [f"pr merge 7 -R {P.REPO} --merge --match-head-commit {'a' * 40}"])
         self.assertIn("merged as eeeeeeee", detail)
 
     def test_two_environmental_failures_stop_after_the_one_retry(self):
-        fake = Fake(self.routes())
-        self.setup_land(fake, [(1, "HTTP Error 502: Bad Gateway"), (1, "HTTP Error 502: Bad Gateway"), (0, "ok")])
+        world = World(self, [(1, "HTTP Error 502: Bad Gateway"), (1, "HTTP Error 502: Bad Gateway"), (0, "ok")])
         with self.assertRaises(P.Stop) as caught:
             P.land(ctx(), 7)
-        self.assertEqual(P.run_native.call_count, 2)
+        self.assertEqual(len(world.native_calls), 2)
         self.assertIn("twice", caught.exception.detail)
 
-    def test_an_ended_run_is_rerun_with_failed_jobs_only(self):
-        fake = Fake(self.routes("completed", "failure"))
-        self.setup_land(fake, [(0, "ok")])
+    def test_a_push_during_qualification_restarts_and_merges_only_the_qualified_head(self):
+        world = World(self, [(0, "ok"), (0, "ok")])
+
+        def push(w):
+            if len(w.native_calls) == 1:
+                w.head = "b" * 40  # someone pushed while native ran on head a
+
+        world.on_native = push
+        status, _ = P.land(ctx(), 7)
+        self.assertEqual(status, "done")
+        self.assertEqual(len(world.native_calls), 2, "the new head was qualified again")
+        self.assertEqual(world.merges(), [f"pr merge 7 -R {P.REPO} --merge --match-head-commit {'b' * 40}"])
+
+    def test_main_moving_during_qualification_restarts_it(self):
+        world = World(self, [(0, "ok"), (0, "ok")])
+        world.on_native = lambda w: setattr(w, "main", "y") if len(w.native_calls) == 1 else None
         P.land(ctx(), 7)
-        reruns = [c for c in fake.calls() if "run rerun" in c]
+        self.assertEqual(len(world.native_calls), 2)
+
+    def test_restarts_are_bounded(self):
+        world = World(self, [(0, "ok")] * 5)
+        world.on_native = lambda w: setattr(w, "head", f"{len(w.native_calls):x}" * 40)
+        with self.assertRaises(P.Stop) as caught:
+            P.land(ctx(), 7)
+        self.assertEqual((len(world.native_calls), world.merges()), (3, []))
+        self.assertIn("three times", caught.exception.detail)
+
+    def test_a_run_that_already_succeeded_is_reused_without_calling_native(self):
+        world = World(self, [], ci_status="completed", ci_conclusion="success")
+        status, _ = P.land(ctx(), 7)
+        self.assertEqual((status, world.native_calls, len(world.merges())), ("done", [], 1))
+
+    def test_an_ended_run_is_rerun_with_failed_jobs_only(self):
+        world = World(self, [(0, "ok")], ci_status="completed", ci_conclusion="failure")
+        P.land(ctx(), 7)
+        reruns = [call for call in world.gh_calls if "run rerun" in call]
         self.assertEqual(len(reruns), 1)
         self.assertIn("--failed", reruns[0])
 
     def test_a_refused_failed_only_rerun_never_falls_back_to_a_full_rerun(self):
-        fake = Fake(self.routes("completed", "failure", extra=[{"match": "run rerun", "rc": 1, "err": "no"}]))
-        self.setup_land(fake, [])
+        world = World(self, [], ci_status="completed", ci_conclusion="failure", rerun_ok=False)
         with self.assertRaises(P.Stop):
             P.land(ctx(), 7)
-        self.assertTrue(all("--failed" in c for c in fake.calls() if "run rerun" in c))
-        self.assertEqual(len([c for c in fake.calls() if "run rerun" in c]), 1)
+        reruns = [call for call in world.gh_calls if "run rerun" in call]
+        self.assertEqual(len(reruns), 1)
+        self.assertIn("--failed", reruns[0])
 
     def test_an_already_merged_pr_is_skipped_and_a_dry_run_changes_nothing(self):
-        with Fake([{"match": "pr view 7", "out": json.dumps(view("MERGED", merge={"oid": "f" * 40}))}]) as fake:
-            self.assertEqual(P.land(ctx(), 7)[0], "skipped")
-        with Fake([{"match": "pr view 7", "out": json.dumps(view())}]) as fake:
-            self.assertEqual(P.land(ctx(dry=True), 7)[0], "skipped")
-            self.assertEqual(fake.calls(), ["pr view 7 -R MongLong0214/logic-pro-mcp --json state,headRefOid,headRefName,mergeCommit,statusCheckRollup"])
+        world = World(self, [])
+        world.merged_oid = "f" * 40
+        self.assertEqual(P.land(ctx(), 7)[0], "skipped")
+        world.merged_oid = None
+        self.assertEqual(P.land(ctx(dry=True), 7)[0], "skipped")
+        self.assertEqual(world.gh_calls, [])
 
     def test_native_failure_classification(self):
         self.assertEqual(P.classify_native("... logic_not_frontmost ..."), "frontmost-app-not-logic")
         self.assertEqual(P.classify_native("urllib.error.HTTPError: HTTP Error 502: Bad Gateway"), "github-5xx")
         self.assertIsNone(P.classify_native("✘ Test x() failed\nHTTP Error 502: Bad Gateway"))
-        self.assertIsNone(P.classify_native("✘ Test run with 2 tests failed after 1.0 seconds"))
+        self.assertIsNone(P.classify_native("✘ Test x() failed\nlogic_not_frontmost"))
         self.assertIsNone(P.classify_native("set_tempo restore mismatch"))
+
+
+class LogicTests(unittest.TestCase):
+    def prepare(self, fronts, **env):
+        calls = []
+        base = {"LPM_QUAL_FIXTURE": "/fixture/Q.logicx", "LPM_FOCUS_BIN": "/bin/focus", "LPM_FIXTURE_DIR": tempfile.mkdtemp()}
+        with mock.patch.dict(os.environ, {**base, **env}), mock.patch.object(P, "sleep", lambda s: None), \
+                mock.patch.object(P, "front_document_path", side_effect=fronts), \
+                mock.patch.object(P, "run", side_effect=lambda argv, **kw: calls.append([str(a) for a in argv]) or cp(0)):
+            try:
+                P.prepare_logic()
+                error = None
+            except P.Stop as stop:
+                error = stop
+        return calls, error, base["LPM_FIXTURE_DIR"] if "LPM_FIXTURE_DIR" not in env else env["LPM_FIXTURE_DIR"]
+
+    def test_an_unrelated_open_project_gets_no_close_or_discard_action(self):
+        calls, error, _ = self.prepare(["/Users/x/Music/My Song.logicx"])
+        self.assertIn("foreign-logic-document-open", error.detail)
+        self.assertEqual(calls, [], "nothing was clicked, copied or opened")
+
+    def test_a_document_that_cannot_be_identified_is_left_alone(self):
+        calls = []
+        done = [cp(1), cp(1)]
+        with mock.patch.object(P, "run", side_effect=lambda argv, **kw: calls.append(argv) or done.pop(0)):
+            with self.assertRaises(P.Stop) as caught:
+                P.front_document_path()
+        self.assertIn("foreign-logic-document-open", caught.exception.detail)
+        self.assertFalse([c for c in calls if "click" in " ".join(map(str, c))])
+
+    def test_the_runners_own_copy_is_closed_and_the_new_copy_must_be_front(self):
+        directory = tempfile.mkdtemp()
+        old = str(Path(directory, "fx-1.logicx"))
+        new = str(Path(directory, f"fx-{os.getpid()}.logicx"))
+        calls, error, _ = self.prepare([old, new], LPM_FIXTURE_DIR=directory)
+        self.assertIsNone(error)
+        self.assertEqual(len([c for c in calls if "click" in " ".join(c)]), 2)
+        self.assertTrue([c for c in calls if c[0] == "ditto"])
+        calls, error, _ = self.prepare([None, "/Users/x/Other.logicx"], LPM_FIXTURE_DIR=directory)
+        self.assertIn("fixture-not-front-document", error.detail)
+
+    def test_a_lookalike_outside_the_fixture_directory_is_foreign(self):
+        calls, error, _ = self.prepare(["/Users/x/fx-1.logicx"], LPM_FIXTURE_DIR=tempfile.mkdtemp())
+        self.assertIn("foreign-logic-document-open", error.detail)
+        self.assertEqual(calls, [])
+
+
+class ResumeTests(unittest.TestCase):
+    def repos(self):
+        tmp = Path(tempfile.mkdtemp())
+        git = lambda cwd, *a: subprocess.run(["git", "-C", str(cwd), *a], check=True, capture_output=True, text=True).stdout
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(tmp / "o.git")], check=True)
+        for name in ("a", "b"):
+            subprocess.run(["git", "clone", "-q", str(tmp / "o.git"), str(tmp / name)], check=True, capture_output=True)
+            git(tmp / name, "config", "user.email", "t@e.com")
+            git(tmp / name, "config", "user.name", "t")
+            git(tmp / name, "checkout", "-q", "-B", "main")
+        (tmp / "a/f").write_text("1")
+        git(tmp / "a", "add", "-A")
+        git(tmp / "a", "commit", "-q", "-m", "1")
+        git(tmp / "a", "push", "-q", "origin", "main")
+        git(tmp / "b", "pull", "-q", "origin", "main")
+        return tmp, git
+
+    def test_after_land_advances_main_the_checkout_fast_forwards_to_it(self):
+        tmp, git = self.repos()
+        (tmp / "a/f").write_text("2")
+        git(tmp / "a", "commit", "-q", "-am", "landed")
+        git(tmp / "a", "push", "-q", "origin", "main")
+        git(tmp / "b", "fetch", "-q", "origin")
+        self.assertNotEqual(git(tmp / "b", "rev-parse", "HEAD"), git(tmp / "b", "rev-parse", "origin/main"))
+        P.sync_checkout(ctx(root=tmp / "b"))
+        self.assertEqual(git(tmp / "b", "rev-parse", "HEAD"), git(tmp / "b", "rev-parse", "origin/main"))
+
+    def test_a_dirty_checkout_is_not_moved(self):
+        tmp, git = self.repos()
+        (tmp / "b/f").write_text("local edit")
+        with self.assertRaises(P.Stop) as caught:
+            P.sync_checkout(ctx(root=tmp / "b"))
+        self.assertIn("not clean", caught.exception.detail)
+
+    def test_a_pushed_branch_without_a_pr_gets_its_pr_without_a_second_edit(self):
+        edited, bodies = [], []
+
+        def gh_call(args, check=True, stdin=None):
+            return cp(0, "https://github.com/x/y/pull/9\n")
+
+        def git_call(args, cwd, check=True):
+            return cp(0, "refs/heads/release/v1.3.0\n" if args[0] == "ls-remote" else "README.md\n")
+
+        with mock.patch.object(P, "pr_for_branch", return_value=None), mock.patch.object(P, "git", git_call), mock.patch.object(P, "gh", gh_call), \
+                mock.patch.object(P, "land", return_value=("done", "#9 merged")) as land:
+            status, detail = P.pr_stage(ctx(), "metadata", "release/v1.3.0-metadata", "t", lambda wt: edited.append(wt) or [],
+                                        lambda wt: [], lambda changed: bodies.append(changed) or "body")
+        self.assertEqual((status, edited, bodies), ("done", [], [["README.md"]]))
+        land.assert_called_once_with(mock.ANY, 9)
+
+    def test_a_merged_pr_whose_output_is_missing_is_not_reported_done(self):
+        with mock.patch.object(P, "pr_for_branch", return_value={"number": 9, "state": "MERGED"}):
+            with self.assertRaises(P.Stop) as caught:
+                P.pr_stage(ctx(), "docs", "b", "t", lambda wt: [], lambda wt: [], lambda c: "")
+        self.assertIn("main does not carry", caught.exception.detail)
+
+    def test_a_site_commit_pushed_but_not_deployed_is_deployed_on_the_rerun(self):
+        c = ctx("v1.2.0")
+        clone = c.work / "site"
+        (clone / "app/content").mkdir(parents=True)
+        (clone / "app/content/product-facts.ts").write_text("import './release-facts.json'")
+        commands = []
+
+        def git_call(args, cwd, check=True):
+            commands.append(args[0])
+            return cp(0, "")  # status --porcelain: nothing to commit, the facts were committed and pushed already
+
+        shown = iter([False, True])
+        with mock.patch.object(P, "site_shows", side_effect=lambda v: next(shown)), mock.patch.object(P, "main_file", return_value=CHANGELOG), \
+                mock.patch.object(P, "git", git_call), mock.patch.object(P, "poll", lambda what, probe, **kw: probe()), \
+                mock.patch.object(P, "run", side_effect=lambda argv, **kw: commands.append(argv[0]) or cp(0)):
+            status, detail = P.stage_site(c)
+        self.assertEqual(status, "done", detail)
+        self.assertNotIn("commit", commands)
+        self.assertIn("vercel", commands)
 
 
 class StageStateTests(unittest.TestCase):
@@ -383,9 +703,54 @@ class StageStateTests(unittest.TestCase):
     def test_candidate_is_done_when_a_dispatch_run_succeeded_for_the_head(self):
         runs = {"workflow_runs": [{"id": 3, "head_sha": "s" * 40, "created_at": "1", "status": "completed", "conclusion": "success"}]}
         with Fake([{"match": "workflows/release.yml/runs", "out": json.dumps(runs)}]), mock.patch.object(P, "fetch"), \
+                mock.patch.object(P, "candidate_reusable", return_value=True), \
                 mock.patch.object(P, "main_head", return_value="s" * 40), mock.patch.object(P, "remote_tag", return_value=None), \
                 mock.patch.object(P, "main_file", return_value='static let serverVersion = "1.3.0"'):
-            self.assertEqual(P.stage_candidate(ctx()), ("skipped", "run 3 success for ssssssss"))
+            self.assertEqual(P.stage_candidate(ctx())[0], "skipped")
+
+    def test_a_successful_run_with_an_unusable_artifact_is_not_reused(self):
+        sha = "s" * 40
+        runs = {"workflow_runs": [{"id": 3, "head_sha": sha, "created_at": "2026-01-01T00:00:00Z", "status": "completed", "conclusion": "success"}]}
+        with Fake([{"match": "workflows/release.yml/runs", "out": json.dumps(runs)}]), \
+                mock.patch.object(P, "candidate_reusable", return_value=False):
+            self.assertIsNone(P.candidate_run(ctx(), sha))
+        with Fake([{"match": "workflows/release.yml/runs", "out": json.dumps(runs)}]), mock.patch.object(P, "fetch"), \
+                mock.patch.object(P, "candidate_reusable", return_value=False), \
+                mock.patch.object(P, "main_head", return_value=sha), mock.patch.object(P, "remote_tag", return_value=None), \
+                mock.patch.object(P, "main_file", return_value='static let serverVersion = "1.3.0"'):
+            status, detail = P.stage_candidate(ctx(dry=True))
+        self.assertIn("would dispatch", detail)
+
+    def test_the_candidate_verifier_decides_reuse(self):
+        calls = []
+
+        def fake_gh(args, check=True, stdin=None):
+            calls.append(args)
+            return cp(0, "{}")
+
+        def fake_run(argv, **kw):
+            calls.append(argv)
+            return cp(1 if "release-verify-candidate.py" in str(argv[1]) else 0)
+
+        with mock.patch.object(P, "gh", fake_gh), mock.patch.object(P, "run", fake_run):
+            self.assertFalse(P.candidate_reusable(ctx(), {"id": 3, "run_attempt": 1}, "s" * 40))
+        verifier = [c for c in calls if "release-verify-candidate.py" in str(c[1])][0]
+        self.assertEqual(verifier[2], "run")
+        self.assertIn("--source-sha", verifier)
+
+    def test_new_run_binds_to_this_dispatch_not_to_an_older_or_unrelated_run(self):
+        old = {"id": 1, "created_at": "2026-01-01T00:00:00Z"}
+        mine = {"id": 5, "created_at": "2026-01-01T00:10:00Z"}
+        stranger = {"id": 4, "created_at": "2026-01-01T00:05:00Z"}
+        with mock.patch.object(P, "dispatch_runs", return_value=[old, stranger, mine]):
+            self.assertEqual(P.new_run("w", "s", {1, 4}, "2026-01-01T00:09:00Z"), mine)
+            self.assertIsNone(P.new_run("w", "s", {1, 4, 5}, "2026-01-01T00:09:00Z"))
+
+    def test_tag_runs_are_those_of_this_tag_name_and_commit(self):
+        runs = {"workflow_runs": [{"id": 1, "head_branch": "v1.2.0", "head_sha": "s", "created_at": "1"},
+                                  {"id": 2, "head_branch": "v9.9.9", "head_sha": "s", "created_at": "2"}]}
+        with Fake([{"match": "release.yml/runs", "out": json.dumps(runs)}]):
+            self.assertEqual([r["id"] for r in P.tag_runs(ctx("v1.2.0"), ("t", "s"))], [1])
 
     def test_candidate_dry_run_dispatches_nothing(self):
         with Fake([{"match": "workflows/release.yml/runs", "out": json.dumps({"workflow_runs": []})}]) as fake, mock.patch.object(P, "fetch"), \
@@ -398,7 +763,7 @@ class StageStateTests(unittest.TestCase):
 
     def test_a_failed_dispatch_is_retried_at_most_twice(self):
         sha = "s" * 40
-        failed = lambda n: {"id": n, "head_sha": sha, "created_at": str(n), "status": "completed", "conclusion": "failure"}
+        failed = lambda n: {"id": n, "head_sha": sha, "created_at": f"2999-01-0{n}T00:00:00Z", "status": "completed", "conclusion": "failure"}
         state = {"n": 0}
 
         def dispatch_runs(workflow, head):
@@ -411,7 +776,7 @@ class StageStateTests(unittest.TestCase):
 
         with mock.patch.object(P, "fetch"), mock.patch.object(P, "main_head", return_value=sha), \
                 mock.patch.object(P, "remote_tag", return_value=None), mock.patch.object(P, "sleep", lambda s: None), \
-                mock.patch.object(P, "main_file", return_value='static let serverVersion = "1.3.0"'), \
+                mock.patch.object(P, "main_file", return_value='static let serverVersion = "1.3.0"'), mock.patch.object(P, "sync_checkout"), \
                 mock.patch.object(P, "dispatch_runs", dispatch_runs), mock.patch.object(P, "gh", gh_call), \
                 mock.patch.object(P, "gh_json", side_effect=lambda args: failed(int(args[1].rsplit("/", 1)[1]))):
             with self.assertRaises(P.Stop) as caught:
@@ -424,17 +789,85 @@ class StageStateTests(unittest.TestCase):
                 mock.patch.object(P, "remote_tag", return_value=("t" * 40, "s" * 40)):
             self.assertEqual(P.stage_qualify_and_tag(ctx())[0], "skipped")
 
-    def test_metadata_registry_docs_and_site_read_their_own_state(self):
-        formula = 'class X\n  version "1.3.0"\nend\n'
-        with mock.patch.object(P, "fetch"), mock.patch.object(P, "main_file", side_effect=lambda c, p: formula if p.endswith(".rb") else '{"version": "1.3.0"}'):
-            self.assertEqual(P.stage_metadata(ctx())[0], "skipped")
+    FORMULA = 'class X\n  version "1.3.0"\n  on_macos do\n    sha256 "' + "a" * 64 + '"\n  end\nend\n'
+    SERVER = {"version": "1.3.0", "_meta": {"io.modelcontextprotocol.registry/publisher-provided": {
+        "distribution": {"release": "https://github.com/MongLong0214/logic-pro-mcp/releases/tag/v1.3.0"}}}}
+
+    def test_metadata_is_done_only_with_version_checksum_release_and_readme(self):
+        readme = "published_stable-v1.3.0-blue"
+        c = ctx()
+        with mock.patch.object(P, "verify_release", return_value="a" * 64):
+            self.assertTrue(P.metadata_complete(c, self.FORMULA, self.SERVER, readme))
+        with mock.patch.object(P, "verify_release", return_value="b" * 64):
+            self.assertFalse(P.metadata_complete(c, self.FORMULA, self.SERVER, readme), "stale checksum")
+        with mock.patch.object(P, "verify_release", side_effect=P.Stop("failed", "no release")):
+            self.assertFalse(P.metadata_complete(c, self.FORMULA, self.SERVER, readme), "the release it names is absent")
+        stale = json.loads(json.dumps(self.SERVER))
+        stale["_meta"]["io.modelcontextprotocol.registry/publisher-provided"]["distribution"]["release"] = "https://x/tag/v1.2.0"
+        with mock.patch.object(P, "verify_release", return_value="a" * 64):
+            self.assertFalse(P.metadata_complete(c, self.FORMULA, stale, readme), "stale distribution record")
+            self.assertFalse(P.metadata_complete(c, self.FORMULA, self.SERVER, "published_stable-v1.2.0-blue"), "README wording")
+
+    def test_registry_and_site_read_their_own_state(self):
         with mock.patch.object(P, "registry_lists", return_value=True):
             self.assertEqual(P.stage_registry(ctx())[0], "skipped")
-        readme = N.apply("x\n<!-- release-notes:begin 1.1.0 -->\n<!-- release-notes:end -->\n", CHANGELOG, "1.2.0")
-        with mock.patch.object(P, "fetch"), mock.patch.object(P, "main_file", side_effect=lambda c, p: readme if p == "README.md" else CHANGELOG):
-            self.assertEqual(P.stage_docs(ctx("v1.2.0"))[0], "skipped")
         with mock.patch.object(P, "site_shows", return_value=True):
             self.assertEqual(P.stage_site(ctx())[0], "skipped")
+
+    def test_docs_is_done_only_when_the_readme_block_and_the_roadmap_agree_with_github(self):
+        readme = N.apply("x\n<!-- release-notes:begin 1.1.0 -->\n<!-- release-notes:end -->\n", CHANGELOG, "1.2.0")
+        roadmap = "| #5 | does x |\n"
+        state = {"v": "OPEN"}
+        with mock.patch.object(P, "fetch"), mock.patch.object(P, "issue_state", side_effect=lambda n: state["v"]), \
+                mock.patch.object(P, "main_file", side_effect=lambda c, p: {"README.md": readme, "docs/roadmap/README.md": roadmap}.get(p, CHANGELOG)):
+            self.assertEqual(P.stage_docs(ctx("v1.2.0"))[0], "skipped")
+            state["v"] = "CLOSED"
+            with mock.patch.object(P, "pr_stage", return_value=("done", "opened")) as opened:
+                self.assertEqual(P.stage_docs(ctx("v1.2.0"))[0], "done")
+            opened.assert_called_once()
+
+    def test_the_site_is_judged_by_its_published_release_line(self):
+        page = lambda line, body="": f"# Logic Pro MCP\n{body}\n{line}\nLicense: MIT\n"
+        cases = [(page("Published release: [v1.2.0](https://x)", "history mentions 1.3.0 and v1.3.0"), False),
+                 (page("Published release: [v1.3.0-rc.1](https://x)"), False),
+                 (page("Published release: [v1.3.0](https://x)"), True)]
+        for text, expected in cases:
+            with mock.patch.object(P, "http_get", return_value=text):
+                self.assertEqual(P.site_shows("1.3.0"), expected, text)
+
+    def test_checksum_rows_must_be_unique_and_well_formed(self):
+        good = "a" * 64 + "  " + P.ASSET
+        self.assertEqual(P.parse_sums(good + "\n"), {P.ASSET: "a" * 64})
+        with self.assertRaises(P.Stop) as twice:
+            P.parse_sums(good + "\n" + "b" * 64 + "  " + P.ASSET + "\n")
+        self.assertIn("twice", twice.exception.detail)
+        with self.assertRaises(P.Stop):
+            P.parse_sums("not a row\n")
+
+    def verify_with(self, sums_text, archive=b"bytes", assets=None):
+        release = {"draft": False, "prerelease": False, "assets": [{"name": n} for n in assets or (
+            "LogicProMCP", P.ASSET, "LogicProMCP-macOS-arm64.tar.gz", "RELEASE-METADATA.json", "SHA256SUMS.txt")]}
+
+        def fake_gh(args, check=True, stdin=None):
+            directory = Path(args[args.index("--dir") + 1])
+            (directory / P.ASSET).write_bytes(archive)
+            (directory / "SHA256SUMS.txt").write_text(sums_text)
+            return cp(0)
+
+        with mock.patch.object(P, "release_of", return_value=release), mock.patch.object(P, "latest_stable", return_value="v1.3.0"), \
+                mock.patch.object(P, "gh", fake_gh):
+            return P.verify_release(ctx())
+
+    def test_release_verification_reads_the_manifest_strictly(self):
+        digest = __import__("hashlib").sha256(b"bytes").hexdigest()
+        self.assertEqual(self.verify_with(f"{digest}  {P.ASSET}\n"), digest)
+        with self.assertRaises(P.Stop):  # two rows, the downloaded bytes match the second
+            self.verify_with(f"{'0' * 64}  {P.ASSET}\n{digest}  {P.ASSET}\n")
+        with self.assertRaises(P.Stop) as missing:
+            self.verify_with(f"{digest}  {P.ASSET}\n", assets=("LogicProMCP", P.ASSET))
+        self.assertIn("lacks assets", missing.exception.detail)
+        with self.assertRaises(P.Stop):
+            self.verify_with(f"{'0' * 64}  {P.ASSET}\n")
 
     def test_publish_verify_needs_a_tag_and_a_dry_run_reports_it(self):
         with mock.patch.object(P, "remote_tag", return_value=None):

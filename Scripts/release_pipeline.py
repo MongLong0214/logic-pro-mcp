@@ -28,6 +28,7 @@ held (3). Re-running the same command resumes: finished stages answer `skipped`.
 """
 import contextlib
 import datetime
+import fnmatch
 import hashlib
 import json
 import os
@@ -38,6 +39,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -282,12 +284,20 @@ def matrix_version(text, old, new):
 
 
 def readme_cut(text, old, new):
-    text, rows = re.subn(rf"(\| Server version \| ){re.escape(old)}( \(`ServerConfig\.serverVersion`\))",
-                         rf"\g<1>{new}\2", text)
-    text, sentence = re.subn(rf"(The source is at ){re.escape(old)}(, which is not published yet)",
-                             rf"\g<1>{new}\2", text)
-    if rows != 1 or sentence != 1:
-        raise Stop("failed", f"README source-version pins not found (row={rows} sentence={sentence})")
+    """Source-candidate wording for `new`, from either the candidate form or the published form."""
+    row = re.compile(rf"(\| Server version \| ){re.escape(old)}( \(`ServerConfig\.serverVersion`\))(, not yet published)?( \|)")
+    found = row.search(text)
+    if not found:
+        raise Stop("failed", "README server-version row not found")
+    text = row.sub(rf"\g<1>{new}\2, not yet published\4", text, count=1)
+    text, sentence = re.subn(rf"(The source is at ){re.escape(old)}(, which is not published yet)", rf"\g<1>{new}\2", text)
+    if sentence == 0:
+        # Published form: `vP` is the current published stable. The Formula and `server.json` name it, ...
+        text, sentence = re.subn(
+            r"^(`v([0-9.]+)` is the current published stable\.) (The Formula and `server\.json` name it,)",
+            rf"\1 The source is at {new}, which is not published yet. \3", text, count=1, flags=re.M)
+    if sentence != 1:
+        raise Stop("failed", "README published-stable paragraph not found")
     return text
 
 
@@ -348,12 +358,9 @@ READERS = (r"(CHANGELOG|README|SETUP)\.md|server\.json|manifest\.json|Formula/|d
            r"versionReleaseTimestamp|Starting logic-pro-mcp v|readRepoFile\(|scriptContents\(")
 
 
-def derive_test_filter(root):
-    """A --filter regex naming every suite and top-level test of each test file that reads repo docs.
-
-    The files are found by grepping the test tree for the readers of CHANGELOG, README, SETUP,
-    server.json, manifest.json, the Formula, docs/, the version and the release timestamp.
-    """
+def derive_test_names(root):
+    """Suite and top-level test names of each test file that reads CHANGELOG, README, SETUP,
+    server.json, manifest.json, the Formula, docs/, the version or the release timestamp."""
     out = git(["grep", "-lE", READERS, "--", "Tests"], str(root), check=False).stdout.split("\n")
     names = set()
     for path in (line for line in out if line.endswith(".swift")):
@@ -366,8 +373,52 @@ def derive_test_filter(root):
             elif fn and ("@Test" in line or (index and lines[index - 1].lstrip().startswith("@Test"))):
                 names.add(fn.group(1))
     if not names:
-        raise Stop("failed", "no test reads CHANGELOG/README/version files: filter derivation is broken")
-    return "|".join(sorted(names))
+        raise Stop("failed", "no test reads CHANGELOG/README/version files: selection derivation is broken")
+    return names
+
+
+def select_ids(inventory, names):
+    """The exact test IDs from `swift test list` whose suite or test name is in `names`.
+
+    Helper types that declare no test never appear in the inventory, so they select nothing."""
+    chosen = []
+    for test_id in inventory:
+        parts = test_id.replace("()", "").replace("/", ".").split(".")
+        if names & set(parts[1:]):
+            chosen.append(test_id)
+    return sorted(set(chosen))
+
+
+def verify_executed(ids, xunit_dir):
+    """Raise Stop unless every selected ID is in the xUnit output, ran and did not fail."""
+    cases = {}
+    for xml in sorted(Path(xunit_dir).glob("*.xml")):
+        for case in ET.parse(xml).getroot().iter("testcase"):
+            cases[(case.get("classname", "").replace("/", "."), case.get("name"))] = (
+                case.find("failure") is not None or case.find("error") is not None, case.find("skipped") is not None)
+    for test_id in ids:
+        separator = "/" if "/" in test_id else "."
+        classname, name = test_id.rsplit(separator, 1)
+        state = cases.get((classname.replace("/", "."), name))
+        if state is None:
+            raise Stop("failed", f"selected test did not run: {test_id}"[:160])
+        if state[0] or state[1]:
+            raise Stop("failed", f"selected test {'failed' if state[0] else 'was skipped'}: {test_id}"[:160])
+
+
+def run_cut_tests(wt):
+    env = {"DEVELOPER_DIR": DEVELOPER_DIR}
+    listing = run(["swift", "test", "list", "--package-path", wt], env=env).stdout.split("\n")
+    ids = select_ids([line.strip() for line in listing if "." in line], derive_test_names(wt))
+    if not ids:
+        raise Stop("failed", "no test in `swift test list` matches the doc-reading files")
+    with tempfile.TemporaryDirectory() as xdir:
+        filters = [arg for test_id in ids for arg in ("--filter", "^" + re.escape(test_id) + "$")]
+        done = run(["swift", "test", "--package-path", wt, "--no-parallel", "--xunit-output", Path(xdir) / "results.xml", *filters],
+                   env=env, check=False)
+        if done.returncode != 0:
+            raise Stop("failed", f"pre-cut tests failed: {last_line(done)}"[:160])
+        verify_executed(ids, xdir)
 
 
 def ci_doc_checks(ci_yml):
@@ -388,8 +439,7 @@ def cut_checks(ctx, wt, body_path, changed):
     changed_file.write_text("\n".join(sorted(changed)) + "\n", encoding="utf-8")
     checks = [
         ("build", ["swift", "build", "--build-tests", "--package-path", wt], env),
-        ("tests", ["swift", "test", "--package-path", wt, "--no-parallel", "--filter",
-                   derive_test_filter(wt)], env),
+        ("tests", ["<exact-id swift test run>"], env),
         ("formula", ["bash", "Scripts/ci-verify-formula-sha.sh"], {"GH_TOKEN": token}),
         ("registry", ["python3", "Scripts/check-registry-metadata-matches-the-release.py"], {}),
     ]
@@ -411,11 +461,14 @@ def cut_body(ctx, old, changed, results):
 
 
 def stage_preflight(ctx):
+    fetch(ctx)
+    root = str(ctx.root)
+    if remote_tag(ctx):
+        # A rerun after the tag was pushed (or the release published) resumes; later stages judge their own state.
+        return "skipped", f"tag {ctx.version} is on origin; resuming from the world"
     reason = hold_reason(ctx.root)
     if reason:
         raise Stop("held", f"hold: {reason}")
-    fetch(ctx)
-    root = str(ctx.root)
     if git(["branch", "--show-current"], root).stdout.strip() != "main":
         raise Stop("failed", "checkout is not on main")
     dirty = [line for line in git(["status", "--porcelain"], root).stdout.splitlines()
@@ -429,9 +482,18 @@ def stage_preflight(ctx):
     latest = latest_stable()
     if latest and vtuple(ctx.version) <= vtuple(latest):
         raise Stop("failed", f"{ctx.version} is not greater than latest stable {latest}")
-    if git(["tag", "--list", ctx.version], root).stdout.strip() or remote_tag(ctx):
-        raise Stop("failed", f"tag {ctx.version} exists; resume with --from publish-verify")
     return "done", f"main==origin/main {main_head(ctx)[:8]} latest={latest} no-hold"
+
+
+def sync_checkout(ctx):
+    """Bring the clean local main to the exact origin/main (fast-forward only): release.sh needs HEAD == origin/main."""
+    root = str(ctx.root)
+    if git(["branch", "--show-current"], root).stdout.strip() != "main":
+        raise Stop("failed", "checkout is not on main; cannot qualify from it")
+    if [line for line in git(["status", "--porcelain"], root).stdout.splitlines() if not line.endswith(".release-hold")]:
+        raise Stop("failed", "working tree is not clean; refusing to move it to the landed main")
+    if git(["merge", "--ff-only", "origin/main"], root, check=False).returncode != 0:
+        raise Stop("failed", "local main cannot fast-forward to origin/main")
 
 
 def stage_cut(ctx):
@@ -469,6 +531,10 @@ def stage_cut(ctx):
         results = []
         body.write_text(cut_body(ctx, old, changed, [("(pending)", "")]), encoding="utf-8")
         for label, argv, env in cut_checks(ctx, wt, body, changed):
+            if label == "tests":
+                run_cut_tests(wt)
+                results.append((label, "pass (every selected test ran)"))
+                continue
             done = run(argv, cwd=wt, check=False, env=env)
             if done.returncode != 0:
                 raise Stop("failed", f"pre-cut check '{label}' failed: {last_line(done)}"[:160])
@@ -492,25 +558,51 @@ def open_cut_pr(ctx, old, changed, results):
 
 # ---------------------------------------------------------------- 3. land
 
+def fixture_dir():
+    return Path(os.environ.get("LPM_FIXTURE_DIR") or Path(tempfile.gettempdir()) / "lpm-fixtures")
+
+
+def own_document(path):
+    """True only for this runner's throwaway copies: fx-*.logicx directly under the fixture directory."""
+    resolved = Path(path).resolve()
+    return resolved.parent == fixture_dir().resolve() and fnmatch.fnmatch(resolved.name, "fx-*.logicx")
+
+
+def front_document_path():
+    """Logic's front document as a POSIX path, or None when none is open; unreadable is an error."""
+    got = run(["osascript", "-e", 'tell application "Logic Pro" to get path of front document'], check=False)
+    if got.returncode == 0 and got.stdout.strip():
+        return got.stdout.strip()
+    count = run(["osascript", "-e", 'tell application "Logic Pro" to get count of documents'], check=False)
+    if count.returncode == 0 and count.stdout.strip() == "0":
+        return None
+    raise Stop("failed", "foreign-logic-document-open: the front document cannot be identified; nothing was touched")
+
+
 def prepare_logic():
-    """Close the project, copy the qualification fixture afresh, open it, and focus Logic."""
+    """Make the runner's fresh fixture copy the front document, closing only a document that is its own."""
     fixture, focus = os.environ.get("LPM_QUAL_FIXTURE"), os.environ.get("LPM_FOCUS_BIN")
     if not fixture or not focus:
         raise Stop("failed", "set LPM_QUAL_FIXTURE (a .logicx) and LPM_FOCUS_BIN to prepare Logic")
-    menu, file_menu = os.environ.get("LPM_LOGIC_CLOSE_ITEM", "프로젝트 닫기"), os.environ.get("LPM_LOGIC_FILE_MENU", "파일")
-    discard = os.environ.get("LPM_LOGIC_DISCARD_BUTTON", "저장하지 않음")
     lock = os.environ.get("LPM_LOGIC_LOCK")
     while lock and os.path.isdir(lock):
         sleep(20)
-    script = 'tell application "System Events" to tell process "Logic Pro"'
-    run(["osascript", "-e", script, "-e", "try", "-e",
-         f'click menu item "{menu}" of menu 1 of menu bar item "{file_menu}" of menu bar 1',
-         "-e", "end try", "-e", "end tell"], check=False)
-    sleep(3)
-    run(["osascript", "-e", script, "-e", "try", "-e", f'click button "{discard}" of window 1',
-         "-e", "end try", "-e", "end tell"], check=False)
-    sleep(3)
-    copy = Path(tempfile.gettempdir()) / "lpm-qualification-fixture.logicx"
+    front = front_document_path()
+    if front is not None and not own_document(front):
+        raise Stop("failed", f"foreign-logic-document-open: {front}; nothing was closed")
+    if front is not None:
+        menu, file_menu = os.environ.get("LPM_LOGIC_CLOSE_ITEM", "프로젝트 닫기"), os.environ.get("LPM_LOGIC_FILE_MENU", "파일")
+        discard = os.environ.get("LPM_LOGIC_DISCARD_BUTTON", "저장하지 않음")
+        script = 'tell application "System Events" to tell process "Logic Pro"'
+        run(["osascript", "-e", script, "-e", "try", "-e",
+             f'click menu item "{menu}" of menu 1 of menu bar item "{file_menu}" of menu bar 1',
+             "-e", "end try", "-e", "end tell"], check=False)
+        sleep(3)
+        run(["osascript", "-e", script, "-e", "try", "-e", f'click button "{discard}" of window 1',
+             "-e", "end try", "-e", "end tell"], check=False)
+        sleep(3)
+    fixture_dir().mkdir(parents=True, exist_ok=True)
+    copy = fixture_dir() / f"fx-{os.getpid()}.logicx"
     shutil.rmtree(copy, ignore_errors=True)
     run(["ditto", fixture, str(copy)])
     run(["open", "-a", "Logic Pro", str(copy)])
@@ -518,14 +610,18 @@ def prepare_logic():
     if run([focus], check=False).returncode != 0:
         sleep(5)
         run([focus])
+    opened = front_document_path()
+    if opened is None or Path(opened).resolve() != copy.resolve():
+        raise Stop("failed", "fixture-not-front-document: the fixture copy is not Logic's front document")
 
 
 def classify_native(output):
     """None for a test failure or an unknown one; else the environmental cause worth one retry."""
-    test_failed = re.search(r"✘ Test|Test run with \d+ tests? .*failed|Test Case .* failed|with \d+ failures?", output)
+    if re.search(r"✘ Test|Test run with \d+ tests? .*failed|Test Case .* failed|with \d+ failures?", output):
+        return None
     if re.search(r"logic_not_frontmost|not frontmost|frontmost_observation", output):
         return "frontmost-app-not-logic"
-    if re.search(r"HTTP Error 5\d\d|HTTPError.*\b5\d\d\b|Bad Gateway|Service Unavailable", output) and not test_failed:
+    if re.search(r"HTTP Error 5\d\d|HTTPError.*\b5\d\d\b|Bad Gateway|Service Unavailable", output):
         return "github-5xx"
     return None
 
@@ -577,7 +673,11 @@ def checks_state(view):
 
 
 def land(ctx, pr):
-    """Bring PR onto main with a merge commit. Returns (status, detail)."""
+    """Bring PR onto main with a merge commit. Returns (status, detail).
+
+    Native qualifies the merge ref of one (head, base) pair. If the PR head or main moved while that
+    ran, the pair is stale and qualification restarts from the CI wait, at most twice.
+    """
     view = pr_view(pr)
     if view["state"] == "MERGED":
         return "skipped", f"#{pr} merged {(view.get('mergeCommit') or {}).get('oid', '')[:8]}"
@@ -585,55 +685,68 @@ def land(ctx, pr):
         raise Stop("failed", f"#{pr} is {view['state']}")
     if ctx.dry:
         return "skipped", f"dry-run: would update #{pr}, wait CI of its head, run native, merge"
-    fetch(ctx)
-    head = view["headRefOid"]
-    if not branch_has_main(ctx, head):
-        if gh(["pr", "update-branch", str(pr), "-R", REPO], check=False).returncode != 0:
-            raise Stop("failed", f"update-branch-failed for #{pr}; bring it onto main by hand")
-        head = poll("new head after update-branch",
-                    lambda: pr_view(pr)["headRefOid"] if pr_view(pr)["headRefOid"] != head else None, interval=10, limit=600)
+    for restart in range(3):
         fetch(ctx)
-    ci = poll(f"a CI run for {head[:8]}", lambda: newest_pr_run(head), interval=20, limit=1800)
-    if ci["status"] == "completed" and ci["conclusion"] in ("failure", "cancelled", "timed_out"):
-        if gh(["run", "rerun", str(ci["id"]), "-R", REPO, "--failed"], check=False).returncode != 0:
-            raise Stop("failed", f"run {ci['id']} ended {ci['conclusion']} and its failed jobs cannot be rerun")
-        sleep(30)
+        head = pr_view(pr)["headRefOid"]
+        if not branch_has_main(ctx, head):
+            if gh(["pr", "update-branch", str(pr), "-R", REPO], check=False).returncode != 0:
+                raise Stop("failed", f"update-branch-failed for #{pr}; bring it onto main by hand")
+            old = head
+            head = poll("new head after update-branch",
+                        lambda: (lambda h: h if h != old else None)(pr_view(pr)["headRefOid"]), interval=10, limit=600)
+            fetch(ctx)
+        ci = poll(f"a CI run for {head[:8]}", lambda: newest_pr_run(head), interval=20, limit=1800)
+        if ci["status"] == "completed" and ci["conclusion"] in ("failure", "cancelled", "timed_out"):
+            if gh(["run", "rerun", str(ci["id"]), "-R", REPO, "--failed"], check=False).returncode != 0:
+                raise Stop("failed", f"run {ci['id']} ended {ci['conclusion']} and its failed jobs cannot be rerun")
+            sleep(30)
+            ci = gh_json(["api", f"repos/{REPO}/actions/runs/{ci['id']}"])
+        if ci["status"] == "completed" and ci["conclusion"] == "success":
+            base = main_head(ctx)  # the exact run already finished, native evidence included: reuse it
+        else:
+            def release_build():
+                detail = gh_json(["run", "view", str(ci["id"]), "-R", REPO, "--json", "status,conclusion,jobs"])
+                jobs = [job for job in detail["jobs"] if job["name"] == "release-build"]
+                if jobs and jobs[0].get("conclusion") == "success":
+                    return detail
+                if detail["status"] == "completed":
+                    raise Stop("failed", f"run {ci['id']} ended {detail.get('conclusion')} before native")
+                return None
+            poll("release-build", release_build)
+            merged = merge_ref_for(ctx, pr, head)
+            base = git(["rev-parse", f"{merged}^1"], str(ctx.root)).stdout.strip()
+            native(ctx, ci["id"], merged)
+        pending, bad = poll("all checks of the head", lambda: (lambda p, b: (p, b) if not p else None)(*checks_state(pr_view(pr))))
+        if bad:
+            raise Stop("failed", f"checks not green: {','.join(bad)}"[:160])
+        fetch(ctx)
+        if pr_view(pr)["headRefOid"] != head or main_head(ctx) != base:
+            continue  # what native qualified is no longer what would merge
+        if gh(["pr", "merge", str(pr), "-R", REPO, "--merge", "--match-head-commit", head], check=False).returncode != 0:
+            raise Stop("failed", f"merge of #{pr} refused at {head[:8]}")
+        final = pr_view(pr)
+        oid = (final.get("mergeCommit") or {}).get("oid")
+        fetch(ctx)
+        if final["state"] != "MERGED" or not oid or git(["rev-parse", f"{oid}^2"], str(ctx.root)).stdout.strip() != head \
+                or git(["merge-base", "--is-ancestor", oid, "origin/main"], str(ctx.root), check=False).returncode != 0:
+            raise Stop("failed", f"#{pr} merge commit {str(oid)[:8]} is not a merge of {head[:8]} on main")
+        return "done", f"#{pr} merged as {oid[:8]}"
+    raise Stop("failed", f"#{pr}: its head or main moved during qualification three times")
 
-    def release_build():
-        detail = gh_json(["run", "view", str(ci["id"]), "-R", REPO, "--json", "status,conclusion,jobs"])
-        jobs = [job for job in detail["jobs"] if job["name"] == "release-build"]
-        if jobs and jobs[0].get("conclusion") == "success":
-            return detail
-        if detail["status"] == "completed":
-            raise Stop("failed", f"run {ci['id']} ended {detail.get('conclusion')} before native")
-        return None
-    poll("release-build", release_build)
-    merged = merge_ref_for(ctx, pr, head)
-    with worktree(ctx, "trusted-main", "origin/main") as trusted_wt, worktree(ctx, f"candidate-{pr}", merged) as candidate_wt:
+
+def native(ctx, run_id, merged):
+    """One native qualification of the merge ref, retried once and only for an environmental cause."""
+    with worktree(ctx, "trusted-main", "origin/main") as trusted, worktree(ctx, "candidate", merged) as candidate:
         for attempt in (1, 2):
             prepare_logic()
-            code, output = run_native(ctx, merged, ci["id"], trusted_wt, candidate_wt)
+            code, output = run_native(ctx, merged, run_id, trusted, candidate)
             if code == 0:
-                break
+                return
             cause = classify_native(output)
             if cause is None:
                 raise Stop("failed", f"native failed (exit {code}) and it is not an environmental cause; not retried")
             if attempt == 2:
                 raise Stop("failed", f"native failed twice, both times: {cause}")
-    pending = poll("all checks of the head", lambda: (lambda p, b: (p, b) if not p else None)(*checks_state(pr_view(pr))))
-    bad = pending[1]
-    if bad:
-        raise Stop("failed", f"checks not green: {','.join(bad)}"[:160])
-    current = pr_view(pr)["headRefOid"]
-    if gh(["pr", "merge", str(pr), "-R", REPO, "--merge", "--match-head-commit", current], check=False).returncode != 0:
-        raise Stop("failed", f"merge of #{pr} refused at {current[:8]}")
-    final = pr_view(pr)
-    oid = (final.get("mergeCommit") or {}).get("oid")
-    fetch(ctx)
-    if final["state"] != "MERGED" or not oid or git(["rev-parse", f"{oid}^2"], str(ctx.root)).stdout.strip() != current \
-            or git(["merge-base", "--is-ancestor", oid, "origin/main"], str(ctx.root), check=False).returncode != 0:
-        raise Stop("failed", f"#{pr} merge commit {str(oid)[:8]} is not a merge of {current[:8]} on main")
-    return "done", f"#{pr} merged as {oid[:8]}"
 
 
 def stage_land(ctx):
@@ -652,10 +765,40 @@ def stage_land(ctx):
 
 # ---------------------------------------------------------------- 4-5. candidate, qualify, tag
 
+def candidate_reusable(ctx, candidate, sha):
+    """Whether the candidate verifier accepts this run (artifact present and unexpired, jobs, source)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        base, attempt = Path(tmp), candidate.get("run_attempt", 1)
+        calls = {"workflow": f"repos/{REPO}/actions/workflows/release.yml", "run": f"repos/{REPO}/actions/runs/{candidate['id']}",
+                 "artifacts": f"repos/{REPO}/actions/runs/{candidate['id']}/artifacts?per_page=100",
+                 "jobs": f"repos/{REPO}/actions/runs/{candidate['id']}/attempts/{attempt}/jobs?per_page=100"}
+        for name, endpoint in calls.items():
+            args = ["api"] + (["--paginate", "--slurp"] if name in ("artifacts", "jobs") else []) + [endpoint]
+            got = gh(args, check=False)
+            if got.returncode != 0:
+                return False
+            (base / f"{name}.json").write_text(got.stdout, encoding="utf-8")
+        verified = run(["python3", "Scripts/release-verify-candidate.py", "run",
+                        "--workflow-json", base / "workflow.json", "--run-json", base / "run.json",
+                        "--artifacts-json", base / "artifacts.json", "--jobs-json", base / "jobs.json",
+                        "--repository", REPO, "--source-sha", sha, "--run-id", candidate["id"]], cwd=str(ctx.root), check=False)
+        return verified.returncode == 0
+
+
 def candidate_run(ctx, sha):
-    """The successful release.yml dispatch run for exactly sha, or None."""
-    wins = [run for run in dispatch_runs("release.yml", sha) if run["conclusion"] == "success"]
-    return wins[-1] if wins else None
+    """The newest successful release.yml dispatch run for exactly sha whose artifact is still usable, or None."""
+    wins = [found for found in dispatch_runs("release.yml", sha) if found["conclusion"] == "success"]
+    return next((found for found in reversed(wins) if candidate_reusable(ctx, found, sha)), None)
+
+
+def now_iso():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def new_run(workflow, sha, known, since):
+    """The run this program dispatched: head sha, created after `since`, not one already seen."""
+    return next((found for found in dispatch_runs(workflow, sha)
+                 if found["id"] not in known and found["created_at"] >= since), None)
 
 
 def stage_candidate(ctx):
@@ -670,33 +813,27 @@ def stage_candidate(ctx):
         raise Stop("failed", f"origin/main carries {at}, not {ctx.ver}")
     done = candidate_run(ctx, sha)
     if done:
-        return "skipped", f"run {done['id']} success for {sha[:8]}"
+        return "skipped", f"run {done['id']} success for {sha[:8]} with a usable artifact"
     if ctx.dry:
         return "skipped", f"dry-run: would dispatch release.yml release_version={ctx.version} candidate_sha={sha[:8]}"
+    sync_checkout(ctx)
     for attempt in range(3):
-        known = {run["id"] for run in dispatch_runs("release.yml", sha)}
-        live = [run for run in dispatch_runs("release.yml", sha) if run["status"] != "completed"]
+        known = {found["id"] for found in dispatch_runs("release.yml", sha)}
+        since = now_iso()
+        live = [found for found in dispatch_runs("release.yml", sha) if found["status"] != "completed"]
         if not live:
             gh(["workflow", "run", "release.yml", "-R", REPO, "--ref", "main",
                 "-f", f"release_version={ctx.version}", "-f", f"candidate_sha={sha}"])
-        started = poll("the dispatched run to appear", lambda: next(
-            (run for run in dispatch_runs("release.yml", sha) if run["id"] not in known), None) or (live[0] if live else None),
-            interval=10, limit=600)
+        started = poll("the dispatched run to appear", lambda: (live[0] if live else new_run("release.yml", sha, known, since)),
+                       interval=10, limit=600)
         ended = poll(f"run {started['id']}", lambda: (lambda r: r if r["status"] == "completed" else None)(
             gh_json(["api", f"repos/{REPO}/actions/runs/{started['id']}"])))
         if ended["conclusion"] == "success":
             back = candidate_run(ctx, sha)
             if not back or back["id"] != ended["id"]:
-                raise Stop("failed", f"run {ended['id']} not read back from the API")
+                raise Stop("failed", f"run {ended['id']} is not a usable candidate when read back")
             return "done", f"run {ended['id']} attempt {ended['run_attempt']} for {sha[:8]}"
     raise Stop("failed", f"release.yml dispatch failed {attempt + 1} times for {sha[:8]}")
-
-
-def parse_binding(output):
-    line = next((l for l in output.splitlines() if l.startswith("QUALIFIED_BINDING ")), None)
-    if not line:
-        raise Stop("failed", "release.sh printed no QUALIFIED_BINDING line")
-    return dict(item.split("=", 1) for item in line.split()[1:])
 
 
 def release_sh(ctx, run_id, env):
@@ -711,47 +848,55 @@ def stage_qualify_and_tag(ctx):
         return "skipped", f"tag {ctx.version} on origin at {tag[1][:8]}"
     done = candidate_run(ctx, sha)
     if not done and ctx.dry:
-        return "skipped", f"dry-run: no candidate run for {sha[:8]} yet; would qualify it once, then tag unless held"
+        return "skipped", f"dry-run: no usable candidate run for {sha[:8]} yet; would qualify it, then tag unless held"
     if not done:
-        raise Stop("failed", f"no successful candidate run for {sha[:8]}; run stage candidate")
+        raise Stop("failed", f"no usable candidate run for {sha[:8]}; run stage candidate")
     if ctx.dry:
         reason = hold_reason(ctx.root)
-        return "skipped", (f"dry-run: would prepare Logic, qualify run {done['id']} once, then tag "
-                           f"{'(HELD: ' + reason + ')' if reason else 'if no hold appears'}")
+        return "skipped", (f"dry-run: would prepare Logic and run release.sh once on run {done['id']} (qualify, hold check, tag) "
+                           f"{'(HELD: ' + reason + ')' if reason else ''}")
+    sync_checkout(ctx)
     prepare_logic()
-    qualified = release_sh(ctx, done["id"], {"DRY_RUN": "1"})
-    if qualified.returncode != 0:
-        raise Stop("failed", f"qualification failed (exit {qualified.returncode}): "
-                             f"{(qualified.stderr or qualified.stdout).strip().splitlines()[-1:]}"[:160])
-    binding = parse_binding(qualified.stdout)
-    if binding["sha"] != sha or binding["run_id"] != str(done["id"]):
-        raise Stop("failed", f"qualified {binding['sha'][:8]} run {binding['run_id']}, wanted {sha[:8]} run {done['id']}")
-    reason = hold_reason(ctx.root)
-    if reason:
-        raise Stop("held", f"qualified {sha[:8]}; tag withheld: {reason}")
-    expect = " ".join([binding["sha"], binding["attempt"], binding["artifact_id"], binding["digest"], binding["manifest_sha256"]])
-    tagged = release_sh(ctx, done["id"], {"SKIP_QUALIFICATION": "1", "EXPECT_BINDING": expect})
-    if tagged.returncode == 3:
-        raise Stop("held", f"qualified {sha[:8]}; tag withheld: {tagged.stderr.strip()[-100:]}")
-    if tagged.returncode != 0:
-        raise Stop("failed", f"tagging failed (exit {tagged.returncode}): {tagged.stderr.strip().splitlines()[-1:]}"[:160])
+    # One trusted invocation: release.sh qualifies, checks the hold, then tags. A hold means a rerun qualifies again.
+    result = release_sh(ctx, done["id"], {})
+    if result.returncode == 3:
+        raise Stop("held", f"qualified; tag withheld: {last_line(result)}"[:160])
+    if result.returncode != 0:
+        raise Stop("failed", f"release.sh exit {result.returncode}: {last_line(result)}"[:160])
+    fetch(ctx)
     pushed = remote_tag(ctx)
-    if not pushed or pushed[1] != sha:
-        raise Stop("failed", "tag is not on origin at the qualified sha")
+    note = git(["for-each-ref", "--format=%(contents)", f"refs/tags/{ctx.version}"], str(ctx.root)).stdout
+    if not pushed or pushed[1] != sha or f"Native-qualified: {sha}" not in note or f"Candidate-run-id: {done['id']}" not in note:
+        raise Stop("failed", "the pushed tag does not carry this sha and run")
     return "done", f"{ctx.version} -> {sha[:8]} run {done['id']}"
 
 
 # ---------------------------------------------------------------- 6. publish-verify
 
-def verify_release(ctx):
-    """Raise Stop unless the release is published, Latest, complete and its archive matches SHA256SUMS."""
+def parse_sums(text):
+    """{name: sha256} from SHA256SUMS.txt; a malformed row or a repeated name is an error, not a choice."""
+    rows = {}
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        match = re.fullmatch(r"([0-9a-f]{64})  (\S+)", line)
+        if not match:
+            raise Stop("failed", f"malformed SHA256SUMS row: {line[:40]}")
+        if match.group(2) in rows:
+            raise Stop("failed", f"SHA256SUMS lists {match.group(2)} twice")
+        rows[match.group(2)] = match.group(1)
+    return rows
+
+
+def verify_release(ctx, require_latest=True):
+    """Raise Stop unless the release is published, (Latest,) complete and its archive matches SHA256SUMS; returns the sha256."""
     release = release_of(ctx)
     if not release:
         raise Stop("failed", "no GitHub release for the tag")
     if release.get("draft") or release.get("prerelease"):
         raise Stop("failed", "release is a draft or a prerelease")
     latest = latest_stable()
-    if latest != ctx.version:
+    if require_latest and latest != ctx.version:
         raise Stop("failed", f"Latest is {latest}, not {ctx.version}")
     names = {asset["name"] for asset in release.get("assets", [])}
     missing = {"LogicProMCP", ASSET, "LogicProMCP-macOS-arm64.tar.gz", "RELEASE-METADATA.json", "SHA256SUMS.txt"} - names
@@ -759,16 +904,18 @@ def verify_release(ctx):
         raise Stop("failed", f"release lacks assets: {','.join(sorted(missing))}")
     with tempfile.TemporaryDirectory() as tmp:
         gh(["release", "download", ctx.version, "-R", REPO, "--dir", tmp, "-p", ASSET, "-p", "SHA256SUMS.txt"])
-        sums = dict(line.split()[::-1] for line in (Path(tmp) / "SHA256SUMS.txt").read_text().splitlines() if line.strip())
+        sums = parse_sums((Path(tmp) / "SHA256SUMS.txt").read_text())
         actual = sha256_file(Path(tmp) / ASSET)
     if sums.get(ASSET) != actual:
         raise Stop("failed", f"archive sha256 {actual[:12]} != SHA256SUMS {str(sums.get(ASSET))[:12]}")
     return actual
 
 
-def tag_runs(tag):
-    data = gh_json(["api", f"repos/{REPO}/actions/workflows/release.yml/runs?event=push&head_sha={tag[1]}&per_page=10"])
-    return sorted(data.get("workflow_runs", []), key=lambda run: run["created_at"])
+def tag_runs(ctx, tag):
+    """Tag-push runs of release.yml for this tag name and commit."""
+    data = gh_json(["api", f"repos/{REPO}/actions/workflows/release.yml/runs?event=push&head_sha={tag[1]}&per_page=20"])
+    mine = [found for found in data.get("workflow_runs", []) if found.get("head_branch") == ctx.version and found.get("head_sha") == tag[1]]
+    return sorted(mine, key=lambda found: found["created_at"])
 
 
 def stage_publish_verify(ctx):
@@ -778,9 +925,9 @@ def stage_publish_verify(ctx):
             return "skipped", "dry-run: no tag yet; would wait for the tag-push run, then verify release and archive"
         raise Stop("failed", "tag is not on origin")
     if ctx.dry:
-        runs = tag_runs(tag)
+        runs = tag_runs(ctx, tag)
         return "skipped", f"dry-run: tag run {runs[-1]['id'] if runs else 'not started'}; would verify release and archive"
-    first = poll("the tag-push run", lambda: (tag_runs(tag) or [None])[-1], interval=20, limit=1800)
+    first = poll("the tag-push run", lambda: (tag_runs(ctx, tag) or [None])[-1], interval=20, limit=1800)
     ended = poll(f"tag run {first['id']}", lambda: (lambda r: r if r["status"] == "completed" else None)(
         gh_json(["api", f"repos/{REPO}/actions/runs/{first['id']}"])))
     if ended["conclusion"] != "success":
@@ -819,24 +966,31 @@ def readme_published(text, old, new):
 
 
 def pr_stage(ctx, name, branch, title, edit, checks, body):
-    """Shared by metadata and docs: resume an open PR, else edit a worktree of origin/main and open one."""
+    """Shared by metadata and docs. Resumes at the first missing step: edit+push, PR, land."""
     found = pr_for_branch(branch)
-    if found and found["state"] != "CLOSED":
+    if found and found["state"] == "OPEN":
         return land(ctx, found["number"])
+    if found and found["state"] == "MERGED":
+        raise Stop("failed", f"#{found['number']} merged but main does not carry the {name} output")
+    pushed = bool(git(["ls-remote", "--heads", "origin", branch], str(ctx.root)).stdout.strip())
     if ctx.dry:
         with worktree(ctx, name, "origin/main") as wt:
             changed = edit(wt)
             return "skipped", f"dry-run: would open '{title}' touching {','.join(changed) or 'nothing'}, then land"
-    with worktree(ctx, name, "origin/main") as wt:
-        changed = edit(wt)
-        for argv, env in checks(wt):
-            done = run(argv, cwd=wt, check=False, env=env)
-            if done.returncode != 0:
-                raise Stop("failed", f"check {' '.join(map(str, argv[:3]))}: {last_line(done)}"[:160])
-        git(["checkout", "--quiet", "-b", branch], wt)
-        git(["add", "-A"], wt)
-        git(["commit", "--quiet", "-m", title], wt)
-        git(["push", "--quiet", "origin", branch], wt)
+    if pushed:
+        git(["fetch", "--quiet", "origin", branch], str(ctx.root))
+        changed = git(["diff", "--name-only", "origin/main...FETCH_HEAD"], str(ctx.root)).stdout.split()
+    else:
+        with worktree(ctx, name, "origin/main") as wt:
+            changed = edit(wt)
+            for argv, env in checks(wt):
+                done = run(argv, cwd=wt, check=False, env=env)
+                if done.returncode != 0:
+                    raise Stop("failed", f"check {' '.join(map(str, argv[:3]))}: {last_line(done)}"[:160])
+            git(["checkout", "--quiet", "-b", branch], wt)
+            git(["add", "-A"], wt)
+            git(["commit", "--quiet", "-m", title], wt)
+            git(["push", "--quiet", "origin", branch], wt)
     path = ctx.work / f"{name}-body.md"
     path.write_text(body(changed), encoding="utf-8")
     url = gh(["pr", "create", "-R", REPO, "--base", "main", "--head", branch, "--title", title, "--body-file", str(path)]).stdout.strip()
@@ -845,11 +999,25 @@ def pr_stage(ctx, name, branch, title, edit, checks, body):
     return status, f"{url} {detail}"
 
 
+def metadata_complete(ctx, formula, server, readme):
+    """All of: Formula version, its sha256 equal to the named release's archive, server.json version and release URL, README wording."""
+    publisher = server.get("_meta", {}).get("io.modelcontextprotocol.registry/publisher-provided", {})
+    release_url = publisher.get("distribution", {}).get("release", "")
+    sha = re.search(r'^\s*sha256\s+"([0-9a-f]{64})"', formula, re.M)
+    if formula_version(formula) != ctx.ver or server.get("version") != ctx.ver or not release_url.endswith(f"/{ctx.version}") \
+            or f"published_stable-v{ctx.ver}-" not in readme or not sha:
+        return False
+    try:
+        return verify_release(ctx, require_latest=False) == sha.group(1)
+    except Stop:
+        return False
+
+
 def stage_metadata(ctx):
     fetch(ctx)
     formula, server = main_file(ctx, "Formula/logic-pro-mcp.rb"), json.loads(main_file(ctx, "server.json"))
-    if formula_version(formula) == ctx.ver and server.get("version") == ctx.ver:
-        return "skipped", f"main Formula and server.json name {ctx.ver}"
+    if metadata_complete(ctx, formula, server, main_file(ctx, "README.md")):
+        return "skipped", f"main Formula, sha256, server.json and README name {ctx.ver} and its release"
     old = formula_version(formula)
     if ctx.dry:
         sha = "0" * 64  # the real one is the verified archive's sha256
@@ -905,11 +1073,10 @@ def stage_registry(ctx):
         raise Stop("failed", "main's Formula does not name the version yet; stage metadata first")
     if ctx.dry:
         return "skipped", f"dry-run: would dispatch publish-mcp.yml expected_sha={sha[:8]} expected_version={ctx.version}"
-    known = {run["id"] for run in gh_json(["api", f"repos/{REPO}/actions/workflows/publish-mcp.yml/runs?per_page=20"])["workflow_runs"]}
+    known = {found["id"] for found in dispatch_runs("publish-mcp.yml", sha)}
+    since = now_iso()
     gh(["workflow", "run", "publish-mcp.yml", "-R", REPO, "--ref", "main", "-f", f"expected_sha={sha}", "-f", f"expected_version={ctx.version}"])
-    started = poll("the publish-mcp run", lambda: next((run for run in gh_json(
-        ["api", f"repos/{REPO}/actions/workflows/publish-mcp.yml/runs?per_page=20"])["workflow_runs"] if run["id"] not in known), None),
-        interval=10, limit=600)
+    started = poll("the publish-mcp run", lambda: new_run("publish-mcp.yml", sha, known, since), interval=10, limit=600)
     ended = poll("publish-mcp", lambda: (lambda r: r if r["status"] == "completed" else None)(
         gh_json(["api", f"repos/{REPO}/actions/runs/{started['id']}"])))
     if ended["conclusion"] != "success":
@@ -932,15 +1099,22 @@ def roadmap_states(text, state_of):
     return ROADMAP_ROW.sub(row, text)
 
 
+def issue_state(number):
+    return (gh_json(["issue", "view", str(number), "-R", REPO, "--json", "state"]) or {}).get("state")
+
+
 def stage_docs(ctx):
     fetch(ctx)
     readme, changelog = main_file(ctx, "README.md"), main_file(ctx, "CHANGELOG.md")
+    roadmap = main_file(ctx, "docs/roadmap/README.md")
     try:
         current = release_notes.current_version(readme)
     except ValueError:
         current = None
-    if current == ctx.ver and not release_notes.problems(readme, changelog):
-        return "skipped", f"README What-changed block is {ctx.ver} and matches the generator"
+    states = {}
+    cached = lambda number: states.setdefault(number, issue_state(number))
+    if current == ctx.ver and not release_notes.problems(readme, changelog) and roadmap_states(roadmap, cached) == roadmap:
+        return "skipped", f"README What-changed block is {ctx.ver} and matches the generator; roadmap rows match GitHub"
     if ctx.dry and not any(number == ctx.ver for number, _, _ in release_notes.sections(changelog)):
         return "skipped", f"dry-run: CHANGELOG on main has no {ctx.ver} section yet; would generate the README block after the cut lands"
 
@@ -948,10 +1122,8 @@ def stage_docs(ctx):
         path = Path(wt)
         (path / "README.md").write_text(release_notes.apply(
             (path / "README.md").read_text(encoding="utf-8"), (path / "CHANGELOG.md").read_text(encoding="utf-8"), ctx.ver), encoding="utf-8")
-        roadmap = path / "docs/roadmap/README.md"
-        states = {}
-        roadmap.write_text(roadmap_states(roadmap.read_text(encoding="utf-8"), lambda number: states.setdefault(
-            number, (gh_json(["issue", "view", str(number), "-R", REPO, "--json", "state"]) or {}).get("state"))), encoding="utf-8")
+        table = path / "docs/roadmap/README.md"
+        table.write_text(roadmap_states(table.read_text(encoding="utf-8"), cached), encoding="utf-8")
         return ["README.md", "docs/roadmap/README.md"]
 
     return pr_stage(ctx, "docs", f"release/{ctx.version}-docs", f"docs: What changed in {ctx.ver} and roadmap issue states", edit,
@@ -993,8 +1165,9 @@ def stage_site(ctx):
         return "skipped", f"dry-run: would write app/content/release-facts.json, push, vercel deploy --prod ({out})"
     shutil.copy(out, clone / "app/content/release-facts.json")
     git(["add", "-A"], str(clone))
-    git(["commit", "--quiet", "-m", f"site: {ctx.version} facts"], str(clone))
-    git(["push", "--quiet", "origin", "HEAD"], str(clone))
+    if git(["status", "--porcelain"], str(clone)).stdout.strip():
+        git(["commit", "--quiet", "-m", f"site: {ctx.version} facts"], str(clone))
+    git(["push", "--quiet", "origin", "HEAD"], str(clone))  # a no-op when an earlier run already pushed it
     run(["vercel", "deploy", "--prod", "--yes"], cwd=str(clone))
     if not poll("the site to show the version", lambda: True if site_shows(ctx.ver) else None, interval=15, limit=300):
         raise Stop("failed", "site does not show the version")
@@ -1002,10 +1175,12 @@ def stage_site(ctx):
 
 
 def site_shows(ver):
+    """The site's explicit `Published release: [vX.Y.Z]` line names exactly this stable version."""
     try:
-        return re.search(rf"(?<![0-9.])v?{re.escape(ver)}(?![0-9])", http_get(f"{SITE_URL}/llms.txt")) is not None
+        match = re.search(r"^Published release: \[v([^\]]+)\]", http_get(f"{SITE_URL}/llms.txt"), re.M)
     except Exception:
         return False
+    return bool(match) and match.group(1) == ver
 
 
 # ---------------------------------------------------------------- 11. verify
@@ -1028,19 +1203,19 @@ def stage_verify(ctx):
             raise Stop("failed", f"tag target {found[1][:8]} is not on main")
         return f"{ctx.version} -> {found[1][:8]}"
 
+    verified = {}
+
     def release():
-        return f"Latest, not draft, assets present, archive sha256 {verify_release(ctx)[:12]} = SHA256SUMS"
+        verified["sha"] = verify_release(ctx)
+        return f"Latest, not draft, assets present, archive sha256 {verified['sha'][:12]} = SHA256SUMS"
 
     def formula():
         text = main_file(ctx, "Formula/logic-pro-mcp.rb")
         if formula_version(text) != ctx.ver:
             raise Stop("failed", f"main Formula names {formula_version(text)}")
-        with tempfile.TemporaryDirectory() as tmp:
-            gh(["release", "download", ctx.version, "-R", REPO, "--dir", tmp, "-p", "SHA256SUMS.txt"])
-            sums = dict(line.split()[::-1] for line in (Path(tmp) / "SHA256SUMS.txt").read_text().splitlines() if line.strip())
         match = re.search(r'^\s*sha256\s+"([0-9a-f]{64})"', text, re.M)
-        if not match or match.group(1) != sums.get(ASSET):
-            raise Stop("failed", "Formula sha256 != SHA256SUMS")
+        if not match or match.group(1) != verified.get("sha"):
+            raise Stop("failed", "Formula sha256 != the verified release archive")
         return f"Formula {ctx.ver} sha256 {match.group(1)[:12]}"
 
     def registry():
