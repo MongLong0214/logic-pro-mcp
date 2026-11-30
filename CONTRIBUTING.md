@@ -228,6 +228,42 @@ If a gate is one you cannot run, say so in the description and say why. Do not m
 behaviour as verified, and do not request a person to supply the missing result. The automated path
 must produce the evidence, recover within its budget, or finish unsuccessfully with the gap intact.
 
+## Releasing
+
+One command runs the whole release, from a clean checkout of `main`:
+
+```bash
+Scripts/release-pipeline.sh vX.Y.Z [--from STAGE] [--until STAGE] [--dry-run]
+```
+
+Stages, in order: `preflight`, `cut`, `land`, `candidate`, `qualify-and-tag`, `publish-verify`,
+`metadata`, `registry`, `docs`, `site`, `verify`. Each stage reads the world (git refs, the GitHub API,
+files on `origin/main`, the public site and registry) to decide whether it is already done, and ends
+with one line, `RESULT stage=<name> status=<done|skipped|held|failed> detail=<short>`. The exit is
+non-zero on `failed` (1) and `held` (3).
+
+- **Resume.** Run the same command again, or name the stage with `--from`. Finished stages answer
+  `skipped`. `--dry-run` does every read and local computation and pushes, opens, dispatches, tags,
+  merges and deploys nothing. `land` takes the cut pull request from `release/vX.Y.Z`; `--pr N` names another.
+- **Cut.** Moves `## [Unreleased]` into `## [X.Y.Z] — date` (refusing an empty one, and leaving the
+  placeholder line `Issue425ContractTests` needs), bumps every file that pins the previous version,
+  runs the build, the serial tests of every file that reads CHANGELOG/README/version/docs, and the CI doc
+  checks, then opens the pull request. Prose that explains the release (a "supersedes" line, a known-limit
+  that was fixed) is yours: edit the branch, then run `land`.
+- **Land.** Native qualification runs on this Mac. Set `LPM_QUAL_FIXTURE` (the `.logicx` to copy) and
+  `LPM_FOCUS_BIN` (the program that focuses Logic). It is retried once, and only for Logic not being
+  frontmost or a GitHub 5xx, never for a test failure. A finished run is rerun with `--failed` only.
+- **Hold.** To stop the release before any tag exists (for example while a review is open), write the
+  reason on one line in `.release-hold` at the repo root (untracked), or set `RELEASE_HOLD=<reason>` in CI.
+  `qualify-and-tag` still qualifies, then stops with `status=held` and the reason; `Scripts/release.sh`
+  refuses to tag under it too. Remove the file and re-run `--from qualify-and-tag`. A hold present at
+  `preflight` also stops there; continue the earlier stages with `--from cut --until candidate`.
+- **README.** "What changed in X.Y.Z" is generated from the CHANGELOG section (`python3
+  Scripts/release_notes.py write`); `Scripts/check-readme-release-notes.py` fails CI when they disagree.
+- **Site.** The landing site (`logic-pro-mcp-site`) pins its version in `product-facts.ts`, in claim-ledger
+  `sourceRef`s, in per-tag evidence files and in prose, so the `site` stage writes its facts file and
+  stops with `site-needs-manual-structure` until the site reads `app/content/release-facts.json`.
+
 ## Security Reports
 
 Do **not** open a public issue for vulnerabilities. See [SECURITY.md](SECURITY.md) for the private disclosure process.

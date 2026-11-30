@@ -222,39 +222,72 @@ The package exposes the `LogicProMCP` target as the library product `LogicProMCP
 .product(name: "LogicProMCPKit", package: "logic-pro-mcp")
 ```
 
+<!-- release-notes:begin 3.19.0 -->
 ## What changed in 3.19.0
 
 Compared with v3.18.0. The full per-change list, with every stated limit, is in [CHANGELOG.md](CHANGELOG.md).
 
-**Mixer and plug-ins**
-- Verified Mixer routing: read output, input bus, Send destination and bypass; set bus input, Send destination, bypass, level and mode through an exact physical reference.
-- New read-only plug-in operations: host parameter manifest, Channel EQ state, parameter-change planning. Gain, Sample Delay, Noise Gate and Compressor parameters are readable through `get_param_verified`.
+Caller-facing changes since v3.18.0. Guard scripts, CI, qualification infrastructure, live harnesses, roadmap work, and issue bookkeeping are excluded unless they changed a shipped contract. Every stated limit remains part of the corresponding change.
 
-**Project, tracks and MIDI**
-- Session inspection acquires the exposed population, retains immutable snapshots, and can plan and apply bounded repairs.
-- Reference-bound MIDI inspection: `export_track_midi`, `read_track_notes`, `read_selected_region_events`.
-- `record_sequence` can copy a take to an exact existing Software Instrument track, works in the default control-bar display mode, no longer splits notes off channel 1 into two tracks, and cannot start its import after a timeout.
-- `logic://tempo/map` reads an already-open Tempo List; `logic://transport/state` exposes the key signature read-only.
-- Standalone `logic_project bounce` now answers unsupported; the guarded `export_run` is the automated export path.
+### Added
 
-**Navigation, edit and audio**
-- `capture_markers`, an `axis` for `set_zoom`, and an explicit `visible` state for Mixer `toggle_view`.
-- `quantize` applies the requested grid through a retained Inspector target.
-- `compare_spectra` gains content-bound comparison modes; `analyze_spectrum` accepts target curves.
+- **The command schema can opt into registry-derived per-command parameters (#1093, #1104).**
+- **`logic://tempo/map` reads an already-open current-project Tempo List (#1308).**
+- **`logic://transport/state.keySignature` exposes the control bar's current key signature read-only (#1117, #1120).**
+- **The verified Mixer routing surface now includes bounded output, input-bus and Send operations (#1208, #1219, #1259, #1264, #1297, #1307, #1309, #1311).**
+- **Navigation gains explicit marker capture and explicit view/zoom intent (#1140, #1142, #1390).**
+- **Audio comparison gains content-bound absolute and shape summaries (#1070, #1171, #1479), plus explicit target curves (#1166).**
+- **Plug-in discovery and planning gain three read-only, target-bound operations (#1176, #1286, #1444).**
+- **Session inspection can acquire request-owned population, retain immutable snapshots and plan/apply bounded repairs (#1072, #1073, #1143).**
+- **Reference-bound native MIDI inspection is public (#1349, #1480).**
+- **`logic_system setup_midi_key_commands` exposes the consent-first read-only binding check (#1516).**
+- **Gain, Sample Delay, and Noise Gate expose their measured parameters through read-only `logic_plugins get_param_verified` (#1396).**
+- **Compressor `ratio` is available through read-only `logic_plugins get_param_verified` (#299).**
+- **Compressor `knee` is available through the same read-only path (#299).**
+- **Compressor `attack` is available through the same read-only path (#299).**
+- **Compressor `release` and `makeup` complete the requested read-only scalar recall set (#299).**
+- **Compressor `circuit_type` exposes its current value read-only (#299).**
+- **Compressor `auto_gain` and `distortion` expose their current values read-only (#299).**
+- **Compressor `rms_mode` exposes the current Peak/RMS selection read-only (#299, #1471).**
+- **The fixed verifier can carry an opaque session-issued string from a setup call into the row's operation (#1028).**
+- **The fixed verifier can now express the two bounded #291 routing pilots.**
+- **`logic_mixer set_output_verified`: one strip's output to one exact destination, read back from the same strip (#291 R2).**
 
-**Setup and safety**
-- MIDI endpoints are created on first routed demand and only one server process owns the port group (the double-launch behavior above).
-- A timed-out mutating request can no longer trigger a later write.
-- `rewind` and `fast_forward` step exactly one bar and refuse when keyboard-event permission is missing.
-- `system.saga_execute` binds to the exact preflight plan with `confirmed_plan_hash`.
-- `setup_midi_key_commands` offers a consent-first, read-only binding check.
-- Doctor reports unavailable setup facts as terminal diagnostics instead of human fix plans, and adds an optional `channels.runtime_endpoint_ownership` check.
+### Changed
 
-**Logic 13 and fixes**
-- The project chooser is recognized as a non-document state; background refresh no longer makes an explicit refresh wait behind hidden-Mixer work; transport-control discovery follows the Logic 13 toolbar.
-- `logic_tracks resolve_path` no longer waits behind unrelated Accessibility reads.
-- `logic://project/info.sampleRate` prefers the saved project's value over the live transport value.
-- `logic://transport` no longer declares `isPaused`; a paused transport reads `isPlaying: true`.
+- **CoreMIDI, MIDI Key Commands and Scripter defer endpoint ownership until routed demand (#1574).**
+- **`logic_edit quantize` applies the requested grid through an operation-owned retained Inspector target (#1111).**
+- **`record_sequence` can copy an imported take onto an exact existing Software Instrument track (#1441).**
+- **Selected Saga workflows bind execution to their exact preflight plan.**
+
+### Fixed
+
+- **`transport.rewind` and `transport.fast_forward` now step exactly one bar through CGEvent alone (#1092, #1095).**
+- **Doctor treats unavailable setup facts as terminal read-only diagnostics, not human fix plans (#1485).**
+- **Logic's project chooser is a positive non-document state instead of stale project readiness (#1579).**
+- **Logic 13 background refresh no longer forces an explicit refresh to wait behind hidden-Mixer work (#1566).**
+- **A timed-out mutating request cannot start a later channel or direct effect after ownership is lost (#1572).**
+- **`logic_tracks resolve_path` reads an atomically published in-memory Library scan snapshot outside the Accessibility actor (#1550, #1560).**
+- **Logic 13 transport-container discovery follows the measured toolbar role without selecting a same-described view-toggle group.**
+- `logic://project/info.sampleRate` now prefers a positive `SampleRate` from the validated current project's saved `MetaData.plist` over a disagreeing live transport value (#1552).
+- `record_sequence` no longer starts its MIDI import after the request has already returned `operation_timeout` (#1551).
+- **`record_sequence` works in Logic's default control-bar display mode (#1420).**
+- **`record_sequence` no longer splits into two tracks for notes off channel 1.**
+- **`export_track_midi` / `read_track_notes` accept several conductor chunks.**
+- **`export_track_midi` / `read_track_notes` accept Logic's single-track (format 0) export.**
+- **`tracks.set_instrument` opened the wrong Library folder when the Library panel shows one column (#1100).**
+- **Under a keyboard input source that is not ASCII-capable, a CGEvent plain-letter key is sent through a switch to an ASCII-capable layout and the user's source is selected back (#1039).**
+- **The background state poll yields while a text field in Logic has keyboard focus (#1079).**
+- **`track.set_automation` on MCU no longer leaves Logic's Write warning up behind its reply (#1077).**
+- **`transport.goto_position`'s CGEvent fallback types nothing until the Go To Position dialog is on screen (#1038).**
+- **A toggle press that was delivered is not pressed again by a later rung (#1042).**
+- **In Portuguese, `transport.play` finds the control bar's Play checkbox and a playing transport reads as playing (#1060).**
+
+### Removed
+
+- **Standalone `logic_project bounce` now terminates unsupported without opening Logic UI (#1487).**
+- **`logic://transport` no longer declares `isPaused` (#1041).**
+<!-- release-notes:end -->
 
 ## Known limitations
 
