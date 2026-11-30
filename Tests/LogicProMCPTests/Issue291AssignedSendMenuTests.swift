@@ -93,6 +93,11 @@ struct Issue291AssignedSendMenuTests {
         var modeMarkReads = 0
         var injectAtModeMarkRead = Int.max
         var pressesAtInjection: Int?
+        /// Reads of the source's own Send level knob: the last one before the press is the protected-values walk.
+        var knobReads = 0
+        var injectAtKnobRead: Int?
+        var knobReadsAtPress: Int?
+        var releaseGate: (() -> Void)?
         var fault: String?
         init(_ p: Prepared, withBus: Bool = false) {
             self.p = p
@@ -155,7 +160,7 @@ struct Issue291AssignedSendMenuTests {
             }
             if action == kAXPressAction as String, open, CFEqual(node,pair) || CFEqual(node,stereo) || CFEqual(node,bus) {
                 let next = CFEqual(node,bus) ? "Bus 1 → Aux 1" : CFEqual(node,pair) ? "Output 3-4" : "Stereo Output"
-                pressed.append(next)
+                pressed.append(next); knobReadsAtPress = knobReads
                 if fault != "no_effect" { current = next }
                 if fault == "destination_label" {
                     f.b.setAttribute(f.outputs[0], kAXDescriptionAttribute as String, next)
@@ -180,12 +185,33 @@ struct Issue291AssignedSendMenuTests {
             let ax = f.b.makeAXRuntime(appElement:f.app,
                 attributeValueResultHandler: { [self] node, attribute in
                     // Inside the final routing census: after the last menu read, the first read of the receiver's input.
-                    if fault == "census_focus_moves" || fault == "census_background", modeMarkReads >= injectAtModeMarkRead,
+                    if CFEqual(node, p.knob), attribute == kAXValueAttribute as String {
+                        knobReads += 1
+                        if knobReads == injectAtKnobRead {
+                            pressesAtInjection = pressed.count
+                            busLookupFaultReached = true
+                            if fault == "walk_foreground_lost" {
+                                f.b.setAttribute(f.app, kAXFrontmostAttribute as String, false); foregroundLost = true
+                            } else if fault == "walk_gate_lost" { releaseGate?() }
+                        }
+                    }
+                    // After the census injection the source's own knob stops reading: a protected value that cannot be read.
+                    if fault == "census_level_unreadable", pressesAtInjection != nil, CFEqual(node, p.knob),
+                       attribute == kAXValueAttribute as String {
+                        return .failure(.init(raw: AXError.cannotComplete.rawValue))
+                    }
+                    if ["census_focus_moves", "census_background", "census_level_changes", "census_level_unreadable"].contains(fault ?? ""),
+                       modeMarkReads >= injectAtModeMarkRead,
                        pressesAtInjection == nil, CFEqual(node, f.b.element(291_983)) {
                         busLookupFaultReached = true
                         pressesAtInjection = pressed.count
                         if fault == "census_background" {
                             f.b.setAttribute(f.app, kAXFrontmostAttribute as String, false)
+                        } else if fault == "census_level_changes" {
+                            // Identities, popup, focus and receiver unchanged: only the source's own raw level moves.
+                            f.b.setAttribute(p.knob, kAXValueAttribute as String, 1)
+                        } else if fault == "census_level_unreadable" {
+                            // Handled by the read failure above.
                         } else {
                             let editor = f.b.element(291_977)
                             f.b.setRole(editor, kAXTextFieldRole as String); f.b.setChildren(editor, [])
@@ -290,6 +316,7 @@ struct Issue291AssignedSendMenuTests {
             let f = p.f, gate = LogicMutationGate()
             guard let claim = gate.tryAcquire(operation:"logic_mixer.set_send_output_verified") else { return .error("gate") }
             defer { gate.release(claim) }
+            releaseGate = { gate.release(claim) }
             let context = OperationTraceContext(mutationGateAcquired:true,ownsGate: { gate.stillOwns(claim) })
             return await OperationTraceContext.$current.withValue(context) {
                 await AXMixerStripBinding.$current.withValue(.init(window:f.window,mixer:f.mixer,
@@ -608,11 +635,12 @@ struct Issue291AssignedSendMenuTests {
         #expect(body["state"] as? String == "A", "\(body)")
         #expect(probe.pressed == ["Bus 1 → Aux 1"])
         #expect(probe.modeMarkReads == 4, "Three Send mode reads precede the press and one follows it; the late witnesses inject at the 3rd")
+        #expect(probe.knobReadsAtPress == 81, "The last read of the source knob before the press is the protected-values walk; the walk witnesses inject at it")
     }
 
     @Test("A receiver that is lost or looped, or focus or foreground that is lost, during the last menu read is not pressed through",
           arguments: ["final_receiver_lost", "final_loop", "final_focus_moves", "final_background",
-                      "census_focus_moves", "census_background"])
+                      "census_focus_moves", "census_background", "census_level_changes", "census_level_unreadable", "walk_foreground_lost", "walk_gate_lost"])
     func busSendRenewsItsRoutingProofAfterTheLastMenuRead(fault: String) async throws {
         let p = try prepare(), probe = SendWriterProbe(p, withBus: true), f = p.f
         probe.fault = fault
@@ -623,9 +651,10 @@ struct Issue291AssignedSendMenuTests {
         f.b.setChildren(input, [])
         f.b.setChildren(f.strips[0], AXHelpers.getChildren(f.strips[0], runtime: f.logic.ax) + [input])
         probe.injectAtModeMarkRead = 3
+        if fault.hasPrefix("walk_") { probe.injectAtKnobRead = 81; probe.injectAtModeMarkRead = Int.max }
         let body = try #require(sharedJSONObject(await probe.write(destination: "bus:1").message))
         #expect(probe.busLookupFaultReached, "The change must be made by the last menu read")
-        if fault.hasPrefix("census_") { #expect(probe.pressesAtInjection == 0, "The change must land in the final census, before any press") }
+        if fault.hasPrefix("census_") || fault.hasPrefix("walk_") { #expect(probe.pressesAtInjection == 0, "The change must land before any press") }
         #expect(body["state"] as? String == "C", "\(body)")
         let expectedError = ["final_loop": "routing_cycle", "final_receiver_lost": "bus_has_no_receiver"][fault] ?? "stale_snapshot"
         #expect(body["error"] as? String == expectedError)
@@ -809,6 +838,24 @@ struct Issue291AssignedSendMenuTests {
         #expect(body["state"] as? String == "A", "\(body)")
         #expect(!(try #require(body["changed"] as? Bool)))
         #expect(probe.pressed.isEmpty)
+    }
+
+    // SEND-BOUNDARY-02: the source's protected values must be complete in both samples. A group display that does not
+    // read is "equal" in two samples only because it is missing in both.
+    @Test("An existing-Bus press needs every protected Send value of the source read, not only equal",
+          arguments: ["display_read", "display_unread"])
+    func existingBusRefusesProtectedValuesMissingInBothSamples(case name: String) async throws {
+        let p = try prepare(), probe = SendWriterProbe(p, withBus: true), f = p.f
+        describeStrips(f)
+        if name == "display_unread" { f.b.removeAttribute(p.group, kAXDescriptionAttribute as String) }
+        let body = try #require(sharedJSONObject(await probe.write(destination: "bus:1").message))
+        if name == "display_read" {
+            #expect(probe.pressed == ["Bus 1 → Aux 1"], "Readable protected values still press: \(body)")
+        } else {
+            #expect(body["state"] as? String == "C", "\(body)")
+            #expect(!(try #require(body["write_attempted"] as? Bool)))
+            #expect(probe.pressed.isEmpty, "A value missing in both samples is not evidence that it did not change")
+        }
     }
 
     @Test("allow_create_aux is refused for anything but a Bus replacement")
