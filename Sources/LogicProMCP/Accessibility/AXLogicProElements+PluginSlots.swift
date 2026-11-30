@@ -116,6 +116,30 @@ extension AXLogicProElements {
         return screenOrderedInsertSlots(slots, children: children, runtime: runtime)
     }
 
+    /// Logic Pro 13.0 (measured, ko): when every full-size Audio FX row is occupied, the strip keeps
+    /// ONE further "Audio Plug-in" row clipped to 11 px directly below the last insert, and pressing
+    /// it puts the plug-in into the next slot (read back at index `ordered.count`). `insert_plugin`
+    /// uses it as that next slot; the inventory does not list it, because on Logic 12.x the same
+    /// short button was measured to mount elsewhere. Only when no full-size empty row exists, it is
+    /// the only short stub, and it lies below every recognised slot.
+    static func trailingAppendStub(
+        after ordered: [PluginInsertSlot],
+        children: [AXUIElement],
+        runtime: AXHelpers.Runtime
+    ) -> PluginInsertSlot? {
+        guard !ordered.isEmpty,
+              !ordered.contains(where: { $0.readStatus == .unclassified || $0.isEmpty }) else { return nil }
+        let stubs = children.enumerated().filter { offset, child in
+            isEmptyAudioPluginSlot(child, siblings: children, offset: offset, runtime: runtime, allowShortStub: true)
+                && (AXHelpers.getSize(child, runtime: runtime).map { $0.height > 0 && $0.height < 12 } ?? false)
+        }
+        guard stubs.count == 1, let stub = stubs.first?.element,
+              let stubFrame = elementFrame(stub, runtime: runtime),
+              let lowest = ordered.compactMap({ elementFrame($0.element, runtime: runtime) }).max(by: { $0.minY < $1.minY }),
+              stubFrame.minY >= lowest.maxY - 1 else { return nil }
+        return PluginInsertSlot(index: ordered.count, element: stub, name: nil, isBypassed: nil, readStatus: .empty)
+    }
+
     /// Number the recognised slots from the top of the strip down, and take a software
     /// instrument's instrument slot out of them.
     ///
@@ -330,7 +354,8 @@ extension AXLogicProElements {
         _ element: AXUIElement,
         siblings: [AXUIElement],
         offset: Int,
-        runtime: AXHelpers.Runtime
+        runtime: AXHelpers.Runtime,
+        allowShortStub: Bool = false
     ) -> Bool {
         guard (AXHelpers.getRole(element, runtime: runtime) ?? "") == (kAXButtonRole as String) else {
             return false
@@ -340,7 +365,7 @@ extension AXLogicProElements {
         // rather than an addressable insert row: clicking it mounts into a different
         // real slot. When AXSize is available, exclude these short stubs so
         // `insert:N` only names rows that can actually be targeted.
-        if let size = AXHelpers.getSize(element, runtime: runtime),
+        if !allowShortStub, let size = AXHelpers.getSize(element, runtime: runtime),
            size.height > 0, size.height < 12 {
             return false
         }

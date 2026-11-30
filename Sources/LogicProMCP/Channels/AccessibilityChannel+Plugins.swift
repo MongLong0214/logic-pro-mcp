@@ -32,6 +32,13 @@ extension AccessibilityChannel {
         name.lowercased().filter { !$0.isWhitespace }
     }
 
+    /// The name an insert slot SHOWS when it is not the plug-in's full name. Measured, never guessed:
+    /// Logic 13.0 (ko) shows Pitch Correction as `PitchCor` in the slot and in the Mixer's AX group
+    /// description. A plug-in not listed here is read back under its full name.
+    static let slotDisplayNames: [String: [String]] = [
+        "Pitch Correction": ["PitchCor"],
+    ]
+
     /// A stock Audio FX name to its menu paths, built from measured data (PluginInsertMenuCanon).
     /// A name or category the canon has not measured gives nil: the caller refuses, nothing is guessed.
     static func pluginInsertSpec(named rawName: String) -> PluginInsertSpec? {
@@ -47,7 +54,7 @@ extension AccessibilityChannel {
         if entry.displayName == "Channel EQ" { bases.insert(["Channel EQ"], at: 0) }
         return PluginInsertSpec(
             canonicalName: entry.displayName,
-            aliases: [entry.displayName],
+            aliases: [entry.displayName] + (slotDisplayNames[entry.displayName] ?? []),
             menuPaths: insertPaths(bases)
         )
     }
@@ -145,7 +152,7 @@ extension AccessibilityChannel {
             ))
         }
         let strip = strips[track]
-        guard let slots = AXLogicProElements.audioPluginInsertSlots(in: strip, runtime: runtime.ax) else {
+        guard var slots = AXLogicProElements.audioPluginInsertSlots(in: strip, runtime: runtime.ax) else {
             return .error(HonestContract.encodeStateC(
                 error: .elementNotFound,
                 hint: "refusing insert_plugin: the strip's children did not read, so its insert slots "
@@ -153,6 +160,15 @@ extension AccessibilityChannel {
                 extras: ["track": track, "slot": requestedSlot ?? NSNull(), "strip_children_unread": true,
                          "write_attempted": false]
             ))
+        }
+        // Logic 13 keeps one more, clipped row below the last insert when every full row is taken
+        // (measured). It is the next slot for this insert only; the readback below still has to
+        // find the plug-in at that index with every earlier slot unchanged.
+        if requestedSlot.map({ $0 == slots.count }) ?? !slots.contains(where: { $0.isEmpty }),
+           !slots.contains(where: { $0.readStatus == .unclassified }),
+           let children = AXLogicProElements.childrenIfRead(strip, runtime: runtime.ax),
+           let stub = AXLogicProElements.trailingAppendStub(after: slots, children: children, runtime: runtime.ax) {
+            slots.append(stub)
         }
         guard !slots.isEmpty, requestedSlot.map({ $0 < slots.count }) ?? true else {
             // #234 — a zero-slot strip names the insert_section_not_enumerable
@@ -202,6 +218,12 @@ extension AccessibilityChannel {
         }
         let slotsBefore = slots.map { $0.name }
 
+        // Logic 13 opens the new plug-in's editor window when an insert lands (measured, ko). Left
+        // open, it sits over the Mixer and the next insert's slot press opens no menu
+        // (`root_menu_not_found`). Close the editor this insert opened, by the same ownership proof
+        // insert_verified uses, and report what was read.
+        let preInsertWindows = insertEditorWindowBaseline(runtime: runtime)
+        let stripName = AXHelpers.getDescription(strip, runtime: runtime.ax)
         _ = AXHelpers.performAction(targetSlot.element, kAXPressAction, runtime: runtime.ax)
         try? await Task.sleep(for: .milliseconds(250))
         let selection = await selectPlugin(spec, app, configuration, runtime.ax)
@@ -244,6 +266,14 @@ extension AccessibilityChannel {
             runtime: runtime,
             timeoutMs: readbackTimeoutMs
         )
+        let editorCleanup = closeEditorsOpenedByInsert(
+            since: preInsertWindows, pluginID: spec.canonicalName,
+            trackName: stripName,
+            // The editor header carries the full name (`Pitch Correction`) where the slot shows
+            // `PitchCor` (measured); ownership is proved against the header's name.
+            observedPluginName: observed.map { spec.matches($0) ? spec.canonicalName : $0 },
+            targetIsCurrent: { stripName != nil }, runtime: runtime
+        )
         var extras: [String: Any] = [
             "track": track,
             "slot": slotIndex,
@@ -255,6 +285,7 @@ extension AccessibilityChannel {
             // request back instead of the choice would hide the entire behaviour this fix adds.
             "menu_leaf_chosen": menuLeafChosen(selection),
         ]
+        extras.merge(editorCleanup) { $1 }
         // The plug-ins that were already there are read back too: inserting must not have moved or
         // replaced any of them. Slots past the old chain are the new empty slot Logic grows.
         let slotsAfter = pluginSlotNames(track: track, runtime: runtime)
