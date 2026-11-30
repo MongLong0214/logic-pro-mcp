@@ -1015,9 +1015,10 @@ final class AXSurface: ProjectStemExportPanelDriver.Surface, @unchecked Sendable
             [row] as CFArray,
             runtime: runtime.ax
         )
+        let confirmedRow: AXUIElement
         switch waitsForSidebarSelection(of: row, named: volumeName, in: outline) {
-        case .confirmed:
-            break
+        case let .confirmed(current):
+            confirmedRow = current
         case .unavailable:
             return .refused(
                 "readback_unavailable: stem_destination_volume_root_not_confirmed:\(volumeName):\(root)"
@@ -1025,7 +1026,10 @@ final class AXSurface: ProjectStemExportPanelDriver.Surface, @unchecked Sendable
         case .notConfirmed:
             return .refused("stem_destination_volume_root_not_confirmed:\(volumeName):\(root)")
         }
-        switch waitsForDirectoryListing(of: root, in: panel) {
+        switch waitsForDirectoryListing(
+            of: root, in: panel,
+            alsoRequiring: { self.sidebarSelectionHolds(confirmedRow, in: outline) }
+        ) {
         case .confirmed:
             return .selected
         case .unavailable:
@@ -1077,11 +1081,17 @@ final class AXSurface: ProjectStemExportPanelDriver.Surface, @unchecked Sendable
             for text in texts {
                 switch readAttribute(
                     text, kAXValueAttribute as String
-                ) as Result<String?, PanelReadFailure> {
+                ) as Result<AnyObject?, PanelReadFailure> {
                 case .failure:
                     return .failure(.unavailable)
-                case let .success(value):
-                    if value?.trimmingCharacters(in: .whitespacesAndNewlines) == name {
+                case let .success(raw):
+                    // Absent (no value) is skipped; a present non-string value
+                    // is a name that could not be established.
+                    guard let raw else { continue }
+                    guard let value = raw as? String else {
+                        return .failure(.unavailable)
+                    }
+                    if value.trimmingCharacters(in: .whitespacesAndNewlines) == name {
                         rowMatches = true
                     }
                 }
@@ -1257,11 +1267,35 @@ final class AXSurface: ProjectStemExportPanelDriver.Surface, @unchecked Sendable
     /// volume name. Only when the written row is gone is the row re-resolved,
     /// by the same rule that chose it: exactly one row of this outline with the
     /// exact name, and the selection must contain that row.
+    private enum SidebarConfirmation {
+        case confirmed(AXUIElement)
+        case notConfirmed
+        case unavailable
+    }
+
+    /// True when the outline's CURRENT selection contains `row`. Read fresh each
+    /// call: a selection read taken before another read proves nothing after it.
+    private func sidebarSelectionHolds(
+        _ row: AXUIElement,
+        in outline: AXUIElement
+    ) -> Result<Bool, PanelReadFailure> {
+        switch AXHelpers.getAXUIElementArrayRead(
+            outline, kAXSelectedRowsAttribute as String, runtime: runtime.ax
+        ) {
+        case .failure, .success(.malformed):
+            return .failure(.unavailable)
+        case .success(.absent):
+            return .success(false)
+        case let .success(.elements(selected)):
+            return .success(selected.contains(where: { CFEqual($0, row) }))
+        }
+    }
+
     private func waitsForSidebarSelection(
         of row: AXUIElement,
         named volumeName: String,
         in outline: AXUIElement
-    ) -> NavigationConfirmation {
+    ) -> SidebarConfirmation {
         let started = navigationNowNanos()
         var sawReadFailure = false
         while true {
@@ -1274,7 +1308,7 @@ final class AXSurface: ProjectStemExportPanelDriver.Surface, @unchecked Sendable
                 break
             case let .success(.elements(selected)):
                 if selected.contains(where: { CFEqual($0, row) }) {
-                    return .confirmed
+                    return .confirmed(row)
                 }
                 switch elementIsGone(row) {
                 case .failure:
@@ -1286,9 +1320,17 @@ final class AXSurface: ProjectStemExportPanelDriver.Surface, @unchecked Sendable
                     case .failure:
                         sawReadFailure = true
                     case let .success(current):
-                        if current.count == 1,
-                           selected.contains(where: { CFEqual($0, current[0]) }) {
-                            return .confirmed
+                        if current.count == 1 {
+                            // The census above took time: re-read the selection
+                            // now instead of trusting the one read before it.
+                            switch sidebarSelectionHolds(current[0], in: outline) {
+                            case .failure:
+                                sawReadFailure = true
+                            case .success(true):
+                                return .confirmed(current[0])
+                            case .success(false):
+                                break
+                            }
                         }
                     }
                 }
@@ -1305,7 +1347,8 @@ final class AXSurface: ProjectStemExportPanelDriver.Surface, @unchecked Sendable
 
     private func waitsForDirectoryListing(
         of directory: String,
-        in panel: AXUIElement
+        in panel: AXUIElement,
+        alsoRequiring extra: (() -> Result<Bool, PanelReadFailure>)? = nil
     ) -> NavigationConfirmation {
         let started = navigationNowNanos()
         var sawReadFailure = false
@@ -1314,7 +1357,15 @@ final class AXSurface: ProjectStemExportPanelDriver.Surface, @unchecked Sendable
             case .failure:
                 sawReadFailure = true
             case .success(true):
-                return .confirmed
+                guard let extra else { return .confirmed }
+                switch extra() {
+                case .failure:
+                    sawReadFailure = true
+                case .success(true):
+                    return .confirmed
+                case .success(false):
+                    break
+                }
             case .success(false):
                 break
             }
