@@ -1197,7 +1197,8 @@
       "2026-11-28-logic13-toggle-after-name-field-focus",
       "2026-11-28-logic13-track-select-mixer-strip",
       "2026-11-29-logic13-focus-settle-times",
-      "2026-11-29-logic13-toggle-rung-order"
+      "2026-11-29-logic13-toggle-rung-order",
+      "2026-11-30-logic13-export-sidebar-rebuilds-on-volume-selection"
     ],
     "records_from_a_superseded_build": [
       "2026-09-03-sort-settle-witness-accepts-prescroll-order",
@@ -1645,7 +1646,8 @@
       "2026-11-28-logic13-set-volume-header-fader-latency",
       "2026-11-28-logic13-toggle-after-name-field-focus",
       "2026-11-28-logic13-track-select-mixer-strip",
-      "2026-11-29-logic13-focus-settle-times"
+      "2026-11-29-logic13-focus-settle-times",
+      "2026-11-30-logic13-export-sidebar-rebuilds-on-volume-selection"
     ],
     "schema_v1_records": [
       "2026-09-03-sort-settle-witness-accepts-prescroll-order",
@@ -3088,11 +3090,11 @@
       "reason": "ko-KR re-read on 13.0 (7801)"
     },
     "manual_reverify": {
-      "date": "2026-11-29",
+      "date": "2026-11-30",
       "members": [
-        "2026-11-29-logic13-toggle-rung-order"
+        "2026-11-30-logic13-export-sidebar-rebuilds-on-volume-selection"
       ],
-      "reason": "Adds the Logic 13 toggle rung order record, a manual-reverify measurement with a sample file; the new member is exactly this record"
+      "reason": "#1553: admit exactly the named Logic 13.0 build 7801 / ko-KR observation (the export panel's sidebar replacing its row elements when the volume row is selected in List view) as a manual-reverification gap. Its evidence files stay in the author's cache; replay needs a live Logic 13 and a disposable project copy. No other build, locale or browser view is claimed."
     },
     "records_from_a_superseded_build": {
       "date": "2026-11-17",
@@ -3469,12 +3471,11 @@
       "reason": "ko-KR re-read on 13.0 (7801)"
     },
     "records_without_evidence": {
-      "date": "2026-11-29",
+      "date": "2026-11-30",
       "members": [
-        "2026-11-28-logic13-set-volume-header-fader-latency",
-        "2026-11-29-logic13-focus-settle-times"
+        "2026-11-30-logic13-export-sidebar-rebuilds-on-volume-selection"
       ],
-      "reason": "#1606 and the focus-wait polls: admit exactly the two named Logic 13.0 build 7801 / ko-KR timing observations (the set_volume header fader readback and the focus and activation settle times) as manual-reverification gaps. They are live measurements whose evidence files stay in the author's cache; replay needs a live Logic 13 and a disposable project copy. No other build, locale or operation is claimed."
+      "reason": "#1553: admit exactly the named Logic 13.0 build 7801 / ko-KR observation (the export panel's sidebar replacing its row elements when the volume row is selected in List view) as a manual-reverification gap. Its evidence files stay in the author's cache; replay needs a live Logic 13 and a disposable project copy. No other build, locale or browser view is claimed."
     },
     "surfaces_without_records": {
       "date": "2026-11-20",
