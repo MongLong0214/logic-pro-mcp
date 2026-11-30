@@ -21,8 +21,8 @@ A local [Model Context Protocol](https://modelcontextprotocol.io) server that le
 
 | Item | Value |
 |------|-------|
-| Server version | 3.20.0 (`ServerConfig.serverVersion`) |
-| Release state | **Current published stable**: [`v3.19.0`](https://github.com/MongLong0214/logic-pro-mcp/releases/tag/v3.19.0) (Homebrew, MCP registry). **Latest GitHub release**: `v3.20.0` ([release page](https://github.com/MongLong0214/logic-pro-mcp/releases/tag/v3.20.0), 2026-11-29) |
+| Server version | 3.20.1 (`ServerConfig.serverVersion`), not yet published |
+| Release state | **Current published stable**: [`v3.19.0`](https://github.com/MongLong0214/logic-pro-mcp/releases/tag/v3.19.0) |
 | Logic Pro | Desktop Logic Pro (`com.apple.logic10`). The current version is declared once, in `AXLocalePolicy.currentLogicVersion`, and `LogicProSupport.latestValidatedLogicVersion` is derived from it (Logic 13.0 build 7801 is what `docs/canon/MANIFEST.json` pins today); the supported floor is 12.0.1 (`minimumSupportedLogicVersion`), best effort. Apple Creator Studio's Logic Pro is recognized, not supported |
 | macOS | 14 or later (`Package.swift`: `.macOS(.v14)`) |
 | Architecture | Release package is universal (`arm64` and `x86_64`, `LogicProMCP-macOS-universal.tar.gz`) |
@@ -31,7 +31,7 @@ A local [Model Context Protocol](https://modelcontextprotocol.io) server that le
 | Read resources | 19 static resources: health, transport, Tempo List, tracks, mixer, markers, project info/audit/cleanup plan, MIDI ports, MCU state, library inventory, stock plugins and instruments, Session Players, workflow skills |
 | Resource templates | 12 templates: operation catalog, per-track, region, mixer strip, plug-in and instrument lookup/search, Session Player, session plan, workflow lookup/search |
 
-`v3.19.0` is the current published stable: the Formula and `server.json` name it, and the installer URLs below pin it. The source is at 3.20.0, which is a GitHub release only (2026-11-29). Homebrew and the MCP registry stay on 3.19.0 on purpose and move straight to 3.20.1, so `brew install` gives 3.19.0 until then. The 3.20.0 installer line is in [docs/SETUP.md](docs/SETUP.md) and `Scripts/install.sh` defaults to `v3.20.0`; a source build also gives 3.20.0. What changed in 3.20.0 is in [CHANGELOG.md](CHANGELOG.md).
+`v3.19.0` is the current published stable. The source is at 3.20.1, which is not published yet. The Formula and `server.json` name `v3.19.0`, and the installer URLs below pin it. The 3.19.0 installer line is also in [docs/SETUP.md](docs/SETUP.md). Homebrew and the MCP registry stay on 3.19.0: 3.20.0 is a GitHub release only, and they move to 3.20.1.
 
 ## Install
 
@@ -43,11 +43,11 @@ brew trust monglong0214/logic-pro-mcp   # Homebrew 6.0+ only
 brew install logic-pro-mcp
 ```
 
-The Formula pins the release tarball URL and its SHA256 (3.19.0 until 3.20.1). Upgrade with `brew update && brew upgrade logic-pro-mcp`.
+The Formula pins the release tarball URL and its SHA256. Upgrade with `brew update && brew upgrade logic-pro-mcp`.
 
 ### MCP registry
 
-`server.json` publishes this server's metadata as `io.github.MongLong0214/logic-pro-mcp`. The record names the published registry release (`v3.19.0`), the same release the Formula names; both move to 3.20.1. The record is metadata-only: it points at the Homebrew install above and the GitHub release, and does not install anything itself.
+`server.json` publishes this server's metadata as `io.github.MongLong0214/logic-pro-mcp`. The record names the published registry release (`v3.19.0`), the same release the Formula names. The record is metadata-only: it points at the Homebrew install above and the GitHub release, and does not install anything itself.
 
 ### Pinned shell installer
 
