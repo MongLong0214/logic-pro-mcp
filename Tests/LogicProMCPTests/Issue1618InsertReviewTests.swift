@@ -117,6 +117,10 @@ struct Issue1618InsertReviewTests {
         return (try? JSONSerialization.jsonObject(with: Data(result.message.utf8))) as? [String: Any] ?? [:]
     }
 
+    private func flag(_ json: [String: Any], _ key: String) throws -> Bool {
+        try #require(json[key] as? Bool)
+    }
+
     private let three: [Row] = [.occupied("Channel EQ"), .occupied("DeEsser 2"), .occupied("Compressor")]
     private var threeAndFour: [Row] { three + [.occupied("ChromaVerb")] }
 
@@ -153,12 +157,12 @@ struct Issue1618InsertReviewTests {
         #expect(f.b.actionCalls.isEmpty)
     }
 
-    @Test func aCensusChangedBetweenReadAndPressRefusesWithoutPressing() async {
+    @Test func aCensusChangedBetweenReadAndPressRefusesWithoutPressing() async throws {
         let f = Fixture(rows: three + [.trailing(11)])
         let r = await run(f, plugin: "ChromaVerb", pressing: threeAndFour,
                           beforePress: { f.set(self.three + [.empty, .trailing(11)]) })
-        #expect(r["append_target_changed"] as? Bool == true)
-        #expect(r["write_attempted"] as? Bool == false)
+        #expect(try flag(r, "append_target_changed"))
+        #expect(try !flag(r, "write_attempted"))
         #expect(f.b.actionCalls.isEmpty)
     }
 
@@ -170,37 +174,37 @@ struct Issue1618InsertReviewTests {
         #expect(r["post_insert_editor_windows_opened"] == nil)
     }
 
-    @Test func aSecondStripWithTheSameNameLeavesTheEditorOpen() async {
+    @Test func aSecondStripWithTheSameNameLeavesTheEditorOpen() async throws {
         let f = Fixture(rows: [.occupied("Channel EQ"), .empty], secondStripNamed: "Audio 1")
         let r = await run(f, plugin: "Gain", pressing: [.occupied("Channel EQ"), .occupied("Gain")])
         #expect(r["state"] as? String == "A")
         #expect(r["post_insert_editor_cleanup_reason"] as? String == "target_not_stable")
-        #expect(r["post_insert_editor_cleanup_observed"] as? Bool == false)
+        #expect(try !flag(r, "post_insert_editor_cleanup_observed"))
     }
 
-    @Test func aMountAtTheWrongSlotWithANoOpUndoIsNotARestoredChain() async {
+    @Test func aMountAtTheWrongSlotWithANoOpUndoIsNotARestoredChain() async throws {
         let f = Fixture(rows: [.occupied("Channel EQ"), .empty, .empty, .empty])
         let r = await run(f, plugin: "Gain", slot: "3",
                           pressing: [.occupied("Channel EQ"), .occupied("Gain"), .empty, .empty], undo: false)
         #expect(r["state"] as? String == "B")
-        #expect(r["rollback_succeeded"] as? Bool == false)
+        #expect(try !flag(r, "rollback_succeeded"))
         let g = Fixture(rows: [.occupied("Channel EQ"), .empty, .empty, .empty])
         let s = await run(g, plugin: "Gain", slot: "3",
                           pressing: [.occupied("Channel EQ"), .occupied("Gain"), .empty, .empty], undo: true)
-        #expect(s["rollback_succeeded"] as? Bool == false)  // the posted undo did not change the fake
+        #expect(try !flag(s, "rollback_succeeded"))  // the posted undo did not change the fake
     }
 
-    @Test func anUnreadableRowThatBecomesEmptyIsNotAnUnchangedChain() async {
+    @Test func anUnreadableRowThatBecomesEmptyIsNotAnUnchangedChain() async throws {
         let f = Fixture(rows: [.occupied("Channel EQ"), .unreadable, .empty])
         let r = await run(f, plugin: "Gain", pressing: [.occupied("Channel EQ"), .empty, .occupied("Gain")])
         #expect(r["state"] as? String == "B")
-        #expect(r["preexisting_slots_unchanged"] as? Bool == false)
+        #expect(try !flag(r, "preexisting_slots_unchanged"))
     }
 
-    @Test func aNoChangeReadbackPostsNoUndo() async {
+    @Test func aNoChangeReadbackPostsNoUndo() async throws {
         let f = Fixture(rows: [.occupied("Channel EQ"), .empty])
         let r = await run(f, plugin: "Gain", pressing: [.occupied("Channel EQ"), .empty])
         #expect(r["state"] as? String == "B")
-        #expect(r["rollback_attempted"] as? Bool == false)
+        #expect(try !flag(r, "rollback_attempted"))
     }
 }
