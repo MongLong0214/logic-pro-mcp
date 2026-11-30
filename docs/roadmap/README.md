@@ -31,16 +31,16 @@ v3.20.1 (2026-11-30) is the published stable on Homebrew, the MCP registry and G
 ## State — read 2026-11-30 at `main` `5fd1d31a`
 
 ```
-34 open issues · 1 open pull request (#1662, release pipeline, in native) · published stable v3.20.1 (2026-11-30) · source 3.20.1
+34 open issues · 0 other open pull requests (#1662, release pipeline, merged 2026-11-30) · published stable v3.20.1 (2026-11-30) · source 3.20.1
 ```
 
 **Qualification on Logic 13.0 (7801):** the v3.20.1 release qualification reported 24 in-scope
 operations passed, 5 protocol smoke, 103 out of scope, 6 environmental preconditions, 0 failed, of 138.
 `docs/qualification/not-qualified-logic13.json` lists each operation not live-qualified with its reason.
 
-**Release:** `Scripts/release-pipeline.sh vX.Y.Z` (#1662, merging) runs the whole release as resumable
-stages: cut, merge, candidate, qualify and tag, publish, Formula and registry, docs, site. Until it
-merges, the steps are run by hand, as for 3.20.1.
+**Release:** `Scripts/release-pipeline.sh vX.Y.Z` (#1662, merged 2026-11-30) runs the whole release as resumable
+stages: cut, merge, candidate, qualify and tag, publish, Formula and registry, docs, site. 3.20.1 was
+still released by hand; the next release is the pipeline's first real run.
 
 ### What one fix costs here (measured 2026-11-30)
 
