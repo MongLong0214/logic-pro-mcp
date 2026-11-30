@@ -798,10 +798,6 @@ actor LogicProServer {
 
     // MARK: - #112 command deadline (stdio-loop liveness backstop)
 
-    /// Per-command server-side deadline in seconds. Set far above each
-    /// command's healthy completion time (sub-second for the fast tier) so a
-    /// normal op can never false-trip; only a wedged/occluded Logic session
-    /// that would otherwise hang the stdio loop is bounded.
     /// Tools whose own dispatcher already refuses a write while a blocking dialog is open.
     static let toolsWithOwnPreWriteDialogCheck: Set<ToolID> = [.logicTransport, .logicTracks, .logicProject]
     /// Mutating operations that never touch Logic's UI, so an alert over Logic is irrelevant to them.
@@ -835,6 +831,10 @@ actor LogicProServer {
         return blockingLogicDialogResult(operation: operation)
     }
 
+    /// Per-command server-side deadline in seconds. Set far above each
+    /// command's healthy completion time (sub-second for the fast tier) so a
+    /// normal op can never false-trip; only a wedged/occluded Logic session
+    /// that would otherwise hang the stdio loop is bounded.
     static func commandDeadlineSeconds(tool: String, command: String) -> Double {
         OperationRegistry.deadlineSeconds(tool: tool, command: command) ?? 25
     }
