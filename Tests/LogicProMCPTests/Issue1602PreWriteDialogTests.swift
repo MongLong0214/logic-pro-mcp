@@ -41,4 +41,61 @@ struct Issue1602PreWriteDialogTests {
         #expect(LogicProServer.preWriteBlockingDialogRefusal(
             tool: "logic_mixer", command: "set_volume", dialogPresent: { false }) == nil)
     }
+
+    /// Review round 1 (DIALOG-EXPORT-01): the support bundle only writes local files, so an alert over
+    /// Logic, or Logic not running (an unresolved AX root counts as blocked), must not disable it.
+    @Test func supportBundleExportIsNotRefusedByTheLogicDialogProbe() async throws {
+        #expect(!LogicProServer.needsSharedPreWriteDialogCheck(tool: "logic_system", command: "export_support_bundle"))
+        #expect(LogicProServer.preWriteBlockingDialogRefusal(
+            tool: "logic_system", command: "export_support_bundle", dialogPresent: { true }) == nil)
+
+        let rootKey = "LOGIC_MCP_SUPPORT_BUNDLE_ROOT_OVERRIDE"
+        let previousRoot = getenv(rootKey).map { String(cString: $0) }
+        setenv(rootKey, FileManager.default.temporaryDirectory.path, 1)
+        defer {
+            if let previousRoot { setenv(rootKey, previousRoot, 1) } else { unsetenv(rootKey) }
+        }
+        let reached = ExporterCallCounter()
+        let handlers = await LogicProServer().makeHandlers(
+            dialogPresent: { true },
+            supportBundleExporter: { directory, _ in
+                reached.increment()
+                return .init(directory: directory, files: [])
+            }
+        )
+        let output = FileManager.default.temporaryDirectory
+            .appendingPathComponent("logic-pro-mcp-1602-export-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: output) }
+        let result = await handlers.callTool(CallTool.Parameters(
+            name: "logic_system",
+            arguments: ["command": .string("export_support_bundle"),
+                        "params": .object(["dir": .string(output.path)])]
+        ))
+        #expect(reached.count == 1, "exporter was not reached: \(sharedToolText(result))")
+        #expect(!sharedToolText(result).contains("preflight_blocking_dialog"))
+    }
+
+    /// Review round 1 (DIALOG-BYPASS-01, setup half): the setup operations drive Logic's UI, so a blocking
+    /// dialog must refuse them before any driver runs. The refusal is produced before dispatch, so a
+    /// refusal here means zero driver calls.
+    @Test func setupOperationsThatDriveLogicAreRefusedByTheDialogProbe() {
+        for command in ["setup_arm_key", "setup_midi_key_commands", "setup_control_surface"] {
+            #expect(LogicProServer.needsSharedPreWriteDialogCheck(tool: "logic_system", command: command), "\(command)")
+            let refusal = LogicProServer.preWriteBlockingDialogRefusal(
+                tool: "logic_system", command: command, dialogPresent: { true })
+            #expect(refusal != nil, "\(command) reached its driver while a dialog was open")
+            if let refusal {
+                #expect(sharedToolText(refusal).contains("preflight_blocking_dialog"), "\(command)")
+            }
+            #expect(LogicProServer.preWriteBlockingDialogRefusal(
+                tool: "logic_system", command: command, dialogPresent: { false }) == nil, "\(command)")
+        }
+    }
+}
+
+private final class ExporterCallCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+    func increment() { lock.withLock { value += 1 } }
+    var count: Int { lock.withLock { value } }
 }

@@ -801,13 +801,13 @@ actor LogicProServer {
     /// Tools whose own dispatcher already refuses a write while a blocking dialog is open.
     static let toolsWithOwnPreWriteDialogCheck: Set<ToolID> = [.logicTransport, .logicTracks, .logicProject]
     /// Mutating operations that never touch Logic's UI, so an alert over Logic is irrelevant to them.
+    /// `export_support_bundle` only writes local files; it must still work when Logic is stopped.
+    /// The setup_* operations drive Logic's UI, so a blocking dialog must refuse them.
     private static let writesIndependentOfLogicUI: Set<String> = [
         "\(ToolID.logicMidi.rawValue).create_virtual_port",
         "\(ToolID.logicSystem.rawValue).saga_execute",
         "\(ToolID.logicSystem.rawValue).saga_cancel",
-        "\(ToolID.logicSystem.rawValue).setup_arm_key",
-        "\(ToolID.logicSystem.rawValue).setup_midi_key_commands",
-        "\(ToolID.logicSystem.rawValue).setup_control_surface",
+        "\(ToolID.logicSystem.rawValue).export_support_bundle",
     ]
 
     /// Whether a registered operation is a Logic write that needs the shared pre-write check here.
