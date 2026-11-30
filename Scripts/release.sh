@@ -178,8 +178,22 @@ if [ "$LOCAL_TAG_PRESENT" = 1 ]; then
 fi
 
 if [ "$DRY_RUN" = 1 ]; then
+  # Information only: nothing consumes this line to tag. Qualification and the tag stay in one run.
+  echo "QUALIFIED_BINDING sha=$QUALIFIED run_id=$RUN_ID attempt=$RUN_ATTEMPT artifact_id=$ARTIFACT_ID digest=$ARTIFACT_DIGEST manifest_sha256=$MANIFEST_SHA"
   echo "DRY_RUN: exact candidate and native qualification passed; no tag was created."
   exit 0
+fi
+
+# A hold stops the release after qualification and before any tag exists (CONTRIBUTING.md, Releasing).
+# RELEASE_HOLD (CI) or a non-empty first line of the untracked `.release-hold` names the reason.
+hold_reason="${RELEASE_HOLD:-}"
+if [ -z "$hold_reason" ] && [ -f "$REPO_ROOT/.release-hold" ]; then
+  hold_reason="$(grep -m1 . "$REPO_ROOT/.release-hold" || true)"
+  hold_reason="${hold_reason:-held (.release-hold has no reason line)}"
+fi
+if [ -n "$hold_reason" ]; then
+  echo "HELD: $hold_reason" >&2
+  exit 3
 fi
 
 if [ "$LOCAL_TAG_PRESENT" = 0 ]; then
