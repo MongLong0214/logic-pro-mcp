@@ -104,16 +104,19 @@ struct Issue1618InsertReviewTests {
         }
     }
 
+    final class Undos: @unchecked Sendable { var count = 0 }
+
     private func run(
         _ f: Fixture, plugin: String, slot: String? = nil,
-        pressing after: [Row], undo: Bool = true, beforePress: @escaping () -> Void = {}
+        pressing after: [Row], undo: Bool = true, undos: Undos = Undos(),
+        beforePress: @escaping () -> Void = {}
     ) async -> [String: Any] {
         var params = ["track": "0", "plugin_name": plugin]
         if let slot { params["slot"] = slot }
         let result = await AccessibilityChannel.defaultInsertPlugin(
             params: params, runtime: f.runtime,
             selectPlugin: { _, _, _, _ in f.set(after); return .selected(.pressed(leaf: "Mono")) },
-            rollback: { undo }, readbackTimeoutMs: 50, beforePress: beforePress)
+            rollback: { undos.count += 1; return undo }, readbackTimeoutMs: 50, beforePress: beforePress)
         return (try? JSONSerialization.jsonObject(with: Data(result.message.utf8))) as? [String: Any] ?? [:]
     }
 
@@ -182,23 +185,60 @@ struct Issue1618InsertReviewTests {
         #expect(try !flag(r, "post_insert_editor_cleanup_observed"))
     }
 
-    @Test func aMountAtTheWrongSlotWithANoOpUndoIsNotARestoredChain() async throws {
-        let f = Fixture(rows: [.occupied("Channel EQ"), .empty, .empty, .empty])
-        let r = await run(f, plugin: "Gain", slot: "3",
-                          pressing: [.occupied("Channel EQ"), .occupied("Gain"), .empty, .empty], undo: false)
+    @Test func aWrongPluginAtTheTargetWithANoOpUndoIsNotARestoredChain() async throws {
+        let f = Fixture(rows: [.occupied("Channel EQ"), .empty, .empty])
+        let undos = Undos()
+        let r = await run(f, plugin: "Gain", slot: "1",
+                          pressing: [.occupied("Channel EQ"), .occupied("Compressor"), .empty], undo: true, undos: undos)
         #expect(r["state"] as? String == "B")
-        #expect(try !flag(r, "rollback_succeeded"))
-        let g = Fixture(rows: [.occupied("Channel EQ"), .empty, .empty, .empty])
-        let s = await run(g, plugin: "Gain", slot: "3",
-                          pressing: [.occupied("Channel EQ"), .occupied("Gain"), .empty, .empty], undo: true)
-        #expect(try !flag(s, "rollback_succeeded"))  // the posted undo did not change the fake
+        #expect(undos.count == 1)
+        #expect(try !flag(r, "rollback_succeeded"))  // the posted undo did not change the fake
     }
 
-    @Test func anUnreadableRowThatBecomesEmptyIsNotAnUnchangedChain() async throws {
-        let f = Fixture(rows: [.occupied("Channel EQ"), .unreadable, .empty])
-        let r = await run(f, plugin: "Gain", pressing: [.occupied("Channel EQ"), .empty, .occupied("Gain")])
+    @Test func aMountAtAnotherSlotPostsNoUndo() async throws {
+        let f = Fixture(rows: [.occupied("Channel EQ"), .empty, .empty, .empty])
+        let undos = Undos()
+        let r = await run(f, plugin: "Gain", slot: "3",
+                          pressing: [.occupied("Channel EQ"), .occupied("Gain"), .empty, .empty], undos: undos)
         #expect(r["state"] as? String == "B")
-        #expect(try !flag(r, "preexisting_slots_unchanged"))
+        #expect(undos.count == 0)
+        #expect(r["rollback_not_attempted_reason"] as? String == "unexpected_chain_change")
+        #expect(f.b.actionCalls.count == 1)
+    }
+
+    @Test func anExtraRowBesideTheRequestedInsertIsNotUndone() async throws {
+        let f = Fixture(rows: [.occupied("Channel EQ"), .empty])
+        let undos = Undos()
+        let r = await run(f, plugin: "Gain",
+                          pressing: [.occupied("Channel EQ"), .occupied("Gain"), .occupied("Compressor")], undos: undos)
+        #expect(r["state"] as? String == "B")
+        #expect(undos.count == 0)
+        #expect(r["chain_change_reason"] as? String == "unexpected_chain_change")
+        #expect(f.b.actionCalls.count == 1)
+    }
+
+    @Test func anAppendThatAlsoProducedAnExtraRowIsNotStateAAndNotUndone() async throws {
+        let f = Fixture(rows: three + [.trailing(11)])
+        let undos = Undos()
+        let r = await run(f, plugin: "Gain", pressing: three + [.occupied("Gain"), .occupied("Compressor")], undos: undos)
+        #expect(r["state"] as? String == "B")
+        #expect(undos.count == 0)
+        #expect(f.b.actionCalls.count == 1)
+    }
+
+    @Test func anUnreadableRowInTheSnapshotsPostsNoUndo() async throws {
+        let f = Fixture(rows: [.occupied("Channel EQ"), .unreadable, .empty])
+        let undos = Undos()
+        let r = await run(f, plugin: "Gain",
+                          pressing: [.occupied("Channel EQ"), .unreadable, .empty], undos: undos)
+        #expect(r["state"] as? String == "B")
+        #expect(undos.count == 0)
+        #expect(r["chain_change_reason"] as? String == "chain_unreadable")
+        let g = Fixture(rows: [.occupied("Channel EQ"), .unreadable, .empty])
+        let s = await run(g, plugin: "Gain", pressing: [.occupied("Channel EQ"), .empty, .occupied("Gain")], undos: undos)
+        #expect(s["state"] as? String == "B")
+        #expect(undos.count == 0)
+        #expect(s["preexisting_slots_unchanged"] is NSNull)
     }
 
     @Test func aNoChangeReadbackPostsNoUndo() async throws {

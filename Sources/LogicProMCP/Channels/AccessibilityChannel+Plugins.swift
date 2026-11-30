@@ -313,11 +313,15 @@ extension AccessibilityChannel {
         // have moved, replaced or hidden any plug-in that was already there. An unreadable row is not
         // an empty one, and an unreadable row cannot show it is unchanged.
         let afterSnapshot = pluginSlotSnapshot(track: track, runtime: runtime)
-        let verdict = insertChainVerdict(before: baseline, after: afterSnapshot, slot: slotIndex, spec: spec)
+        let outcome = classifyInsertChain(before: baseline, after: afterSnapshot, slot: slotIndex, spec: spec)
         extras["slots_before"] = slots.map { $0.name.map { $0 as Any } ?? NSNull() }
         extras["slots_after"] = afterSnapshot.map { $0.map { $0.name.map { $0 as Any } ?? NSNull() } } ?? NSNull()
-        extras["preexisting_slots_unchanged"] = verdict.unchanged ?? NSNull()
-        if let observed, spec.matches(observed), verdict.mounted, verdict.unchanged == true {
+        switch outcome {
+        case .mounted, .unchanged, .wrongPluginAtTarget: extras["preexisting_slots_unchanged"] = true
+        case .unexpectedChange: extras["preexisting_slots_unchanged"] = false
+        case .unreadable: extras["preexisting_slots_unchanged"] = NSNull()
+        }
+        if let observed, spec.matches(observed), outcome == .mounted {
             // Only now is the requested plug-in confirmed at the requested slot of the retained
             // strip, so only now may the editor it opened be closed. The editor is matched by the
             // REQUESTED plug-in's full name, never by what a slot read back, and only while this
@@ -336,14 +340,25 @@ extension AccessibilityChannel {
             return .success(HonestContract.encodeStateA(extras: extras))
         }
         extras["requested_plugin_name"] = spec.canonicalName
-        // #872 — the rollback is CONFIRMED, not assumed, and it is posted only on evidence that
-        // something this insert did is on the strip: a complete snapshot that differs from the
-        // pre-insert one. `undoLastLogicAction` posts a Cmd+Z and returns true unconditionally, so
-        // a no-op undo must not read as a restored chain. It succeeded only when the undo reported
-        // success AND a complete snapshot equals the pre-insert chain, row by row.
-        let evidence = afterSnapshot.map { !chainRestored(before: baseline, after: $0) } ?? false
-        extras["rollback_attempted"] = evidence
-        if evidence {
+        // #872 — the rollback is CONFIRMED, not assumed, and an undo is posted only when the chain
+        // differs from the pre-insert one in exactly the targeted slot and nowhere else. A global
+        // Cmd+Z cannot tell this insert from another change, so any other difference (an extra
+        // plug-in, a mount elsewhere) or an unreadable row posts nothing and says why. It succeeded
+        // only when the undo reported success AND a complete snapshot equals the pre-insert chain.
+        let undoReason: String? = {
+            switch outcome {
+            case .wrongPluginAtTarget: return nil
+            case .unchanged: return "chain_unchanged"
+            case .unexpectedChange: return "unexpected_chain_change"
+            case .unreadable: return "chain_unreadable"
+            case .mounted: return "chain_unchanged"
+            }
+        }()
+        extras["rollback_attempted"] = undoReason == nil
+        if let undoReason {
+            extras["rollback_not_attempted_reason"] = undoReason
+            if undoReason != "chain_unchanged" { extras["chain_change_reason"] = undoReason }
+        } else {
             let rollbackPosted = rollback()
             var restored = false
             var snapshotAfterRollback: [InsertSlotSnapshot]?
@@ -362,9 +377,6 @@ extension AccessibilityChannel {
             } ?? NSNull()
             extras["rollback_verify_source"] = "ax_plugin_slot"
             extras["rollback_succeeded"] = rollbackPosted && restored
-        } else {
-            extras["rollback_not_attempted_reason"] = afterSnapshot == nil
-                ? "chain_snapshot_unreadable" : "chain_unchanged"
         }
         if observed == nil {
             return .success(HonestContract.encodeStateB(
@@ -383,26 +395,41 @@ extension AccessibilityChannel {
         let status: AXLogicProElements.SlotReadStatus
         let name: String?
         init(_ slot: AXLogicProElements.PluginInsertSlot) { status = slot.readStatus; name = slot.name }
+        init(status: AXLogicProElements.SlotReadStatus, name: String?) { self.status = status; self.name = name }
         /// A row whose content was read, so equality of two reads is evidence about it.
         var proves: Bool { status == .empty || status == .occupiedReadable }
     }
 
-    /// Whether the requested plug-in is at `slot` and every other pre-existing row is the same row.
-    /// An unreadable row never shows unchanged; rows past the old chain must be empty.
-    static func insertChainVerdict(
+    /// How the strip changed between the pre-insert census and the read after the press.
+    enum InsertChainOutcome: Equatable {
+        /// Exactly the requested slot changed, and it now holds the requested plug-in.
+        case mounted
+        /// Nothing changed.
+        case unchanged
+        /// Exactly the requested slot changed, to something other than the requested plug-in.
+        case wrongPluginAtTarget
+        /// Any other row changed (another slot, or more than one): an extra insert, a concurrent
+        /// action or a mount elsewhere. Nothing here is this insert's to undo.
+        case unexpectedChange
+        /// A snapshot is missing or holds a row that did not read; equality proves nothing.
+        case unreadable
+    }
+
+    /// Compares complete snapshots row by row. A row past either chain's end is an empty row.
+    static func classifyInsertChain(
         before: [InsertSlotSnapshot], after: [InsertSlotSnapshot]?, slot: Int, spec: PluginInsertSpec
-    ) -> (mounted: Bool, unchanged: Bool?) {
-        guard let after else { return (false, nil) }
-        let mounted = slot < after.count && after[slot].status == .occupiedReadable
-            && after[slot].name.map(spec.matches) == true
-        var unchanged = true
-        for (index, row) in before.enumerated() where index != slot {
-            if index >= after.count || row != after[index] || !row.proves { unchanged = false }
+    ) -> InsertChainOutcome {
+        guard let after, before.allSatisfy(\.proves), after.allSatisfy(\.proves) else { return .unreadable }
+        let empty = InsertSlotSnapshot(status: .empty, name: nil)
+        func row(_ chain: [InsertSlotSnapshot], _ index: Int) -> InsertSlotSnapshot {
+            index < chain.count ? chain[index] : empty
         }
-        if after.count > before.count, after[before.count...].contains(where: { $0.status != .empty }) {
-            unchanged = unchanged && slot >= before.count
-        }
-        return (mounted, unchanged)
+        let changed = (0..<max(before.count, after.count, slot + 1)).filter { row(before, $0) != row(after, $0) }
+        if changed.isEmpty { return .unchanged }
+        guard changed == [slot] else { return .unexpectedChange }
+        let landed = row(after, slot)
+        return landed.status == .occupiedReadable && landed.name.map(spec.matches) == true
+            ? .mounted : .wrongPluginAtTarget
     }
 
     /// The chain is back as it was: every pre-insert row read again, equal, and provable; rows past
