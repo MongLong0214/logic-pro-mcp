@@ -524,9 +524,8 @@ extension AccessibilityChannel {
     static func knobCluster(_ ordinals: [Int], _ knobs: [AXUIElement], runtime: AXHelpers.Runtime) -> StripFacts.KnobCluster {
         .init(ordinals: ordinals, knobLevels: knobs.map { knob in
             guard case .success(let raw) = AXHelpers.getAttributeResult(knob, kAXValueAttribute as String, runtime: runtime)
-                    as Result<AnyObject?, AXHelpers.AXStatusError>,
-                  let number = raw as? NSNumber, number.doubleValue.isFinite else { return nil }
-            return number.doubleValue
+                    as Result<AnyObject?, AXHelpers.AXStatusError> else { return nil }
+            return AXLogicProElements.finiteCFNumber(raw)
         })
     }
 

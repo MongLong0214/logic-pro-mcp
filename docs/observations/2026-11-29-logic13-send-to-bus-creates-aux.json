@@ -282,8 +282,8 @@
    "latency": "send-bus median 13.77 s (13.53 to 14.09), create 11.64 s, level 10.02 s, remove 9.98 s, within the range of the previous head (14.03, 12.01, 10.01, 10.02)"
   },
   {
-   "what": "head after review round 1 of PR 1661 (protected Send values complete in both samples, final cheap custody with no traversal), trials T1-T3, release build: create Stereo, inspect_session, a Stereo Send on the second track (refused), inspect_session, Bus 1 with allow_create_aux, destination read, level -6, inspect_session, remove",
-   "states": "create A, Bus with Aux A, destination A, level A, remove A in 3 of 3, no refusal",
+   "what": "head after review round 1 of PR 1661 (protected Send values complete in both samples, final cheap custody with no traversal), trials T1-T3, release build: create Stereo, inspect_session, a Stereo Send attempt on the second track, inspect_session, Bus 1 with allow_create_aux, destination read, level -6, inspect_session, remove",
+   "states": "the listed operations (create, Bus with Aux, destination read, level, remove) answered State A in 3 of 3; the second-track Send attempt is not among the listed operations, its refusal responses are in the samples file under peer_attempts",
    "strip_count_before_bus": 6,
    "strip_count_after_bus": 7,
    "created_aux": {

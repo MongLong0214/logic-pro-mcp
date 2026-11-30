@@ -1743,6 +1743,14 @@ extension AXLogicProElements {
 
     /// An occupied slot, with the level carried when it can be. A failed, non-numeric or
     /// non-finite read of the level changes nothing about the occupancy.
+    /// A raw level is a CFNumber that is finite. NSNumber bridges CFBoolean, so the CF type is checked: a boolean, a
+    /// string or anything else is "unread", never 0 or 1. (`set_send_level_verified` reads its knob the same way.)
+    static func finiteCFNumber(_ value: AnyObject?) -> Double? {
+        guard let value, CFGetTypeID(value) == CFNumberGetTypeID(),
+              let number = value as? NSNumber, number.doubleValue.isFinite else { return nil }
+        return number.doubleValue
+    }
+
     private static func occupiedSendSlot(
         ordinal: Int,
         knob: AXUIElement,
@@ -1751,9 +1759,7 @@ extension AXLogicProElements {
         var levelRaw: Double?
         let value: Result<AnyObject?, AXHelpers.AXStatusError> =
             AXHelpers.getAttributeResult(knob, kAXValueAttribute as String, runtime: runtime)
-        if case let .success(raw) = value, let number = raw as? NSNumber, number.doubleValue.isFinite {
-            levelRaw = number.doubleValue
-        }
+        if case let .success(raw) = value { levelRaw = finiteCFNumber(raw) }
         var levelDescription: String?
         let description: Result<String?, AXHelpers.AXStatusError> =
             AXHelpers.getAttributeResult(knob, kAXValueDescriptionAttribute as String, runtime: runtime)

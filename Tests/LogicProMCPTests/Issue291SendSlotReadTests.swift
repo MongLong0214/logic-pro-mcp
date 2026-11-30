@@ -1150,6 +1150,49 @@ struct Issue291AssignedSendAsDumpedTests {
         else { #expect(now != baseline || !now.isComplete, "\(name) is not an unchanged, complete source") }
     }
 
+    /// A CFBoolean is not a raw level: NSNumber bridges it, so each reader checks the CF type. A boolean in the first
+    /// sample and the number 1.0 in the second must not read as a complete, equal level.
+    @Test("A boolean AX value is not a raw level in the unclustered reader and not a knob reading in the clustered one",
+          arguments: ["unclustered", "clustered"])
+    func aBooleanValueIsNotARawLevel(reader: String) throws {
+        let builder = FakeAXRuntimeBuilder()
+        if reader == "unclustered" {
+            let peer = strip(assignedSendStripKo, builder: builder, id: 36_000)
+            let knob = try element(at: "14", role: kAXSliderRole as String, in: assignedSendStripKo, builder: builder, stripID: 36_000)
+            builder.setAttribute(peer, kAXDescriptionAttribute as String, "Audio 2")
+            builder.setAttribute(knob, kAXValueAttribute as String, kCFBooleanTrue as Any)
+            let first = AccessibilityChannel.stripFacts(of: peer, runtime: builder.makeAXRuntime())
+            let occupied = try #require(first.slots).filter { $0.state == .occupiedUnknownDestination }
+            #expect(occupied.count == 1 && occupied[0].levelRaw == nil, "A boolean is unread, not 1: \(occupied)")
+            #expect(!first.isComplete)
+            builder.setAttribute(knob, kAXValueAttribute as String, 1.0)
+            let second = AccessibilityChannel.stripFacts(of: peer, runtime: builder.makeAXRuntime())
+            #expect(second.isComplete && second != first, "Boolean then 1.0 is not an unchanged complete level")
+        } else {
+            func group(_ path: String, _ title: String) -> [DumpRow] {
+                [DumpRow(path: path, role: "AXGroup", description: title, help: nil, value: nil, valueDescription: nil),
+                 DumpRow(path: path + ".0", role: "AXCheckBox", description: "바이패스", help: nil, value: .number(0), valueDescription: nil),
+                 DumpRow(path: path + ".1", role: "AXButton", description: "목록", help: nil, value: nil, valueDescription: nil)]
+            }
+            func knob(_ path: String, _ value: Double) -> DumpRow {
+                DumpRow(path: path, role: "AXSlider", description: "센드 노브",
+                        help: "센드 레벨 노브. Aux 채널 스트립으로 전송되는 신호의 양을 제어합니다.",
+                        value: .number(value), valueDescription: "\(value) dB")
+            }
+            let rows = [DumpRow(path: "0", role: "AXButton", description: "보내기 버튼",
+                                help: "센드 슬롯. 신호를 Aux 채널 스트립으로 라우팅합니다.", value: nil, valueDescription: nil)]
+                + group("1", "버스 3") + group("2", "버스 2") + [knob("3", 1.0), knob("4", 0.8)]
+            let source = strip(rows, builder: builder, id: 36_500)
+            let first = builder.element(36_500 + 1 + 7)
+            builder.setAttribute(first, kAXValueAttribute as String, kCFBooleanTrue as Any)
+            let sampleOne = try #require(AccessibilityChannel.sendEvidence(of: source, runtime: builder.makeAXRuntime()))
+            #expect(!sampleOne.isComplete, "A boolean knob value is unread: \(sampleOne)")
+            builder.setAttribute(first, kAXValueAttribute as String, 1.0)
+            let sampleTwo = try #require(AccessibilityChannel.sendEvidence(of: source, runtime: builder.makeAXRuntime()))
+            #expect(sampleTwo.isComplete && sampleTwo != sampleOne, "Boolean then 1.0 is not equal evidence")
+        }
+    }
+
     private final class RawReadSwitch: @unchecked Sendable {
         private let lock = NSLock()
         private var failing = false
