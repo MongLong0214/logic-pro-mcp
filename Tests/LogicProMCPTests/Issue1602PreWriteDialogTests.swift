@@ -79,7 +79,7 @@ struct Issue1602PreWriteDialogTests {
     /// dialog must refuse them before any driver runs. The refusal is produced before dispatch, so a
     /// refusal here means zero driver calls.
     @Test func setupOperationsThatDriveLogicAreRefusedByTheDialogProbe() {
-        for command in ["setup_arm_key", "setup_midi_key_commands", "setup_control_surface"] {
+        for command in ["setup_arm_key", "setup_midi_key_commands"] {
             #expect(LogicProServer.needsSharedPreWriteDialogCheck(tool: "logic_system", command: command), "\(command)")
             let refusal = LogicProServer.preWriteBlockingDialogRefusal(
                 tool: "logic_system", command: command, dialogPresent: { true })
@@ -90,6 +90,8 @@ struct Issue1602PreWriteDialogTests {
             #expect(LogicProServer.preWriteBlockingDialogRefusal(
                 tool: "logic_system", command: command, dialogPresent: { false }) == nil, "\(command)")
         }
+        // setup_control_surface answers consent_required from its dispatcher first, so it is not refused here.
+        #expect(!LogicProServer.needsSharedPreWriteDialogCheck(tool: "logic_system", command: "setup_control_surface"))
     }
 }
 
