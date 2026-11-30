@@ -1,6 +1,6 @@
 # Setup
 
-Minimal install and Logic Pro integration guide for Logic Pro MCP v3.20.0.
+Minimal install and Logic Pro integration guide for Logic Pro MCP v3.20.1.
 
 ## Requirements
 
@@ -30,8 +30,8 @@ swift build -c release
 Pinned shell installer:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/MongLong0214/logic-pro-mcp/v3.20.0/Scripts/install.sh -o install.sh
-# inspect install.sh, then copy the archive pin from the v3.20.0 release:
+curl -fsSL https://raw.githubusercontent.com/MongLong0214/logic-pro-mcp/v3.20.1/Scripts/install.sh -o install.sh
+# inspect install.sh, then copy the archive pin from the v3.20.1 release:
 LOGIC_PRO_MCP_SHA256=<sha256 for LogicProMCP-macOS-universal.tar.gz entry> bash install.sh
 ```
 

@@ -8,8 +8,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+- No caller-facing changes have landed after the v3.20.1 source candidate.
+
+## [3.20.1] — 2026-11-30
+
+3.20.1 supersedes 3.20.0, which was published on GitHub only and held back from Homebrew and the MCP registry.
+
 - `mixer.set_volume` and `set_pan` no longer answer State A when the slider's range changes during the call (#1651 follow-up): the range is read together with the value in one Accessibility message for every final sample, the observed value is computed from the live range, and a write verified on a different scale (or with an unusable range) answers State B without claiming the target was reached; set_volume stays at about 94 ms and set_pan at about 75 ms (medians of 10 calls, main 89 and 72, Logic 13.0 in ko-KR).
 - `set_send_output_verified` with a Bus now rechecks the Send footprint, its control and Logic's foreground right before the press, no longer treats unread peer values as proof that a new Aux left them unchanged, accepts an already-matching Bus request whose peer inputs do not read, and tells the caller to re-check the same target and retry only the needed step after a stale refusal following earlier Send calls. Refs #1618.
+- `set_send_output_verified` with a Bus (including `allow_create_aux`) now compares the source's own protected Send values (level, bypass, display, and a clustered source's ordered knobs), which must be completely read in both samples and equal, and stops with State C and nothing pressed otherwise; a final check that walks no Accessibility tree (request ownership, frontmost process, focused element, this popup) is the last call before the press, and an unclustered peer Send counts as unchanged only when its raw level read on both sides, whatever its display text says. Refs #1618.
 
 ---
 
@@ -75,9 +82,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 Known limits in 3.20.0:
 
-- `set_send_output_verified` with `allow_create_aux`: a peer strip whose send values could not be read on either side is treated as unchanged; a State B receipt after a failed peer check can still say `restoration: restored`; a send added, or the foreground changing, during the last menu read is not re-checked before the press. Measured only for Bus 1 on Logic 13.0 in ko-KR. Logic's created Aux is not removed by any operation. Each step takes about 10 s.
+- `set_send_output_verified` with `allow_create_aux`: a peer strip whose send values could not be read on either side is treated as unchanged; a State B receipt after a failed peer check can still say `restoration: restored`; a send added, or the foreground changing, during the last menu read is not re-checked before the press (these three are fixed in 3.20.1, #1659 and #1661). Still true in 3.20.1: measured only for Bus 1 on Logic 13.0 in ko-KR, Logic's created Aux is not removed by any operation, and each step takes about 10 to 14 s.
 - `tracks` mute, solo, arm and select: a track-header rail replaced while its selection is being read can still be read as verified; the press fallback does not re-check for a text editor opened during its last lookup; a refusal after a key was posted reports the count but still carries the "key was not posted" hint; the arm-setup key path checks the foreground before its last reads (unchanged from 3.19.0).
-- `mixer.set_volume` and `set_pan`: the slider's range is read once per call, so a range that changed during the call would give a wrong observed value.
+- `mixer.set_volume` and `set_pan`: the slider's range is read once per call, so a range that changed during the call would give a wrong observed value (fixed in 3.20.1, #1658).
 - `tracks.rename` by index, the frontmost budget when Accessibility reads are slow, and a key window that never becomes readable behave as in 3.19.0.
 - Claude Desktop is not a supported client (see #1596 and #1655).
 - 3.20.0 is published on GitHub only: Homebrew and the MCP registry stay on 3.19.0 until 3.20.1.

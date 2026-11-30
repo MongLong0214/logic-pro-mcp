@@ -940,6 +940,9 @@ struct Issue965HeldSelectionAssociationTests {
             builder.setFrame(source, x: 100, y: top, width: 100, height: 300)
         }
         var inputMenuHadOwnedClaim = false
+        var routingKnobReads = 0
+        var routingKnobReadsAtLast = 0
+        var routingGateLoss: (@Sendable () -> Void)?
         var inputSagaForwardVerified = false
         var inputInverseLeafObserved = false
         var inputInverseDocumentRead = false
@@ -6707,7 +6710,8 @@ struct Issue965HeldSelectionAssociationTests {
     // control or the foreground changes during the last reads.
     @Test("An Aux creation presses once its custody holds, and refuses a change in the last reads",
           arguments: [nil, "second_send_in_final_reads", "foreground_moves_in_final_reads", "clustered_peer",
-                      "clustered_peer_unread_knob"] as [String?])
+                      "clustered_peer_unread_knob", "census_level_changes", "walk_foreground_lost", "walk_gate_lost",
+                      "source_display_unread"] as [String?])
     func auxCreationPressesOnlyWithItsFinalCustody(fault: String?) async throws {
         try await assertOccupiedSingleSendRenewal(fault, existingBus: true, sendGeometry: true, auxCreation: true)
     }
@@ -7244,6 +7248,10 @@ struct Issue965HeldSelectionAssociationTests {
                 // Nothing reads Bus 1: Logic creates the receiving Aux itself, and every peer says what it is.
                 b.setAttribute(b.element(1_965_2680), kAXDescriptionAttribute as String, "Input 1")
                 for (index, strip) in f.strips.enumerated() { b.setAttribute(strip, kAXDescriptionAttribute as String, "Strip \(index)") }
+                if fault == "source_display_unread" {
+                    // The source's own group display does not read in either sample.
+                    b.removeAttribute(b.element(1_965_2621), kAXDescriptionAttribute as String)
+                }
                 if fault?.hasPrefix("clustered_peer") == true {
                     // A peer in the layout whose levels the reader leaves empty on purpose: two groups, then their knobs.
                     let first = send(1_965_3100), second = send(1_965_3110)
@@ -7553,6 +7561,27 @@ struct Issue965HeldSelectionAssociationTests {
                 }
             }
             f.routingReadResult = { element, attribute in
+                // The source's own knob is read many times once the last menu read is behind. The 14th read (the last one
+                // custody makes) is where `census_level_changes` moves its raw level; the 15th, the protected-values walk
+                // (step 5), is where `walk_foreground_lost` and `walk_gate_lost` take foreground or the request's gate away.
+                // Identities, popup, focus and receiver stay as they were.
+                // Reads of the source's own knob once the last menu read is behind and before any press.
+                if auxCreation, f.routingModeMarkReads >= 3, f.routingDestinationPresses == 0,
+                   CFEqual(element, b.element(1_965_2624)), attribute == kAXValueAttribute as String {
+                    f.routingKnobReads += 1
+                    f.routingKnobReadsAtLast = f.routingKnobReads
+                    if fault == "census_level_changes", f.routingKnobReads == 14, !f.routingLateScopeInjected {
+                        f.routingLateScopeInjected = true
+                        b.setAttribute(b.element(1_965_2624), kAXValueAttribute as String, 1)
+                    }
+                }
+                if auxCreation, fault == "walk_foreground_lost" || fault == "walk_gate_lost", f.routingKnobReads == 15,
+                   f.routingModeMarkReads >= 3, f.routingDestinationPresses == 0, !f.routingLateScopeInjected,
+                   CFEqual(element, b.element(1_965_2624)), attribute == kAXValueAttribute as String {
+                    f.routingLateScopeInjected = true
+                    if fault == "walk_foreground_lost" { b.setAttribute(f.app, kAXFrontmostAttribute as String, false) }
+                    else { f.routingGateLoss?() }
+                }
                 if auxCreation, fault == "clustered_peer_unread_knob", CFEqual(element, b.element(1_965_3104)),
                    attribute == kAXValueAttribute as String {
                     return .failure(.init(raw: AXError.cannotComplete.rawValue))
@@ -9101,7 +9130,9 @@ struct Issue965HeldSelectionAssociationTests {
                     beforeForward: { boundary.insideNativeWriter = true },
                     observedResult: { _ in boundary.insideNativeWriter = false }))
             } else { await router.register(f.channel()) }
-            let gate = LogicMutationGate()
+            // An Aux witness takes the gate away from the request by letting a successor reclaim it (TTL 0).
+            let gate = LogicMutationGate(staleHolderTTL: auxCreation ? 0 : 360)
+            f.routingGateLoss = { _ = gate.tryAcquire(operation: "successor") }
             let dependencies = HandlerDependencies(router: router, cache: cache, targetRegistry: registry,
                 poller: StatePoller(axChannel: f.channel(), cache: cache,
                     runtime: .init(hasVisibleWindow: { true }, projectFileReader: .unavailable, keyboardFocus: { .notTextEditing })),
@@ -10238,12 +10269,14 @@ struct Issue965HeldSelectionAssociationTests {
                     #expect(!(try #require(body["write_attempted"] as? Bool)))
                     #expect(f.routingDestinationPresses == 0 && f.routingReplacement == nil)
                 } else {
-                    #expect(f.routingLateScopeInjected, "The deciding read must inject the change")
+                    if fault != "source_display_unread" { #expect(f.routingLateScopeInjected, "The deciding read must inject the change") }
                     #expect(body["state"] as? String == "C", "\(sharedToolText(result))")
                     #expect(body["error"] as? String == "stale_snapshot")
                     #expect(!(try #require(body["write_attempted"] as? Bool)))
                     #expect(f.routingDestinationPresses == 0 && f.routingReplacement == nil)
                     #expect(!(try #require(body["safe_to_retry"] as? Bool)))
+                    // Nothing was created: the Mixer still has exactly its original strips.
+                    if fault == "census_level_changes" { #expect(b.makeAXRuntime().children(f.mixer).count == f.strips.count) }
                 }
                 #expect(!gate.isHeldByEntitledHolder())
                 return
