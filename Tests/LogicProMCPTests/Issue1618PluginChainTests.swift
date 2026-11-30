@@ -42,15 +42,15 @@ private func fullStrip(_ b: FakeAXRuntimeBuilder, occupiedCount: Int, stubHeight
     return children + [stub]
 }
 
-@Test func trailingStubIsTheNextSlotWhenEveryFullRowIsTaken() {
+@Test func trailingStubIsTheNextSlotWhenEveryFullRowIsTaken() throws {
     let b = FakeAXRuntimeBuilder()
     let children = fullStrip(b, occupiedCount: 3)
     let rt = b.makeAXRuntime()
     let read = AXLogicProElements.audioPluginInsertSlots(children: children, runtime: rt)
     #expect(read.count == 3)  // the inventory does not list the stub
-    let stub = AXLogicProElements.trailingAppendStub(after: read, children: children, runtime: rt)
-    #expect(stub?.index == 3)
-    #expect(stub?.isEmpty == true)
+    let stub = try #require(AXLogicProElements.trailingAppendStub(after: read, children: children, runtime: rt))
+    #expect(stub.index == 3)
+    #expect(stub.isEmpty)
 }
 
 @Test func trailingStubIsNotUsedWhenAFullEmptyRowExists() {
@@ -66,10 +66,11 @@ private func fullStrip(_ b: FakeAXRuntimeBuilder, occupiedCount: Int, stubHeight
     #expect(AXLogicProElements.trailingAppendStub(after: read, children: children, runtime: rt) == nil)
 }
 
-@Test func slotShownAsPitchCorLinksToPitchCorrection() {
+@Test func slotShownAsPitchCorLinksToPitchCorrection() throws {
     // Measured: the insert slot and its AX description read `PitchCor`, not `Pitch Correction`.
-    let spec = AccessibilityChannel.pluginInsertSpec(named: "Pitch Correction")
-    #expect(spec?.matches("PitchCor") == true)
-    #expect(spec?.matches("Pitch Correction") == true)
-    #expect(AccessibilityChannel.pluginInsertSpec(named: "Compressor")?.matches("PitchCor") == false)
+    let spec = try #require(AccessibilityChannel.pluginInsertSpec(named: "Pitch Correction"))
+    #expect(spec.matches("PitchCor"))
+    #expect(spec.matches("Pitch Correction"))
+    let compressor = try #require(AccessibilityChannel.pluginInsertSpec(named: "Compressor"))
+    #expect(!compressor.matches("PitchCor"))
 }
