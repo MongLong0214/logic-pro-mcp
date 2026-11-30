@@ -1108,6 +1108,48 @@ struct Issue291AssignedSendAsDumpedTests {
         }
     }
 
+    /// SEND-BOUNDARY-02: a clustered source's protected values are its slots and its ORDERED knob readings; two samples
+    /// are evidence only when both are complete and equal.
+    @Test("A clustered source's protected values are complete only with every knob read, and equal only in order",
+          arguments: ["same", "knob_unread", "knobs_swapped", "knob_changed"])
+    func clusteredSourceEvidenceNeedsItsOrderedKnobsInBothSamples(case name: String) throws {
+        let builder = FakeAXRuntimeBuilder()
+        func group(_ path: String, _ title: String) -> [DumpRow] {
+            [DumpRow(path: path, role: "AXGroup", description: title, help: nil, value: nil, valueDescription: nil),
+             DumpRow(path: path + ".0", role: "AXCheckBox", description: "바이패스", help: nil, value: .number(0), valueDescription: nil),
+             DumpRow(path: path + ".1", role: "AXButton", description: "목록", help: nil, value: nil, valueDescription: nil)]
+        }
+        func knob(_ path: String, _ value: Double) -> DumpRow {
+            DumpRow(path: path, role: "AXSlider", description: "센드 노브",
+                    help: "센드 레벨 노브. Aux 채널 스트립으로 전송되는 신호의 양을 제어합니다.",
+                    value: .number(value), valueDescription: "\(value) dB")
+        }
+        let rows = [DumpRow(path: "0", role: "AXButton", description: "보내기 버튼",
+                            help: "센드 슬롯. 신호를 Aux 채널 스트립으로 라우팅합니다.", value: nil, valueDescription: nil)]
+            + group("1", "버스 3") + group("2", "버스 2") + [knob("3", 0.2), knob("4", 0.8)]
+        let source = strip(rows, builder: builder, id: 35_000)
+        let first = builder.element(35_000 + 1 + 7), second = builder.element(35_000 + 1 + 8)
+        let raw = RawReadSwitch()
+        let runtime = builder.makeAXRuntime(attributeValueResultHandler: { node, attribute in
+            guard raw.isFailing, CFEqual(node, first), attribute == kAXValueAttribute as String else { return nil }
+            return .failure(.init(raw: AXError.cannotComplete.rawValue))
+        }, setAttributeHandler: nil, performActionHandler: nil)
+        raw.set(name == "knob_unread")
+        let baseline = try #require(AccessibilityChannel.sendEvidence(of: source, runtime: runtime))
+        if name == "knob_unread" { #expect(!baseline.isComplete, "A knob that did not read leaves the run unread") }
+        else { #expect(baseline.isComplete) }
+        switch name {
+        case "knob_changed": builder.setAttribute(first, kAXValueAttribute as String, 0.5)
+        case "knobs_swapped":
+            builder.setAttribute(first, kAXValueAttribute as String, 0.8)
+            builder.setAttribute(second, kAXValueAttribute as String, 0.2)
+        default: break
+        }
+        let now = try #require(AccessibilityChannel.sendEvidence(of: source, runtime: runtime))
+        if name == "same" { #expect(now == baseline && now.isComplete) }
+        else { #expect(now != baseline || !now.isComplete, "\(name) is not an unchanged, complete source") }
+    }
+
     private final class RawReadSwitch: @unchecked Sendable {
         private let lock = NSLock()
         private var failing = false

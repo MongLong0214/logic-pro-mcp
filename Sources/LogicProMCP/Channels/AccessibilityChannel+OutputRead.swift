@@ -485,14 +485,26 @@ extension AccessibilityChannel {
         /// only as part of a clustered run whose knobs all read; any other missing level is a failed read.
         var isComplete: Bool {
             guard description != nil, let slots, let input, input != .unreadable else { return false }
-            return slots.allSatisfy { slot in
+            return SendEvidence(slots: slots, clusters: clusters).isComplete
+        }
+    }
+
+    /// The Sends of one strip as far as they can be compared: every slot, and for a clustered run the ordered knob
+    /// readings that stand for its levels. `isComplete` is the one definition of "every field read" used for peers and
+    /// for the source's own protected values; two samples are evidence only when both are complete and equal.
+    struct SendEvidence: Equatable, Sendable {
+        let slots: [SendSlotObservation]
+        let clusters: [StripFacts.KnobCluster]
+
+        var isComplete: Bool {
+            slots.allSatisfy { slot in
                 switch slot.state {
                 case .observedEmpty: return true
                 case .unreadable: return false
                 case .occupiedUnknownDestination, .occupiedKnownDestination:
                     guard slot.destinationDisplay != nil, slot.bypassed != nil else { return false }
                     // The level is evidence only as a finite raw reading: the display text is read separately, so a
-                    // peer whose raw read failed and whose display stayed the same would otherwise count as unchanged.
+                    // Send whose raw read failed and whose display stayed the same would otherwise count as unchanged.
                     // A clustered run has no per-slot level by design; its knobs, in order, stand for it.
                     if slot.levelRaw != nil { return true }
                     return clusters.contains { $0.ordinals.contains(slot.ordinal) && $0.isRead }
@@ -501,17 +513,27 @@ extension AccessibilityChannel {
         }
     }
 
+    static func sendEvidence(of strip: AXUIElement, runtime: AXHelpers.Runtime) -> SendEvidence? {
+        var clusters: [StripFacts.KnobCluster] = []
+        guard let slots = AXLogicProElements.sendSlotObservations(in: strip, runtime: runtime,
+            observingClusteredKnobs: { ordinals, knobs in clusters.append(knobCluster(ordinals, knobs, runtime: runtime)) })
+        else { return nil }
+        return SendEvidence(slots: slots, clusters: clusters)
+    }
+
+    static func knobCluster(_ ordinals: [Int], _ knobs: [AXUIElement], runtime: AXHelpers.Runtime) -> StripFacts.KnobCluster {
+        .init(ordinals: ordinals, knobLevels: knobs.map { knob in
+            guard case .success(let raw) = AXHelpers.getAttributeResult(knob, kAXValueAttribute as String, runtime: runtime)
+                    as Result<AnyObject?, AXHelpers.AXStatusError>,
+                  let number = raw as? NSNumber, number.doubleValue.isFinite else { return nil }
+            return number.doubleValue
+        })
+    }
+
     static func stripFacts(of strip: AXUIElement, runtime: AXHelpers.Runtime) -> StripFacts {
         var clusters: [StripFacts.KnobCluster] = []
         let slots = AXLogicProElements.sendSlotObservations(in: strip, runtime: runtime,
-            observingClusteredKnobs: { ordinals, knobs in
-                clusters.append(.init(ordinals: ordinals, knobLevels: knobs.map { knob in
-                    guard case .success(let raw) = AXHelpers.getAttributeResult(knob, kAXValueAttribute as String, runtime: runtime)
-                            as Result<AnyObject?, AXHelpers.AXStatusError>,
-                          let number = raw as? NSNumber, number.doubleValue.isFinite else { return nil }
-                    return number.doubleValue
-                }))
-            })
+            observingClusteredKnobs: { ordinals, knobs in clusters.append(knobCluster(ordinals, knobs, runtime: runtime)) })
         return StripFacts(description: AXHelpers.getAttribute(strip, kAXDescriptionAttribute as String, runtime: runtime) as String?,
             slots: slots, input: AXLogicProElements.inputSlotReading(in: strip, runtime: runtime), clusters: clusters)
     }
@@ -2128,7 +2150,8 @@ extension AccessibilityChannel {
                     && current.otherChecks == before.otherChecks
             }
             let population = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: physical.mixer, runtime: runtime.ax)?.strips
-            let protectedSends = AXLogicProElements.sendSlotObservations(in: physical.strip, runtime: runtime.ax)
+            let protectedEvidence = Self.sendEvidence(of: physical.strip, runtime: runtime.ax)
+            let protectedSends = protectedEvidence?.slots
             let singleton = soleAssignedSend(in: physical.strip, runtime: runtime.ax)
             let modePeerFootprints: [[SendSlotObservation]]?
             if request.modeChange != nil, let population {
@@ -2412,12 +2435,14 @@ extension AccessibilityChannel {
             /// where more code in its own frame makes the saga fixtures crash (signal 10), with or without this check.
             func finalBoundary() -> (HonestContract.FailureError, String)? {
                 // The order of the last step, and the only place it is decided. A press cannot be atomic with its
-                // checks; each later check is short and nothing that reads the target runs after the one before the press:
+                // checks, so the walk of AX state is never the last thing before it:
                 //   (1) every read of the target and its menu (above)
                 //   (2) the original header and the live Send footprint and control
                 //   (3) the routing proof (receivers, cycle) for a Bus destination, which a menu read can change
-                //   (4) foreground, focus and popup custody, then the protected Send values as the very last read
-                //   (5) the press, the very next call
+                //   (4) full custody, `writerMenuOwned()` (tree walks)
+                //   (5) the source's protected Send values, complete in both samples and equal (tree walk)
+                //   (6) final cheap custody: no traversal, a few reads of single values
+                //   (7) the press, the very next call
                 if let reason = retainedAuthorityRefusal(lastStep: true) { return (.staleSnapshot, reason) }
                 let auxExpectedAtFootprint = extras["aux_creation_expected"] as? Bool
                 let requiresSingleton = request.modeChange == nil && request.destination == nil
@@ -2442,18 +2467,35 @@ extension AccessibilityChannel {
                             "The Bus receivers changed after the Send footprint was checked; nothing was selected.")
                     }
                 }
-                // Everything the write boundary checks, as the last reads before the press: this popup alone is open,
-                // source facts, owner boundary and request (acquisition) ownership, Logic focused and frontmost with
-                // this window main, and the focused UI element still the one that was allowed. Twice, as the boundary does.
+                // (4) Everything the write boundary checks: this popup alone is open, source facts, owner boundary and
+                // request (acquisition) ownership, Logic focused and frontmost with this window main, and the focused
+                // UI element still the one that was allowed. These walk the AX tree and are done here only.
                 guard writerMenuOwned() else {
                     return (.staleSnapshot,
                         "Foreground, focus, request ownership or popup custody changed during the final reads; nothing was selected.")
                 }
-                // The protected Send values (level, bypass, display of every slot) are the very last read: a census or
-                // custody read can coincide with a change of the source's own Send that identity-only custody does not
-                // see, and a value that cannot be read stops here too (the comparison is then not equal).
-                guard AXLogicProElements.sendSlotObservations(in: physical.strip, runtime: runtime.ax) == protectedSends else {
-                    return (.staleSnapshot, "The protected Send values changed or could not be read during the final reads; nothing was selected.")
+                let focusAtCustody: AXUIElement? = app.flatMap {
+                    AXHelpers.getAttribute($0, kAXFocusedUIElementAttribute as String, runtime: runtime.ax)
+                }
+                // (5) The source's own protected Send values, complete in both samples and equal: a value unread in
+                // both samples is not "unchanged", and a clustered source is compared through its ordered knobs.
+                guard let baseline = protectedEvidence, baseline.isComplete,
+                      let now = Self.sendEvidence(of: physical.strip, runtime: runtime.ax), now.isComplete, now == baseline else {
+                    return (.staleSnapshot,
+                        "The protected Send values were not completely read in both samples, or changed, during the final reads; nothing was selected.")
+                }
+                // (6) The final check does no AX tree traversal and is the last call before the press: request
+                // ownership (in memory), Logic the focused process, one frontmost attribute, the focused element
+                // unchanged, and this popup's own element still answers (one role read; a closed popup does not).
+                guard (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
+                      runtime.focusedApplicationPID() == pid,
+                      app.flatMap({ AXHelpers.getAttribute($0, kAXFrontmostAttribute as String, runtime: runtime.ax) as Bool? }) == true,
+                      let focusAtCustody,
+                      app.flatMap({ AXHelpers.getAttribute($0, kAXFocusedUIElementAttribute as String, runtime: runtime.ax) as AXUIElement? })
+                          .map({ CFEqual($0, focusAtCustody) }) == true,
+                      AXHelpers.getRole(root, runtime: runtime.ax) != nil else {
+                    return (.staleSnapshot,
+                        "Foreground, focus, request ownership or the open popup changed after the last read; nothing was selected.")
                 }
                 return nil
             }

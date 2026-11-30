@@ -267,7 +267,7 @@
   },
   {
    "what": "head fix/send-final-footprint-and-peer-level, trials T1-T3, release build: create Stereo, inspect_session, a Stereo Send on the second track (refused), inspect_session, Bus 1 with allow_create_aux, destination read, level -6, inspect_session, remove",
-   "states": "create A, Bus with Aux A, destination A, level A, remove A in 3 of 3; the second track's Send creation was refused State C (fresh creation requires a complete sole-empty source), write_attempted false, 3 of 3",
+   "states": "create A, Bus with Aux A, destination A, level A, remove A in 3 of 3; the second track's Send creation, tried after the first track's, answered State C (fresh creation requires a complete sole-empty source), write_attempted false, 3 of 3 (responses in the samples file, peer_attempts)",
    "strip_count_before_bus": 6,
    "strip_count_after_bus": 7,
    "created_aux": {
@@ -277,9 +277,24 @@
      "number": 1
     }
    },
-   "peer_raw_level_reads": "Occupied Send readings of the first track's own Send: 15 of 15 had a finite raw level. Occupied Sends on another strip (the second track, created through the product in a separate attempt, 3 sequences, 2 readings each): 6 of 6 had a finite raw level (0, display -inf). No occupied-peer raw read failed in any of 21 readings, so the stricter completeness rule refused nothing live.",
+   "peer_raw_level_reads": "See the samples file, peer_attempts: occupied Sends on the second track (Audio 2) read with a finite raw level 6 of 6 in the three sequences where it was created first (its creation answered State B: the original-header renewal of the new Send was not verified, the Send was written); the first track's own Send read 15 of 15. No raw read failed.",
    "not_measured": "An Aux creation with an occupied peer present was not run live: once any Send exists the Mixer shows a second empty slot on the other strips, so the product's sole-empty rule refuses to create a second Send through it.",
    "latency": "send-bus median 13.77 s (13.53 to 14.09), create 11.64 s, level 10.02 s, remove 9.98 s, within the range of the previous head (14.03, 12.01, 10.01, 10.02)"
+  },
+  {
+   "what": "head after review round 1 of PR 1661 (protected Send values complete in both samples, final cheap custody with no traversal), trials T1-T3, release build: create Stereo, inspect_session, a Stereo Send on the second track (refused), inspect_session, Bus 1 with allow_create_aux, destination read, level -6, inspect_session, remove",
+   "states": "create A, Bus with Aux A, destination A, level A, remove A in 3 of 3, no refusal",
+   "strip_count_before_bus": 6,
+   "strip_count_after_bus": 7,
+   "created_aux": {
+    "strip_index": 4,
+    "input": {
+     "kind": "bus",
+     "number": 1
+    }
+   },
+   "source_protected_values_readable": "All 15 occupied Send readings of the first track's own Send (5 per sequence, after the create, Bus, destination, level and remove steps' reads in the Mixer resource) had the raw level, the destination display and the bypass bit read; the stricter rule (complete in both samples) therefore refused nothing live.",
+   "latency": "send-bus median 13.47 s (13.45 to 13.47), create 11.48 s, level 9.81 s, remove 9.81 s (previous head 13.77, 11.64, 10.02, 9.98)"
   }
  ],
  "conclusion": "Choosing an unused Bus in a Send's menu makes this Logic build create the receiving Aux itself: 3 of 3 trials went from 6 strips to 7 with a new Aux 1 reading Bus 1, and the Send reads Bus 1. That also rebuilds the strip elements, so a verifier that compares strips by element identity and by frame count cannot confirm it; the product verified it in 4 of 4 trials that completed on the head after review (and 3 of 3 on the commit before) by renewing the original strip through its original header and requiring exactly one added strip that reads the Bus, the renewed source in place and every other strip's description, Send footprint and input complete and unchanged. The Send level could not be set on the baseline (3 of 3 refused) because the first knob click leaves focus on the already selected strip instead of the clicked strip; admitting that one landing, while the Mixer's selected strip is unchanged, set -6 in every trial that reached it, on the head after review and on the commit before. A removal with the strip reference issued by the creation reported State B for a slot that was empty because that reference has no retained original-header association; with a fresh inspect_session reference it reported State A, and without it the product refuses before writing (3 of 3). Of 6 sequences on the head after review, 4 were State A at every step and each step also read by an independent Accessibility process; one was refused at the removal because the second inspect_session returned association unavailable (the Send had already been created, routed to Bus 1 with its Aux, and set to -6; the refused removal itself wrote nothing), and one was refused at the creation because the popup was not established (nothing had been written). On the head after the second review round all 3 sequences were State A at every step, each also read independently. Median product latency on that head is 11.54 s to create, 13.44 s to replace with a Bus and Aux, 9.96 s to set the level and 9.88 s to remove.",
@@ -295,7 +310,7 @@
   "The Aux's frame anchors are the evidence that adding it did not scroll the Mixer; a Mixer scrolled horizontally was not measured.",
   "The refusals of the head after round 1 were not reproduced in the 3 sequences of round 2, so their rate is unknown: 2 of 9 sequences on the last two heads, 0 of 3 on the final one.",
   "The safety-fix head (3 of 3 complete sequences, release build, run again after the routing proof was renewed after the last menu read and the full write-boundary custody was restored as the last check) was measured only with Bus 1 on a strip no other strip reads and the Aux inserted at strip index 4; the refusals of a Send added, a retired header, a foreground change, or a receiver lost or looped during the last reads before the press are covered by unit tests with injected faults, not by a live reproduction, and an existing receiving Aux, a peer in the clustered Send layout and a horizontally scrolled Mixer were not run live. A press cannot be atomic with its checks: whatever changes after the last check is caught only by the post-press verification.",
-  "Whether a peer's raw Send level ever fails to read on Logic 13.0 was measured on 21 occupied-Send readings (all read); an Aux creation with an occupied peer could not be set up through the product (the sole-empty rule refuses a second Send), so the stricter rule that an unclustered peer needs a finite raw level on both sides is covered by unit tests with a failing raw read and live only by readings, not by an Aux run."
+  "Whether a peer's raw Send level ever fails to read on Logic 13.0 was measured on 21 occupied-Send readings (all read); an Aux creation with an occupied peer could not be set up through the product (the sole-empty rule refuses a second Send), so the stricter rule that an unclustered peer needs a finite raw level on both sides is covered by unit tests with a failing raw read and live only by readings, not by an Aux run. The protected-values walk and the final cheap custody (no traversal) were measured live through the Mixer resource readings only: the walk's loss of foreground or of the request's gate is covered by injected-fault unit tests, not reproduced live."
  ],
  "supersedes": null,
  "canon_not_applicable": {

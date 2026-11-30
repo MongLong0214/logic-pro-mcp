@@ -172,6 +172,50 @@
     10.32
    ]
   },
+  "head_protected_walk_and_final_custody": {
+   "inspect": [
+    4.13,
+    3,
+    4.11,
+    4.21
+   ],
+   "inspect-again": [
+    4.17,
+    9,
+    4.09,
+    4.38
+   ],
+   "send-bus": [
+    13.47,
+    3,
+    13.45,
+    13.47
+   ],
+   "send-create": [
+    11.48,
+    3,
+    11.4,
+    11.61
+   ],
+   "send-dest": [
+    2.55,
+    3,
+    2.54,
+    2.58
+   ],
+   "send-level": [
+    9.81,
+    3,
+    9.75,
+    9.81
+   ],
+   "send-remove": [
+    9.81,
+    3,
+    9.74,
+    9.85
+   ]
+  },
   "head_send_final_footprint_and_peer_level": {
    "inspect": [
     4.34,
@@ -290,6 +334,1326 @@
    ]
   }
  },
+ "peer_attempts": {
+  "first_track_send_first_then_second_track (the second track's Send creation refused State C)": [
+   {
+    "peer_create_response": {
+     "elapsed_s": 0.01,
+     "error": "stale_snapshot",
+     "hint": "Fresh creation requires a complete sole-empty source and its exact original-header association. Earlier Send calls may have changed the project. Read the current strip and Send state, confirm the same target, then repeat only the step still needed. Do not replay the whole sequence.",
+     "state": "C",
+     "verified": null,
+     "write_attempted": false
+    },
+    "readings": [
+     {
+      "after": "mix-0",
+      "strips": [
+       {
+        "name": "오디오 1",
+        "send_slots": [
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         }
+        ]
+       },
+       {
+        "name": "오디오 2",
+        "send_slots": [
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "after": "mix-after-create",
+      "strips": [
+       {
+        "name": "오디오 1",
+        "send_slots": [
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         },
+         {
+          "bypassed": false,
+          "display": "스테레오 출력",
+          "level_description": "-∞",
+          "level_raw": 0,
+          "raw_read": true,
+          "state": "occupied_unknown_destination"
+         }
+        ]
+       },
+       {
+        "name": "오디오 2",
+        "send_slots": [
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         },
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "after": "mix-after-peer1",
+      "strips": [
+       {
+        "name": "오디오 1",
+        "send_slots": [
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         },
+         {
+          "bypassed": false,
+          "display": "스테레오 출력",
+          "level_description": "-∞",
+          "level_raw": 0,
+          "raw_read": true,
+          "state": "occupied_unknown_destination"
+         }
+        ]
+       },
+       {
+        "name": "오디오 2",
+        "send_slots": [
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         },
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "after": "mix-after-bus:1",
+      "strips": [
+       {
+        "name": "오디오 1",
+        "send_slots": [
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         },
+         {
+          "bypassed": false,
+          "display": "버스 1",
+          "level_description": "-∞",
+          "level_raw": 0,
+          "raw_read": true,
+          "state": "occupied_unknown_destination"
+         }
+        ]
+       },
+       {
+        "name": "오디오 2",
+        "send_slots": [
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         },
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "after": "mix-after-dest",
+      "strips": [
+       {
+        "name": "오디오 1",
+        "send_slots": [
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         },
+         {
+          "bypassed": false,
+          "display": "버스 1",
+          "level_description": "-∞",
+          "level_raw": 0,
+          "raw_read": true,
+          "state": "occupied_unknown_destination"
+         }
+        ]
+       },
+       {
+        "name": "오디오 2",
+        "send_slots": [
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         },
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "after": "mix-after-level:-∞:-6",
+      "strips": [
+       {
+        "name": "오디오 1",
+        "send_slots": [
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         },
+         {
+          "bypassed": false,
+          "display": "버스 1",
+          "level_description": "-6.0",
+          "level_raw": 1070042944,
+          "raw_read": true,
+          "state": "occupied_unknown_destination"
+         }
+        ]
+       },
+       {
+        "name": "오디오 2",
+        "send_slots": [
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         },
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "after": "mix-after-remove:bus=1",
+      "strips": [
+       {
+        "name": "오디오 1",
+        "send_slots": [
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         }
+        ]
+       },
+       {
+        "name": "오디오 2",
+        "send_slots": [
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "trial": "T1"
+   },
+   {
+    "peer_create_response": {
+     "elapsed_s": 0.01,
+     "error": "stale_snapshot",
+     "hint": "Fresh creation requires a complete sole-empty source and its exact original-header association. Earlier Send calls may have changed the project. Read the current strip and Send state, confirm the same target, then repeat only the step still needed. Do not replay the whole sequence.",
+     "state": "C",
+     "verified": null,
+     "write_attempted": false
+    },
+    "readings": [
+     {
+      "after": "mix-0",
+      "strips": [
+       {
+        "name": "오디오 1",
+        "send_slots": [
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         }
+        ]
+       },
+       {
+        "name": "오디오 2",
+        "send_slots": [
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "after": "mix-after-create",
+      "strips": [
+       {
+        "name": "오디오 1",
+        "send_slots": [
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         },
+         {
+          "bypassed": false,
+          "display": "스테레오 출력",
+          "level_description": "-∞",
+          "level_raw": 0,
+          "raw_read": true,
+          "state": "occupied_unknown_destination"
+         }
+        ]
+       },
+       {
+        "name": "오디오 2",
+        "send_slots": [
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         },
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "after": "mix-after-peer1",
+      "strips": [
+       {
+        "name": "오디오 1",
+        "send_slots": [
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         },
+         {
+          "bypassed": false,
+          "display": "스테레오 출력",
+          "level_description": "-∞",
+          "level_raw": 0,
+          "raw_read": true,
+          "state": "occupied_unknown_destination"
+         }
+        ]
+       },
+       {
+        "name": "오디오 2",
+        "send_slots": [
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         },
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "after": "mix-after-bus:1",
+      "strips": [
+       {
+        "name": "오디오 1",
+        "send_slots": [
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         },
+         {
+          "bypassed": false,
+          "display": "버스 1",
+          "level_description": "-∞",
+          "level_raw": 0,
+          "raw_read": true,
+          "state": "occupied_unknown_destination"
+         }
+        ]
+       },
+       {
+        "name": "오디오 2",
+        "send_slots": [
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         },
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "after": "mix-after-dest",
+      "strips": [
+       {
+        "name": "오디오 1",
+        "send_slots": [
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         },
+         {
+          "bypassed": false,
+          "display": "버스 1",
+          "level_description": "-∞",
+          "level_raw": 0,
+          "raw_read": true,
+          "state": "occupied_unknown_destination"
+         }
+        ]
+       },
+       {
+        "name": "오디오 2",
+        "send_slots": [
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         },
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "after": "mix-after-level:-∞:-6",
+      "strips": [
+       {
+        "name": "오디오 1",
+        "send_slots": [
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         },
+         {
+          "bypassed": false,
+          "display": "버스 1",
+          "level_description": "-6.0",
+          "level_raw": 1070042944,
+          "raw_read": true,
+          "state": "occupied_unknown_destination"
+         }
+        ]
+       },
+       {
+        "name": "오디오 2",
+        "send_slots": [
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         },
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "after": "mix-after-remove:bus=1",
+      "strips": [
+       {
+        "name": "오디오 1",
+        "send_slots": [
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         }
+        ]
+       },
+       {
+        "name": "오디오 2",
+        "send_slots": [
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "trial": "T2"
+   },
+   {
+    "peer_create_response": {
+     "elapsed_s": 0.01,
+     "error": "stale_snapshot",
+     "hint": "Fresh creation requires a complete sole-empty source and its exact original-header association. Earlier Send calls may have changed the project. Read the current strip and Send state, confirm the same target, then repeat only the step still needed. Do not replay the whole sequence.",
+     "state": "C",
+     "verified": null,
+     "write_attempted": false
+    },
+    "readings": [
+     {
+      "after": "mix-0",
+      "strips": [
+       {
+        "name": "오디오 1",
+        "send_slots": [
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         }
+        ]
+       },
+       {
+        "name": "오디오 2",
+        "send_slots": [
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "after": "mix-after-create",
+      "strips": [
+       {
+        "name": "오디오 1",
+        "send_slots": [
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         },
+         {
+          "bypassed": false,
+          "display": "스테레오 출력",
+          "level_description": "-∞",
+          "level_raw": 0,
+          "raw_read": true,
+          "state": "occupied_unknown_destination"
+         }
+        ]
+       },
+       {
+        "name": "오디오 2",
+        "send_slots": [
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         },
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "after": "mix-after-peer1",
+      "strips": [
+       {
+        "name": "오디오 1",
+        "send_slots": [
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         },
+         {
+          "bypassed": false,
+          "display": "스테레오 출력",
+          "level_description": "-∞",
+          "level_raw": 0,
+          "raw_read": true,
+          "state": "occupied_unknown_destination"
+         }
+        ]
+       },
+       {
+        "name": "오디오 2",
+        "send_slots": [
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         },
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "after": "mix-after-bus:1",
+      "strips": [
+       {
+        "name": "오디오 1",
+        "send_slots": [
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         },
+         {
+          "bypassed": false,
+          "display": "버스 1",
+          "level_description": "-∞",
+          "level_raw": 0,
+          "raw_read": true,
+          "state": "occupied_unknown_destination"
+         }
+        ]
+       },
+       {
+        "name": "오디오 2",
+        "send_slots": [
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         },
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "after": "mix-after-dest",
+      "strips": [
+       {
+        "name": "오디오 1",
+        "send_slots": [
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         },
+         {
+          "bypassed": false,
+          "display": "버스 1",
+          "level_description": "-∞",
+          "level_raw": 0,
+          "raw_read": true,
+          "state": "occupied_unknown_destination"
+         }
+        ]
+       },
+       {
+        "name": "오디오 2",
+        "send_slots": [
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         },
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "after": "mix-after-level:-∞:-6",
+      "strips": [
+       {
+        "name": "오디오 1",
+        "send_slots": [
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         },
+         {
+          "bypassed": false,
+          "display": "버스 1",
+          "level_description": "-6.0",
+          "level_raw": 1070042944,
+          "raw_read": true,
+          "state": "occupied_unknown_destination"
+         }
+        ]
+       },
+       {
+        "name": "오디오 2",
+        "send_slots": [
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         },
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "after": "mix-after-remove:bus=1",
+      "strips": [
+       {
+        "name": "오디오 1",
+        "send_slots": [
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         }
+        ]
+       },
+       {
+        "name": "오디오 2",
+        "send_slots": [
+         {
+          "bypassed": null,
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "trial": "T3"
+   }
+  ],
+  "second_track_send_first_then_first_track (fail1: the second track's Send was created first; the first track's creation was then refused)": [
+   {
+    "peer_create_response": {
+     "elapsed_s": 8.7,
+     "error": null,
+     "hint": "Fresh creation failed exact original-header source renewal or restoration.",
+     "state": "B",
+     "verified": false,
+     "write_attempted": true
+    },
+    "readings": [
+     {
+      "after": "mix-0",
+      "strips": [
+       {
+        "name": "오디오 1",
+        "send_slots": [
+         {
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         }
+        ]
+       },
+       {
+        "name": "오디오 2",
+        "send_slots": [
+         {
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "after": "mix-after-peer1",
+      "strips": [
+       {
+        "name": "오디오 1",
+        "send_slots": [
+         {
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         },
+         {
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         }
+        ]
+       },
+       {
+        "name": "오디오 2",
+        "send_slots": [
+         {
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         },
+         {
+          "display": "스테레오 출력",
+          "level_description": "-∞",
+          "level_raw": 0,
+          "raw_read": true,
+          "state": "occupied_unknown_destination"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "after": "mix-after-create",
+      "strips": [
+       {
+        "name": "오디오 1",
+        "send_slots": [
+         {
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         },
+         {
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         }
+        ]
+       },
+       {
+        "name": "오디오 2",
+        "send_slots": [
+         {
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         },
+         {
+          "display": "스테레오 출력",
+          "level_description": "-∞",
+          "level_raw": 0,
+          "raw_read": true,
+          "state": "occupied_unknown_destination"
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "trial": "T1"
+   },
+   {
+    "peer_create_response": {
+     "elapsed_s": 8.66,
+     "error": null,
+     "hint": "Fresh creation failed exact original-header source renewal or restoration.",
+     "state": "B",
+     "verified": false,
+     "write_attempted": true
+    },
+    "readings": [
+     {
+      "after": "mix-0",
+      "strips": [
+       {
+        "name": "오디오 1",
+        "send_slots": [
+         {
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         }
+        ]
+       },
+       {
+        "name": "오디오 2",
+        "send_slots": [
+         {
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "after": "mix-after-peer1",
+      "strips": [
+       {
+        "name": "오디오 1",
+        "send_slots": [
+         {
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         },
+         {
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         }
+        ]
+       },
+       {
+        "name": "오디오 2",
+        "send_slots": [
+         {
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         },
+         {
+          "display": "스테레오 출력",
+          "level_description": "-∞",
+          "level_raw": 0,
+          "raw_read": true,
+          "state": "occupied_unknown_destination"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "after": "mix-after-create",
+      "strips": [
+       {
+        "name": "오디오 1",
+        "send_slots": [
+         {
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         },
+         {
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         }
+        ]
+       },
+       {
+        "name": "오디오 2",
+        "send_slots": [
+         {
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         },
+         {
+          "display": "스테레오 출력",
+          "level_description": "-∞",
+          "level_raw": 0,
+          "raw_read": true,
+          "state": "occupied_unknown_destination"
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "trial": "T2"
+   },
+   {
+    "peer_create_response": {
+     "elapsed_s": 8.52,
+     "error": null,
+     "hint": "Fresh creation failed exact original-header source renewal or restoration.",
+     "state": "B",
+     "verified": false,
+     "write_attempted": true
+    },
+    "readings": [
+     {
+      "after": "mix-0",
+      "strips": [
+       {
+        "name": "오디오 1",
+        "send_slots": [
+         {
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         }
+        ]
+       },
+       {
+        "name": "오디오 2",
+        "send_slots": [
+         {
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "after": "mix-after-peer1",
+      "strips": [
+       {
+        "name": "오디오 1",
+        "send_slots": [
+         {
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         },
+         {
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         }
+        ]
+       },
+       {
+        "name": "오디오 2",
+        "send_slots": [
+         {
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         },
+         {
+          "display": "스테레오 출력",
+          "level_description": "-∞",
+          "level_raw": 0,
+          "raw_read": true,
+          "state": "occupied_unknown_destination"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "after": "mix-after-create",
+      "strips": [
+       {
+        "name": "오디오 1",
+        "send_slots": [
+         {
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         },
+         {
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         }
+        ]
+       },
+       {
+        "name": "오디오 2",
+        "send_slots": [
+         {
+          "display": null,
+          "level_description": null,
+          "level_raw": null,
+          "raw_read": false,
+          "state": "observed_empty"
+         },
+         {
+          "display": "스테레오 출력",
+          "level_description": "-∞",
+          "level_raw": 0,
+          "raw_read": true,
+          "state": "occupied_unknown_destination"
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "trial": "T3"
+   }
+  ]
+ },
  "refusals_state_C": {
   "bus_without_receiver_guard": [],
   "final": [],
@@ -310,6 +1674,7 @@
    }
   ],
   "head_after_safety_fix": [],
+  "head_protected_walk_and_final_custody": [],
   "head_send_final_footprint_and_peer_level": [],
   "main_baseline": [
    {
@@ -4563,6 +5928,1058 @@
       "changed": true,
       "op": "send-remove",
       "s": 9.61,
+      "state": "A",
+      "strip_count_after": 7,
+      "strip_count_before": 7,
+      "verified": true,
+      "verify_source": "ax_complete_send_census",
+      "write_attempted": true
+     }
+    ],
+    "trial": "T3"
+   }
+  ],
+  "head_protected_walk_and_final_custody": [
+   {
+    "binary": "release build of fix/send-final-footprint-and-peer-level after review round 1 of PR 1661",
+    "independent": [
+     {
+      "after": "ind-0",
+      "input_button": [
+       "모니터링",
+       "채널 모드"
+      ],
+      "send_group_desc": [],
+      "send_knob_value": [],
+      "strips": [
+       "오디오 1",
+       "오디오 2",
+       "Deluxe Classic",
+       "Studio Grand",
+       "Stereo Out",
+       "Master"
+      ]
+     },
+     {
+      "after": "ind-after-create",
+      "input_button": [
+       "모니터링",
+       "채널 모드"
+      ],
+      "send_group_desc": [
+       "스테레오 출력"
+      ],
+      "send_knob_value": [
+       "0"
+      ],
+      "strips": [
+       "오디오 1",
+       "오디오 2",
+       "Deluxe Classic",
+       "Studio Grand",
+       "Stereo Out",
+       "Master"
+      ]
+     },
+     {
+      "mixer_resource": "mix-after-create-strip0",
+      "n_strips": 6,
+      "send_slots": [
+       {
+        "ordinal": 0,
+        "state": "observed_empty"
+       },
+       {
+        "bypassed": false,
+        "destination_display": "스테레오 출력",
+        "level_description": "-∞",
+        "level_raw": 0,
+        "ordinal": 1,
+        "state": "occupied_unknown_destination"
+       }
+      ]
+     },
+     {
+      "mixer_resource": "mix-after-peer1-strip0",
+      "n_strips": 6,
+      "send_slots": [
+       {
+        "ordinal": 0,
+        "state": "observed_empty"
+       },
+       {
+        "bypassed": false,
+        "destination_display": "스테레오 출력",
+        "level_description": "-∞",
+        "level_raw": 0,
+        "ordinal": 1,
+        "state": "occupied_unknown_destination"
+       }
+      ]
+     },
+     {
+      "after": "ind-after-bus:1",
+      "input_button": [
+       "모니터링",
+       "채널 모드"
+      ],
+      "send_group_desc": [
+       "버스 1"
+      ],
+      "send_knob_value": [
+       "0"
+      ],
+      "strips": [
+       "오디오 1",
+       "오디오 2",
+       "Deluxe Classic",
+       "Studio Grand",
+       "Aux 1",
+       "Stereo Out",
+       "Master"
+      ]
+     },
+     {
+      "mixer_resource": "mix-after-bus:1-strip0",
+      "n_strips": 7,
+      "send_slots": [
+       {
+        "ordinal": 0,
+        "state": "observed_empty"
+       },
+       {
+        "bypassed": false,
+        "destination_display": "버스 1",
+        "level_description": "-∞",
+        "level_raw": 0,
+        "ordinal": 1,
+        "state": "occupied_unknown_destination"
+       }
+      ]
+     },
+     {
+      "after": "ind-aux",
+      "input_button": [
+       "채널 모드",
+       "버스 1"
+      ],
+      "send_group_desc": [],
+      "send_knob_value": [],
+      "strips": [
+       "오디오 1",
+       "오디오 2",
+       "Deluxe Classic",
+       "Studio Grand",
+       "Aux 1",
+       "Stereo Out",
+       "Master"
+      ]
+     },
+     {
+      "after": "ind-after-dest",
+      "input_button": [
+       "모니터링",
+       "채널 모드"
+      ],
+      "send_group_desc": [
+       "버스 1"
+      ],
+      "send_knob_value": [
+       "0"
+      ],
+      "strips": [
+       "오디오 1",
+       "오디오 2",
+       "Deluxe Classic",
+       "Studio Grand",
+       "Aux 1",
+       "Stereo Out",
+       "Master"
+      ]
+     },
+     {
+      "mixer_resource": "mix-after-dest-strip0",
+      "n_strips": 7,
+      "send_slots": [
+       {
+        "ordinal": 0,
+        "state": "observed_empty"
+       },
+       {
+        "bypassed": false,
+        "destination_display": "버스 1",
+        "level_description": "-∞",
+        "level_raw": 0,
+        "ordinal": 1,
+        "state": "occupied_unknown_destination"
+       }
+      ]
+     },
+     {
+      "after": "ind-after-level:-∞:-6",
+      "input_button": [
+       "모니터링",
+       "채널 모드"
+      ],
+      "send_group_desc": [
+       "버스 1"
+      ],
+      "send_knob_value": [
+       "1.070043e+09"
+      ],
+      "strips": [
+       "오디오 1",
+       "오디오 2",
+       "Deluxe Classic",
+       "Studio Grand",
+       "Aux 1",
+       "Stereo Out",
+       "Master"
+      ]
+     },
+     {
+      "mixer_resource": "mix-after-level:-∞:-6-strip0",
+      "n_strips": 7,
+      "send_slots": [
+       {
+        "ordinal": 0,
+        "state": "observed_empty"
+       },
+       {
+        "bypassed": false,
+        "destination_display": "버스 1",
+        "level_description": "-6.0",
+        "level_raw": 1070042944,
+        "ordinal": 1,
+        "state": "occupied_unknown_destination"
+       }
+      ]
+     },
+     {
+      "after": "ind-after-remove:bus=1",
+      "input_button": [
+       "모니터링",
+       "채널 모드"
+      ],
+      "send_group_desc": [],
+      "send_knob_value": [],
+      "strips": [
+       "오디오 1",
+       "오디오 2",
+       "Deluxe Classic",
+       "Studio Grand",
+       "Aux 1",
+       "Stereo Out",
+       "Master"
+      ]
+     },
+     {
+      "mixer_resource": "mix-after-remove:bus=1-strip0",
+      "n_strips": 7,
+      "send_slots": [
+       {
+        "ordinal": 0,
+        "state": "observed_empty"
+       }
+      ]
+     }
+    ],
+    "ops": [
+     {
+      "associations": "partial",
+      "op": "inspect",
+      "s": 4.13
+     },
+     {
+      "after": {
+       "kind": "stereo_output"
+      },
+      "before": {
+       "state": "observed_empty"
+      },
+      "changed": true,
+      "level_raw": 0,
+      "op": "send-create",
+      "s": 11.4,
+      "state": "A",
+      "strip_count_after": 6,
+      "strip_count_before": 6,
+      "verified": true,
+      "verify_source": "ax_send_menu_checkmark",
+      "write_attempted": true
+     },
+     {
+      "associations": "partial",
+      "op": "inspect-again",
+      "s": 4.14
+     },
+     {
+      "associations": "partial",
+      "op": "inspect-again",
+      "s": 4.17
+     },
+     {
+      "after": {
+       "kind": "bus",
+       "number": 1
+      },
+      "before": {
+       "kind": "stereo_output"
+      },
+      "bus_receivers": [],
+      "changed": true,
+      "created_aux": {
+       "input": {
+        "kind": "bus",
+        "number": 1
+       },
+       "strip_index": 4
+      },
+      "op": "send-bus",
+      "s": 13.47,
+      "state": "A",
+      "strip_count_after": 7,
+      "strip_count_before": 6,
+      "verified": true,
+      "verify_source": "ax_send_menu_checkmark",
+      "write_attempted": true
+     },
+     {
+      "op": "send-dest",
+      "s": 2.55,
+      "state": "A",
+      "verified": true,
+      "verify_source": "ax_send_menu_checkmark",
+      "write_attempted": false
+     },
+     {
+      "before": "-∞",
+      "changed": true,
+      "level_db": "-6.0",
+      "level_raw": 1070042944,
+      "op": "send-level",
+      "s": 9.81,
+      "state": "A",
+      "verified": true,
+      "verify_source": "ax_owned_send_numeric_editor",
+      "write_attempted": true
+     },
+     {
+      "associations": "partial",
+      "op": "inspect-again",
+      "s": 4.28
+     },
+     {
+      "after": {
+       "state": "observed_empty"
+      },
+      "before": {
+       "kind": "bus",
+       "number": 1
+      },
+      "changed": true,
+      "op": "send-remove",
+      "s": 9.85,
+      "state": "A",
+      "strip_count_after": 7,
+      "strip_count_before": 7,
+      "verified": true,
+      "verify_source": "ax_complete_send_census",
+      "write_attempted": true
+     }
+    ],
+    "trial": "T1"
+   },
+   {
+    "binary": "release build of fix/send-final-footprint-and-peer-level after review round 1 of PR 1661",
+    "independent": [
+     {
+      "after": "ind-0",
+      "input_button": [
+       "모니터링",
+       "채널 모드"
+      ],
+      "send_group_desc": [],
+      "send_knob_value": [],
+      "strips": [
+       "오디오 1",
+       "오디오 2",
+       "Deluxe Classic",
+       "Studio Grand",
+       "Stereo Out",
+       "Master"
+      ]
+     },
+     {
+      "after": "ind-after-create",
+      "input_button": [
+       "모니터링",
+       "채널 모드"
+      ],
+      "send_group_desc": [
+       "스테레오 출력"
+      ],
+      "send_knob_value": [
+       "0"
+      ],
+      "strips": [
+       "오디오 1",
+       "오디오 2",
+       "Deluxe Classic",
+       "Studio Grand",
+       "Stereo Out",
+       "Master"
+      ]
+     },
+     {
+      "mixer_resource": "mix-after-create-strip0",
+      "n_strips": 6,
+      "send_slots": [
+       {
+        "ordinal": 0,
+        "state": "observed_empty"
+       },
+       {
+        "bypassed": false,
+        "destination_display": "스테레오 출력",
+        "level_description": "-∞",
+        "level_raw": 0,
+        "ordinal": 1,
+        "state": "occupied_unknown_destination"
+       }
+      ]
+     },
+     {
+      "mixer_resource": "mix-after-peer1-strip0",
+      "n_strips": 6,
+      "send_slots": [
+       {
+        "ordinal": 0,
+        "state": "observed_empty"
+       },
+       {
+        "bypassed": false,
+        "destination_display": "스테레오 출력",
+        "level_description": "-∞",
+        "level_raw": 0,
+        "ordinal": 1,
+        "state": "occupied_unknown_destination"
+       }
+      ]
+     },
+     {
+      "after": "ind-after-bus:1",
+      "input_button": [
+       "모니터링",
+       "채널 모드"
+      ],
+      "send_group_desc": [
+       "버스 1"
+      ],
+      "send_knob_value": [
+       "0"
+      ],
+      "strips": [
+       "오디오 1",
+       "오디오 2",
+       "Deluxe Classic",
+       "Studio Grand",
+       "Aux 1",
+       "Stereo Out",
+       "Master"
+      ]
+     },
+     {
+      "mixer_resource": "mix-after-bus:1-strip0",
+      "n_strips": 7,
+      "send_slots": [
+       {
+        "ordinal": 0,
+        "state": "observed_empty"
+       },
+       {
+        "bypassed": false,
+        "destination_display": "버스 1",
+        "level_description": "-∞",
+        "level_raw": 0,
+        "ordinal": 1,
+        "state": "occupied_unknown_destination"
+       }
+      ]
+     },
+     {
+      "after": "ind-aux",
+      "input_button": [
+       "채널 모드",
+       "버스 1"
+      ],
+      "send_group_desc": [],
+      "send_knob_value": [],
+      "strips": [
+       "오디오 1",
+       "오디오 2",
+       "Deluxe Classic",
+       "Studio Grand",
+       "Aux 1",
+       "Stereo Out",
+       "Master"
+      ]
+     },
+     {
+      "after": "ind-after-dest",
+      "input_button": [
+       "모니터링",
+       "채널 모드"
+      ],
+      "send_group_desc": [
+       "버스 1"
+      ],
+      "send_knob_value": [
+       "0"
+      ],
+      "strips": [
+       "오디오 1",
+       "오디오 2",
+       "Deluxe Classic",
+       "Studio Grand",
+       "Aux 1",
+       "Stereo Out",
+       "Master"
+      ]
+     },
+     {
+      "mixer_resource": "mix-after-dest-strip0",
+      "n_strips": 7,
+      "send_slots": [
+       {
+        "ordinal": 0,
+        "state": "observed_empty"
+       },
+       {
+        "bypassed": false,
+        "destination_display": "버스 1",
+        "level_description": "-∞",
+        "level_raw": 0,
+        "ordinal": 1,
+        "state": "occupied_unknown_destination"
+       }
+      ]
+     },
+     {
+      "after": "ind-after-level:-∞:-6",
+      "input_button": [
+       "모니터링",
+       "채널 모드"
+      ],
+      "send_group_desc": [
+       "버스 1"
+      ],
+      "send_knob_value": [
+       "1.070043e+09"
+      ],
+      "strips": [
+       "오디오 1",
+       "오디오 2",
+       "Deluxe Classic",
+       "Studio Grand",
+       "Aux 1",
+       "Stereo Out",
+       "Master"
+      ]
+     },
+     {
+      "mixer_resource": "mix-after-level:-∞:-6-strip0",
+      "n_strips": 7,
+      "send_slots": [
+       {
+        "ordinal": 0,
+        "state": "observed_empty"
+       },
+       {
+        "bypassed": false,
+        "destination_display": "버스 1",
+        "level_description": "-6.0",
+        "level_raw": 1070042944,
+        "ordinal": 1,
+        "state": "occupied_unknown_destination"
+       }
+      ]
+     },
+     {
+      "after": "ind-after-remove:bus=1",
+      "input_button": [
+       "모니터링",
+       "채널 모드"
+      ],
+      "send_group_desc": [],
+      "send_knob_value": [],
+      "strips": [
+       "오디오 1",
+       "오디오 2",
+       "Deluxe Classic",
+       "Studio Grand",
+       "Aux 1",
+       "Stereo Out",
+       "Master"
+      ]
+     },
+     {
+      "mixer_resource": "mix-after-remove:bus=1-strip0",
+      "n_strips": 7,
+      "send_slots": [
+       {
+        "ordinal": 0,
+        "state": "observed_empty"
+       }
+      ]
+     }
+    ],
+    "ops": [
+     {
+      "associations": "partial",
+      "op": "inspect",
+      "s": 4.21
+     },
+     {
+      "after": {
+       "kind": "stereo_output"
+      },
+      "before": {
+       "state": "observed_empty"
+      },
+      "changed": true,
+      "level_raw": 0,
+      "op": "send-create",
+      "s": 11.48,
+      "state": "A",
+      "strip_count_after": 6,
+      "strip_count_before": 6,
+      "verified": true,
+      "verify_source": "ax_send_menu_checkmark",
+      "write_attempted": true
+     },
+     {
+      "associations": "partial",
+      "op": "inspect-again",
+      "s": 4.18
+     },
+     {
+      "associations": "partial",
+      "op": "inspect-again",
+      "s": 4.09
+     },
+     {
+      "after": {
+       "kind": "bus",
+       "number": 1
+      },
+      "before": {
+       "kind": "stereo_output"
+      },
+      "bus_receivers": [],
+      "changed": true,
+      "created_aux": {
+       "input": {
+        "kind": "bus",
+        "number": 1
+       },
+       "strip_index": 4
+      },
+      "op": "send-bus",
+      "s": 13.47,
+      "state": "A",
+      "strip_count_after": 7,
+      "strip_count_before": 6,
+      "verified": true,
+      "verify_source": "ax_send_menu_checkmark",
+      "write_attempted": true
+     },
+     {
+      "op": "send-dest",
+      "s": 2.54,
+      "state": "A",
+      "verified": true,
+      "verify_source": "ax_send_menu_checkmark",
+      "write_attempted": false
+     },
+     {
+      "before": "-∞",
+      "changed": true,
+      "level_db": "-6.0",
+      "level_raw": 1070042944,
+      "op": "send-level",
+      "s": 9.75,
+      "state": "A",
+      "verified": true,
+      "verify_source": "ax_owned_send_numeric_editor",
+      "write_attempted": true
+     },
+     {
+      "associations": "partial",
+      "op": "inspect-again",
+      "s": 4.38
+     },
+     {
+      "after": {
+       "state": "observed_empty"
+      },
+      "before": {
+       "kind": "bus",
+       "number": 1
+      },
+      "changed": true,
+      "op": "send-remove",
+      "s": 9.74,
+      "state": "A",
+      "strip_count_after": 7,
+      "strip_count_before": 7,
+      "verified": true,
+      "verify_source": "ax_complete_send_census",
+      "write_attempted": true
+     }
+    ],
+    "trial": "T2"
+   },
+   {
+    "binary": "release build of fix/send-final-footprint-and-peer-level after review round 1 of PR 1661",
+    "independent": [
+     {
+      "after": "ind-0",
+      "input_button": [
+       "모니터링",
+       "채널 모드"
+      ],
+      "send_group_desc": [],
+      "send_knob_value": [],
+      "strips": [
+       "오디오 1",
+       "오디오 2",
+       "Deluxe Classic",
+       "Studio Grand",
+       "Stereo Out",
+       "Master"
+      ]
+     },
+     {
+      "after": "ind-after-create",
+      "input_button": [
+       "모니터링",
+       "채널 모드"
+      ],
+      "send_group_desc": [
+       "스테레오 출력"
+      ],
+      "send_knob_value": [
+       "0"
+      ],
+      "strips": [
+       "오디오 1",
+       "오디오 2",
+       "Deluxe Classic",
+       "Studio Grand",
+       "Stereo Out",
+       "Master"
+      ]
+     },
+     {
+      "mixer_resource": "mix-after-create-strip0",
+      "n_strips": 6,
+      "send_slots": [
+       {
+        "ordinal": 0,
+        "state": "observed_empty"
+       },
+       {
+        "bypassed": false,
+        "destination_display": "스테레오 출력",
+        "level_description": "-∞",
+        "level_raw": 0,
+        "ordinal": 1,
+        "state": "occupied_unknown_destination"
+       }
+      ]
+     },
+     {
+      "mixer_resource": "mix-after-peer1-strip0",
+      "n_strips": 6,
+      "send_slots": [
+       {
+        "ordinal": 0,
+        "state": "observed_empty"
+       },
+       {
+        "bypassed": false,
+        "destination_display": "스테레오 출력",
+        "level_description": "-∞",
+        "level_raw": 0,
+        "ordinal": 1,
+        "state": "occupied_unknown_destination"
+       }
+      ]
+     },
+     {
+      "after": "ind-after-bus:1",
+      "input_button": [
+       "모니터링",
+       "채널 모드"
+      ],
+      "send_group_desc": [
+       "버스 1"
+      ],
+      "send_knob_value": [
+       "0"
+      ],
+      "strips": [
+       "오디오 1",
+       "오디오 2",
+       "Deluxe Classic",
+       "Studio Grand",
+       "Aux 1",
+       "Stereo Out",
+       "Master"
+      ]
+     },
+     {
+      "mixer_resource": "mix-after-bus:1-strip0",
+      "n_strips": 7,
+      "send_slots": [
+       {
+        "ordinal": 0,
+        "state": "observed_empty"
+       },
+       {
+        "bypassed": false,
+        "destination_display": "버스 1",
+        "level_description": "-∞",
+        "level_raw": 0,
+        "ordinal": 1,
+        "state": "occupied_unknown_destination"
+       }
+      ]
+     },
+     {
+      "after": "ind-aux",
+      "input_button": [
+       "채널 모드",
+       "버스 1"
+      ],
+      "send_group_desc": [],
+      "send_knob_value": [],
+      "strips": [
+       "오디오 1",
+       "오디오 2",
+       "Deluxe Classic",
+       "Studio Grand",
+       "Aux 1",
+       "Stereo Out",
+       "Master"
+      ]
+     },
+     {
+      "after": "ind-after-dest",
+      "input_button": [
+       "모니터링",
+       "채널 모드"
+      ],
+      "send_group_desc": [
+       "버스 1"
+      ],
+      "send_knob_value": [
+       "0"
+      ],
+      "strips": [
+       "오디오 1",
+       "오디오 2",
+       "Deluxe Classic",
+       "Studio Grand",
+       "Aux 1",
+       "Stereo Out",
+       "Master"
+      ]
+     },
+     {
+      "mixer_resource": "mix-after-dest-strip0",
+      "n_strips": 7,
+      "send_slots": [
+       {
+        "ordinal": 0,
+        "state": "observed_empty"
+       },
+       {
+        "bypassed": false,
+        "destination_display": "버스 1",
+        "level_description": "-∞",
+        "level_raw": 0,
+        "ordinal": 1,
+        "state": "occupied_unknown_destination"
+       }
+      ]
+     },
+     {
+      "after": "ind-after-level:-∞:-6",
+      "input_button": [
+       "모니터링",
+       "채널 모드"
+      ],
+      "send_group_desc": [
+       "버스 1"
+      ],
+      "send_knob_value": [
+       "1.070043e+09"
+      ],
+      "strips": [
+       "오디오 1",
+       "오디오 2",
+       "Deluxe Classic",
+       "Studio Grand",
+       "Aux 1",
+       "Stereo Out",
+       "Master"
+      ]
+     },
+     {
+      "mixer_resource": "mix-after-level:-∞:-6-strip0",
+      "n_strips": 7,
+      "send_slots": [
+       {
+        "ordinal": 0,
+        "state": "observed_empty"
+       },
+       {
+        "bypassed": false,
+        "destination_display": "버스 1",
+        "level_description": "-6.0",
+        "level_raw": 1070042944,
+        "ordinal": 1,
+        "state": "occupied_unknown_destination"
+       }
+      ]
+     },
+     {
+      "after": "ind-after-remove:bus=1",
+      "input_button": [
+       "모니터링",
+       "채널 모드"
+      ],
+      "send_group_desc": [],
+      "send_knob_value": [],
+      "strips": [
+       "오디오 1",
+       "오디오 2",
+       "Deluxe Classic",
+       "Studio Grand",
+       "Aux 1",
+       "Stereo Out",
+       "Master"
+      ]
+     },
+     {
+      "mixer_resource": "mix-after-remove:bus=1-strip0",
+      "n_strips": 7,
+      "send_slots": [
+       {
+        "ordinal": 0,
+        "state": "observed_empty"
+       }
+      ]
+     }
+    ],
+    "ops": [
+     {
+      "associations": "partial",
+      "op": "inspect",
+      "s": 4.11
+     },
+     {
+      "after": {
+       "kind": "stereo_output"
+      },
+      "before": {
+       "state": "observed_empty"
+      },
+      "changed": true,
+      "level_raw": 0,
+      "op": "send-create",
+      "s": 11.61,
+      "state": "A",
+      "strip_count_after": 6,
+      "strip_count_before": 6,
+      "verified": true,
+      "verify_source": "ax_send_menu_checkmark",
+      "write_attempted": true
+     },
+     {
+      "associations": "partial",
+      "op": "inspect-again",
+      "s": 4.17
+     },
+     {
+      "associations": "partial",
+      "op": "inspect-again",
+      "s": 4.11
+     },
+     {
+      "after": {
+       "kind": "bus",
+       "number": 1
+      },
+      "before": {
+       "kind": "stereo_output"
+      },
+      "bus_receivers": [],
+      "changed": true,
+      "created_aux": {
+       "input": {
+        "kind": "bus",
+        "number": 1
+       },
+       "strip_index": 4
+      },
+      "op": "send-bus",
+      "s": 13.45,
+      "state": "A",
+      "strip_count_after": 7,
+      "strip_count_before": 6,
+      "verified": true,
+      "verify_source": "ax_send_menu_checkmark",
+      "write_attempted": true
+     },
+     {
+      "op": "send-dest",
+      "s": 2.58,
+      "state": "A",
+      "verified": true,
+      "verify_source": "ax_send_menu_checkmark",
+      "write_attempted": false
+     },
+     {
+      "before": "-∞",
+      "changed": true,
+      "level_db": "-6.0",
+      "level_raw": 1070042944,
+      "op": "send-level",
+      "s": 9.81,
+      "state": "A",
+      "verified": true,
+      "verify_source": "ax_owned_send_numeric_editor",
+      "write_attempted": true
+     },
+     {
+      "associations": "partial",
+      "op": "inspect-again",
+      "s": 4.35
+     },
+     {
+      "after": {
+       "state": "observed_empty"
+      },
+      "before": {
+       "kind": "bus",
+       "number": 1
+      },
+      "changed": true,
+      "op": "send-remove",
+      "s": 9.81,
       "state": "A",
       "strip_count_after": 7,
       "strip_count_before": 7,
