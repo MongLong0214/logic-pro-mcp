@@ -254,9 +254,10 @@ non-zero on `failed` (1) and `held` (3).
   `LPM_FOCUS_BIN` (the program that focuses Logic). It is retried once, and only for Logic not being
   frontmost or a GitHub 5xx, never for a test failure (a failed test wins over any retryable cause). A
   finished run is rerun with `--failed` only, and an exact CI run that already succeeded is reused. If the PR
-  head or `main` moves while native runs, qualification restarts (at most twice). The runner closes a Logic
-  project only if it is its own `fx-*.logicx` copy under `LPM_FIXTURE_DIR`; any other open project stops the
-  stage with `foreign-logic-document-open` and nothing is touched.
+  head or `main` moves while native runs, qualification restarts (at most twice). The runner closes exactly one
+  document, `$LPM_FIXTURE_DIR/fx-release-pipeline.logicx`, by AppleScript document reference with `saving no`, and
+  only when it is the front document; any other open project stops the stage with
+  `foreign-logic-document-open`, and a refused close with `logic-close-unsupported`; nothing else is touched.
 - **Hold.** To stop the release before any tag exists (for example while a review is open), write the
   reason on one line in `.release-hold` at the repo root, or set `RELEASE_HOLD=<reason>` in CI. The file is
   deliberately untracked (it is git-ignored and local to the release host); `RELEASE_HOLD` is the CI form.
