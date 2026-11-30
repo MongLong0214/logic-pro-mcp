@@ -133,10 +133,15 @@ extension AXLogicProElements {
             isEmptyAudioPluginSlot(child, siblings: children, offset: offset, runtime: runtime, allowShortStub: true)
                 && (AXHelpers.getSize(child, runtime: runtime).map { $0.height > 0 && $0.height < 12 } ?? false)
         }
+        // The measured shape (Logic 13.0, build 7801): 11 px high, directly below the last row
+        // (gap within 1 px), and the same left edge and width as that row.
         guard stubs.count == 1, let stub = stubs.first?.element,
               let stubFrame = elementFrame(stub, runtime: runtime),
               let lowest = ordered.compactMap({ elementFrame($0.element, runtime: runtime) }).max(by: { $0.minY < $1.minY }),
-              stubFrame.minY >= lowest.maxY - 1 else { return nil }
+              abs(stubFrame.height - 11) <= 1,
+              abs(stubFrame.minY - lowest.maxY) <= 1,
+              abs(stubFrame.minX - lowest.minX) <= 2,
+              abs(stubFrame.width - lowest.width) <= 2 else { return nil }
         return PluginInsertSlot(index: ordered.count, element: stub, name: nil, isBypassed: nil, readStatus: .empty)
     }
 

@@ -1,0 +1,206 @@
+@preconcurrency import ApplicationServices
+import Foundation
+import Testing
+@testable import LogicProMCP
+
+/// #1618 review round 1: the trailing-row append, the editor cleanup and the chain readback of
+/// `insert_plugin`, driven through `defaultInsertPlugin` with AX fakes. Frames follow the Logic 13.0
+/// (ko) reading: full rows 20 px high, the trailing Audio Plug-in button 11 px, directly below.
+@Suite("#1618 insert review", .serialized)
+struct Issue1618InsertReviewTests {
+    enum Row {
+        case occupied(String)
+        case unreadable
+        case empty
+        case trailing(CGFloat)  // a short labelled button of this height, directly below the rows
+    }
+
+    private final class Fixture: @unchecked Sendable {
+        let b = FakeAXRuntimeBuilder()
+        let strip: AXUIElement
+        let strip2: AXUIElement
+        let runtime: AXLogicProElements.Runtime
+        private var nextID = 5000
+        private var lastSlot: AXUIElement?
+
+        init(rows: [Row], host: (String, String)? = ("13.0", "7801"), secondStripNamed: String? = nil) {
+            let app = b.element(900), window = b.element(901), mixer = b.element(902)
+            strip = b.element(903)
+            strip2 = b.element(904)
+            b.setAttribute(app, kAXMainWindowAttribute as String, window)
+            b.setChildren(window, [mixer])
+            b.setAttribute(mixer, kAXRoleAttribute as String, "AXLayoutArea")
+            b.setAttribute(mixer, kAXDescriptionAttribute as String, "Mixer")
+            var strips = [strip]
+            for el in [strip, strip2] {
+                b.setAttribute(el, kAXRoleAttribute as String, kAXLayoutItemRole as String)
+            }
+            b.setAttribute(strip, kAXDescriptionAttribute as String, "Audio 1")
+            if let secondStripNamed {
+                b.setAttribute(strip2, kAXDescriptionAttribute as String, secondStripNamed)
+                b.setChildren(strip2, [])
+                strips.append(strip2)
+            }
+            b.setChildren(mixer, strips)
+            addPluginTrackAssociation(b, window: window, strip: strip)
+            let base = b.makeLogicRuntime(appElement: app)
+            runtime = AXLogicProElements.Runtime(
+                logicProPID: { 4242 }, ax: base.ax,
+                observeHost: { _ in host.map { .init(logicVersion: $0.0, logicBuild: $0.1) } })
+            set(rows)
+        }
+
+        func set(_ rows: [Row]) {
+            var children: [AXUIElement] = []
+            var y: CGFloat = 100
+            for row in rows {
+                nextID += 10
+                let slot = b.element(nextID)
+                var height: CGFloat = 20
+                switch row {
+                case .occupied(let name):
+                    occupiedGroup(slot, name: name)
+                case .unreadable:
+                    occupiedGroup(slot, name: nil)
+                case .empty:
+                    emptyButton(slot)
+                case .trailing(let h):
+                    emptyButton(slot)
+                    height = h
+                }
+                b.setAttribute(slot, kAXPositionAttribute as String, axPoint(100, y))
+                b.setAttribute(slot, kAXSizeAttribute as String, axSize(58, height))
+                y += height + 1
+                children.append(slot)
+                lastSlot = slot
+            }
+            b.setChildren(strip, children)
+        }
+
+        /// The same rows with a distant gap before the last one.
+        func setDistantTrailing(_ rows: [Row]) {
+            set(rows)
+            if let last = lastSlot {
+                b.setAttribute(last, kAXPositionAttribute as String, axPoint(100, 400))
+            }
+        }
+
+        private func occupiedGroup(_ slot: AXUIElement, name: String?) {
+            let bypass = b.element(nextID + 1), open = b.element(nextID + 2)
+            b.setAttribute(slot, kAXRoleAttribute as String, kAXGroupRole as String)
+            if let name { b.setAttribute(slot, kAXDescriptionAttribute as String, name) }
+            b.setChildren(slot, [bypass, open])
+            b.setAttribute(bypass, kAXRoleAttribute as String, kAXCheckBoxRole as String)
+            b.setAttribute(bypass, kAXDescriptionAttribute as String, "Bypass")
+            b.setAttribute(bypass, kAXValueAttribute as String, 0)
+            b.setAttribute(open, kAXRoleAttribute as String, kAXButtonRole as String)
+            b.setAttribute(open, kAXDescriptionAttribute as String, "Open")
+        }
+
+        private func emptyButton(_ slot: AXUIElement) {
+            b.setAttribute(slot, kAXRoleAttribute as String, kAXButtonRole as String)
+            b.setAttribute(slot, kAXDescriptionAttribute as String, "Audio Plugin")
+            b.setAttribute(slot, kAXHelpAttribute as String, "Audio effect slot. Insert an audio effect.")
+        }
+    }
+
+    private func run(
+        _ f: Fixture, plugin: String, slot: String? = nil,
+        pressing after: [Row], undo: Bool = true, beforePress: @escaping () -> Void = {}
+    ) async -> [String: Any] {
+        var params = ["track": "0", "plugin_name": plugin]
+        if let slot { params["slot"] = slot }
+        let result = await AccessibilityChannel.defaultInsertPlugin(
+            params: params, runtime: f.runtime,
+            selectPlugin: { _, _, _, _ in f.set(after); return .selected(.pressed(leaf: "Mono")) },
+            rollback: { undo }, readbackTimeoutMs: 50, beforePress: beforePress)
+        return (try? JSONSerialization.jsonObject(with: Data(result.message.utf8))) as? [String: Any] ?? [:]
+    }
+
+    private let three: [Row] = [.occupied("Channel EQ"), .occupied("DeEsser 2"), .occupied("Compressor")]
+    private var threeAndFour: [Row] { three + [.occupied("ChromaVerb")] }
+
+    @Test func trailingRowIsTheNextSlotOnTheMeasuredHost() async {
+        let f = Fixture(rows: three + [.trailing(11)])
+        let r = await run(f, plugin: "ChromaVerb", pressing: threeAndFour)
+        #expect(r["state"] as? String == "A")
+        #expect(r["slot"] as? Int == 3)
+    }
+
+    @Test func olderLogicNineLabelledButtonIsRefusedBeforeAnyPress() async {
+        let f = Fixture(rows: [.occupied("Channel EQ"), .trailing(9)], host: ("12.3.1", "6674"))
+        let r = await run(f, plugin: "Gain", pressing: [.occupied("Channel EQ"), .occupied("Gain")])
+        #expect(((r["hint"] as? String) ?? "").contains("no_free_slot"))
+        #expect(f.b.actionCalls.isEmpty)
+        let g = Fixture(rows: three + [.trailing(9)])
+        let s = await run(g, plugin: "ChromaVerb", pressing: threeAndFour)
+        #expect(((s["hint"] as? String) ?? "").contains("no_free_slot"))
+        #expect(g.b.actionCalls.isEmpty)
+    }
+
+    @Test func unreadableHostTakesTheOrdinaryPath() async {
+        let f = Fixture(rows: three + [.trailing(11)], host: nil)
+        let r = await run(f, plugin: "ChromaVerb", pressing: threeAndFour)
+        #expect(((r["hint"] as? String) ?? "").contains("no_free_slot"))
+        #expect(f.b.actionCalls.isEmpty)
+    }
+
+    @Test func aDistantButtonIsNotTheNextSlot() async {
+        let f = Fixture(rows: three + [.trailing(11)])
+        f.setDistantTrailing(three + [.trailing(11)])
+        let r = await run(f, plugin: "ChromaVerb", pressing: threeAndFour)
+        #expect(((r["hint"] as? String) ?? "").contains("no_free_slot"))
+        #expect(f.b.actionCalls.isEmpty)
+    }
+
+    @Test func aCensusChangedBetweenReadAndPressRefusesWithoutPressing() async {
+        let f = Fixture(rows: three + [.trailing(11)])
+        let r = await run(f, plugin: "ChromaVerb", pressing: threeAndFour,
+                          beforePress: { f.set(self.three + [.empty, .trailing(11)]) })
+        #expect(r["append_target_changed"] as? Bool == true)
+        #expect(r["write_attempted"] as? Bool == false)
+        #expect(f.b.actionCalls.isEmpty)
+    }
+
+    @Test func aMismatchedReadBackNeverRunsEditorCleanup() async {
+        let f = Fixture(rows: [.occupied("Channel EQ"), .empty, .empty])
+        let r = await run(f, plugin: "Gain", pressing: [.occupied("Channel EQ"), .occupied("Compressor"), .empty])
+        #expect(r["state"] as? String == "B")
+        #expect(r["post_insert_editor_cleanup_observed"] == nil)
+        #expect(r["post_insert_editor_windows_opened"] == nil)
+    }
+
+    @Test func aSecondStripWithTheSameNameLeavesTheEditorOpen() async {
+        let f = Fixture(rows: [.occupied("Channel EQ"), .empty], secondStripNamed: "Audio 1")
+        let r = await run(f, plugin: "Gain", pressing: [.occupied("Channel EQ"), .occupied("Gain")])
+        #expect(r["state"] as? String == "A")
+        #expect(r["post_insert_editor_cleanup_reason"] as? String == "target_not_stable")
+        #expect(r["post_insert_editor_cleanup_observed"] as? Bool == false)
+    }
+
+    @Test func aMountAtTheWrongSlotWithANoOpUndoIsNotARestoredChain() async {
+        let f = Fixture(rows: [.occupied("Channel EQ"), .empty, .empty, .empty])
+        let r = await run(f, plugin: "Gain", slot: "3",
+                          pressing: [.occupied("Channel EQ"), .occupied("Gain"), .empty, .empty], undo: false)
+        #expect(r["state"] as? String == "B")
+        #expect(r["rollback_succeeded"] as? Bool == false)
+        let g = Fixture(rows: [.occupied("Channel EQ"), .empty, .empty, .empty])
+        let s = await run(g, plugin: "Gain", slot: "3",
+                          pressing: [.occupied("Channel EQ"), .occupied("Gain"), .empty, .empty], undo: true)
+        #expect(s["rollback_succeeded"] as? Bool == false)  // the posted undo did not change the fake
+    }
+
+    @Test func anUnreadableRowThatBecomesEmptyIsNotAnUnchangedChain() async {
+        let f = Fixture(rows: [.occupied("Channel EQ"), .unreadable, .empty])
+        let r = await run(f, plugin: "Gain", pressing: [.occupied("Channel EQ"), .empty, .occupied("Gain")])
+        #expect(r["state"] as? String == "B")
+        #expect(r["preexisting_slots_unchanged"] as? Bool == false)
+    }
+
+    @Test func aNoChangeReadbackPostsNoUndo() async {
+        let f = Fixture(rows: [.occupied("Channel EQ"), .empty])
+        let r = await run(f, plugin: "Gain", pressing: [.occupied("Channel EQ"), .empty])
+        #expect(r["state"] as? String == "B")
+        #expect(r["rollback_attempted"] as? Bool == false)
+    }
+}

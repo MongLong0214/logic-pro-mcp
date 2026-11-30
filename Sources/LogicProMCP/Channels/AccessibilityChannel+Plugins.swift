@@ -64,7 +64,8 @@ extension AccessibilityChannel {
         runtime: AXLogicProElements.Runtime = .production,
         selectPlugin: (PluginInsertSpec, AXUIElement, String?, AXHelpers.Runtime) async -> MenuSelectionOutcome = selectLivePluginFromOpenMenu,
         rollback: () -> Bool = undoLastLogicAction,
-        readbackTimeoutMs: Int = 2_000
+        readbackTimeoutMs: Int = 2_000,
+        beforePress: () -> Void = {}
     ) async -> ChannelResult {
         guard let trackRaw = params["track"] ?? params["track_index"] ?? params["index"],
               let track = Int(trackRaw), track >= 0 else {
@@ -161,14 +162,20 @@ extension AccessibilityChannel {
                          "write_attempted": false]
             ))
         }
-        // Logic 13 keeps one more, clipped row below the last insert when every full row is taken
-        // (measured). It is the next slot for this insert only; the readback below still has to
-        // find the plug-in at that index with every earlier slot unchanged.
+        // The census this insert is authorised against: every row, with its read status. Verdicts
+        // below compare complete snapshots of this strip against it, never names alone.
+        let baseline = slots.map(InsertSlotSnapshot.init)
+        // Logic 13.0 (build 7801, measured) keeps one more, clipped row directly below the last
+        // insert when every full row is taken. It is the next slot for this insert only, on that
+        // host only, and it is re-read before the press.
+        var appendStub: AXLogicProElements.PluginInsertSlot?
         if requestedSlot.map({ $0 == slots.count }) ?? !slots.contains(where: { $0.isEmpty }),
            !slots.contains(where: { $0.readStatus == .unclassified }),
+           trailingRowHostQualified(runtime),
            let children = AXLogicProElements.childrenIfRead(strip, runtime: runtime.ax),
            let stub = AXLogicProElements.trailingAppendStub(after: slots, children: children, runtime: runtime.ax) {
             slots.append(stub)
+            appendStub = stub
         }
         guard !slots.isEmpty, requestedSlot.map({ $0 < slots.count }) ?? true else {
             // #234 — a zero-slot strip names the insert_section_not_enumerable
@@ -217,6 +224,31 @@ extension AccessibilityChannel {
             ))
         }
         let slotsBefore = slots.map { $0.name }
+        if let appendStub {
+            beforePress()
+            // Immediately before the press: the complete census and the candidate are read again.
+            // A full-size empty row that has appeared, a changed row, or a candidate that moved or
+            // was replaced means the target this insert was authorised against is gone.
+            let fresh = AXLogicProElements.audioPluginInsertSlots(in: strip, runtime: runtime.ax)
+            let freshChildren = AXLogicProElements.childrenIfRead(strip, runtime: runtime.ax)
+            let candidate = fresh.flatMap { f in freshChildren.flatMap {
+                AXLogicProElements.trailingAppendStub(after: f, children: $0, runtime: runtime.ax)
+            } }
+            guard let fresh, fresh.map(InsertSlotSnapshot.init) == baseline,
+                  let candidate, CFEqual(candidate.element, appendStub.element),
+                  AXHelpers.getPosition(candidate.element, runtime: runtime.ax)
+                      == AXHelpers.getPosition(appendStub.element, runtime: runtime.ax),
+                  AXHelpers.getSize(candidate.element, runtime: runtime.ax)
+                      == AXHelpers.getSize(appendStub.element, runtime: runtime.ax) else {
+                return .error(HonestContract.encodeStateC(
+                    error: .elementNotFound,
+                    hint: "refusing insert_plugin: the strip's insert rows changed between the read and the "
+                        + "press, so the trailing row is no longer the verified next slot",
+                    extras: ["track": track, "slot": slotIndex, "append_target_changed": true,
+                             "write_attempted": false]
+                ))
+            }
+        }
 
         // Logic 13 opens the new plug-in's editor window when an insert lands (measured, ko). Left
         // open, it sits over the Mixer and the next insert's slot press opens no menu
@@ -266,14 +298,6 @@ extension AccessibilityChannel {
             runtime: runtime,
             timeoutMs: readbackTimeoutMs
         )
-        let editorCleanup = closeEditorsOpenedByInsert(
-            since: preInsertWindows, pluginID: spec.canonicalName,
-            trackName: stripName,
-            // The editor header carries the full name (`Pitch Correction`) where the slot shows
-            // `PitchCor` (measured); ownership is proved against the header's name.
-            observedPluginName: observed.map { spec.matches($0) ? spec.canonicalName : $0 },
-            targetIsCurrent: { stripName != nil }, runtime: runtime
-        )
         var extras: [String: Any] = [
             "track": track,
             "slot": slotIndex,
@@ -285,42 +309,63 @@ extension AccessibilityChannel {
             // request back instead of the choice would hide the entire behaviour this fix adds.
             "menu_leaf_chosen": menuLeafChosen(selection),
         ]
-        extras.merge(editorCleanup) { $1 }
-        // The plug-ins that were already there are read back too: inserting must not have moved or
-        // replaced any of them. Slots past the old chain are the new empty slot Logic grows.
-        let slotsAfter = pluginSlotNames(track: track, runtime: runtime)
-        let preexistingUnchanged = slotsAfter.map { after in
-            slotsBefore.enumerated().allSatisfy { $0.offset == slotIndex || ($0.offset < after.count && after[$0.offset] == $0.element) }
-        }
-        extras["slots_before"] = slotsBefore.map { $0 ?? NSNull() as Any }
-        extras["slots_after"] = slotsAfter.map { $0.map { $0 ?? NSNull() as Any } } ?? NSNull()
-        extras["preexisting_slots_unchanged"] = preexistingUnchanged ?? NSNull()
-        if let observed, spec.matches(observed), preexistingUnchanged == true {
+        // The whole chain of this strip is read back, with each row's read status: inserting must not
+        // have moved, replaced or hidden any plug-in that was already there. An unreadable row is not
+        // an empty one, and an unreadable row cannot show it is unchanged.
+        let afterSnapshot = pluginSlotSnapshot(track: track, runtime: runtime)
+        let verdict = insertChainVerdict(before: baseline, after: afterSnapshot, slot: slotIndex, spec: spec)
+        extras["slots_before"] = slots.map { $0.name.map { $0 as Any } ?? NSNull() }
+        extras["slots_after"] = afterSnapshot.map { $0.map { $0.name.map { $0 as Any } ?? NSNull() } } ?? NSNull()
+        extras["preexisting_slots_unchanged"] = verdict.unchanged ?? NSNull()
+        if let observed, spec.matches(observed), verdict.mounted, verdict.unchanged == true {
+            // Only now is the requested plug-in confirmed at the requested slot of the retained
+            // strip, so only now may the editor it opened be closed. The editor is matched by the
+            // REQUESTED plug-in's full name, never by what a slot read back, and only while this
+            // ordinal still names one strip with the same name. Ambiguity leaves it open.
+            if stripStillTheTarget(track: track, name: stripName, runtime: runtime) {
+                extras.merge(closeEditorsOpenedByInsert(
+                    since: preInsertWindows, pluginID: spec.canonicalName,
+                    trackName: stripName, observedPluginName: spec.canonicalName,
+                    targetIsCurrent: { stripStillTheTarget(track: track, name: stripName, runtime: runtime) },
+                    runtime: runtime
+                )) { $1 }
+            } else {
+                extras["post_insert_editor_cleanup_observed"] = false
+                extras["post_insert_editor_cleanup_reason"] = "target_not_stable"
+            }
             return .success(HonestContract.encodeStateA(extras: extras))
         }
-        extras["rollback_attempted"] = true
-        // #872 — the rollback is CONFIRMED, not assumed. `undoLastLogicAction` posts a Cmd+Z and
-        // returns true unconditionally, so reporting its return value meant `rollback_succeeded`
-        // said "a key event was posted" rather than "the insert was undone". A rollback is what a
-        // caller trusts when a verified write fails its readback; one that cannot fail is worse
-        // than none, because the envelope says the project was put back when nobody looked.
-        //
-        // The slot is the readback this operation already has. After the undo it is re-read: the
-        // insert is undone when the slot no longer carries the plug-in that was just put there.
-        // That is an observation of the world, and it can say no.
-        let rollbackPosted = rollback()
-        let slotAfterRollback = await pollPluginSlotName(
-            track: track,
-            slot: slotIndex,
-            runtime: runtime,
-            timeoutMs: readbackTimeoutMs
-        )
-        let rolledBack = slotAfterRollback.map { !spec.matches($0) } ?? true
-        extras["rollback_action_posted"] = rollbackPosted
-        extras["rollback_observed_plugin_name"] = slotAfterRollback ?? NSNull()
-        extras["rollback_verify_source"] = "ax_plugin_slot"
-        extras["rollback_succeeded"] = rolledBack
         extras["requested_plugin_name"] = spec.canonicalName
+        // #872 — the rollback is CONFIRMED, not assumed, and it is posted only on evidence that
+        // something this insert did is on the strip: a complete snapshot that differs from the
+        // pre-insert one. `undoLastLogicAction` posts a Cmd+Z and returns true unconditionally, so
+        // a no-op undo must not read as a restored chain. It succeeded only when the undo reported
+        // success AND a complete snapshot equals the pre-insert chain, row by row.
+        let evidence = afterSnapshot.map { !chainRestored(before: baseline, after: $0) } ?? false
+        extras["rollback_attempted"] = evidence
+        if evidence {
+            let rollbackPosted = rollback()
+            var restored = false
+            var snapshotAfterRollback: [InsertSlotSnapshot]?
+            let deadline = Date().addingTimeInterval(Double(readbackTimeoutMs) / 1000.0)
+            repeat {
+                snapshotAfterRollback = pluginSlotSnapshot(track: track, runtime: runtime)
+                if let snapshotAfterRollback, chainRestored(before: baseline, after: snapshotAfterRollback) {
+                    restored = true
+                    break
+                }
+                try? await Task.sleep(for: .milliseconds(100))
+            } while Date() < deadline
+            extras["rollback_action_posted"] = rollbackPosted
+            extras["rollback_observed_plugin_name"] = snapshotAfterRollback.flatMap {
+                slotIndex < $0.count ? $0[slotIndex].name : nil
+            } ?? NSNull()
+            extras["rollback_verify_source"] = "ax_plugin_slot"
+            extras["rollback_succeeded"] = rollbackPosted && restored
+        } else {
+            extras["rollback_not_attempted_reason"] = afterSnapshot == nil
+                ? "chain_snapshot_unreadable" : "chain_unchanged"
+        }
         if observed == nil {
             return .success(HonestContract.encodeStateB(
                 reason: .readbackUnavailable,
@@ -331,6 +376,79 @@ extension AccessibilityChannel {
             reason: .readbackMismatch,
             extras: extras
         ))
+    }
+
+    /// One insert row as read: its status and name. Equality is how two chains are compared.
+    struct InsertSlotSnapshot: Equatable {
+        let status: AXLogicProElements.SlotReadStatus
+        let name: String?
+        init(_ slot: AXLogicProElements.PluginInsertSlot) { status = slot.readStatus; name = slot.name }
+        /// A row whose content was read, so equality of two reads is evidence about it.
+        var proves: Bool { status == .empty || status == .occupiedReadable }
+    }
+
+    /// Whether the requested plug-in is at `slot` and every other pre-existing row is the same row.
+    /// An unreadable row never shows unchanged; rows past the old chain must be empty.
+    static func insertChainVerdict(
+        before: [InsertSlotSnapshot], after: [InsertSlotSnapshot]?, slot: Int, spec: PluginInsertSpec
+    ) -> (mounted: Bool, unchanged: Bool?) {
+        guard let after else { return (false, nil) }
+        let mounted = slot < after.count && after[slot].status == .occupiedReadable
+            && after[slot].name.map(spec.matches) == true
+        var unchanged = true
+        for (index, row) in before.enumerated() where index != slot {
+            if index >= after.count || row != after[index] || !row.proves { unchanged = false }
+        }
+        if after.count > before.count, after[before.count...].contains(where: { $0.status != .empty }) {
+            unchanged = unchanged && slot >= before.count
+        }
+        return (mounted, unchanged)
+    }
+
+    /// The chain is back as it was: every pre-insert row read again, equal, and provable; rows past
+    /// the old chain empty.
+    static func chainRestored(before: [InsertSlotSnapshot], after: [InsertSlotSnapshot]) -> Bool {
+        for (index, row) in before.enumerated() {
+            if index >= after.count || row != after[index] || !row.proves { return false }
+        }
+        return !after.dropFirst(before.count).contains { $0.status != .empty }
+    }
+
+    /// Every audio insert row on one strip with its read status; nil when the strip did not read or
+    /// any row could not be classified.
+    private static func pluginSlotSnapshot(
+        track: Int, runtime: AXLogicProElements.Runtime
+    ) -> [InsertSlotSnapshot]? {
+        guard let mixer = AXLogicProElements.getMixerArea(runtime: runtime),
+              let strips = AXLogicProElements.mixerChannelStrips(in: mixer, runtime: runtime.ax),
+              track < strips.count,
+              let slots = AXLogicProElements.audioPluginInsertSlots(in: strips[track], runtime: runtime.ax),
+              !slots.contains(where: { $0.readStatus == .unclassified })
+        else { return nil }
+        return slots.map(InsertSlotSnapshot.init)
+    }
+
+    /// The live target-stability check of the legacy ordinal model: this ordinal still names a strip
+    /// with the captured name, and no other strip carries that name.
+    private static func stripStillTheTarget(
+        track: Int, name: String?, runtime: AXLogicProElements.Runtime
+    ) -> Bool {
+        guard let name, let mixer = AXLogicProElements.getMixerArea(runtime: runtime),
+              let strips = AXLogicProElements.mixerChannelStrips(in: mixer, runtime: runtime.ax),
+              track < strips.count else { return false }
+        let names = strips.map { AXHelpers.getDescription($0, runtime: runtime.ax) }
+        return names[track] == name && names.filter { $0 == name }.count == 1
+    }
+
+    /// The build the trailing row was measured on (Logic Pro 13.0, ko). Any other host, or one whose
+    /// version or build cannot be read, takes the ordinary path: older Logic's short button mounted
+    /// into a different slot.
+    static let trailingRowMeasuredBuild = "7801"
+
+    static func trailingRowHostQualified(_ runtime: AXLogicProElements.Runtime) -> Bool {
+        guard let pid = runtime.logicProPID(), let host = runtime.observeHost(pid) else { return false }
+        return host.logicVersion == AXLocalePolicy.currentLogicVersion
+            && host.logicBuild == trailingRowMeasuredBuild
     }
 
     private static func pollPluginSlotName(
@@ -354,17 +472,6 @@ extension AccessibilityChannel {
             try? await Task.sleep(for: .milliseconds(100))
         }
         return nil
-    }
-
-    /// Every audio insert slot's plug-in name on one strip, nil when the strip did not read.
-    /// An empty slot is nil in the list.
-    private static func pluginSlotNames(track: Int, runtime: AXLogicProElements.Runtime) -> [String?]? {
-        guard let mixer = AXLogicProElements.getMixerArea(runtime: runtime),
-              let strips = AXLogicProElements.mixerChannelStrips(in: mixer, runtime: runtime.ax),
-              track < strips.count,
-              let slots = AXLogicProElements.audioPluginInsertSlots(in: strips[track], runtime: runtime.ax)
-        else { return nil }
-        return slots.map { $0.name }
     }
 
     /// The configuration actually pressed, or "" when nothing was.
