@@ -28,7 +28,7 @@ struct Issue1602PreWriteDialogTests {
             name: "logic_mixer",
             arguments: ["command": .string("set_volume"), "params": .object(["index": .int(0), "volume": .double(0.5)])]
         ))
-        #expect(result.isError == true)
+        #expect(result.isError ?? false)
         let text = sharedToolText(result)
         #expect(text.contains("unsupported_state"), "\(text)")
         #expect(text.contains("preflight_blocking_dialog"), "\(text)")
