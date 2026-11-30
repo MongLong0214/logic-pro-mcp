@@ -149,11 +149,13 @@ def sha256_file(path):
 
 def script_module(filename):
     """Load a hyphen-named sibling script (the candidate verifier, the shard-manifest builder) as a module."""
-    spec = importlib.util.spec_from_file_location(filename.replace("-", "_").removesuffix(".py"), Path(__file__).resolve().parent / filename)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
+    name = filename.replace("-", "_").removesuffix(".py")
+    if name not in sys.modules:
+        spec = importlib.util.spec_from_file_location(name, Path(__file__).resolve().parent / filename)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    return sys.modules[name]
 
 
 def vtuple(version):
@@ -397,7 +399,11 @@ def select_ids(inventory, names):
     return sorted(set(chosen))
 
 
-def verify_executed(ids, xunit_dir, may_skip=frozenset()):
+WITNESSES = ("changelogSupersedesRemovedCoordinateFreeControl", "readme_version_references_match_server_version",
+             "versionReleaseTimestamp_matches_latest_changelog_release_date")
+
+
+def verify_executed(ids, xunit_dir, may_skip=frozenset(), witnesses=()):
     """Raise Stop unless every selected ID is in the xUnit output, ran and did not fail.
 
     Only an ID the repo lists as not run on hosted lanes (Tests/not-run-on-hosted.json) may be skipped."""
@@ -412,8 +418,12 @@ def verify_executed(ids, xunit_dir, may_skip=frozenset()):
         state = cases.get((classname.replace("/", "."), name))
         if state is None:
             raise Stop("failed", f"selected test did not run: {test_id}"[:160])
-        if state[0] or (state[1] and test_id not in may_skip):
+        witness = any(test_id.endswith(f"/{w}()") or test_id.endswith(f".{w}()") for w in witnesses)
+        if state[0] or (state[1] and (witness or test_id not in may_skip)):
             raise Stop("failed", f"selected test {'failed' if state[0] else 'was skipped'}: {test_id}"[:160])
+    skipped = sum(1 for test_id in ids if cases[(test_id.rsplit("/" if "/" in test_id else ".", 1)[0].replace("/", "."),
+                                                   test_id.rsplit("/" if "/" in test_id else ".", 1)[1])][1])
+    return len(ids) - skipped, skipped
 
 
 def run_cut_tests(wt):
@@ -429,7 +439,10 @@ def run_cut_tests(wt):
         if done.returncode != 0:
             raise Stop("failed", f"pre-cut tests failed: {last_line(done)}"[:160])
         listed = set(script_module("ci-test-shard-manifest.py").read_not_run(Path(wt) / "Tests/not-run-on-hosted.json"))
-        verify_executed(ids, xdir, may_skip=listed)
+        missing = [w for w in WITNESSES if not any(i.endswith(f"/{w}()") or i.endswith(f".{w}()") for i in ids)]
+        if missing:
+            raise Stop("failed", f"witness test not in the selection (renamed?): {','.join(missing)}"[:160])
+        return verify_executed(ids, xdir, may_skip=listed, witnesses=WITNESSES)
 
 
 def ci_doc_checks(ci_yml):
@@ -556,8 +569,8 @@ def stage_cut(ctx):
         body.write_text(cut_body(ctx, old, changed, [("(pending)", "")]), encoding="utf-8")
         for label, argv, env in cut_checks(ctx, wt, body, changed):
             if label == "tests":
-                run_cut_tests(wt)
-                results.append((label, "pass (every selected test ran)"))
+                ran, skipped = run_cut_tests(wt)
+                results.append((label, f"pass ({ran} ran, {skipped} skipped (listed not-run))"))
                 continue
             done = run(argv, cwd=wt, check=False, env=env)
             if done.returncode != 0:
@@ -592,6 +605,10 @@ def own_copy():
     return fixture_dir() / "fx-release-pipeline.logicx"
 
 
+def own_marker():
+    return own_copy().with_name(own_copy().name + ".owned")
+
+
 def own_document(path):
     return Path(path).resolve() == own_copy().resolve()
 
@@ -612,13 +629,18 @@ def prepare_logic():
     fixture, focus = os.environ.get("LPM_QUAL_FIXTURE"), os.environ.get("LPM_FOCUS_BIN")
     if not fixture or not focus:
         raise Stop("failed", "set LPM_QUAL_FIXTURE (a .logicx) and LPM_FOCUS_BIN to prepare Logic")
+    source, copy = Path(fixture).resolve(), own_copy().resolve()
+    if source == copy or source in copy.parents or copy in source.parents:
+        raise Stop("failed", f"fixture-overlaps-copy: {source} and {copy}; nothing was touched")
     lock = os.environ.get("LPM_LOGIC_LOCK")
     while lock and os.path.isdir(lock):
         sleep(20)
     front = front_document_path()
-    if front is not None and not own_document(front):
+    owned = own_marker().exists()  # written when this runner created the copy; nothing else may be closed or removed
+    if front is not None and not (own_document(front) and owned):
         raise Stop("failed", f"foreign-logic-document-open: {front}; nothing was closed")
-    copy = own_copy()
+    if front is None and copy.exists() and not owned:
+        raise Stop("failed", f"foreign-logic-document-open: {copy} exists and is not this runner's copy; nothing was removed")
     if front is not None:
         # Closes that document by reference, never "window 1": a dialog for another document cannot be hit.
         closed = run(["osascript", "-e", f'tell application "Logic Pro" to close (first document whose path is "{copy.resolve()}") saving no'], check=False)
@@ -627,7 +649,9 @@ def prepare_logic():
         sleep(3)
     fixture_dir().mkdir(parents=True, exist_ok=True)
     shutil.rmtree(copy, ignore_errors=True)
+    own_marker().unlink(missing_ok=True)
     run(["ditto", fixture, str(copy)])
+    own_marker().write_text("created by Scripts/release-pipeline.sh\n", encoding="utf-8")
     run(["open", "-a", "Logic Pro", str(copy)])
     sleep(15)
     if run([focus], check=False).returncode != 0:
@@ -689,13 +713,19 @@ def run_detail(run_id):
     return gh_json(["run", "view", str(run_id), "-R", REPO, "--json", "status,conclusion,jobs"])
 
 
-def native_exempt(detail):
-    """The run needs no native result: it has no native job, or that job's qualification step was skipped."""
+def native_state(detail):
+    """'exempt' only on affirmative evidence (the native job started and its qualification step was skipped),
+    'required' when that step is going to run, else 'unknown' (a job list without the job is not yet known)."""
     jobs = [job for job in detail["jobs"] if job["name"] == "native-logic-e2e"]
-    if not jobs:
-        return True
+    if not jobs or jobs[0].get("status") not in ("in_progress", "completed"):
+        return "unknown"
     steps = [step for step in jobs[0].get("steps", []) if step["name"].startswith("Require successful exact-artifact")]
-    return bool(steps) and steps[0].get("conclusion") == "skipped"
+    return "exempt" if steps and steps[0].get("conclusion") == "skipped" else "required"
+
+
+def run_bound(found, pr):
+    """The run belongs to this PR (the API lists the pull requests a run was started for)."""
+    return any(p.get("number") == pr for p in found.get("pull_requests") or [])
 
 
 def checks_state(view):
@@ -734,6 +764,8 @@ def land(ctx, pr):
                         lambda: (lambda h: h if h != old else None)(pr_view(pr)["headRefOid"]), interval=10, limit=600)
             fetch(ctx)
         ci = poll(f"a CI run for {head[:8]}", lambda: newest_pr_run(head), interval=20, limit=1800)
+        if not run_bound(ci, pr):
+            raise Stop("failed", f"run-not-bound-to-pr: run {ci['id']} was not started for #{pr}")
         if ci["status"] == "completed" and ci["conclusion"] in ("failure", "cancelled", "timed_out"):
             if gh(["run", "rerun", str(ci["id"]), "-R", REPO, "--failed"], check=False).returncode != 0:
                 raise Stop("failed", f"run {ci['id']} ended {ci['conclusion']} and its failed jobs cannot be rerun")
@@ -749,8 +781,18 @@ def land(ctx, pr):
         if detail["status"] == "completed" and detail.get("conclusion") != "success":
             raise Stop("failed", f"run {ci['id']} ended {detail.get('conclusion')} before native")
         merged = None
-        if detail["status"] == "completed" or native_exempt(detail):
-            base = main_head(ctx)  # finished with native evidence, or exempt from native: no wrapper call
+
+        def decision():
+            now = run_detail(ci["id"])
+            if now["status"] == "completed":
+                if now.get("conclusion") != "success":
+                    raise Stop("failed", f"run {ci['id']} ended {now.get('conclusion')} before native")
+                return "reuse"  # finished, native evidence included
+            state = native_state(now)
+            return None if state == "unknown" else state
+        need = poll("whether the run needs native", decision)
+        if need != "required":
+            base = main_head(ctx)  # nothing for the wrapper to qualify
         else:
             merged = merge_ref_for(ctx, pr, head)
             base = git(["rev-parse", f"{merged}^1"], str(ctx.root)).stdout.strip()
@@ -861,8 +903,12 @@ def dispatch_and_wait(workflow, sha, inputs):
     before, since = latest_run_id(workflow), now_iso()
     gh(["workflow", "run", workflow, "-R", REPO, "--ref", "main", *[arg for key, value in inputs.items() for arg in ("-f", f"{key}={value}")]])
     started = poll(f"the dispatched {workflow} run", lambda: new_run(workflow, sha, before, since), interval=10, limit=600)
-    return poll(f"{workflow} run {started['id']}", lambda: (lambda r: r if r["status"] == "completed" else None)(
-        gh_json(["api", f"repos/{REPO}/actions/runs/{started['id']}"])))
+
+    def finished():
+        new_run(workflow, sha, before, since)  # a second matching run at any time means we cannot tell which is ours
+        done = gh_json(["api", f"repos/{REPO}/actions/runs/{started['id']}"])
+        return done if done["status"] == "completed" else None
+    return poll(f"{workflow} run {started['id']}", finished)
 
 
 def stage_candidate(ctx):
@@ -1015,7 +1061,11 @@ def readme_published(text, old, new):
     return text
 
 
-def pr_stage(ctx, name, branch, title, edit, checks, body):
+METADATA_FILES = ("Formula/logic-pro-mcp.rb", "server.json", "README.md", "Tests/LogicProMCPTests/VersionConsistencyTests.swift")
+DOCS_FILES = ("README.md", "docs/roadmap/README.md")
+
+
+def pr_stage(ctx, name, branch, title, edit, checks, body, allowed, complete):
     """Shared by metadata and docs. Resumes at the first missing step: edit+push, PR, land."""
     found = pr_for_branch(branch)
     if found and found["state"] == "OPEN":
@@ -1028,8 +1078,13 @@ def pr_stage(ctx, name, branch, title, edit, checks, body):
             changed = edit(wt)
             return "skipped", f"dry-run: would open '{title}' touching {','.join(changed) or 'nothing'}, then land"
     if pushed:
+        # A branch is reused only if it is this stage's output: its paths and its contents are checked, not its name.
         git(["fetch", "--quiet", "origin", branch], str(ctx.root))
         changed = git(["diff", "--name-only", "origin/main...FETCH_HEAD"], str(ctx.root)).stdout.split()
+        if set(changed) - set(allowed):
+            raise Stop("failed", f"branch-has-unexpected-paths: {','.join(sorted(set(changed) - set(allowed)))}"[:160])
+        if not complete(lambda path: git(["show", f"FETCH_HEAD:{path}"], str(ctx.root), check=False).stdout):
+            raise Stop("failed", f"branch-does-not-contain-the-{name}-output: {branch} fails the stage's own predicate")
     else:
         with worktree(ctx, name, "origin/main") as wt:
             changed = edit(wt)
@@ -1055,6 +1110,11 @@ def metadata_complete(ctx, formula, server, readme):
     publisher = server.get("_meta", {}).get("io.modelcontextprotocol.registry/publisher-provided", {})
     release_url = publisher.get("distribution", {}).get("release", "")
     sha = re.search(r'^\s*sha256\s+"([0-9a-f]{64})"', formula, re.M)
+    installers = re.findall(r"/(v[0-9][0-9.]*)/Scripts/install\.sh", readme)
+    if "https://github.com/MongLong0214/logic-pro-mcp/releases/download/v#{version}/LogicProMCP-macOS-universal.tar.gz" not in formula \
+            or len(installers) < 2 or set(installers) != {ctx.version} \
+            or f"names the published registry release (`{ctx.version}`)" not in readme:
+        return False
     if formula_version(formula) != ctx.ver or server.get("version") != ctx.ver or not sha \
             or release_url != f"https://github.com/{REPO}/releases/tag/{ctx.version}" \
             or f"published_stable-v{ctx.ver}-" not in readme or f"`{ctx.version}` is the current published stable." not in readme:
@@ -1096,12 +1156,21 @@ def stage_metadata(ctx):
                 (["python3", "Scripts/check-registry-metadata-matches-the-release.py"], {}),
                 (["python3", "Scripts/check-readme-release-notes.py"], {})]
 
-    return pr_stage(ctx, "metadata", f"release/{ctx.version}-metadata", f"release: publish {ctx.version} metadata (Formula, server.json, README)",
+    def complete(read):
+        return metadata_complete(ctx, read("Formula/logic-pro-mcp.rb"), json.loads(read("server.json") or "{}"), read("README.md"))
+
+    done = pr_stage(ctx, "metadata", f"release/{ctx.version}-metadata", f"release: publish {ctx.version} metadata (Formula, server.json, README)",
                     edit, checks, lambda changed: (
                         f"## Summary\n\nPost-publish metadata for {ctx.version}, generated by `Scripts/release-pipeline.sh`: the Formula "
                         f"version and sha256 from the verified `SHA256SUMS.txt`, `server.json` (version and release URL), the README "
                         f"published-stable wording and the pinned `publishedVersion` test.\n\n## Files\n\n"
-                        + "\n".join(f"- `{p}`" for p in changed) + "\n\nNo Logic drive; this states no fact about Logic.\n"))
+                        + "\n".join(f"- `{p}`" for p in changed) + "\n\nNo Logic drive; this states no fact about Logic.\n"),
+                    METADATA_FILES, complete)
+    if done[0] == "done":  # after landing, main must carry the whole output for this version
+        fetch(ctx)
+        if not complete(lambda path: main_file(ctx, path) or ""):
+            raise Stop("failed", "the metadata PR landed but main's Formula, server.json or README do not name the requested version")
+    return done
 
 
 # ---------------------------------------------------------------- 8. registry
@@ -1160,6 +1229,14 @@ def stage_docs(ctx):
         current = None
     states = {}
     cached = lambda number: states.setdefault(number, issue_state(number))
+    def complete(read):
+        text, table = read("README.md"), read("docs/roadmap/README.md")
+        try:
+            named = release_notes.current_version(text)
+        except ValueError:
+            return False
+        return named == ctx.ver and not release_notes.problems(text, read("CHANGELOG.md") or changelog) and roadmap_states(table, cached) == table
+
     if current == ctx.ver and not release_notes.problems(readme, changelog) and roadmap_states(roadmap, cached) == roadmap:
         return "skipped", f"README What-changed block is {ctx.ver} and matches the generator; roadmap rows match GitHub"
     if ctx.dry and not any(number == ctx.ver for number, _, _ in release_notes.sections(changelog)):
@@ -1177,13 +1254,12 @@ def stage_docs(ctx):
                     lambda wt: [(["python3", "Scripts/check-readme-release-notes.py"], {})],
                     lambda changed: (f"## Summary\n\nREADME \"What changed in {ctx.ver}\" regenerated from the CHANGELOG section by "
                                      "`Scripts/release_notes.py write`, and each roadmap table row's issue cell set from GitHub "
-                                     "(closed or open); roadmap prose is untouched.\n\nNo Logic drive; this states no fact about Logic.\n"))
+                                     "(closed or open); roadmap prose is untouched.\n\nNo Logic drive; this states no fact about Logic.\n"),
+                    DOCS_FILES, complete)
     if done[0] == "done":  # a resumed PR may have landed without the whole output: read main again
         fetch(ctx)
-        again = main_file(ctx, "README.md")
-        table = main_file(ctx, "docs/roadmap/README.md")
-        if release_notes.problems(again, main_file(ctx, "CHANGELOG.md")) or roadmap_states(table, cached) != table:
-            raise Stop("failed", "the docs PR landed but main's README block or roadmap rows are still incomplete")
+        if not complete(lambda path: main_file(ctx, path) or ""):
+            raise Stop("failed", "the docs PR landed but main's README block (for this version) or roadmap rows are still incomplete")
     return done
 
 
