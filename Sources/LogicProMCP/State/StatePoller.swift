@@ -705,12 +705,15 @@ actor StatePoller {
     }
 
     /// #1565: the poller's AX work is labelled as its own, so a client read that waits for
-    /// `AccessibilityChannel` can say it waited behind the poller (`AXActorOccupancy`).
+    /// `AccessibilityChannel` can say what ran on it (`AXActorOccupancy`). Only the background loop's
+    /// cycle (`yieldingToTextEditing`) is the background poller; a cycle a caller asked for
+    /// (`refreshNow`, a drained batch of waiters) is an explicit refresh.
     @discardableResult
     private func pollOnce(
         axChannel: AccessibilityChannel, cache: StateCache, yieldingToTextEditing: Bool
     ) async -> RefreshReceipt {
-        await AXActorOccupancy.$owner.withValue("poller") {
+        let owner = yieldingToTextEditing ? AXActorOccupancy.backgroundPoller : AXActorOccupancy.explicitRefresh
+        return await AXActorOccupancy.$owner.withValue(owner) {
             await pollOnceOwned(axChannel: axChannel, cache: cache, yieldingToTextEditing: yieldingToTextEditing)
         }
     }

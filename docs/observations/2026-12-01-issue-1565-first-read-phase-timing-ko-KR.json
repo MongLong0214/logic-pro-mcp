@@ -31,8 +31,16 @@
   "evidence": [
     "evidence/2026-12-01-issue-1565-first-read-phase-timing.runs.json"
   ],
-  "method": "Read-only stdio client (initialize, notifications/initialized, then sequential resources/read of logic://transport/state, wall-clock timed per call), one fresh server process per run, no tool call during the timed runs. Logic ran in ko-KR (AppleLanguages ko-KR, its resting setting); for the 39-track runs it was relaunched through Scripts/verify/live/locale.py (quit answering Don't Save only for the disposable copy, relaunch, wait for the arrange title built from Apple's Tracks row); window 'F1565big - 트랙' was checked before the runs. Projects: a ditto copy of the qualification fixture (4 tracks) and a second copy grown in ko-KR through the server's own create_instrument, create_audio and create_external_midi tools to 39 tracks and saved. Binaries: v3.19.0 and v3.20.1 release assets (SHA256SUMS verified; the same SHA-256 as the reporter's d37fc4d0 and fed571c8), origin/main 64b299ce (release build from an identical tree), and this branch's instrumented release builds. Logic CPU was sampled every 2 s with ps during the runs. For the release binaries, /usr/bin/sample profiled the server for 12 s from spawn at 1 ms. Runs were made with Logic relaunched 15 to 25 s before and with Logic already running. One set of ko-KR runs (22 tracks) was made on the merge train's fixture copy fx-1669, which this session had grown by mistake while the train's native qualification was compiling; the copy was restored by the train's own procedure before any of its live cases ran, and those reads are kept as ko-KR 22-track readings.",
+  "method": "Read-only stdio client (initialize, notifications/initialized, then sequential resources/read of logic://transport/state, wall-clock timed per call), one fresh server process per run, no tool call during the timed runs. Logic ran in ko-KR (AppleLanguages ko-KR, its resting setting); for the 39-track runs it was relaunched through Scripts/verify/live/locale.py (quit answering Don't Save only for the disposable copy, relaunch, wait for the arrange title built from Apple's Tracks row); window 'F1565big - 트랙' was checked before the runs. Projects: a ditto copy of the qualification fixture (4 tracks) and a second copy grown in ko-KR through the server's own create_instrument, create_audio and create_external_midi tools to 39 tracks and saved. Binaries: v3.19.0 and v3.20.1 release assets (SHA256SUMS verified; the same SHA-256 as the reporter's d37fc4d0 and fed571c8), origin/main 64b299ce (release build from an identical tree), and this branch's instrumented release builds. Logic CPU was sampled every 2 s with ps during the runs. For the release binaries, /usr/bin/sample profiled the server for 12 s from spawn at 1 ms. Runs were made with Logic relaunched 15 to 25 s before and with Logic already running. One set of ko-KR runs (22 tracks) was made on the merge train's fixture copy fx-1669, which this session had grown by mistake while the train's native qualification was compiling; the copy was restored by the train's own procedure before any of its live cases ran, and those reads are kept as ko-KR 22-track readings. Wait attribution in this record is recomputed from the evidence's completed holdings (ax_actor_recent: start and duration of each operation that ended during the read): for each wait (from ax_actor_wait to ax_actor_acquired of the same operation), the operation that ran on the channel is, at each instant, the open holding that entered last. The instrumented builds' own ax_actor_holder_at_wait field is not used: it copied the first holder seen and could outlive it (review R1565-01).",
   "observations": [
+    {
+      "what": "runs and reads in the evidence file with locale ko-KR",
+      "runs": 14,
+      "reads": 62,
+      "first_read_s": "0.104 to 0.581",
+      "slowest_read_s": 2.464,
+      "timeouts": 0
+    },
     {
       "what": "project sizes measured in this locale",
       "tracks": [
@@ -65,28 +73,100 @@
       "v3.20.1": "0.202 / 0.202 2.464 0.215 0.218 0.209",
       "origin/main 64b299ce": "0.581 / 0.581 2.302 0.191 0.195 0.204",
       "this branch (instr2)": "0.197 / 0.197 1.236 0.209 0.210 0.892 0.221 0.209 0.203",
-      "source": "every read ax_live, none timed out; 44 reads in this locale over 10 runs"
+      "source": "every read ax_live, none timed out"
     },
     {
-      "what": "instrumented reads that waited for AccessibilityChannel",
+      "what": "instrumented waits over 100 ms for AccessibilityChannel, recomputed from completed holdings",
       "rows": [
         {
+          "run": "c2/ko-big-instr1 read 2",
+          "tracks": 5,
+          "wait": "transport.get_tempo",
+          "waited_ms": 171.4,
+          "ran": "poller track.read_track_states",
+          "ran_ms": 171.4,
+          "holding_ms": 172.4
+        },
+        {
+          "run": "c2/ko-big-instr1 read 3",
+          "tracks": 5,
+          "wait": "transport.get_state",
+          "waited_ms": 117.0,
+          "ran": "poller transport.get_state",
+          "ran_ms": 117.0,
+          "holding_ms": 118.3
+        },
+        {
+          "run": "c2/ko-big-instr1 read 3",
+          "tracks": 5,
+          "wait": "transport.get_tempo",
+          "waited_ms": 667.5,
+          "ran": "poller mixer.read_mixer_states",
+          "ran_ms": 667.4,
+          "holding_ms": 668.5
+        },
+        {
+          "run": "c3 read 2",
           "tracks": 22,
-          "elapsed_ms": 1902,
-          "acquired_at_ms": 1627.5,
-          "waited_behind": "poller mixer.read_mixer_states"
+          "wait": "transport.get_state",
+          "waited_ms": 1626.8,
+          "ran": "poller mixer.read_mixer_states",
+          "ran_ms": 1626.7,
+          "holding_ms": 2608.2
         },
         {
-          "tracks": 39,
-          "elapsed_ms": 1236,
-          "acquired_at_ms": 850.6,
-          "waited_behind": "poller mixer.read_mixer_states"
+          "run": "c3 read 2",
+          "tracks": 22,
+          "wait": "transport.get_tempo",
+          "waited_ms": 123.2,
+          "ran": "poller nav.get_markers",
+          "ran_ms": 123.1,
+          "holding_ms": 124.2
         },
         {
+          "run": "c3 read 7",
+          "tracks": 22,
+          "wait": "transport.get_state",
+          "waited_ms": 379.0,
+          "ran": "poller track.read_track_states",
+          "ran_ms": 378.9,
+          "holding_ms": 763.4
+        },
+        {
+          "run": "c5/ko40-instr2 read 2",
           "tracks": 39,
-          "elapsed_ms": 892,
-          "acquired_at_ms": 681.1,
-          "waited_behind": "poller track.read_track_states"
+          "wait": "transport.get_state",
+          "waited_ms": 850.0,
+          "ran": "poller mixer.read_mixer_states",
+          "ran_ms": 849.9,
+          "holding_ms": 2516.9
+        },
+        {
+          "run": "c5/ko40-instr2 read 2",
+          "tracks": 39,
+          "wait": "transport.get_tempo",
+          "waited_ms": 188.9,
+          "ran": "poller nav.get_markers",
+          "ran_ms": 188.9,
+          "holding_ms": 190.1
+        },
+        {
+          "run": "c5/ko40-instr2 read 5",
+          "tracks": 39,
+          "wait": "transport.get_state",
+          "waited_ms": 680.4,
+          "ran": "poller track.read_track_states",
+          "ran_ms": 680.4,
+          "holding_ms": 1177.2
+        },
+        {
+          "run": "c6/ko-final read 3",
+          "tracks": 4,
+          "wait": "transport.get_tempo",
+          "waited_ms": 135.3,
+          "ran": "poller track.read_track_states",
+          "ran_ms": 135.3,
+          "holding_ms": 136.3
         }
       ]
     },
@@ -107,14 +187,15 @@
       "note": "v3.20.1 replies carry no read_timing; the script says so and still times them"
     }
   ],
-  "conclusion": "In ko-KR every read answered ax_live: 44 reads over 10 fresh server processes, the first read in 0.104 to 0.581 s and every read within 2.464 s, with 3.19.0, 3.20.1, origin/main and this branch alike, on projects of 4, 5, 22 and 39 tracks. As in en-US, the instrumented reads slower than 0.221 s waited for AccessibilityChannel behind the poller's mixer.read_mixer_states or track.read_track_states and acquired it 681.1 to 1627.5 ms after asking. Nothing here differs between the locales in kind, so this host gives no locale-specific cause for the en-US timeout reported against 3.20.1.",
+  "conclusion": "In ko-KR all 62 reads over 14 fresh server processes in the evidence answered ax_live, the first read in 0.104 to 0.581 s and every read within 2.464 s, with 3.19.0, 3.20.1, origin/main and this branch alike, on projects of 4, 5, 22 and 39 tracks. As in en-US, every instrumented wait over 100 ms for AccessibilityChannel was filled by one background-poller operation: mixer.read_mixer_states (667.4 to 1626.7 ms of a wait), track.read_track_states (135.3 to 680.4 ms), nav.get_markers (123.1 and 188.9 ms) or the poller's own transport.get_state (117.0 ms). Nothing here differs between the locales in kind, so this host gives no locale-specific cause for the en-US timeout reported against 3.20.1.",
   "limits": [
     "One host: Logic 13.0 (7801), macOS 26.3 (25D125). The reporter ran macOS 26.6.2 (25G83); that OS was not available here, and the Accessibility bridge is an OS component.",
     "Projects of 4 and 39 tracks without audio regions; the 39-track copy has one MIDI region. The reporter's project (its track count, regions, open areas and window size) is unknown and was not reproduced.",
     "The machine was shared with other builds (load averages about 16 to 21), so absolute times are not comparable across hosts.",
     "Reads were never run concurrently with a tool call, and no run lasted longer than about 30 s, so the 3.20.1 poller back-off (cycles up to 30 s apart after 30 s idle) was not exercised for long.",
     "steps in the census counter counts read-permission checks, not Accessibility requests: batched children are checked without a request, so 17874 steps in about 80 ms is not 17874 IPC round trips.",
-    "On the 5-track copy, read right after the record_sequence growth step, the control-bar census answered no control bar and the read fell back to the transport bar; on every other ko-KR project it was located. Why was not investigated."
+    "On the 5-track copy, read right after the record_sequence growth step, the control-bar census answered no control bar and the read fell back to the transport bar; on every other ko-KR project it was located. Why was not investigated.",
+    "The ax_actor_holder_at_wait and ax_actor_holder_now fields in the evidence come from builds with two defects fixed after review (a copied holder that could have finished before the wait it was reported for, and a snapshot without one cutoff); the attributions here are recomputed from the completed holdings, which those defects do not affect."
   ],
   "supersedes": null,
   "canon_not_applicable": {

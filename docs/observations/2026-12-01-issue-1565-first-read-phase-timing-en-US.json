@@ -31,8 +31,16 @@
   "evidence": [
     "evidence/2026-12-01-issue-1565-first-read-phase-timing.runs.json"
   ],
-  "method": "Read-only stdio client (initialize, notifications/initialized, then sequential resources/read of logic://transport/state, wall-clock timed per call), one fresh server process per run, no tool call during the timed runs. Logic's AppleLanguages was set to en-US and Logic relaunched through Scripts/verify/live/locale.py (quit answering Don't Save only for the disposable copy, relaunch, wait for the arrange title built from Apple's Tracks row); the switch held (window 'F1565 - Tracks' / 'F1565big - Tracks', key signature 'C Major'). Projects: a ditto copy of the qualification fixture (4 tracks) and a second copy grown in ko-KR through the server's own create_instrument, create_audio and create_external_midi tools to 39 tracks and saved. Binaries: v3.19.0 and v3.20.1 release assets (SHA256SUMS verified; the same SHA-256 as the reporter's d37fc4d0 and fed571c8), origin/main 64b299ce (release build from an identical tree), and this branch's instrumented release builds. Logic CPU was sampled every 2 s with ps during the runs. For the release binaries, /usr/bin/sample profiled the server for 12 s from spawn at 1 ms. Runs were made with Logic relaunched 15 to 25 s before and with Logic already running.",
+  "method": "Read-only stdio client (initialize, notifications/initialized, then sequential resources/read of logic://transport/state, wall-clock timed per call), one fresh server process per run, no tool call during the timed runs. Logic's AppleLanguages was set to en-US and Logic relaunched through Scripts/verify/live/locale.py (quit answering Don't Save only for the disposable copy, relaunch, wait for the arrange title built from Apple's Tracks row); the switch held (window 'F1565 - Tracks' / 'F1565big - Tracks', key signature 'C Major'). Projects: a ditto copy of the qualification fixture (4 tracks) and a second copy grown in ko-KR through the server's own create_instrument, create_audio and create_external_midi tools to 39 tracks and saved. Binaries: v3.19.0 and v3.20.1 release assets (SHA256SUMS verified; the same SHA-256 as the reporter's d37fc4d0 and fed571c8), origin/main 64b299ce (release build from an identical tree), and this branch's instrumented release builds. Logic CPU was sampled every 2 s with ps during the runs. For the release binaries, /usr/bin/sample profiled the server for 12 s from spawn at 1 ms. Runs were made with Logic relaunched 15 to 25 s before and with Logic already running. Wait attribution in this record is recomputed from the evidence's completed holdings (ax_actor_recent: start and duration of each operation that ended during the read): for each wait (from ax_actor_wait to ax_actor_acquired of the same operation), the operation that ran on the channel is, at each instant, the open holding that entered last. The instrumented builds' own ax_actor_holder_at_wait field is not used: it copied the first holder seen and could outlive it (review R1565-01).",
   "observations": [
+    {
+      "what": "runs and reads in the evidence file with locale en-US",
+      "runs": 7,
+      "reads": 39,
+      "first_read_s": "0.127 to 0.610",
+      "slowest_read_s": 3.294,
+      "timeouts": 0
+    },
     {
       "what": "4-track project, Logic relaunched in en-US about 20 s before, first read / all reads (s)",
       "v3.19.0": "0.610 / 0.610 0.363 0.305 0.803 0.104",
@@ -46,7 +54,7 @@
       "origin/main 64b299ce": "0.242 / 0.242 3.294 0.242 0.230 0.240",
       "this branch (instr1)": "0.193 / 0.193 1.632 0.208 0.199 0.201 2.230",
       "this branch (instr2)": "0.201 / 0.201 1.433 0.212 0.207 1.343 0.213 0.206 0.203",
-      "source": "every read ax_live, none timed out; 47 reads in this locale over 9 runs"
+      "source": "every read ax_live, none timed out"
     },
     {
       "what": "instrumented reads that found AccessibilityChannel free (39 tracks)",
@@ -55,30 +63,55 @@
       "control_bar": "located in every read"
     },
     {
-      "what": "instrumented reads that waited for AccessibilityChannel (39 tracks)",
+      "what": "instrumented waits over 100 ms for AccessibilityChannel (39 tracks), recomputed from completed holdings",
       "rows": [
         {
-          "elapsed_ms": 1631.5,
-          "acquired_at_ms": 1267.7,
-          "waited_behind": "poller mixer.read_mixer_states",
-          "holding_ms": 2837
+          "run": "c4/en40-instr1 read 2",
+          "wait": "transport.get_state",
+          "waited_ms": 1267.1,
+          "ran": "poller mixer.read_mixer_states",
+          "ran_ms": 1267.0,
+          "holding_ms": 2837.1
         },
         {
-          "elapsed_ms": 2229.7,
-          "acquired_at_ms": 2051.4,
-          "waited_behind": "poller mixer.read_mixer_states",
-          "holding_ms": 3633
+          "run": "c4/en40-instr1 read 2",
+          "wait": "transport.get_tempo",
+          "waited_ms": 179.4,
+          "ran": "poller nav.get_markers",
+          "ran_ms": 179.4,
+          "holding_ms": 180.8
         },
         {
-          "elapsed_ms": 1432.1,
-          "acquired_at_ms": 1060.8,
-          "waited_behind": "poller mixer.read_mixer_states",
-          "holding_ms": 2727
+          "run": "c4/en40-instr1 read 6",
+          "wait": "transport.get_state",
+          "waited_ms": 2050.7,
+          "ran": "poller mixer.read_mixer_states",
+          "ran_ms": 2050.6,
+          "holding_ms": 3633.4
         },
         {
-          "elapsed_ms": 1342.6,
-          "acquired_at_ms": 1128.6,
-          "waited_behind": "poller track.read_track_states"
+          "run": "c5/en40-instr2 read 2",
+          "wait": "transport.get_state",
+          "waited_ms": 1060.1,
+          "ran": "poller mixer.read_mixer_states",
+          "ran_ms": 1060.0,
+          "holding_ms": 2727.7
+        },
+        {
+          "run": "c5/en40-instr2 read 2",
+          "wait": "transport.get_tempo",
+          "waited_ms": 183.1,
+          "ran": "poller nav.get_markers",
+          "ran_ms": 183.0,
+          "holding_ms": 184.2
+        },
+        {
+          "run": "c5/en40-instr2 read 5",
+          "wait": "transport.get_state",
+          "waited_ms": 1127.9,
+          "ran": "poller track.read_track_states",
+          "ran_ms": 1127.9,
+          "holding_ms": 1185.8
         }
       ]
     },
@@ -118,14 +151,15 @@
       "typical_during_runs": "43 to 50"
     }
   ],
-  "conclusion": "On this host the reported 3.20.1 regression does not reproduce in en-US: 47 reads over 9 fresh server processes, including the first read of each, answered ax_live, the first read in 0.127 to 0.610 s and every read within 3.294 s, with 3.19.0, 3.20.1, origin/main and this branch alike, on a 4-track and a 39-track project, with Logic freshly relaunched and already running. The server's startup profiles of 3.19.0 and 3.20.1 spend the same time in the poller's Mixer read (1951 and 1982 samples) and track read (972 and 979), so the background cycle did not get heavier between the releases here. Every instrumented read slower than 213 ms spent the extra time waiting for AccessibilityChannel behind the poller's mixer.read_mixer_states (holdings 2727 to 3633 ms) or track.read_track_states, and acquired the channel 1060.8 to 2051.4 ms after it asked; a read that found the channel free answered in 193 to 213 ms, the control-bar census taking about 70 to 90 ms of it. The first-read timeout measured on the reporter's host is therefore not explained by anything measured here; the read_timing the reporter's retest returns will name the phase on that host.",
+  "conclusion": "On this host the reported 3.20.1 regression does not reproduce in en-US: all 39 reads over 7 fresh server processes in the evidence answered ax_live, the first read in 0.127 to 0.610 s and every read within 3.294 s, with 3.19.0, 3.20.1, origin/main and this branch alike, on a 4-track and a 39-track project, with Logic freshly relaunched and already running. The server's startup profiles of 3.19.0 and 3.20.1 spend the same time in the poller's Mixer read (1951 and 1982 samples) and track read (972 and 979), so the background cycle did not get heavier between the releases here. Every instrumented wait over 100 ms for AccessibilityChannel was filled by one background-poller operation: the state waits of 1060.1 to 2050.7 ms by mixer.read_mixer_states (holdings 2727.7 to 3633.4 ms) or by track.read_track_states (1127.9 ms), and the tempo waits of 179.4 and 183.1 ms by nav.get_markers. A read that found the channel free answered in 193 to 213 ms, the control-bar census taking about 70 to 90 ms of it. The first-read timeout measured on the reporter's host is therefore not explained by anything measured here; the read_timing the reporter's retest returns will name the phase on that host.",
   "limits": [
     "One host: Logic 13.0 (7801), macOS 26.3 (25D125). The reporter ran macOS 26.6.2 (25G83); that OS was not available here, and the Accessibility bridge is an OS component.",
     "Projects of 4 and 39 tracks without audio regions; the 39-track copy has one MIDI region. The reporter's project (its track count, regions, open areas and window size) is unknown and was not reproduced.",
     "The language was switched for Logic only (com.apple.logic10 AppleLanguages en-US); the system language and region stayed ko-KR. The reporter's whole system is en-US.",
     "The machine was shared with other builds (load averages about 16 to 21), so absolute times are not comparable across hosts.",
     "Reads were never run concurrently with a tool call, and no run lasted longer than about 30 s, so the 3.20.1 poller back-off (cycles up to 30 s apart after 30 s idle) was not exercised for long.",
-    "steps in the census counter counts read-permission checks, not Accessibility requests: batched children are checked without a request, so 17874 steps in about 80 ms is not 17874 IPC round trips."
+    "steps in the census counter counts read-permission checks, not Accessibility requests: batched children are checked without a request, so 17874 steps in about 80 ms is not 17874 IPC round trips.",
+    "The ax_actor_holder_at_wait and ax_actor_holder_now fields in the evidence come from builds with two defects fixed after review (a copied holder that could have finished before the wait it was reported for, and a snapshot without one cutoff); the attributions here are recomputed from the completed holdings, which those defects do not affect."
   ],
   "supersedes": null,
   "canon_not_applicable": {

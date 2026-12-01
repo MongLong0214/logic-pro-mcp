@@ -69,7 +69,9 @@ extension ResourceHandlers {
         // #1565: where this read spent its time (`ReadTimeline`), when it ran under one.
         if let timeline = ReadTimeline.current {
             timeline.record("response_encode")
-            extras["read_timing"] = timeline.snapshot()
+            let snapshot = timeline.snapshot()
+            timeline.publish(snapshot)
+            extras["read_timing"] = snapshot
         }
         let json = wrapWithCacheEnvelope(
             bodyJSON: body,

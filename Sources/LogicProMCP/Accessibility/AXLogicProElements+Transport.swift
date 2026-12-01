@@ -441,11 +441,18 @@ extension AXLogicProElements {
             // children reads remain individually available, so a failed batch is followed by an
             // independent status-bearing scalar census of the whole window. The retry still has
             // the complete-traversal bound and ambiguity refusal; no failed branch is skipped.
+            // #1565: each traversal is its own timed pass, so time between passes is not census time.
+            let batchedPass = ReadTimeline.beginWalk("control_bar_census.batched")
             let batched = AXHelpers.censusDescendantResult(
                 of: window, role: kAXGroupRole, maxDepth: 32, runtime: runtime,
                 requiresCompleteTraversal: true, batchingRoleAndChildren: true,
-                permittingRead: { ReadTimeline.tick("control_bar_census"); return !Task.isCancelled }
+                permittingRead: { ReadTimeline.tick(); return !Task.isCancelled }
             )
+            if case .success = batched {
+                ReadTimeline.endWalk(batchedPass, completed: true)
+            } else {
+                ReadTimeline.endWalk(batchedPass, completed: false)
+            }
             let census: AXHelpers.Census
             switch batched {
             case .success(let observed):
@@ -474,14 +481,20 @@ extension AXLogicProElements {
                     candidates: matches.count,
                     matches: matches)
             case .failure:
-                guard case .success(let observed) = completeControlBarCensus(
+                let scalarPass = ReadTimeline.beginWalk("control_bar_census.scalar")
+                let scalar = completeControlBarCensus(
                     of: window,
                     matching: [kAXGroupRole as String, kAXToolbarRole as String],
                     terminalRoles: [kAXButtonRole as String],
                     maxDepth: 32,
                     runtime: runtime,
-                    permittingRead: { ReadTimeline.tick("control_bar_census"); return !Task.isCancelled }
-                ) else { return nil }
+                    permittingRead: { ReadTimeline.tick(); return !Task.isCancelled }
+                )
+                guard case .success(let observed) = scalar else {
+                    ReadTimeline.endWalk(scalarPass, completed: false)
+                    return nil
+                }
+                ReadTimeline.endWalk(scalarPass, completed: true)
                 census = observed
             }
             for group in census.matches {

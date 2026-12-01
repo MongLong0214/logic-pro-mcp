@@ -8,6 +8,10 @@ that carries it, the reply's `read_timing`: the phases the read reached, what he
 Accessibility channel while it waited, and the control-bar census counters. The server's own
 `read_timing`, `ax_actor_held` and `poller_cycle` stderr lines are printed at the end.
 
+A read that got a JSON-RPC error, or no reply at all, is printed and recorded as such
+(`jsonrpc_error`, `no_reply`), and the script then exits 1; a failed `initialize` exits 1 before
+any read. A read that answered with an `operation_timeout` body is a reading, not a failure.
+
     python3 Scripts/observations/probe_transport_read_timing.py <path to LogicProMCP> [--reads 8] [--gap 3]
         [--json out.json]
 
@@ -29,20 +33,27 @@ SERVER_LINES = ("read_timing", "ax_actor_held", "poller_cycle")
 
 
 def phase_summary(timing):
-    """`name@ms` for each phase, then what the read waited behind, if anything."""
+    """`name@ms` for each phase, then each wait for the Accessibility channel and what ran during
+    it, then each census pass."""
     if not isinstance(timing, dict):
         return "(no read_timing in this build)"
     parts = [f"{p[0]}@{p[1]}" for p in timing.get("phases", []) if isinstance(p, list) and len(p) == 2]
     text = " ".join(parts)
-    held = timing.get("ax_actor_holder_at_wait")
-    if isinstance(held, dict):
-        text += f" | waited behind {held.get('owner')}:{held.get('operation')} (held {held.get('held_ms')} ms)"
-    for name, walk in sorted((timing.get("ax_walks") or {}).items()):
-        text += f" | {name}: {walk.get('steps')} steps, slowest gap {walk.get('max_gap_ms')} ms"
+    for wait in timing.get("ax_waits") or []:
+        got = "got the channel" if wait.get("acquired") else "still waiting"
+        text += f" | wait {wait.get('operation')}: {wait.get('waited_ms')} ms, {got}"
+        for b in wait.get("blockers") or []:
+            state = "finished" if b.get("completed") else "still running"
+            text += (f"; ran: {b.get('owner')}:{b.get('operation')} {b.get('overlap_ms')} ms of it"
+                     f" ({state}{', interleaved' if b.get('interleaved') else ''})")
+    for walk in timing.get("ax_walks") or []:
+        text += (f" | {walk.get('name')}: {walk.get('steps')} steps in {walk.get('duration_ms')} ms,"
+                 f" slowest gap {walk.get('max_gap_ms')} ms")
     return text
 
 
-def run(binary, reads, gap, timeout_s=90.0):
+def run(binary, reads, gap, timeout_s=None):
+    timeout_s = timeout_s or float(os.environ.get("PROBE_REPLY_TIMEOUT_S", "90"))
     handle, stderr_path = tempfile.mkstemp(prefix="probe-transport-read-", suffix=".stderr")
     os.close(handle)
     with open(stderr_path, "wb") as err:
@@ -77,6 +88,12 @@ def run(binary, reads, gap, timeout_s=90.0):
             "protocolVersion": "2025-06-18", "capabilities": {},
             "clientInfo": {"name": "probe-transport-read-timing", "version": "1"}}})
         _, init = wait_for(0)
+        failures = []
+        if init is None or "error" in init:
+            failures.append({"request": "initialize",
+                             "error": (init or {}).get("error") or f"no reply within {timeout_s:.0f} s"})
+            print(f"initialize failed: {failures[-1]['error']}", flush=True)
+            reads = 0
         version = (((init or {}).get("result") or {}).get("serverInfo") or {}).get("version")
         send({"jsonrpc": "2.0", "method": "notifications/initialized"})
         rows = []
@@ -89,7 +106,11 @@ def run(binary, reads, gap, timeout_s=90.0):
             row = {"n": n, "at_s": round(sent - started, 3),
                    "elapsed_s": round((at or time.monotonic()) - sent, 3)}
             if message is None:
-                row["result"] = f"no reply within {timeout_s:.0f} s"
+                row["no_reply"] = f"no reply within {timeout_s:.0f} s"
+                failures.append({"request": f"read {n}", "error": row["no_reply"]})
+            elif "error" in message:
+                row["jsonrpc_error"] = message["error"]
+                failures.append({"request": f"read {n}", "error": message["error"]})
             else:
                 try:
                     body = json.loads(message["result"]["contents"][0]["text"])
@@ -100,6 +121,12 @@ def run(binary, reads, gap, timeout_s=90.0):
                     if key in body:
                         row[key] = body[key]
             rows.append(row)
+            if "no_reply" in row:
+                print(f"read {n}: NO REPLY ({row['no_reply']})", flush=True)
+                continue
+            if "jsonrpc_error" in row:
+                print(f"read {n}: JSON-RPC ERROR {json.dumps(row['jsonrpc_error'])}", flush=True)
+                continue
             print(f"read {n}: {row['elapsed_s']:.3f} s source={row.get('source')} "
                   f"error={row.get('error')} fetched_at={row.get('fetched_at')}", flush=True)
             print(f"  {phase_summary(row.get('read_timing'))}", flush=True)
@@ -111,7 +138,8 @@ def run(binary, reads, gap, timeout_s=90.0):
     with open(stderr_path, errors="replace") as err:
         server_lines = [line.rstrip() for line in err if any(k in line for k in SERVER_LINES)]
     os.remove(stderr_path)
-    return {"server_version": version, "uri": URI, "reads": rows, "server_log": server_lines}
+    return {"server_version": version, "uri": URI, "reads": rows, "failures": failures,
+            "server_log": server_lines}
 
 
 def main(argv=None):
@@ -131,6 +159,9 @@ def main(argv=None):
     if args.json:
         with open(args.json, "w") as out:
             json.dump(record, out, indent=1)
+    if record["failures"]:
+        print(f"FAILED: {len(record['failures'])} request(s) got a JSON-RPC error or no reply", file=sys.stderr)
+        return 1
     return 0
 
 

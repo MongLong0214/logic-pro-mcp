@@ -1232,7 +1232,10 @@ actor LogicProServer {
     ) async throws -> ReadResource.Result {
         let deadline = deadlineOverride ?? resourceReadDeadlineSeconds
         // #1565: one phase timeline per read, owned here so the timeout reply can report it too.
+        // Logs name the resource without its query (`routeLabel`): a query can carry a prompt or a
+        // search the caller typed, and these lines are at the default level.
         let timeline = ReadTimeline()
+        let route = ReadTimeline.routeLabel(uri)
         timeline.record("read_start")
         return try await withCheckedThrowingContinuation { continuation in
             let race = ResourceDeadlineRace()
@@ -1243,14 +1246,17 @@ actor LogicProServer {
                     let result = try await ReadTimeline.$current.withValue(timeline) { try await work() }
                     if race.resume(continuation, returning: result) {
                         timeoutHandle.cancel()
-                        Log.info(timeline.logLine(uri: uri, outcome: "ok"), subsystem: "server")
+                        // The snapshot the reply carried, when it carried one.
+                        let snapshot = timeline.publishedSnapshot ?? timeline.snapshot()
+                        Log.info(ReadTimeline.logLine(route: route, outcome: "ok", snapshot: snapshot), subsystem: "server")
                     }
                 } catch {
                     if race.resume(continuation, throwing: error) { timeoutHandle.cancel() }
                 }
             }
             let timeoutTask = DispatchWorkItem {
-                // Taken before the liveness probe, whose own 0.2 s sample is not the read's.
+                // ONE snapshot at the deadline, taken before the liveness probe (whose own 0.2 s
+                // sample is not the read's), used for both the reply and the log line.
                 let timing = timeline.snapshot()
                 let didWin = race.resume(
                     continuation,
@@ -1261,7 +1267,7 @@ actor LogicProServer {
                 )
                 if didWin {
                     workTask.cancel()
-                    Log.info(timeline.logLine(uri: uri, outcome: "timeout"), subsystem: "server")
+                    Log.info(ReadTimeline.logLine(route: route, outcome: "timeout", snapshot: timing), subsystem: "server")
                 }
             }
             timeoutHandle.set(timeoutTask)

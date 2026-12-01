@@ -1967,17 +1967,15 @@ actor AccessibilityChannel: Channel {
                 lastScanSource: scans.lastScanSource
             )
         }
-        // #1565: a timed read records what holds the actor while it waits, and when it got in.
-        if let timeline = ReadTimeline.current {
-            timeline.noteWaiting(behind: occupancy.current(), on: occupancy)
-            timeline.record("ax_actor_wait:\(operation)")
-        }
-        return await executeIsolatedTimed(operation: operation, params: params)
+        // #1565: a timed read records this request for the actor by identity; the actor-side entry
+        // records when that same request got in.
+        let waitID = ReadTimeline.current?.beginWait(operation, on: occupancy)
+        return await executeIsolatedTimed(operation: operation, params: params, waitID: waitID)
     }
 
     /// The actor entry every routed operation takes: records the holding (#1565) around the work.
-    private func executeIsolatedTimed(operation: String, params: [String: String]) async -> ChannelResult {
-        ReadTimeline.mark("ax_actor_acquired:\(operation)")
+    private func executeIsolatedTimed(operation: String, params: [String: String], waitID: Int?) async -> ChannelResult {
+        ReadTimeline.current?.acquired(waitID)
         let token = occupancy.enter(operation)
         defer { occupancy.exit(token) }
         let result = await executeIsolated(operation: operation, params: params)
