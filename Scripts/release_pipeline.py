@@ -262,7 +262,7 @@ def grep_files(root, needle, paths, tree=None):
 def historical_line(path, line):
     """A line the cut leaves alone even though it names the previous version.
 
-    A Swift `//` comment says what an earlier release did ("3.20.1 labelled a stale snapshot ..."), so it is
+    A Swift `//` comment says what an earlier release did ("X.Y.Z labelled a stale snapshot ..."), so it is
     history. `publishedVersion == "X"` pins the last *published* release, which the metadata stage moves after
     publication; at the cut it still is the previous version."""
     return path.endswith(".swift") and (line.lstrip().startswith("//") or "publishedVersion ==" in line)
@@ -1140,8 +1140,14 @@ def pr_stage(ctx, name, branch, title, edit, checks, body, allowed, complete):
     return status, f"{url} {detail}"
 
 
-def metadata_complete(ctx, formula, server, readme):
-    """All of: Formula version, its sha256 equal to the named release's archive, server.json version and release URL, README wording."""
+VERSION_TEST = "Tests/LogicProMCPTests/VersionConsistencyTests.swift"
+
+
+def metadata_complete(ctx, formula, server, readme, version_test):
+    """All of: Formula version, its sha256 equal to the named release's archive, server.json version and release URL,
+    README wording, and the `publishedVersion == "X"` pin of VersionConsistencyTests (it compares that pin with server.json)."""
+    if not re.search(rf'^\s*#expect\(publishedVersion == "{re.escape(ctx.ver)}"\)', version_test or "", re.M):
+        return False
     publisher = server.get("_meta", {}).get("io.modelcontextprotocol.registry/publisher-provided", {})
     release_url = publisher.get("distribution", {}).get("release", "")
     sha = re.search(r'^\s*sha256\s+"([0-9a-f]{64})"', formula, re.M)
@@ -1164,7 +1170,7 @@ def metadata_complete(ctx, formula, server, readme):
 def stage_metadata(ctx):
     fetch(ctx)
     formula, server = main_file(ctx, "Formula/logic-pro-mcp.rb"), json.loads(main_file(ctx, "server.json"))
-    if metadata_complete(ctx, formula, server, main_file(ctx, "README.md")):
+    if metadata_complete(ctx, formula, server, main_file(ctx, "README.md"), main_file(ctx, VERSION_TEST)):
         return "skipped", f"main Formula, sha256, server.json and README name {ctx.ver} and its release"
     old = formula_version(formula)
     if ctx.dry:
@@ -1180,7 +1186,7 @@ def stage_metadata(ctx):
             formula_cut((path / "Formula/logic-pro-mcp.rb").read_text(), ctx.ver, sha), encoding="utf-8")
         run(["python3", "Scripts/sync-server-json-version.py", ctx.version], cwd=wt)
         (path / "README.md").write_text(readme_published((path / "README.md").read_text(), old, ctx.ver), encoding="utf-8")
-        test = path / "Tests/LogicProMCPTests/VersionConsistencyTests.swift"
+        test = path / VERSION_TEST
         test.write_text(pin_published_version(test.read_text(), old, ctx.ver), encoding="utf-8")
         return ["Formula/logic-pro-mcp.rb", "server.json", "README.md", test.relative_to(path).as_posix()]
 
@@ -1190,7 +1196,7 @@ def stage_metadata(ctx):
                 (["python3", "Scripts/check-readme-release-notes.py"], {})]
 
     def complete(read):
-        return metadata_complete(ctx, read("Formula/logic-pro-mcp.rb"), json.loads(read("server.json") or "{}"), read("README.md"))
+        return metadata_complete(ctx, read("Formula/logic-pro-mcp.rb"), json.loads(read("server.json") or "{}"), read("README.md"), read(VERSION_TEST))
 
     done = pr_stage(ctx, "metadata", f"release/{ctx.version}-metadata", f"release: publish {ctx.version} metadata (Formula, server.json, README)",
                     edit, checks, lambda changed: (

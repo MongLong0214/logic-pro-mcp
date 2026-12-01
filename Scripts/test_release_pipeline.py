@@ -121,6 +121,13 @@ def fake_worktree(ctx_, name, ref):
     yield f"/nonexistent/{name}"
 
 
+PIN = '    #expect(publishedVersion == "1.3.0")\n'
+
+
+def complete(c, formula, server, readme, pin=PIN):
+    return P.metadata_complete(c, formula, server, readme, pin)
+
+
 class CutTests(unittest.TestCase):
     def test_changelog_cut_refuses_an_empty_unreleased(self):
         for body in ("", "- No caller-facing changes have landed after the v1.2.0 source candidate.\n"):
@@ -325,7 +332,7 @@ class CutTests(unittest.TestCase):
         server = {"version": "1.3.0", "_meta": {"io.modelcontextprotocol.registry/publisher-provided": {
             "distribution": {"release": "https://github.com/MongLong0214/logic-pro-mcp/releases/tag/v1.3.0"}}}}
         with mock.patch.object(P, "verify_release", return_value="a" * 64):
-            self.assertTrue(P.metadata_complete(c, formula, server, published))
+            self.assertTrue(complete(c, formula, server, published))
 
     def test_the_cut_leaves_history_and_the_published_pin_and_metadata_moves_the_pin(self):
         swift = ('// 1.2.0 labelled a stale snapshot live\n/// 1.2.0 reported a bad age\nstatic let serverVersion = "1.2.0"\n'
@@ -1146,29 +1153,45 @@ class StageStateTests(unittest.TestCase):
         readme = self.README_OK
         c = ctx()
         with mock.patch.object(P, "verify_release", return_value="a" * 64):
-            self.assertTrue(P.metadata_complete(c, self.FORMULA, self.SERVER, readme))
+            self.assertTrue(complete(c, self.FORMULA, self.SERVER, readme))
         with mock.patch.object(P, "verify_release", return_value="b" * 64):
-            self.assertFalse(P.metadata_complete(c, self.FORMULA, self.SERVER, readme), "stale checksum")
+            self.assertFalse(complete(c, self.FORMULA, self.SERVER, readme), "stale checksum")
         with mock.patch.object(P, "verify_release", side_effect=P.Stop("failed", "no release")):
-            self.assertFalse(P.metadata_complete(c, self.FORMULA, self.SERVER, readme), "the release it names is absent")
+            self.assertFalse(complete(c, self.FORMULA, self.SERVER, readme), "the release it names is absent")
         stale = json.loads(json.dumps(self.SERVER))
         stale["_meta"]["io.modelcontextprotocol.registry/publisher-provided"]["distribution"]["release"] = "https://x/tag/v1.2.0"
         with mock.patch.object(P, "verify_release", return_value="a" * 64):
-            self.assertFalse(P.metadata_complete(c, self.FORMULA, stale, readme), "stale distribution record")
-            self.assertFalse(P.metadata_complete(c, self.FORMULA, self.SERVER, "published_stable-v1.2.0-blue\n`v1.2.0` is the current published stable."), "README wording")
-            self.assertFalse(P.metadata_complete(c, self.FORMULA.replace("MongLong0214/logic-pro-mcp", "someone/else"), self.SERVER, readme), "wrong Formula URL")
-            self.assertFalse(P.metadata_complete(c, self.FORMULA, self.SERVER, readme.replace("/v1.3.0/Scripts", "/v1.2.0/Scripts", 1)), "stale installer link")
+            self.assertFalse(complete(c, self.FORMULA, stale, readme), "stale distribution record")
+            self.assertFalse(complete(c, self.FORMULA, self.SERVER, "published_stable-v1.2.0-blue\n`v1.2.0` is the current published stable."), "README wording")
+            self.assertFalse(complete(c, self.FORMULA.replace("MongLong0214/logic-pro-mcp", "someone/else"), self.SERVER, readme), "wrong Formula URL")
+            self.assertFalse(complete(c, self.FORMULA, self.SERVER, readme.replace("/v1.3.0/Scripts", "/v1.2.0/Scripts", 1)), "stale installer link")
+
+    def test_a_stale_or_missing_published_version_pin_is_not_metadata_done(self):
+        c = ctx()
+        with mock.patch.object(P, "verify_release", return_value="a" * 64):
+            self.assertTrue(complete(c, self.FORMULA, self.SERVER, self.README_OK))
+            for bad, why in (('    #expect(publishedVersion == "1.2.0")\n', "stale"), ("", "missing"),
+                             ('    // #expect(publishedVersion == "1.3.0")\n', "commented out")):
+                self.assertFalse(complete(c, self.FORMULA, self.SERVER, self.README_OK, bad), why)
+        # stage_metadata with the Formula, server.json and README already at the target but a stale pin runs the edit instead of skipping
+        files = {"Formula/logic-pro-mcp.rb": self.FORMULA, "server.json": json.dumps(self.SERVER), "README.md": self.README_OK,
+                 P.VERSION_TEST: '    #expect(publishedVersion == "1.2.0")\n'}
+        with mock.patch.object(P, "fetch"), mock.patch.object(P, "main_file", side_effect=lambda ctx_, path: files.get(path, "")), \
+                mock.patch.object(P, "verify_release", return_value="a" * 64), mock.patch.object(P, "remote_tag", return_value=("t", "s")), \
+                mock.patch.object(P, "pr_stage", return_value=("pending-sentinel", "edit ran")) as stage:
+            self.assertEqual(P.stage_metadata(c), ("pending-sentinel", "edit ran"))
+            stage.assert_called_once()
 
     def test_metadata_needs_the_canonical_release_url_and_the_published_sentence(self):
         readme = self.README_OK
         c = ctx()
         with mock.patch.object(P, "verify_release", return_value="a" * 64):
-            self.assertTrue(P.metadata_complete(c, self.FORMULA, self.SERVER, readme))
+            self.assertTrue(complete(c, self.FORMULA, self.SERVER, readme))
             foreign = json.loads(json.dumps(self.SERVER))
             foreign["_meta"]["io.modelcontextprotocol.registry/publisher-provided"]["distribution"]["release"] = \
                 "https://github.com/someone/else/releases/tag/v1.3.0"
-            self.assertFalse(P.metadata_complete(c, self.FORMULA, foreign, readme), "foreign repository URL")
-            self.assertFalse(P.metadata_complete(c, self.FORMULA, self.SERVER, "published_stable-v1.3.0-blue"), "badge only")
+            self.assertFalse(complete(c, self.FORMULA, foreign, readme), "foreign repository URL")
+            self.assertFalse(complete(c, self.FORMULA, self.SERVER, "published_stable-v1.3.0-blue"), "badge only")
 
     def test_registry_and_site_read_their_own_state(self):
         with mock.patch.object(P, "registry_lists", return_value=True):
