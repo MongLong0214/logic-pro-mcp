@@ -121,6 +121,13 @@ def fake_worktree(ctx_, name, ref):
     yield f"/nonexistent/{name}"
 
 
+PIN = '    #expect(publishedVersion == "1.3.0")\n'
+
+
+def complete(c, formula, server, readme, pin=PIN):
+    return P.metadata_complete(c, formula, server, readme, pin)
+
+
 class CutTests(unittest.TestCase):
     def test_changelog_cut_refuses_an_empty_unreleased(self):
         for body in ("", "- No caller-facing changes have landed after the v1.2.0 source candidate.\n"):
@@ -292,6 +299,67 @@ class CutTests(unittest.TestCase):
         self.assertIn("| Server version | 1.3.0 (`ServerConfig.serverVersion`), not yet published |", again)
         self.assertIn("`v1.2.0` is the current published stable. The source is at 1.3.0, which is not published yet. The Formula", again)
         self.assertEqual(P.readme_cut(candidate, "1.2.0", "1.3.0").count("1.3.0"), 2)
+
+    PUBLISHED_PARAGRAPH = ("`v1.2.0` is the current published stable on Homebrew, the MCP registry and GitHub. The source is at 1.2.0. "
+                           "The Formula and `server.json` name `v1.2.0`, and the installer URLs below pin it. The installer line is "
+                           "also in [docs/SETUP.md](docs/SETUP.md). 1.1.0 was a GitHub-only release, superseded by 1.2.0.\n")
+    PUBLISHED_ROW = "| Server version | 1.2.0 (`ServerConfig.serverVersion`) |\n"
+
+    def test_the_cut_handles_the_hand_written_published_paragraph(self):
+        out = P.readme_cut(self.PUBLISHED_ROW + self.PUBLISHED_PARAGRAPH, "1.2.0", "1.3.0")
+        self.assertIn("| Server version | 1.3.0 (`ServerConfig.serverVersion`), not yet published |", out)
+        self.assertIn("`v1.2.0` is the current published stable on Homebrew, the MCP registry and GitHub. "
+                      "The source is at 1.3.0, which is not published yet. The Formula and `server.json` name `v1.2.0`,", out)
+        self.assertIn("1.1.0 was a GitHub-only release, superseded by 1.2.0.", out)
+        self.assertEqual(P.readme_cut(out, "1.3.0", "1.4.0").count("1.4.0"), 2, "a candidate cut again still moves both pins")
+
+    def test_the_published_paragraph_naming_another_source_version_is_refused(self):
+        with self.assertRaises(P.Stop):
+            P.readme_cut(self.PUBLISHED_ROW + self.PUBLISHED_PARAGRAPH.replace("source is at 1.2.0", "source is at 1.1.5"), "1.2.0", "1.3.0")
+
+    def test_the_hand_written_published_paragraph_survives_a_full_release_round_trip(self):
+        readme = ("published_stable-v1.2.0-blue\n" + self.PUBLISHED_ROW + "| Release state | **Current published stable**: "
+                  "[`v1.2.0`](https://x/tag/v1.2.0) (Homebrew, MCP registry, GitHub) |\n" + self.PUBLISHED_PARAGRAPH +
+                  "/v1.2.0/Scripts/install.sh\n/v1.2.0/Scripts/install.sh\nnames the published registry release (`v1.2.0`)\n")
+        cut = P.readme_cut(readme, "1.2.0", "1.3.0")
+        published = P.readme_published(cut, "1.2.0", "1.3.0")
+        self.assertNotIn("1.2.0", published.split("superseded")[0])
+        self.assertIn("`v1.3.0` is the current published stable on Homebrew, the MCP registry and GitHub. The Formula and `server.json` name it,", published)
+        self.assertNotIn("not yet published", published)
+        c = ctx()
+        c.version, c.ver = "v1.3.0", "1.3.0"
+        formula = 'version "1.3.0"\nsha256 "' + "a" * 64 + '"\nhttps://github.com/MongLong0214/logic-pro-mcp/releases/download/v#{version}/LogicProMCP-macOS-universal.tar.gz\n'
+        server = {"version": "1.3.0", "_meta": {"io.modelcontextprotocol.registry/publisher-provided": {
+            "distribution": {"release": "https://github.com/MongLong0214/logic-pro-mcp/releases/tag/v1.3.0"}}}}
+        with mock.patch.object(P, "verify_release", return_value="a" * 64):
+            self.assertTrue(complete(c, formula, server, published))
+
+    def test_the_cut_leaves_history_and_the_published_pin_and_metadata_moves_the_pin(self):
+        swift = ('// 1.2.0 labelled a stale snapshot live\n/// 1.2.0 reported a bad age\nstatic let serverVersion = "1.2.0"\n'
+                 '    #expect(sourceCandidateVersion == "1.2.0")\n    #expect(publishedVersion == "1.1.0")\n')
+        only_comment = "// 1.2.0 was the release that broke this\nlet x = 1\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, text in {"Sources/A.swift": swift, "Sources/Only.swift": only_comment,
+                               "Tests/V/VersionConsistencyTests.swift": swift.replace('publishedVersion == "1.1.0"', 'publishedVersion == "1.2.0"'),
+                               "README.md": "| Server version | 1.2.0 (`ServerConfig.serverVersion`), not yet published |\nThe source is at 1.2.0, which is not published yet.\n",
+                               "CHANGELOG.md": CHANGELOG}.items():
+                path = Path(tmp) / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+            subprocess.run(["git", "-C", tmp, "init", "-q"], check=True)
+            subprocess.run(["git", "-C", tmp, "add", "-A"], check=True)
+            changed = P.apply_cut(tmp, ctx(), "1.2.0", "2026-01-02")
+            self.assertNotIn("Sources/Only.swift", changed, "a file whose only mention is a comment is not a pin")
+            a = (Path(tmp) / "Sources/A.swift").read_text()
+            self.assertIn("// 1.2.0 labelled a stale snapshot live", a)
+            self.assertIn("/// 1.2.0 reported a bad age", a)
+            self.assertIn('serverVersion = "1.3.0"', a)
+            cut = (Path(tmp) / "Tests/V/VersionConsistencyTests.swift").read_text()
+            self.assertIn('sourceCandidateVersion == "1.3.0"', cut)
+            self.assertIn('publishedVersion == "1.2.0"', cut, "the last published version is not the cut's to move")
+            self.assertIn('publishedVersion == "1.3.0"', P.pin_published_version(cut, "1.2.0", "1.3.0"))
+            with self.assertRaises(P.Stop):
+                P.pin_published_version("nothing", "1.2.0", "1.3.0")
 
     def test_ci_doc_checks_are_read_from_ci_yml(self):
         found = P.ci_doc_checks(Path(REPO / ".github/workflows/ci.yml").read_text())
@@ -1085,29 +1153,45 @@ class StageStateTests(unittest.TestCase):
         readme = self.README_OK
         c = ctx()
         with mock.patch.object(P, "verify_release", return_value="a" * 64):
-            self.assertTrue(P.metadata_complete(c, self.FORMULA, self.SERVER, readme))
+            self.assertTrue(complete(c, self.FORMULA, self.SERVER, readme))
         with mock.patch.object(P, "verify_release", return_value="b" * 64):
-            self.assertFalse(P.metadata_complete(c, self.FORMULA, self.SERVER, readme), "stale checksum")
+            self.assertFalse(complete(c, self.FORMULA, self.SERVER, readme), "stale checksum")
         with mock.patch.object(P, "verify_release", side_effect=P.Stop("failed", "no release")):
-            self.assertFalse(P.metadata_complete(c, self.FORMULA, self.SERVER, readme), "the release it names is absent")
+            self.assertFalse(complete(c, self.FORMULA, self.SERVER, readme), "the release it names is absent")
         stale = json.loads(json.dumps(self.SERVER))
         stale["_meta"]["io.modelcontextprotocol.registry/publisher-provided"]["distribution"]["release"] = "https://x/tag/v1.2.0"
         with mock.patch.object(P, "verify_release", return_value="a" * 64):
-            self.assertFalse(P.metadata_complete(c, self.FORMULA, stale, readme), "stale distribution record")
-            self.assertFalse(P.metadata_complete(c, self.FORMULA, self.SERVER, "published_stable-v1.2.0-blue\n`v1.2.0` is the current published stable."), "README wording")
-            self.assertFalse(P.metadata_complete(c, self.FORMULA.replace("MongLong0214/logic-pro-mcp", "someone/else"), self.SERVER, readme), "wrong Formula URL")
-            self.assertFalse(P.metadata_complete(c, self.FORMULA, self.SERVER, readme.replace("/v1.3.0/Scripts", "/v1.2.0/Scripts", 1)), "stale installer link")
+            self.assertFalse(complete(c, self.FORMULA, stale, readme), "stale distribution record")
+            self.assertFalse(complete(c, self.FORMULA, self.SERVER, "published_stable-v1.2.0-blue\n`v1.2.0` is the current published stable."), "README wording")
+            self.assertFalse(complete(c, self.FORMULA.replace("MongLong0214/logic-pro-mcp", "someone/else"), self.SERVER, readme), "wrong Formula URL")
+            self.assertFalse(complete(c, self.FORMULA, self.SERVER, readme.replace("/v1.3.0/Scripts", "/v1.2.0/Scripts", 1)), "stale installer link")
+
+    def test_a_stale_or_missing_published_version_pin_is_not_metadata_done(self):
+        c = ctx()
+        with mock.patch.object(P, "verify_release", return_value="a" * 64):
+            self.assertTrue(complete(c, self.FORMULA, self.SERVER, self.README_OK))
+            for bad, why in (('    #expect(publishedVersion == "1.2.0")\n', "stale"), ("", "missing"),
+                             ('    // #expect(publishedVersion == "1.3.0")\n', "commented out")):
+                self.assertFalse(complete(c, self.FORMULA, self.SERVER, self.README_OK, bad), why)
+        # stage_metadata with the Formula, server.json and README already at the target but a stale pin runs the edit instead of skipping
+        files = {"Formula/logic-pro-mcp.rb": self.FORMULA, "server.json": json.dumps(self.SERVER), "README.md": self.README_OK,
+                 P.VERSION_TEST: '    #expect(publishedVersion == "1.2.0")\n'}
+        with mock.patch.object(P, "fetch"), mock.patch.object(P, "main_file", side_effect=lambda ctx_, path: files.get(path, "")), \
+                mock.patch.object(P, "verify_release", return_value="a" * 64), mock.patch.object(P, "remote_tag", return_value=("t", "s")), \
+                mock.patch.object(P, "pr_stage", return_value=("pending-sentinel", "edit ran")) as stage:
+            self.assertEqual(P.stage_metadata(c), ("pending-sentinel", "edit ran"))
+            stage.assert_called_once()
 
     def test_metadata_needs_the_canonical_release_url_and_the_published_sentence(self):
         readme = self.README_OK
         c = ctx()
         with mock.patch.object(P, "verify_release", return_value="a" * 64):
-            self.assertTrue(P.metadata_complete(c, self.FORMULA, self.SERVER, readme))
+            self.assertTrue(complete(c, self.FORMULA, self.SERVER, readme))
             foreign = json.loads(json.dumps(self.SERVER))
             foreign["_meta"]["io.modelcontextprotocol.registry/publisher-provided"]["distribution"]["release"] = \
                 "https://github.com/someone/else/releases/tag/v1.3.0"
-            self.assertFalse(P.metadata_complete(c, self.FORMULA, foreign, readme), "foreign repository URL")
-            self.assertFalse(P.metadata_complete(c, self.FORMULA, self.SERVER, "published_stable-v1.3.0-blue"), "badge only")
+            self.assertFalse(complete(c, self.FORMULA, foreign, readme), "foreign repository URL")
+            self.assertFalse(complete(c, self.FORMULA, self.SERVER, "published_stable-v1.3.0-blue"), "badge only")
 
     def test_registry_and_site_read_their_own_state(self):
         with mock.patch.object(P, "registry_lists", return_value=True):
