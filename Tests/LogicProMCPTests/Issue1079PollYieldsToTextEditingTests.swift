@@ -73,7 +73,7 @@ struct Issue1079PollYieldsToTextEditingTests {
     /// `headers`, when set, makes the background poll's track read a walk of that many headers
     /// that asks its `stop` before each one, as the production walk does; each header read is
     /// counted as `.trackHeader`.
-    private static func countingChannel(
+    static func countingChannel(
         _ log: ReadLog, headers: Int? = nil, projectInfo: (@Sendable (Int) -> ChannelResult)? = nil,
         mixerState: (@Sendable () -> ChannelResult)? = nil
     ) -> AccessibilityChannel {
@@ -116,7 +116,7 @@ struct Issue1079PollYieldsToTextEditingTests {
         ))
     }
 
-    private static func makePoller(
+    static func makePoller(
         log: ReadLog,
         headers: Int? = nil,
         focus: @escaping @Sendable () -> AccessibilityChannel.LogicKeyboardFocus,

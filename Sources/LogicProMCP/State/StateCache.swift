@@ -332,6 +332,24 @@ actor StateCache {
     func getRegions() -> [RegionState] { regions }
     func getRegionsComplete() -> Bool { regionsComplete }
     func getMarkers() -> [MarkerState] { markers }
+
+    /// #1565: everything `logic://markers` reports, from one actor turn, so a commit between
+    /// separate reads cannot pair old rows with a new `fetched_at` or readability.
+    struct MarkerSnapshot: Sendable {
+        let markers: [MarkerState]
+        let fetchedAt: Date
+        let readable: Bool
+        let pollAttempted: Bool
+        let pollFailure: MarkerPollFailure?
+        let axOccluded: Bool
+    }
+
+    func markerSnapshot() -> MarkerSnapshot {
+        MarkerSnapshot(
+            markers: markers, fetchedAt: markersFetchedAt, readable: markersReadable,
+            pollAttempted: markersPollAttempted, pollFailure: markerPollFailure, axOccluded: axOccluded
+        )
+    }
     func getMarkersReadable() -> Bool { markersReadable }
     func getMarkersPollAttempted() -> Bool { markersPollAttempted }
     func getMarkerPollFailure() -> MarkerPollFailure? { markerPollFailure }
@@ -715,6 +733,20 @@ actor StateCache {
         return sectionRevisions[.tracks, default: 0] != before
     }
 
+    /// #1565 (review of #1672): a readable track observation from a poll cycle, committed in ONE
+    /// actor turn with what that observation proves — a document is open and nothing occludes the
+    /// arrange area. Separate calls let a reader, or a passive waiter whose wait expired, take
+    /// a snapshot with the new rows and `fetched_at` but the previous cycle's `ax_occluded`.
+    /// Returns what `applyTracks` returns; on a refused compare-and-swap nothing is written.
+    func applyTrackObservation(_ newTracks: [TrackState], ifCurrent observed: SectionVersion) -> Bool {
+        guard accepts(observed, for: .tracks) else { return false }
+        updateDocumentState(true)
+        updateAXOccluded(false)
+        let before = sectionRevisions[.tracks, default: 0]
+        updateTracks(newTracks)
+        return sectionRevisions[.tracks, default: 0] != before
+    }
+
     /// v3.1.1 (P1-3) — exposed for diagnostics and tests. Returns the number
     /// of consecutive empty `updateTracks([])` calls suppressed since the
     /// last non-empty update. Resets to 0 once any non-empty update lands or
@@ -1062,7 +1094,9 @@ actor StateCache {
     // MARK: - Bulk state for diagnostics
 
     struct CacheSnapshot: Sendable {
-        let transportAge: TimeInterval
+        /// nil when transport was never fetched: an age from `.distantPast` is seconds since
+        /// year 1 (#1565: 3.20.1 reported 63931819894.4).
+        let transportAge: TimeInterval?
         let trackCount: Int
         let regionCount: Int
         let markerCount: Int
@@ -1074,7 +1108,8 @@ actor StateCache {
         let idle = timeSinceLastToolAccess()
         let mode = idle < 5 ? "active" : "idle"
         return CacheSnapshot(
-            transportAge: Date().timeIntervalSince(transport.lastUpdated),
+            transportAge: transport.lastUpdated > .distantPast
+                ? max(0, Date().timeIntervalSince(transport.lastUpdated)) : nil,
             trackCount: tracks.count,
             regionCount: regions.count,
             markerCount: markers.count,

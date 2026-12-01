@@ -449,7 +449,8 @@ struct Issue1565ReadPhaseTimingTests {
 
         let result = try await LogicProServer.runResourceReadWithDeadline(
             uri: "logic://transport/state", deadlineOverride: 0.12,
-            livenessProbe: { LogicLiveness(windowOnScreen: true, cpuPercent: 102.9) }
+            livenessProbe: { LogicLiveness(windowOnScreen: true, cpuPercent: 102.9) },
+            cpuObserver: ScriptedCPUSampler.observer(before: 102.9, atDeadline: 102.9)
         ) {
             _ = await channel.execute(operation: "transport.get_state", params: [:])
             return ReadResource.Result(contents: [])

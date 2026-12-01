@@ -179,6 +179,23 @@ actor StatePoller {
     /// drain — starting AX work after `stop()` had already returned. This refuses new cycles and
     /// new drains instead of trying to chase them.
     private var stopped = false
+
+    // MARK: #1565 passive track refresh
+    //
+    // A resource read of stale tracks does not run a cycle itself: an explicit `refreshNow` skips
+    // the background loop's text-editing and mutation guards, and queues a further cycle when
+    // one is under way. The read instead wakes the background loop, whose next tick applies those
+    // guards, and waits for the next track commit, with a bound. A waiter that times out is
+    // removed, so it leaves no work behind.
+    private var tracksCommitWaiters: [UUID: CheckedContinuation<Bool, Never>] = [:]
+    /// Parked wakers of the loop's interruptible sleeps, keyed by each sleep's own token, so a
+    /// cleanup ends only its own sleep and a restarted loop never overwrites an old loop's waker.
+    private var loopWakes: [UInt64: CheckedContinuation<Void, Never>] = [:]
+    private var nextSleepToken: UInt64 = 0
+    /// Sleeps whose waker was ended before it parked; it returns at once when it does.
+    private var endedSleeps: Set<UInt64> = []
+    /// A wake that arrived while the loop was not parked in its sleep.
+    private var wakePending = false
     /// Parked `stop()` calls, waiting for a cycle they do not own to finish.
     private var quiesceWaiters: [CheckedContinuation<Void, Never>] = []
 
@@ -208,8 +225,13 @@ actor StatePoller {
         })
     }
 
-    /// Start the background polling loop.
-    func start() {
+    /// Start the background polling loop. A `stop()` under way owns the old loop until that loop
+    /// has ended (#1565, review of #1672), so a new loop never runs alongside the old one.
+    func start() async {
+        while let old = pollingTask, old.isCancelled {
+            await old.value
+            if pollingTask == old { pollingTask = nil }
+        }
         stopped = false
         guard pollingTask == nil else {
             Log.warn("StatePoller already running", subsystem: "poller")
@@ -228,10 +250,12 @@ actor StatePoller {
         // the loop does not cover a cycle owned by an external `refreshNow`, and that cycle would
         // otherwise hand off a fresh drain -- uncancelled, because it did not exist when stop ran.
         stopped = true
+        resolveTracksWaiters(committed: false)
         task?.cancel()
-        pollingTask = nil
-        // Wait for the cancelled task to complete its current cycle
+        // Wait for the cancelled task to complete its current cycle. `pollingTask` keeps naming
+        // it until then, so a concurrent `start()` waits for it instead of starting beside it.
         await task?.value
+        if let task, pollingTask == task { pollingTask = nil }
         // The drain runs as its own task so the caller that starts a cycle is not billed for
         // everyone else's; without awaiting it, AX polling outlives a `stop()` that documents
         // itself as waiting for the current cycle. Cancel first, or a steady stream of nudges
@@ -250,6 +274,7 @@ actor StatePoller {
 
     func stopImmediately() {
         stopped = true
+        resolveTracksWaiters(committed: false)
         pollingTask?.cancel()
         pollingTask = nil
         drainTask?.cancel()
@@ -545,6 +570,12 @@ actor StatePoller {
             // check and `runCoalescedCycle`'s — still holds.
             if !cycleInProgress, !runtime.mutationInFlight(),
                !Self.backgroundTickYields(to: runtime.keyboardFocus()) {
+                // #1565: a background cycle is this server's own load on Logic, so no request's
+                // CPU baseline window may include it (`LogicCPUObserver`).
+                // A wake that arrived before this tick is served by this cycle.
+                wakePending = false
+                LogicCPUObserver.shared.beginBackgroundWork()
+                defer { LogicCPUObserver.shared.endBackgroundWork() }
                 // #1565: the periodic transport read reuses its located control bar.
                 _ = await AXLogicProElements.PeriodicRead.$active.withValue(true) {
                     await runCoalescedCycle(yieldingToTextEditing: true)
@@ -566,8 +597,9 @@ actor StatePoller {
             do {
                 // Route through runtime.sleep so tests can drive this loop at
                 // sub-millisecond cadence. CancellationError breaks the loop
-                // identically to the direct Task.sleep path.
-                try await runtime.sleep(intervalNs)
+                // identically to the direct Task.sleep path. A passive track read can end the
+                // sleep early (#1565); the next tick still applies every guard above.
+                try await sleepUntilWoken(intervalNs)
             } catch {
                 break
             }
@@ -575,6 +607,100 @@ actor StatePoller {
 
         Log.info("AX Supplementary Poller loop exited", subsystem: "poller")
     }
+
+    /// Sleeps `ns`, or less if `wakeForPassiveRead` arrives. Throws when the sleep throws.
+    ///
+    /// Both halves live in one task group and the group ends this sleep's waker itself, by token,
+    /// on every exit: no cancellation handler, no unstructured task, nothing that outlives the
+    /// sleep or can end the next one.
+    private func sleepUntilWoken(_ ns: UInt64) async throws {
+        if wakePending { wakePending = false; return }
+        let sleep = runtime.sleep
+        nextSleepToken &+= 1
+        let token = nextSleepToken
+        defer { endedSleeps.remove(token) }
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            group.addTask { try await sleep(ns) }
+            group.addTask { await self.waitForWake(token) }
+            do {
+                _ = try await group.next()
+            } catch {
+                self.endSleep(token)
+                throw error
+            }
+            self.endSleep(token)
+            group.cancelAll()
+        }
+    }
+
+    private func waitForWake(_ token: UInt64) async {
+        await withCheckedContinuation { continuation in
+            if wakePending || endedSleeps.contains(token) {
+                wakePending = false
+                continuation.resume()
+            } else {
+                loopWakes[token] = continuation
+            }
+        }
+    }
+
+    /// Ends the waker of sleep `token` only. If it has not parked yet, it returns when it does.
+    private func endSleep(_ token: UInt64) {
+        if let continuation = loopWakes.removeValue(forKey: token) {
+            continuation.resume()
+        } else {
+            endedSleeps.insert(token)
+        }
+    }
+
+    /// #1565: a passive `logic://tracks` read of a stale snapshot. Wakes the background loop
+    /// (never a cycle of its own, never a second cycle while one runs) and waits up to `timeoutNs`
+    /// for the next track commit. Returns whether one landed. The loop's guards decide whether the
+    /// woken tick runs a cycle at all.
+    func awaitPassiveTracksRefresh(timeoutNs: UInt64) async -> Bool {
+        guard pollingTask != nil, !stopped else { return false }
+        let id = UUID()
+        let timer = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: timeoutNs)
+            await self?.expireTracksWaiter(id)
+        }
+        defer { timer.cancel() }
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                tracksCommitWaiters[id] = continuation
+                wakeForPassiveRead()
+            }
+        } onCancel: {
+            Task { await self.expireTracksWaiter(id) }
+        }
+    }
+
+    /// Ends a sleeping loop's sleep; a loop between cycle and sleep skips its next sleep. A cycle
+    /// under way is left alone: its track commit, if still to come, serves the waiter.
+    private func wakeForPassiveRead() {
+        guard !cycleInProgress else { return }
+        if loopWakes.isEmpty {
+            wakePending = true
+        } else {
+            // Ending a cancelled loop's sleep only lets it exit; the live loop's sleep is among these.
+            let parked = loopWakes
+            loopWakes = [:]
+            for continuation in parked.values { continuation.resume() }
+        }
+    }
+
+    private func expireTracksWaiter(_ id: UUID) {
+        tracksCommitWaiters.removeValue(forKey: id)?.resume(returning: false)
+    }
+
+    private func resolveTracksWaiters(committed: Bool = true) {
+        let waiters = tracksCommitWaiters
+        tracksCommitWaiters = [:]
+        for waiter in waiters.values { waiter.resume(returning: committed) }
+    }
+
+    /// Waiters still parked; for tests.
+    var passiveTracksWaiterCount: Int { tracksCommitWaiters.count }
 
     /// No tool call or resource read for this long counts as idle.
     static let idleAfterSeconds: TimeInterval = 30
@@ -837,7 +963,8 @@ actor StatePoller {
             // `applyTracks`, not `updateTracks`: the answer must come from inside the cache.
             // Comparing revisions out here needs a second actor call, and another writer to this
             // section can advance it in that window and be credited to this poll.
-            let applied = await cache.applyTracks(tracks, ifCurrent: tracksVersion)
+            // One cache turn for rows, document state and occlusion (#1565, review of #1672).
+            let applied = await cache.applyTrackObservation(tracks, ifCurrent: tracksVersion)
             tracksReady = PollOutcome(readable: true, applied: applied)
         } else {
             tracksReady = await poll(
@@ -845,7 +972,7 @@ actor StatePoller {
                 section: .tracks,
                 axChannel: axChannel, cache: cache, as: [TrackState].self
             ) { cache, tracks, observed in
-                await cache.applyTracks(tracks, ifCurrent: observed)
+                await cache.applyTrackObservation(tracks, ifCurrent: observed)
             }
             if Self.helpReadsStopped { return yieldCycle(cacheKeys) }
         }
@@ -889,6 +1016,11 @@ actor StatePoller {
                 cacheKeys.append(.document)
             }
         }
+
+        // #1565: a passive tracks read woken by this cycle resumes only now, after the rows,
+        // the document state and the occlusion flag they belong with have all been written, so
+        // it can never pair new rows with the previous cycle's `ax_occluded`.
+        if tracksReady.applied { resolveTracksWaiters() }
 
         guard hasDocument else {
             return await finishPoll(cacheKeys, yieldingToTextEditing: yieldingToTextEditing)

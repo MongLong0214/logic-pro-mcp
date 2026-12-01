@@ -45,6 +45,11 @@ for line in sys.stdin:
         answered += 1
         if mode == "error":
             out = {"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32602, "message": "fake read error"}}
+        elif mode == "cpu-fields":
+            body = {"error": "operation_timeout", "logic_cpu_percent_before_read": None,
+                    "logic_cpu_percent_before_read_reason": "window_too_short",
+                    "logic_cpu_percent_at_deadline": 102.9}
+            out = {"jsonrpc": "2.0", "id": msg["id"], "result": {"contents": [{"text": json.dumps(body)}]}}
         elif mode == "recorded":
             body = {"source": "ax_live", "read_timing": json.loads(recorded)}
             out = {"jsonrpc": "2.0", "id": msg["id"], "result": {"contents": [{"text": json.dumps(body)}]}}
@@ -117,6 +122,13 @@ with tempfile.TemporaryDirectory() as tmp:
     case("a server that exits mid-run keeps the reads before it in --json",
          proc.returncode == 1 and len(rows) == 2 and rows[0].get("source") == "ax_live"
          and "disconnected" in rows[1], (proc.returncode, rows))
+
+    proc, record = run("cpu-fields", tmp)
+    row = record.get("reads", [{}])[0]
+    case("the timeout CPU figures and their reasons are recorded",
+         "logic_cpu_percent_before_read" in row and row["logic_cpu_percent_before_read"] is None
+         and row.get("logic_cpu_percent_before_read_reason") == "window_too_short"
+         and row.get("logic_cpu_percent_at_deadline") == 102.9, row)
 
     proc, record = run("ok", tmp)
     case("a normal reply exits 0", proc.returncode == 0, (proc.returncode, proc.stdout, proc.stderr))
