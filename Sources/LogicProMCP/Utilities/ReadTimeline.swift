@@ -91,6 +91,26 @@ final class ReadTimeline: @unchecked Sendable {
         return out
     }
 
+    /// #1565: what a timed-out read's own timeline says its time went to, as the first likely cause,
+    /// or nil when the timeline shows nothing past the start of the work (then nothing is measured).
+    /// A read still waiting for `AccessibilityChannel` names the operation holding it and for how
+    /// long; otherwise the read names the phase it was in and how long it had run.
+    static func measuredCause(_ timing: [String: Any]) -> String? {
+        guard let last = (timing["phases"] as? [[Any]])?.last, last.count == 2,
+              let phase = last[0] as? String, let at = last[1] as? Double,
+              !["read_start", "work_started"].contains(phase),
+              let elapsed = timing["elapsed_ms"] as? Double else { return nil }
+        if phase.hasPrefix("ax_actor_wait:"),
+           let holder = (timing["ax_actor_holder_now"] ?? timing["ax_actor_holder_at_wait"]) as? [String: Any],
+           let operation = holder["operation"] as? String,
+           let held = holder["held_ms"] as? Double {
+            let owner = holder["owner"] as? String == "poller" ? "the background poller's" : "another request's"
+            return "Measured: the read was waiting for the Accessibility channel, held by \(owner) "
+                + "\(operation) for \(Int(held.rounded())) ms"
+        }
+        return "Measured: the read was in phase \(phase) for \(Int((elapsed - at).rounded())) ms when the deadline fired"
+    }
+
     /// One stderr line for a read; the reporter can capture it without reading the body.
     func logLine(uri: String, outcome: String) -> String {
         let snap = snapshot()

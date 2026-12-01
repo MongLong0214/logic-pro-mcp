@@ -47,6 +47,83 @@ struct Issue1565ReadPhaseTimingTests {
         #expect(try #require(now["in_progress"] as? Bool))
     }
 
+    /// The 3.20.1 retest's timeout reply read `logic_cpu_percent: 102.9` and told the reporter to
+    /// close a Browser that was not open; the CPU was the server's own reads. A timeout whose timeline
+    /// shows the poller holding the channel names that first, and the CPU without the Browser.
+    @Test("a timeout the poller caused names the poller first and no Browser")
+    func measuredCauseComesFirst() async throws {
+        let mixerEntered = Flag()
+        let channel = AccessibilityChannel(runtime: makeRuntime(mixerStates: { _ in
+            mixerEntered.set()
+            Thread.sleep(forTimeInterval: 0.2837)
+            return (nil, false)
+        }))
+        let poller = Task {
+            await AXActorOccupancy.$owner.withValue("poller") {
+                _ = await channel.readMixerStates(stoppingWhen: { false })
+            }
+        }
+        while !mixerEntered.isSet { try await Task.sleep(nanoseconds: 1_000_000) }
+
+        let result = try await LogicProServer.runResourceReadWithDeadline(
+            uri: "logic://transport/state", deadlineOverride: 0.12,
+            livenessProbe: { LogicLiveness(windowOnScreen: true, cpuPercent: 102.9) }
+        ) {
+            _ = await channel.execute(operation: "transport.get_state", params: [:])
+            return ReadResource.Result(contents: [])
+        }
+        await poller.value
+
+        let text = try #require(result.contents.first?.text)
+        let body = try #require(sharedJSONObject(text))
+        let causes = try #require(body["likely_causes"] as? [String])
+        let first = try #require(causes.first)
+        #expect(first.contains("poller"))
+        #expect(first.contains("mixer.read_mixer_states"))
+        #expect(!causes.contains { $0.contains("Browser") })
+        // The CPU reading stays, after the measured cause.
+        #expect(causes.count == 2)
+        let cpuCause = try #require(causes.last)
+        #expect(cpuCause.contains("102.9"))
+    }
+
+    @Test("a timeout the timeline cannot attribute keeps the CPU cause with the Browser hint")
+    func unattributedTimeoutKeepsBrowserHint() throws {
+        let timeline = ReadTimeline(startNs: 0)
+        timeline.record("read_start", atNs: 0)
+        timeline.record("work_started", atNs: 100_000)
+        let result = LogicProServer.resourceReadTimeoutResult(
+            uri: "logic://transport/state", seconds: 25,
+            liveness: LogicLiveness(windowOnScreen: true, cpuPercent: 102.9),
+            timing: timeline.snapshot(nowNs: 25_000_000_000)
+        )
+        let text = try #require(result.contents.first?.text)
+        let body = try #require(sharedJSONObject(text))
+        #expect(body["likely_causes"] as? [String] == [LogicLivenessProbe.saturatedMessage])
+    }
+
+    @Test("a timeout inside a phase names the phase and how long it ran, before the off-Space cause")
+    func phaseCauseComesBeforeOffSpace() throws {
+        let ms: UInt64 = 1_000_000
+        let timeline = ReadTimeline(startNs: 0)
+        timeline.record("read_start", atNs: 0)
+        timeline.record("work_started", atNs: 1 * ms)
+        timeline.record("control_bar_census", atNs: 5 * ms)
+        let result = LogicProServer.resourceReadTimeoutResult(
+            uri: "logic://transport/state", seconds: 25,
+            liveness: LogicLiveness(windowOnScreen: false, cpuPercent: 12),
+            timing: timeline.snapshot(nowNs: 25_005 * ms)
+        )
+        let text = try #require(result.contents.first?.text)
+        let body = try #require(sharedJSONObject(text))
+        let causes = try #require(body["likely_causes"] as? [String])
+        #expect(causes.count == 2)
+        let phaseCause = try #require(causes.first)
+        #expect(phaseCause.contains("control_bar_census"))
+        #expect(phaseCause.contains("25000"))
+        #expect(causes.last == LogicLivenessProbe.windowOffSpaceMessage)
+    }
+
     @Test("the measured en-US wait is attributed to the poller's Mixer read")
     func measuredWaitAttribution() throws {
         let ms: UInt64 = 1_000_000

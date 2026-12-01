@@ -1195,8 +1195,9 @@ actor LogicProServer {
         uri: String, seconds: Double, liveness: LogicLiveness = .unavailable,
         timing: [String: Any]? = nil
     ) -> ReadResource.Result {
-        var measured = liveness.fields
         // #1565: the phase the read had reached when the deadline fired, and what held the channel.
+        // What the timeline attributes is the first likely cause; Logic's CPU and Space follow it.
+        var measured = liveness.fields(measured: timing.flatMap(ReadTimeline.measuredCause))
         if let timing { measured["read_timing"] = timing }
         let body = HonestContract.encodeStateC(
             error: .operationTimeout,
