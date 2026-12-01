@@ -246,7 +246,8 @@ non-zero on `failed` (1) and `held` (3).
   `skipped`. `--dry-run` does every read and local computation and pushes, opens, dispatches, tags,
   merges and deploys nothing. `land` takes the cut pull request from `release/vX.Y.Z`; `--pr N` names another.
 - **Cut.** Moves `## [Unreleased]` into `## [X.Y.Z] — date` (refusing an empty one, and leaving the
-  placeholder line `Issue425ContractTests` needs), bumps every file that pins the previous version,
+  placeholder line `Issue425ContractTests` needs), bumps every file that pins the previous version (not a Swift `//` comment that names it as history, and not
+  `publishedVersion == "X"` in `VersionConsistencyTests.swift`, which the metadata stage moves after publication),
   runs the build, the serial tests of every file that reads CHANGELOG/README/version/docs, and the CI doc
   checks, then opens the pull request. Explanatory prose (a "supersedes" line, a known-limit that was fixed) is not
   generated; commit it to the release branch before `land`.

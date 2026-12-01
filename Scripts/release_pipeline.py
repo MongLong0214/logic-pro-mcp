@@ -259,6 +259,28 @@ def grep_files(root, needle, paths, tree=None):
     return {line.split(":", 1)[1] if tree else line for line in out if line.strip()}
 
 
+def historical_line(path, line):
+    """A line the cut leaves alone even though it names the previous version.
+
+    A Swift `//` comment says what an earlier release did ("3.20.1 labelled a stale snapshot ..."), so it is
+    history. `publishedVersion == "X"` pins the last *published* release, which the metadata stage moves after
+    publication; at the cut it still is the previous version."""
+    return path.endswith(".swift") and (line.lstrip().startswith("//") or "publishedVersion ==" in line)
+
+
+def map_pins(path, text, change):
+    return "".join(line if historical_line(path, line) else change(line) for line in text.splitlines(keepends=True))
+
+
+def names_pin(root, path, old, tree):
+    """Whether `path` names `old` on a line the cut would change."""
+    if tree:
+        text = git(["show", f"{tree}:{path}"], str(root)).stdout
+    else:
+        text = (Path(root) / path).read_text(encoding="utf-8")
+    return any(old in line and not historical_line(path, line) for line in text.splitlines())
+
+
 def discover(root, old, old_date, tree=None):
     """{path: kinds} for every file the cut edits, found from the previous version string and date.
 
@@ -268,7 +290,7 @@ def discover(root, old, old_date, tree=None):
     """
     found = {}
     for path in grep_files(root, old, ["."], tree):
-        if not path.startswith(HISTORICAL):
+        if not path.startswith(HISTORICAL) and names_pin(root, path, old, tree):
             found.setdefault(path, set()).add("matrix" if path.endswith("VersionConsistencyTests.swift") else "replace")
     for path in grep_files(root, f"{old_date}T00:00:00Z", ["Sources", "Tests"], tree):
         found.setdefault(path, set()).add("stamp")
@@ -302,10 +324,13 @@ def readme_cut(text, old, new):
     text = row.sub(rf"\g<1>{new}\2, not yet published\4", text, count=1)
     text, sentence = re.subn(rf"(The source is at ){re.escape(old)}(, which is not published yet)", rf"\g<1>{new}\2", text)
     if sentence == 0:
-        # Published form: `vP` is the current published stable. The Formula and `server.json` name it, ...
+        # Published form: `vP` is the current published stable[ on Homebrew, ...]. [The source is at OLD.] The Formula
+        # and `server.json` name it / `vP`, ... The generated form has no "source" sentence and says "it"; the
+        # hand-written one after publication names where it is published and says "The source is at OLD.".
         text, sentence = re.subn(
-            r"^(`v([0-9.]+)` is the current published stable\.) (The Formula and `server\.json` name it,)",
-            rf"\1 The source is at {new}, which is not published yet. \3", text, count=1, flags=re.M)
+            rf"^(`v[0-9.]+` is the current published stable[^.\n]*\.) (?:The source is at {re.escape(old)}\. )?"
+            r"(The Formula and `server\.json` name )",
+            rf"\1 The source is at {new}, which is not published yet. \2", text, count=1, flags=re.M)
     if sentence != 1:
         raise Stop("failed", "README published-stable paragraph not found")
     return text
@@ -339,9 +364,9 @@ def apply_cut(root, ctx, old, old_date, tree=None):
         text = target.read_text(encoding="utf-8")
         new = text
         if "replace" in kinds:
-            new = replace_version(new, old, ctx.ver)
+            new = map_pins(path, new, lambda line: replace_version(line, old, ctx.ver))
         if "matrix" in kinds:
-            new = matrix_version(new, old, ctx.ver)
+            new = map_pins(path, new, lambda line: matrix_version(line, old, ctx.ver))
         if "stamp" in kinds:
             new = new.replace(f"{old_date}T00:00:00Z", f"{ctx.date}T00:00:00Z")
         if "readme" in kinds:
@@ -1048,9 +1073,10 @@ def readme_published(text, old, new):
         (rf"(\| Server version \| {re.escape(new)} \(`ServerConfig\.serverVersion`\))(?:, not yet published)?( \|)", r"\1\2"),
         (rf"\*\*Current published stable\*\*: \[`v{re.escape(old)}`\]\((\S+?)/tag/v{re.escape(old)}\)",
          rf"**Current published stable**: [`v{new}`](\1/tag/v{new})"),
-        (rf"^`v{re.escape(old)}` is the current published stable\..*$",
-         f"`v{new}` is the current published stable. The Formula and `server.json` name it, and the installer URLs "
-         f"below pin it. The {new} installer line is also in [docs/SETUP.md](docs/SETUP.md)."),
+        # Keeps a "on Homebrew, the MCP registry and GitHub" qualifier when the line has one.
+        (rf"^`v{re.escape(old)}` is the current published stable(?P<where>[^.\n]*)\..*$",
+         lambda m: f"`v{new}` is the current published stable{m.group('where')}. The Formula and `server.json` name it, "
+                   f"and the installer URLs below pin it. The {new} installer line is also in [docs/SETUP.md](docs/SETUP.md)."),
         (rf"/v{re.escape(old)}/Scripts/install\.sh", f"/v{new}/Scripts/install.sh"),
         (rf"names the published registry release \(`v{re.escape(old)}`\)", f"names the published registry release (`v{new}`)"),
     ]
@@ -1058,6 +1084,15 @@ def readme_published(text, old, new):
         text, count = re.subn(pattern, replacement, text, flags=re.M)
         if count == 0 and index != 1:
             raise Stop("failed", f"README published-stable wording not found: {pattern[:50]}")
+    return text
+
+
+def pin_published_version(text, old, new):
+    """VersionConsistencyTests' `#expect(publishedVersion == "OLD")`, the one literal the cut leaves at the
+    previous version (`historical_line`) and publication moves."""
+    text, count = re.subn(rf'(#expect\(publishedVersion == ")' + re.escape(old) + '(")', rf"\g<1>{new}\2", text)
+    if count != 1:
+        raise Stop("failed", f'VersionConsistencyTests `publishedVersion == "{old}"` pin not found exactly once')
     return text
 
 
@@ -1117,7 +1152,8 @@ def metadata_complete(ctx, formula, server, readme):
         return False
     if formula_version(formula) != ctx.ver or server.get("version") != ctx.ver or not sha \
             or release_url != f"https://github.com/{REPO}/releases/tag/{ctx.version}" \
-            or f"published_stable-v{ctx.ver}-" not in readme or f"`{ctx.version}` is the current published stable." not in readme:
+            or f"published_stable-v{ctx.ver}-" not in readme \
+            or not re.search(rf"`{re.escape(ctx.version)}` is the current published stable[^.\n]*\.", readme):
         return False
     try:
         return verify_release(ctx, require_latest=False) == sha.group(1)
@@ -1145,10 +1181,7 @@ def stage_metadata(ctx):
         run(["python3", "Scripts/sync-server-json-version.py", ctx.version], cwd=wt)
         (path / "README.md").write_text(readme_published((path / "README.md").read_text(), old, ctx.ver), encoding="utf-8")
         test = path / "Tests/LogicProMCPTests/VersionConsistencyTests.swift"
-        text, count = re.subn(rf'(#expect\(publishedVersion == ")' + re.escape(old) + '(")', rf"\g<1>{ctx.ver}\2", test.read_text())
-        if count != 1:
-            raise Stop("failed", "VersionConsistencyTests publishedVersion pin not found")
-        test.write_text(text, encoding="utf-8")
+        test.write_text(pin_published_version(test.read_text(), old, ctx.ver), encoding="utf-8")
         return ["Formula/logic-pro-mcp.rb", "server.json", "README.md", test.relative_to(path).as_posix()]
 
     def checks(wt):
