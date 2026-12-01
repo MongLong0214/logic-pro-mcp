@@ -1,0 +1,99 @@
+{
+  "schema": 3,
+  "id": "2026-11-30-logic13-export-sidebar-rebuilds-on-volume-selection",
+  "date": "2026-11-30",
+  "subject": "Logic 13 export panel in List view: selecting the volume row in the sidebar replaces the sidebar's row elements, so the written row is destroyed and the selection holds a new row with the same volume name",
+  "question": "Why does stem export in List view refuse with stem_destination_volume_root_not_confirmed when the destination must be reached through the volume in the sidebar?",
+  "verdict": "works",
+  "issues": [
+    1553
+  ],
+  "surface": "project.export",
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "ko-KR",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "reverify": {
+    "kind": "manual",
+    "command": "On a disposable copy of a one-region project with Logic 13, run logic_project export_run with artifacts [stem] and confirmed true into an empty folder with the export panel in Column view, then switch the panel to List view (View Options item cmdViewAsList:), cancel, and run export_run again into a new empty sibling folder. Repeat three times. While each List-view run is in progress, poll the sidebar outline's AXSelectedRows and the AXRole of its volume row from another process.",
+    "expected": "Each List-view run writes the stem file into the requested folder (state B stem_subject_file_binding_unestablished, as in Column view). The polled volume row answers kAXErrorInvalidUIElement shortly after the sidebar write and the selection holds the outline's single row with the exact volume name. Before the fix the same List-view runs refuse with stem_destination_volume_root_not_confirmed:<volume>:/ and write nothing.",
+    "cost": "A disposable project copy and empty output folders; no save."
+  },
+  "depends": [
+    "Sources/LogicProMCP/Projects/ProjectStemExportPanelDriver.swift:selectVolumeRoot",
+    "Sources/LogicProMCP/Projects/ProjectStemExportPanelDriver.swift:waitsForSidebarSelection"
+  ],
+  "evidence": [],
+  "method": "Ran export_run against a release build of main (5fd1d31a) in List and Column view, then repeated List-view runs that each followed a Column-view export, with the server's sidebar step instrumented in a temporary build and the sidebar outline polled every 50 ms from a separate process. Then ran the same sequence on the fixed release build.",
+  "observations": [
+    {
+      "what": "List view, run after a Column-view export (the browser lists only the previous destination's contents, so the destination is reached through the sidebar)",
+      "runs_main_release_build": 2,
+      "runs_main_with_logging_only": 3,
+      "refused": 5,
+      "error": "stem_destination_volume_root_not_confirmed:Macintosh HD:/",
+      "bounce_fired": false
+    },
+    {
+      "what": "main release build, List view, other runs",
+      "runs": 4,
+      "wrote_expected_file": 3,
+      "panel_not_observed_after_axpick": 1,
+      "note": "two followed a refused List-view run, which leaves the browser listing the volume root; one followed a successful List-view export and its route was not recorded"
+    },
+    {
+      "what": "main release build, Column view",
+      "runs": 7,
+      "wrote_expected_file": 6,
+      "panel_not_observed_after_axpick": 1
+    },
+    {
+      "what": "server trace of the sidebar step in a refused List-view run",
+      "sidebar_write_status": "success",
+      "selected_rows_reads": 88,
+      "selected_rows_count": 1,
+      "selected_row_equals_written_row": false
+    },
+    {
+      "what": "sidebar outline polled from a separate process during the same step",
+      "sidebar_rows_before": 19,
+      "sidebar_rows_after": 20,
+      "written_row_role_status_after": -25202,
+      "selected_row_is_only_exact_volume_name_row": true,
+      "time_to_invalid_ms": 60
+    },
+    {
+      "what": "the same sidebar write made from a separate process on a panel that was already open",
+      "trials": 3,
+      "written_row_still_selected": 3
+    },
+    {
+      "what": "fixed build, List view, run after an export that left the browser inside its destination",
+      "runs": 3,
+      "sidebar_rebuilt": 3,
+      "wrote_expected_file": 3
+    },
+    {
+      "what": "fixed build, Column view",
+      "runs": 4,
+      "wrote_expected_file": 3,
+      "panel_not_observed_after_axpick": 1
+    }
+  ],
+  "conclusion": "In List view the export panel lists only the browsed directory, so a destination outside it is reached by selecting the volume in the sidebar. That write makes the sidebar replace its row elements: the written row is destroyed and the selection holds a new row. Confirming by identity with the destroyed row could never succeed. The fix re-resolves the row only when the written row answers kAXErrorInvalidUIElement, using the rule that chose it (exactly one row of the same outline with the exact volume name), and still requires the selection to contain it and the browser to list the volume root.",
+  "limits": [
+    "One Logic 13.0 build 7801 host, ko-KR, startup volume only. The reporter's external volume and Logic 12.4 were not run.",
+    "One main-build List-view run that followed a successful List-view export wrote its file; whether it used the sidebar and whether the sidebar rebuilt was not recorded, so the rebuild is shown for every measured sidebar step that followed a Column-view export and for the three fixed-build runs, not for every sidebar step.",
+    "The sidebar write did not rebuild the sidebar when made from a separate process on an already open panel; why the server's write does was not established.",
+    "stem_export_panel_not_observed_after_axpick appeared in both views on main and on the fixed build; it occurs before the destination step and is not addressed here.",
+    "Icon and Gallery views were not measured.",
+    "The evidence files are retained under the author's cache and are not committed."
+  ],
+  "supersedes": null,
+  "canon_not_applicable": {
+    "reason": "This record measures runtime Accessibility element identity and selection in the export panel's sidebar. It adds no Apple label vocabulary and claims no string-corpus value."
+  }
+}

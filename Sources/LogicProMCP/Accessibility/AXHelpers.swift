@@ -380,6 +380,13 @@ enum AXHelpers {
         return raw.map { value in
             guard let value else { return .absent }
             guard CFGetTypeID(value) == CFArrayGetTypeID() else { return .malformed }
+            // A member that is not an AXUIElement is a malformed payload, not an
+            // element to decode (decodeChildrenArray bit-casts blindly).
+            let array = unsafeDowncast(value, to: CFArray.self)
+            for index in 0..<CFArrayGetCount(array) {
+                let item = unsafeBitCast(CFArrayGetValueAtIndex(array, index), to: CFTypeRef.self)
+                guard CFGetTypeID(item) == AXUIElementGetTypeID() else { return .malformed }
+            }
             return .elements(decodeChildrenArray(value))
         }
     }
