@@ -160,8 +160,12 @@ def run(binary, reads, gap, timeout_s=None):
                     except (KeyError, IndexError, TypeError, ValueError):
                         body = {}
                     if isinstance(body, dict):
+                        # `logic_cpu_percent` is kept for replies from builds before #1672.
                         for key in ("source", "error", "fetched_at", "read_timing",
-                                    "logic_cpu_percent", "likely_causes"):
+                                    "logic_cpu_percent",
+                                    "logic_cpu_percent_before_read", "logic_cpu_percent_before_read_reason",
+                                    "logic_cpu_percent_at_deadline", "logic_cpu_percent_at_deadline_reason",
+                                    "likely_causes"):
                             if key in body:
                                 row[key] = body[key]
                 rows.append(row)

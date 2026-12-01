@@ -109,6 +109,22 @@ struct Issue1565CacheLabelsTests {
         }
     }
 
+    /// Review (#1672): the AX reader stamps the title when it reads it; the poller may commit the
+    /// record seconds later. Freshness is the observation's age, not the commit's.
+    @Test("a project title observed 7 s before its commit is labelled by its observation")
+    func projectObservationAgeNotCommitAge() async throws {
+        let cache = StateCache()
+        var info = ProjectInfo(name: "Fixture")
+        info.lastUpdated = Date().addingTimeInterval(-7)   // AX title read 7 s ago
+        await cache.updateProject(info)                     // committed now
+        await cache.updateTracks([TrackState(id: 0, name: "Drums", type: .audio)])  // fresh count
+        let reply = try body(await ResourceHandlers.read(
+            uri: "logic://project/info", cache: cache, router: ChannelRouter(), fileReader: fileReader()
+        ))
+        #expect(reply["source"] as? String == "cache")
+        #expect((reply["cache_age_sec"] as? Double ?? 0) >= 7)
+    }
+
     @Test("the label and the age on the wire come from one clock reading")
     func labelAndAgeAgree() throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
@@ -125,7 +141,7 @@ struct Issue1565CacheLabelsTests {
         }
     }
 
-    @Test("a marker read never pairs rows with another commit's timestamp or readability")
+    @Test("a marker read never pairs rows with another commit's fetched_at")
     func markerReadIsOneSnapshot() async throws {
         let cache = StateCache()
         let written = WrittenMarkers()

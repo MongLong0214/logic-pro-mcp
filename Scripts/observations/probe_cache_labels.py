@@ -29,6 +29,16 @@ USAGE = "usage: probe_cache_labels.py <path to LogicProMCP> <out.jsonl> [IDLE] [
 
 
 def main(argv):
+    proc_box = []
+    try:
+        return _run(argv, proc_box)
+    finally:
+        for proc in proc_box:
+            if proc.poll() is None:
+                proc.kill()
+
+
+def _run(argv, proc_box):
     if len(argv) < 3:
         print(USAGE, file=sys.stderr)
         return 2
@@ -40,14 +50,17 @@ def main(argv):
     with open(out_path + ".server.stderr", "w") as server_stderr:
         proc = subprocess.Popen([binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=server_stderr, env=env)
+    proc_box.append(proc)
     replies = queue.Queue()
 
     def pump():
         for line in proc.stdout:
             try:
-                replies.put(json.loads(line))
+                frame = json.loads(line)
             except ValueError:
-                continue
+                frame = None
+            # Every frame goes through; `call` decides what is a reply.
+            replies.put(frame)
 
     threading.Thread(target=pump, daemon=True).start()
     pending = {}
@@ -74,8 +87,14 @@ def main(argv):
                 if proc.poll() is not None and replies.empty():
                     return None, time.monotonic() - sent, f"server exited with code {proc.returncode}"
                 continue
-            if "id" in message:
-                pending[message["id"]] = message
+            # A frame that is not an object, or whose id is not a plain int or string, is not a
+            # reply to anything this probe sent; it is skipped, never indexed.
+            if not isinstance(message, dict):
+                continue
+            frame_id = message.get("id")
+            if isinstance(frame_id, bool) or not isinstance(frame_id, (int, str)):
+                continue
+            pending[frame_id] = message
         return None, time.monotonic() - sent, f"no reply within {timeout_s:.0f} s"
 
     failures = 0
@@ -106,6 +125,8 @@ def main(argv):
                 row["failure"] = problem
             elif "error" in message:
                 row["failure"] = {"jsonrpc_error": message["error"]}
+            elif not isinstance(message.get("result"), dict):
+                row["failure"] = "malformed result: no result object"
             else:
                 body = None
                 try:

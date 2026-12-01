@@ -112,6 +112,88 @@ struct Issue1565PassiveTracksRefreshTests {
         #expect(log.count(.window) == 1, "AX work started after the expired read")
     }
 
+    /// Review (#1672): a finished sleep's cleanup must not end the next sleep. Three ticks whose
+    /// sleeps simply expire run exactly three cycles.
+    @Test("sleeps that expire on their own run one cycle per tick and no more")
+    func expiringSleepsRunOneCyclePerTick() async {
+        let log = Harness.ReadLog()
+        let sleeps = Counter()
+        let ended = Flag()
+        let poller = Harness.makePoller(log: log, focus: { .notTextEditing }, sleep: { _ in
+            sleeps.bump()
+            if sleeps.value >= 3 { ended.set(); throw CancellationError() }
+            await Task.yield()
+        })
+        await poller.start()
+        await Self.until("the third sleep", { ended.isSet })
+        await poller.stop()
+        #expect(log.count(.window) == 3, "\(log.count(.window)) cycles ran in 3 ticks")
+    }
+
+    @Test("a wake, a stop and a restart leave no waiter and no hang")
+    func wakeStopRestart() async {
+        let log = Harness.ReadLog()
+        let sleeps = Counter()
+        let poller = Harness.makePoller(log: log, focus: { .notTextEditing }, sleep: Self.countingSleep(sleeps))
+        await poller.start()
+        guard await Self.until("the start-up cycle to end", { sleeps.value >= 1 }) else { await poller.stop(); return }
+        #expect(await poller.awaitPassiveTracksRefresh(timeoutNs: 20_000_000_000))
+        await poller.stop()
+        await poller.start()
+        guard await Self.until("the restarted loop to sleep", { sleeps.value >= 3 }) else { await poller.stop(); return }
+        #expect(await poller.passiveTracksWaiterCount == 0)
+        await poller.stop()
+        #expect(log.count(.window) == 3, "start-up, woken and restarted cycles only")
+    }
+
+    /// Review (#1672): a woken reader must not see new rows with the previous cycle's occlusion.
+    @Test("a woken tracks read sees the cycle's occlusion state, not the previous one")
+    func wokenReadSeesClearedOcclusion() async {
+        let log = Harness.ReadLog()
+        let sleeps = Counter()
+        let cache = StateCache()
+        let poller = Harness.makePoller(
+            log: log, focus: { .notTextEditing }, cache: cache, sleep: Self.countingSleep(sleeps)
+        )
+        await poller.start()
+        guard await Self.until("the start-up cycle to end", { sleeps.value >= 1 }) else { await poller.stop(); return }
+        await cache.updateAXOccluded(true)   // the previous cycle saw an occluding dialog
+        let before = await cache.tracksFetchedAt
+        #expect(await poller.awaitPassiveTracksRefresh(timeoutNs: 20_000_000_000))
+        let snapshot = await cache.auditSnapshot()
+        #expect(snapshot.tracksFetchedAt > before)
+        #expect(!snapshot.axOccluded, "new rows were released with the previous cycle's ax_occluded")
+        await poller.stop()
+    }
+
+    /// The reporter's freeze: a cycle held AFTER its track walk (here at the Mixer read). A read
+    /// arriving then gets no second cycle; its wait ends and nothing is left queued.
+    @Test("a read during a cycle held after its track walk queues no second cycle")
+    func cycleHeldAfterTrackWalk() async {
+        let log = Harness.ReadLog()
+        let entered = Flag()
+        let sleeps = Counter()
+        let release = DispatchSemaphore(value: 0)
+        let poller = Harness.makePoller(
+            log: log, focus: { .notTextEditing },
+            mixerState: { entered.set(); release.wait(); return .success("[]") },
+            sleep: Self.countingSleep(sleeps)
+        )
+        await poller.start()
+        guard await Self.until("the start-up cycle to reach its Mixer read", { entered.isSet }) else {
+            release.signal(); await poller.stop(); return
+        }
+        #expect(log.count(.tracks) == 1, "the held cycle had already walked the tracks")
+        let committed = await poller.awaitPassiveTracksRefresh(timeoutNs: 200_000_000)
+        #expect(!committed)
+        #expect(await poller.passiveTracksWaiterCount == 0)
+        release.signal()
+        await Self.until("the held cycle to end", { sleeps.value >= 1 })
+        await poller.stop()
+        #expect(log.count(.window) == 1, "a second cycle was queued behind the held one")
+        #expect(log.count(.tracks) == 1)
+    }
+
     @Test("a poller that is not running answers at once, without a cycle")
     func stoppedPollerAnswersAtOnce() async {
         let log = Harness.ReadLog()

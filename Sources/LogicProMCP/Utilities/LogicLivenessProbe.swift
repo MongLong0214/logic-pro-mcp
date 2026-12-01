@@ -50,14 +50,26 @@ struct LogicLiveness: Sendable, Equatable {
             out.cpuPercentBeforeRead = nil
             out.cpuPercentBeforeReadReason = "window_and_cpu_process_differ"
         }
-        guard let deadline, let start = arrival?.sample else {
+        // The baseline describes the process seen at arrival. If the deadline cannot find that
+        // same process instance (Logic quit, or relaunched under any pid), neither figure
+        // describes the Logic the reply is about, so both are null and no CPU cause is named.
+        func invalidateBoth(_ reason: String) {
+            out.cpuPercentAtDeadlineReason = reason
+            out.cpuPercentBeforeRead = nil
+            out.cpuPercentBeforeReadReason = reason
+        }
+        guard let start = arrival?.sample else {
             out.cpuPercentAtDeadlineReason = "logic_cpu_unreadable"
             return out
         }
+        guard let deadline else {
+            invalidateBoth("logic_cpu_unreadable_at_deadline")
+            return out
+        }
         if let windowPid = pid, deadline.pid != windowPid {
-            out.cpuPercentAtDeadlineReason = "window_and_cpu_process_differ"
+            invalidateBoth("window_and_cpu_process_differ")
         } else if !deadline.sameProcess(as: start) {
-            out.cpuPercentAtDeadlineReason = "logic_process_changed"
+            invalidateBoth("logic_process_changed")
         } else {
             out.cpuPercent = LogicCPUObserver.percent(since: start, to: deadline)
         }

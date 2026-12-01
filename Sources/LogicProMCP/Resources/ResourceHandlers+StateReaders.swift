@@ -601,9 +601,13 @@ extension ResourceHandlers {
 
         var fileContributed = false
         var cacheContributedLive = false
-        let cachedProjectReferenceDate = [cached.lastUpdated, projectFetchedAt]
-            .filter { $0 > .distantPast }
-            .max()
+        // #1565: when the cached record was observed, not when it was committed. The AX reader
+        // stamps `lastUpdated` at the title read; the poller may await a document-path lookup
+        // before committing, so the commit time can be seconds later. The commit time stands in
+        // only for a record that carries no observation stamp.
+        let cachedProjectReferenceDate: Date? = cached.lastUpdated > .distantPast
+            ? cached.lastUpdated
+            : (projectFetchedAt > .distantPast ? projectFetchedAt : nil)
         var cacheContributionDates: [Date] = []
 
         // tempo

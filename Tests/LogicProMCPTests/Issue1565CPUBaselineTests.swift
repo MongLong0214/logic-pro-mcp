@@ -233,6 +233,40 @@ struct Issue1565CPUBaselineTests {
         #expect(reply["logic_cpu_percent_at_deadline"] is NSNull)
         #expect(reply["logic_cpu_percent_at_deadline_reason"] as? String == "window_and_cpu_process_differ")
     }
+
+    /// Review (#1672): a 97.4 % baseline from the process seen at arrival must not survive a
+    /// deadline that finds a relaunched Logic (same pid, new start) or no Logic at all.
+    @Test("a relaunch or quit during the request nulls both figures and names no CPU cause",
+          arguments: ["relaunched", "quit"])
+    func processGoneAtDeadlineNullsBoth(_ deadlineCase: String) async throws {
+        let second: UInt64 = 1_000_000_000
+        let sample = { (t: UInt64, c: UInt64, start: UInt64) in
+            LogicCPUObserver.Sample(timeNs: t, cpuNs: c, pid: 4242, processStartNs: start)
+        }
+        let atDeadline: LogicCPUObserver.Sample? = deadlineCase == "relaunched" ? sample(3 * second, 10, 2) : nil
+        let sampler = ScriptedCPUSampler(samples: [
+            sample(0, 0, 1), sample(second, 0, 1),           // poller cycle
+            sample(2 * second, 974_000_000, 1),               // arrival: 97.4 % over the last second
+            atDeadline, atDeadline,                           // deadline, completion
+        ])
+        let observer = LogicCPUObserver(sampler: { sampler.next() })
+        observer.beginBackgroundWork()
+        observer.endBackgroundWork()
+        let result = try await LogicProServer.runResourceReadWithDeadline(
+            uri: "logic://transport/state", deadlineOverride: 0.05,
+            livenessProbe: { LogicLiveness(windowOnScreen: true) },
+            cpuObserver: observer
+        ) {
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            return ReadResource.Result(contents: [])
+        }
+        let reply = try body(result)
+        #expect(reply["logic_cpu_percent_before_read"] is NSNull)
+        #expect(reply["logic_cpu_percent_at_deadline"] is NSNull)
+        let reason = deadlineCase == "relaunched" ? "logic_process_changed" : "logic_cpu_unreadable_at_deadline"
+        #expect(reply["logic_cpu_percent_before_read_reason"] as? String == reason)
+        #expect(reply["likely_causes"] == nil)
+    }
 }
 
 private final class ProbeCounter: @unchecked Sendable {

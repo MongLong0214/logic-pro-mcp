@@ -23,6 +23,9 @@ for line in sys.stdin:
     msg = json.loads(line)
     if "id" not in msg:
         continue
+    if mode == "null-frame":
+        sys.stdout.write("null\n")
+        sys.stdout.flush()
     if msg.get("method") == "initialize":
         if mode == "init-error":
             out = {"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32603, "message": "boom"}}
@@ -78,6 +81,16 @@ def main():
                 problems.append(f"{mode}: exit {code}, rows {rows}")
             if any("track_count" in row or "cache" in row for row in rows):
                 problems.append(f"{mode}: a failed read was recorded as data: {rows}")
+        # The typed failure is recorded as the server's typed error and hint, not as a generic
+        # malformed result.
+        code, rows = run("typed-failure", workdir)
+        expected = {"typed_error": "operation_timeout", "hint": "deadline"}
+        if not rows or not all(row.get("failure") == expected for row in rows):
+            problems.append(f"typed-failure: failure not recorded as the typed error: {rows}")
+        # A JSON `null` frame before every reply is skipped; the replies still count.
+        code, rows = run("null-frame", workdir)
+        if code != 0 or len(rows) != 11 or any("failure" in row for row in rows):
+            problems.append(f"null-frame: exit {code}, rows {rows}")
         code, rows = run("no-reply", workdir)
         tracks = [row for row in rows if row.get("uri") == "logic://tracks"]
         if code != 1 or not tracks or not all("no reply" in str(row.get("failure")) for row in tracks):

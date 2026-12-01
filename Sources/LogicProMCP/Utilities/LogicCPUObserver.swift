@@ -150,18 +150,16 @@ final class LogicCPUObserver: @unchecked Sendable {
             }
         }
         guard status == 0 else { return nil }
-        var bsd = proc_bsdinfo()
-        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
-        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &bsd, size) == size else { return nil }
-        // ri_user_time / ri_system_time are in Mach absolute time units.
+        // ri_user_time / ri_system_time / ri_proc_start_abstime are in Mach absolute time units.
+        // The counter and the process's start come from this one call, so they name one process.
         var timebase = mach_timebase_info_data_t()
         guard mach_timebase_info(&timebase) == KERN_SUCCESS, timebase.denom != 0 else { return nil }
-        let ticks = info.ri_user_time &+ info.ri_system_time
+        let toNs = { (ticks: UInt64) in ticks &* UInt64(timebase.numer) / UInt64(timebase.denom) }
         return Sample(
             timeNs: DispatchTime.now().uptimeNanoseconds,
-            cpuNs: ticks &* UInt64(timebase.numer) / UInt64(timebase.denom),
+            cpuNs: toNs(info.ri_user_time &+ info.ri_system_time),
             pid: pid,
-            processStartNs: bsd.pbi_start_tvsec &* 1_000_000_000 &+ bsd.pbi_start_tvusec &* 1_000
+            processStartNs: toNs(info.ri_proc_start_abstime)
         )
     }
 }
