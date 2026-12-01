@@ -362,11 +362,18 @@ extension AXLogicProElements {
     /// below the main arrange area that contains Play, Record, Cycle, Metronome,
     /// etc. as AXCheckBox widgets.
     static func getControlBar(runtime: Runtime = .production) -> AXUIElement? {
-        guard let window = mainWindow(runtime: runtime) else { return nil }
+        ReadTimeline.mark("main_window_resolve")
+        guard let window = mainWindow(runtime: runtime) else {
+            ReadTimeline.mark("main_window_missing")
+            return nil
+        }
         if PeriodicRead.active {
             return periodicControlBar(in: window, runtime: runtime.ax)
         }
-        return getControlBar(in: window, runtime: runtime.ax)
+        ReadTimeline.mark("control_bar_census")
+        let bar = getControlBar(in: window, runtime: runtime.ax)
+        ReadTimeline.mark(bar == nil ? "control_bar_missing" : "control_bar_located")
+        return bar
     }
 
     /// #1565: set by the background poller around its cycle. The periodic transport read must not
@@ -434,11 +441,18 @@ extension AXLogicProElements {
             // children reads remain individually available, so a failed batch is followed by an
             // independent status-bearing scalar census of the whole window. The retry still has
             // the complete-traversal bound and ambiguity refusal; no failed branch is skipped.
+            // #1565: each traversal is its own timed pass, so time between passes is not census time.
+            let batchedPass = ReadTimeline.beginWalk("control_bar_census.batched")
             let batched = AXHelpers.censusDescendantResult(
                 of: window, role: kAXGroupRole, maxDepth: 32, runtime: runtime,
                 requiresCompleteTraversal: true, batchingRoleAndChildren: true,
-                permittingRead: { !Task.isCancelled }
+                permittingRead: { ReadTimeline.tick(); return !Task.isCancelled }
             )
+            if case .success = batched {
+                ReadTimeline.endWalk(batchedPass, completed: true)
+            } else {
+                ReadTimeline.endWalk(batchedPass, completed: false)
+            }
             let census: AXHelpers.Census
             switch batched {
             case .success(let observed):
@@ -467,14 +481,20 @@ extension AXLogicProElements {
                     candidates: matches.count,
                     matches: matches)
             case .failure:
-                guard case .success(let observed) = completeControlBarCensus(
+                let scalarPass = ReadTimeline.beginWalk("control_bar_census.scalar")
+                let scalar = completeControlBarCensus(
                     of: window,
                     matching: [kAXGroupRole as String, kAXToolbarRole as String],
                     terminalRoles: [kAXButtonRole as String],
                     maxDepth: 32,
                     runtime: runtime,
-                    permittingRead: { !Task.isCancelled }
-                ) else { return nil }
+                    permittingRead: { ReadTimeline.tick(); return !Task.isCancelled }
+                )
+                guard case .success(let observed) = scalar else {
+                    ReadTimeline.endWalk(scalarPass, completed: false)
+                    return nil
+                }
+                ReadTimeline.endWalk(scalarPass, completed: true)
                 census = observed
             }
             for group in census.matches {

@@ -1192,12 +1192,17 @@ actor LogicProServer {
     /// read exceeds its deadline — a bounded JSON-RPC response the client can
     /// classify, instead of a hang with no response.
     static func resourceReadTimeoutResult(
-        uri: String, seconds: Double, liveness: LogicLiveness = .unavailable
+        uri: String, seconds: Double, liveness: LogicLiveness = .unavailable,
+        timing: [String: Any]? = nil
     ) -> ReadResource.Result {
+        // #1565: the phase the read had reached when the deadline fired, and what held the channel.
+        // What the timeline attributes is the first likely cause; Logic's CPU and Space follow it.
+        var measured = liveness.fields(measured: timing.flatMap(ReadTimeline.measuredCause))
+        if let timing { measured["read_timing"] = timing }
         let body = HonestContract.encodeStateC(
             error: .operationTimeout,
             hint: "Resource read \(uri) exceeded the \(Int(seconds))s server-side deadline and was abandoned so the stdio loop stays responsive.",
-            extras: liveness.fields.merging([
+            extras: measured.merging([
                 "uri": uri,
                 "timeout_sec": seconds,
                 "recovery_hint": "The read reached its finite deadline and terminated without changing Logic; bounded callers may issue a fresh read under their existing policy.",
@@ -1226,24 +1231,42 @@ actor LogicProServer {
         work: @escaping @Sendable () async throws -> ReadResource.Result
     ) async throws -> ReadResource.Result {
         let deadline = deadlineOverride ?? resourceReadDeadlineSeconds
+        // #1565: one phase timeline per read, owned here so the timeout reply can report it too.
+        // Logs name the resource without its query (`routeLabel`): a query can carry a prompt or a
+        // search the caller typed, and these lines are at the default level.
+        let timeline = ReadTimeline()
+        let route = ReadTimeline.routeLabel(uri)
+        timeline.record("read_start")
         return try await withCheckedThrowingContinuation { continuation in
             let race = ResourceDeadlineRace()
             let timeoutHandle = DeadlineTimeoutHandle()
             let workTask = Task.detached(priority: .userInitiated) {
                 do {
-                    let result = try await work()
-                    if race.resume(continuation, returning: result) { timeoutHandle.cancel() }
+                    timeline.record("work_started")
+                    let result = try await ReadTimeline.$current.withValue(timeline) { try await work() }
+                    let won = race.resume(continuation, returning: result) {
+                        // The snapshot the reply carried, when it carried one; logged before the reply.
+                        let snapshot = timeline.publishedSnapshot ?? timeline.snapshot()
+                        Log.info(ReadTimeline.logLine(route: route, outcome: "ok", snapshot: snapshot), subsystem: "server")
+                    }
+                    if won { timeoutHandle.cancel() }
                 } catch {
                     if race.resume(continuation, throwing: error) { timeoutHandle.cancel() }
                 }
             }
             let timeoutTask = DispatchWorkItem {
+                // ONE snapshot at the deadline, taken before the liveness probe (whose own 0.2 s
+                // sample is not the read's), used for both the reply and the log line.
+                let timing = timeline.snapshot()
                 let didWin = race.resume(
                     continuation,
                     returning: Self.resourceReadTimeoutResult(
-                        uri: uri, seconds: deadline, liveness: livenessProbe?() ?? .unavailable
+                        uri: uri, seconds: deadline, liveness: livenessProbe?() ?? .unavailable,
+                        timing: timing
                     )
-                )
+                ) {
+                    Log.info(ReadTimeline.logLine(route: route, outcome: "timeout", snapshot: timing), subsystem: "server")
+                }
                 if didWin {
                     workTask.cancel()
                 }
@@ -1327,15 +1350,19 @@ actor LogicProServer {
         private let lock = NSLock()
         private var resumed = false
 
+        /// `beforeResume` runs only for the winner, after the race is decided and before the caller
+        /// resumes, so whatever it emits (the read's log line) is out before the reply is.
         @discardableResult
         func resume(
             _ continuation: CheckedContinuation<ReadResource.Result, Error>,
-            returning result: ReadResource.Result
+            returning result: ReadResource.Result,
+            beforeResume: () -> Void = {}
         ) -> Bool {
             lock.lock()
             if resumed { lock.unlock(); return false }
             resumed = true
             lock.unlock()
+            beforeResume()
             continuation.resume(returning: result)
             return true
         }

@@ -17,22 +17,39 @@ struct LogicLiveness: Sendable, Equatable {
     var mainThreadSaturated: Bool { (cpuPercent ?? 0) > LogicLivenessProbe.saturatedCPUPercent }
 
     /// The likely causes, each already phrased with its fix.
-    var likelyCauses: [String] {
+    var likelyCauses: [String] { likelyCauses(measured: nil) }
+
+    /// #1565: `measured` is what the timed-out read's own timeline says the time went to
+    /// (`ReadTimeline.measuredCause`). It comes first, before the off-Space and CPU readings. With
+    /// a measured cause, the CPU reading is reported without the Browser hint: the CPU sample is
+    /// taken while this server's own reads run, and nothing here observes the Browser panel.
+    func likelyCauses(measured: String?) -> [String] {
         var causes: [String] = []
+        if let measured { causes.append(measured) }
         if windowOffSpace { causes.append(LogicLivenessProbe.windowOffSpaceMessage) }
-        if mainThreadSaturated { causes.append(LogicLivenessProbe.saturatedMessage) }
+        if mainThreadSaturated {
+            if measured == nil {
+                causes.append(LogicLivenessProbe.saturatedMessage)
+            } else {
+                causes.append(LogicLivenessProbe.busyMessage(cpuPercent: cpuPercent ?? 0))
+            }
+        }
         return causes
     }
 
     /// Wire fields for a reply: what was measured, and the causes if any.
-    var fields: [String: Any] {
+    var fields: [String: Any] { fields(measured: nil) }
+
+    func fields(measured: String?) -> [String: Any] {
         var out: [String: Any] = [:]
         if let windowOnScreen { out["logic_window_on_screen"] = windowOnScreen }
-        if let cpuPercent { out["logic_cpu_percent"] = (cpuPercent * 10).rounded() / 10 }
-        let causes = likelyCauses
+        if let cpuPercent { out["logic_cpu_percent"] = Self.rounded(cpuPercent) }
+        let causes = likelyCauses(measured: measured)
         if !causes.isEmpty { out["likely_causes"] = causes }
         return out
     }
+
+    static func rounded(_ percent: Double) -> Double { (percent * 10).rounded() / 10 }
 }
 
 enum LogicLivenessProbe {
@@ -45,6 +62,13 @@ enum LogicLivenessProbe {
         "Logic's window isn't on this desktop/Space — move Logic to the same desktop as the app running the server"
     static let saturatedMessage =
         "Logic's main thread is saturated (often the Logic 13 Browser panel is open) — close the Browser"
+
+    /// The CPU reading when the read's timeline already names the cause (#1565). It states the
+    /// number and when it was taken, and names no panel.
+    static func busyMessage(cpuPercent: Double) -> String {
+        "Logic's main thread was busy (\(LogicLiveness.rounded(cpuPercent))% of one core) when the deadline fired; "
+            + "the sample includes this server's own reads"
+    }
 
     /// Probe the running Logic. Never launches a subprocess and never touches Logic's AX tree.
     static func live() -> LogicLiveness {

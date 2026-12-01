@@ -554,6 +554,9 @@ actor StatePoller {
             // when no client is using the server, and never spend more than about a third of the
             // time inside a cycle, so an idle server cannot keep a slow Logic busy.
             let cycleNs = Self.nanoseconds(cycleStart.duration(to: .now))
+            if cycleNs > AXActorOccupancy.logAboveNs {
+                Log.info("poller_cycle ms=\(cycleNs / 1_000_000)", subsystem: "poller")
+            }
             intervalNs = Self.nextPollDelayNs(
                 base: baseIntervalNs,
                 idleSeconds: await cache.timeSinceLastToolAccess(),
@@ -701,8 +704,21 @@ actor StatePoller {
         backgroundCycleYieldSignal?.isRequested == true || backgroundTickYields(to: focus)
     }
 
+    /// #1565: the poller's AX work is labelled as its own, so a client read that waits for
+    /// `AccessibilityChannel` can say what ran on it (`AXActorOccupancy`). Only the background loop's
+    /// cycle (`yieldingToTextEditing`) is the background poller; a cycle a caller asked for
+    /// (`refreshNow`, a drained batch of waiters) is an explicit refresh.
     @discardableResult
     private func pollOnce(
+        axChannel: AccessibilityChannel, cache: StateCache, yieldingToTextEditing: Bool
+    ) async -> RefreshReceipt {
+        let owner = yieldingToTextEditing ? AXActorOccupancy.backgroundPoller : AXActorOccupancy.explicitRefresh
+        return await AXActorOccupancy.$owner.withValue(owner) {
+            await pollOnceOwned(axChannel: axChannel, cache: cache, yieldingToTextEditing: yieldingToTextEditing)
+        }
+    }
+
+    private func pollOnceOwned(
         axChannel: AccessibilityChannel, cache: StateCache, yieldingToTextEditing: Bool
     ) async -> RefreshReceipt {
         // #1079 after review R3: the checks between reads do not reach inside one. A background

@@ -30,7 +30,9 @@ extension ResourceHandlers {
         uri: String,
         targetRegistry: TargetRegistry? = nil
     ) async throws -> ReadResource.Result {
+        ReadTimeline.mark("transport_read_route")
         let liveRefresh = await readLiveTransportState(router: router)
+        ReadTimeline.mark(liveRefresh.state == nil ? "transport_live_unavailable" : "transport_live_read")
         if let liveState = liveRefresh.state {
             await cache.updateTransport(liveState)
         }
@@ -49,8 +51,12 @@ extension ResourceHandlers {
         var extras = transportStateEnvelopeExtras(liveRefresh: liveRefresh, cachedState: state)
         // The state model preserves a historical 120 default. Only the existing observed-tempo
         // channel read supplies gap-sizing evidence; absence must not become that default.
-        if liveRefresh.state != nil, let observedTempo = await TransportDispatcher.observedTempo(router: router) {
-            extras["observed_tempo"] = observedTempo
+        if liveRefresh.state != nil {
+            ReadTimeline.mark("observed_tempo_route")
+            if let observedTempo = await TransportDispatcher.observedTempo(router: router) {
+                extras["observed_tempo"] = observedTempo
+            }
+            ReadTimeline.mark("observed_tempo_done")
         }
         if FeatureFlags.adr006VersionedCache {
             extras.merge(versionedCacheExtras(
@@ -59,6 +65,13 @@ extension ResourceHandlers {
                 droppedStaleWrites: await cache.droppedStaleWriteCount(for: .transport),
                 bodyJSON: body
             )) { _, new in new }
+        }
+        // #1565: where this read spent its time (`ReadTimeline`), when it ran under one.
+        if let timeline = ReadTimeline.current {
+            timeline.record("response_encode")
+            let snapshot = timeline.snapshot()
+            timeline.publish(snapshot)
+            extras["read_timing"] = snapshot
         }
         let json = wrapWithCacheEnvelope(
             bodyJSON: body,
