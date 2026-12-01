@@ -1192,12 +1192,16 @@ actor LogicProServer {
     /// read exceeds its deadline — a bounded JSON-RPC response the client can
     /// classify, instead of a hang with no response.
     static func resourceReadTimeoutResult(
-        uri: String, seconds: Double, liveness: LogicLiveness = .unavailable
+        uri: String, seconds: Double, liveness: LogicLiveness = .unavailable,
+        timing: [String: Any]? = nil
     ) -> ReadResource.Result {
+        var measured = liveness.fields
+        // #1565: the phase the read had reached when the deadline fired, and what held the channel.
+        if let timing { measured["read_timing"] = timing }
         let body = HonestContract.encodeStateC(
             error: .operationTimeout,
             hint: "Resource read \(uri) exceeded the \(Int(seconds))s server-side deadline and was abandoned so the stdio loop stays responsive.",
-            extras: liveness.fields.merging([
+            extras: measured.merging([
                 "uri": uri,
                 "timeout_sec": seconds,
                 "recovery_hint": "The read reached its finite deadline and terminated without changing Logic; bounded callers may issue a fresh read under their existing policy.",
@@ -1226,26 +1230,37 @@ actor LogicProServer {
         work: @escaping @Sendable () async throws -> ReadResource.Result
     ) async throws -> ReadResource.Result {
         let deadline = deadlineOverride ?? resourceReadDeadlineSeconds
+        // #1565: one phase timeline per read, owned here so the timeout reply can report it too.
+        let timeline = ReadTimeline()
+        timeline.record("read_start")
         return try await withCheckedThrowingContinuation { continuation in
             let race = ResourceDeadlineRace()
             let timeoutHandle = DeadlineTimeoutHandle()
             let workTask = Task.detached(priority: .userInitiated) {
                 do {
-                    let result = try await work()
-                    if race.resume(continuation, returning: result) { timeoutHandle.cancel() }
+                    timeline.record("work_started")
+                    let result = try await ReadTimeline.$current.withValue(timeline) { try await work() }
+                    if race.resume(continuation, returning: result) {
+                        timeoutHandle.cancel()
+                        Log.info(timeline.logLine(uri: uri, outcome: "ok"), subsystem: "server")
+                    }
                 } catch {
                     if race.resume(continuation, throwing: error) { timeoutHandle.cancel() }
                 }
             }
             let timeoutTask = DispatchWorkItem {
+                // Taken before the liveness probe, whose own 0.2 s sample is not the read's.
+                let timing = timeline.snapshot()
                 let didWin = race.resume(
                     continuation,
                     returning: Self.resourceReadTimeoutResult(
-                        uri: uri, seconds: deadline, liveness: livenessProbe?() ?? .unavailable
+                        uri: uri, seconds: deadline, liveness: livenessProbe?() ?? .unavailable,
+                        timing: timing
                     )
                 )
                 if didWin {
                     workTask.cancel()
+                    Log.info(timeline.logLine(uri: uri, outcome: "timeout"), subsystem: "server")
                 }
             }
             timeoutHandle.set(timeoutTask)

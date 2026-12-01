@@ -1,0 +1,5699 @@
+{
+ "generated_by": "summarize.py over read_probe.py runs",
+ "runs": [
+  {
+   "run": "ko-319-a.json",
+   "binary": "v3.19.0 release asset LogicProMCP (SHA256SUMS verified)",
+   "binary_sha256": "d37fc4d03f17f3d45f7ada78502877f26b7081fca15b1d1dc685eb3339d99075",
+   "locale": "ko-KR",
+   "project": "train fx-1667 copy of the qualification fixture, 4 tracks",
+   "logic": "running since before the session",
+   "server_version": "3.19.0",
+   "reads": [
+    {
+     "n": 1,
+     "uri": "logic://transport/state",
+     "at_s": 1.237,
+     "elapsed_s": 0.118,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T22:28:00.000Z"
+    },
+    {
+     "n": 2,
+     "uri": "logic://transport/state",
+     "at_s": 1.355,
+     "elapsed_s": 0.099,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T22:28:01.000Z"
+    },
+    {
+     "n": 3,
+     "uri": "logic://transport/state",
+     "at_s": 1.455,
+     "elapsed_s": 0.307,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T22:28:01.000Z"
+    }
+   ]
+  },
+  {
+   "run": "ko-3201-a.json",
+   "binary": "v3.20.1 release asset LogicProMCP (SHA256SUMS verified)",
+   "binary_sha256": "fed571c88da89dc57897745c8f5d20e0ef3fe0ca9ca5471a0a2566eabe0e8768",
+   "locale": "ko-KR",
+   "project": "train fx-1667 copy of the qualification fixture, 4 tracks",
+   "logic": "running since before the session",
+   "server_version": "3.20.1",
+   "reads": [
+    {
+     "n": 1,
+     "uri": "logic://transport/state",
+     "at_s": 0.03,
+     "elapsed_s": 0.104,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T22:28:02.000Z"
+    },
+    {
+     "n": 2,
+     "uri": "logic://transport/state",
+     "at_s": 0.135,
+     "elapsed_s": 0.1,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T22:28:02.000Z"
+    },
+    {
+     "n": 3,
+     "uri": "logic://transport/state",
+     "at_s": 0.234,
+     "elapsed_s": 0.303,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T22:28:02.000Z"
+    }
+   ]
+  },
+  {
+   "run": "c1/en-319-a.json",
+   "binary": "v3.19.0 release asset LogicProMCP (SHA256SUMS verified)",
+   "binary_sha256": "d37fc4d03f17f3d45f7ada78502877f26b7081fca15b1d1dc685eb3339d99075",
+   "locale": "en-US",
+   "project": "F1565 (own copy of the qualification fixture), 4 tracks",
+   "logic": "relaunched in en-US about 20 s before",
+   "server_version": "3.19.0",
+   "reads": [
+    {
+     "n": 1,
+     "uri": "logic://transport/state",
+     "at_s": 0.082,
+     "elapsed_s": 0.61,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T22:30:24.000Z"
+    },
+    {
+     "n": 2,
+     "uri": "logic://transport/state",
+     "at_s": 0.694,
+     "elapsed_s": 0.363,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T22:30:24.000Z"
+    },
+    {
+     "n": 3,
+     "uri": "logic://transport/state",
+     "at_s": 1.057,
+     "elapsed_s": 0.305,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T22:30:24.000Z"
+    },
+    {
+     "n": 4,
+     "uri": "logic://transport/state",
+     "at_s": 1.362,
+     "elapsed_s": 0.803,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T22:30:25.000Z"
+    },
+    {
+     "n": 5,
+     "uri": "logic://transport/state",
+     "at_s": 2.165,
+     "elapsed_s": 0.104,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T22:30:25.000Z"
+    }
+   ]
+  },
+  {
+   "run": "c1/en-3201-a.json",
+   "binary": "v3.20.1 release asset LogicProMCP (SHA256SUMS verified)",
+   "binary_sha256": "fed571c88da89dc57897745c8f5d20e0ef3fe0ca9ca5471a0a2566eabe0e8768",
+   "locale": "en-US",
+   "project": "F1565, 4 tracks",
+   "logic": "relaunched in en-US about 25 s before",
+   "server_version": "3.20.1",
+   "reads": [
+    {
+     "n": 1,
+     "uri": "logic://transport/state",
+     "at_s": 0.085,
+     "elapsed_s": 0.127,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T22:30:29.000Z"
+    },
+    {
+     "n": 2,
+     "uri": "logic://transport/state",
+     "at_s": 0.213,
+     "elapsed_s": 0.109,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T22:30:29.000Z"
+    },
+    {
+     "n": 3,
+     "uri": "logic://transport/state",
+     "at_s": 0.322,
+     "elapsed_s": 0.305,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T22:30:29.000Z"
+    },
+    {
+     "n": 4,
+     "uri": "logic://transport/state",
+     "at_s": 0.627,
+     "elapsed_s": 0.852,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T22:30:30.000Z"
+    },
+    {
+     "n": 5,
+     "uri": "logic://transport/state",
+     "at_s": 1.479,
+     "elapsed_s": 0.104,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T22:30:30.000Z"
+    }
+   ]
+  },
+  {
+   "run": "c2/ko-big-v3.19.0.json",
+   "binary": "v3.19.0 release asset LogicProMCP (SHA256SUMS verified)",
+   "binary_sha256": "d37fc4d03f17f3d45f7ada78502877f26b7081fca15b1d1dc685eb3339d99075",
+   "locale": "ko-KR",
+   "project": "F1565big, 5 tracks",
+   "logic": "relaunched about 90 s before",
+   "server_version": "3.19.0",
+   "reads": [
+    {
+     "n": 1,
+     "uri": "logic://transport/state",
+     "at_s": 0.068,
+     "elapsed_s": 0.218,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T22:51:02.000Z"
+    },
+    {
+     "n": 2,
+     "uri": "logic://transport/state",
+     "at_s": 0.285,
+     "elapsed_s": 0.363,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T22:51:03.000Z"
+    },
+    {
+     "n": 3,
+     "uri": "logic://transport/state",
+     "at_s": 0.649,
+     "elapsed_s": 0.969,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T22:51:03.000Z"
+    }
+   ]
+  },
+  {
+   "run": "c2/ko-big-v3.20.1.json",
+   "binary": "v3.20.1 release asset LogicProMCP (SHA256SUMS verified)",
+   "binary_sha256": "fed571c88da89dc57897745c8f5d20e0ef3fe0ca9ca5471a0a2566eabe0e8768",
+   "locale": "ko-KR",
+   "project": "F1565big, 5 tracks",
+   "logic": "relaunched about 95 s before",
+   "server_version": "3.20.1",
+   "reads": [
+    {
+     "n": 1,
+     "uri": "logic://transport/state",
+     "at_s": 0.072,
+     "elapsed_s": 0.212,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T22:51:08.000Z"
+    },
+    {
+     "n": 2,
+     "uri": "logic://transport/state",
+     "at_s": 0.285,
+     "elapsed_s": 0.376,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T22:51:08.000Z"
+    },
+    {
+     "n": 3,
+     "uri": "logic://transport/state",
+     "at_s": 0.661,
+     "elapsed_s": 0.979,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T22:51:08.000Z"
+    }
+   ]
+  },
+  {
+   "run": "c2/ko-big-instr1.json",
+   "binary": "this branch, first instrumented release build (phases + actor holder, no walk counters)",
+   "binary_sha256": "bb59046ca843e57612f3c983ee78867c8afbd957c368ef68d3ac389fab55ccb8",
+   "locale": "ko-KR",
+   "project": "F1565big, 5 tracks",
+   "logic": "relaunched about 100 s before",
+   "server_version": "3.20.1",
+   "reads": [
+    {
+     "n": 1,
+     "uri": "logic://transport/state",
+     "at_s": 0.038,
+     "elapsed_s": 0.223,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T22:51:13.000Z",
+     "read_timing": {
+      "ax_actor_holder_at_wait": {
+       "held_ms": 99.7,
+       "in_progress": true,
+       "operation": "project.get_info",
+       "owner": "poller",
+       "started_at_ms": 121.8
+      },
+      "ax_actor_recent": [
+       {
+        "held_ms": 120.9,
+        "operation": "transport.get_state",
+        "owner": "request",
+        "started_at_ms": 0.8
+       },
+       {
+        "held_ms": 8.1,
+        "operation": "project.get_info",
+        "owner": "poller",
+        "started_at_ms": 121.8
+       },
+       {
+        "held_ms": 91.5,
+        "operation": "transport.get_tempo",
+        "owner": "request",
+        "started_at_ms": 129.9
+       }
+      ],
+      "elapsed_ms": 221.5,
+      "last_phase": "response_encode",
+      "phases": [
+       [
+        "read_start",
+        0
+       ],
+       [
+        "work_started",
+        0
+       ],
+       [
+        "transport_read_route",
+        0.1
+       ],
+       [
+        "ax_actor_wait:transport.get_state",
+        0.8
+       ],
+       [
+        "ax_actor_acquired:transport.get_state",
+        0.8
+       ],
+       [
+        "main_window_resolve",
+        0.9
+       ],
+       [
+        "control_bar_census",
+        4.3
+       ],
+       [
+        "control_bar_missing",
+        95.8
+       ],
+       [
+        "transport_bar_fallback",
+        95.8
+       ],
+       [
+        "transport_extract",
+        97
+       ],
+       [
+        "ax_operation_done:transport.get_state",
+        121.8
+       ],
+       [
+        "transport_live_read",
+        122.9
+       ],
+       [
+        "observed_tempo_route",
+        123.1
+       ],
+       [
+        "ax_actor_wait:transport.get_tempo",
+        123.7
+       ],
+       [
+        "ax_actor_acquired:transport.get_tempo",
+        129.9
+       ],
+       [
+        "tempo_slider_find",
+        129.9
+       ],
+       [
+        "main_window_resolve",
+        129.9
+       ],
+       [
+        "control_bar_census",
+        130.6
+       ],
+       [
+        "control_bar_missing",
+        216.6
+       ],
+       [
+        "ax_operation_done:transport.get_tempo",
+        221.4
+       ],
+       [
+        "observed_tempo_done",
+        221.5
+       ],
+       [
+        "response_encode",
+        221.5
+       ]
+      ]
+     }
+    },
+    {
+     "n": 2,
+     "uri": "logic://transport/state",
+     "at_s": 0.261,
+     "elapsed_s": 0.379,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T22:51:13.000Z",
+     "read_timing": {
+      "ax_actor_holder_at_wait": {
+       "held_ms": 260.8,
+       "in_progress": true,
+       "operation": "track.read_track_states",
+       "owner": "poller",
+       "started_at_ms": 117.9
+      },
+      "ax_actor_holder_now": {
+       "held_ms": 0,
+       "in_progress": true,
+       "operation": "transport.get_state",
+       "owner": "poller",
+       "started_at_ms": 378.8
+      },
+      "ax_actor_recent": [
+       {
+        "held_ms": 117.2,
+        "operation": "transport.get_state",
+        "owner": "request",
+        "started_at_ms": 0.7
+       },
+       {
+        "held_ms": 172.4,
+        "operation": "track.read_track_states",
+        "owner": "poller",
+        "started_at_ms": 117.9
+       },
+       {
+        "held_ms": 88.4,
+        "operation": "transport.get_tempo",
+        "owner": "request",
+        "started_at_ms": 290.3
+       }
+      ],
+      "elapsed_ms": 378.8,
+      "last_phase": "response_encode",
+      "phases": [
+       [
+        "read_start",
+        0
+       ],
+       [
+        "work_started",
+        0
+       ],
+       [
+        "transport_read_route",
+        0
+       ],
+       [
+        "ax_actor_wait:transport.get_state",
+        0.7
+       ],
+       [
+        "ax_actor_acquired:transport.get_state",
+        0.7
+       ],
+       [
+        "main_window_resolve",
+        0.7
+       ],
+       [
+        "control_bar_census",
+        1.3
+       ],
+       [
+        "control_bar_missing",
+        92.7
+       ],
+       [
+        "transport_bar_fallback",
+        92.7
+       ],
+       [
+        "transport_extract",
+        93.7
+       ],
+       [
+        "ax_operation_done:transport.get_state",
+        117.9
+       ],
+       [
+        "transport_live_read",
+        118.4
+       ],
+       [
+        "observed_tempo_route",
+        118.4
+       ],
+       [
+        "ax_actor_wait:transport.get_tempo",
+        118.9
+       ],
+       [
+        "ax_actor_acquired:transport.get_tempo",
+        290.3
+       ],
+       [
+        "tempo_slider_find",
+        290.3
+       ],
+       [
+        "main_window_resolve",
+        290.3
+       ],
+       [
+        "control_bar_census",
+        291.1
+       ],
+       [
+        "control_bar_missing",
+        373.9
+       ],
+       [
+        "ax_operation_done:transport.get_tempo",
+        378.7
+       ],
+       [
+        "observed_tempo_done",
+        378.8
+       ],
+       [
+        "response_encode",
+        378.8
+       ]
+      ]
+     }
+    },
+    {
+     "n": 3,
+     "uri": "logic://transport/state",
+     "at_s": 0.641,
+     "elapsed_s": 0.987,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T22:51:13.000Z",
+     "read_timing": {
+      "ax_actor_holder_at_wait": {
+       "held_ms": 987.5,
+       "in_progress": true,
+       "operation": "transport.get_state",
+       "owner": "poller",
+       "started_at_ms": -0.7
+      },
+      "ax_actor_holder_now": {
+       "held_ms": 0,
+       "in_progress": true,
+       "operation": "nav.get_markers",
+       "owner": "poller",
+       "started_at_ms": 986.8
+      },
+      "ax_actor_recent": [
+       {
+        "held_ms": 118.3,
+        "operation": "transport.get_state",
+        "owner": "poller",
+        "started_at_ms": -0.7
+       },
+       {
+        "held_ms": 113.2,
+        "operation": "transport.get_state",
+        "owner": "request",
+        "started_at_ms": 117.6
+       },
+       {
+        "held_ms": 668.5,
+        "operation": "mixer.read_mixer_states",
+        "owner": "poller",
+        "started_at_ms": 230.8
+       },
+       {
+        "held_ms": 87.4,
+        "operation": "transport.get_tempo",
+        "owner": "request",
+        "started_at_ms": 899.4
+       }
+      ],
+      "elapsed_ms": 986.8,
+      "last_phase": "response_encode",
+      "phases": [
+       [
+        "read_start",
+        0
+       ],
+       [
+        "work_started",
+        0
+       ],
+       [
+        "transport_read_route",
+        0
+       ],
+       [
+        "ax_actor_wait:transport.get_state",
+        0.6
+       ],
+       [
+        "ax_actor_acquired:transport.get_state",
+        117.6
+       ],
+       [
+        "main_window_resolve",
+        117.6
+       ],
+       [
+        "control_bar_census",
+        122.1
+       ],
+       [
+        "control_bar_missing",
+        204.5
+       ],
+       [
+        "transport_bar_fallback",
+        204.5
+       ],
+       [
+        "transport_extract",
+        206.2
+       ],
+       [
+        "ax_operation_done:transport.get_state",
+        230.8
+       ],
+       [
+        "transport_live_read",
+        231.3
+       ],
+       [
+        "observed_tempo_route",
+        231.3
+       ],
+       [
+        "ax_actor_wait:transport.get_tempo",
+        231.9
+       ],
+       [
+        "ax_actor_acquired:transport.get_tempo",
+        899.4
+       ],
+       [
+        "tempo_slider_find",
+        899.4
+       ],
+       [
+        "main_window_resolve",
+        899.4
+       ],
+       [
+        "control_bar_census",
+        900.2
+       ],
+       [
+        "control_bar_missing",
+        981.8
+       ],
+       [
+        "ax_operation_done:transport.get_tempo",
+        986.7
+       ],
+       [
+        "observed_tempo_done",
+        986.8
+       ],
+       [
+        "response_encode",
+        986.8
+       ]
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "run": "c3-ko-fx1669-22tracks/en-big-319.json",
+   "binary": "v3.19.0 release asset LogicProMCP (SHA256SUMS verified)",
+   "binary_sha256": "d37fc4d03f17f3d45f7ada78502877f26b7081fca15b1d1dc685eb3339d99075",
+   "locale": "ko-KR",
+   "project": "train fx-1669, 22 tracks (see above)",
+   "logic": "running",
+   "server_version": "3.19.0",
+   "reads": [
+    {
+     "n": 1,
+     "uri": "logic://transport/state",
+     "at_s": 0.026,
+     "elapsed_s": 0.15,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T22:54:08.000Z"
+    },
+    {
+     "n": 2,
+     "uri": "logic://transport/state",
+     "at_s": 2.177,
+     "elapsed_s": 0.743,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T22:54:10.000Z"
+    },
+    {
+     "n": 3,
+     "uri": "logic://transport/state",
+     "at_s": 4.926,
+     "elapsed_s": 0.143,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T22:54:12.000Z"
+    },
+    {
+     "n": 4,
+     "uri": "logic://transport/state",
+     "at_s": 7.071,
+     "elapsed_s": 1.718,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T22:54:16.000Z"
+    },
+    {
+     "n": 5,
+     "uri": "logic://transport/state",
+     "at_s": 10.793,
+     "elapsed_s": 0.138,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T22:54:18.000Z"
+    }
+   ]
+  },
+  {
+   "run": "c3-ko-fx1669-22tracks/en-big-3201.json",
+   "binary": "v3.20.1 release asset LogicProMCP (SHA256SUMS verified)",
+   "binary_sha256": "fed571c88da89dc57897745c8f5d20e0ef3fe0ca9ca5471a0a2566eabe0e8768",
+   "locale": "ko-KR",
+   "project": "train fx-1669, 22 tracks (see above)",
+   "logic": "running",
+   "server_version": "3.20.1",
+   "reads": [
+    {
+     "n": 1,
+     "uri": "logic://transport/state",
+     "at_s": 0.051,
+     "elapsed_s": 0.155,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T22:53:54.000Z"
+    },
+    {
+     "n": 2,
+     "uri": "logic://transport/state",
+     "at_s": 3.215,
+     "elapsed_s": 0.946,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T22:53:57.000Z"
+    },
+    {
+     "n": 3,
+     "uri": "logic://transport/state",
+     "at_s": 7.166,
+     "elapsed_s": 0.155,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T22:54:01.000Z"
+    },
+    {
+     "n": 4,
+     "uri": "logic://transport/state",
+     "at_s": 10.325,
+     "elapsed_s": 0.15,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T22:54:04.000Z"
+    }
+   ]
+  },
+  {
+   "run": "c3-ko-fx1669-22tracks/en-big-instr1.json",
+   "binary": "this branch, first instrumented release build (phases + actor holder, no walk counters)",
+   "binary_sha256": "bb59046ca843e57612f3c983ee78867c8afbd957c368ef68d3ac389fab55ccb8",
+   "locale": "ko-KR",
+   "project": "train fx-1669 with 18 tracks this run added by mistake (22 tracks); the file was restored afterwards",
+   "logic": "running",
+   "server_version": "3.20.1",
+   "reads": [
+    {
+     "n": 1,
+     "uri": "logic://transport/state",
+     "at_s": 0.051,
+     "elapsed_s": 0.153,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T22:53:19.000Z",
+     "read_timing": {
+      "ax_actor_recent": [
+       {
+        "held_ms": 90.6,
+        "operation": "transport.get_state",
+        "owner": "request",
+        "started_at_ms": 1
+       },
+       {
+        "held_ms": 0.9,
+        "operation": "project.get_info",
+        "owner": "poller",
+        "started_at_ms": 91.6
+       },
+       {
+        "held_ms": 57.4,
+        "operation": "transport.get_tempo",
+        "owner": "request",
+        "started_at_ms": 93.4
+       }
+      ],
+      "elapsed_ms": 150.9,
+      "last_phase": "response_encode",
+      "phases": [
+       [
+        "read_start",
+        0
+       ],
+       [
+        "work_started",
+        0
+       ],
+       [
+        "transport_read_route",
+        0.1
+       ],
+       [
+        "ax_actor_wait:transport.get_state",
+        1
+       ],
+       [
+        "ax_actor_acquired:transport.get_state",
+        1
+       ],
+       [
+        "main_window_resolve",
+        1
+       ],
+       [
+        "control_bar_census",
+        3.9
+       ],
+       [
+        "control_bar_located",
+        60.2
+       ],
+       [
+        "transport_extract",
+        60.2
+       ],
+       [
+        "control_bar_checkboxes",
+        83.5
+       ],
+       [
+        "control_bar_autopunch",
+        90.4
+       ],
+       [
+        "ax_operation_done:transport.get_state",
+        91.6
+       ],
+       [
+        "transport_live_read",
+        92.7
+       ],
+       [
+        "observed_tempo_route",
+        92.9
+       ],
+       [
+        "ax_actor_wait:transport.get_tempo",
+        93.4
+       ],
+       [
+        "ax_actor_acquired:transport.get_tempo",
+        93.4
+       ],
+       [
+        "tempo_slider_find",
+        93.4
+       ],
+       [
+        "main_window_resolve",
+        93.4
+       ],
+       [
+        "control_bar_census",
+        94
+       ],
+       [
+        "control_bar_located",
+        145.6
+       ],
+       [
+        "ax_operation_done:transport.get_tempo",
+        150.9
+       ],
+       [
+        "observed_tempo_done",
+        150.9
+       ],
+       [
+        "response_encode",
+        150.9
+       ]
+      ]
+     }
+    },
+    {
+     "n": 2,
+     "uri": "logic://transport/state",
+     "at_s": 4.205,
+     "elapsed_s": 1.902,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T22:53:24.000Z",
+     "read_timing": {
+      "ax_actor_holder_at_wait": {
+       "held_ms": 2881.8,
+       "in_progress": true,
+       "operation": "mixer.read_mixer_states",
+       "owner": "poller",
+       "started_at_ms": -980.8
+      },
+      "ax_actor_recent": [
+       {
+        "held_ms": 2608.2,
+        "operation": "mixer.read_mixer_states",
+        "owner": "poller",
+        "started_at_ms": -980.8
+       },
+       {
+        "held_ms": 89.9,
+        "operation": "transport.get_state",
+        "owner": "request",
+        "started_at_ms": 1627.5
+       },
+       {
+        "held_ms": 124.2,
+        "operation": "nav.get_markers",
+        "owner": "poller",
+        "started_at_ms": 1717.4
+       },
+       {
+        "held_ms": 59.3,
+        "operation": "transport.get_tempo",
+        "owner": "request",
+        "started_at_ms": 1841.7
+       }
+      ],
+      "elapsed_ms": 1901,
+      "last_phase": "response_encode",
+      "phases": [
+       [
+        "read_start",
+        0
+       ],
+       [
+        "work_started",
+        0
+       ],
+       [
+        "transport_read_route",
+        0
+       ],
+       [
+        "ax_actor_wait:transport.get_state",
+        0.7
+       ],
+       [
+        "ax_actor_acquired:transport.get_state",
+        1627.5
+       ],
+       [
+        "main_window_resolve",
+        1627.5
+       ],
+       [
+        "control_bar_census",
+        1628.6
+       ],
+       [
+        "control_bar_located",
+        1685.3
+       ],
+       [
+        "transport_extract",
+        1685.3
+       ],
+       [
+        "control_bar_checkboxes",
+        1708.9
+       ],
+       [
+        "control_bar_autopunch",
+        1716.4
+       ],
+       [
+        "ax_operation_done:transport.get_state",
+        1717.4
+       ],
+       [
+        "transport_live_read",
+        1717.8
+       ],
+       [
+        "observed_tempo_route",
+        1717.9
+       ],
+       [
+        "ax_actor_wait:transport.get_tempo",
+        1718.5
+       ],
+       [
+        "ax_actor_acquired:transport.get_tempo",
+        1841.7
+       ],
+       [
+        "tempo_slider_find",
+        1841.7
+       ],
+       [
+        "main_window_resolve",
+        1841.7
+       ],
+       [
+        "control_bar_census",
+        1842.3
+       ],
+       [
+        "control_bar_located",
+        1893.1
+       ],
+       [
+        "ax_operation_done:transport.get_tempo",
+        1901
+       ],
+       [
+        "observed_tempo_done",
+        1901
+       ],
+       [
+        "response_encode",
+        1901
+       ]
+      ]
+     }
+    },
+    {
+     "n": 3,
+     "uri": "logic://transport/state",
+     "at_s": 10.108,
+     "elapsed_s": 0.15,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T22:53:29.000Z",
+     "read_timing": {
+      "ax_actor_recent": [
+       {
+        "held_ms": 90.7,
+        "operation": "transport.get_state",
+        "owner": "request",
+        "started_at_ms": 0.8
+       },
+       {
+        "held_ms": 56.5,
+        "operation": "transport.get_tempo",
+        "owner": "request",
+        "started_at_ms": 92.9
+       }
+      ],
+      "elapsed_ms": 149.5,
+      "last_phase": "response_encode",
+      "phases": [
+       [
+        "read_start",
+        0
+       ],
+       [
+        "work_started",
+        0
+       ],
+       [
+        "transport_read_route",
+        0
+       ],
+       [
+        "ax_actor_wait:transport.get_state",
+        0.8
+       ],
+       [
+        "ax_actor_acquired:transport.get_state",
+        0.8
+       ],
+       [
+        "main_window_resolve",
+        0.8
+       ],
+       [
+        "control_bar_census",
+        1.7
+       ],
+       [
+        "control_bar_located",
+        59.9
+       ],
+       [
+        "transport_extract",
+        59.9
+       ],
+       [
+        "control_bar_checkboxes",
+        82.9
+       ],
+       [
+        "control_bar_autopunch",
+        90.5
+       ],
+       [
+        "ax_operation_done:transport.get_state",
+        91.5
+       ],
+       [
+        "transport_live_read",
+        92
+       ],
+       [
+        "observed_tempo_route",
+        92
+       ],
+       [
+        "ax_actor_wait:transport.get_tempo",
+        92.9
+       ],
+       [
+        "ax_actor_acquired:transport.get_tempo",
+        92.9
+       ],
+       [
+        "tempo_slider_find",
+        92.9
+       ],
+       [
+        "main_window_resolve",
+        92.9
+       ],
+       [
+        "control_bar_census",
+        93.7
+       ],
+       [
+        "control_bar_located",
+        144.6
+       ],
+       [
+        "ax_operation_done:transport.get_tempo",
+        149.4
+       ],
+       [
+        "observed_tempo_done",
+        149.5
+       ],
+       [
+        "response_encode",
+        149.5
+       ]
+      ]
+     }
+    },
+    {
+     "n": 4,
+     "uri": "logic://transport/state",
+     "at_s": 14.262,
+     "elapsed_s": 0.145,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T22:53:33.000Z",
+     "read_timing": {
+      "ax_actor_recent": [
+       {
+        "held_ms": 86.4,
+        "operation": "transport.get_state",
+        "owner": "request",
+        "started_at_ms": 0.8
+       },
+       {
+        "held_ms": 56,
+        "operation": "transport.get_tempo",
+        "owner": "request",
+        "started_at_ms": 88.4
+       }
+      ],
+      "elapsed_ms": 144.5,
+      "last_phase": "response_encode",
+      "phases": [
+       [
+        "read_start",
+        0
+       ],
+       [
+        "work_started",
+        0
+       ],
+       [
+        "transport_read_route",
+        0
+       ],
+       [
+        "ax_actor_wait:transport.get_state",
+        0.8
+       ],
+       [
+        "ax_actor_acquired:transport.get_state",
+        0.8
+       ],
+       [
+        "main_window_resolve",
+        0.8
+       ],
+       [
+        "control_bar_census",
+        1.6
+       ],
+       [
+        "control_bar_located",
+        56.7
+       ],
+       [
+        "transport_extract",
+        56.7
+       ],
+       [
+        "control_bar_checkboxes",
+        79.5
+       ],
+       [
+        "control_bar_autopunch",
+        86.1
+       ],
+       [
+        "ax_operation_done:transport.get_state",
+        87.2
+       ],
+       [
+        "transport_live_read",
+        87.7
+       ],
+       [
+        "observed_tempo_route",
+        87.7
+       ],
+       [
+        "ax_actor_wait:transport.get_tempo",
+        88.4
+       ],
+       [
+        "ax_actor_acquired:transport.get_tempo",
+        88.4
+       ],
+       [
+        "tempo_slider_find",
+        88.4
+       ],
+       [
+        "main_window_resolve",
+        88.4
+       ],
+       [
+        "control_bar_census",
+        89.2
+       ],
+       [
+        "control_bar_located",
+        139.9
+       ],
+       [
+        "ax_operation_done:transport.get_tempo",
+        144.4
+       ],
+       [
+        "observed_tempo_done",
+        144.5
+       ],
+       [
+        "response_encode",
+        144.5
+       ]
+      ]
+     }
+    },
+    {
+     "n": 5,
+     "uri": "logic://transport/state",
+     "at_s": 18.408,
+     "elapsed_s": 0.146,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T22:53:37.000Z",
+     "read_timing": {
+      "ax_actor_recent": [
+       {
+        "held_ms": 86.3,
+        "operation": "transport.get_state",
+        "owner": "request",
+        "started_at_ms": 0.8
+       },
+       {
+        "held_ms": 0.8,
+        "operation": "project.get_info",
+        "owner": "poller",
+        "started_at_ms": 87.1
+       },
+       {
+        "held_ms": 56.8,
+        "operation": "transport.get_tempo",
+        "owner": "request",
+        "started_at_ms": 88.2
+       }
+      ],
+      "elapsed_ms": 145,
+      "last_phase": "response_encode",
+      "phases": [
+       [
+        "read_start",
+        0
+       ],
+       [
+        "work_started",
+        0
+       ],
+       [
+        "transport_read_route",
+        0
+       ],
+       [
+        "ax_actor_wait:transport.get_state",
+        0.8
+       ],
+       [
+        "ax_actor_acquired:transport.get_state",
+        0.8
+       ],
+       [
+        "main_window_resolve",
+        0.8
+       ],
+       [
+        "control_bar_census",
+        1.9
+       ],
+       [
+        "control_bar_located",
+        53.4
+       ],
+       [
+        "transport_extract",
+        53.4
+       ],
+       [
+        "control_bar_checkboxes",
+        77.8
+       ],
+       [
+        "control_bar_autopunch",
+        86.1
+       ],
+       [
+        "ax_operation_done:transport.get_state",
+        87.1
+       ],
+       [
+        "transport_live_read",
+        87.5
+       ],
+       [
+        "observed_tempo_route",
+        87.5
+       ],
+       [
+        "ax_actor_wait:transport.get_tempo",
+        88.2
+       ],
+       [
+        "ax_actor_acquired:transport.get_tempo",
+        88.2
+       ],
+       [
+        "tempo_slider_find",
+        88.2
+       ],
+       [
+        "main_window_resolve",
+        88.2
+       ],
+       [
+        "control_bar_census",
+        88.7
+       ],
+       [
+        "control_bar_located",
+        139.9
+       ],
+       [
+        "ax_operation_done:transport.get_tempo",
+        145
+       ],
+       [
+        "observed_tempo_done",
+        145
+       ],
+       [
+        "response_encode",
+        145
+       ]
+      ]
+     }
+    },
+    {
+     "n": 6,
+     "uri": "logic://transport/state",
+     "at_s": 22.556,
+     "elapsed_s": 0.157,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T22:53:41.000Z",
+     "read_timing": {
+      "ax_actor_recent": [
+       {
+        "held_ms": 92.7,
+        "operation": "transport.get_state",
+        "owner": "request",
+        "started_at_ms": 0.7
+       },
+       {
+        "held_ms": 61.7,
+        "operation": "transport.get_tempo",
+        "owner": "request",
+        "started_at_ms": 94.7
+       }
+      ],
+      "elapsed_ms": 156.5,
+      "last_phase": "response_encode",
+      "phases": [
+       [
+        "read_start",
+        0
+       ],
+       [
+        "work_started",
+        0
+       ],
+       [
+        "transport_read_route",
+        0
+       ],
+       [
+        "ax_actor_wait:transport.get_state",
+        0.7
+       ],
+       [
+        "ax_actor_acquired:transport.get_state",
+        0.7
+       ],
+       [
+        "main_window_resolve",
+        0.7
+       ],
+       [
+        "control_bar_census",
+        5.4
+       ],
+       [
+        "control_bar_located",
+        60.5
+       ],
+       [
+        "transport_extract",
+        60.5
+       ],
+       [
+        "control_bar_checkboxes",
+        85.2
+       ],
+       [
+        "control_bar_autopunch",
+        92.4
+       ],
+       [
+        "ax_operation_done:transport.get_state",
+        93.5
+       ],
+       [
+        "transport_live_read",
+        93.9
+       ],
+       [
+        "observed_tempo_route",
+        94
+       ],
+       [
+        "ax_actor_wait:transport.get_tempo",
+        94.7
+       ],
+       [
+        "ax_actor_acquired:transport.get_tempo",
+        94.7
+       ],
+       [
+        "tempo_slider_find",
+        94.7
+       ],
+       [
+        "main_window_resolve",
+        94.7
+       ],
+       [
+        "control_bar_census",
+        95.3
+       ],
+       [
+        "control_bar_located",
+        148
+       ],
+       [
+        "ax_operation_done:transport.get_tempo",
+        156.4
+       ],
+       [
+        "observed_tempo_done",
+        156.4
+       ],
+       [
+        "response_encode",
+        156.5
+       ]
+      ]
+     }
+    },
+    {
+     "n": 7,
+     "uri": "logic://transport/state",
+     "at_s": 26.717,
+     "elapsed_s": 0.546,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T22:53:46.000Z",
+     "read_timing": {
+      "ax_actor_holder_at_wait": {
+       "held_ms": 929.5,
+       "in_progress": true,
+       "operation": "track.read_track_states",
+       "owner": "poller",
+       "started_at_ms": -383.9
+      },
+      "ax_actor_holder_now": {
+       "held_ms": 0,
+       "in_progress": true,
+       "operation": "mixer.read_mixer_states",
+       "owner": "poller",
+       "started_at_ms": 545.6
+      },
+      "ax_actor_recent": [
+       {
+        "held_ms": 763.4,
+        "operation": "track.read_track_states",
+        "owner": "poller",
+        "started_at_ms": -383.9
+       },
+       {
+        "held_ms": 78.4,
+        "operation": "transport.get_state",
+        "owner": "request",
+        "started_at_ms": 379.6
+       },
+       {
+        "held_ms": 33.1,
+        "operation": "transport.get_state",
+        "owner": "poller",
+        "started_at_ms": 458
+       },
+       {
+        "held_ms": 54.6,
+        "operation": "transport.get_tempo",
+        "owner": "request",
+        "started_at_ms": 491
+       }
+      ],
+      "elapsed_ms": 545.7,
+      "last_phase": "response_encode",
+      "phases": [
+       [
+        "read_start",
+        0
+       ],
+       [
+        "work_started",
+        0
+       ],
+       [
+        "transport_read_route",
+        0
+       ],
+       [
+        "ax_actor_wait:transport.get_state",
+        0.6
+       ],
+       [
+        "ax_actor_acquired:transport.get_state",
+        379.6
+       ],
+       [
+        "main_window_resolve",
+        379.6
+       ],
+       [
+        "control_bar_census",
+        380.3
+       ],
+       [
+        "control_bar_located",
+        427.4
+       ],
+       [
+        "transport_extract",
+        427.4
+       ],
+       [
+        "control_bar_checkboxes",
+        450.3
+       ],
+       [
+        "control_bar_autopunch",
+        457
+       ],
+       [
+        "ax_operation_done:transport.get_state",
+        457.9
+       ],
+       [
+        "transport_live_read",
+        458.4
+       ],
+       [
+        "observed_tempo_route",
+        458.4
+       ],
+       [
+        "ax_actor_wait:transport.get_tempo",
+        459
+       ],
+       [
+        "ax_actor_acquired:transport.get_tempo",
+        491
+       ],
+       [
+        "tempo_slider_find",
+        491
+       ],
+       [
+        "main_window_resolve",
+        491
+       ],
+       [
+        "control_bar_census",
+        491.9
+       ],
+       [
+        "control_bar_located",
+        541
+       ],
+       [
+        "ax_operation_done:transport.get_tempo",
+        545.6
+       ],
+       [
+        "observed_tempo_done",
+        545.6
+       ],
+       [
+        "response_encode",
+        545.7
+       ]
+      ]
+     }
+    },
+    {
+     "n": 8,
+     "uri": "logic://transport/state",
+     "at_s": 31.269,
+     "elapsed_s": 0.146,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T22:53:50.000Z",
+     "read_timing": {
+      "ax_actor_recent": [
+       {
+        "held_ms": 88.2,
+        "operation": "transport.get_state",
+        "owner": "request",
+        "started_at_ms": 0.8
+       },
+       {
+        "held_ms": 54.9,
+        "operation": "transport.get_tempo",
+        "owner": "request",
+        "started_at_ms": 90.1
+       }
+      ],
+      "elapsed_ms": 145,
+      "last_phase": "response_encode",
+      "phases": [
+       [
+        "read_start",
+        0
+       ],
+       [
+        "work_started",
+        0
+       ],
+       [
+        "transport_read_route",
+        0
+       ],
+       [
+        "ax_actor_wait:transport.get_state",
+        0.8
+       ],
+       [
+        "ax_actor_acquired:transport.get_state",
+        0.8
+       ],
+       [
+        "main_window_resolve",
+        0.8
+       ],
+       [
+        "control_bar_census",
+        1.6
+       ],
+       [
+        "control_bar_located",
+        58
+       ],
+       [
+        "transport_extract",
+        58
+       ],
+       [
+        "control_bar_checkboxes",
+        81.3
+       ],
+       [
+        "control_bar_autopunch",
+        88
+       ],
+       [
+        "ax_operation_done:transport.get_state",
+        88.9
+       ],
+       [
+        "transport_live_read",
+        89.3
+       ],
+       [
+        "observed_tempo_route",
+        89.4
+       ],
+       [
+        "ax_actor_wait:transport.get_tempo",
+        90.1
+       ],
+       [
+        "ax_actor_acquired:transport.get_tempo",
+        90.1
+       ],
+       [
+        "tempo_slider_find",
+        90.1
+       ],
+       [
+        "main_window_resolve",
+        90.1
+       ],
+       [
+        "control_bar_census",
+        90.6
+       ],
+       [
+        "control_bar_located",
+        140.6
+       ],
+       [
+        "ax_operation_done:transport.get_tempo",
+        145
+       ],
+       [
+        "observed_tempo_done",
+        145
+       ],
+       [
+        "response_encode",
+        145
+       ]
+      ]
+     }
+    }
+   ],
+   "server_log": [
+    "[2026-11-30T22:53:21.887Z] [INFO] [ax] ax_actor_held ms=2670 owner=poller operation=track.read_track_states",
+    "[2026-11-30T22:53:24.729Z] [INFO] [ax] ax_actor_held ms=2608 owner=poller operation=mixer.read_mixer_states",
+    "[2026-11-30T22:53:24.944Z] [INFO] [poller] poller_cycle ms=6001",
+    "[2026-11-30T22:53:39.803Z] [INFO] [poller] poller_cycle ms=2498",
+    "[2026-11-30T22:53:47.609Z] [INFO] [poller] poller_cycle ms=2481"
+   ]
+  },
+  {
+   "run": "c4/en40-319.json",
+   "binary": "v3.19.0 release asset LogicProMCP (SHA256SUMS verified)",
+   "binary_sha256": "d37fc4d03f17f3d45f7ada78502877f26b7081fca15b1d1dc685eb3339d99075",
+   "locale": "en-US",
+   "project": "F1565big, 39 tracks (instrument, audio, external MIDI)",
+   "logic": "relaunched in en-US about 15 s before",
+   "server_version": "3.19.0",
+   "reads": [
+    {
+     "n": 1,
+     "uri": "logic://transport/state",
+     "at_s": 0.065,
+     "elapsed_s": 0.434,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T23:05:46.000Z"
+    },
+    {
+     "n": 2,
+     "uri": "logic://transport/state",
+     "at_s": 2.504,
+     "elapsed_s": 2.46,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T23:05:50.000Z"
+    },
+    {
+     "n": 3,
+     "uri": "logic://transport/state",
+     "at_s": 6.967,
+     "elapsed_s": 0.22,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T23:05:53.000Z"
+    },
+    {
+     "n": 4,
+     "uri": "logic://transport/state",
+     "at_s": 9.189,
+     "elapsed_s": 0.585,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T23:05:55.000Z"
+    },
+    {
+     "n": 5,
+     "uri": "logic://transport/state",
+     "at_s": 11.778,
+     "elapsed_s": 1.201,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T23:05:58.000Z"
+    }
+   ]
+  },
+  {
+   "run": "c4/en40-3201.json",
+   "binary": "v3.20.1 release asset LogicProMCP (SHA256SUMS verified)",
+   "binary_sha256": "fed571c88da89dc57897745c8f5d20e0ef3fe0ca9ca5471a0a2566eabe0e8768",
+   "locale": "en-US",
+   "project": "F1565big, 39 tracks",
+   "logic": "running in en-US",
+   "server_version": "3.20.1",
+   "reads": [
+    {
+     "n": 1,
+     "uri": "logic://transport/state",
+     "at_s": 0.077,
+     "elapsed_s": 0.198,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T23:06:02.000Z"
+    },
+    {
+     "n": 2,
+     "uri": "logic://transport/state",
+     "at_s": 2.279,
+     "elapsed_s": 2.765,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T23:06:07.000Z"
+    },
+    {
+     "n": 3,
+     "uri": "logic://transport/state",
+     "at_s": 7.044,
+     "elapsed_s": 0.225,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T23:06:09.000Z"
+    },
+    {
+     "n": 4,
+     "uri": "logic://transport/state",
+     "at_s": 9.278,
+     "elapsed_s": 0.238,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T23:06:11.000Z"
+    },
+    {
+     "n": 5,
+     "uri": "logic://transport/state",
+     "at_s": 11.521,
+     "elapsed_s": 0.226,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T23:06:14.000Z"
+    }
+   ]
+  },
+  {
+   "run": "c4/en40-instr1.json",
+   "binary": "this branch, first instrumented release build (phases + actor holder, no walk counters)",
+   "binary_sha256": "bb59046ca843e57612f3c983ee78867c8afbd957c368ef68d3ac389fab55ccb8",
+   "locale": "en-US",
+   "project": "F1565big, 39 tracks",
+   "logic": "running in en-US",
+   "server_version": "3.20.1",
+   "reads": [
+    {
+     "n": 1,
+     "uri": "logic://transport/state",
+     "at_s": 0.028,
+     "elapsed_s": 0.193,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T23:06:17.000Z",
+     "read_timing": {
+      "ax_actor_recent": [
+       {
+        "held_ms": 110.9,
+        "operation": "transport.get_state",
+        "owner": "request",
+        "started_at_ms": 1.9
+       },
+       {
+        "held_ms": 0.9,
+        "operation": "project.get_info",
+        "owner": "poller",
+        "started_at_ms": 112.8
+       },
+       {
+        "held_ms": 76.9,
+        "operation": "transport.get_tempo",
+        "owner": "request",
+        "started_at_ms": 114.7
+       }
+      ],
+      "elapsed_ms": 191.7,
+      "last_phase": "response_encode",
+      "phases": [
+       [
+        "read_start",
+        0
+       ],
+       [
+        "work_started",
+        0
+       ],
+       [
+        "transport_read_route",
+        1
+       ],
+       [
+        "ax_actor_wait:transport.get_state",
+        1.9
+       ],
+       [
+        "ax_actor_acquired:transport.get_state",
+        1.9
+       ],
+       [
+        "main_window_resolve",
+        1.9
+       ],
+       [
+        "control_bar_census",
+        4.7
+       ],
+       [
+        "control_bar_located",
+        79.4
+       ],
+       [
+        "transport_extract",
+        79.4
+       ],
+       [
+        "control_bar_checkboxes",
+        103.6
+       ],
+       [
+        "control_bar_autopunch",
+        111.6
+       ],
+       [
+        "ax_operation_done:transport.get_state",
+        112.7
+       ],
+       [
+        "transport_live_read",
+        113.9
+       ],
+       [
+        "observed_tempo_route",
+        114.1
+       ],
+       [
+        "ax_actor_wait:transport.get_tempo",
+        114.7
+       ],
+       [
+        "ax_actor_acquired:transport.get_tempo",
+        114.7
+       ],
+       [
+        "tempo_slider_find",
+        114.7
+       ],
+       [
+        "main_window_resolve",
+        114.7
+       ],
+       [
+        "control_bar_census",
+        115.3
+       ],
+       [
+        "control_bar_located",
+        185.7
+       ],
+       [
+        "ax_operation_done:transport.get_tempo",
+        191.6
+       ],
+       [
+        "observed_tempo_done",
+        191.7
+       ],
+       [
+        "response_encode",
+        191.7
+       ]
+      ]
+     }
+    },
+    {
+     "n": 2,
+     "uri": "logic://transport/state",
+     "at_s": 3.227,
+     "elapsed_s": 1.632,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T23:06:22.000Z",
+     "read_timing": {
+      "ax_actor_holder_at_wait": {
+       "held_ms": 3200.9,
+       "in_progress": true,
+       "operation": "mixer.read_mixer_states",
+       "owner": "poller",
+       "started_at_ms": -1569.5
+      },
+      "ax_actor_recent": [
+       {
+        "held_ms": 2837.1,
+        "operation": "mixer.read_mixer_states",
+        "owner": "poller",
+        "started_at_ms": -1569.5
+       },
+       {
+        "held_ms": 107.6,
+        "operation": "transport.get_state",
+        "owner": "request",
+        "started_at_ms": 1267.7
+       },
+       {
+        "held_ms": 180.8,
+        "operation": "nav.get_markers",
+        "owner": "poller",
+        "started_at_ms": 1375.3
+       },
+       {
+        "held_ms": 75.3,
+        "operation": "transport.get_tempo",
+        "owner": "request",
+        "started_at_ms": 1556
+       }
+      ],
+      "elapsed_ms": 1631.4,
+      "last_phase": "response_encode",
+      "phases": [
+       [
+        "read_start",
+        0
+       ],
+       [
+        "work_started",
+        0
+       ],
+       [
+        "transport_read_route",
+        0
+       ],
+       [
+        "ax_actor_wait:transport.get_state",
+        0.6
+       ],
+       [
+        "ax_actor_acquired:transport.get_state",
+        1267.7
+       ],
+       [
+        "main_window_resolve",
+        1267.7
+       ],
+       [
+        "control_bar_census",
+        1268.8
+       ],
+       [
+        "control_bar_located",
+        1342.4
+       ],
+       [
+        "transport_extract",
+        1342.4
+       ],
+       [
+        "control_bar_checkboxes",
+        1366.2
+       ],
+       [
+        "control_bar_autopunch",
+        1374.2
+       ],
+       [
+        "ax_operation_done:transport.get_state",
+        1375.2
+       ],
+       [
+        "transport_live_read",
+        1375.7
+       ],
+       [
+        "observed_tempo_route",
+        1375.7
+       ],
+       [
+        "ax_actor_wait:transport.get_tempo",
+        1376.6
+       ],
+       [
+        "ax_actor_acquired:transport.get_tempo",
+        1556
+       ],
+       [
+        "tempo_slider_find",
+        1556
+       ],
+       [
+        "main_window_resolve",
+        1556
+       ],
+       [
+        "control_bar_census",
+        1556.7
+       ],
+       [
+        "control_bar_located",
+        1626.3
+       ],
+       [
+        "ax_operation_done:transport.get_tempo",
+        1631.3
+       ],
+       [
+        "observed_tempo_done",
+        1631.4
+       ],
+       [
+        "response_encode",
+        1631.4
+       ]
+      ]
+     }
+    },
+    {
+     "n": 3,
+     "uri": "logic://transport/state",
+     "at_s": 7.864,
+     "elapsed_s": 0.208,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T23:06:25.000Z",
+     "read_timing": {
+      "ax_actor_recent": [
+       {
+        "held_ms": 126.3,
+        "operation": "transport.get_state",
+        "owner": "request",
+        "started_at_ms": 1.6
+       },
+       {
+        "held_ms": 78,
+        "operation": "transport.get_tempo",
+        "owner": "request",
+        "started_at_ms": 129
+       }
+      ],
+      "elapsed_ms": 207,
+      "last_phase": "response_encode",
+      "phases": [
+       [
+        "read_start",
+        0
+       ],
+       [
+        "work_started",
+        0
+       ],
+       [
+        "transport_read_route",
+        0
+       ],
+       [
+        "ax_actor_wait:transport.get_state",
+        1.5
+       ],
+       [
+        "ax_actor_acquired:transport.get_state",
+        1.5
+       ],
+       [
+        "main_window_resolve",
+        1.6
+       ],
+       [
+        "control_bar_census",
+        2.9
+       ],
+       [
+        "control_bar_located",
+        94.7
+       ],
+       [
+        "transport_extract",
+        94.7
+       ],
+       [
+        "control_bar_checkboxes",
+        119.4
+       ],
+       [
+        "control_bar_autopunch",
+        126.9
+       ],
+       [
+        "ax_operation_done:transport.get_state",
+        127.8
+       ],
+       [
+        "transport_live_read",
+        128.2
+       ],
+       [
+        "observed_tempo_route",
+        128.3
+       ],
+       [
+        "ax_actor_wait:transport.get_tempo",
+        129
+       ],
+       [
+        "ax_actor_acquired:transport.get_tempo",
+        129
+       ],
+       [
+        "tempo_slider_find",
+        129
+       ],
+       [
+        "main_window_resolve",
+        129
+       ],
+       [
+        "control_bar_census",
+        129.9
+       ],
+       [
+        "control_bar_located",
+        202.5
+       ],
+       [
+        "ax_operation_done:transport.get_tempo",
+        207
+       ],
+       [
+        "observed_tempo_done",
+        207
+       ],
+       [
+        "response_encode",
+        207
+       ]
+      ]
+     }
+    },
+    {
+     "n": 4,
+     "uri": "logic://transport/state",
+     "at_s": 11.073,
+     "elapsed_s": 0.199,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T23:06:29.000Z",
+     "read_timing": {
+      "ax_actor_recent": [
+       {
+        "held_ms": 122,
+        "operation": "transport.get_state",
+        "owner": "request",
+        "started_at_ms": 1.3
+       },
+       {
+        "held_ms": 73.5,
+        "operation": "transport.get_tempo",
+        "owner": "request",
+        "started_at_ms": 124.4
+       }
+      ],
+      "elapsed_ms": 198,
+      "last_phase": "response_encode",
+      "phases": [
+       [
+        "read_start",
+        0
+       ],
+       [
+        "work_started",
+        0
+       ],
+       [
+        "transport_read_route",
+        0
+       ],
+       [
+        "ax_actor_wait:transport.get_state",
+        1.3
+       ],
+       [
+        "ax_actor_acquired:transport.get_state",
+        1.3
+       ],
+       [
+        "main_window_resolve",
+        1.3
+       ],
+       [
+        "control_bar_census",
+        2.8
+       ],
+       [
+        "control_bar_located",
+        89.8
+       ],
+       [
+        "transport_extract",
+        89.8
+       ],
+       [
+        "control_bar_checkboxes",
+        114.4
+       ],
+       [
+        "control_bar_autopunch",
+        122
+       ],
+       [
+        "ax_operation_done:transport.get_state",
+        123.2
+       ],
+       [
+        "transport_live_read",
+        123.7
+       ],
+       [
+        "observed_tempo_route",
+        123.7
+       ],
+       [
+        "ax_actor_wait:transport.get_tempo",
+        124.4
+       ],
+       [
+        "ax_actor_acquired:transport.get_tempo",
+        124.4
+       ],
+       [
+        "tempo_slider_find",
+        124.4
+       ],
+       [
+        "main_window_resolve",
+        124.4
+       ],
+       [
+        "control_bar_census",
+        125.2
+       ],
+       [
+        "control_bar_located",
+        193.3
+       ],
+       [
+        "ax_operation_done:transport.get_tempo",
+        198
+       ],
+       [
+        "observed_tempo_done",
+        198
+       ],
+       [
+        "response_encode",
+        198
+       ]
+      ]
+     }
+    },
+    {
+     "n": 5,
+     "uri": "logic://transport/state",
+     "at_s": 14.277,
+     "elapsed_s": 0.201,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T23:06:32.000Z",
+     "read_timing": {
+      "ax_actor_recent": [
+       {
+        "held_ms": 122.4,
+        "operation": "transport.get_state",
+        "owner": "request",
+        "started_at_ms": 1.7
+       },
+       {
+        "held_ms": 73.9,
+        "operation": "transport.get_tempo",
+        "owner": "request",
+        "started_at_ms": 125.4
+       }
+      ],
+      "elapsed_ms": 199.4,
+      "last_phase": "response_encode",
+      "phases": [
+       [
+        "read_start",
+        0
+       ],
+       [
+        "work_started",
+        0
+       ],
+       [
+        "transport_read_route",
+        0
+       ],
+       [
+        "ax_actor_wait:transport.get_state",
+        1.7
+       ],
+       [
+        "ax_actor_acquired:transport.get_state",
+        1.7
+       ],
+       [
+        "main_window_resolve",
+        1.7
+       ],
+       [
+        "control_bar_census",
+        3
+       ],
+       [
+        "control_bar_located",
+        91.6
+       ],
+       [
+        "transport_extract",
+        91.6
+       ],
+       [
+        "control_bar_checkboxes",
+        114.9
+       ],
+       [
+        "control_bar_autopunch",
+        123.1
+       ],
+       [
+        "ax_operation_done:transport.get_state",
+        124.1
+       ],
+       [
+        "transport_live_read",
+        124.5
+       ],
+       [
+        "observed_tempo_route",
+        124.5
+       ],
+       [
+        "ax_actor_wait:transport.get_tempo",
+        125.4
+       ],
+       [
+        "ax_actor_acquired:transport.get_tempo",
+        125.4
+       ],
+       [
+        "tempo_slider_find",
+        125.4
+       ],
+       [
+        "main_window_resolve",
+        125.4
+       ],
+       [
+        "control_bar_census",
+        126.1
+       ],
+       [
+        "control_bar_located",
+        194.9
+       ],
+       [
+        "ax_operation_done:transport.get_tempo",
+        199.3
+       ],
+       [
+        "observed_tempo_done",
+        199.4
+       ],
+       [
+        "response_encode",
+        199.4
+       ]
+      ]
+     }
+    },
+    {
+     "n": 6,
+     "uri": "logic://transport/state",
+     "at_s": 17.479,
+     "elapsed_s": 2.23,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-11-30T23:06:37.000Z",
+     "read_timing": {
+      "ax_actor_holder_at_wait": {
+       "held_ms": 3811.6,
+       "in_progress": true,
+       "operation": "mixer.read_mixer_states",
+       "owner": "poller",
+       "started_at_ms": -1582.1
+      },
+      "ax_actor_recent": [
+       {
+        "held_ms": 3633.4,
+        "operation": "mixer.read_mixer_states",
+        "owner": "poller",
+        "started_at_ms": -1582.1
+       },
+       {
+        "held_ms": 104.9,
+        "operation": "transport.get_state",
+        "owner": "request",
+        "started_at_ms": 2051.4
+       },
+       {
+        "held_ms": 72,
+        "operation": "transport.get_tempo",
+        "owner": "request",
+        "started_at_ms": 2157.5
+       }
+      ],
+      "elapsed_ms": 2229.5,
+      "last_phase": "response_encode",
+      "phases": [
+       [
+        "read_start",
+        0
+       ],
+       [
+        "work_started",
+        0
+       ],
+       [
+        "transport_read_route",
+        0
+       ],
+       [
+        "ax_actor_wait:transport.get_state",
+        0.7
+       ],
+       [
+        "ax_actor_acquired:transport.get_state",
+        2051.4
+       ],
+       [
+        "main_window_resolve",
+        2051.5
+       ],
+       [
+        "control_bar_census",
+        2052.9
+       ],
+       [
+        "control_bar_located",
+        2123.8
+       ],
+       [
+        "transport_extract",
+        2123.8
+       ],
+       [
+        "control_bar_checkboxes",
+        2147.2
+       ],
+       [
+        "control_bar_autopunch",
+        2155.3
+       ],
+       [
+        "ax_operation_done:transport.get_state",
+        2156.3
+       ],
+       [
+        "transport_live_read",
+        2156.7
+       ],
+       [
+        "observed_tempo_route",
+        2156.8
+       ],
+       [
+        "ax_actor_wait:transport.get_tempo",
+        2157.5
+       ],
+       [
+        "ax_actor_acquired:transport.get_tempo",
+        2157.5
+       ],
+       [
+        "tempo_slider_find",
+        2157.5
+       ],
+       [
+        "main_window_resolve",
+        2157.5
+       ],
+       [
+        "control_bar_census",
+        2158.2
+       ],
+       [
+        "control_bar_located",
+        2224.8
+       ],
+       [
+        "ax_operation_done:transport.get_tempo",
+        2229.5
+       ],
+       [
+        "observed_tempo_done",
+        2229.5
+       ],
+       [
+        "response_encode",
+        2229.5
+       ]
+      ]
+     }
+    }
+   ],
+   "server_log": [
+    "[2026-11-30T23:06:22.323Z] [INFO] [ax] ax_actor_held ms=2837 owner=poller operation=mixer.read_mixer_states",
+    "[2026-11-30T23:06:22.613Z] [INFO] [poller] poller_cycle ms=4757",
+    "[2026-11-30T23:06:37.360Z] [INFO] [ax] ax_actor_held ms=3633 owner=poller operation=mixer.read_mixer_states",
+    "[2026-11-30T23:06:37.361Z] [INFO] [poller] poller_cycle ms=5054"
+   ]
+  },
+  {
+   "run": "c5/ko40-main-64b299ce.json",
+   "binary": "origin/main 64b299ce release build (train-1667 worktree, identical tree 47d1e8d6)",
+   "binary_sha256": "e56781b476dda9d286cdf798e319d83ab65a248715beb79cb788f28280acd7ed",
+   "locale": "ko-KR",
+   "project": "F1565big, 39 tracks",
+   "logic": "relaunched in ko-KR about 20 s before the first run",
+   "server_version": "3.20.1",
+   "reads": [
+    {
+     "n": 1,
+     "uri": "logic://transport/state",
+     "at_s": 0.071,
+     "elapsed_s": 0.581,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-12-01T00:05:22.000Z"
+    },
+    {
+     "n": 2,
+     "uri": "logic://transport/state",
+     "at_s": 2.656,
+     "elapsed_s": 2.302,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-12-01T00:05:27.000Z"
+    },
+    {
+     "n": 3,
+     "uri": "logic://transport/state",
+     "at_s": 6.961,
+     "elapsed_s": 0.191,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-12-01T00:05:29.000Z"
+    },
+    {
+     "n": 4,
+     "uri": "logic://transport/state",
+     "at_s": 9.155,
+     "elapsed_s": 0.195,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-12-01T00:05:31.000Z"
+    },
+    {
+     "n": 5,
+     "uri": "logic://transport/state",
+     "at_s": 11.35,
+     "elapsed_s": 0.204,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-12-01T00:05:34.000Z"
+    }
+   ]
+  },
+  {
+   "run": "c5/ko40-v3.19.0.json",
+   "binary": "v3.19.0 release asset LogicProMCP (SHA256SUMS verified)",
+   "binary_sha256": "d37fc4d03f17f3d45f7ada78502877f26b7081fca15b1d1dc685eb3339d99075",
+   "locale": "ko-KR",
+   "project": "F1565big, 39 tracks",
+   "logic": "relaunched in ko-KR about 20 s before the first run",
+   "server_version": "3.19.0",
+   "reads": [
+    {
+     "n": 1,
+     "uri": "logic://transport/state",
+     "at_s": 0.077,
+     "elapsed_s": 0.187,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-12-01T00:05:37.000Z"
+    },
+    {
+     "n": 2,
+     "uri": "logic://transport/state",
+     "at_s": 2.27,
+     "elapsed_s": 2.368,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-12-01T00:05:42.000Z"
+    },
+    {
+     "n": 3,
+     "uri": "logic://transport/state",
+     "at_s": 6.642,
+     "elapsed_s": 0.212,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-12-01T00:05:44.000Z"
+    },
+    {
+     "n": 4,
+     "uri": "logic://transport/state",
+     "at_s": 8.855,
+     "elapsed_s": 0.472,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-12-01T00:05:46.000Z"
+    },
+    {
+     "n": 5,
+     "uri": "logic://transport/state",
+     "at_s": 11.332,
+     "elapsed_s": 0.72,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-12-01T00:05:49.000Z"
+    }
+   ]
+  },
+  {
+   "run": "c5/ko40-v3.20.1.json",
+   "binary": "v3.20.1 release asset LogicProMCP (SHA256SUMS verified)",
+   "binary_sha256": "fed571c88da89dc57897745c8f5d20e0ef3fe0ca9ca5471a0a2566eabe0e8768",
+   "locale": "ko-KR",
+   "project": "F1565big, 39 tracks",
+   "logic": "relaunched in ko-KR about 20 s before the first run",
+   "server_version": "3.20.1",
+   "reads": [
+    {
+     "n": 1,
+     "uri": "logic://transport/state",
+     "at_s": 0.078,
+     "elapsed_s": 0.202,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-12-01T00:05:53.000Z"
+    },
+    {
+     "n": 2,
+     "uri": "logic://transport/state",
+     "at_s": 2.285,
+     "elapsed_s": 2.464,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-12-01T00:05:57.000Z"
+    },
+    {
+     "n": 3,
+     "uri": "logic://transport/state",
+     "at_s": 6.754,
+     "elapsed_s": 0.215,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-12-01T00:06:00.000Z"
+    },
+    {
+     "n": 4,
+     "uri": "logic://transport/state",
+     "at_s": 8.975,
+     "elapsed_s": 0.218,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-12-01T00:06:02.000Z"
+    },
+    {
+     "n": 5,
+     "uri": "logic://transport/state",
+     "at_s": 11.198,
+     "elapsed_s": 0.209,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-12-01T00:06:04.000Z"
+    }
+   ]
+  },
+  {
+   "run": "c5/ko40-instr2.json",
+   "binary": "this branch, release build of the instrumentation (walk counter key then named `reads`, renamed `steps` before commit; no other change)",
+   "binary_sha256": "d62515de250f7fa2046791bd62f2784ef5efbb8aa7c5e4422c72d0dd2fb87180",
+   "locale": "ko-KR",
+   "project": "F1565big, 39 tracks",
+   "logic": "relaunched in ko-KR about 20 s before the first run",
+   "server_version": "3.20.1",
+   "reads": [
+    {
+     "n": 1,
+     "uri": "logic://transport/state",
+     "at_s": 0.907,
+     "elapsed_s": 0.197,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-12-01T00:06:09.000Z",
+     "read_timing": {
+      "ax_actor_recent": [
+       {
+        "held_ms": 123.6,
+        "operation": "transport.get_state",
+        "owner": "request",
+        "started_at_ms": 1.4
+       },
+       {
+        "held_ms": 1,
+        "operation": "project.get_info",
+        "owner": "poller",
+        "started_at_ms": 125.1
+       },
+       {
+        "held_ms": 68.1,
+        "operation": "transport.get_tempo",
+        "owner": "request",
+        "started_at_ms": 126.9
+       }
+      ],
+      "ax_walks": {
+       "control_bar_census": {
+        "max_gap_ms": 45.4,
+        "reads": 17954
+       }
+      },
+      "elapsed_ms": 195.1,
+      "last_phase": "response_encode",
+      "phases": [
+       [
+        "read_start",
+        0
+       ],
+       [
+        "work_started",
+        0.1
+       ],
+       [
+        "transport_read_route",
+        0.2
+       ],
+       [
+        "ax_actor_wait:transport.get_state",
+        1.4
+       ],
+       [
+        "ax_actor_acquired:transport.get_state",
+        1.4
+       ],
+       [
+        "main_window_resolve",
+        1.5
+       ],
+       [
+        "control_bar_census",
+        2.7
+       ],
+       [
+        "control_bar_located",
+        91.4
+       ],
+       [
+        "transport_extract",
+        91.4
+       ],
+       [
+        "control_bar_checkboxes",
+        115.5
+       ],
+       [
+        "control_bar_autopunch",
+        123.7
+       ],
+       [
+        "ax_operation_done:transport.get_state",
+        125
+       ],
+       [
+        "transport_live_read",
+        126.1
+       ],
+       [
+        "observed_tempo_route",
+        126.3
+       ],
+       [
+        "ax_actor_wait:transport.get_tempo",
+        126.9
+       ],
+       [
+        "ax_actor_acquired:transport.get_tempo",
+        126.9
+       ],
+       [
+        "tempo_slider_find",
+        127
+       ],
+       [
+        "main_window_resolve",
+        127
+       ],
+       [
+        "control_bar_census",
+        127.6
+       ],
+       [
+        "control_bar_located",
+        189.9
+       ],
+       [
+        "ax_operation_done:transport.get_tempo",
+        195
+       ],
+       [
+        "observed_tempo_done",
+        195.1
+       ],
+       [
+        "response_encode",
+        195.1
+       ]
+      ]
+     }
+    },
+    {
+     "n": 2,
+     "uri": "logic://transport/state",
+     "at_s": 4.108,
+     "elapsed_s": 1.236,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-12-01T00:06:13.000Z",
+     "read_timing": {
+      "ax_actor_holder_at_wait": {
+       "held_ms": 2901.8,
+       "in_progress": true,
+       "operation": "mixer.read_mixer_states",
+       "owner": "poller",
+       "started_at_ms": -1666.4
+      },
+      "ax_actor_recent": [
+       {
+        "held_ms": 2516.9,
+        "operation": "mixer.read_mixer_states",
+        "owner": "poller",
+        "started_at_ms": -1666.4
+       },
+       {
+        "held_ms": 111.8,
+        "operation": "transport.get_state",
+        "owner": "request",
+        "started_at_ms": 850.6
+       },
+       {
+        "held_ms": 190.1,
+        "operation": "nav.get_markers",
+        "owner": "poller",
+        "started_at_ms": 962.3
+       },
+       {
+        "held_ms": 82.9,
+        "operation": "transport.get_tempo",
+        "owner": "request",
+        "started_at_ms": 1152.4
+       }
+      ],
+      "ax_walks": {
+       "control_bar_census": {
+        "max_gap_ms": 239.7,
+        "reads": 17954
+       }
+      },
+      "elapsed_ms": 1235.4,
+      "last_phase": "response_encode",
+      "phases": [
+       [
+        "read_start",
+        0
+       ],
+       [
+        "work_started",
+        0
+       ],
+       [
+        "transport_read_route",
+        0
+       ],
+       [
+        "ax_actor_wait:transport.get_state",
+        0.6
+       ],
+       [
+        "ax_actor_acquired:transport.get_state",
+        850.6
+       ],
+       [
+        "main_window_resolve",
+        850.6
+       ],
+       [
+        "control_bar_census",
+        852.6
+       ],
+       [
+        "control_bar_located",
+        927.1
+       ],
+       [
+        "transport_extract",
+        927.1
+       ],
+       [
+        "control_bar_checkboxes",
+        953.5
+       ],
+       [
+        "control_bar_autopunch",
+        961.3
+       ],
+       [
+        "ax_operation_done:transport.get_state",
+        962.3
+       ],
+       [
+        "transport_live_read",
+        962.8
+       ],
+       [
+        "observed_tempo_route",
+        962.9
+       ],
+       [
+        "ax_actor_wait:transport.get_tempo",
+        963.5
+       ],
+       [
+        "ax_actor_acquired:transport.get_tempo",
+        1152.4
+       ],
+       [
+        "tempo_slider_find",
+        1152.4
+       ],
+       [
+        "main_window_resolve",
+        1152.4
+       ],
+       [
+        "control_bar_census",
+        1157.1
+       ],
+       [
+        "control_bar_located",
+        1230.5
+       ],
+       [
+        "ax_operation_done:transport.get_tempo",
+        1235.3
+       ],
+       [
+        "observed_tempo_done",
+        1235.3
+       ],
+       [
+        "response_encode",
+        1235.4
+       ]
+      ]
+     }
+    },
+    {
+     "n": 3,
+     "uri": "logic://transport/state",
+     "at_s": 8.345,
+     "elapsed_s": 0.209,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-12-01T00:06:16.000Z",
+     "read_timing": {
+      "ax_actor_recent": [
+       {
+        "held_ms": 127.8,
+        "operation": "transport.get_state",
+        "owner": "request",
+        "started_at_ms": 1.6
+       },
+       {
+        "held_ms": 77.2,
+        "operation": "transport.get_tempo",
+        "owner": "request",
+        "started_at_ms": 130.7
+       }
+      ],
+      "ax_walks": {
+       "control_bar_census": {
+        "max_gap_ms": 42.6,
+        "reads": 17954
+       }
+      },
+      "elapsed_ms": 208,
+      "last_phase": "response_encode",
+      "phases": [
+       [
+        "read_start",
+        0
+       ],
+       [
+        "work_started",
+        0
+       ],
+       [
+        "transport_read_route",
+        0
+       ],
+       [
+        "ax_actor_wait:transport.get_state",
+        1.6
+       ],
+       [
+        "ax_actor_acquired:transport.get_state",
+        1.6
+       ],
+       [
+        "main_window_resolve",
+        1.6
+       ],
+       [
+        "control_bar_census",
+        3.2
+       ],
+       [
+        "control_bar_located",
+        98.3
+       ],
+       [
+        "transport_extract",
+        98.3
+       ],
+       [
+        "control_bar_checkboxes",
+        121
+       ],
+       [
+        "control_bar_autopunch",
+        128.4
+       ],
+       [
+        "ax_operation_done:transport.get_state",
+        129.4
+       ],
+       [
+        "transport_live_read",
+        129.8
+       ],
+       [
+        "observed_tempo_route",
+        129.8
+       ],
+       [
+        "ax_actor_wait:transport.get_tempo",
+        130.7
+       ],
+       [
+        "ax_actor_acquired:transport.get_tempo",
+        130.7
+       ],
+       [
+        "tempo_slider_find",
+        130.7
+       ],
+       [
+        "main_window_resolve",
+        130.7
+       ],
+       [
+        "control_bar_census",
+        131.5
+       ],
+       [
+        "control_bar_located",
+        202.9
+       ],
+       [
+        "ax_operation_done:transport.get_tempo",
+        207.9
+       ],
+       [
+        "observed_tempo_done",
+        207.9
+       ],
+       [
+        "response_encode",
+        208
+       ]
+      ]
+     }
+    },
+    {
+     "n": 4,
+     "uri": "logic://transport/state",
+     "at_s": 11.554,
+     "elapsed_s": 0.21,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-12-01T00:06:20.000Z",
+     "read_timing": {
+      "ax_actor_recent": [
+       {
+        "held_ms": 131.1,
+        "operation": "transport.get_state",
+        "owner": "request",
+        "started_at_ms": 1.6
+       },
+       {
+        "held_ms": 75.3,
+        "operation": "transport.get_tempo",
+        "owner": "request",
+        "started_at_ms": 134
+       }
+      ],
+      "ax_walks": {
+       "control_bar_census": {
+        "max_gap_ms": 44.2,
+        "reads": 17954
+       }
+      },
+      "elapsed_ms": 209.4,
+      "last_phase": "response_encode",
+      "phases": [
+       [
+        "read_start",
+        0
+       ],
+       [
+        "work_started",
+        0
+       ],
+       [
+        "transport_read_route",
+        0
+       ],
+       [
+        "ax_actor_wait:transport.get_state",
+        1.6
+       ],
+       [
+        "ax_actor_acquired:transport.get_state",
+        1.6
+       ],
+       [
+        "main_window_resolve",
+        1.7
+       ],
+       [
+        "control_bar_census",
+        3
+       ],
+       [
+        "control_bar_located",
+        100
+       ],
+       [
+        "transport_extract",
+        100
+       ],
+       [
+        "control_bar_checkboxes",
+        123.8
+       ],
+       [
+        "control_bar_autopunch",
+        131.8
+       ],
+       [
+        "ax_operation_done:transport.get_state",
+        132.8
+       ],
+       [
+        "transport_live_read",
+        133.1
+       ],
+       [
+        "observed_tempo_route",
+        133.2
+       ],
+       [
+        "ax_actor_wait:transport.get_tempo",
+        134
+       ],
+       [
+        "ax_actor_acquired:transport.get_tempo",
+        134
+       ],
+       [
+        "tempo_slider_find",
+        134
+       ],
+       [
+        "main_window_resolve",
+        134
+       ],
+       [
+        "control_bar_census",
+        134.7
+       ],
+       [
+        "control_bar_located",
+        204.8
+       ],
+       [
+        "ax_operation_done:transport.get_tempo",
+        209.3
+       ],
+       [
+        "observed_tempo_done",
+        209.4
+       ],
+       [
+        "response_encode",
+        209.4
+       ]
+      ]
+     }
+    },
+    {
+     "n": 5,
+     "uri": "logic://transport/state",
+     "at_s": 14.768,
+     "elapsed_s": 0.892,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-12-01T00:06:23.000Z",
+     "read_timing": {
+      "ax_actor_holder_at_wait": {
+       "held_ms": 1387.8,
+       "in_progress": true,
+       "operation": "track.read_track_states",
+       "owner": "poller",
+       "started_at_ms": -496.1
+      },
+      "ax_actor_holder_now": {
+       "held_ms": 0,
+       "in_progress": true,
+       "operation": "mixer.read_mixer_states",
+       "owner": "poller",
+       "started_at_ms": 891.7
+      },
+      "ax_actor_recent": [
+       {
+        "held_ms": 1177.2,
+        "operation": "track.read_track_states",
+        "owner": "poller",
+        "started_at_ms": -496.1
+       },
+       {
+        "held_ms": 103,
+        "operation": "transport.get_state",
+        "owner": "request",
+        "started_at_ms": 681.1
+       },
+       {
+        "held_ms": 31.7,
+        "operation": "transport.get_state",
+        "owner": "poller",
+        "started_at_ms": 784.1
+       },
+       {
+        "held_ms": 75.9,
+        "operation": "transport.get_tempo",
+        "owner": "request",
+        "started_at_ms": 815.8
+       }
+      ],
+      "ax_walks": {
+       "control_bar_census": {
+        "max_gap_ms": 74.9,
+        "reads": 17954
+       }
+      },
+      "elapsed_ms": 891.7,
+      "last_phase": "response_encode",
+      "phases": [
+       [
+        "read_start",
+        0
+       ],
+       [
+        "work_started",
+        0
+       ],
+       [
+        "transport_read_route",
+        0
+       ],
+       [
+        "ax_actor_wait:transport.get_state",
+        0.7
+       ],
+       [
+        "ax_actor_acquired:transport.get_state",
+        681.1
+       ],
+       [
+        "main_window_resolve",
+        681.1
+       ],
+       [
+        "control_bar_census",
+        681.8
+       ],
+       [
+        "control_bar_located",
+        751
+       ],
+       [
+        "transport_extract",
+        751
+       ],
+       [
+        "control_bar_checkboxes",
+        775.4
+       ],
+       [
+        "control_bar_autopunch",
+        783
+       ],
+       [
+        "ax_operation_done:transport.get_state",
+        784.1
+       ],
+       [
+        "transport_live_read",
+        784.5
+       ],
+       [
+        "observed_tempo_route",
+        784.5
+       ],
+       [
+        "ax_actor_wait:transport.get_tempo",
+        785.2
+       ],
+       [
+        "ax_actor_acquired:transport.get_tempo",
+        815.8
+       ],
+       [
+        "tempo_slider_find",
+        815.8
+       ],
+       [
+        "main_window_resolve",
+        815.8
+       ],
+       [
+        "control_bar_census",
+        816.6
+       ],
+       [
+        "control_bar_located",
+        887.1
+       ],
+       [
+        "ax_operation_done:transport.get_tempo",
+        891.6
+       ],
+       [
+        "observed_tempo_done",
+        891.7
+       ],
+       [
+        "response_encode",
+        891.7
+       ]
+      ]
+     }
+    },
+    {
+     "n": 6,
+     "uri": "logic://transport/state",
+     "at_s": 18.661,
+     "elapsed_s": 0.221,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-12-01T00:06:27.000Z",
+     "read_timing": {
+      "ax_actor_recent": [
+       {
+        "held_ms": 133.2,
+        "operation": "transport.get_state",
+        "owner": "request",
+        "started_at_ms": 1.8
+       },
+       {
+        "held_ms": 83.1,
+        "operation": "transport.get_tempo",
+        "owner": "request",
+        "started_at_ms": 136.4
+       }
+      ],
+      "ax_walks": {
+       "control_bar_census": {
+        "max_gap_ms": 45.3,
+        "reads": 17954
+       }
+      },
+      "elapsed_ms": 219.6,
+      "last_phase": "response_encode",
+      "phases": [
+       [
+        "read_start",
+        0
+       ],
+       [
+        "work_started",
+        0
+       ],
+       [
+        "transport_read_route",
+        0.1
+       ],
+       [
+        "ax_actor_wait:transport.get_state",
+        1.8
+       ],
+       [
+        "ax_actor_acquired:transport.get_state",
+        1.8
+       ],
+       [
+        "main_window_resolve",
+        1.8
+       ],
+       [
+        "control_bar_census",
+        4.6
+       ],
+       [
+        "control_bar_located",
+        102
+       ],
+       [
+        "transport_extract",
+        102
+       ],
+       [
+        "control_bar_checkboxes",
+        127.1
+       ],
+       [
+        "control_bar_autopunch",
+        133.9
+       ],
+       [
+        "ax_operation_done:transport.get_state",
+        135
+       ],
+       [
+        "transport_live_read",
+        135.5
+       ],
+       [
+        "observed_tempo_route",
+        135.5
+       ],
+       [
+        "ax_actor_wait:transport.get_tempo",
+        136.4
+       ],
+       [
+        "ax_actor_acquired:transport.get_tempo",
+        136.4
+       ],
+       [
+        "tempo_slider_find",
+        136.4
+       ],
+       [
+        "main_window_resolve",
+        136.4
+       ],
+       [
+        "control_bar_census",
+        137.5
+       ],
+       [
+        "control_bar_located",
+        212.1
+       ],
+       [
+        "ax_operation_done:transport.get_tempo",
+        219.6
+       ],
+       [
+        "observed_tempo_done",
+        219.6
+       ],
+       [
+        "response_encode",
+        219.6
+       ]
+      ]
+     }
+    },
+    {
+     "n": 7,
+     "uri": "logic://transport/state",
+     "at_s": 21.884,
+     "elapsed_s": 0.209,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-12-01T00:06:30.000Z",
+     "read_timing": {
+      "ax_actor_recent": [
+       {
+        "held_ms": 128.2,
+        "operation": "transport.get_state",
+        "owner": "request",
+        "started_at_ms": 1.6
+       },
+       {
+        "held_ms": 76.8,
+        "operation": "transport.get_tempo",
+        "owner": "request",
+        "started_at_ms": 131.1
+       }
+      ],
+      "ax_walks": {
+       "control_bar_census": {
+        "max_gap_ms": 44.4,
+        "reads": 17954
+       }
+      },
+      "elapsed_ms": 207.9,
+      "last_phase": "response_encode",
+      "phases": [
+       [
+        "read_start",
+        0
+       ],
+       [
+        "work_started",
+        0
+       ],
+       [
+        "transport_read_route",
+        0
+       ],
+       [
+        "ax_actor_wait:transport.get_state",
+        1.6
+       ],
+       [
+        "ax_actor_acquired:transport.get_state",
+        1.6
+       ],
+       [
+        "main_window_resolve",
+        1.6
+       ],
+       [
+        "control_bar_census",
+        6.7
+       ],
+       [
+        "control_bar_located",
+        97.2
+       ],
+       [
+        "transport_extract",
+        97.2
+       ],
+       [
+        "control_bar_checkboxes",
+        121
+       ],
+       [
+        "control_bar_autopunch",
+        128.9
+       ],
+       [
+        "ax_operation_done:transport.get_state",
+        129.8
+       ],
+       [
+        "transport_live_read",
+        130.3
+       ],
+       [
+        "observed_tempo_route",
+        130.3
+       ],
+       [
+        "ax_actor_wait:transport.get_tempo",
+        131.1
+       ],
+       [
+        "ax_actor_acquired:transport.get_tempo",
+        131.1
+       ],
+       [
+        "tempo_slider_find",
+        131.1
+       ],
+       [
+        "main_window_resolve",
+        131.1
+       ],
+       [
+        "control_bar_census",
+        131.9
+       ],
+       [
+        "control_bar_located",
+        203.2
+       ],
+       [
+        "ax_operation_done:transport.get_tempo",
+        207.9
+       ],
+       [
+        "observed_tempo_done",
+        207.9
+       ],
+       [
+        "response_encode",
+        207.9
+       ]
+      ]
+     }
+    },
+    {
+     "n": 8,
+     "uri": "logic://transport/state",
+     "at_s": 25.096,
+     "elapsed_s": 0.203,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-12-01T00:06:33.000Z",
+     "read_timing": {
+      "ax_actor_recent": [
+       {
+        "held_ms": 123.4,
+        "operation": "transport.get_state",
+        "owner": "request",
+        "started_at_ms": 1.7
+       },
+       {
+        "held_ms": 75.9,
+        "operation": "transport.get_tempo",
+        "owner": "request",
+        "started_at_ms": 126.4
+       }
+      ],
+      "ax_walks": {
+       "control_bar_census": {
+        "max_gap_ms": 45,
+        "reads": 17954
+       }
+      },
+      "elapsed_ms": 202.3,
+      "last_phase": "response_encode",
+      "phases": [
+       [
+        "read_start",
+        0
+       ],
+       [
+        "work_started",
+        0
+       ],
+       [
+        "transport_read_route",
+        0
+       ],
+       [
+        "ax_actor_wait:transport.get_state",
+        1.7
+       ],
+       [
+        "ax_actor_acquired:transport.get_state",
+        1.7
+       ],
+       [
+        "main_window_resolve",
+        1.7
+       ],
+       [
+        "control_bar_census",
+        3.2
+       ],
+       [
+        "control_bar_located",
+        91.9
+       ],
+       [
+        "transport_extract",
+        91.9
+       ],
+       [
+        "control_bar_checkboxes",
+        116.1
+       ],
+       [
+        "control_bar_autopunch",
+        124.1
+       ],
+       [
+        "ax_operation_done:transport.get_state",
+        125.1
+       ],
+       [
+        "transport_live_read",
+        125.5
+       ],
+       [
+        "observed_tempo_route",
+        125.5
+       ],
+       [
+        "ax_actor_wait:transport.get_tempo",
+        126.4
+       ],
+       [
+        "ax_actor_acquired:transport.get_tempo",
+        126.4
+       ],
+       [
+        "tempo_slider_find",
+        126.4
+       ],
+       [
+        "main_window_resolve",
+        126.4
+       ],
+       [
+        "control_bar_census",
+        127.2
+       ],
+       [
+        "control_bar_located",
+        197.5
+       ],
+       [
+        "ax_operation_done:transport.get_tempo",
+        202.3
+       ],
+       [
+        "observed_tempo_done",
+        202.3
+       ],
+       [
+        "response_encode",
+        202.3
+       ]
+      ]
+     }
+    }
+   ],
+   "server_log": [
+    "[2026-12-01T00:06:13.349Z] [INFO] [ax] ax_actor_held ms=2516 owner=poller operation=mixer.read_mixer_states",
+    "[2026-12-01T00:06:13.656Z] [INFO] [poller] poller_cycle ms=4364",
+    "[2026-12-01T00:06:26.412Z] [INFO] [ax] ax_actor_held ms=2361 owner=poller operation=mixer.read_mixer_states",
+    "[2026-12-01T00:06:26.412Z] [INFO] [poller] poller_cycle ms=3910"
+   ]
+  },
+  {
+   "run": "c5/en40-main.json",
+   "binary": "origin/main 64b299ce release build (train-1667 worktree, identical tree 47d1e8d6)",
+   "binary_sha256": "e56781b476dda9d286cdf798e319d83ab65a248715beb79cb788f28280acd7ed",
+   "locale": "en-US",
+   "project": "F1565big, 39 tracks",
+   "logic": "relaunched in en-US about 15 s before",
+   "server_version": "3.20.1",
+   "reads": [
+    {
+     "n": 1,
+     "uri": "logic://transport/state",
+     "at_s": 0.092,
+     "elapsed_s": 0.242,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-12-01T00:06:58.000Z"
+    },
+    {
+     "n": 2,
+     "uri": "logic://transport/state",
+     "at_s": 2.338,
+     "elapsed_s": 3.294,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-12-01T00:07:03.000Z"
+    },
+    {
+     "n": 3,
+     "uri": "logic://transport/state",
+     "at_s": 7.637,
+     "elapsed_s": 0.242,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-12-01T00:07:06.000Z"
+    },
+    {
+     "n": 4,
+     "uri": "logic://transport/state",
+     "at_s": 9.884,
+     "elapsed_s": 0.23,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-12-01T00:07:08.000Z"
+    },
+    {
+     "n": 5,
+     "uri": "logic://transport/state",
+     "at_s": 12.115,
+     "elapsed_s": 0.24,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-12-01T00:07:10.000Z"
+    }
+   ]
+  },
+  {
+   "run": "c5/en40-instr2.json",
+   "binary": "this branch, release build of the instrumentation (walk counter key then named `reads`, renamed `steps` before commit; no other change)",
+   "binary_sha256": "d62515de250f7fa2046791bd62f2784ef5efbb8aa7c5e4422c72d0dd2fb87180",
+   "locale": "en-US",
+   "project": "F1565big, 39 tracks",
+   "logic": "running in en-US",
+   "server_version": "3.20.1",
+   "reads": [
+    {
+     "n": 1,
+     "uri": "logic://transport/state",
+     "at_s": 0.077,
+     "elapsed_s": 0.201,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-12-01T00:07:14.000Z",
+     "read_timing": {
+      "ax_actor_recent": [
+       {
+        "held_ms": 116.1,
+        "operation": "transport.get_state",
+        "owner": "request",
+        "started_at_ms": 2.4
+       },
+       {
+        "held_ms": 0.9,
+        "operation": "project.get_info",
+        "owner": "poller",
+        "started_at_ms": 118.5
+       },
+       {
+        "held_ms": 77.4,
+        "operation": "transport.get_tempo",
+        "owner": "request",
+        "started_at_ms": 121.5
+       }
+      ],
+      "ax_walks": {
+       "control_bar_census": {
+        "max_gap_ms": 47.8,
+        "reads": 17874
+       }
+      },
+      "elapsed_ms": 198.9,
+      "last_phase": "response_encode",
+      "phases": [
+       [
+        "read_start",
+        0.2
+       ],
+       [
+        "work_started",
+        0.2
+       ],
+       [
+        "transport_read_route",
+        0.6
+       ],
+       [
+        "ax_actor_wait:transport.get_state",
+        2.4
+       ],
+       [
+        "ax_actor_acquired:transport.get_state",
+        2.4
+       ],
+       [
+        "main_window_resolve",
+        2.9
+       ],
+       [
+        "control_bar_census",
+        5.2
+       ],
+       [
+        "control_bar_located",
+        84
+       ],
+       [
+        "transport_extract",
+        84
+       ],
+       [
+        "control_bar_checkboxes",
+        109.4
+       ],
+       [
+        "control_bar_autopunch",
+        117.2
+       ],
+       [
+        "ax_operation_done:transport.get_state",
+        118.5
+       ],
+       [
+        "transport_live_read",
+        120
+       ],
+       [
+        "observed_tempo_route",
+        120.6
+       ],
+       [
+        "ax_actor_wait:transport.get_tempo",
+        121.5
+       ],
+       [
+        "ax_actor_acquired:transport.get_tempo",
+        121.5
+       ],
+       [
+        "tempo_slider_find",
+        121.5
+       ],
+       [
+        "main_window_resolve",
+        121.5
+       ],
+       [
+        "control_bar_census",
+        122.1
+       ],
+       [
+        "control_bar_located",
+        193.8
+       ],
+       [
+        "ax_operation_done:transport.get_tempo",
+        198.9
+       ],
+       [
+        "observed_tempo_done",
+        198.9
+       ],
+       [
+        "response_encode",
+        198.9
+       ]
+      ]
+     }
+    },
+    {
+     "n": 2,
+     "uri": "logic://transport/state",
+     "at_s": 3.278,
+     "elapsed_s": 1.433,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-12-01T00:07:19.000Z",
+     "read_timing": {
+      "ax_actor_holder_at_wait": {
+       "held_ms": 3098.9,
+       "in_progress": true,
+       "operation": "mixer.read_mixer_states",
+       "owner": "poller",
+       "started_at_ms": -1667
+      },
+      "ax_actor_recent": [
+       {
+        "held_ms": 2727.7,
+        "operation": "mixer.read_mixer_states",
+        "owner": "poller",
+        "started_at_ms": -1667
+       },
+       {
+        "held_ms": 110.9,
+        "operation": "transport.get_state",
+        "owner": "request",
+        "started_at_ms": 1060.8
+       },
+       {
+        "held_ms": 184.2,
+        "operation": "nav.get_markers",
+        "owner": "poller",
+        "started_at_ms": 1171.7
+       },
+       {
+        "held_ms": 75.9,
+        "operation": "transport.get_tempo",
+        "owner": "request",
+        "started_at_ms": 1356
+       }
+      ],
+      "ax_walks": {
+       "control_bar_census": {
+        "max_gap_ms": 226.3,
+        "reads": 17874
+       }
+      },
+      "elapsed_ms": 1431.9,
+      "last_phase": "response_encode",
+      "phases": [
+       [
+        "read_start",
+        0
+       ],
+       [
+        "work_started",
+        0
+       ],
+       [
+        "transport_read_route",
+        0
+       ],
+       [
+        "ax_actor_wait:transport.get_state",
+        0.7
+       ],
+       [
+        "ax_actor_acquired:transport.get_state",
+        1060.8
+       ],
+       [
+        "main_window_resolve",
+        1060.9
+       ],
+       [
+        "control_bar_census",
+        1062.1
+       ],
+       [
+        "control_bar_located",
+        1139.4
+       ],
+       [
+        "transport_extract",
+        1139.4
+       ],
+       [
+        "control_bar_checkboxes",
+        1162.9
+       ],
+       [
+        "control_bar_autopunch",
+        1170.7
+       ],
+       [
+        "ax_operation_done:transport.get_state",
+        1171.7
+       ],
+       [
+        "transport_live_read",
+        1172.2
+       ],
+       [
+        "observed_tempo_route",
+        1172.2
+       ],
+       [
+        "ax_actor_wait:transport.get_tempo",
+        1172.9
+       ],
+       [
+        "ax_actor_acquired:transport.get_tempo",
+        1356
+       ],
+       [
+        "tempo_slider_find",
+        1356
+       ],
+       [
+        "main_window_resolve",
+        1356
+       ],
+       [
+        "control_bar_census",
+        1356.7
+       ],
+       [
+        "control_bar_located",
+        1427.1
+       ],
+       [
+        "ax_operation_done:transport.get_tempo",
+        1431.9
+       ],
+       [
+        "observed_tempo_done",
+        1431.9
+       ],
+       [
+        "response_encode",
+        1431.9
+       ]
+      ]
+     }
+    },
+    {
+     "n": 3,
+     "uri": "logic://transport/state",
+     "at_s": 7.716,
+     "elapsed_s": 0.212,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-12-01T00:07:22.000Z",
+     "read_timing": {
+      "ax_actor_recent": [
+       {
+        "held_ms": 130.2,
+        "operation": "transport.get_state",
+        "owner": "request",
+        "started_at_ms": 2
+       },
+       {
+        "held_ms": 77.1,
+        "operation": "transport.get_tempo",
+        "owner": "request",
+        "started_at_ms": 133.5
+       }
+      ],
+      "ax_walks": {
+       "control_bar_census": {
+        "max_gap_ms": 42,
+        "reads": 17874
+       }
+      },
+      "elapsed_ms": 210.6,
+      "last_phase": "response_encode",
+      "phases": [
+       [
+        "read_start",
+        0
+       ],
+       [
+        "work_started",
+        0
+       ],
+       [
+        "transport_read_route",
+        0.1
+       ],
+       [
+        "ax_actor_wait:transport.get_state",
+        2
+       ],
+       [
+        "ax_actor_acquired:transport.get_state",
+        2
+       ],
+       [
+        "main_window_resolve",
+        2
+       ],
+       [
+        "control_bar_census",
+        3.4
+       ],
+       [
+        "control_bar_located",
+        101
+       ],
+       [
+        "transport_extract",
+        101
+       ],
+       [
+        "control_bar_checkboxes",
+        124.6
+       ],
+       [
+        "control_bar_autopunch",
+        131.3
+       ],
+       [
+        "ax_operation_done:transport.get_state",
+        132.2
+       ],
+       [
+        "transport_live_read",
+        132.6
+       ],
+       [
+        "observed_tempo_route",
+        132.6
+       ],
+       [
+        "ax_actor_wait:transport.get_tempo",
+        133.5
+       ],
+       [
+        "ax_actor_acquired:transport.get_tempo",
+        133.5
+       ],
+       [
+        "tempo_slider_find",
+        133.5
+       ],
+       [
+        "main_window_resolve",
+        133.5
+       ],
+       [
+        "control_bar_census",
+        134.2
+       ],
+       [
+        "control_bar_located",
+        205
+       ],
+       [
+        "ax_operation_done:transport.get_tempo",
+        210.6
+       ],
+       [
+        "observed_tempo_done",
+        210.6
+       ],
+       [
+        "response_encode",
+        210.6
+       ]
+      ]
+     }
+    },
+    {
+     "n": 4,
+     "uri": "logic://transport/state",
+     "at_s": 10.928,
+     "elapsed_s": 0.207,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-12-01T00:07:25.000Z",
+     "read_timing": {
+      "ax_actor_recent": [
+       {
+        "held_ms": 128.9,
+        "operation": "transport.get_state",
+        "owner": "request",
+        "started_at_ms": 2.6
+       },
+       {
+        "held_ms": 73.1,
+        "operation": "transport.get_tempo",
+        "owner": "request",
+        "started_at_ms": 132.7
+       }
+      ],
+      "ax_walks": {
+       "control_bar_census": {
+        "max_gap_ms": 44.2,
+        "reads": 17874
+       }
+      },
+      "elapsed_ms": 205.9,
+      "last_phase": "response_encode",
+      "phases": [
+       [
+        "read_start",
+        0
+       ],
+       [
+        "work_started",
+        0
+       ],
+       [
+        "transport_read_route",
+        0.1
+       ],
+       [
+        "ax_actor_wait:transport.get_state",
+        2.6
+       ],
+       [
+        "ax_actor_acquired:transport.get_state",
+        2.6
+       ],
+       [
+        "main_window_resolve",
+        2.6
+       ],
+       [
+        "control_bar_census",
+        4.7
+       ],
+       [
+        "control_bar_located",
+        98.4
+       ],
+       [
+        "transport_extract",
+        98.4
+       ],
+       [
+        "control_bar_checkboxes",
+        122.2
+       ],
+       [
+        "control_bar_autopunch",
+        130.5
+       ],
+       [
+        "ax_operation_done:transport.get_state",
+        131.5
+       ],
+       [
+        "transport_live_read",
+        131.9
+       ],
+       [
+        "observed_tempo_route",
+        131.9
+       ],
+       [
+        "ax_actor_wait:transport.get_tempo",
+        132.7
+       ],
+       [
+        "ax_actor_acquired:transport.get_tempo",
+        132.7
+       ],
+       [
+        "tempo_slider_find",
+        132.7
+       ],
+       [
+        "main_window_resolve",
+        132.7
+       ],
+       [
+        "control_bar_census",
+        133.5
+       ],
+       [
+        "control_bar_located",
+        201.5
+       ],
+       [
+        "ax_operation_done:transport.get_tempo",
+        205.8
+       ],
+       [
+        "observed_tempo_done",
+        205.8
+       ],
+       [
+        "response_encode",
+        205.9
+       ]
+      ]
+     }
+    },
+    {
+     "n": 5,
+     "uri": "logic://transport/state",
+     "at_s": 14.137,
+     "elapsed_s": 1.343,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-12-01T00:07:29.000Z",
+     "read_timing": {
+      "ax_actor_holder_at_wait": {
+       "held_ms": 1399.7,
+       "in_progress": true,
+       "operation": "track.read_track_states",
+       "owner": "poller",
+       "started_at_ms": -57.2
+      },
+      "ax_actor_holder_now": {
+       "held_ms": 0,
+       "in_progress": true,
+       "operation": "mixer.read_mixer_states",
+       "owner": "poller",
+       "started_at_ms": 1342.4
+      },
+      "ax_actor_recent": [
+       {
+        "held_ms": 1185.8,
+        "operation": "track.read_track_states",
+        "owner": "poller",
+        "started_at_ms": -57.2
+       },
+       {
+        "held_ms": 104.1,
+        "operation": "transport.get_state",
+        "owner": "request",
+        "started_at_ms": 1128.6
+       },
+       {
+        "held_ms": 34.8,
+        "operation": "transport.get_state",
+        "owner": "poller",
+        "started_at_ms": 1232.6
+       },
+       {
+        "held_ms": 74.9,
+        "operation": "transport.get_tempo",
+        "owner": "request",
+        "started_at_ms": 1267.5
+       }
+      ],
+      "ax_walks": {
+       "control_bar_census": {
+        "max_gap_ms": 77.9,
+        "reads": 17874
+       }
+      },
+      "elapsed_ms": 1342.4,
+      "last_phase": "response_encode",
+      "phases": [
+       [
+        "read_start",
+        0
+       ],
+       [
+        "work_started",
+        0
+       ],
+       [
+        "transport_read_route",
+        0
+       ],
+       [
+        "ax_actor_wait:transport.get_state",
+        0.7
+       ],
+       [
+        "ax_actor_acquired:transport.get_state",
+        1128.6
+       ],
+       [
+        "main_window_resolve",
+        1128.6
+       ],
+       [
+        "control_bar_census",
+        1129.4
+       ],
+       [
+        "control_bar_located",
+        1198.9
+       ],
+       [
+        "transport_extract",
+        1198.9
+       ],
+       [
+        "control_bar_checkboxes",
+        1223.7
+       ],
+       [
+        "control_bar_autopunch",
+        1231.7
+       ],
+       [
+        "ax_operation_done:transport.get_state",
+        1232.6
+       ],
+       [
+        "transport_live_read",
+        1233
+       ],
+       [
+        "observed_tempo_route",
+        1233.1
+       ],
+       [
+        "ax_actor_wait:transport.get_tempo",
+        1233.8
+       ],
+       [
+        "ax_actor_acquired:transport.get_tempo",
+        1267.5
+       ],
+       [
+        "tempo_slider_find",
+        1267.5
+       ],
+       [
+        "main_window_resolve",
+        1267.5
+       ],
+       [
+        "control_bar_census",
+        1268.4
+       ],
+       [
+        "control_bar_located",
+        1337.8
+       ],
+       [
+        "ax_operation_done:transport.get_tempo",
+        1342.4
+       ],
+       [
+        "observed_tempo_done",
+        1342.4
+       ],
+       [
+        "response_encode",
+        1342.4
+       ]
+      ]
+     }
+    },
+    {
+     "n": 6,
+     "uri": "logic://transport/state",
+     "at_s": 18.482,
+     "elapsed_s": 0.213,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-12-01T00:07:33.000Z",
+     "read_timing": {
+      "ax_actor_recent": [
+       {
+        "held_ms": 131.5,
+        "operation": "transport.get_state",
+        "owner": "request",
+        "started_at_ms": 2.1
+       },
+       {
+        "held_ms": 76.8,
+        "operation": "transport.get_tempo",
+        "owner": "request",
+        "started_at_ms": 134.8
+       }
+      ],
+      "ax_walks": {
+       "control_bar_census": {
+        "max_gap_ms": 41.6,
+        "reads": 17874
+       }
+      },
+      "elapsed_ms": 211.7,
+      "last_phase": "response_encode",
+      "phases": [
+       [
+        "read_start",
+        0
+       ],
+       [
+        "work_started",
+        0
+       ],
+       [
+        "transport_read_route",
+        0
+       ],
+       [
+        "ax_actor_wait:transport.get_state",
+        2.1
+       ],
+       [
+        "ax_actor_acquired:transport.get_state",
+        2.1
+       ],
+       [
+        "main_window_resolve",
+        2.2
+       ],
+       [
+        "control_bar_census",
+        3.9
+       ],
+       [
+        "control_bar_located",
+        102.1
+       ],
+       [
+        "transport_extract",
+        102.1
+       ],
+       [
+        "control_bar_checkboxes",
+        125.3
+       ],
+       [
+        "control_bar_autopunch",
+        132.7
+       ],
+       [
+        "ax_operation_done:transport.get_state",
+        133.6
+       ],
+       [
+        "transport_live_read",
+        134
+       ],
+       [
+        "observed_tempo_route",
+        134.1
+       ],
+       [
+        "ax_actor_wait:transport.get_tempo",
+        134.8
+       ],
+       [
+        "ax_actor_acquired:transport.get_tempo",
+        134.8
+       ],
+       [
+        "tempo_slider_find",
+        134.8
+       ],
+       [
+        "main_window_resolve",
+        134.8
+       ],
+       [
+        "control_bar_census",
+        135.5
+       ],
+       [
+        "control_bar_located",
+        207.1
+       ],
+       [
+        "ax_operation_done:transport.get_tempo",
+        211.6
+       ],
+       [
+        "observed_tempo_done",
+        211.7
+       ],
+       [
+        "response_encode",
+        211.7
+       ]
+      ]
+     }
+    },
+    {
+     "n": 7,
+     "uri": "logic://transport/state",
+     "at_s": 21.695,
+     "elapsed_s": 0.206,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-12-01T00:07:36.000Z",
+     "read_timing": {
+      "ax_actor_recent": [
+       {
+        "held_ms": 124.4,
+        "operation": "transport.get_state",
+        "owner": "request",
+        "started_at_ms": 1.6
+       },
+       {
+        "held_ms": 77.5,
+        "operation": "transport.get_tempo",
+        "owner": "request",
+        "started_at_ms": 127.2
+       }
+      ],
+      "ax_walks": {
+       "control_bar_census": {
+        "max_gap_ms": 43.5,
+        "reads": 17874
+       }
+      },
+      "elapsed_ms": 204.7,
+      "last_phase": "response_encode",
+      "phases": [
+       [
+        "read_start",
+        0
+       ],
+       [
+        "work_started",
+        0
+       ],
+       [
+        "transport_read_route",
+        0
+       ],
+       [
+        "ax_actor_wait:transport.get_state",
+        1.6
+       ],
+       [
+        "ax_actor_acquired:transport.get_state",
+        1.6
+       ],
+       [
+        "main_window_resolve",
+        1.6
+       ],
+       [
+        "control_bar_census",
+        2.8
+       ],
+       [
+        "control_bar_located",
+        94.2
+       ],
+       [
+        "transport_extract",
+        94.2
+       ],
+       [
+        "control_bar_checkboxes",
+        118.1
+       ],
+       [
+        "control_bar_autopunch",
+        124.9
+       ],
+       [
+        "ax_operation_done:transport.get_state",
+        126
+       ],
+       [
+        "transport_live_read",
+        126.4
+       ],
+       [
+        "observed_tempo_route",
+        126.5
+       ],
+       [
+        "ax_actor_wait:transport.get_tempo",
+        127.2
+       ],
+       [
+        "ax_actor_acquired:transport.get_tempo",
+        127.2
+       ],
+       [
+        "tempo_slider_find",
+        127.2
+       ],
+       [
+        "main_window_resolve",
+        127.2
+       ],
+       [
+        "control_bar_census",
+        128.1
+       ],
+       [
+        "control_bar_located",
+        200.2
+       ],
+       [
+        "ax_operation_done:transport.get_tempo",
+        204.7
+       ],
+       [
+        "observed_tempo_done",
+        204.7
+       ],
+       [
+        "response_encode",
+        204.7
+       ]
+      ]
+     }
+    },
+    {
+     "n": 8,
+     "uri": "logic://transport/state",
+     "at_s": 24.902,
+     "elapsed_s": 0.203,
+     "source": "ax_live",
+     "error": null,
+     "fetched_at": "2026-12-01T00:07:39.000Z",
+     "read_timing": {
+      "ax_actor_recent": [
+       {
+        "held_ms": 120.8,
+        "operation": "transport.get_state",
+        "owner": "request",
+        "started_at_ms": 2.1
+       },
+       {
+        "held_ms": 77.8,
+        "operation": "transport.get_tempo",
+        "owner": "request",
+        "started_at_ms": 124.1
+       }
+      ],
+      "ax_walks": {
+       "control_bar_census": {
+        "max_gap_ms": 41,
+        "reads": 17874
+       }
+      },
+      "elapsed_ms": 201.9,
+      "last_phase": "response_encode",
+      "phases": [
+       [
+        "read_start",
+        0
+       ],
+       [
+        "work_started",
+        0
+       ],
+       [
+        "transport_read_route",
+        0
+       ],
+       [
+        "ax_actor_wait:transport.get_state",
+        2.1
+       ],
+       [
+        "ax_actor_acquired:transport.get_state",
+        2.1
+       ],
+       [
+        "main_window_resolve",
+        2.1
+       ],
+       [
+        "control_bar_census",
+        3.5
+       ],
+       [
+        "control_bar_located",
+        93
+       ],
+       [
+        "transport_extract",
+        93
+       ],
+       [
+        "control_bar_checkboxes",
+        114.8
+       ],
+       [
+        "control_bar_autopunch",
+        121.9
+       ],
+       [
+        "ax_operation_done:transport.get_state",
+        122.9
+       ],
+       [
+        "transport_live_read",
+        123.3
+       ],
+       [
+        "observed_tempo_route",
+        123.3
+       ],
+       [
+        "ax_actor_wait:transport.get_tempo",
+        124.1
+       ],
+       [
+        "ax_actor_acquired:transport.get_tempo",
+        124.1
+       ],
+       [
+        "tempo_slider_find",
+        124.1
+       ],
+       [
+        "main_window_resolve",
+        124.1
+       ],
+       [
+        "control_bar_census",
+        124.7
+       ],
+       [
+        "control_bar_located",
+        197
+       ],
+       [
+        "ax_operation_done:transport.get_tempo",
+        201.8
+       ],
+       [
+        "observed_tempo_done",
+        201.8
+       ],
+       [
+        "response_encode",
+        201.9
+       ]
+      ]
+     }
+    }
+   ],
+   "server_log": [
+    "[2026-12-01T00:07:18.905Z] [INFO] [ax] ax_actor_held ms=2727 owner=poller operation=mixer.read_mixer_states",
+    "[2026-12-01T00:07:19.201Z] [INFO] [poller] poller_cycle ms=4563",
+    "[2026-12-01T00:07:32.721Z] [INFO] [ax] ax_actor_held ms=2675 owner=poller operation=mixer.read_mixer_states",
+    "[2026-12-01T00:07:32.721Z] [INFO] [poller] poller_cycle ms=4221"
+   ]
+  },
+  {
+   "run": "c6/ko-final.json",
+   "binary": "this branch, final release build (the committed source)",
+   "binary_sha256": "43366c520c971d0c5c52eea12197ff6be002e52a1ed3b53627d0b8289f018a8b",
+   "locale": "ko-KR",
+   "project": "train fx-1667 copy of the qualification fixture, 4 tracks (reopened by this session in its found state)",
+   "logic": "running",
+   "driver": "Scripts/observations/probe_transport_read_timing.py",
+   "server_version": "3.20.1",
+   "reads": [
+    {
+     "n": 1,
+     "at_s": 0.627,
+     "elapsed_s": 0.132,
+     "source": "ax_live",
+     "fetched_at": "2026-12-01T00:28:12.000Z",
+     "read_timing": {
+      "ax_actor_recent": [
+       {
+        "held_ms": 84,
+        "operation": "transport.get_state",
+        "owner": "request",
+        "started_at_ms": 1.7
+       },
+       {
+        "held_ms": 1.1,
+        "operation": "project.get_info",
+        "owner": "poller",
+        "started_at_ms": 85.7
+       },
+       {
+        "held_ms": 41,
+        "operation": "transport.get_tempo",
+        "owner": "request",
+        "started_at_ms": 87.8
+       }
+      ],
+      "ax_walks": {
+       "control_bar_census": {
+        "max_gap_ms": 47.5,
+        "steps": 5854
+       }
+      },
+      "elapsed_ms": 128.9,
+      "last_phase": "response_encode",
+      "phases": [
+       [
+        "read_start",
+        0
+       ],
+       [
+        "work_started",
+        0.1
+       ],
+       [
+        "transport_read_route",
+        0.1
+       ],
+       [
+        "ax_actor_wait:transport.get_state",
+        1.7
+       ],
+       [
+        "ax_actor_acquired:transport.get_state",
+        1.7
+       ],
+       [
+        "main_window_resolve",
+        1.7
+       ],
+       [
+        "control_bar_census",
+        3.8
+       ],
+       [
+        "control_bar_located",
+        50.3
+       ],
+       [
+        "transport_extract",
+        50.3
+       ],
+       [
+        "control_bar_checkboxes",
+        76.3
+       ],
+       [
+        "control_bar_autopunch",
+        84.5
+       ],
+       [
+        "ax_operation_done:transport.get_state",
+        85.7
+       ],
+       [
+        "transport_live_read",
+        87
+       ],
+       [
+        "observed_tempo_route",
+        87.2
+       ],
+       [
+        "ax_actor_wait:transport.get_tempo",
+        87.8
+       ],
+       [
+        "ax_actor_acquired:transport.get_tempo",
+        87.8
+       ],
+       [
+        "tempo_slider_find",
+        87.8
+       ],
+       [
+        "main_window_resolve",
+        87.8
+       ],
+       [
+        "control_bar_census",
+        88.4
+       ],
+       [
+        "control_bar_located",
+        119.5
+       ],
+       [
+        "ax_operation_done:transport.get_tempo",
+        128.8
+       ],
+       [
+        "observed_tempo_done",
+        128.9
+       ],
+       [
+        "response_encode",
+        128.9
+       ]
+      ]
+     }
+    },
+    {
+     "n": 2,
+     "at_s": 2.769,
+     "elapsed_s": 0.132,
+     "source": "ax_live",
+     "fetched_at": "2026-12-01T00:28:14.000Z",
+     "read_timing": {
+      "ax_actor_recent": [
+       {
+        "held_ms": 90.5,
+        "operation": "transport.get_state",
+        "owner": "request",
+        "started_at_ms": 2.1
+       },
+       {
+        "held_ms": 36.4,
+        "operation": "transport.get_tempo",
+        "owner": "request",
+        "started_at_ms": 94.4
+       }
+      ],
+      "ax_walks": {
+       "control_bar_census": {
+        "max_gap_ms": 44.9,
+        "steps": 5854
+       }
+      },
+      "elapsed_ms": 130.8,
+      "last_phase": "response_encode",
+      "phases": [
+       [
+        "read_start",
+        0
+       ],
+       [
+        "work_started",
+        0
+       ],
+       [
+        "transport_read_route",
+        0.1
+       ],
+       [
+        "ax_actor_wait:transport.get_state",
+        2.1
+       ],
+       [
+        "ax_actor_acquired:transport.get_state",
+        2.1
+       ],
+       [
+        "main_window_resolve",
+        2.1
+       ],
+       [
+        "control_bar_census",
+        3.6
+       ],
+       [
+        "control_bar_located",
+        59
+       ],
+       [
+        "transport_extract",
+        59
+       ],
+       [
+        "control_bar_checkboxes",
+        83.7
+       ],
+       [
+        "control_bar_autopunch",
+        91.7
+       ],
+       [
+        "ax_operation_done:transport.get_state",
+        92.6
+       ],
+       [
+        "transport_live_read",
+        93
+       ],
+       [
+        "observed_tempo_route",
+        93.1
+       ],
+       [
+        "ax_actor_wait:transport.get_tempo",
+        94.4
+       ],
+       [
+        "ax_actor_acquired:transport.get_tempo",
+        94.4
+       ],
+       [
+        "tempo_slider_find",
+        94.4
+       ],
+       [
+        "main_window_resolve",
+        94.4
+       ],
+       [
+        "control_bar_census",
+        95.1
+       ],
+       [
+        "control_bar_located",
+        125.9
+       ],
+       [
+        "ax_operation_done:transport.get_tempo",
+        130.7
+       ],
+       [
+        "observed_tempo_done",
+        130.8
+       ],
+       [
+        "response_encode",
+        130.8
+       ]
+      ]
+     }
+    },
+    {
+     "n": 3,
+     "at_s": 4.902,
+     "elapsed_s": 0.243,
+     "source": "ax_live",
+     "fetched_at": "2026-12-01T00:28:16.000Z",
+     "read_timing": {
+      "ax_actor_holder_at_wait": {
+       "held_ms": 173.6,
+       "in_progress": true,
+       "operation": "track.read_track_states",
+       "owner": "poller",
+       "started_at_ms": 69
+      },
+      "ax_actor_holder_now": {
+       "held_ms": 0,
+       "in_progress": true,
+       "operation": "transport.get_state",
+       "owner": "poller",
+       "started_at_ms": 242.6
+      },
+      "ax_actor_recent": [
+       {
+        "held_ms": 68.2,
+        "operation": "transport.get_state",
+        "owner": "request",
+        "started_at_ms": 0.8
+       },
+       {
+        "held_ms": 136.3,
+        "operation": "track.read_track_states",
+        "owner": "poller",
+        "started_at_ms": 69
+       },
+       {
+        "held_ms": 37.2,
+        "operation": "transport.get_tempo",
+        "owner": "request",
+        "started_at_ms": 205.3
+       }
+      ],
+      "ax_walks": {
+       "control_bar_census": {
+        "max_gap_ms": 179.3,
+        "steps": 5854
+       }
+      },
+      "elapsed_ms": 242.6,
+      "last_phase": "response_encode",
+      "phases": [
+       [
+        "read_start",
+        0
+       ],
+       [
+        "work_started",
+        0
+       ],
+       [
+        "transport_read_route",
+        0
+       ],
+       [
+        "ax_actor_wait:transport.get_state",
+        0.7
+       ],
+       [
+        "ax_actor_acquired:transport.get_state",
+        0.8
+       ],
+       [
+        "main_window_resolve",
+        0.8
+       ],
+       [
+        "control_bar_census",
+        1.5
+       ],
+       [
+        "control_bar_located",
+        35.3
+       ],
+       [
+        "transport_extract",
+        35.3
+       ],
+       [
+        "control_bar_checkboxes",
+        60
+       ],
+       [
+        "control_bar_autopunch",
+        68.1
+       ],
+       [
+        "ax_operation_done:transport.get_state",
+        69
+       ],
+       [
+        "transport_live_read",
+        69.4
+       ],
+       [
+        "observed_tempo_route",
+        69.4
+       ],
+       [
+        "ax_actor_wait:transport.get_tempo",
+        70
+       ],
+       [
+        "ax_actor_acquired:transport.get_tempo",
+        205.3
+       ],
+       [
+        "tempo_slider_find",
+        205.3
+       ],
+       [
+        "main_window_resolve",
+        205.3
+       ],
+       [
+        "control_bar_census",
+        206.1
+       ],
+       [
+        "control_bar_located",
+        237.7
+       ],
+       [
+        "ax_operation_done:transport.get_tempo",
+        242.5
+       ],
+       [
+        "observed_tempo_done",
+        242.6
+       ],
+       [
+        "response_encode",
+        242.6
+       ]
+      ]
+     }
+    },
+    {
+     "n": 4,
+     "at_s": 7.151,
+     "elapsed_s": 0.138,
+     "source": "ax_live",
+     "fetched_at": "2026-12-01T00:28:19.000Z",
+     "read_timing": {
+      "ax_actor_recent": [
+       {
+        "held_ms": 88.6,
+        "operation": "transport.get_state",
+        "owner": "request",
+        "started_at_ms": 1.7
+       },
+       {
+        "held_ms": 45.1,
+        "operation": "transport.get_tempo",
+        "owner": "request",
+        "started_at_ms": 91.5
+       }
+      ],
+      "ax_walks": {
+       "control_bar_census": {
+        "max_gap_ms": 44.6,
+        "steps": 5854
+       }
+      },
+      "elapsed_ms": 136.7,
+      "last_phase": "response_encode",
+      "phases": [
+       [
+        "read_start",
+        0
+       ],
+       [
+        "work_started",
+        0
+       ],
+       [
+        "transport_read_route",
+        0
+       ],
+       [
+        "ax_actor_wait:transport.get_state",
+        1.7
+       ],
+       [
+        "ax_actor_acquired:transport.get_state",
+        1.7
+       ],
+       [
+        "main_window_resolve",
+        1.7
+       ],
+       [
+        "control_bar_census",
+        3.3
+       ],
+       [
+        "control_bar_located",
+        56.5
+       ],
+       [
+        "transport_extract",
+        56.5
+       ],
+       [
+        "control_bar_checkboxes",
+        82
+       ],
+       [
+        "control_bar_autopunch",
+        89.3
+       ],
+       [
+        "ax_operation_done:transport.get_state",
+        90.3
+       ],
+       [
+        "transport_live_read",
+        90.8
+       ],
+       [
+        "observed_tempo_route",
+        90.8
+       ],
+       [
+        "ax_actor_wait:transport.get_tempo",
+        91.5
+       ],
+       [
+        "ax_actor_acquired:transport.get_tempo",
+        91.5
+       ],
+       [
+        "tempo_slider_find",
+        91.5
+       ],
+       [
+        "main_window_resolve",
+        91.5
+       ],
+       [
+        "control_bar_census",
+        92.3
+       ],
+       [
+        "control_bar_located",
+        130.1
+       ],
+       [
+        "ax_operation_done:transport.get_tempo",
+        136.6
+       ],
+       [
+        "observed_tempo_done",
+        136.7
+       ],
+       [
+        "response_encode",
+        136.7
+       ]
+      ]
+     }
+    }
+   ],
+   "server_log": [
+    "[2026-12-01T00:28:12.696Z] [INFO] [server] read_timing uri=logic://transport/state outcome=ok elapsed_ms=130.5 phases=[read_start@0.0 work_started@0.1 transport_read_route@0.1 ax_actor_wait:transport.get_state@1.7 ax_actor_acquired:transport.get_state@1.7 main_window_resolve@1.7 control_bar_census@3.8 control_bar_located@50.3 transport_extract@50.3 control_bar_checkboxes@76.3 control_bar_autopunch@84.5 ax_operation_done:transport.get_state@85.7 transport_live_read@87.0 observed_tempo_route@87.2 ax_actor_wait:transport.get_tempo@87.8 ax_actor_acquired:transport.get_tempo@87.8 tempo_slider_find@87.8 main_window_resolve@87.8 control_bar_census@88.4 control_bar_located@119.5 ax_operation_done:transport.get_tempo@128.8 observed_tempo_done@128.9 response_encode@128.9] walk=control_bar_census:steps=5854,max_gap_ms=47.5 (LogicProServer.swift:1245)",
+    "[2026-12-01T00:28:14.838Z] [INFO] [server] read_timing uri=logic://transport/state outcome=ok elapsed_ms=130.9 phases=[read_start@0.0 work_started@0.0 transport_read_route@0.1 ax_actor_wait:transport.get_state@2.1 ax_actor_acquired:transport.get_state@2.1 main_window_resolve@2.1 control_bar_census@3.6 control_bar_located@59.0 transport_extract@59.0 control_bar_checkboxes@83.7 control_bar_autopunch@91.7 ax_operation_done:transport.get_state@92.6 transport_live_read@93.0 observed_tempo_route@93.1 ax_actor_wait:transport.get_tempo@94.4 ax_actor_acquired:transport.get_tempo@94.4 tempo_slider_find@94.4 main_window_resolve@94.4 control_bar_census@95.1 control_bar_located@125.9 ax_operation_done:transport.get_tempo@130.7 observed_tempo_done@130.8 response_encode@130.8] walk=control_bar_census:steps=5854,max_gap_ms=44.9 (LogicProServer.swift:1245)",
+    "[2026-12-01T00:28:17.082Z] [INFO] [server] read_timing uri=logic://transport/state outcome=ok elapsed_ms=242.7 phases=[read_start@0.0 work_started@0.0 transport_read_route@0.0 ax_actor_wait:transport.get_state@0.7 ax_actor_acquired:transport.get_state@0.8 main_window_resolve@0.8 control_bar_census@1.5 control_bar_located@35.3 transport_extract@35.3 control_bar_checkboxes@60.0 control_bar_autopunch@68.1 ax_operation_done:transport.get_state@69.0 transport_live_read@69.4 observed_tempo_route@69.4 ax_actor_wait:transport.get_tempo@70.0 ax_actor_acquired:transport.get_tempo@205.3 tempo_slider_find@205.3 main_window_resolve@205.3 control_bar_census@206.1 control_bar_located@237.7 ax_operation_done:transport.get_tempo@242.5 observed_tempo_done@242.6 response_encode@242.6] walk=control_bar_census:steps=5854,max_gap_ms=179.3 waited_behind=poller:track.read_track_states (LogicProServer.swift:1245)",
+    "[2026-12-01T00:28:19.225Z] [INFO] [server] read_timing uri=logic://transport/state outcome=ok elapsed_ms=136.8 phases=[read_start@0.0 work_started@0.0 transport_read_route@0.0 ax_actor_wait:transport.get_state@1.7 ax_actor_acquired:transport.get_state@1.7 main_window_resolve@1.7 control_bar_census@3.3 control_bar_located@56.5 transport_extract@56.5 control_bar_checkboxes@82.0 control_bar_autopunch@89.3 ax_operation_done:transport.get_state@90.3 transport_live_read@90.8 observed_tempo_route@90.8 ax_actor_wait:transport.get_tempo@91.5 ax_actor_acquired:transport.get_tempo@91.5 tempo_slider_find@91.5 main_window_resolve@91.5 control_bar_census@92.3 control_bar_located@130.1 ax_operation_done:transport.get_tempo@136.6 observed_tempo_done@136.7 response_encode@136.7] walk=control_bar_census:steps=5854,max_gap_ms=44.6 (LogicProServer.swift:1245)"
+   ]
+  },
+  {
+   "run": "c6/ko-3201.json",
+   "binary": "v3.20.1 release asset LogicProMCP (SHA256SUMS verified)",
+   "binary_sha256": "fed571c88da89dc57897745c8f5d20e0ef3fe0ca9ca5471a0a2566eabe0e8768",
+   "locale": "ko-KR",
+   "project": "train fx-1667 copy of the qualification fixture, 4 tracks (reopened by this session in its found state)",
+   "logic": "running",
+   "driver": "Scripts/observations/probe_transport_read_timing.py",
+   "server_version": "3.20.1",
+   "reads": [
+    {
+     "n": 1,
+     "at_s": 0.065,
+     "elapsed_s": 0.11,
+     "source": "ax_live",
+     "fetched_at": "2026-12-01T00:28:19.000Z"
+    },
+    {
+     "n": 2,
+     "at_s": 2.192,
+     "elapsed_s": 0.135,
+     "source": "ax_live",
+     "fetched_at": "2026-12-01T00:28:21.000Z"
+    },
+    {
+     "n": 3,
+     "at_s": 4.328,
+     "elapsed_s": 0.253,
+     "source": "ax_live",
+     "fetched_at": "2026-12-01T00:28:23.000Z"
+    }
+   ],
+   "server_log": []
+  }
+ ]
+}

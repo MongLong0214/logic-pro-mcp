@@ -321,16 +321,23 @@ actor AccessibilityChannel: Channel {
         static let production = Runtime.axBacked(observationMouseRuntime: .production)
     }
 
+    /// #1565: what holds this actor now and what held it recently (`AXActorOccupancy`).
+    let occupancy = AXActorOccupancy()
+
     init(runtime: Runtime = .production) {
         self.runtime = runtime
     }
 
     func readTrackStates() -> [TrackState]? {
-        runtime.trackStates()
+        let token = occupancy.enter("track.read_track_states")
+        defer { occupancy.exit(token) }
+        return runtime.trackStates()
     }
 
     func readMixerStates(stoppingWhen stop: @escaping @Sendable () -> Bool) -> (states: [ChannelStripState]?, yielded: Bool, provided: Bool) {
         guard let reader = runtime.mixerStates else { return (nil, false, false) }
+        let token = occupancy.enter("mixer.read_mixer_states")
+        defer { occupancy.exit(token) }
         let result = reader(stop)
         return (result.states, result.yielded, true)
     }
@@ -1920,7 +1927,9 @@ actor AccessibilityChannel: Channel {
     func readTrackStates(
         stoppingWhen stop: @escaping @Sendable () -> Bool
     ) -> (states: [TrackState]?, yielded: Bool) {
-        runtime.trackStatesStopping(stop)
+        let token = occupancy.enter("track.read_track_states")
+        defer { occupancy.exit(token) }
+        return runtime.trackStatesStopping(stop)
     }
 
     func start() async throws {
@@ -1958,7 +1967,22 @@ actor AccessibilityChannel: Channel {
                 lastScanSource: scans.lastScanSource
             )
         }
-        return await executeIsolated(operation: operation, params: params)
+        // #1565: a timed read records what holds the actor while it waits, and when it got in.
+        if let timeline = ReadTimeline.current {
+            timeline.noteWaiting(behind: occupancy.current(), on: occupancy)
+            timeline.record("ax_actor_wait:\(operation)")
+        }
+        return await executeIsolatedTimed(operation: operation, params: params)
+    }
+
+    /// The actor entry every routed operation takes: records the holding (#1565) around the work.
+    private func executeIsolatedTimed(operation: String, params: [String: String]) async -> ChannelResult {
+        ReadTimeline.mark("ax_actor_acquired:\(operation)")
+        let token = occupancy.enter(operation)
+        defer { occupancy.exit(token) }
+        let result = await executeIsolated(operation: operation, params: params)
+        ReadTimeline.mark("ax_operation_done:\(operation)")
+        return result
     }
 
     private func executeIsolated(operation: String, params: [String: String]) async -> ChannelResult {

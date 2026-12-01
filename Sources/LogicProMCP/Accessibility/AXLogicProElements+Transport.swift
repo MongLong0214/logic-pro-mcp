@@ -362,11 +362,18 @@ extension AXLogicProElements {
     /// below the main arrange area that contains Play, Record, Cycle, Metronome,
     /// etc. as AXCheckBox widgets.
     static func getControlBar(runtime: Runtime = .production) -> AXUIElement? {
-        guard let window = mainWindow(runtime: runtime) else { return nil }
+        ReadTimeline.mark("main_window_resolve")
+        guard let window = mainWindow(runtime: runtime) else {
+            ReadTimeline.mark("main_window_missing")
+            return nil
+        }
         if PeriodicRead.active {
             return periodicControlBar(in: window, runtime: runtime.ax)
         }
-        return getControlBar(in: window, runtime: runtime.ax)
+        ReadTimeline.mark("control_bar_census")
+        let bar = getControlBar(in: window, runtime: runtime.ax)
+        ReadTimeline.mark(bar == nil ? "control_bar_missing" : "control_bar_located")
+        return bar
     }
 
     /// #1565: set by the background poller around its cycle. The periodic transport read must not
@@ -437,7 +444,7 @@ extension AXLogicProElements {
             let batched = AXHelpers.censusDescendantResult(
                 of: window, role: kAXGroupRole, maxDepth: 32, runtime: runtime,
                 requiresCompleteTraversal: true, batchingRoleAndChildren: true,
-                permittingRead: { !Task.isCancelled }
+                permittingRead: { ReadTimeline.tick("control_bar_census"); return !Task.isCancelled }
             )
             let census: AXHelpers.Census
             switch batched {
@@ -473,7 +480,7 @@ extension AXLogicProElements {
                     terminalRoles: [kAXButtonRole as String],
                     maxDepth: 32,
                     runtime: runtime,
-                    permittingRead: { !Task.isCancelled }
+                    permittingRead: { ReadTimeline.tick("control_bar_census"); return !Task.isCancelled }
                 ) else { return nil }
                 census = observed
             }
