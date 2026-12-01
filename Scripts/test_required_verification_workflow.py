@@ -168,8 +168,12 @@ def workflow_problems(workflow):
     attempt_artifact = "release-runtime-${{ github.run_id }}-${{ github.run_attempt }}"
     if attempt_artifact not in release:
         problems.append("release artifact is not bound to the run attempt")
-    if attempt_artifact not in shards:
-        problems.append("test shards do not download the run-attempt artifact")
+    if f"runtime-artifact: {attempt_artifact}" not in release:
+        problems.append("release-build does not publish its artifact name as a job output")
+    if "name: ${{ needs.release-build.outputs.runtime-artifact }}" not in shards:
+        problems.append("test shards do not download the artifact named by release-build")
+    if re.search(r"release-runtime-[^\n]*run_attempt", shards):
+        problems.append("test shards rebuild the artifact name from their own run attempt")
     for dependency in ("canon-locales", "native-logic-e2e"):
         if dependency not in build_dependencies:
             problems.append(f"required build does not depend on {dependency}")
@@ -768,7 +772,67 @@ echo REACHED_THE_END_OF_THE_TAIL
             "release-runtime-${{ github.run_id }}")
         problems = workflow_problems(workflow)
         self.assertIn("release artifact is not bound to the run attempt", problems)
-        self.assertIn("test shards do not download the run-attempt artifact", problems)
+        self.assertIn("release-build does not publish its artifact name as a job output", problems)
+
+    def test_shards_cannot_go_back_to_naming_the_artifact_by_their_own_attempt(self):
+        # The failure this guards: after `gh run rerun --failed` release-build is not run again, so
+        # no artifact named for the new attempt exists and every shard failed in about 30 seconds.
+        workflow = read(".github/workflows/ci.yml").replace(
+            "name: ${{ needs.release-build.outputs.runtime-artifact }}",
+            "name: release-runtime-${{ github.run_id }}-${{ github.run_attempt }}")
+        problems = workflow_problems(workflow)
+        self.assertIn("test shards do not download the artifact named by release-build", problems)
+        self.assertIn("test shards rebuild the artifact name from their own run attempt", problems)
+
+    def test_shards_download_what_release_build_published_whichever_attempt_ran_it(self):
+        workflow = read(".github/workflows/ci.yml")
+        release = job_body(workflow, "release-build") or ""
+        shards = job_body(workflow, "test-shards") or ""
+        # One name expression, evaluated in the attempt that ran release-build, feeds both the
+        # upload and the job output the shards read.
+        self.assertEqual(release.count("release-runtime-${{ github.run_id }}-${{ github.run_attempt }}"), 2)
+        self.assertIn("runtime-artifact: release-runtime-${{ github.run_id }}-${{ github.run_attempt }}",
+                      release)
+        self.assertIn("name: release-runtime-${{ github.run_id }}-${{ github.run_attempt }}", release)
+        self.assertEqual(shards.count("needs.release-build.outputs.runtime-artifact"), 2)
+        self.assertNotIn("github.run_attempt", re.sub(r"(?m)^\s*#.*$", "", shards))
+
+    def run_artifact_name_check(self, name, run_id="123", attempt="2"):
+        script = step_script(read(".github/workflows/ci.yml"), "test-shards",
+                             "Check the release executable artifact name")
+        return subprocess.run(
+            [BASH32, "-c", script],
+            env={"PATH": os.environ["PATH"], "RUNTIME_ARTIFACT": name,
+                 "GITHUB_RUN_ID": run_id, "GITHUB_RUN_ATTEMPT": attempt},
+            text=True, capture_output=True, check=False)
+
+    def test_failed_only_rerun_shards_accept_the_artifact_an_earlier_attempt_uploaded(self):
+        if not os.path.exists(BASH32):
+            self.skipTest("no /bin/bash")
+        # Attempt 2 of run 123, release-build carried over from attempt 1: its output names -1.
+        self.assertEqual(self.run_artifact_name_check("release-runtime-123-1").returncode, 0)
+        # A full rerun runs release-build again in this attempt.
+        self.assertEqual(self.run_artifact_name_check("release-runtime-123-2").returncode, 0)
+        self.assertEqual(self.run_artifact_name_check("release-runtime-123-1", attempt="1").returncode, 0)
+        self.assertEqual(self.run_artifact_name_check("release-runtime-123-9", attempt="10").returncode, 0)
+
+    def test_shards_refuse_a_name_that_is_not_this_runs_earlier_or_current_artifact(self):
+        if not os.path.exists(BASH32):
+            self.skipTest("no /bin/bash")
+        for name in ("",                                  # would download every artifact of the run
+                     "release-runtime-123-3",             # an attempt that has not happened yet
+                     "release-runtime-124-1",             # another run
+                     "release-runtime-1234-1",
+                     "release-runtime-123-0",
+                     "release-runtime-123-01",
+                     "release-runtime-123-",
+                     "release-runtime-123",               # the pre-attempt name
+                     "release-runtime-123-1-similar",
+                     "xrelease-runtime-123-1",
+                     "test-runtime-123",
+                     "release-runtime-123-1\nrelease-runtime-123-2"):
+            result = self.run_artifact_name_check(name)
+            self.assertNotEqual(result.returncode, 0, repr(name))
 
     def test_replaced_artifact_binding_cannot_be_removed_silently(self):
         workflow = read(".github/workflows/ci.yml").replace(
