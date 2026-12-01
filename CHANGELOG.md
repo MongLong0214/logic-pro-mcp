@@ -8,7 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
-- No caller-facing changes have landed after the v3.20.1 source candidate.
+- Stem export from the Export panel's List view no longer refuses with
+  `stem_destination_volume_root_not_confirmed` when the destination has to be reached through the
+  volume in the sidebar (#1553). Selecting the volume row makes the sidebar replace its row
+  elements, so the row that was written no longer exists. In that case only, the selection is
+  confirmed by the outline's single row with the exact volume name. Another selected row,
+  duplicate volume rows, an unreadable sidebar and a missing volume-root listing still refuse.
 
 ## [3.20.1] — 2026-11-30
 

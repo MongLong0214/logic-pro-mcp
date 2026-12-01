@@ -441,7 +441,13 @@ private final class DestinationBrowserFixtureState: @unchecked Sendable {
     private let acceptsWrite: Bool
     private let navigationOccurs: Bool
     private let outlineID: Int?
+    private let outline: AXUIElement?
     private let volumeRootEntriesAfterSelection: [String]?
+    private let sidebarRebuild: SidebarRebuild?
+    private var goneElementIDs: Set<Int> = []
+    private var rebuiltRowsByName: [String: AXUIElement] = [:]
+    private var pendingDelayedListing = false
+    private(set) var sidebarRebuilt = false
     private var navigationNowNanos: UInt64 = 0
     private(set) var selectedChildrenWrites: [(listID: Int, selectedGroupID: Int)] = []
     private(set) var selectedRowsWrites = 0
@@ -456,7 +462,8 @@ private final class DestinationBrowserFixtureState: @unchecked Sendable {
         acceptsWrite: Bool,
         navigationOccurs: Bool,
         outline: AXUIElement?,
-        volumeRootEntriesAfterSelection: [String]?
+        volumeRootEntriesAfterSelection: [String]?,
+        sidebarRebuild: SidebarRebuild? = nil
     ) {
         self.builder = builder
         self.panel = panel
@@ -465,7 +472,9 @@ private final class DestinationBrowserFixtureState: @unchecked Sendable {
         self.acceptsWrite = acceptsWrite
         self.navigationOccurs = navigationOccurs
         self.outlineID = outline.map(builder.elementID)
+        self.outline = outline
         self.volumeRootEntriesAfterSelection = volumeRootEntriesAfterSelection
+        self.sidebarRebuild = sidebarRebuild
         appendColumn(entries: initialEntries)
     }
 
@@ -474,8 +483,13 @@ private final class DestinationBrowserFixtureState: @unchecked Sendable {
            outlineID == builder.elementID(element) {
             selectedRowsWrites += 1
             builder.setAttribute(element, attribute, value)
+            if let sidebarRebuild { rebuildSidebar(element, sidebarRebuild) }
             if let volumeRootEntriesAfterSelection {
-                appendColumn(entries: volumeRootEntriesAfterSelection)
+                if sidebarRebuild?.delayedListingSwitchesSelectionTo != nil {
+                    pendingDelayedListing = true
+                } else {
+                    appendColumn(entries: volumeRootEntriesAfterSelection)
+                }
             }
             return true
         }
@@ -501,6 +515,63 @@ private final class DestinationBrowserFixtureState: @unchecked Sendable {
         return true
     }
 
+    func isGone(_ element: AXUIElement) -> Bool {
+        goneElementIDs.contains(builder.elementID(element))
+    }
+
+    func isRebuiltSidebar(_ element: AXUIElement) -> Bool {
+        sidebarRebuilt && outline.map { CFEqual($0, element) } == true
+    }
+
+    /// The measured List-view shape (#1553): the sidebar replaces its row
+    /// elements on the selection write. The old rows answer
+    /// kAXErrorInvalidUIElement and the selection holds a new row.
+    private func rebuildSidebar(_ outline: AXUIElement, _ rebuild: SidebarRebuild) {
+        let runtime = builder.makeAXRuntime()
+        let oldRows = AXHelpers.getChildren(outline, runtime: runtime)
+        if rebuild.invalidatesWrittenRows {
+            for row in oldRows {
+                goneElementIDs.insert(builder.elementID(row))
+                for text in AXHelpers.getChildren(row, runtime: runtime) {
+                    goneElementIDs.insert(builder.elementID(text))
+                }
+            }
+        }
+        var newRows: [AXUIElement] = []
+        var selected: [AXUIElement] = []
+        for name in rebuild.rowNames {
+            let row = builder.element(nextElementID)
+            let text = builder.element(nextElementID + 1)
+            nextElementID += 2
+            builder.setRole(row, kAXRowRole as String)
+            builder.setRole(text, kAXStaticTextRole as String)
+            builder.setAttribute(text, kAXValueAttribute as String, name)
+            builder.setChildren(row, [text])
+            newRows.append(row)
+            if name == rebuild.selectedName, selected.isEmpty { selected.append(row) }
+        }
+        // The old rows leave the outline either way; `invalidatesWrittenRows`
+        // decides whether their elements are destroyed or still answer.
+        if rebuild.addsNonStringLabelRow {
+            let row = builder.element(nextElementID)
+            let text = builder.element(nextElementID + 1)
+            nextElementID += 2
+            builder.setRole(row, kAXRowRole as String)
+            builder.setRole(text, kAXStaticTextRole as String)
+            builder.setAttribute(text, kAXValueAttribute as String, NSNumber(value: 42))
+            builder.setChildren(row, [text])
+            newRows.append(row)
+        }
+        for (index, name) in rebuild.rowNames.enumerated() where rebuiltRowsByName[name] == nil {
+            rebuiltRowsByName[name] = newRows[index]
+        }
+        builder.setChildren(outline, newRows)
+        let selectionValue: [AnyObject] = rebuild.selectionCarriesNonElement
+            ? selected + [NSNull()] : selected
+        builder.setAttribute(outline, kAXSelectedRowsAttribute as String, selectionValue)
+        sidebarRebuilt = true
+    }
+
     func directoryListing(at path: String) -> AXSurface.DirectoryListing {
         guard let entries = childrenByPath[path] else { return .empty }
         return entries.isEmpty ? .empty : .hasEntries
@@ -510,6 +581,13 @@ private final class DestinationBrowserFixtureState: @unchecked Sendable {
 
     func advanceNavigationClock(by duration: UInt64) {
         navigationNowNanos += duration
+        if pendingDelayedListing, let outline,
+           let target = sidebarRebuild?.delayedListingSwitchesSelectionTo,
+           let row = rebuiltRowsByName[target] {
+            pendingDelayedListing = false
+            builder.setAttribute(outline, kAXSelectedRowsAttribute as String, [row])
+            appendColumn(entries: volumeRootEntriesAfterSelection ?? [])
+        }
     }
 
     func recordAction(_ element: AXUIElement, _ action: String) -> Bool {
@@ -548,6 +626,20 @@ private final class DestinationBrowserFixtureState: @unchecked Sendable {
     }
 }
 
+private struct SidebarRebuild {
+    var rowNames: [String]
+    var selectedName: String
+    var invalidatesWrittenRows = true
+    var unreadableAfterRebuild = false
+    /// The root listing appears only after the first navigation sleep, and the
+    /// selection moves to the row named here at that same moment.
+    var delayedListingSwitchesSelectionTo: String? = nil
+    /// An extra competing row whose label is an NSNumber, not a string.
+    var addsNonStringLabelRow = false
+    /// The selection array carries an NSNull beside the replacement row.
+    var selectionCarriesNonElement = false
+}
+
 private final class OutlineChildrenReadFailure: @unchecked Sendable {
     private let lock = NSLock()
     private var reads = 0
@@ -578,7 +670,8 @@ private struct DestinationBrowserAXFixture {
         sidebarRowNames: [String]? = nil,
         additionalOutlineRows: [[String]] = [],
         unreadableOutlineIndex: Int? = nil,
-        volumeRootEntriesAfterSelection: [String]? = nil
+        volumeRootEntriesAfterSelection: [String]? = nil,
+        sidebarRebuild: SidebarRebuild? = nil
     ) {
         let builder = FakeAXRuntimeBuilder()
         let app = builder.element(1)
@@ -652,12 +745,24 @@ private struct DestinationBrowserAXFixture {
             acceptsWrite: acceptsWrite,
             navigationOccurs: navigationOccurs,
             outline: outline,
-            volumeRootEntriesAfterSelection: volumeRootEntriesAfterSelection
+            volumeRootEntriesAfterSelection: volumeRootEntriesAfterSelection,
+            sidebarRebuild: sidebarRebuild
         )
         self.state = state
+        let invalid = AXHelpers.AXStatusError(raw: AXError.invalidUIElement.rawValue)
         runtime = builder.makeLogicRuntime(
             appElement: app,
+            attributeValueHandler: { element, _ in
+                state.isGone(element) ? .some(nil) : nil
+            },
+            attributeValueResultHandler: { element, _ in
+                state.isGone(element) ? .failure(invalid) : nil
+            },
             childrenResultHandler: { element in
+                if state.isGone(element) { return .failure(invalid) }
+                if sidebarRebuild?.unreadableAfterRebuild == true, state.isRebuiltSidebar(element) {
+                    return .failure(AXHelpers.AXStatusError(raw: AXError.cannotComplete.rawValue))
+                }
                 if let unreadableOutline,
                    CFEqual(element, unreadableOutline),
                    outlineReadFailure.shouldFail() {
@@ -1136,6 +1241,188 @@ struct Issue369StemExportTests {
         let refusedUnreadableOutline = result == expected
         #expect(refusedUnreadableOutline, "observed \(result)")
         #expect(fixture.state.selectedRowsWrites == 0)
+    }
+
+    @Test("a sidebar that rebuilds its rows on selection is confirmed by its unique exact volume row")
+    func volumeSidebarRebuiltOnSelectionIsConfirmed() throws {
+        let root = URL(fileURLWithPath: "/")
+        let volumeName = try #require(try root.resourceValues(forKeys: [.volumeNameKey]).volumeName)
+        let fixture = DestinationBrowserAXFixture(
+            initialEntries: [],
+            childrenByPath: [:],
+            volumeName: volumeName,
+            sidebarRowNames: ["Recents", volumeName, "Network"],
+            additionalOutlineRows: [["Studio Grand.aif"]],
+            volumeRootEntriesAfterSelection: ["/Users"],
+            sidebarRebuild: SidebarRebuild(
+                rowNames: ["Recents", "Shared", volumeName, "Network"], selectedName: volumeName
+            )
+        )
+
+        let result = fixture.makeSurface().selectDestinationBrowserElement(at: "/")
+
+        let selected = result == .selected
+        #expect(selected, "observed \(result)")
+        #expect(fixture.state.selectedRowsWrites == 1)
+        #expect(fixture.state.sidebarRebuilt)
+    }
+
+    @Test("a rebuilt sidebar whose selection is another row is refused")
+    func volumeSidebarRebuiltSelectingAnotherRowIsRefused() throws {
+        let root = URL(fileURLWithPath: "/")
+        let volumeName = try #require(try root.resourceValues(forKeys: [.volumeNameKey]).volumeName)
+        let fixture = DestinationBrowserAXFixture(
+            initialEntries: [],
+            childrenByPath: [:],
+            volumeName: volumeName,
+            volumeRootEntriesAfterSelection: ["/Users"],
+            sidebarRebuild: SidebarRebuild(rowNames: ["Recents", volumeName], selectedName: "Recents")
+        )
+
+        let result = fixture.makeSurface().selectDestinationBrowserElement(at: "/")
+
+        let expected = ProjectStemExportPanelDriver.DestinationSelection.refused(
+            "stem_destination_volume_root_not_confirmed:\(volumeName):/"
+        )
+        let refused = result == expected
+        #expect(refused, "observed \(result)")
+    }
+
+    @Test("a rebuilt sidebar with two exact volume rows is refused")
+    func volumeSidebarRebuiltWithDuplicateRowsIsRefused() throws {
+        let root = URL(fileURLWithPath: "/")
+        let volumeName = try #require(try root.resourceValues(forKeys: [.volumeNameKey]).volumeName)
+        let fixture = DestinationBrowserAXFixture(
+            initialEntries: [],
+            childrenByPath: [:],
+            volumeName: volumeName,
+            volumeRootEntriesAfterSelection: ["/Users"],
+            sidebarRebuild: SidebarRebuild(rowNames: [volumeName, volumeName], selectedName: volumeName)
+        )
+
+        let result = fixture.makeSurface().selectDestinationBrowserElement(at: "/")
+
+        let expected = ProjectStemExportPanelDriver.DestinationSelection.refused(
+            "stem_destination_volume_root_not_confirmed:\(volumeName):/"
+        )
+        let refused = result == expected
+        #expect(refused, "observed \(result)")
+    }
+
+    @Test("the volume row is not re-resolved while the written row still answers")
+    func volumeSidebarNewRowWithoutLostWrittenRowIsRefused() throws {
+        let root = URL(fileURLWithPath: "/")
+        let volumeName = try #require(try root.resourceValues(forKeys: [.volumeNameKey]).volumeName)
+        let fixture = DestinationBrowserAXFixture(
+            initialEntries: [],
+            childrenByPath: [:],
+            volumeName: volumeName,
+            volumeRootEntriesAfterSelection: ["/Users"],
+            sidebarRebuild: SidebarRebuild(
+                rowNames: [volumeName], selectedName: volumeName, invalidatesWrittenRows: false
+            )
+        )
+
+        let result = fixture.makeSurface().selectDestinationBrowserElement(at: "/")
+
+        let expected = ProjectStemExportPanelDriver.DestinationSelection.refused(
+            "stem_destination_volume_root_not_confirmed:\(volumeName):/"
+        )
+        let refused = result == expected
+        #expect(refused, "observed \(result)")
+    }
+
+    @Test("an unreadable rebuilt sidebar refuses as unavailable")
+    func volumeSidebarRebuiltUnreadableIsUnavailable() throws {
+        let root = URL(fileURLWithPath: "/")
+        let volumeName = try #require(try root.resourceValues(forKeys: [.volumeNameKey]).volumeName)
+        let fixture = DestinationBrowserAXFixture(
+            initialEntries: [],
+            childrenByPath: [:],
+            volumeName: volumeName,
+            volumeRootEntriesAfterSelection: ["/Users"],
+            sidebarRebuild: SidebarRebuild(
+                rowNames: [volumeName], selectedName: volumeName, unreadableAfterRebuild: true
+            )
+        )
+
+        let result = fixture.makeSurface().selectDestinationBrowserElement(at: "/")
+
+        let expected = ProjectStemExportPanelDriver.DestinationSelection.refused(
+            "readback_unavailable: stem_destination_volume_root_not_confirmed:\(volumeName):/"
+        )
+        let refused = result == expected
+        #expect(refused, "observed \(result)")
+    }
+
+    @Test("a selection that moves away while the root listing is delayed is refused")
+    func volumeSidebarSelectionMovingBeforeDelayedListingIsRefused() throws {
+        let root = URL(fileURLWithPath: "/")
+        let volumeName = try #require(try root.resourceValues(forKeys: [.volumeNameKey]).volumeName)
+        let fixture = DestinationBrowserAXFixture(
+            initialEntries: [],
+            childrenByPath: [:],
+            volumeName: volumeName,
+            volumeRootEntriesAfterSelection: ["/Users"],
+            sidebarRebuild: SidebarRebuild(
+                rowNames: ["Recents", volumeName], selectedName: volumeName,
+                delayedListingSwitchesSelectionTo: "Recents"
+            )
+        )
+
+        let result = fixture.makeSurface().selectDestinationBrowserElement(at: "/")
+
+        let expected = ProjectStemExportPanelDriver.DestinationSelection.refused(
+            "stem_destination_volume_path_not_confirmed:\(volumeName):/"
+        )
+        let refused = result == expected
+        #expect(refused, "observed \(result)")
+    }
+
+    @Test("a competing sidebar row with a non-string label makes the rebuilt read unavailable")
+    func volumeSidebarNonStringLabelIsUnavailable() throws {
+        let root = URL(fileURLWithPath: "/")
+        let volumeName = try #require(try root.resourceValues(forKeys: [.volumeNameKey]).volumeName)
+        let fixture = DestinationBrowserAXFixture(
+            initialEntries: [],
+            childrenByPath: [:],
+            volumeName: volumeName,
+            volumeRootEntriesAfterSelection: ["/Users"],
+            sidebarRebuild: SidebarRebuild(
+                rowNames: [volumeName], selectedName: volumeName, addsNonStringLabelRow: true
+            )
+        )
+
+        let result = fixture.makeSurface().selectDestinationBrowserElement(at: "/")
+
+        let expected = ProjectStemExportPanelDriver.DestinationSelection.refused(
+            "readback_unavailable: stem_destination_volume_root_not_confirmed:\(volumeName):/"
+        )
+        let refused = result == expected
+        #expect(refused, "observed \(result)")
+    }
+
+    @Test("a selection array with a non-element member makes the rebuilt read unavailable")
+    func volumeSidebarNonElementSelectionMemberIsUnavailable() throws {
+        let root = URL(fileURLWithPath: "/")
+        let volumeName = try #require(try root.resourceValues(forKeys: [.volumeNameKey]).volumeName)
+        let fixture = DestinationBrowserAXFixture(
+            initialEntries: [],
+            childrenByPath: [:],
+            volumeName: volumeName,
+            volumeRootEntriesAfterSelection: ["/Users"],
+            sidebarRebuild: SidebarRebuild(
+                rowNames: [volumeName], selectedName: volumeName, selectionCarriesNonElement: true
+            )
+        )
+
+        let result = fixture.makeSurface().selectDestinationBrowserElement(at: "/")
+
+        let expected = ProjectStemExportPanelDriver.DestinationSelection.refused(
+            "readback_unavailable: stem_destination_volume_root_not_confirmed:\(volumeName):/"
+        )
+        let refused = result == expected
+        #expect(refused, "observed \(result)")
     }
 
     @Test("the destination popup is identified by carrying a title, not by traversal order")

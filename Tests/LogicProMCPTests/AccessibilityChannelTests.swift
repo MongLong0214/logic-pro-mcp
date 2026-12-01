@@ -4810,7 +4810,7 @@ private final class LockedFlag: @unchecked Sendable {
     #expect(builder.actionCalls.map(\.elementID).contains(builder.elementID(emptyAudioSlot)))
 }
 
-@Test func testAccessibilityChannelInsertPluginRollsBackWhenReadbackUnavailable() async {
+@Test func testAccessibilityChannelInsertPluginDoesNotUndoWhenNothingChangedAndReadbackUnavailable() async {
     let builder = FakeAXRuntimeBuilder()
     let app = builder.element(490)
     let window = builder.element(491)
@@ -4846,9 +4846,11 @@ private final class LockedFlag: @unchecked Sendable {
     let obj = decodeAccessibilityJSON(result.message)
     #expect(!((obj["verified"] as? Bool)!))
     #expect(obj["reason"] as? String == "readback_unavailable")
-    #expect((obj["rollback_attempted"] as? Bool)!)
-    #expect((obj["rollback_succeeded"] as? Bool)!)
-    #expect(rollbackBox.called)
+    // #1618 review: the strip reads back exactly as it was, so there is no evidence the insert left
+    // anything to undo; a Cmd+Z here could undo an unrelated action. It is not posted.
+    #expect(!((obj["rollback_attempted"] as? Bool)!))
+    #expect(obj["rollback_not_attempted_reason"] as? String == "chain_unchanged")
+    #expect(!rollbackBox.called)
 }
 
 /// #872 — a rollback that reports success must be able to report failure.
@@ -4894,16 +4896,16 @@ private final class LockedFlag: @unchecked Sendable {
     let result = await AccessibilityChannel.defaultInsertPlugin(
         params: ["track": "0", "slot": "0", "plugin_name": "Gain"],
         runtime: builder.makeLogicRuntime(appElement: app),
-        // The insert leaves the slot EMPTY, so the operation's own readback fails and the rollback
-        // path is the one under test.
-        selectPlugin: { _, _, _, _ in .selected(.pressed(leaf: "Stereo")) },
-        // The rollback posts its action and the plug-in appears anyway — a Cmd+Z that went to a
-        // focused plug-in window, or an undo stack whose top was something else. This is the world
-        // the old `return true` could not describe.
-        rollback: {
+        // The press mounts a DIFFERENT plug-in than the one requested (#1618 review: a rollback is
+        // posted only on evidence the strip changed), so the rollback path is the one under test.
+        selectPlugin: { _, _, _, _ in
+            builder.setAttribute(gainGroup, kAXDescriptionAttribute as String, "Compressor")
             builder.setChildren(strip, [gainGroup])
-            return true
+            return .selected(.pressed(leaf: "Stereo"))
         },
+        // The rollback posts its action and the strip is unchanged — a Cmd+Z that went to a
+        // focused plug-in window, or an undo stack whose top was something else.
+        rollback: { true },
         readbackTimeoutMs: 50
     )
 
@@ -4914,7 +4916,7 @@ private final class LockedFlag: @unchecked Sendable {
     // field conflated them, and a caller reading `true` had no way to tell which it meant.
     #expect((obj["rollback_action_posted"] as? Bool)!)
     #expect(!((obj["rollback_succeeded"] as? Bool)!))
-    #expect(obj["rollback_observed_plugin_name"] as? String == "Gain")
+    #expect(obj["rollback_observed_plugin_name"] as? String == "Compressor")
     #expect(obj["rollback_verify_source"] as? String == "ax_plugin_slot")
 }
 

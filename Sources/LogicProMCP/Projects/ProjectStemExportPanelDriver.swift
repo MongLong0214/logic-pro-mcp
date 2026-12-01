@@ -972,56 +972,14 @@ final class AXSurface: ProjectStemExportPanelDriver.Surface, @unchecked Sendable
 
         var candidates: [(outline: AXUIElement, row: AXUIElement)] = []
         for outline in outlines {
-            let rows: [AXUIElement]
-            switch AXHelpers.censusDescendantResult(
-                of: outline,
-                role: kAXRowRole as String,
-                maxDepth: 16,
-                runtime: runtime.ax,
-                requiresCompleteTraversal: true
-            ) {
+            let volumeRows: [AXUIElement]
+            switch rows(named: volumeName, in: outline) {
             case .failure:
                 return .refused(
                     "readback_unavailable: stem_destination_volume_row_census_unreadable:\(volumeName)"
                 )
-            case let .success(census):
-                rows = census.matches
-            }
-
-            var volumeRows: [AXUIElement] = []
-            for row in rows {
-                let texts: [AXUIElement]
-                switch AXHelpers.censusDescendantResult(
-                    of: row,
-                    role: kAXStaticTextRole as String,
-                    maxDepth: 8,
-                    runtime: runtime.ax,
-                    requiresCompleteTraversal: true
-                ) {
-                case .failure:
-                    return .refused(
-                        "readback_unavailable: stem_destination_volume_row_census_unreadable:\(volumeName)"
-                    )
-                case let .success(census):
-                    texts = census.matches
-                }
-
-                var rowMatches = false
-                for text in texts {
-                    switch readAttribute(
-                        text, kAXValueAttribute as String
-                    ) as Result<String?, PanelReadFailure> {
-                    case .failure:
-                        return .refused(
-                            "readback_unavailable: stem_destination_volume_row_census_unreadable:\(volumeName)"
-                        )
-                    case let .success(value):
-                        if value?.trimmingCharacters(in: .whitespacesAndNewlines) == volumeName {
-                            rowMatches = true
-                        }
-                    }
-                }
-                if rowMatches { volumeRows.append(row) }
+            case let .success(matches):
+                volumeRows = matches
             }
 
             guard volumeRows.count <= 1 else {
@@ -1057,9 +1015,10 @@ final class AXSurface: ProjectStemExportPanelDriver.Surface, @unchecked Sendable
             [row] as CFArray,
             runtime: runtime.ax
         )
-        switch waitsForSidebarSelection(of: row, in: outline) {
-        case .confirmed:
-            break
+        let confirmedRow: AXUIElement
+        switch waitsForSidebarSelection(of: row, named: volumeName, in: outline) {
+        case let .confirmed(current):
+            confirmedRow = current
         case .unavailable:
             return .refused(
                 "readback_unavailable: stem_destination_volume_root_not_confirmed:\(volumeName):\(root)"
@@ -1067,7 +1026,10 @@ final class AXSurface: ProjectStemExportPanelDriver.Surface, @unchecked Sendable
         case .notConfirmed:
             return .refused("stem_destination_volume_root_not_confirmed:\(volumeName):\(root)")
         }
-        switch waitsForDirectoryListing(of: root, in: panel) {
+        switch waitsForDirectoryListing(
+            of: root, in: panel,
+            alsoRequiring: { self.sidebarSelectionHolds(confirmedRow, in: outline) }
+        ) {
         case .confirmed:
             return .selected
         case .unavailable:
@@ -1077,6 +1039,66 @@ final class AXSurface: ProjectStemExportPanelDriver.Surface, @unchecked Sendable
         case .notConfirmed:
             return .refused("stem_destination_volume_path_not_confirmed:\(volumeName):\(root)")
         }
+    }
+
+    /// Rows of `outline` with an AXStaticText whose trimmed value is exactly
+    /// `name`. Any unreadable row, text, or value fails the whole census.
+    private func rows(
+        named name: String,
+        in outline: AXUIElement
+    ) -> Result<[AXUIElement], PanelReadFailure> {
+        let rows: [AXUIElement]
+        switch AXHelpers.censusDescendantResult(
+            of: outline,
+            role: kAXRowRole as String,
+            maxDepth: 16,
+            runtime: runtime.ax,
+            requiresCompleteTraversal: true
+        ) {
+        case .failure:
+            return .failure(.unavailable)
+        case let .success(census):
+            rows = census.matches
+        }
+
+        var matches: [AXUIElement] = []
+        for row in rows {
+            let texts: [AXUIElement]
+            switch AXHelpers.censusDescendantResult(
+                of: row,
+                role: kAXStaticTextRole as String,
+                maxDepth: 8,
+                runtime: runtime.ax,
+                requiresCompleteTraversal: true
+            ) {
+            case .failure:
+                return .failure(.unavailable)
+            case let .success(census):
+                texts = census.matches
+            }
+
+            var rowMatches = false
+            for text in texts {
+                switch readAttribute(
+                    text, kAXValueAttribute as String
+                ) as Result<AnyObject?, PanelReadFailure> {
+                case .failure:
+                    return .failure(.unavailable)
+                case let .success(raw):
+                    // Absent (no value) is skipped; a present non-string value
+                    // is a name that could not be established.
+                    guard let raw else { continue }
+                    guard let value = raw as? String else {
+                        return .failure(.unavailable)
+                    }
+                    if value.trimmingCharacters(in: .whitespacesAndNewlines) == name {
+                        rowMatches = true
+                    }
+                }
+            }
+            if rowMatches { matches.append(row) }
+        }
+        return .success(matches)
     }
 
     private struct SelectionTarget {
@@ -1237,10 +1259,43 @@ final class AXSurface: ProjectStemExportPanelDriver.Surface, @unchecked Sendable
     /// The sidebar hop's equivalent: read the outline's selection back and check
     /// the row we wrote is the row it now reports. Measured 2026-09-02 —
     /// `AXSelectedRows` reads back one row labelled `Macintosh HD` after the write.
+    ///
+    /// The sidebar can rebuild its rows on that write (#1553). Measured on Logic
+    /// Pro 13.0 (7801), export panel in List view: within about 60 ms of the
+    /// write the written row answers kAXErrorInvalidUIElement and the selection
+    /// holds a new row element, which is the outline's only row with the exact
+    /// volume name. Only when the written row is gone is the row re-resolved,
+    /// by the same rule that chose it: exactly one row of this outline with the
+    /// exact name, and the selection must contain that row.
+    private enum SidebarConfirmation {
+        case confirmed(AXUIElement)
+        case notConfirmed
+        case unavailable
+    }
+
+    /// True when the outline's CURRENT selection contains `row`. Read fresh each
+    /// call: a selection read taken before another read proves nothing after it.
+    private func sidebarSelectionHolds(
+        _ row: AXUIElement,
+        in outline: AXUIElement
+    ) -> Result<Bool, PanelReadFailure> {
+        switch AXHelpers.getAXUIElementArrayRead(
+            outline, kAXSelectedRowsAttribute as String, runtime: runtime.ax
+        ) {
+        case .failure, .success(.malformed):
+            return .failure(.unavailable)
+        case .success(.absent):
+            return .success(false)
+        case let .success(.elements(selected)):
+            return .success(selected.contains(where: { CFEqual($0, row) }))
+        }
+    }
+
     private func waitsForSidebarSelection(
         of row: AXUIElement,
+        named volumeName: String,
         in outline: AXUIElement
-    ) -> NavigationConfirmation {
+    ) -> SidebarConfirmation {
         let started = navigationNowNanos()
         var sawReadFailure = false
         while true {
@@ -1253,7 +1308,31 @@ final class AXSurface: ProjectStemExportPanelDriver.Surface, @unchecked Sendable
                 break
             case let .success(.elements(selected)):
                 if selected.contains(where: { CFEqual($0, row) }) {
-                    return .confirmed
+                    return .confirmed(row)
+                }
+                switch elementIsGone(row) {
+                case .failure:
+                    sawReadFailure = true
+                case .success(false):
+                    break
+                case .success(true):
+                    switch rows(named: volumeName, in: outline) {
+                    case .failure:
+                        sawReadFailure = true
+                    case let .success(current):
+                        if current.count == 1 {
+                            // The census above took time: re-read the selection
+                            // now instead of trusting the one read before it.
+                            switch sidebarSelectionHolds(current[0], in: outline) {
+                            case .failure:
+                                sawReadFailure = true
+                            case .success(true):
+                                return .confirmed(current[0])
+                            case .success(false):
+                                break
+                            }
+                        }
+                    }
                 }
             }
             let now = navigationNowNanos()
@@ -1268,7 +1347,8 @@ final class AXSurface: ProjectStemExportPanelDriver.Surface, @unchecked Sendable
 
     private func waitsForDirectoryListing(
         of directory: String,
-        in panel: AXUIElement
+        in panel: AXUIElement,
+        alsoRequiring extra: (() -> Result<Bool, PanelReadFailure>)? = nil
     ) -> NavigationConfirmation {
         let started = navigationNowNanos()
         var sawReadFailure = false
@@ -1277,7 +1357,15 @@ final class AXSurface: ProjectStemExportPanelDriver.Surface, @unchecked Sendable
             case .failure:
                 sawReadFailure = true
             case .success(true):
-                return .confirmed
+                guard let extra else { return .confirmed }
+                switch extra() {
+                case .failure:
+                    sawReadFailure = true
+                case .success(true):
+                    return .confirmed
+                case .success(false):
+                    break
+                }
             case .success(false):
                 break
             }
@@ -1388,6 +1476,21 @@ final class AXSurface: ProjectStemExportPanelDriver.Surface, @unchecked Sendable
             return .failure(.unavailable)
         case let .success(url):
             return .success(url?.path.flatMap(normalizedFilePath))
+        }
+    }
+
+    /// True only when the element answers kAXErrorInvalidUIElement: it was
+    /// destroyed, as opposed to merely lacking a role or being unreadable.
+    private func elementIsGone(_ element: AXUIElement) -> Result<Bool, PanelReadFailure> {
+        switch AXHelpers.getAttributeResult(
+            element, kAXRoleAttribute as String, runtime: runtime.ax
+        ) as Result<String?, AXHelpers.AXStatusError> {
+        case .success:
+            return .success(false)
+        case let .failure(error):
+            if error.raw == AXError.invalidUIElement.rawValue { return .success(true) }
+            if Self.absentAttributeStatuses.contains(error.raw) { return .success(false) }
+            return .failure(.unavailable)
         }
     }
 

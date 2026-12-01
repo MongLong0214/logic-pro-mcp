@@ -1,0 +1,57 @@
+{
+ "schema": 3,
+ "id": "2026-11-30-logic13-insert-next-slot",
+ "date": "2026-11-30",
+ "subject": "Logic 13 Audio FX insert rows: a fourth row clipped to 11 px follows the last insert, and Pitch Correction shows as PitchCor",
+ "question": "On Logic Pro 13.0, where does the next plug-in go when every full-size Audio FX row of a strip is occupied, and under what name does each inserted plug-in read back?",
+ "verdict": "partial",
+ "issues": [
+  1618
+ ],
+ "surface": "mixer.inserts",
+ "host": {
+  "app": "Logic Pro",
+  "version": "13.0",
+  "build": "7801",
+  "locale": "ko-KR",
+  "os": "macOS 26.3 (25D125)"
+ },
+ "reverify": {
+  "kind": "script",
+  "command": "swift Scripts/observations/ax-insert-rows.swift",
+  "expected": "With a project open in Logic 13 whose first audio track holds Channel EQ, DeEsser 2 and Compressor, the first strip named 오디오 1 in the largest Mixer area lists three groups named for them at heights 20 and one Audio Plug-in button of height 11 below the last. Read-only; the product results in this record were produced by the product and are not reproduced by the script.",
+  "cost": "A disposable project copy; no save; a few minutes by hand."
+ },
+ "depends": [
+  "Sources/LogicProMCP/Accessibility/AXLogicProElements+PluginSlots.swift:AXLogicProElements.trailingAppendStub",
+  "Sources/LogicProMCP/Channels/AccessibilityChannel+Plugins.swift:AccessibilityChannel.slotDisplayNames"
+ ],
+ "evidence": [
+  "evidence/2026-11-30-logic13-insert-next-slot.samples.json"
+ ],
+ "method": "Fixture QualFixtureR11 copied with ditto for every trial, opened through the product on Logic 13.0 build 7801, strip rows read with Scripts/observations/ax-insert-rows.swift after each insert_plugin call driven through a real MCP client over stdio; origin/main bd1f9763 against this branch.",
+ "observations": [
+  {
+   "what": "Insert rows of track 0 after Channel EQ (preexisting), DeEsser 2, Compressor",
+   "rows": "three groups of height 20 and one Audio Plug-in button of height 11 at y 564 below them; before the inserts three buttons (heights 11, 22, 22) above Channel EQ"
+  },
+  {
+   "what": "origin/main refuses the 4th insert",
+   "result": "State C no_free_slot, visible_slots 3, because buttons under 12 px are not read as slots"
+  },
+  {
+   "what": "this branch inserts Pitch Correction then ChromaVerb",
+   "result": "State A at slots 3 and 4, earlier slots unchanged; Pitch Correction reads back as PitchCor"
+  }
+ ],
+ "conclusion": "On this build the next plug-in goes into the trailing 11 px row when the full rows are taken, and Pitch Correction is shown as PitchCor in the slot while its editor header says Pitch Correction.",
+ "limits": [
+  "One Logic 13.0 build 7801 host, ko-KR, one fixture; Logic 12 and other locales were not measured. The Audio Plug-in label is the ko-KR reading.",
+  "Only Pitch Correction was found to show an abbreviated slot name; other plug-ins were not all inserted.",
+  "Five slots were reached; more were not tried."
+ ],
+ "supersedes": null,
+ "canon_not_applicable": {
+  "reason": "This record measures strip row geometry and a slot display name read back from the running Logic. It adds no Apple label vocabulary and claims no string-corpus value."
+ }
+}
