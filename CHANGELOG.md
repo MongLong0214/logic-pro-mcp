@@ -8,6 +8,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+- No caller-facing changes have landed after the v3.20.2 source candidate.
+
+---
+
+## [3.20.2] — 2026-12-02
+
+3.20.2 makes the `logic://transport/state` timeout of #1565 measurable: the reply says which phase of the read was slow and what Logic's CPU was doing, and cached snapshots are labelled by their age. It does not claim to fix that timeout. It also makes every write refuse while a blocking Logic dialog is open and lets `insert_plugin` fill a fourth Audio FX slot.
+
+- Every operation that writes through Logic's UI now refuses while a blocking dialog is open (#1602). The refusal is the existing State C `unsupported_state` with `preflight_blocking_dialog` and the dialog's role, title and buttons. Before, only `transport`, `tracks` and `project` refused; `mixer`, `edit`, `navigate`, `plugins`, `midi` and the system UI writes went ahead (measured on Logic 13.0, ko-KR: `mixer.set_volume` moved a fader while a Save As sheet was open, and now refuses with the fader unchanged). `system.export_support_bundle` and `midi.create_virtual_port` do not touch Logic's UI and are not refused; `setup_control_surface` keeps its own consent check. Saga mixer writes do not consult the check yet, and the System Overload alert is not named (the generic refusal covers it), so #1602 stays open.
+- `insert_plugin` can insert into the fourth Audio FX slot on Logic 13.0 build 7801 (#1618): after three inserts the strip keeps one more, short row, and it is now used as the next slot only when it is the single short row directly below the last slot and the slot census is unchanged right before the press. Pitch Correction, which the slot shows as `PitchCor`, is accepted, and the editor window an insert opened is closed once the plug-in is read back at the requested slot. Measured on a fresh project in ko-KR: Channel EQ, DeEsser 2, Compressor, Pitch Correction and ChromaVerb all inserted State A and verified. Other locales are not measured, and parameter writes still exist only for the catalogued plug-ins.
 - Stem export from the Export panel's List view no longer refuses with
   `stem_destination_volume_root_not_confirmed` when the destination has to be reached through the
   volume in the sidebar (#1553). Selecting the volume row makes the sidebar replace its row
@@ -18,6 +28,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 - `logic://tracks`, `logic://markers` and `logic://project/info` no longer label a cached snapshot `source: "ax_live"` at any age (#1565). One rule now applies: `ax_live` only while the cached data is at most 5 s old, otherwise `cache`. The label and `cache_age_sec` come from the same clock reading, so they always agree. Project info is labelled by its oldest cached part, using the time each part was read from Logic, not when it was stored. A fresh track count, or a late write of an older title, no longer makes old data read as live. `logic://markers` now takes its rows, timestamp and readability from one snapshot of the cache. 3.20.1 answered `ax_live` for a tracks snapshot 53 s old. A `logic://tracks` read that finds data older than 5 s now wakes the background poller and waits up to 8 s for its next track commit, instead of replaying the old snapshot. Before, only the first read in a process waited for a live fetch. The woken poller tick keeps its usual guards: it runs no cycle while a text field is being edited or a command holds Logic's Accessibility surface. The read never starts a cycle of its own or queues a second one, and leaves nothing behind when its wait ends. Rows observed by an earlier live read keep `readable: true` and their track references.
 - `logic://system/health` reports `cache.transport_age_sec: null` with `transport_age_reason: "no_transport_fetch_yet"` before transport has been fetched. Before, it reported the seconds since year 1 (63931819894.4) (#1565).
 - Timeout replies now report Logic's CPU twice (#1565). `logic_cpu_percent_before_read` is Logic's CPU over the window before the request arrived, and `logic_cpu_percent_at_deadline` covers the time from arrival to the deadline. They replace `logic_cpu_percent`. Both come from Logic's cumulative CPU counter (`proc_pid_rusage`), read when a request arrives and ends and when a poller cycle starts and ends, so nothing on the request path waits for a sample. Each reading names the Logic process it came from (pid and start time), found the same way as the window check. A figure from another process than the window check, from before a relaunch, or from a window that held other work of this server or a failed reading, is `null` with a reason (`logic_cpu_percent_before_read_reason`, `logic_cpu_percent_at_deadline_reason`). If Logic has quit or been relaunched by the deadline, both figures are `null` and no CPU cause is given. The deadline figure includes the server's own read (measured: Logic at 3.4 % idle and 50 to 61 % only during the read), so a CPU cause in `likely_causes` now comes only from the before-read figure.
+
+---
 
 ## [3.20.1] — 2026-11-30
 
