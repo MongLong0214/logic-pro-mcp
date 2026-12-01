@@ -179,6 +179,19 @@ actor StatePoller {
     /// drain — starting AX work after `stop()` had already returned. This refuses new cycles and
     /// new drains instead of trying to chase them.
     private var stopped = false
+
+    // MARK: #1565 passive track refresh
+    //
+    // A resource read of stale tracks does not run a cycle itself: an explicit `refreshNow` skips
+    // the background loop's text-editing and mutation guards, and queues a further cycle when
+    // one is under way. The read instead wakes the background loop, whose next tick applies those
+    // guards, and waits for the next track commit, with a bound. A waiter that times out is
+    // removed, so it leaves no work behind.
+    private var tracksCommitWaiters: [UUID: CheckedContinuation<Bool, Never>] = [:]
+    /// The loop's interruptible sleep, while it sleeps.
+    private var loopWake: CheckedContinuation<Void, Never>?
+    /// A wake that arrived while the loop was not parked in its sleep.
+    private var wakePending = false
     /// Parked `stop()` calls, waiting for a cycle they do not own to finish.
     private var quiesceWaiters: [CheckedContinuation<Void, Never>] = []
 
@@ -228,6 +241,7 @@ actor StatePoller {
         // the loop does not cover a cycle owned by an external `refreshNow`, and that cycle would
         // otherwise hand off a fresh drain -- uncancelled, because it did not exist when stop ran.
         stopped = true
+        resolveTracksWaiters(committed: false)
         task?.cancel()
         pollingTask = nil
         // Wait for the cancelled task to complete its current cycle
@@ -250,6 +264,7 @@ actor StatePoller {
 
     func stopImmediately() {
         stopped = true
+        resolveTracksWaiters(committed: false)
         pollingTask?.cancel()
         pollingTask = nil
         drainTask?.cancel()
@@ -545,6 +560,12 @@ actor StatePoller {
             // check and `runCoalescedCycle`'s — still holds.
             if !cycleInProgress, !runtime.mutationInFlight(),
                !Self.backgroundTickYields(to: runtime.keyboardFocus()) {
+                // #1565: a background cycle is this server's own load on Logic, so no request's
+                // CPU baseline window may include it (`LogicCPUObserver`).
+                // A wake that arrived before this tick is served by this cycle.
+                wakePending = false
+                LogicCPUObserver.shared.beginBackgroundWork()
+                defer { LogicCPUObserver.shared.endBackgroundWork() }
                 // #1565: the periodic transport read reuses its located control bar.
                 _ = await AXLogicProElements.PeriodicRead.$active.withValue(true) {
                     await runCoalescedCycle(yieldingToTextEditing: true)
@@ -566,8 +587,9 @@ actor StatePoller {
             do {
                 // Route through runtime.sleep so tests can drive this loop at
                 // sub-millisecond cadence. CancellationError breaks the loop
-                // identically to the direct Task.sleep path.
-                try await runtime.sleep(intervalNs)
+                // identically to the direct Task.sleep path. A passive track read can end the
+                // sleep early (#1565); the next tick still applies every guard above.
+                try await sleepUntilWoken(intervalNs)
             } catch {
                 break
             }
@@ -575,6 +597,82 @@ actor StatePoller {
 
         Log.info("AX Supplementary Poller loop exited", subsystem: "poller")
     }
+
+    /// Sleeps `ns`, or less if `wakeForPassiveRead` arrives. Throws when the sleep throws.
+    private func sleepUntilWoken(_ ns: UInt64) async throws {
+        if wakePending { wakePending = false; return }
+        let sleep = runtime.sleep
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            group.addTask { try await sleep(ns) }
+            group.addTask { await self.waitForWake() }
+            _ = try await group.next()
+            group.cancelAll()
+            self.resumeLoopWake()
+        }
+    }
+
+    private func waitForWake() async {
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if wakePending || Task.isCancelled {
+                    wakePending = false
+                    continuation.resume()
+                } else {
+                    loopWake = continuation
+                }
+            }
+        } onCancel: {
+            Task { await self.resumeLoopWake() }
+        }
+    }
+
+    private func resumeLoopWake() {
+        let wake = loopWake
+        loopWake = nil
+        wake?.resume()
+    }
+
+    /// #1565: a passive `logic://tracks` read of a stale snapshot. Wakes the background loop
+    /// (never a cycle of its own, never a second cycle while one runs) and waits up to `timeoutNs`
+    /// for the next track commit. Returns whether one landed. The loop's guards decide whether the
+    /// woken tick runs a cycle at all.
+    func awaitPassiveTracksRefresh(timeoutNs: UInt64) async -> Bool {
+        guard pollingTask != nil, !stopped else { return false }
+        let id = UUID()
+        let timer = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: timeoutNs)
+            await self?.expireTracksWaiter(id)
+        }
+        defer { timer.cancel() }
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                tracksCommitWaiters[id] = continuation
+                wakeForPassiveRead()
+            }
+        } onCancel: {
+            Task { await self.expireTracksWaiter(id) }
+        }
+    }
+
+    /// Ends a sleeping loop's sleep; a loop between cycle and sleep skips its next sleep. A cycle
+    /// under way is left alone: its track commit, if still to come, serves the waiter.
+    private func wakeForPassiveRead() {
+        guard !cycleInProgress else { return }
+        if loopWake != nil { resumeLoopWake() } else { wakePending = true }
+    }
+
+    private func expireTracksWaiter(_ id: UUID) {
+        tracksCommitWaiters.removeValue(forKey: id)?.resume(returning: false)
+    }
+
+    private func resolveTracksWaiters(committed: Bool = true) {
+        let waiters = tracksCommitWaiters
+        tracksCommitWaiters = [:]
+        for waiter in waiters.values { waiter.resume(returning: committed) }
+    }
+
+    /// Waiters still parked; for tests.
+    var passiveTracksWaiterCount: Int { tracksCommitWaiters.count }
 
     /// No tool call or resource read for this long counts as idle.
     static let idleAfterSeconds: TimeInterval = 30
@@ -849,7 +947,10 @@ actor StatePoller {
             }
             if Self.helpReadsStopped { return yieldCycle(cacheKeys) }
         }
-        if tracksReady.applied { cacheKeys.append(.tracks) }
+        if tracksReady.applied {
+            cacheKeys.append(.tracks)
+            resolveTracksWaiters()
+        }
         // Deliberately `readable`, not `applied`: a refused write means the cache already holds
         // something newer, so the document is open. Using `applied` here would let lost races
         // make the poller declare the document closed — the bug the old comment guarded against.

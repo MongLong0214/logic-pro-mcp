@@ -1,0 +1,79 @@
+{
+  "schema": 3,
+  "id": "2026-12-01-issue-1565-cache-labels-and-empty-ages",
+  "date": "2026-12-01",
+  "subject": "logic://tracks source label against the age of its cached snapshot, and logic://system/health transport_age_sec before any transport fetch, on Logic 13.0 in Korean",
+  "question": "With 3.20.1 and with this branch, does logic://tracks label a cached snapshot older than a live read as ax_live, does a later read get a newer fetch, and what does system/health report as transport_age_sec before transport was ever fetched?",
+  "verdict": "works",
+  "issues": [
+    1565
+  ],
+  "surface": "arrange.track_headers",
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "ko-KR",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "reverify": {
+    "kind": "script",
+    "command": "python3 Scripts/observations/probe_cache_labels.py .build/release/LogicProMCP live.jsonl 45",
+    "expected": "health_cold shows transport_age_sec null with transport_age_reason no_transport_fetch_yet; every logic://tracks line with source ax_live has cache_age_sec at most 5, and a read that found an older snapshot shows a newer fetched_at than the read before it.",
+    "cost": "Logic 13 open with any project; read-only, about 1.5 minutes per binary. Run it for the v3.20.1 release asset (SHA256SUMS verified) and for this branch's release build."
+  },
+  "depends": [
+    "Sources/LogicProMCP/Resources/ResourceHandlers+StateReaders.swift:ResourceHandlers.observedSource",
+    "Sources/LogicProMCP/Resources/ResourceHandlers+StateReaders.swift:ResourceHandlers.readTracks",
+    "Sources/LogicProMCP/Resources/ResourceHandlers.swift:ResourceHandlers.read",
+    "Sources/LogicProMCP/State/StateCache.swift:StateCache.snapshot",
+    "Sources/LogicProMCP/Dispatchers/SystemDispatcher.swift:SystemDispatcher.handle",
+    "Sources/LogicProMCP/State/StatePoller.swift:StatePoller.awaitPassiveTracksRefresh"
+  ],
+  "evidence": [
+    "evidence/2026-12-01-issue-1565-cache-labels.runs.json"
+  ],
+  "method": "Read-only stdio client (initialize, notifications/initialized, then resources/read only, no tool call), one fresh server process per binary: system/health, tracks, 45 s idle, tracks twice, six tracks reads 7 s apart, system/health. Binaries: the v3.20.1 release asset (SHA256SUMS verified, sha256 fed571c8...) and this branch's release build (final sha256 bcf12cf6..., after review round 1, run with fx-1671 open; earlier builds 06a710bf... and bf4ce65a..., the latter sampling CPU for 0.1 s per request, are kept in the evidence for comparison). Logic 13.0 (7801) ran in ko-KR, its resting setting, with a 4-track project open (fx-1670, a disposable copy left open by the merge train; nothing in it was changed and it was not saved or closed).",
+  "observations": [
+    {
+      "what": "system/health transport_age_sec before any transport fetch",
+      "v3.20.1": 63931864246.1,
+      "this branch": "null, transport_age_reason no_transport_fetch_yet"
+    },
+    {
+      "what": "logic://tracks read after a gap of 7 s or more (tracks_spaced_1)",
+      "v3.20.1": "source ax_live, cache_age_sec 9.89, the same fetched_at as the two reads before it",
+      "this branch": "the woken background cycle committed tracks in 0.294 s: source ax_live, cache_age_sec 0.0, new fetched_at 09:02:19.286Z"
+    },
+    {
+      "what": "largest cache_age_sec labelled ax_live over 9 tracks reads",
+      "v3.20.1": 9.89,
+      "this branch": 3.27
+    },
+    {
+      "what": "cached logic://tracks read time (s), reads that did not refresh",
+      "v3.20.1": "0.010 to 0.012",
+      "this branch": "0.001 to 0.003",
+      "earlier build with a blocking 0.1 s CPU sample": "0.113 to 0.121"
+    },
+    {
+      "what": "reporter, 3.20.1 en-US (issue comment 7282600504), logic://tracks in one process",
+      "read 1": "8.52 s, cache_age_sec 8.03, so the tracks write landed about 0.5 s into a refresh still running at 8.5 s",
+      "read 3 after 45 s idle": "0.00 s, same fetched_at, cache_age_sec 53.04, source ax_live"
+    },
+    {
+      "what": "live bound this branch applies to the source label and to the refresh (s)",
+      "value": 5
+    }
+  ],
+  "conclusion": "3.20.1 labels a tracks snapshot ax_live at any age (9.89 s here, 53.04 s at the reporter) because the label only checked that some AX read had ever filled the cache, and the read waited for a live fetch only before the first one. On the reporter's host the refresh that wrote tracks at about 0.5 s was still running at 8.5 s, past the track walk; while a poller cycle runs, the poll loop skips its ticks, so tracks stopped refreshing. On this host the poller kept refreshing, so the label defect showed without the freeze. This branch wakes the guarded background poller when the snapshot is older than the 5 s live bound, waits for its track commit, and labels anything older cache; its oldest ax_live answer was 3.27 s, and cached reads took 0.001 to 0.003 s against 0.010 to 0.012 s on 3.20.1. Health reported 63931864246.1 s for a never-fetched transport; it now reports null with a reason.",
+  "limits": [
+    "One host and one 4-track project in ko-KR; Logic was not switched to en-US. The reporter's frozen snapshot (a poller cycle held past its track walk by a transport read that never completed) did not occur here, so the frozen case is covered by the unit tests and the reporter's numbers, not by a live reproduction.",
+    "The CPU figures (logic_cpu_percent_before_read / logic_cpu_percent_at_deadline) are covered by unit tests only: no read timed out on this host, so no timeout reply was produced live.",
+    "The machine was shared with other workers; read times are wall-clock under load."
+  ],
+  "supersedes": null,
+  "canon_not_applicable": {
+    "reason": "This record measures the server's own cache labels and ages. It adds no Apple label vocabulary and claims no string-corpus value."
+  }
+}

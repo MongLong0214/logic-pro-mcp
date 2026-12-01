@@ -223,15 +223,28 @@ struct SystemDispatcher: OperationTraceDispatching {
 
         struct CacheSection: Encodable {
             let pollMode: String
-            let transportAgeSec: Double
+            /// nil (encoded as null, with `transport_age_reason`) before any transport fetch.
+            let transportAgeSec: Double?
             let trackCount: Int
             let project: String
 
             enum CodingKeys: String, CodingKey {
                 case pollMode = "poll_mode"
                 case transportAgeSec = "transport_age_sec"
+                case transportAgeReason = "transport_age_reason"
                 case trackCount = "track_count"
                 case project
+            }
+
+            func encode(to encoder: Encoder) throws {
+                var container = encoder.container(keyedBy: CodingKeys.self)
+                try container.encode(pollMode, forKey: .pollMode)
+                try container.encode(transportAgeSec, forKey: .transportAgeSec)
+                if transportAgeSec == nil {
+                    try container.encode("no_transport_fetch_yet", forKey: .transportAgeReason)
+                }
+                try container.encode(trackCount, forKey: .trackCount)
+                try container.encode(project, forKey: .project)
             }
         }
 
@@ -611,7 +624,7 @@ struct SystemDispatcher: OperationTraceDispatching {
                 channels: entries,
                 cache: .init(
                     pollMode: snap.pollMode,
-                    transportAgeSec: Double(String(format: "%.1f", snap.transportAge)) ?? snap.transportAge,
+                    transportAgeSec: snap.transportAge.map { Double(String(format: "%.1f", $0)) ?? $0 },
                     trackCount: snap.trackCount,
                     project: snap.projectName
                 ),

@@ -87,7 +87,8 @@ struct Issue1565TimeoutHonestyAndCauseTests {
             tool: "logic_system",
             command: "health",
             deadlineOverride: 0.05,
-            livenessProbe: { probe }
+            livenessProbe: { probe },
+            cpuObserver: ScriptedCPUSampler.observer(before: 97.4, atDeadline: 97.4)
         ) {
             try? await Task.sleep(nanoseconds: 400_000_000)
             return toolTextResult("late")
@@ -96,7 +97,7 @@ struct Issue1565TimeoutHonestyAndCauseTests {
         let body = try #require(json(result))
         #expect(body["state"] as? String == "C")
         #expect(!(try #require(body["logic_window_on_screen"] as? Bool)))
-        #expect(body["logic_cpu_percent"] as? Double == 97.4)
+        #expect(body["logic_cpu_percent_before_read"] as? Double == 97.4)
         let causes = try #require(body["likely_causes"] as? [String])
         #expect(causes == [LogicLivenessProbe.windowOffSpaceMessage, LogicLivenessProbe.saturatedMessage])
     }
@@ -109,7 +110,8 @@ struct Issue1565TimeoutHonestyAndCauseTests {
             command: "new",
             deadlineOverride: 0.05,
             mutationGate: LogicMutationGate(),
-            livenessProbe: { probe }
+            livenessProbe: { probe },
+            cpuObserver: ScriptedCPUSampler.observer(before: 97.4, atDeadline: 97.4)
         ) {
             _ = OperationTraceContext.claimDeadlineEffect("direct_write")
             try? await Task.sleep(nanoseconds: 400_000_000)
@@ -126,7 +128,8 @@ struct Issue1565TimeoutHonestyAndCauseTests {
         let result = try await LogicProServer.runResourceReadWithDeadline(
             uri: "logic://transport/state",
             deadlineOverride: 0.05,
-            livenessProbe: { LogicLiveness(windowOnScreen: true, cpuPercent: 91) }
+            livenessProbe: { LogicLiveness(windowOnScreen: true, cpuPercent: 91) },
+            cpuObserver: ScriptedCPUSampler.observer(before: 91, atDeadline: 91)
         ) {
             try? await Task.sleep(nanoseconds: 400_000_000)
             return ReadResource.Result(contents: [])

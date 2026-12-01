@@ -1,0 +1,587 @@
+{
+ "probe": "Scripts/observations/probe_cache_labels.py",
+ "idle_s": 45,
+ "binaries": {
+  "v3.20.1": {
+   "sha256": "fed571c88da89dc57897745c8f5d20e0ef3fe0ca9ca5471a0a2566eabe0e8768",
+   "reads": [
+    {
+     "label": "health_cold",
+     "uri": "logic://system/health",
+     "elapsed_s": 0.104,
+     "wall": "12:10:46",
+     "cache": {
+      "poll_mode": "idle",
+      "project": "",
+      "track_count": 0,
+      "transport_age_sec": 63931864246.1
+     }
+    },
+    {
+     "label": "tracks_1",
+     "uri": "logic://tracks",
+     "elapsed_s": 0.579,
+     "wall": "12:10:46",
+     "source": "ax_live",
+     "fetched_at": "2026-12-01T03:10:46.401Z",
+     "cache_age_sec": 0.35181498527526855,
+     "readable": true,
+     "reason": "track_population_not_verified",
+     "freshness_bound_sec": null,
+     "track_count": 4
+    },
+    {
+     "label": "tracks_after_idle_1",
+     "uri": "logic://tracks",
+     "elapsed_s": 0.011,
+     "wall": "12:11:31",
+     "source": "ax_live",
+     "fetched_at": "2026-12-01T03:11:28.895Z",
+     "cache_age_sec": 2.8648780584335327,
+     "readable": true,
+     "reason": "track_population_not_verified",
+     "freshness_bound_sec": null,
+     "track_count": 4
+    },
+    {
+     "label": "tracks_after_idle_2",
+     "uri": "logic://tracks",
+     "elapsed_s": 0.012,
+     "wall": "12:11:31",
+     "source": "ax_live",
+     "fetched_at": "2026-12-01T03:11:28.895Z",
+     "cache_age_sec": 2.875527024269104,
+     "readable": true,
+     "reason": "track_population_not_verified",
+     "freshness_bound_sec": null,
+     "track_count": 4
+    },
+    {
+     "label": "tracks_spaced_1",
+     "uri": "logic://tracks",
+     "elapsed_s": 0.01,
+     "wall": "12:11:38",
+     "source": "ax_live",
+     "fetched_at": "2026-12-01T03:11:28.895Z",
+     "cache_age_sec": 9.894628047943115,
+     "readable": true,
+     "reason": "track_population_not_verified",
+     "freshness_bound_sec": null,
+     "track_count": 4
+    },
+    {
+     "label": "tracks_spaced_2",
+     "uri": "logic://tracks",
+     "elapsed_s": 0.01,
+     "wall": "12:11:45",
+     "source": "ax_live",
+     "fetched_at": "2026-12-01T03:11:44.176Z",
+     "cache_age_sec": 1.6269659996032715,
+     "readable": true,
+     "reason": "track_population_not_verified",
+     "freshness_bound_sec": null,
+     "track_count": 4
+    },
+    {
+     "label": "tracks_spaced_3",
+     "uri": "logic://tracks",
+     "elapsed_s": 0.011,
+     "wall": "12:11:52",
+     "source": "ax_live",
+     "fetched_at": "2026-12-01T03:11:52.293Z",
+     "cache_age_sec": 0.5247340202331543,
+     "readable": true,
+     "reason": "track_population_not_verified",
+     "freshness_bound_sec": null,
+     "track_count": 4
+    },
+    {
+     "label": "tracks_spaced_4",
+     "uri": "logic://tracks",
+     "elapsed_s": 0.012,
+     "wall": "12:11:59",
+     "source": "ax_live",
+     "fetched_at": "2026-12-01T03:11:56.312Z",
+     "cache_age_sec": 3.5191650390625,
+     "readable": true,
+     "reason": "track_population_not_verified",
+     "freshness_bound_sec": null,
+     "track_count": 4
+    },
+    {
+     "label": "tracks_spaced_5",
+     "uri": "logic://tracks",
+     "elapsed_s": 0.011,
+     "wall": "12:12:06",
+     "source": "ax_live",
+     "fetched_at": "2026-12-01T03:12:04.477Z",
+     "cache_age_sec": 2.3712280988693237,
+     "readable": true,
+     "reason": "track_population_not_verified",
+     "freshness_bound_sec": null,
+     "track_count": 4
+    },
+    {
+     "label": "tracks_spaced_6",
+     "uri": "logic://tracks",
+     "elapsed_s": 0.011,
+     "wall": "12:12:13",
+     "source": "ax_live",
+     "fetched_at": "2026-12-01T03:12:12.692Z",
+     "cache_age_sec": 1.169316053390503,
+     "readable": true,
+     "reason": "track_population_not_verified",
+     "freshness_bound_sec": null,
+     "track_count": 4
+    },
+    {
+     "label": "health_end",
+     "uri": "logic://system/health",
+     "elapsed_s": 0.122,
+     "wall": "12:12:13",
+     "cache": {
+      "poll_mode": "active",
+      "project": "fx-1670",
+      "track_count": 4,
+      "transport_age_sec": 1.9
+     }
+    }
+   ]
+  },
+  "this_branch_blocking_cpu_sample": {
+   "sha256": "bf4ce65a9f3786fa4848ca8fcb4b90762b43702bbc6b7cadaea7c6138aaa9c2e",
+   "reads": [
+    {
+     "label": "health_cold",
+     "uri": "logic://system/health",
+     "elapsed_s": 0.215,
+     "wall": "12:12:15",
+     "cache": {
+      "poll_mode": "idle",
+      "project": "fx-1670",
+      "track_count": 0,
+      "transport_age_reason": "no_transport_fetch_yet",
+      "transport_age_sec": null
+     }
+    },
+    {
+     "label": "tracks_1",
+     "uri": "logic://tracks",
+     "elapsed_s": 0.115,
+     "wall": "12:12:15",
+     "source": "ax_live",
+     "fetched_at": "2026-12-01T03:12:15.686Z",
+     "cache_age_sec": 0.023518085479736328,
+     "readable": true,
+     "reason": "track_population_not_verified",
+     "freshness_bound_sec": null,
+     "track_count": 4
+    },
+    {
+     "label": "tracks_after_idle_1",
+     "uri": "logic://tracks",
+     "elapsed_s": 0.117,
+     "wall": "12:13:00",
+     "source": "ax_live",
+     "fetched_at": "2026-12-01T03:12:58.762Z",
+     "cache_age_sec": 2.0682790279388428,
+     "readable": true,
+     "reason": "track_population_not_verified",
+     "freshness_bound_sec": null,
+     "track_count": 4
+    },
+    {
+     "label": "tracks_after_idle_2",
+     "uri": "logic://tracks",
+     "elapsed_s": 0.117,
+     "wall": "12:13:00",
+     "source": "ax_live",
+     "fetched_at": "2026-12-01T03:12:58.762Z",
+     "cache_age_sec": 2.1866790056228638,
+     "readable": true,
+     "reason": "track_population_not_verified",
+     "freshness_bound_sec": null,
+     "track_count": 4
+    },
+    {
+     "label": "tracks_spaced_1",
+     "uri": "logic://tracks",
+     "elapsed_s": 0.713,
+     "wall": "12:13:08",
+     "source": "ax_live",
+     "fetched_at": "2026-12-01T03:13:08.328Z",
+     "cache_age_sec": 0.33702802658081055,
+     "readable": true,
+     "reason": "track_population_not_verified",
+     "freshness_bound_sec": null,
+     "track_count": 4
+    },
+    {
+     "label": "tracks_spaced_2",
+     "uri": "logic://tracks",
+     "elapsed_s": 0.116,
+     "wall": "12:13:15",
+     "source": "ax_live",
+     "fetched_at": "2026-12-01T03:13:13.866Z",
+     "cache_age_sec": 1.923190951347351,
+     "readable": true,
+     "reason": "track_population_not_verified",
+     "freshness_bound_sec": null,
+     "track_count": 4
+    },
+    {
+     "label": "tracks_spaced_3",
+     "uri": "logic://tracks",
+     "elapsed_s": 0.113,
+     "wall": "12:13:22",
+     "source": "ax_live",
+     "fetched_at": "2026-12-01T03:13:21.863Z",
+     "cache_age_sec": 1.040349006652832,
+     "readable": true,
+     "reason": "track_population_not_verified",
+     "freshness_bound_sec": null,
+     "track_count": 4
+    },
+    {
+     "label": "tracks_spaced_4",
+     "uri": "logic://tracks",
+     "elapsed_s": 0.121,
+     "wall": "12:13:30",
+     "source": "ax_live",
+     "fetched_at": "2026-12-01T03:13:25.894Z",
+     "cache_age_sec": 4.137842059135437,
+     "readable": true,
+     "reason": "track_population_not_verified",
+     "freshness_bound_sec": null,
+     "track_count": 4
+    },
+    {
+     "label": "tracks_spaced_5",
+     "uri": "logic://tracks",
+     "elapsed_s": 0.119,
+     "wall": "12:13:37",
+     "source": "ax_live",
+     "fetched_at": "2026-12-01T03:13:34.083Z",
+     "cache_age_sec": 3.0762099027633667,
+     "readable": true,
+     "reason": "track_population_not_verified",
+     "freshness_bound_sec": null,
+     "track_count": 4
+    },
+    {
+     "label": "tracks_spaced_6",
+     "uri": "logic://tracks",
+     "elapsed_s": 0.12,
+     "wall": "12:13:44",
+     "source": "ax_live",
+     "fetched_at": "2026-12-01T03:13:42.331Z",
+     "cache_age_sec": 1.9577769041061401,
+     "readable": true,
+     "reason": "track_population_not_verified",
+     "freshness_bound_sec": null,
+     "track_count": 4
+    },
+    {
+     "label": "health_end",
+     "uri": "logic://system/health",
+     "elapsed_s": 0.224,
+     "wall": "12:13:44",
+     "cache": {
+      "poll_mode": "active",
+      "project": "fx-1670",
+      "track_count": 4,
+      "transport_age_sec": 2.5
+     }
+    }
+   ]
+  },
+  "this_branch_before_review": {
+   "sha256": "06a710bf7da7ef820289f0a4d01b74e5f56d626712481d948572d90ad8e8d055",
+   "note": "final: CPU from a cumulative counter, no sleep on the request path",
+   "reads": [
+    {
+     "label": "health_cold",
+     "uri": "logic://system/health",
+     "elapsed_s": 0.109,
+     "wall": "13:21:52",
+     "cache": {
+      "poll_mode": "idle",
+      "project": "",
+      "track_count": 0,
+      "transport_age_reason": "no_transport_fetch_yet",
+      "transport_age_sec": null
+     }
+    },
+    {
+     "label": "tracks_1",
+     "uri": "logic://tracks",
+     "elapsed_s": 0.559,
+     "wall": "13:21:52",
+     "source": "ax_live",
+     "fetched_at": "2026-12-01T04:21:52.267Z",
+     "cache_age_sec": 0.33664703369140625,
+     "readable": true,
+     "reason": "track_population_not_verified",
+     "freshness_bound_sec": null,
+     "track_count": 4
+    },
+    {
+     "label": "tracks_after_idle_1",
+     "uri": "logic://tracks",
+     "elapsed_s": 0.011,
+     "wall": "13:22:37",
+     "source": "ax_live",
+     "fetched_at": "2026-12-01T04:22:34.857Z",
+     "cache_age_sec": 2.75940203666687,
+     "readable": true,
+     "reason": "track_population_not_verified",
+     "freshness_bound_sec": null,
+     "track_count": 4
+    },
+    {
+     "label": "tracks_after_idle_2",
+     "uri": "logic://tracks",
+     "elapsed_s": 0.015,
+     "wall": "13:22:37",
+     "source": "ax_live",
+     "fetched_at": "2026-12-01T04:22:34.857Z",
+     "cache_age_sec": 2.7711139917373657,
+     "readable": true,
+     "reason": "track_population_not_verified",
+     "freshness_bound_sec": null,
+     "track_count": 4
+    },
+    {
+     "label": "tracks_spaced_1",
+     "uri": "logic://tracks",
+     "elapsed_s": 0.557,
+     "wall": "13:22:45",
+     "source": "ax_live",
+     "fetched_at": "2026-12-01T04:22:44.868Z",
+     "cache_age_sec": 0.3346210718154907,
+     "readable": true,
+     "reason": "track_population_not_verified",
+     "freshness_bound_sec": null,
+     "track_count": 4
+    },
+    {
+     "label": "tracks_spaced_2",
+     "uri": "logic://tracks",
+     "elapsed_s": 0.013,
+     "wall": "13:22:52",
+     "source": "ax_live",
+     "fetched_at": "2026-12-01T04:22:49.877Z",
+     "cache_age_sec": 2.333333969116211,
+     "readable": true,
+     "reason": "track_population_not_verified",
+     "freshness_bound_sec": null,
+     "track_count": 4
+    },
+    {
+     "label": "tracks_spaced_3",
+     "uri": "logic://tracks",
+     "elapsed_s": 0.013,
+     "wall": "13:22:59",
+     "source": "ax_live",
+     "fetched_at": "2026-12-01T04:22:57.886Z",
+     "cache_age_sec": 1.3405020236968994,
+     "readable": true,
+     "reason": "track_population_not_verified",
+     "freshness_bound_sec": null,
+     "track_count": 4
+    },
+    {
+     "label": "tracks_spaced_4",
+     "uri": "logic://tracks",
+     "elapsed_s": 0.014,
+     "wall": "13:23:06",
+     "source": "ax_live",
+     "fetched_at": "2026-12-01T04:23:05.854Z",
+     "cache_age_sec": 0.38580095767974854,
+     "readable": true,
+     "reason": "track_population_not_verified",
+     "freshness_bound_sec": null,
+     "track_count": 4
+    },
+    {
+     "label": "tracks_spaced_5",
+     "uri": "logic://tracks",
+     "elapsed_s": 0.015,
+     "wall": "13:23:13",
+     "source": "ax_live",
+     "fetched_at": "2026-12-01T04:23:09.871Z",
+     "cache_age_sec": 3.3944391012191772,
+     "readable": true,
+     "reason": "track_population_not_verified",
+     "freshness_bound_sec": null,
+     "track_count": 4
+    },
+    {
+     "label": "tracks_spaced_6",
+     "uri": "logic://tracks",
+     "elapsed_s": 0.014,
+     "wall": "13:23:20",
+     "source": "ax_live",
+     "fetched_at": "2026-12-01T04:23:17.876Z",
+     "cache_age_sec": 2.4143049716949463,
+     "readable": true,
+     "reason": "track_population_not_verified",
+     "freshness_bound_sec": null,
+     "track_count": 4
+    },
+    {
+     "label": "health_end",
+     "uri": "logic://system/health",
+     "elapsed_s": 0.114,
+     "wall": "13:23:20",
+     "cache": {
+      "poll_mode": "active",
+      "project": "fx-1670",
+      "track_count": 4,
+      "transport_age_sec": 3.4
+     }
+    }
+   ]
+  },
+  "this_branch": {
+   "sha256": "bcf12cf65d993809f360dfdc4e46c3fa1d86cd45ff542115e23c4040a1edb247",
+   "note": "after review round 1: guarded passive tracks refresh, process-bound CPU counter",
+   "front_project": "fx-1671 (merge-train disposable copy, read only)",
+   "reads": [
+    {
+     "label": "health_cold",
+     "uri": "logic://system/health",
+     "elapsed_s": 0.11,
+     "wall": "18:01:26",
+     "cache": {
+      "poll_mode": "idle",
+      "project": "",
+      "track_count": 0,
+      "transport_age_reason": "no_transport_fetch_yet",
+      "transport_age_sec": null
+     }
+    },
+    {
+     "label": "tracks_1",
+     "uri": "logic://tracks",
+     "elapsed_s": 0.16,
+     "wall": "18:01:26",
+     "source": "ax_live",
+     "fetched_at": "2026-12-01T09:01:26.978Z",
+     "cache_age_sec": 0.0005530118942260742,
+     "readable": true,
+     "reason": "track_population_not_verified",
+     "track_count": 4
+    },
+    {
+     "label": "tracks_after_idle_1",
+     "uri": "logic://tracks",
+     "elapsed_s": 0.003,
+     "wall": "18:02:11",
+     "source": "ax_live",
+     "fetched_at": "2026-12-01T09:02:10.828Z",
+     "cache_age_sec": 1.1538439989089966,
+     "readable": true,
+     "reason": "track_population_not_verified",
+     "track_count": 4
+    },
+    {
+     "label": "tracks_after_idle_2",
+     "uri": "logic://tracks",
+     "elapsed_s": 0.002,
+     "wall": "18:02:11",
+     "source": "ax_live",
+     "fetched_at": "2026-12-01T09:02:10.828Z",
+     "cache_age_sec": 1.1563299894332886,
+     "readable": true,
+     "reason": "track_population_not_verified",
+     "track_count": 4
+    },
+    {
+     "label": "tracks_spaced_1",
+     "uri": "logic://tracks",
+     "elapsed_s": 0.294,
+     "wall": "18:02:19",
+     "source": "ax_live",
+     "fetched_at": "2026-12-01T09:02:19.286Z",
+     "cache_age_sec": 0.0003960132598876953,
+     "readable": true,
+     "reason": "track_population_not_verified",
+     "track_count": 4
+    },
+    {
+     "label": "tracks_spaced_2",
+     "uri": "logic://tracks",
+     "elapsed_s": 0.002,
+     "wall": "18:02:26",
+     "source": "ax_live",
+     "fetched_at": "2026-12-01T09:02:23.469Z",
+     "cache_age_sec": 2.819260001182556,
+     "readable": true,
+     "reason": "track_population_not_verified",
+     "track_count": 4
+    },
+    {
+     "label": "tracks_spaced_3",
+     "uri": "logic://tracks",
+     "elapsed_s": 0.003,
+     "wall": "18:02:33",
+     "source": "ax_live",
+     "fetched_at": "2026-12-01T09:02:31.770Z",
+     "cache_age_sec": 1.527961015701294,
+     "readable": true,
+     "reason": "track_population_not_verified",
+     "track_count": 4
+    },
+    {
+     "label": "tracks_spaced_4",
+     "uri": "logic://tracks",
+     "elapsed_s": 0.001,
+     "wall": "18:02:40",
+     "source": "ax_live",
+     "fetched_at": "2026-12-01T09:02:39.826Z",
+     "cache_age_sec": 0.4783029556274414,
+     "readable": true,
+     "reason": "track_population_not_verified",
+     "track_count": 4
+    },
+    {
+     "label": "tracks_spaced_5",
+     "uri": "logic://tracks",
+     "elapsed_s": 0.003,
+     "wall": "18:02:47",
+     "source": "ax_live",
+     "fetched_at": "2026-12-01T09:02:44.044Z",
+     "cache_age_sec": 3.272334933280945,
+     "readable": true,
+     "reason": "track_population_not_verified",
+     "track_count": 4
+    },
+    {
+     "label": "tracks_spaced_6",
+     "uri": "logic://tracks",
+     "elapsed_s": 0.003,
+     "wall": "18:02:54",
+     "source": "ax_live",
+     "fetched_at": "2026-12-01T09:02:52.561Z",
+     "cache_age_sec": 1.7613290548324585,
+     "readable": true,
+     "reason": "track_population_not_verified",
+     "track_count": 4
+    },
+    {
+     "label": "health_end",
+     "uri": "logic://system/health",
+     "elapsed_s": 0.11,
+     "wall": "18:02:54",
+     "cache": {
+      "poll_mode": "active",
+      "project": "fx-1671",
+      "track_count": 4,
+      "transport_age_sec": 2.4
+     }
+    }
+   ]
+  }
+ }
+}

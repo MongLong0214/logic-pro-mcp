@@ -332,6 +332,24 @@ actor StateCache {
     func getRegions() -> [RegionState] { regions }
     func getRegionsComplete() -> Bool { regionsComplete }
     func getMarkers() -> [MarkerState] { markers }
+
+    /// #1565: everything `logic://markers` reports, from one actor turn, so a commit between
+    /// separate reads cannot pair old rows with a new `fetched_at` or readability.
+    struct MarkerSnapshot: Sendable {
+        let markers: [MarkerState]
+        let fetchedAt: Date
+        let readable: Bool
+        let pollAttempted: Bool
+        let pollFailure: MarkerPollFailure?
+        let axOccluded: Bool
+    }
+
+    func markerSnapshot() -> MarkerSnapshot {
+        MarkerSnapshot(
+            markers: markers, fetchedAt: markersFetchedAt, readable: markersReadable,
+            pollAttempted: markersPollAttempted, pollFailure: markerPollFailure, axOccluded: axOccluded
+        )
+    }
     func getMarkersReadable() -> Bool { markersReadable }
     func getMarkersPollAttempted() -> Bool { markersPollAttempted }
     func getMarkerPollFailure() -> MarkerPollFailure? { markerPollFailure }
@@ -1062,7 +1080,9 @@ actor StateCache {
     // MARK: - Bulk state for diagnostics
 
     struct CacheSnapshot: Sendable {
-        let transportAge: TimeInterval
+        /// nil when transport was never fetched: an age from `.distantPast` is seconds since
+        /// year 1 (#1565: 3.20.1 reported 63931819894.4).
+        let transportAge: TimeInterval?
         let trackCount: Int
         let regionCount: Int
         let markerCount: Int
@@ -1074,7 +1094,8 @@ actor StateCache {
         let idle = timeSinceLastToolAccess()
         let mode = idle < 5 ? "active" : "idle"
         return CacheSnapshot(
-            transportAge: Date().timeIntervalSince(transport.lastUpdated),
+            transportAge: transport.lastUpdated > .distantPast
+                ? max(0, Date().timeIntervalSince(transport.lastUpdated)) : nil,
             trackCount: tracks.count,
             regionCount: regions.count,
             markerCount: markers.count,

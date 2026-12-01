@@ -11,11 +11,14 @@ extension ResourceHandlers {
     /// age at the moment the resource is requested. Passing nil / distantPast
     /// collapses to `cache_age_sec: null` so clients can distinguish "never
     /// populated" from "populated X seconds ago".
-    static func cacheEnvelope(fetchedAt: Date?) -> (ageSec: Any, fetchedAtISO: Any) {
+    ///
+    /// #1565: a reader that labels `source` by age passes the `now` it labelled with, so the
+    /// label and `cache_age_sec` come from one clock reading (`cacheFreshness`).
+    static func cacheEnvelope(fetchedAt: Date?, now: Date = Date()) -> (ageSec: Any, fetchedAtISO: Any) {
         guard let fetchedAt, fetchedAt > .distantPast else {
             return (NSNull(), NSNull())
         }
-        let age = Date().timeIntervalSince(fetchedAt)
+        let age = now.timeIntervalSince(fetchedAt)
         let iso = ISO8601DateFormatter.cacheFormatter.string(from: fetchedAt)
         return (age, iso)
     }
@@ -43,9 +46,10 @@ extension ResourceHandlers {
         bodyJSON: String,
         fetchedAt: Date?,
         axOccluded: Bool = false,
-        extras: [String: Any]? = nil
+        extras: [String: Any]? = nil,
+        now: Date = Date()
     ) -> String {
-        let (age, iso) = cacheEnvelope(fetchedAt: fetchedAt)
+        let (age, iso) = cacheEnvelope(fetchedAt: fetchedAt, now: now)
         let agePart: String = {
             if let a = age as? Double { return "\(a)" }
             return "null"

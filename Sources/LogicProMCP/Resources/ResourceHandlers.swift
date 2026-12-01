@@ -109,7 +109,13 @@ extension ResourceHandlers {
         case "logic://tracks":
             // #1603: before the first population the cache answers placeholders or an empty
             // list. Wait (bounded by the caller) for the first live read instead.
-            if let populateColdTracks, await cache.tracksFetchedAt == .distantPast {
+            // #1565: the same holds for a snapshot older than a live read: 3.20.1 refreshed only
+            // the first time, and a poller cycle held up past its track walk (by a slow transport
+            // read, or the idle back-off) left later reads replaying one fetch. The caller wakes
+            // the background poller, whose guards still apply, and waits for its next track
+            // commit; if none lands within the caller's bound, the old snapshot is answered as
+            // `source: cache`.
+            if let populateColdTracks, isPastLiveBound(await cache.tracksFetchedAt) {
                 await populateColdTracks()
             }
             return try await readTracks(

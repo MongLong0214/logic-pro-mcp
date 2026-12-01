@@ -739,7 +739,8 @@ actor LogicProServer {
                         .map { Self.sagaOuterAbsoluteDeadline(lifecycleDeadline: $0) },
                     mutationGate: sagaControlPath ? nil : mutationGate,
                     externallyManagedMutation: isSagaExecute,
-                    livenessProbe: LogicLivenessProbe.live
+                    livenessProbe: LogicLivenessProbe.liveWindowOnly,
+                    cpuObserver: LogicCPUObserver.shared
                 ) {
                     // #1602: one pre-write blocking-dialog check for every write family whose
                     // dispatcher does not run its own (transport, tracks and project do).
@@ -775,7 +776,8 @@ actor LogicProServer {
                 // session must return a typed operation_timeout body, never leave
                 // the client with no JSON-RPC response.
                 try await Self.runResourceReadWithDeadline(
-                    uri: params.uri, livenessProbe: LogicLivenessProbe.live
+                    uri: params.uri, livenessProbe: LogicLivenessProbe.liveWindowOnly,
+                    cpuObserver: LogicCPUObserver.shared
                 ) {
                     try await ResourceHandlers.read(
                         uri: params.uri,
@@ -783,7 +785,9 @@ actor LogicProServer {
                         router: router,
                         targetRegistry: targetRegistry,
                         populateColdTracks: { [poller] in
-                            await Self.awaitBounded(seconds: 8) { _ = await poller.refreshNow() }
+                            // #1565: wake the guarded background loop and wait for its track
+                            // commit; never an unguarded cycle, never one left queued.
+                            _ = await poller.awaitPassiveTracksRefresh(timeoutNs: 8_000_000_000)
                         }
                     )
                 }
@@ -1031,6 +1035,8 @@ actor LogicProServer {
         externallyManagedMutation: Bool = false,
         // #1565: cheap Logic liveness probe, run only when the deadline fires. nil in unit tests.
         livenessProbe: (@Sendable () -> LogicLiveness)? = nil,
+        // #1565: Logic's CPU around this call, from one cumulative counter; no wait. nil in tests.
+        cpuObserver: LogicCPUObserver? = nil,
         work: @escaping @Sendable () async -> CallTool.Result
     ) async -> CallTool.Result {
         let deadline = deadlineOverride ?? commandDeadlineSeconds(tool: tool, command: command)
@@ -1106,7 +1112,11 @@ actor LogicProServer {
                     claimDeadlineEffect: deadlineEffectClaim,
                     allowRouteAfterDeadlineEffect: deadlineRoutePermission
                 )
+                // #1565: observed before the work touches Logic, completed when the work returns,
+                // which may be after the deadline: abandoned work still loads Logic.
+                let cpuArrival = cpuObserver?.arrive()
                 let workTask = Task.detached(priority: .userInitiated) {
+                    defer { if cpuArrival != nil { cpuObserver?.complete() } }
                     if ownedObservationRead && callerCancellation.isCancelled {
                         withUnsafeCurrentTask { $0?.cancel() }
                     }
@@ -1134,7 +1144,8 @@ actor LogicProServer {
                         readOnlyPopulationRead: freshPopulationRead
                             && commandParams["allow_ui_navigation"]?.boolValue != true,
                         deadlineEffect: mutatingCommand ? timeout.effect : nil,
-                        liveness: livenessProbe?() ?? .unavailable
+                        liveness: livenessProbe?().atDeadline(arrival: cpuArrival, observer: cpuObserver)
+                            ?? .unavailable
                     )
                     continuation.resume(returning: result)
                     workTask.cancel()
@@ -1228,6 +1239,8 @@ actor LogicProServer {
         uri: String,
         deadlineOverride: Double? = nil,
         livenessProbe: (@Sendable () -> LogicLiveness)? = nil,
+        // #1565: Logic's CPU around this read, from one cumulative counter; no wait. nil in tests.
+        cpuObserver: LogicCPUObserver? = nil,
         work: @escaping @Sendable () async throws -> ReadResource.Result
     ) async throws -> ReadResource.Result {
         let deadline = deadlineOverride ?? resourceReadDeadlineSeconds
@@ -1240,7 +1253,9 @@ actor LogicProServer {
         return try await withCheckedThrowingContinuation { continuation in
             let race = ResourceDeadlineRace()
             let timeoutHandle = DeadlineTimeoutHandle()
+            let cpuArrival = cpuObserver?.arrive()
             let workTask = Task.detached(priority: .userInitiated) {
+                defer { if cpuArrival != nil { cpuObserver?.complete() } }
                 do {
                     timeline.record("work_started")
                     let result = try await ReadTimeline.$current.withValue(timeline) { try await work() }
@@ -1261,7 +1276,9 @@ actor LogicProServer {
                 let didWin = race.resume(
                     continuation,
                     returning: Self.resourceReadTimeoutResult(
-                        uri: uri, seconds: deadline, liveness: livenessProbe?() ?? .unavailable,
+                        uri: uri, seconds: deadline,
+                        liveness: livenessProbe?().atDeadline(arrival: cpuArrival, observer: cpuObserver)
+                            ?? .unavailable,
                         timing: timing
                     )
                 ) {

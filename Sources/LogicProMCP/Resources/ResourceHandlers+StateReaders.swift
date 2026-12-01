@@ -163,6 +163,27 @@ extension ResourceHandlers {
         return try? decoder.decode(TransportState.self, from: data)
     }
 
+    /// #1565: the one rule for `source` on a cached section. `ax_live` only while the cached
+    /// observation is no older than a live read would be; past that it is `cache`, and
+    /// `cache_age_sec` says how old. 3.20.1 labelled a 53 s old tracks snapshot `ax_live`.
+    static let liveSourceMaxAgeSec: TimeInterval = 5
+
+    /// The label and the age it rests on, from one clock reading. Pass the same `now` to
+    /// `wrapWithCacheEnvelope` so `source` and `cache_age_sec` cannot disagree.
+    static func cacheFreshness(fetchedAt: Date, now: Date) -> (source: String, ageSec: Double) {
+        let age = now.timeIntervalSince(fetchedAt)
+        return (age <= liveSourceMaxAgeSec ? "ax_live" : "cache", age)
+    }
+
+    static func observedSource(fetchedAt: Date, now: Date) -> String {
+        cacheFreshness(fetchedAt: fetchedAt, now: now).source
+    }
+
+    /// Whether a cached observation is older than `liveSourceMaxAgeSec` (or was never made).
+    static func isPastLiveBound(_ fetchedAt: Date, now: Date = Date()) -> Bool {
+        now.timeIntervalSince(fetchedAt) > liveSourceMaxAgeSec
+    }
+
     /// v3.1.8 (Issue #7) — tier-merged track list read.
     ///
     /// Tier order:
@@ -204,15 +225,21 @@ extension ResourceHandlers {
         let liveTracks = TrackReferenceIssuance.liveInventory(cacheState.tracks)
         let cacheFetchedAt = cacheState.tracksFetchedAt
         let axOccluded = cacheState.axOccluded
+        // One clock reading for the label and the envelope's age (#1565).
+        let now = Date()
 
         var tracksOut: [TrackState] = []
         var source: String
+        // Rows an AX read observed (at any age). `source` separately says whether that read is
+        // recent enough to count as live (#1565).
+        var observedLive = false
 
         if !liveTracks.isEmpty {
             tracksOut = liveTracks
             // MCU feedback can create scalar-only rows before the first AX population read.
             // Retain those cached values, but do not claim their generated names were observed.
-            source = cacheFetchedAt > .distantPast ? "ax_live" : "cache"
+            observedLive = cacheFetchedAt > .distantPast
+            source = observedLive ? observedSource(fetchedAt: cacheFetchedAt, now: now) : "cache"
         } else {
             // Tier 2: synthesise placeholders from file count.
             let metadata = await LogicProjectFileReader.read(runtime: fileReader)
@@ -237,7 +264,7 @@ extension ResourceHandlers {
         if FeatureFlags.adr002TargetRef, let targetRegistry, let targetSnapshot {
             // Only rows observed live carry an identity; the file-count tiers synthesise names.
             var references: [TargetReference?] = Array(repeating: nil, count: tracksOut.count)
-            if source == "ax_live" {
+            if observedLive {
                 guard let issued = await TrackReferenceIssuance.issue(
                     for: tracksOut,
                     registry: targetRegistry,
@@ -266,7 +293,6 @@ extension ResourceHandlers {
         // that demonstrably has tracks. `ax_live` is the only source that saw the real thing; the
         // file-count tiers synthesise placeholder names from a count, and cold scalar feedback
         // can populate cache rows without observing their identities.
-        let observedLive = source == "ax_live"
         let collapsedStacks = collapsedTrackStacks(in: tracksOut)
         // This legacy cache holds exposed rows, not a request-owned project population witness.
         // No collapsed stack does not rule out hidden tracks: the same live project measured
@@ -305,7 +331,8 @@ extension ResourceHandlers {
             bodyJSON: body,
             fetchedAt: cacheFetchedAt,
             axOccluded: axOccluded,
-            extras: extras
+            extras: extras,
+            now: now
         )
         return ReadResource.Result(
             contents: [.text(json, uri: uri, mimeType: "application/json")]
@@ -634,26 +661,28 @@ extension ResourceHandlers {
             info.lastUpdated = metadata?.metadataMTime ?? .distantPast
         }
 
+        // #1565: a whole-response freshness claim rests on its OLDEST cached contribution. A
+        // fresh cache always contributes at least the name, at the project record's own date.
+        if cacheFresh, let date = cachedProjectReferenceDate { cacheContributionDates.append(date) }
+        let oldestCacheContribution = cacheContributionDates.min()
+        let now = Date()
         var source: String
         var lastSavedAgeSec: Double?
         if !cacheFresh && !fileContributed && !cacheContributedLive {
             source = "default"
         } else if cacheContributedLive {
-            // Cache supplied at least one real value — promote to ax_live/cache.
-            let referenceDate = cacheContributionDates.max()
-                ?? cachedProjectReferenceDate
-                ?? .distantPast
-            let age = Date().timeIntervalSince(referenceDate)
-            source = age < 5 ? "ax_live" : "cache"
+            // Cache supplied at least one real value — ax_live or cache by its oldest part.
+            source = observedSource(fetchedAt: oldestCacheContribution ?? .distantPast, now: now)
         } else if fileContributed {
             source = "project_file"
             if let mt = metadata?.metadataMTime {
-                lastSavedAgeSec = max(0, Date().timeIntervalSince(mt))
+                lastSavedAgeSec = max(0, now.timeIntervalSince(mt))
             }
         } else {
             // Edge: cache fresh but every field is at default (e.g. project just
-            // opened, AX poller wrote name="Untitled" only, file unreadable).
-            source = "ax_live"
+            // opened, AX poller wrote name="Untitled" only, file unreadable). The name is still
+            // cached data, labelled by its age like any other (#1565).
+            source = observedSource(fetchedAt: oldestCacheContribution ?? .distantPast, now: now)
         }
         info.source = source
         info.lastSavedAgeSec = lastSavedAgeSec
@@ -693,14 +722,14 @@ extension ResourceHandlers {
                 bodyJSON: body
             )) { _, new in new }
         }
-        let cacheReferenceDate = cacheContributionDates.max() ?? cachedProjectReferenceDate
         let envelope = wrapWithCacheEnvelope(
             bodyJSON: body,
             fetchedAt: (source == "ax_live" || source == "cache")
-                ? cacheReferenceDate
+                ? oldestCacheContribution
                 : (source == "project_file" ? identityFetchedAt : nil),
             axOccluded: snapshot.axOccluded,
-            extras: extras
+            extras: extras,
+            now: now
         )
         return ReadResource.Result(
             contents: [.text(envelope, uri: uri, mimeType: "application/json")]
@@ -881,14 +910,17 @@ extension ResourceHandlers {
     }
 
     static func readMarkers(cache: StateCache, uri: String) async throws -> ReadResource.Result {
-        let markers = await cache.getMarkers()
-        let fetchedAt = await cache.getMarkersFetchedAt()
-        let axOccluded = await cache.getAXOccluded()
-        let readable = await cache.getMarkersReadable()
-        let attempted = await cache.getMarkersPollAttempted()
-        let pollFailure = await cache.getMarkerPollFailure()
+        // One actor turn: rows, their timestamp, readability and failure belong together (#1565).
+        let snapshot = await cache.markerSnapshot()
+        let markers = snapshot.markers
+        let fetchedAt = snapshot.fetchedAt
+        let axOccluded = snapshot.axOccluded
+        let readable = snapshot.readable
+        let attempted = snapshot.pollAttempted
+        let pollFailure = snapshot.pollFailure
         let body = encodeMarkersWire(markers)
-        let source = readable ? "ax_live" : (markers.isEmpty ? "unreadable" : "cache")
+        let now = Date()
+        let source = readable ? observedSource(fetchedAt: fetchedAt, now: now) : (markers.isEmpty ? "unreadable" : "cache")
         // A stable, length-prefixed projection lets mutation oracles bind a reported survivor set
         // to this independent marker-resource read without trusting a producer-supplied summary.
         let positionMultiset = markers
@@ -944,7 +976,8 @@ extension ResourceHandlers {
             bodyJSON: body,
             fetchedAt: fetchedAt,
             axOccluded: axOccluded,
-            extras: extras
+            extras: extras,
+            now: now
         )
         return ReadResource.Result(
             contents: [.text(envelope, uri: uri, mimeType: "application/json")]
