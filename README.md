@@ -21,7 +21,7 @@ A local [Model Context Protocol](https://modelcontextprotocol.io) server that le
 
 | Item | Value |
 |------|-------|
-| Server version | 3.20.1 (`ServerConfig.serverVersion`) |
+| Server version | 3.20.2 (`ServerConfig.serverVersion`), not yet published |
 | Release state | **Current published stable**: [`v3.20.1`](https://github.com/MongLong0214/logic-pro-mcp/releases/tag/v3.20.1) (Homebrew, MCP registry, GitHub) |
 | Logic Pro | Desktop Logic Pro (`com.apple.logic10`). The current version is declared once, in `AXLocalePolicy.currentLogicVersion`, and `LogicProSupport.latestValidatedLogicVersion` is derived from it (Logic 13.0 build 7801 is what `docs/canon/MANIFEST.json` pins today); the supported floor is 12.0.1 (`minimumSupportedLogicVersion`), best effort. Apple Creator Studio's Logic Pro is recognized, not supported |
 | macOS | 14 or later (`Package.swift`: `.macOS(.v14)`) |
@@ -31,7 +31,7 @@ A local [Model Context Protocol](https://modelcontextprotocol.io) server that le
 | Read resources | 19 static resources: health, transport, Tempo List, tracks, mixer, markers, project info/audit/cleanup plan, MIDI ports, MCU state, library inventory, stock plugins and instruments, Session Players, workflow skills |
 | Resource templates | 12 templates: operation catalog, per-track, region, mixer strip, plug-in and instrument lookup/search, Session Player, session plan, workflow lookup/search |
 
-`v3.20.1` is the current published stable on Homebrew, the MCP registry and GitHub. The source is at 3.20.1. The Formula and `server.json` name `v3.20.1`, and the installer URLs below pin it. The installer line is also in [docs/SETUP.md](docs/SETUP.md). 3.20.0 was a GitHub-only release, superseded by 3.20.1.
+`v3.20.1` is the current published stable on Homebrew, the MCP registry and GitHub. The source is at 3.20.2, which is not published yet. The Formula and `server.json` name `v3.20.1`, and the installer URLs below pin it. The installer line is also in [docs/SETUP.md](docs/SETUP.md). 3.20.0 was a GitHub-only release, superseded by 3.20.1.
 
 ## Install
 
