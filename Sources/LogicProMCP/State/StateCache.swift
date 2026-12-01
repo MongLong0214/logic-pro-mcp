@@ -733,6 +733,20 @@ actor StateCache {
         return sectionRevisions[.tracks, default: 0] != before
     }
 
+    /// #1565 (review of #1672): a readable track observation from a poll cycle, committed in ONE
+    /// actor turn with what that observation proves — a document is open and nothing occludes the
+    /// arrange area. Separate calls let a reader, or a passive waiter whose wait expired, take
+    /// a snapshot with the new rows and `fetched_at` but the previous cycle's `ax_occluded`.
+    /// Returns what `applyTracks` returns; on a refused compare-and-swap nothing is written.
+    func applyTrackObservation(_ newTracks: [TrackState], ifCurrent observed: SectionVersion) -> Bool {
+        guard accepts(observed, for: .tracks) else { return false }
+        updateDocumentState(true)
+        updateAXOccluded(false)
+        let before = sectionRevisions[.tracks, default: 0]
+        updateTracks(newTracks)
+        return sectionRevisions[.tracks, default: 0] != before
+    }
+
     /// v3.1.1 (P1-3) — exposed for diagnostics and tests. Returns the number
     /// of consecutive empty `updateTracks([])` calls suppressed since the
     /// last non-empty update. Resets to 0 once any non-empty update lands or

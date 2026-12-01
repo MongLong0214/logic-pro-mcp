@@ -194,6 +194,77 @@ struct Issue1565PassiveTracksRefreshTests {
         #expect(log.count(.tracks) == 1)
     }
 
+    /// Review round 2 (#1672): rows, their timestamp, the document state and the occlusion flag
+    /// are one cache transition.
+    @Test("a track observation clears occlusion and sets the document in the same cache turn")
+    func trackObservationIsOneTransition() async {
+        let cache = StateCache()
+        await cache.updateTracks([TrackState(id: 0, name: "Old", type: .audio)])
+        await cache.updateAXOccluded(true)
+        let version = await cache.currentVersion(for: .tracks)
+        let applied = await cache.applyTrackObservation([TrackState(id: 0, name: "New", type: .audio)], ifCurrent: version)
+        let snapshot = await cache.auditSnapshot()
+        #expect(applied)
+        #expect(snapshot.tracks.first?.name == "New")
+        #expect(!snapshot.axOccluded)
+        #expect(await cache.getHasDocument())
+    }
+
+    /// Review round 2 (#1672): neither a concurrent `logic://tracks` read nor a waiter whose
+    /// wait expires mid-cycle may see the new rows' `fetched_at` with the old `ax_occluded`.
+    @Test("no read during a woken cycle pairs the new fetched_at with the old occlusion")
+    func concurrentAndExpiringReadsNeverMixOcclusion() async throws {
+        let log = Harness.ReadLog()
+        let sleeps = Counter()
+        let cache = StateCache()
+        let poller = Harness.makePoller(
+            log: log, focus: { .notTextEditing }, cache: cache, sleep: Self.countingSleep(sleeps)
+        )
+        await poller.start()
+        guard await Self.until("the start-up cycle to end", { sleeps.value >= 1 }) else { await poller.stop(); return }
+        await cache.updateAXOccluded(true)
+        let oldFetchedAt = await cache.tracksFetchedAt
+        let reader = Task { () -> [(newRows: Bool, occluded: Bool)] in
+            var seen: [(newRows: Bool, occluded: Bool)] = []
+            for _ in 0..<2_000 {
+                // A waiter that gives up at once: it reads whatever the cache holds right then.
+                _ = await poller.awaitPassiveTracksRefresh(timeoutNs: 1)
+                let snapshot = await cache.auditSnapshot()
+                seen.append((snapshot.tracksFetchedAt > oldFetchedAt, snapshot.axOccluded))
+                if snapshot.tracksFetchedAt > oldFetchedAt && seen.filter({ $0.newRows }).count > 50 { break }
+            }
+            return seen
+        }
+        let seen = await reader.value
+        await poller.stop()
+        #expect(seen.contains { $0.newRows }, "no woken cycle committed during the reads")
+        #expect(!seen.contains { $0.newRows && $0.occluded }, "a read saw new rows with the old ax_occluded")
+    }
+
+    /// Review round 2 (#1672): a stop and a start that overlap, while the loop's sleep is parked,
+    /// end the old loop, start exactly one new one, and never hang.
+    @Test("overlapping stop and start with a parked sleep: no hang, one new loop, no extra cycle")
+    func overlappingStopAndStart() async {
+        let log = Harness.ReadLog()
+        let sleeps = Counter()
+        let poller = Harness.makePoller(log: log, focus: { .notTextEditing }, sleep: Self.countingSleep(sleeps))
+        await poller.start()
+        guard await Self.until("the first loop to park in its sleep", { sleeps.value >= 1 }) else { await poller.stop(); return }
+        // stop() first; once it has cancelled the loop (and is waiting for it), start() overlaps it.
+        let stopDone = Flag()
+        let startDone = Flag()
+        Task { await poller.stop(); stopDone.set() }
+        guard await Self.until("stop to cancel the loop", { !(await poller.isRunning) }) else { return }
+        Task { await poller.start(); startDone.set() }
+        guard await Self.until("the overlapping stop and start to return", { stopDone.isSet && startDone.isSet }) else { return }
+        guard await Self.until("the new loop to park in its sleep", { sleeps.value >= 2 }) else { await poller.stop(); return }
+        #expect(await poller.isRunning)
+        let stopped = Flag()
+        Task { await poller.stop(); stopped.set() }
+        await Self.until("the final stop to return", { stopped.isSet })
+        #expect(log.count(.window) == 2, "\(log.count(.window)) cycles: expected the first loop's and the new loop's")
+    }
+
     @Test("a poller that is not running answers at once, without a cycle")
     func stoppedPollerAnswersAtOnce() async {
         let log = Harness.ReadLog()

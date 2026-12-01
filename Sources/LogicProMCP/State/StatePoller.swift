@@ -188,9 +188,9 @@ actor StatePoller {
     // guards, and waits for the next track commit, with a bound. A waiter that times out is
     // removed, so it leaves no work behind.
     private var tracksCommitWaiters: [UUID: CheckedContinuation<Bool, Never>] = [:]
-    /// The loop's interruptible sleep, while it sleeps, keyed by that sleep's own token so a
-    /// later cleanup can never end a different sleep.
-    private var loopWake: (token: UInt64, continuation: CheckedContinuation<Void, Never>)?
+    /// Parked wakers of the loop's interruptible sleeps, keyed by each sleep's own token, so a
+    /// cleanup ends only its own sleep and a restarted loop never overwrites an old loop's waker.
+    private var loopWakes: [UInt64: CheckedContinuation<Void, Never>] = [:]
     private var nextSleepToken: UInt64 = 0
     /// Sleeps whose waker was ended before it parked; it returns at once when it does.
     private var endedSleeps: Set<UInt64> = []
@@ -225,8 +225,13 @@ actor StatePoller {
         })
     }
 
-    /// Start the background polling loop.
-    func start() {
+    /// Start the background polling loop. A `stop()` under way owns the old loop until that loop
+    /// has ended (#1565, review of #1672), so a new loop never runs alongside the old one.
+    func start() async {
+        while let old = pollingTask, old.isCancelled {
+            await old.value
+            if pollingTask == old { pollingTask = nil }
+        }
         stopped = false
         guard pollingTask == nil else {
             Log.warn("StatePoller already running", subsystem: "poller")
@@ -247,9 +252,10 @@ actor StatePoller {
         stopped = true
         resolveTracksWaiters(committed: false)
         task?.cancel()
-        pollingTask = nil
-        // Wait for the cancelled task to complete its current cycle
+        // Wait for the cancelled task to complete its current cycle. `pollingTask` keeps naming
+        // it until then, so a concurrent `start()` waits for it instead of starting beside it.
         await task?.value
+        if let task, pollingTask == task { pollingTask = nil }
         // The drain runs as its own task so the caller that starts a cycle is not billed for
         // everyone else's; without awaiting it, AX polling outlives a `stop()` that documents
         // itself as waiting for the current cycle. Cancel first, or a steady stream of nudges
@@ -633,16 +639,15 @@ actor StatePoller {
                 wakePending = false
                 continuation.resume()
             } else {
-                loopWake = (token, continuation)
+                loopWakes[token] = continuation
             }
         }
     }
 
     /// Ends the waker of sleep `token` only. If it has not parked yet, it returns when it does.
     private func endSleep(_ token: UInt64) {
-        if let wake = loopWake, wake.token == token {
-            loopWake = nil
-            wake.continuation.resume()
+        if let continuation = loopWakes.removeValue(forKey: token) {
+            continuation.resume()
         } else {
             endedSleeps.insert(token)
         }
@@ -674,11 +679,13 @@ actor StatePoller {
     /// under way is left alone: its track commit, if still to come, serves the waiter.
     private func wakeForPassiveRead() {
         guard !cycleInProgress else { return }
-        if let wake = loopWake {
-            loopWake = nil
-            wake.continuation.resume()
-        } else {
+        if loopWakes.isEmpty {
             wakePending = true
+        } else {
+            // Ending a cancelled loop's sleep only lets it exit; the live loop's sleep is among these.
+            let parked = loopWakes
+            loopWakes = [:]
+            for continuation in parked.values { continuation.resume() }
         }
     }
 
@@ -956,7 +963,8 @@ actor StatePoller {
             // `applyTracks`, not `updateTracks`: the answer must come from inside the cache.
             // Comparing revisions out here needs a second actor call, and another writer to this
             // section can advance it in that window and be credited to this poll.
-            let applied = await cache.applyTracks(tracks, ifCurrent: tracksVersion)
+            // One cache turn for rows, document state and occlusion (#1565, review of #1672).
+            let applied = await cache.applyTrackObservation(tracks, ifCurrent: tracksVersion)
             tracksReady = PollOutcome(readable: true, applied: applied)
         } else {
             tracksReady = await poll(
@@ -964,7 +972,7 @@ actor StatePoller {
                 section: .tracks,
                 axChannel: axChannel, cache: cache, as: [TrackState].self
             ) { cache, tracks, observed in
-                await cache.applyTracks(tracks, ifCurrent: observed)
+                await cache.applyTrackObservation(tracks, ifCurrent: observed)
             }
             if Self.helpReadsStopped { return yieldCycle(cacheKeys) }
         }
