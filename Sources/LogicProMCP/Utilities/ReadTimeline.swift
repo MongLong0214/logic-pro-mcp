@@ -154,10 +154,14 @@ final class ReadTimeline: @unchecked Sendable {
     /// whether it got the channel by the cutoff, and the operations that RAN on the channel during
     /// that wait (`blockers`, by overlap; see `AXActorOccupancy.running`).
     func snapshot(cutoffNs: UInt64? = nil) -> [String: Any] {
-        let (cutoff, events, dropped, waits, walks, occupancy) = lock.withLock {
-            (cutoffNs ?? Self.nowNs(), self.events, self.dropped, self.waits, self.walks, self.occupancy)
+        // One capture: the cutoff, this read's events and the channel's holdings are copied while
+        // both locks are held (timeline, then occupancy; occupancy never takes the timeline's lock),
+        // so nothing recorded or evicted after the cutoff can change this snapshot.
+        let (cutoff, events, dropped, waits, walks, holds) = lock.withLock {
+            let captured = occupancy?.capture(cutoffNs: cutoffNs)
+                ?? (cutoff: cutoffNs ?? Self.nowNs(), holds: [AXActorOccupancy.Holding]())
+            return (captured.cutoff, self.events, self.dropped, self.waits, self.walks, captured.holds)
         }
-        let holds = occupancy?.holds(startedAtOrBefore: cutoff) ?? []
         let seen = events.filter { $0.atNs <= cutoff }
         var out: [String: Any] = [
             "elapsed_ms": Self.ms(from: startNs, to: cutoff),
@@ -174,8 +178,15 @@ final class ReadTimeline: @unchecked Sendable {
                 "waited_ms": Self.ms(from: wait.startNs, to: end),
                 "acquired": acquired != nil,
             ]
-            row["blockers"] = AXActorOccupancy.running(in: holds, from: wait.startNs, to: end, cutoffNs: cutoff)
-                .map { $0.fields(cutoffNs: cutoff, originNs: startNs) }
+            let shares = AXActorOccupancy.running(in: holds, from: wait.startNs, to: end, cutoffNs: cutoff)
+            row["blockers"] = shares.map { $0.fields(cutoffNs: cutoff, originNs: startNs) }
+            let credited = shares.reduce(UInt64(0)) { $0 + $1.overlapNs }
+            let span = end > wait.startNs ? end - wait.startNs : 0
+            row["unattributed_ms"] = Self.ms(from: 0, to: span > credited ? span - credited : 0)
+            let suspended = AXActorOccupancy.suspended(in: holds, from: wait.startNs, to: end, cutoffNs: cutoff)
+            if !suspended.isEmpty {
+                row["suspended"] = suspended.map { ["operation": $0.operation, "owner": $0.owner] }
+            }
             return row
         }
         if !waitRows.isEmpty { out["ax_waits"] = waitRows }
@@ -215,16 +226,23 @@ final class ReadTimeline: @unchecked Sendable {
            let operation = wait["operation"] as? String,
            let waited = wait["waited_ms"] as? Double {
             let blockers = (wait["blockers"] as? [[String: Any]]) ?? []
+            let unattributed = wait["unattributed_ms"] as? Double ?? 0
+            let suspended = ((wait["suspended"] as? [[String: Any]]) ?? []).compactMap { $0["operation"] as? String }
+            let suspendedNote = suspended.isEmpty ? "" : " (suspended inside it: \(suspended.joined(separator: ", ")))"
             guard let top = blockers.max(by: { ($0["overlap_ms"] as? Double ?? 0) < ($1["overlap_ms"] as? Double ?? 0) }),
                   let blocker = top["operation"] as? String,
                   let overlap = top["overlap_ms"] as? Double else {
                 return "Measured: the read waited \(Int(waited.rounded())) ms for the Accessibility channel "
-                    + "(\(operation)) and no recorded operation ran on it during the wait"
+                    + "(\(operation)) and no operation was observed running on it during the wait\(suspendedNote)"
             }
             let state = top["completed"] as? Bool == true ? "then finished" : "still running at the deadline"
-            return "Measured: the read waited \(Int(waited.rounded())) ms for the Accessibility channel "
+            var cause = "Measured: the read waited \(Int(waited.rounded())) ms for the Accessibility channel "
                 + "(\(operation)); \(ownerPhrase(top["owner"] as? String)) \(blocker) ran on it for "
                 + "\(Int(overlap.rounded())) ms of that wait, \(state)"
+            if unattributed >= 1 {
+                cause += "; \(Int(unattributed.rounded())) ms of the wait were not observed running any operation\(suspendedNote)"
+            }
+            return cause
         }
         return "Measured: the read was in phase \(phase) for \(Int((elapsed - at).rounded())) ms when the deadline fired"
     }
@@ -286,6 +304,9 @@ final class AXActorOccupancy: @unchecked Sendable {
         let startNs: UInt64
         var endNs: UInt64?
         var interleaved = false
+        /// When another operation first entered while this one was open: from then on this one is
+        /// known to be suspended. Its resumption is not observable, so no later time is credited to it.
+        var suspendedAtNs: UInt64?
 
         init(id: UInt64, operation: String, owner: String, startNs: UInt64, endNs: UInt64? = nil) {
             self.id = id
@@ -319,8 +340,11 @@ final class AXActorOccupancy: @unchecked Sendable {
 
     /// Holdings longer than this are logged at info when they end.
     static let logAboveNs: UInt64 = 2_000_000_000
-    /// Finished holdings kept for attribution; open ones are always kept.
-    static let finishedCapacity = 64
+    /// Finished holdings are kept this long after they end (longer than any read's deadline), so a
+    /// burst of completions cannot evict a holding a read still has to account for. Open ones are
+    /// always kept; `finishedCapacity` only bounds memory.
+    static let retentionNs: UInt64 = 120_000_000_000
+    static let finishedCapacity = 4_096
 
     private let lock = NSLock()
     private var open: [Holding] = []
@@ -335,7 +359,10 @@ final class AXActorOccupancy: @unchecked Sendable {
         return lock.withLock {
             let at = nowNs ?? ReadTimeline.nowNs()
             nextID &+= 1
-            for index in open.indices { open[index].interleaved = true }
+            for index in open.indices {
+                open[index].interleaved = true
+                if open[index].suspendedAtNs == nil { open[index].suspendedAtNs = at }
+            }
             open.append(Holding(id: nextID, operation: operation, owner: owner, startNs: at))
             return nextID
         }
@@ -347,6 +374,10 @@ final class AXActorOccupancy: @unchecked Sendable {
             var holding = open.remove(at: index)
             holding.endNs = nowNs ?? ReadTimeline.nowNs()
             finished.append(holding)
+            let end = holding.endNs ?? 0
+            if end > Self.retentionNs {
+                finished.removeAll { ($0.endNs ?? 0) < end - Self.retentionNs }
+            }
             if finished.count > Self.finishedCapacity { finished.removeFirst(finished.count - Self.finishedCapacity) }
             return holding
         }
@@ -362,11 +393,38 @@ final class AXActorOccupancy: @unchecked Sendable {
         lock.withLock { (finished + open).filter { $0.startNs <= cutoffNs } }
     }
 
-    /// How long each operation RAN on the actor between `from` and `to`, largest first. At each
-    /// instant the running operation is the open holding (as of `cutoffNs`) that entered last.
+    /// The cutoff (now, unless given) and every retained holding, read under this lock in one step.
+    func capture(cutoffNs: UInt64?) -> (cutoff: UInt64, holds: [Holding]) {
+        lock.withLock {
+            let cutoff = cutoffNs ?? ReadTimeline.nowNs()
+            return (cutoff, (finished + open).filter { $0.startNs <= cutoff })
+        }
+    }
+
+    /// When `h` stopped being known to run: its end, or the first entry of another operation while
+    /// it was open, whichever came first, as of `cutoffNs`.
+    private static func runEnd(_ h: Holding, cutoffNs: UInt64) -> UInt64 {
+        var end = min(h.endNs ?? cutoffNs, cutoffNs)
+        if let suspended = h.suspendedAtNs, suspended <= cutoffNs { end = min(end, suspended) }
+        return end
+    }
+
+    /// Operations open but known suspended (they had been interrupted by another entry) for part of
+    /// `from`..`to`: listed, never credited.
+    static func suspended(in holds: [Holding], from: UInt64, to: UInt64, cutoffNs: UInt64) -> [Holding] {
+        holds.filter { h in
+            let open = min(h.endNs ?? cutoffNs, cutoffNs)
+            let run = runEnd(h, cutoffNs: cutoffNs)
+            return run < open && run < to && open > from
+        }
+    }
+
+    /// How long each operation was observed RUNNING on the actor between `from` and `to`, largest
+    /// first. An operation runs from its entry until it ends or another operation enters while it
+    /// is open (then it is suspended); at each instant the latest-entered running one is credited.
     static func running(in holds: [Holding], from: UInt64, to: UInt64, cutoffNs: UInt64) -> [Share] {
         guard to > from else { return [] }
-        func end(_ h: Holding) -> UInt64 { min(h.endNs ?? cutoffNs, cutoffNs) }
+        func end(_ h: Holding) -> UInt64 { runEnd(h, cutoffNs: cutoffNs) }
         let relevant = holds.filter { $0.startNs < to && end($0) > from }
         guard !relevant.isEmpty else { return [] }
         var bounds = Set([from, to])
@@ -383,7 +441,8 @@ final class AXActorOccupancy: @unchecked Sendable {
         }
         return relevant.compactMap { h in
             share[h.id].map { overlap in
-                let interleaved = holds.contains { $0.id != h.id && $0.startNs > h.startNs && $0.startNs < end(h) }
+                let openEnd = min(h.endNs ?? cutoffNs, cutoffNs)
+                let interleaved = holds.contains { $0.id != h.id && $0.startNs > h.startNs && $0.startNs < openEnd }
                 return Share(holding: h, overlapNs: overlap, interleaved: interleaved)
             }
         }.sorted { $0.overlapNs > $1.overlapNs }

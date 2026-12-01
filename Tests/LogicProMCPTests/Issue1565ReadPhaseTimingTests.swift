@@ -167,9 +167,68 @@ struct Issue1565ReadPhaseTimingTests {
         let wait = try #require((timing["ax_waits"] as? [[String: Any]])?.first)
         let blockers = try #require(wait["blockers"] as? [[String: Any]])
         #expect(blockers.map { $0["operation"] as? String } == ["mixer.read_mixer_states"])
+        let suspended = try #require(wait["suspended"] as? [[String: Any]])
+        #expect(suspended.map { $0["operation"] as? String } == ["track.select"])
         let cause = try #require((body["likely_causes"] as? [String])?.first)
+        #expect(cause.contains("ran on it"))
         #expect(cause.contains("mixer.read_mixer_states"))
-        #expect(!cause.contains("track.select"))
+    }
+
+    /// R1565-01 (round 2): an operation suspended across `await` inside the actor is not credited.
+    /// A Mixer read runs 20 ms of an 80 ms tempo wait while `track.select` is suspended; the Mixer
+    /// gets 20 ms, `track.select` nothing, and the other 60 ms are reported as unattributed.
+    @Test("a suspended operation gets no share of a wait; only observed running time is credited")
+    func suspendedOperationGetsNoShare() throws {
+        let ms = Self.ms
+        let occupancy = AXActorOccupancy()
+        let select = occupancy.enter("track.select", nowNs: 1_000 * ms)
+        let timeline = ReadTimeline(startNs: 1_090 * ms)
+        let wait = timeline.beginWait("transport.get_tempo", on: occupancy, atNs: 1_100 * ms)
+        let mixer = AXActorOccupancy.$owner.withValue("poller") {
+            occupancy.enter("mixer.read_mixer_states", nowNs: 1_100 * ms)
+        }
+        occupancy.exit(mixer, nowNs: 1_120 * ms)
+        let snap = timeline.snapshot(cutoffNs: 1_180 * ms)
+        occupancy.exit(select, nowNs: 1_400 * ms)
+        _ = wait
+        let row = try #require((snap["ax_waits"] as? [[String: Any]])?.first)
+        #expect(row["waited_ms"] as? Double == 80)
+        let blockers = try #require(row["blockers"] as? [[String: Any]])
+        #expect(blockers.map { $0["operation"] as? String } == ["mixer.read_mixer_states"])
+        #expect(blockers.first?["overlap_ms"] as? Double == 20)
+        #expect(row["unattributed_ms"] as? Double == 60)
+        let suspended = try #require(row["suspended"] as? [[String: Any]])
+        #expect(suspended.map { $0["operation"] as? String } == ["track.select"])
+        let cause = try #require(ReadTimeline.measuredCause(snap))
+        #expect(cause.contains("mixer.read_mixer_states ran on it for 20 ms"))
+        #expect(cause.contains("60 ms of the wait were not observed running any operation"))
+    }
+
+    /// R1565-02 (round 2): holdings that complete after a fixed cutoff cannot change what the
+    /// snapshot at that cutoff says, however many of them there are.
+    @Test("completions after a fixed cutoff do not change the snapshot at that cutoff")
+    func completionsAfterCutoffDoNotChangeSnapshot() throws {
+        let ms = Self.ms
+        let occupancy = AXActorOccupancy()
+        let timeline = ReadTimeline(startNs: 1_000 * ms)
+        let wait = timeline.beginWait("transport.get_state", on: occupancy, atNs: 1_010 * ms)
+        let mixer = AXActorOccupancy.$owner.withValue("poller") {
+            occupancy.enter("mixer.read_mixer_states", nowNs: 1_005 * ms)
+        }
+        occupancy.exit(mixer, nowNs: 1_050 * ms)
+        let cutoff = 1_060 * ms
+        func blockerCount() throws -> Int {
+            let row = try #require((timeline.snapshot(cutoffNs: cutoff)["ax_waits"] as? [[String: Any]])?.first)
+            return try #require(row["blockers"] as? [[String: Any]]).count
+        }
+        let before = try blockerCount()
+        for index in 0..<64 {
+            let id = occupancy.enter("nav.get_markers", nowNs: cutoff + UInt64(index * 2 + 1) * ms)
+            occupancy.exit(id, nowNs: cutoff + UInt64(index * 2 + 2) * ms)
+        }
+        _ = wait
+        #expect(before == 1)
+        #expect(try blockerCount() == before)
     }
 
     /// R1565-02: the deadline snapshot is taken once, before the liveness probe, and both the
@@ -260,6 +319,7 @@ struct Issue1565ReadPhaseTimingTests {
         #expect(blocker["held_ms"] as? Double == 2837)
         #expect(blocker["started_at_ms"] as? Double == -1569.3)
         #expect(try #require(blocker["completed"] as? Bool))
+        #expect(row["unattributed_ms"] as? Double == 0)
     }
 
     /// R1565-03: two traversals (state, then tempo) with a wait between them: each pass reports

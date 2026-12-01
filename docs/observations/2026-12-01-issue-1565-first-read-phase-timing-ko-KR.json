@@ -19,7 +19,7 @@
   "reverify": {
     "kind": "script",
     "command": "python3 Scripts/observations/probe_transport_read_timing.py .build/release/LogicProMCP --reads 8 --gap 3",
-    "expected": "Every read answers source ax_live within about 3.3 s; a read slower than about 0.4 s shows ax_actor_wait:transport.get_state followed by ax_actor_acquired about 0.7 to 2.1 s later, with ax_actor_holder_at_wait naming the poller's mixer.read_mixer_states or track.read_track_states; a read that finds the channel free acquires it within about 3 ms and answers in about 0.2 s.",
+    "expected": "Every read answers source ax_live within about 3.3 s. In read_timing, each request for the Accessibility channel is a row of ax_waits; a read slower than about 0.4 s has a state or tempo row whose waited_ms is about 0.1 to 2.1 s, whose blockers name the background poller's mixer.read_mixer_states, track.read_track_states, nav.get_markers or transport.get_state (owner poller) as running for most of that wait, and whose unattributed_ms is near 0; a read that finds the channel free has waits of a few ms and answers in about 0.2 s. ax_walks lists one row per control-bar search pass with its steps, duration_ms and max_gap_ms.",
     "cost": "Logic 13 open in ko-KR on a ditto copy of the qualification fixture grown to 39 tracks (18 software instrument, 10 audio, 6 external MIDI added through the server's create tools); Logic must be quit and relaunched to change com.apple.logic10 AppleLanguages (Scripts/verify/live/locale.py does it) and restored afterwards. Run the script once per binary (v3.19.0 and v3.20.1 release assets, origin/main, this branch); about 1 minute per binary, about 10 minutes per locale with the relaunch."
   },
   "depends": [

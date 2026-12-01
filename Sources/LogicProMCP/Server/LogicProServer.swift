@@ -1244,12 +1244,12 @@ actor LogicProServer {
                 do {
                     timeline.record("work_started")
                     let result = try await ReadTimeline.$current.withValue(timeline) { try await work() }
-                    if race.resume(continuation, returning: result) {
-                        timeoutHandle.cancel()
-                        // The snapshot the reply carried, when it carried one.
+                    let won = race.resume(continuation, returning: result) {
+                        // The snapshot the reply carried, when it carried one; logged before the reply.
                         let snapshot = timeline.publishedSnapshot ?? timeline.snapshot()
                         Log.info(ReadTimeline.logLine(route: route, outcome: "ok", snapshot: snapshot), subsystem: "server")
                     }
+                    if won { timeoutHandle.cancel() }
                 } catch {
                     if race.resume(continuation, throwing: error) { timeoutHandle.cancel() }
                 }
@@ -1264,10 +1264,11 @@ actor LogicProServer {
                         uri: uri, seconds: deadline, liveness: livenessProbe?() ?? .unavailable,
                         timing: timing
                     )
-                )
+                ) {
+                    Log.info(ReadTimeline.logLine(route: route, outcome: "timeout", snapshot: timing), subsystem: "server")
+                }
                 if didWin {
                     workTask.cancel()
-                    Log.info(ReadTimeline.logLine(route: route, outcome: "timeout", snapshot: timing), subsystem: "server")
                 }
             }
             timeoutHandle.set(timeoutTask)
@@ -1349,15 +1350,19 @@ actor LogicProServer {
         private let lock = NSLock()
         private var resumed = false
 
+        /// `beforeResume` runs only for the winner, after the race is decided and before the caller
+        /// resumes, so whatever it emits (the read's log line) is out before the reply is.
         @discardableResult
         func resume(
             _ continuation: CheckedContinuation<ReadResource.Result, Error>,
-            returning result: ReadResource.Result
+            returning result: ReadResource.Result,
+            beforeResume: () -> Void = {}
         ) -> Bool {
             lock.lock()
             if resumed { lock.unlock(); return false }
             resumed = true
             lock.unlock()
+            beforeResume()
             continuation.resume(returning: result)
             return true
         }
