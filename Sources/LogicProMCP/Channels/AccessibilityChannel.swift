@@ -1951,6 +1951,7 @@ actor AccessibilityChannel: Channel {
     }
 
     nonisolated func execute(operation: String, params: [String: String]) async -> ChannelResult {
+        if let cancelled = Self.transportReadCancellation(operation: operation) { return cancelled }
         guard runtime.isLogicProRunning() else {
             return .error("Logic Pro is not running")
         }
@@ -1978,8 +1979,11 @@ actor AccessibilityChannel: Channel {
         ReadTimeline.current?.acquired(waitID)
         let token = occupancy.enter(operation)
         defer { occupancy.exit(token) }
+        // Cancellation can arrive while this read is waiting for the serial AX actor.
+        if let cancelled = Self.transportReadCancellation(operation: operation) { return cancelled }
         let result = await executeIsolated(operation: operation, params: params)
         ReadTimeline.mark("ax_operation_done:\(operation)")
+        if let cancelled = Self.transportReadCancellation(operation: operation) { return cancelled }
         return result
     }
 

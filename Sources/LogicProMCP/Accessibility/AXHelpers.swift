@@ -778,6 +778,23 @@ enum AXHelpers {
         }
     }
 
+    /// Per-acquisition identity, using AX's CF equality rather than wrapper addresses. Retain the
+    /// elements and resolve hash collisions with CFEqual; a second wrapper can name the same node.
+    struct ElementIdentitySet {
+        private var buckets: [CFHashCode: [AXUIElement]] = [:]
+
+        func contains(_ element: AXUIElement) -> Bool {
+            buckets[CFHash(element)]?.contains(where: { CFEqual($0, element) }) == true
+        }
+
+        @discardableResult mutating func insert(_ element: AXUIElement) -> Bool {
+            let hash = CFHash(element)
+            guard buckets[hash]?.contains(where: { CFEqual($0, element) }) != true else { return false }
+            buckets[hash, default: []].append(element)
+            return true
+        }
+    }
+
     /// Every match, with the count, so a caller can refuse ambiguity instead of inheriting traversal
     /// order. Additive on purpose: `findDescendant` keeps its behaviour, and adoption is counted by
     /// `Scripts/check-ax-locator-census.py` rather than forced — flipping every call site at once
@@ -814,11 +831,18 @@ enum AXHelpers {
         runtime: Runtime = .production,
         requiresCompleteTraversal: Bool = false,
         batchingRoleAndChildren: Bool = false,
+        deduplicatingElements: Bool = false,
         permittingRead: () -> Bool = { true },
         observingRole: (AXUIElement, String?) -> Void = { _, _ in },
         observingChildren: (AXUIElement, [AXUIElement]) -> Void = { _, _ in }
     ) -> Result<Census, AXStatusError> {
         var hits: [AXUIElement] = []
+        // #1565: opt in for complete Control Bar censuses only. A depth-limited reader must
+        // still expand an alias reached later by a shallower path, so it keeps its old behavior.
+        // The root is not its own descendant, even through a cycle.
+        var visited: ElementIdentitySet? = deduplicatingElements && requiresCompleteTraversal
+            ? ElementIdentitySet() : nil
+        visited?.insert(element)
         if batchingRoleAndChildren, let role,
            title == nil, identifier == nil, runtime.attributeValuesResult != nil {
             // Only explicit callers opt in to fresh metadata batching.
@@ -838,9 +862,18 @@ enum AXHelpers {
             observingChildren(element, rootChildren)
             func visit(_ children: [AXUIElement], remaining: Int) -> Result<Void, AXStatusError> {
                 guard remaining > 0 else {
-                    return children.isEmpty ? .success(()) : .failure(.init(raw: AXError.cannotComplete.rawValue))
+                    for child in children {
+                        guard permittingRead(), visited?.contains(child) == true else {
+                            return .failure(.init(raw: AXError.cannotComplete.rawValue))
+                        }
+                    }
+                    return .success(())
                 }
                 for child in children {
+                    if visited?.insert(child) == false {
+                        guard permittingRead() else { return .failure(.init(raw: AXError.cannotComplete.rawValue)) }
+                        continue
+                    }
                     let readsChildren = requiresCompleteTraversal || remaining > 1
                     let reads = getNonHelpAttributes(child,
                         readsChildren ? [kAXRoleAttribute as String, kAXChildrenAttribute as String]
@@ -898,6 +931,7 @@ enum AXHelpers {
             permittingRead: permittingRead,
             observingRole: observingRole,
             observingChildren: observingChildren,
+            visited: &visited,
             into: &hits
         ) {
         case .success:
@@ -944,6 +978,7 @@ enum AXHelpers {
         permittingRead: () -> Bool,
         observingRole: (AXUIElement, String?) -> Void,
         observingChildren: (AXUIElement, [AXUIElement]) -> Void,
+        visited: inout ElementIdentitySet?,
         into results: inout [AXUIElement]
     ) -> Result<Void, AXStatusError> {
         guard maxDepth > 0 || requiresCompleteTraversal else { return .success(()) }
@@ -960,10 +995,16 @@ enum AXHelpers {
         }
         // Opt-in proof readers cannot treat a depth-bound, unvisited subtree as empty.
         if maxDepth <= 0 {
-            return children.isEmpty ? .success(()) : .failure(AXStatusError(raw: AXError.cannotComplete.rawValue))
+            for child in children {
+                guard permittingRead(), visited?.contains(child) == true else {
+                    return .failure(AXStatusError(raw: AXError.cannotComplete.rawValue))
+                }
+            }
+            return .success(())
         }
         for child in children {
             guard permittingRead() else { return .failure(AXStatusError(raw: AXError.cannotComplete.rawValue)) }
+            if visited?.insert(child) == false { continue }
             switch descendantMatchesResult(
                 child,
                 role: role,
@@ -992,6 +1033,7 @@ enum AXHelpers {
                 permittingRead: permittingRead,
                 observingRole: observingRole,
                 observingChildren: observingChildren,
+                visited: &visited,
                 into: &results
             ) {
             case .success:

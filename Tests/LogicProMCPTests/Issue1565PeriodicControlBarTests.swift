@@ -168,6 +168,162 @@ struct Issue1565PeriodicControlBarTests {
 /// later read queued behind it. The abandoned walk must stop, and release the actor.
 @Suite("Issue1565 abandoned read releases the AX actor", .serialized)
 struct Issue1565AbandonedReadTests {
+    private final class ReadCalls: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = 0
+        @discardableResult func bump() -> Int { lock.withLock { value += 1; return value } }
+        var count: Int { lock.withLock { value } }
+    }
+
+    private static func channel(
+        isRunning: @escaping @Sendable () -> Bool = { true },
+        transportState: @escaping @Sendable () -> ChannelResult,
+        logicRuntime: AXLogicProElements.Runtime
+    ) -> AccessibilityChannel {
+        AccessibilityChannel(runtime: .init(
+            isTrusted: { true }, isLogicProRunning: isRunning, appRoot: { nil },
+            transportState: transportState,
+            toggleTransportButton: { _ in .error("unused") },
+            setTempo: { _ in .error("unused") }, setCycleRange: { _ in .error("unused") },
+            tracks: { .error("unused") }, selectedTrack: { .error("unused") },
+            selectTrack: { _ in .error("unused") }, setTrackToggle: { _, _ in .error("unused") },
+            renameTrack: { _ in .error("unused") }, mixerState: { .error("unused") },
+            channelStrip: { _ in .error("unused") }, setMixerValue: { _, _ in .error("unused") },
+            projectInfo: { .error("unused") }, logicRuntime: logicRuntime))
+    }
+
+    private static func requireCancelled(_ result: ChannelResult, operation: String) throws {
+        #expect(!result.isSuccess)
+        let body = try #require(sharedJSONObject(result.message))
+        #expect(body["state"] as? String == "C")
+        #expect(body["error"] as? String == "cancelled")
+        #expect(body["operation"] as? String == operation)
+        #expect(body["write_attempted"] as? Bool == false)
+        #expect(body["terminal"] as? Bool == true)
+    }
+
+    @Test("an already cancelled transport read does not acquire a runtime",
+          arguments: ["transport.get_state", "transport.get_tempo"])
+    func cancelledBeforeEntry(operation: String) async throws {
+        let calls = ReadCalls()
+        let channel = Self.channel(isRunning: { calls.bump(); return true },
+            transportState: { calls.bump(); return .success("{}") },
+            logicRuntime: FakeAXRuntimeBuilder().makeLogicRuntime(pid: nil))
+        let child = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await channel.execute(operation: operation, params: [:])
+        }
+        try Self.requireCancelled(await child.value, operation: operation)
+        #expect(calls.count == 0)
+    }
+
+    @Test("cancellation after the entry check is checked again on actor acquisition")
+    func cancelledBeforeActorAcquisition() async throws {
+        let calls = ReadCalls()
+        // Deterministically cancel after execute's first guard, before its actor hop.
+        let channel = Self.channel(isRunning: {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return true
+        }, transportState: { calls.bump(); return .success("{}") },
+            logicRuntime: FakeAXRuntimeBuilder().makeLogicRuntime(pid: nil))
+        let child = Task { await channel.execute(operation: "transport.get_state", params: [:]) }
+        try Self.requireCancelled(await child.value, operation: "transport.get_state")
+        #expect(calls.count == 0)
+        let occupancy = await channel.occupancy
+        let holdings = occupancy.holds(startedAtOrBefore: ReadTimeline.nowNs())
+        #expect(holdings.count == 1)
+        #expect(holdings.allSatisfy { $0.endNs != nil })
+    }
+
+    @Test("a read cancelled inside native work returns no success and releases the real channel")
+    func cancelledNativeResultIsDiscardedAndNextReadRuns() async throws {
+        let calls = ReadCalls()
+        let channel = Self.channel(transportState: {
+            if calls.bump() == 1 { withUnsafeCurrentTask { $0?.cancel() } }
+            return .success("{\"isPlaying\":false}")
+        }, logicRuntime: FakeAXRuntimeBuilder().makeLogicRuntime(pid: nil))
+        let abandoned = Task { await channel.execute(operation: "transport.get_state", params: [:]) }
+        try Self.requireCancelled(await abandoned.value, operation: "transport.get_state")
+
+        let later = await channel.execute(operation: "transport.get_state", params: [:])
+        #expect(later.isSuccess)
+        #expect(later.message == "{\"isPlaying\":false}")
+        #expect(calls.count == 2)
+        let occupancy = await channel.occupancy
+        let holdings = occupancy.holds(startedAtOrBefore: ReadTimeline.nowNs())
+        #expect(holdings.count == 2)
+        #expect(holdings.allSatisfy { $0.endNs != nil })
+    }
+
+    @Test("a cancelled complete census does not start legacy transport fallback")
+    func cancelledCensusDoesNotFallBack() async throws {
+        let builder = FakeAXRuntimeBuilder()
+        let app = builder.element(156_710)
+        let window = builder.element(156_711)
+        builder.setAttribute(app, kAXMainWindowAttribute as String, window)
+        builder.setRole(window, kAXWindowRole as String)
+        let cancelledReads = ReadCalls()
+        let base = builder.makeAXRuntime(appElement: app,
+            attributeValueHandler: { _, _ in
+                if Task.isCancelled { cancelledReads.bump() }
+                return nil
+            }, childrenHandler: { _ in
+                if Task.isCancelled { cancelledReads.bump() }
+                return nil
+            }, childrenResultHandler: { _ in
+                if Task.isCancelled { cancelledReads.bump() }
+                withUnsafeCurrentTask { $0?.cancel() }
+                return .failure(.init(raw: AXError.cannotComplete.rawValue))
+            }, setAttributeHandler: { _, _, _ in false }, performActionHandler: { _, _ in false })
+        let ax = AXHelpers.Runtime(axApp: base.axApp, attributeValue: base.attributeValue,
+            setAttributeValue: base.setAttributeValue, children: base.children,
+            performAction: base.performAction, childCount: base.childCount,
+            childrenResult: base.childrenResult, attributeValueResult: base.attributeValueResult,
+            attributeValuesResult: { _, _ in
+                Issue.record("a cancelled census must not start a batch")
+                return .failure(.init(raw: AXError.cannotComplete.rawValue))
+            })
+        let logic = AXLogicProElements.Runtime(logicProPID: { 4242 }, ax: ax)
+        let timeline = ReadTimeline()
+        let child = Task {
+            ReadTimeline.$current.withValue(timeline) {
+                AccessibilityChannel.defaultGetTransportState(runtime: logic)
+            }
+        }
+        try Self.requireCancelled(await child.value, operation: "transport.get_state")
+        #expect(cancelledReads.count == 0)
+        let phases = (timeline.snapshot()["phases"] as? [[Any]])?.compactMap { $0[0] as? String } ?? []
+        #expect(!phases.contains("transport_bar_fallback"))
+        #expect(!phases.contains("transport_extract"))
+    }
+
+    @Test("a tempo value returned by the read that cancels is not live evidence")
+    func cancelledTempoValueIsDiscarded() async throws {
+        let builder = FakeAXRuntimeBuilder()
+        let app = builder.element(156_712)
+        let window = builder.element(156_713)
+        let slider = builder.element(156_714)
+        builder.setAttribute(app, kAXMainWindowAttribute as String, window)
+        builder.setRole(window, kAXWindowRole as String)
+        builder.setRole(slider, kAXSliderRole as String)
+        builder.setAttribute(slider, kAXDescriptionAttribute as String, "Tempo")
+        builder.setChildren(window, [slider])
+        builder.setChildren(slider, [])
+        let values = ReadCalls()
+        let runtime = builder.makeLogicRuntime(appElement: app,
+            attributeValueHandler: { element, attribute in
+                if CFEqual(element, slider), attribute == kAXValueAttribute as String {
+                    values.bump()
+                    withUnsafeCurrentTask { $0?.cancel() }
+                    return .some(NSNumber(value: 123))
+                }
+                return nil
+            }, setAttributeHandler: { _, _, _ in false }, performActionHandler: { _, _ in false })
+        let child = Task { AccessibilityChannel.defaultGetObservedTempo(runtime: runtime) }
+        try Self.requireCancelled(await child.value, operation: "transport.get_tempo")
+        #expect(values.count == 1)
+    }
+
     private final class Slow: @unchecked Sendable {
         private let lock = NSLock()
         private var on = false

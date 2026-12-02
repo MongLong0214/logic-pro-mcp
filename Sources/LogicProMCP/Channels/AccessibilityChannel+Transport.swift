@@ -7,7 +7,20 @@ import Foundation
 extension AccessibilityChannel {
     // MARK: - Transport
 
+    /// A cancelled read must neither start another lookup nor publish a partial native reading.
+    /// Scope this to reads: mutation recovery may still need to finish its owned cleanup.
+    static func transportReadCancellation(operation: String) -> ChannelResult? {
+        guard Task.isCancelled,
+              operation == "transport.get_state" || operation == "transport.get_tempo" else { return nil }
+        return .error(HonestContract.encodeStateC(
+            error: .cancelled,
+            hint: "The transport read was cancelled; no live state was returned.",
+            extras: ["operation": operation, "write_attempted": false,
+                     "terminal": true, "terminal_scope": "mcp_request_only"]))
+    }
+
     static func defaultGetTransportState(runtime: AXLogicProElements.Runtime = .production) -> ChannelResult {
+        if let cancelled = transportReadCancellation(operation: "transport.get_state") { return cancelled }
         // ONE resolution of the bar, and ONE collection of its checkboxes, for all four reads.
         //
         // Each `readControlBarCheckboxValue` used to re-resolve the control bar itself, and
@@ -22,13 +35,17 @@ extension AccessibilityChannel {
         // operation drives. The route had already been diagnosed as a German locale failure twice;
         // it reproduced identically in English and on the pre-branch binary.
         let controlBar = AXLogicProElements.getControlBar(runtime: runtime)
+        // nil can mean the census stopped for cancellation, not an absent modern bar.
+        if let cancelled = transportReadCancellation(operation: "transport.get_state") { return cancelled }
         if controlBar == nil { ReadTimeline.mark("transport_bar_fallback") }
-        guard let transport = controlBar
-                ?? AXLogicProElements.getTransportBar(runtime: runtime) else {
+        let transport = controlBar ?? AXLogicProElements.getTransportBar(runtime: runtime)
+        if let cancelled = transportReadCancellation(operation: "transport.get_state") { return cancelled }
+        guard let transport else {
             return .error("Cannot locate transport bar")
         }
         ReadTimeline.mark("transport_extract")
         var state = AXValueExtractors.extractTransportState(from: transport, runtime: runtime.ax)
+        if let cancelled = transportReadCancellation(operation: "transport.get_state") { return cancelled }
         // The extractor also sees legacy buttons; only the control-bar checkbox is a
         // reliable metronome observation for this readback.
         state.isMetronomeEnabled = nil
@@ -37,6 +54,7 @@ extension AccessibilityChannel {
         if let controlBar {
             ReadTimeline.mark("control_bar_checkboxes")
             let checkboxes = AXLogicProElements.controlBarCheckboxes(in: controlBar, runtime: runtime)
+            if let cancelled = transportReadCancellation(operation: "transport.get_state") { return cancelled }
             // These nonoptional fields must not retain the extractor's false defaults
             // when an observed modern control bar cannot establish Play or Record.
             guard let isPlaying = AXLogicProElements.readControlBarCheckboxValue(
@@ -44,6 +62,7 @@ extension AccessibilityChannel {
             ), let isRecording = AXLogicProElements.readControlBarCheckboxValue(
                 among: checkboxes, matching: AXLocalePolicy.transportRecordControl, runtime: runtime
             ) else {
+                if let cancelled = transportReadCancellation(operation: "transport.get_state") { return cancelled }
                 return .error("Control bar Play or Record state could not be read")
             }
             state.isPlaying = isPlaying
@@ -79,6 +98,7 @@ extension AccessibilityChannel {
             ReadTimeline.mark("control_bar_autopunch")
             state.isAutopunchEnabled = observedAutopunchControl(in: controlBar, runtime: runtime)?.value
         }
+        if let cancelled = transportReadCancellation(operation: "transport.get_state") { return cancelled }
         return encodeResult(state)
     }
 
@@ -90,12 +110,16 @@ extension AccessibilityChannel {
     /// playhead still (#1029 review, R-02). So they ask here. This is the slider `set_tempo` finds
     /// and reads back, and an unread tempo is an error, never a number.
     static func defaultGetObservedTempo(runtime: AXLogicProElements.Runtime = .production) -> ChannelResult {
+        if let cancelled = transportReadCancellation(operation: "transport.get_tempo") { return cancelled }
         ReadTimeline.mark("tempo_slider_find")
-        guard let slider = AXLogicProElements.findTempoSlider(runtime: runtime) else {
+        let slider = AXLogicProElements.findTempoSlider(runtime: runtime)
+        if let cancelled = transportReadCancellation(operation: "transport.get_tempo") { return cancelled }
+        guard let slider else {
             return .error("tempo slider not found, so the tempo was not read")
         }
-        guard let tempo = AXValueExtractors.extractSliderValue(slider, runtime: runtime.ax),
-              tempo.isFinite, tempo > 0 else {
+        let tempo = AXValueExtractors.extractSliderValue(slider, runtime: runtime.ax)
+        if let cancelled = transportReadCancellation(operation: "transport.get_tempo") { return cancelled }
+        guard let tempo, tempo.isFinite, tempo > 0 else {
             return .error("tempo slider found, but its value was not read")
         }
         return encodeResult(["tempo": tempo])
