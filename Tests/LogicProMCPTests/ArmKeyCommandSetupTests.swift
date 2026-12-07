@@ -1723,3 +1723,26 @@ import Testing
     }
 
 }
+
+// MARK: - #1680 review round 2 (IME-05)
+
+extension ArmKeyCommandSetupTests {
+    /// The gate is lost during the layout wait in front of the Learn chord, while the Key Commands
+    /// window stays focused and Learn stays on. The chord must not be posted.
+    @Test func gateLostDuringLearnLayoutWaitPostsNoChord() throws {
+        let fixture = Self.fixture(verify: .verified)
+        let tis = FakeKeyCommandTIS(current: FakeKeyCommandTIS.korean)
+        let probe = fixture.probe
+        tis.onSettle = { if !probe.typed.isEmpty { probe.ownsGate = false } }
+        var runtime = fixture.runtime
+        runtime.inputSource = tis.inputSource()
+
+        let outcome = ArmKeyCommandSetup.run(
+            consent: true, keyCode: 14, modifiers: [.maskControl, .maskShift], runtime: runtime)
+
+        let failure = try #require(Self.failure(outcome))
+        #expect(failure.stage == "deadline")
+        #expect(!probe.chords.contains { $0.0 == 14 })
+        #expect(tis.current == FakeKeyCommandTIS.korean)
+    }
+}

@@ -526,7 +526,9 @@ struct CoordFreeTrackToggleTests {
         // other text. Computed by dropping the body itself, not a lookalike literal: an earlier
         // version of this assertion dropped a different string's length and compared garbage.
         let suffix = String(hint.dropFirst(body.count))
-        #expect(suffix.isEmpty || suffix.contains("macOS input source"))
+        // 2026-12-08: or the key-command sentence naming the active input source.
+        #expect(suffix.isEmpty || suffix.contains("macOS input source")
+            || suffix.hasPrefix(" Key command not observed after "))
         #expect(key.mouseEvents.isEmpty)
     }
 
@@ -2448,3 +2450,284 @@ struct CoordFreeTrackToggleTests {
         #expect(!never)
     }
 }
+
+// MARK: - Key commands under a non-ASCII input source (2026-12-08)
+
+extension CoordFreeTrackToggleTests {
+    /// The recorder's runtime with `tis` as the input source its plain-letter keys go through.
+    private func keyRuntime(_ key: KeyMouseRecorder, tis: FakeKeyCommandTIS) -> AXMouseHelper.Runtime {
+        let base = key.runtime()
+        return AXMouseHelper.Runtime(
+            postMouseEvent: base.postMouseEvent,
+            postKeyEvent: base.postKeyEvent,
+            postUnicodeScalar: base.postUnicodeScalar,
+            sleepMicros: base.sleepMicros,
+            postFlaggedKeyEvent: base.postFlaggedKeyEvent,
+            prepareMouseClick: base.prepareMouseClick,
+            inputSource: tis.inputSource()
+        )
+    }
+
+    /// Measured 2026-12-08 on Logic 13.0 (7801): under 2-Set Korean the 'm' and 's' keys did
+    /// nothing. The fake applies the key only when it reaches Logic under an ASCII-capable layout.
+    @Test("mute and solo under 2-Set Korean: the key goes out under ABC, lands, and 2-Set Korean is restored",
+          arguments: ["Mute", "Solo"])
+    func plainLetterKeyIsPostedUnderABC(_ button: String) async throws {
+        let f = makeToggleFixture()
+        let tis = FakeKeyCommandTIS(current: FakeKeyCommandTIS.korean)
+        let key = KeyMouseRecorder()
+        let target = button == "Mute" ? f.mute[0] : f.solo[0]
+        let code = button == "Mute" ? AccessibilityChannel.trackMuteKeyCode : AccessibilityChannel.trackSoloKeyCode
+        var sourcesAtPost: [String?] = []
+        key.onKeyEvent = { posted in
+            sourcesAtPost.append(tis.current)
+            if posted == code, tis.current == FakeKeyCommandTIS.abc {
+                f.builder.setAttribute(target, kAXValueAttribute as String, 1)
+            }
+        }
+        let channel = makeChannel(f, keyRuntime: keyRuntime(key, tis: tis))
+        let op = button == "Mute" ? "track.set_mute" : "track.set_solo"
+
+        let result = await channel.execute(operation: op, params: ["index": "0", "enabled": "true"])
+
+        #expect(result.isSuccess, "\(result.message)")
+        let obj = object(result.message)
+        #expect(obj?["state"] as? String == "A")
+        #expect(obj?["action"] as? String == "keyboard-\(button.lowercased())")
+        #expect(sourcesAtPost == [FakeKeyCommandTIS.abc])
+        #expect(tis.current == FakeKeyCommandTIS.korean)
+        #expect(tis.selects.last == "select:\(FakeKeyCommandTIS.korean)")
+    }
+
+    /// Measured 2026-12-08: the arm chord Control-Shift-E was not observed under 2-Set Korean.
+    @Test("arm under 2-Set Korean: the Control chord goes out under ABC, lands, and 2-Set Korean is restored")
+    func armChordIsPostedUnderABC() async throws {
+        let f = makeToggleFixture()
+        guard case let .resolved(armCode, _) = AccessibilityChannel.resolveArmChord() else {
+            Issue.record("default arm chord must resolve")
+            return
+        }
+        let tis = FakeKeyCommandTIS(current: FakeKeyCommandTIS.korean)
+        let key = KeyMouseRecorder()
+        var sourcesAtPost: [String?] = []
+        key.onFlaggedKey = { code, _ in
+            sourcesAtPost.append(tis.current)
+            if code == armCode, tis.current == FakeKeyCommandTIS.abc {
+                f.builder.setAttribute(f.arm[0], kAXValueAttribute as String, 1)
+            }
+        }
+        let channel = makeChannel(f, keyRuntime: keyRuntime(key, tis: tis))
+
+        let result = await channel.execute(operation: "track.set_arm", params: ["index": "0", "enabled": "true"])
+
+        #expect(result.isSuccess, "\(result.message)")
+        #expect(object(result.message)?["action"] as? String == "keyboard-arm")
+        #expect(sourcesAtPost == [FakeKeyCommandTIS.abc])
+        #expect(tis.current == FakeKeyCommandTIS.korean)
+    }
+
+    @Test("mute under ABC selects nothing")
+    func plainLetterUnderABCIsNoOp() async throws {
+        let f = makeToggleFixture()
+        let tis = FakeKeyCommandTIS(current: FakeKeyCommandTIS.abc)
+        let key = KeyMouseRecorder()
+        key.onKeyEvent = { _ in f.builder.setAttribute(f.mute[0], kAXValueAttribute as String, 1) }
+        let channel = makeChannel(f, keyRuntime: keyRuntime(key, tis: tis))
+
+        let result = await channel.execute(operation: "track.set_mute", params: ["index": "0", "enabled": "true"])
+
+        #expect(result.isSuccess, "\(result.message)")
+        #expect(tis.selects.isEmpty)
+        #expect(tis.current == FakeKeyCommandTIS.abc)
+    }
+
+    @Test("no ASCII-capable layout: no key is posted and the refusal names the source")
+    func refusalNamesTheSource() async throws {
+        let f = makeToggleFixture()
+        let tis = FakeKeyCommandTIS(current: FakeKeyCommandTIS.korean)
+        tis.offeredLayout = nil
+        tis.selectable = [FakeKeyCommandTIS.korean]
+        let key = KeyMouseRecorder()
+        let channel = makeChannel(f, keyRuntime: keyRuntime(key, tis: tis))
+
+        let result = await channel.execute(operation: "track.set_mute", params: ["index": "0", "enabled": "true"])
+
+        #expect(!result.isSuccess)
+        #expect(!key.keyEvents.contains(AccessibilityChannel.trackMuteKeyCode))
+        let obj = try #require(object(result.message))
+        #expect(obj["state"] as? String == "C")
+        #expect(obj["input_source_id"] as? String == FakeKeyCommandTIS.korean)
+        let hint = try #require(obj["hint"] as? String)
+        #expect(hint.contains(FakeKeyCommandTIS.korean))
+        #expect(tis.current == FakeKeyCommandTIS.korean)
+    }
+
+    @Test("a key that is never observed names the active input source in the error")
+    func exhaustedErrorNamesTheSource() async throws {
+        let f = makeToggleFixture()
+        let tis = FakeKeyCommandTIS(current: FakeKeyCommandTIS.korean)
+        let key = KeyMouseRecorder() // never flips
+        let channel = makeChannel(f, keyRuntime: keyRuntime(key, tis: tis))
+
+        let result = await channel.execute(operation: "track.set_mute", params: ["index": "0", "enabled": "true"])
+
+        let obj = try #require(object(result.message))
+        #expect(obj["error"] as? String == "ax_write_failed")
+        #expect(obj["input_source_id"] as? String == FakeKeyCommandTIS.korean)
+        let switched = try #require(obj["input_source_switched"] as? Bool)
+        #expect(switched)
+        let hint = try #require(obj["hint"] as? String)
+        #expect(hint.contains("Key command not observed"))
+        #expect(hint.contains("active input source \(FakeKeyCommandTIS.korean)"))
+        #expect(tis.current == FakeKeyCommandTIS.korean)
+    }
+
+    // MARK: Review round 1 (IME-01, IME-02, IME-03)
+
+    @Test("IME-01: focus moving into a text field during the layout wait posts no key")
+    func focusMovedDuringWaitPostsNothing() async throws {
+        let f = makeToggleFixture()
+        let tis = FakeKeyCommandTIS(current: FakeKeyCommandTIS.korean)
+        let textField = f.builder.element(9500)
+        f.builder.setAttribute(textField, kAXRoleAttribute as String, kAXTextFieldRole as String)
+        var moved = false
+        tis.onSettle = {
+            guard !moved else { return }
+            moved = true
+            f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, textField)
+        }
+        let key = KeyMouseRecorder()
+        let channel = makeChannel(f, keyRuntime: keyRuntime(key, tis: tis))
+
+        let result = await channel.execute(operation: "track.set_mute", params: ["index": "0", "enabled": "true"])
+
+        #expect(!result.isSuccess)
+        #expect(key.keyEvents.isEmpty)
+        #expect(object(result.message)?["error"] as? String == "unsafe_focus_for_synthetic_key")
+        #expect(tis.current == FakeKeyCommandTIS.korean)
+    }
+
+    @Test("IME-01: a read-back that arrives during the next attempt's wait toggles exactly once")
+    func lateReadbackDuringWaitTogglesOnce() async throws {
+        let f = makeToggleFixture()
+        let tis = FakeKeyCommandTIS(current: FakeKeyCommandTIS.korean)
+        var settles = 0
+        // Waits: before attempt 1's post, after it, then before attempt 2's post. The first key's
+        // toggle publishes in that third wait.
+        tis.onSettle = {
+            settles += 1
+            if settles == 3 { f.builder.setAttribute(f.mute[0], kAXValueAttribute as String, 1) }
+        }
+        let key = KeyMouseRecorder()
+        let channel = makeChannel(f, keyRuntime: keyRuntime(key, tis: tis))
+
+        let result = await channel.execute(operation: "track.set_mute", params: ["index": "0", "enabled": "true"])
+
+        #expect(result.isSuccess, "\(result.message)")
+        #expect(key.keyEvents.filter { $0 == AccessibilityChannel.trackMuteKeyCode }.count == 1)
+        let muted = try #require(boolValue(f, f.mute[0]))
+        #expect(muted)
+        #expect(tis.current == FakeKeyCommandTIS.korean)
+    }
+
+    @Test("IME-02: a landed toggle whose restore fails is State A with input_source_restore_failed")
+    func landedToggleReportsFailedRestore() async throws {
+        let f = makeToggleFixture()
+        let tis = FakeKeyCommandTIS(current: FakeKeyCommandTIS.korean)
+        tis.restoreFails = true
+        let key = KeyMouseRecorder()
+        key.onKeyEvent = { _ in f.builder.setAttribute(f.mute[0], kAXValueAttribute as String, 1) }
+        let channel = makeChannel(f, keyRuntime: keyRuntime(key, tis: tis))
+
+        let result = await channel.execute(operation: "track.set_mute", params: ["index": "0", "enabled": "true"])
+
+        #expect(result.isSuccess, "\(result.message)")
+        let obj = try #require(object(result.message))
+        #expect(obj["state"] as? String == "A")
+        let failed = try #require(obj["input_source_restore_failed"] as? Bool)
+        #expect(failed)
+        #expect(obj["input_source_before"] as? String == FakeKeyCommandTIS.korean)
+        #expect(obj["input_source_after"] as? String == FakeKeyCommandTIS.abc)
+    }
+
+    @Test("IME-02: an unmatched toggle whose restore fails stops after one key and forbids fallback")
+    func unmatchedToggleStopsOnFailedRestore() async throws {
+        let f = makeToggleFixture()
+        let tis = FakeKeyCommandTIS(current: FakeKeyCommandTIS.korean)
+        tis.restoreFails = true
+        let key = KeyMouseRecorder() // never flips
+        let channel = makeChannel(f, keyRuntime: keyRuntime(key, tis: tis))
+
+        let result = await channel.execute(operation: "track.set_mute", params: ["index": "0", "enabled": "true"])
+
+        #expect(!result.isSuccess)
+        #expect(key.keyEvents.count == 1)
+        let obj = try #require(object(result.message))
+        let failed = try #require(obj["input_source_restore_failed"] as? Bool)
+        #expect(failed)
+        let unsafe = try #require(obj["fallback_unsafe"] as? Bool)
+        #expect(unsafe)
+        #expect(obj["input_source_before"] as? String == FakeKeyCommandTIS.korean)
+        #expect(HonestContract.isFallbackUnsafeStateC(result.message))
+    }
+
+    @Test("IME-03: arm-setup verification sends the chord through the same switch as tracks.arm")
+    func armSetupVerifyUnderKoreanIsVerified() throws {
+        let f = makeToggleFixture()
+        let arm = f.arm[0]
+        let tis = FakeKeyCommandTIS(current: FakeKeyCommandTIS.korean)
+        let key = KeyMouseRecorder()
+        var sources: [String?] = []
+        // A Latin binding: the chord toggles record-enable only when it reaches Logic under ABC.
+        key.onFlaggedKey = { code, _ in
+            sources.append(tis.current)
+            guard code == 14, tis.current == FakeKeyCommandTIS.abc else { return }
+            let armedNow = (f.builder.attributeValue(arm, kAXValueAttribute as String) as? NSNumber)?.intValue == 1
+            f.builder.setAttribute(arm, kAXValueAttribute as String, armedNow ? 0 : 1)
+        }
+        let (logic, _, proc) = armVerifyRuntimes(f, key: key)
+        let result = AccessibilityChannel.armSetupVerify(
+            keyCode: 14, modifiers: [.maskControl, .maskShift],
+            runtime: logic, keyRuntime: keyRuntime(key, tis: tis), processRuntime: proc
+        )
+        #expect(result == .verified)
+        #expect(!sources.isEmpty)
+        #expect(sources.allSatisfy { $0 == FakeKeyCommandTIS.abc })
+        #expect(tis.current == FakeKeyCommandTIS.korean)
+    }
+
+    @Test("IME-08: a toggle that publishes in the retry gap is landed even when the next source read fails")
+    func toggleInRetryGapBeatsAFailedSourceRead() async throws {
+        let f = makeToggleFixture()
+        let tis = FakeKeyCommandTIS(current: FakeKeyCommandTIS.korean)
+        let key = KeyMouseRecorder() // the key itself never flips the value
+        let base = keyRuntime(key, tis: tis)
+        final class Flag: @unchecked Sendable { var value = false }
+        let published = Flag()
+        let runtime = AXMouseHelper.Runtime(
+            postMouseEvent: base.postMouseEvent,
+            postKeyEvent: base.postKeyEvent,
+            postUnicodeScalar: base.postUnicodeScalar,
+            sleepMicros: { micros in
+                // The retry gap after the first key: its toggle publishes, and TIS stops reading.
+                if micros == AccessibilityChannel.syntheticKeyRetrySettleMicros, !key.keyEvents.isEmpty, !published.value {
+                    published.value = true
+                    f.builder.setAttribute(f.mute[0], kAXValueAttribute as String, 1)
+                    tis.readFails = true
+                }
+            },
+            postFlaggedKeyEvent: base.postFlaggedKeyEvent,
+            prepareMouseClick: base.prepareMouseClick,
+            inputSource: base.inputSource
+        )
+        let channel = makeChannel(f, keyRuntime: runtime)
+
+        let result = await channel.execute(operation: "track.set_mute", params: ["index": "0", "enabled": "true"])
+
+        #expect(published.value)
+        #expect(result.isSuccess, "\(result.message)")
+        #expect(object(result.message)?["state"] as? String == "A")
+        #expect(key.keyEvents.count == 1)
+    }
+}
+

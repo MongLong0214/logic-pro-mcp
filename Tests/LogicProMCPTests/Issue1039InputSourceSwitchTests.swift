@@ -485,6 +485,8 @@ enum FailedRestore: String, CaseIterable, Sendable {
             "select:\(abcID)",
             "read:\(abcID)",
             "settle",
+            // 2026-12-08 review: the switched layout is read again directly before the post.
+            "read:\(abcID)",
             "post:\(shortcut.keyCode)",
             "settle",
             "select:\(koreanID)",

@@ -1,0 +1,65 @@
+{
+ "schema": 3,
+ "id": "2026-12-08-key-commands-under-2set-korean",
+ "date": "2026-12-08",
+ "subject": "Track mute, solo and arm key commands under the 2-Set Korean input source on Logic 13",
+ "question": "With 2-Set Korean selected, do track.set_mute, track.set_solo and track.set_arm reach State A through the key-command rung, and does selecting ABC only around each key and its read-back make them land while leaving 2-Set Korean selected?",
+ "verdict": "partial",
+ "issues": [],
+ "surface": "arrange.track_headers",
+ "host": {
+  "app": "Logic Pro",
+  "version": "13.0",
+  "build": "7801",
+  "locale": "ko-KR",
+  "os": "macOS 26.3 (25D125)"
+ },
+ "reverify": {
+  "kind": "harness",
+  "command": "python3 Scripts/observations/track-key-commands-under-input-source.py <LogicProMCP> out.json <select-input-source> com.apple.inputmethod.Korean.2SetKorean mute:true mute:false solo:true solo:false arm:true arm:false",
+  "expected": "With a disposable QualFixtureR11 copy in front and 2-Set Korean selected, every call returns State A with action keyboard-mute, keyboard-solo or keyboard-arm, and the input source reads com.apple.inputmethod.Korean.2SetKorean after every call. Run it inside a GUI session with Logic frontmost; build the selector from Scripts/observations/select-input-source.swift.",
+  "cost": "A disposable fixture copy closed without saving; about one minute per run; restore com.apple.keylayout.ABC afterwards."
+ },
+ "depends": [
+  "Sources/LogicProMCP/Channels/KeyCommandInputSource.swift:KeyCommandInputSource.withKeyCommandLayout",
+  "Sources/LogicProMCP/Channels/AccessibilityChannel+Tracks.swift:AccessibilityChannel.trackToggleLadder",
+  "Sources/LogicProMCP/Channels/ChannelRouter.swift:ChannelRouter.route"
+ ],
+ "evidence": [
+  "evidence/2026-12-08-key-commands-under-2set-korean.runs.json"
+ ],
+ "method": "QualFixtureR11 copied with ditto and opened with open -a; track 1 driven through logic_tracks by a real MCP client over stdio, inside the Aqua tmux. The input source was set with TISSelectInputSource from a separate process and read before and after every call. origin/main dc1d89af (the v3.20.2 release binary; no source differs) against this branch's debug and release builds. A standalone probe posting keycode 46 to the HID tap (plain, with the Unicode string m, after a switch to ABC, and both) changed nothing in any mode, so the probe could not answer and is not used.",
+ "observations": [
+  {
+   "what": "origin/main, runs started after Logic had handled keys under 2-Set Korean (main-before2, main-before3, main-beforearm)",
+   "result": "mute:true, solo:true and arm:true returned State C channels_exhausted in 6 of 6 calls, hint 'No keyboard shortcut mapped for: track.set_mute' (or set_solo, set_arm); the false calls were no-ops"
+  },
+  {
+   "what": "origin/main, runs started right after the source had been changed by another process (main-run1-after-source-change, main-final)",
+   "result": "12 of 12 calls returned State A through the key rungs"
+  },
+  {
+   "what": "this branch with only plain letters switched (fixdebug-letters-only, 3 runs)",
+   "result": "mute and solo on and off State A in 12 of 12; arm:true (Control-Shift-E) State C with 'Key command not observed after 3 key post(s); active input source com.apple.inputmethod.Korean.2SetKorean' in 3 of 3"
+  },
+  {
+   "what": "this branch with Control chords switched on the track path (fixdebug 3 runs, fixrelease 3 runs)",
+   "result": "36 of 36 calls State A with keyboard-mute, keyboard-solo or keyboard-arm"
+  },
+  {
+   "what": "input source after each call, all 79 calls",
+   "result": "com.apple.inputmethod.Korean.2SetKorean after every one"
+  }
+ ],
+ "conclusion": "Under 2-Set Korean the bare m and s keys and the Control-Shift-E chord posted by the track ladder did not run their key commands in 6 of 6 enable calls on origin/main once Logic had handled keys under that source, and the reply named CGEvent's missing shortcut instead of the cause. Selecting ABC for each key and its read-back and selecting 2-Set Korean back afterwards gave State A in 36 of 36 mute and solo calls and 12 of 12 arm calls after the Control-chord change, with 2-Set Korean read as selected after all 79 calls.",
+ "limits": [
+  "One Logic 13.0 build 7801 host, ko-KR, one fixture, track 1 only. Japanese and Chinese input methods were not measured.",
+  "origin/main's outcome depends on a Logic state that was not identified: it passed 12 of 12 calls in the two runs that started right after the source was changed by another process, and failed 6 of 6 enable calls in the three runs that started after Logic had handled keys under 2-Set Korean. The fix was measured from the failing state (fixdebug runs followed main-beforearm's failures) and from the state after its own runs.",
+  "The input source is read through TIS from this process. Whether Logic's own text input context returns to 2-Set Korean before the user's next keystroke was not observed; the main-final pass suggests Logic may keep the ABC behaviour until some later event.",
+  "The Mixer reveal key (X) and the CGEvent channel's letter shortcuts go through the same helper but were not driven live here."
+ ],
+ "supersedes": null,
+ "canon_not_applicable": {
+  "reason": "This record measures whether key commands take effect under an input source. It adds no Apple label vocabulary and claims no string-corpus value."
+ }
+}

@@ -38,6 +38,8 @@ extension AccessibilityChannel {
         /// hide it again.
         var mixerChildrenUnread = false
         var windowUnavailable = false
+        /// How the reveal key X met the input source: nil when no key was attempted.
+        var keyInputSource: KeyInputSourceReport?
 
         static func notRevealed(windowUnavailable: Bool = false) -> Self {
             .init(attempted:false, alreadyVisible:false, strategies:[], menuItemFound:false,
@@ -172,7 +174,41 @@ extension AccessibilityChannel {
     static func defaultGetPluginInventory(
         params: [String: String],
         runtime: AXLogicProElements.Runtime = .production,
-        revealMixer: MixerRevealAction = ensureMixerAreaVisibleForInventory
+        revealMixer: @escaping MixerRevealAction = ensureMixerAreaVisibleForInventory
+    ) async -> ChannelResult {
+        // 2026-12-08 review IME-02: every reply of a call whose reveal posted (or refused) the key X
+        // says how it met the input source, including a restore that did not read back.
+        let keyReport = KeyReportBox()
+        let result = await inventoryReply(params: params, runtime: runtime, revealMixer: { runtime in
+            let revealed = await revealMixer(runtime)
+            keyReport.value = revealed.result.keyInputSource
+            return revealed
+        })
+        guard let extras = keyReport.value?.extras else { return result }
+        return mergingInventoryExtras(extras, into: result)
+    }
+
+    /// Adds `extras` to a reply whether it succeeded or failed; a reply that is not a JSON object
+    /// is returned as it was.
+    static func mergingInventoryExtras(_ extras: [String: Any], into result: ChannelResult) -> ChannelResult {
+        func merged(_ raw: String) -> String {
+            guard var object = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any]
+            else { return raw }
+            for (key, value) in extras { object[key] = value }
+            guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
+                  let text = String(data: data, encoding: .utf8) else { return raw }
+            return text
+        }
+        switch result {
+        case let .success(raw): return .success(merged(raw))
+        case let .error(raw): return .error(merged(raw))
+        }
+    }
+
+    private static func inventoryReply(
+        params: [String: String],
+        runtime: AXLogicProElements.Runtime,
+        revealMixer: MixerRevealAction
     ) async -> ChannelResult {
         let operation = "logic_plugins.get_inventory"
         guard let trackRaw = params["track"] ?? params["track_index"] ?? params["index"],
@@ -449,12 +485,16 @@ extension AccessibilityChannel {
         let postKeyEvent: @Sendable (CGKeyCode, CGEventFlags, pid_t) -> Bool
         let pressEscape: @Sendable () -> Void
         let raiseMixerWindow: @Sendable () -> Bool
+        /// The layout switch the reveal key X goes through. `.unswitched` by default, so a test's
+        /// actuators never select a real input source.
+        var keyInputSource: KeyCommandInputSource = .unswitched
 
         static let production = Self(
             activateLogic: { ProcessUtils.Runtime.production.activateLogicPro() },
             postKeyEvent: { CGEventChannel.Runtime.production.postKeyEvent($0, $1, $2) },
             pressEscape: { AXMouseHelper.pressEscape() },
-            raiseMixerWindow: { forceMixerWindowFront() }
+            raiseMixerWindow: { forceMixerWindowFront() },
+            keyInputSource: .production
         )
     }
 
@@ -464,9 +504,68 @@ extension AccessibilityChannel {
         await ensureMixerAreaVisibleForInventory(runtime: runtime, actuators: .production)
     }
 
+    /// How the Mixer reveal key met the input source (2026-12-08 review IME-02): the source it was
+    /// posted under and whether the user's source read back afterwards, or why it was refused.
+    struct KeyInputSourceReport: Sendable {
+        var switched = false
+        var before: String?
+        var switchedTo: String?
+        var restored: Bool?
+        var after: String?
+        var refusedBecause: String?
+
+        init(posting: KeyCommandInputSource.Posting) {
+            switch posting {
+            case .notALetter: break
+            case let .asciiSource(id): before = id
+            case let .switched(originalID, layoutID, restore):
+                switched = true
+                before = originalID
+                switchedTo = layoutID
+                restored = restore.restored
+                after = KeyCommandInputSource.name(restore.after)
+            }
+        }
+
+        init(refusal: KeyCommandInputSource.Refusal) {
+            before = KeyCommandInputSource.name(refusal.source)
+            refusedBecause = refusal.failure ?? "input_source_unreadable"
+            if let restore = refusal.restore {
+                restored = restore.restored
+                after = KeyCommandInputSource.name(restore.after)
+            }
+        }
+
+        /// Reply fields; `input_source_restore_failed` whenever the user's source did not read back.
+        var extras: [String: Any] {
+            var out: [String: Any] = ["mixer_reveal_key_input_source_switched": switched]
+            if let before { out["mixer_reveal_key_input_source_before"] = before }
+            if let switchedTo { out["mixer_reveal_key_input_source_switched_to"] = switchedTo }
+            if let restored { out["mixer_reveal_key_input_source_restored"] = restored }
+            if let after { out["mixer_reveal_key_input_source_after"] = after }
+            if let refusedBecause { out["mixer_reveal_key_refused_because"] = refusedBecause }
+            if restored == false { out["input_source_restore_failed"] = true }
+            return out
+        }
+    }
+
+    private final class KeyReportBox: @unchecked Sendable { var value: KeyInputSourceReport? }
+
     static func ensureMixerAreaVisibleForInventory(
         runtime: AXLogicProElements.Runtime,
         actuators: MenuClickActuators
+    ) async -> (mixer: AXUIElement?, result: MixerRevealResult) {
+        let keyReport = KeyReportBox()
+        var revealed = await ensureMixerAreaVisibleForInventory(
+            runtime: runtime, actuators: actuators, keyReport: keyReport)
+        revealed.result.keyInputSource = keyReport.value
+        return revealed
+    }
+
+    private static func ensureMixerAreaVisibleForInventory(
+        runtime: AXLogicProElements.Runtime,
+        actuators: MenuClickActuators,
+        keyReport: KeyReportBox
     ) async -> (mixer: AXUIElement?, result: MixerRevealResult) {
         if let found = mixerWithoutReveal(runtime: runtime) {
             return found
@@ -545,9 +644,21 @@ extension AccessibilityChannel {
 
         // Strategy 2 (fallback): cgevent key-7 (View > Show Mixer default key).
         var keySent = false
-        if windowCurrent(), let pid = runtime.logicProPID(),
-           actuators.postKeyEvent(7, [], pid) {
-            keySent = true
+        if windowCurrent(), let pid = runtime.logicProPID() {
+            // X is a plain letter: it goes out through the shared layout switch, and the window is
+            // read again inside it, directly in front of the post (2026-12-08 review IME-01).
+            switch actuators.keyInputSource.withKeyCommandLayout(keyCode: 7, flags: [], settleAfter: { $0 }, {
+                guard windowCurrent() else { return false }
+                return actuators.postKeyEvent(7, [], pid)
+            }) {
+            case let .posted(sent, posting):
+                keySent = sent
+                keyReport.value = KeyInputSourceReport(posting: posting)
+            case let .refused(refusal):
+                keyReport.value = KeyInputSourceReport(refusal: refusal)
+            }
+        }
+        if keySent {
             strategies.append("cgevent_x")
             let polled = await pollMixerAreaVisible(runtime: runtime, timeoutMs: mixerRevealPollTimeoutMs,
                 in:window, permittingObservation:windowCurrent)
