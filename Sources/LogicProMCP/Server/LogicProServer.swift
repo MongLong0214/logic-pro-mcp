@@ -76,6 +76,8 @@ struct LogicProServerRuntimeOverrides: @unchecked Sendable {
     var stopPoller: (@Sendable () async -> Void)?
     var stopChannels: (@Sendable () async -> Void)?
     var stopPorts: (@Sendable () async -> Void)?
+    /// Replaces the stdio transport of the production `serve` path, so a test can drive that path.
+    var makeTransport: (@Sendable () -> any Transport)?
 }
 
 /// Internal lifecycle plan executed serially by the server startup path.
@@ -207,6 +209,16 @@ final class LogicMutationGate: @unchecked Sendable {
         defer { lock.unlock() }
         guard activeOperation != nil, acquiredAt != nil else { return false }
         return !isReclaimableLocked(now: now)
+    }
+
+    /// The operation that holds the gate and is still entitled to it, or nil. Same rule as
+    /// `isHeldByEntitledHolder`; used by the client-disconnect shutdown to let a write that is
+    /// already under way reach its end before the process exits (#1565).
+    func entitledHolderOperation(now: Date = Date()) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard activeOperation != nil, acquiredAt != nil, !isReclaimableLocked(now: now) else { return nil }
+        return activeOperation
     }
 
     /// Whether the current holder could be taken from. Callers must hold `lock`.
@@ -1727,6 +1739,11 @@ actor LogicProServer {
         await resourceNotifier.reset()
     }
 
+    /// The mutating operation still under way, if any (#1565 disconnect drain).
+    nonisolated func inFlightMutation() -> String? {
+        mutationGate.entitledHolderOperation()
+    }
+
     func startProtocolProbe(
         transport: any Transport,
         dialogPresent: @escaping @Sendable () -> Bool = { false }
@@ -1834,9 +1851,18 @@ actor LogicProServer {
                     // responses can never interleave/corrupt the newline-
                     // delimited stream (the SDK StdioTransport's reentrant
                     // partial-write retry allows that under concurrency).
-                    let transport = SerializedStdioTransport()
+                    // #1565: the transport reports a client that is gone, so the process exits
+                    // instead of polling Logic for days as an orphan (see ClientDisconnect).
+                    let transport: any Transport = self.runtimeOverrides?.makeTransport?()
+                        ?? SerializedStdioTransport(onPeerGone: { ClientDisconnect.report($0) },
+                                                    responseLedger: ClientDisconnect.responses)
                     try await server.start(transport: transport)
                     await server.waitUntilCompleted()
+                    // The end of the input is not the end of the work: replies may still be owed
+                    // and a mutation may hold the gate. When the entry point owns teardown, the
+                    // runtime plan's own stop sequence must not run under that drain (#1565
+                    // review STDIO-002), so this waits for the process exit instead of returning.
+                    if ClientDisconnect.ownsTeardown { await ClientDisconnect.parkUntilExit() }
                 }
             },
             stopPoller: {
