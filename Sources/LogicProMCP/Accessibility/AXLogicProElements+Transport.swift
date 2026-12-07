@@ -34,7 +34,7 @@ extension AXLogicProElements {
         // siblings. Use its viewport census bound; an unvisited subtree still refuses.
         guard case .success(let containers) = completeControlBarCensus(
             of: window,
-            matching: [kAXGroupRole as String, kAXToolbarRole as String],
+            matching: controlBarCandidateRoles,
             terminalRoles: [kAXButtonRole as String],
             maxDepth: 32,
             runtime: runtime.ax,
@@ -490,6 +490,7 @@ extension AXLogicProElements {
                 of: window, role: kAXGroupRole, maxDepth: 32, runtime: runtime,
                 requiresCompleteTraversal: true, batchingRoleAndChildren: true,
                 deduplicatingElements: true,
+                alsoMatching: controlBarCandidateRoles,
                 terminalRoles: [kAXButtonRole as String], leafRoles: controlBarCensusLeafRoles,
                 readingAbortDetail: true,
                 permittingRead: { ReadTimeline.tick(); return !Task.isCancelled },
@@ -539,7 +540,7 @@ extension AXLogicProElements {
                 let scalarPass = ReadTimeline.beginWalk("control_bar_census.scalar")
                 let scalar = completeControlBarCensus(
                     of: window,
-                    matching: [kAXGroupRole as String, kAXToolbarRole as String],
+                    matching: controlBarCandidateRoles,
                     terminalRoles: [kAXButtonRole as String],
                     maxDepth: 32,
                     runtime: runtime,
@@ -668,6 +669,10 @@ extension AXLogicProElements {
         // Exactly one, or nothing. Two bars that both hold transport controls is a tree this code
         // has never seen and must not guess about; the callers all fail closed on nil.
         guard !Task.isCancelled else { return nil }
+        // #1677 review: two qualifying bars is an ambiguity, not an absence, so it refuses and
+        // can never authorize the legacy fallback.
+        let candidates = withControls.isEmpty ? labelled : withControls
+        if candidates.count > 1 { return refusedControlBar("ambiguous_control_bar") }
         return controlBarCandidate(labelled: labelled, withControls: withControls)
     }
 
@@ -684,6 +689,10 @@ extension AXLogicProElements {
     /// Pruning at AXRow instead was measured and dropped: 62 s batched, 2.7 s scalar per read with
     /// the Browser open.
     static let controlBarCensusLeafRoles: Set<String> = AXHelpers.contentTableRoles
+
+    /// #1677 review: the one candidate rule for every Control Bar census (batched, scalar retry,
+    /// strict transport activity): an AXGroup or AXToolbar at any depth.
+    static let controlBarCandidateRoles: Set<String> = [kAXGroupRole as String, kAXToolbarRole as String]
 
     static func completeControlBarCensus(
         of root: AXUIElement,

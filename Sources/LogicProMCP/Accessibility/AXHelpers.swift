@@ -946,6 +946,7 @@ enum AXHelpers {
         requiresCompleteTraversal: Bool = false,
         batchingRoleAndChildren: Bool = false,
         deduplicatingElements: Bool = false,
+        alsoMatching: Set<String> = [],
         terminalRoles: Set<String> = [],
         leafRoles: Set<String> = [],
         readingAbortDetail: Bool = false,
@@ -1028,7 +1029,7 @@ enum AXHelpers {
                            leafRoles.contains(leaf) {
                             observingRole(child, leaf)
                             guard permittingRead() else { return .failure(.init(raw: AXError.cannotComplete.rawValue)) }
-                            if leaf == role { hits.append(child) }
+                            if leaf == role || alsoMatching.contains(leaf) { hits.append(child) }
                             continue
                         }
                         let childrenRead = getNonHelpAttributes(child, [kAXChildrenAttribute as String],
@@ -1080,7 +1081,7 @@ enum AXHelpers {
                         }
                     } else { descendants = [] }
                     guard permittingRead() else { return .failure(.init(raw: AXError.cannotComplete.rawValue)) }
-                    if actualRole == role { hits.append(child) }
+                    if actualRole == role || actualRole.map(alsoMatching.contains) == true { hits.append(child) }
                     if readsChildren { observingChildren(child, descendants) }
                     // A leaf role's subtree is not searched (see the caller for why that is safe).
                     if let actualRole, leafRoles.contains(actualRole) { continue }

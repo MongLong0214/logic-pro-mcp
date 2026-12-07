@@ -16,9 +16,11 @@ enum ControlBarCensusProbe {
         var aborts: [AXHelpers.CensusAbort] = []
         var nodes = AXHelpers.ElementIdentitySet()
 
+        /// #1677 review: the edge the walk took, not the first listing. A child's parent is the
+        /// latest listing of it before the walk entered it; once entered, it stays fixed.
         func observeChildren(_ parent: AXUIElement, _ children: [AXUIElement]) {
-            for (index, child) in children.enumerated()
-            where !parents.contains(where: { CFEqual($0.child, child) }) {
+            for (index, child) in children.enumerated() where !nodes.contains(child) {
+                parents.removeAll { CFEqual($0.child, child) }
                 parents.append((child, parent, index))
             }
         }
@@ -69,6 +71,7 @@ enum ControlBarCensusProbe {
             "pass": name,
             "steps": tracker.steps,
             "distinct_elements_with_role_read": tracker.nodes.count,
+            "role_reads": tracker.roles.count,
             "duration_ms": ReadTimeline.ms(from: started, to: DispatchTime.now().uptimeNanoseconds),
         ]
         switch result {
@@ -125,7 +128,9 @@ enum ControlBarCensusProbe {
                     AXHelpers.censusDescendantResult(
                         of: window, role: kAXGroupRole, maxDepth: 32, runtime: runtime,
                         requiresCompleteTraversal: true, batchingRoleAndChildren: true,
-                        deduplicatingElements: true,
+                        // The release comparison repeats a repeated handle, as 3.20.2's loop did.
+                        deduplicatingElements: pruned,
+                        alsoMatching: pruned ? AXLogicProElements.controlBarCandidateRoles : [],
                         terminalRoles: pruned ? [kAXButtonRole as String] : [],
                         leafRoles: pruned ? AXLogicProElements.controlBarCensusLeafRoles : [],
                         readingAbortDetail: true,

@@ -485,7 +485,13 @@ extension AccessibilityChannel {
             ))
         }
 
-        if let slider = AXLogicProElements.findTempoSlider(runtime: runtime) {
+        // #1677 review: a refused Control Bar lookup (ambiguous, cut off, unreadable) is not "no
+        // slider"; it must not open the keyboard route either.
+        let tempoLookup = AXLogicProElements.tempoSliderLookup(runtime: runtime)
+        if case .refused(let reason) = tempoLookup {
+            return controlBarRefusal(operation: "transport.set_tempo", reason: reason)
+        }
+        if let slider = tempoLookup.element {
             guard let position = AXHelpers.getPosition(slider, runtime: runtime.ax),
                   let size = AXHelpers.getSize(slider, runtime: runtime.ax) else {
                 // This slider exposes no geometry, so the value is written directly and there is no
