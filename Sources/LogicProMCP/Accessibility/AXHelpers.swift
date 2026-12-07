@@ -74,6 +74,61 @@ enum AXHelpers {
             self.helpReadsAreGuarded = helpReadsAreGuarded
         }
 
+        /// #1565 review: the same runtime, except that once the current task is cancelled no
+        /// native request is made: reads answer "not read" (nil, empty, or cannotComplete) and
+        /// writes answer "not done". Every recursive walker that reads through it therefore stops
+        /// issuing requests at its next step, without each walker carrying its own check.
+        func stoppingWhenCancelled() -> Runtime {
+            let base = self
+            let gone = AXStatusError(raw: AXError.cannotComplete.rawValue)
+            let attributeValue: @Sendable (AXUIElement, String) -> AnyObject? = {
+                Task.isCancelled ? nil : base.attributeValue($0, $1)
+            }
+            let attributeIsSettable: @Sendable (AXUIElement, String) -> Bool? = {
+                Task.isCancelled ? nil : base.attributeIsSettable($0, $1)
+            }
+            let setAttributeValue: @Sendable (AXUIElement, String, CFTypeRef) -> Bool = {
+                Task.isCancelled ? false : base.setAttributeValue($0, $1, $2)
+            }
+            let children: @Sendable (AXUIElement) -> [AXUIElement] = { Task.isCancelled ? [] : base.children($0) }
+            let performAction: @Sendable (AXUIElement, String) -> Bool = {
+                Task.isCancelled ? false : base.performAction($0, $1)
+            }
+            let childCount: @Sendable (AXUIElement) -> Int? = { Task.isCancelled ? nil : base.childCount($0) }
+            let actionNames: @Sendable (AXUIElement) -> [String] = { Task.isCancelled ? [] : base.actionNames($0) }
+            var actionNamesResult: (@Sendable (AXUIElement) -> Result<[String], AXStatusError>)?
+            if let read = base.actionNamesResult {
+                actionNamesResult = { Task.isCancelled ? .failure(gone) : read($0) }
+            }
+            // Always supplied: a nil seam would fall through to the native read unguarded.
+            let childrenResult: @Sendable (AXUIElement) -> Result<[AXUIElement], AXStatusError> = {
+                Task.isCancelled ? .failure(gone) : AXHelpers.childrenResult($0, runtime: base)
+            }
+            var attributeValueResult: (@Sendable (AXUIElement, String) -> Result<AnyObject?, AXStatusError>)?
+            if let read = base.attributeValueResult {
+                attributeValueResult = { Task.isCancelled ? .failure(gone) : read($0, $1) }
+            }
+            var performActionResult: (@Sendable (AXUIElement, String) -> Result<Void, AXStatusError>)?
+            if let act = base.performActionResult {
+                performActionResult = { Task.isCancelled ? .failure(gone) : act($0, $1) }
+            }
+            var elementAtPosition: (@Sendable (AXUIElement, CGPoint) -> Result<AXUIElement?, AXStatusError>)?
+            if let read = base.elementAtPosition {
+                elementAtPosition = { Task.isCancelled ? .failure(gone) : read($0, $1) }
+            }
+            var attributeValuesResult: (@Sendable (AXUIElement, [String]) -> Result<[AnyObject], AXStatusError>)?
+            if let read = base.attributeValuesResult {
+                attributeValuesResult = { Task.isCancelled ? .failure(gone) : read($0, $1) }
+            }
+            return Runtime(
+                axApp: base.axApp, attributeValue: attributeValue, attributeIsSettable: attributeIsSettable,
+                setAttributeValue: setAttributeValue, children: children, performAction: performAction,
+                childCount: childCount, actionNames: actionNames, actionNamesResult: actionNamesResult,
+                childrenResult: childrenResult, attributeValueResult: attributeValueResult,
+                performActionResult: performActionResult, elementAtPosition: elementAtPosition,
+                attributeValuesResult: attributeValuesResult, helpReadsAreGuarded: base.helpReadsAreGuarded)
+        }
+
         static let production = Runtime(
             axApp: { pid in
                 let element = AXUIElementCreateApplication(pid)
@@ -817,12 +872,24 @@ enum AXHelpers {
     /// `completed: false`. `attribute` is the AX attribute whose read failed (or the bound that
     /// was hit); `error` is `AXStatusError.diagnosticLabel`; `role`/`subrole` are read only on this
     /// path and stay nil when unreadable; `depth` is 1 for the root's children.
-    struct CensusAbort: Sendable, Equatable {
+    struct CensusAbort: @unchecked Sendable {
         let attribute: String
         let error: String
         let role: String?
         let subrole: String?
         let depth: Int
+        /// The element the pass stopped on, and the edge that led to it (#1565 review): the
+        /// parent and the element's index in the parent's AXChildren. Nil when the stop was at
+        /// the root itself.
+        var element: AXUIElement? = nil
+        var parent: AXUIElement? = nil
+        var childIndex: Int? = nil
+
+        func at(_ element: AXUIElement?, parent: AXUIElement?, index: Int?) -> CensusAbort {
+            var copy = self
+            copy.element = element; copy.parent = parent; copy.childIndex = index
+            return copy
+        }
     }
 
     /// Best-effort role/subrole of an element a census is about to refuse on. Diagnostic only.
@@ -839,6 +906,7 @@ enum AXHelpers {
            case .success(let value) = (getAttributeResult(element, kAXSubroleAttribute as String, runtime: runtime)
                as Result<String?, AXStatusError>) { subrole = value }
         return CensusAbort(attribute: attribute, error: error.diagnosticLabel, role: role, subrole: subrole, depth: depth)
+            .at(element, parent: nil, index: nil)
     }
 
     /// Every match, with the count, so a caller can refuse ambiguity instead of inheriting traversal
@@ -906,25 +974,30 @@ enum AXHelpers {
             switch childrenResult(element, runtime: runtime) {
             case .success(let children): rootChildren = children
             case .failure(let error) where error.isDefinitiveAbsence: rootChildren = []
-            case .failure(let error): return .failure(error)
+            case .failure(let error):
+                if requiresCompleteTraversal {
+                    observingAbort(CensusAbort(attribute: kAXChildrenAttribute as String, error: error.diagnosticLabel,
+                        role: nil, subrole: nil, depth: 0).at(element, parent: nil, index: nil))
+                }
+                return .failure(error)
             }
             guard permittingRead() else { return .failure(.init(raw: AXError.cannotComplete.rawValue)) }
             observingChildren(element, rootChildren)
-            func visit(_ children: [AXUIElement], remaining: Int) -> Result<Void, AXStatusError> {
+            func visit(_ children: [AXUIElement], parent: AXUIElement, remaining: Int) -> Result<Void, AXStatusError> {
                 guard remaining > 0 else {
-                    for child in children {
+                    for (index, child) in children.enumerated() {
                         guard permittingRead() else { return .failure(.init(raw: AXError.cannotComplete.rawValue)) }
                         guard visited?.contains(child) == true else {
                             if requiresCompleteTraversal {
                                 observingAbort(CensusAbort(attribute: "depth_bound", error: "unvisited_descendant",
-                                    role: nil, subrole: nil, depth: maxDepth + 1))
+                                    role: nil, subrole: nil, depth: maxDepth + 1).at(child, parent: parent, index: index))
                             }
                             return .failure(.init(raw: AXError.cannotComplete.rawValue))
                         }
                     }
                     return .success(())
                 }
-                for child in children {
+                for (index, child) in children.enumerated() {
                     if visited?.insert(child) == false {
                         guard permittingRead() else { return .failure(.init(raw: AXError.cannotComplete.rawValue)) }
                         continue
@@ -937,17 +1010,36 @@ enum AXHelpers {
                         // default census reports what it already holds and reads nothing more.
                         if observes && readingAbortDetail {
                             observingAbort(abortDiagnostic(child, attribute: attribute, error: error, depth: depth,
-                                knownRole: knownRole, runtime: runtime, permittingRead: permittingRead))
+                                knownRole: knownRole, runtime: runtime, permittingRead: permittingRead)
+                                .at(child, parent: parent, index: index))
                         } else if observes {
                             observingAbort(CensusAbort(attribute: attribute, error: error.diagnosticLabel,
-                                role: knownRole, subrole: nil, depth: depth))
+                                role: knownRole, subrole: nil, depth: depth).at(child, parent: parent, index: index))
                         }
                         return .failure(error)
                     }
-                    let reads = getNonHelpAttributes(child,
-                        readsChildren ? [kAXRoleAttribute as String, kAXChildrenAttribute as String]
-                            : [kAXRoleAttribute as String], runtime: runtime,
-                        permittingRead: permittingRead)
+                    let reads: [Result<AnyObject?, AXStatusError>]
+                    if readsChildren, !leafRoles.isEmpty {
+                        // #1565 review: the role decides whether the children are asked for at
+                        // all, so a table's or outline's AXChildren is never requested.
+                        let roleRead = getNonHelpAttributes(child, [kAXRoleAttribute as String],
+                            runtime: runtime, permittingRead: permittingRead)
+                        if case .success(.some(let raw)) = roleRead[0], let leaf = raw as? String,
+                           leafRoles.contains(leaf) {
+                            observingRole(child, leaf)
+                            guard permittingRead() else { return .failure(.init(raw: AXError.cannotComplete.rawValue)) }
+                            if leaf == role { hits.append(child) }
+                            continue
+                        }
+                        let childrenRead = getNonHelpAttributes(child, [kAXChildrenAttribute as String],
+                            runtime: runtime, permittingRead: permittingRead)
+                        reads = [roleRead[0], childrenRead[0]]
+                    } else {
+                        reads = getNonHelpAttributes(child,
+                            readsChildren ? [kAXRoleAttribute as String, kAXChildrenAttribute as String]
+                                : [kAXRoleAttribute as String], runtime: runtime,
+                            permittingRead: permittingRead)
+                    }
                     let actualRole: String?
                     switch reads[0] {
                     case .success(let value): actualRole = value as? String
@@ -992,11 +1084,11 @@ enum AXHelpers {
                     if readsChildren { observingChildren(child, descendants) }
                     // A leaf role's subtree is not searched (see the caller for why that is safe).
                     if let actualRole, leafRoles.contains(actualRole) { continue }
-                    if case .failure(let error) = visit(descendants, remaining: remaining - 1) { return .failure(error) }
+                    if case .failure(let error) = visit(descendants, parent: child, remaining: remaining - 1) { return .failure(error) }
                 }
                 return .success(())
             }
-            switch visit(rootChildren, remaining: maxDepth) {
+            switch visit(rootChildren, parent: element, remaining: maxDepth) {
             case .success: return .success(Census(element: hits.count == 1 ? hits[0] : nil,
                 candidates: hits.count, matches: hits))
             case .failure(let error): return .failure(error)

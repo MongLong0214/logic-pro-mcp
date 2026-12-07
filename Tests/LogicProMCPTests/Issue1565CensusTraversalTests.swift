@@ -248,6 +248,9 @@ struct Issue1565CensusTraversalTests {
         let bar = makeBar(builder, id: 156_216, role: kAXGroupRole as String)
         builder.setChildren(root, [bar])
         let base = builder.makeAXRuntime()
+        // The census itself now reads each role alone before its children (#1677 review), so
+        // only the later role-only read of this element, the direct-child recheck, fails.
+        let roleOnlyReads = Reads()
         let runtime = AXHelpers.Runtime(
             axApp: base.axApp, attributeValue: base.attributeValue,
             setAttributeValue: base.setAttributeValue, children: base.children,
@@ -255,7 +258,10 @@ struct Issue1565CensusTraversalTests {
             childrenResult: base.childrenResult, attributeValueResult: base.attributeValueResult,
             attributeValuesResult: { element, attributes in
                 if CFEqual(element, bar), attributes == [kAXRoleAttribute as String] {
-                    return .failure(.init(raw: AXError.invalidUIElement.rawValue))
+                    roleOnlyReads.batches.append(element)
+                    if roleOnlyReads.batches.count > 1 {
+                        return .failure(.init(raw: AXError.invalidUIElement.rawValue))
+                    }
                 }
                 return .success(attributes.map { attribute in
                     if attribute == kAXChildrenAttribute as String { return base.children(element) as NSArray }
@@ -263,6 +269,7 @@ struct Issue1565CensusTraversalTests {
                 })
             })
         #expect(AXLogicProElements.getControlBar(in: root, runtime: runtime) == nil)
+        #expect(roleOnlyReads.batches.count == 2)
     }
 
     @Test("a tempo slider in the first root does not resolve fallback windows")

@@ -380,6 +380,40 @@ extension AXLogicProElements {
         return bar
     }
 
+    /// #1565 review: why a Control Bar lookup refused (a census cutoff, or a read it could not
+    /// complete), so a transport read refuses with that reason. A plain nil would read as "no
+    /// Control Bar" and fall back to a legacy container, which can publish another element's
+    /// state as live.
+    final class ControlBarRefusal: @unchecked Sendable {
+        @TaskLocal static var current: ControlBarRefusal?
+        private(set) var reason: String?
+        func note(_ reason: String) { if self.reason == nil { self.reason = reason } }
+    }
+
+    static func refusedControlBar(_ reason: String) -> AXUIElement? {
+        ControlBarRefusal.current?.note(reason)
+        return nil
+    }
+
+    enum ControlBarResolution {
+        case found(AXUIElement)
+        /// The lookup completed and named no Control Bar; legacy discovery may run.
+        case absent
+        /// The lookup could not complete; nothing else may stand in for the bar.
+        case refused(String)
+
+        var element: AXUIElement? { if case .found(let bar) = self { return bar } else { return nil } }
+    }
+
+    static func controlBarResolution(runtime: Runtime = .production) -> ControlBarResolution {
+        let box = ControlBarRefusal()
+        let bar = ControlBarRefusal.$current.withValue(box) { getControlBar(runtime: runtime) }
+        if let bar { return .found(bar) }
+        if Task.isCancelled { return .refused("cancelled") }
+        if let reason = box.reason { return .refused(reason) }
+        return .absent
+    }
+
     /// #1565: set by the background poller around its cycle. The periodic transport read must not
     /// repeat the complete depth-32 window census on every tick (it walks Logic 13's whole Browser
     /// each time); it reads the control bar it already located. Client reads and write
@@ -479,10 +513,10 @@ extension AXLogicProElements {
                 switch children[0] {
                 case .success(.some(let raw)):
                     guard case .success(let observed) = AXHelpers.projectChildrenStatus(
-                        .success, raw) else { return nil }
+                        .success, raw) else { return refusedControlBar("window_children_malformed") }
                     directChildren = observed
                 case .success(.none): directChildren = []
-                case .failure: return nil
+                case .failure(let error): return refusedControlBar("window_children_unread:\(error.diagnosticLabel)")
                 }
                 var seen = AXHelpers.ElementIdentitySet()
                 for child in directChildren {
@@ -493,7 +527,7 @@ extension AXLogicProElements {
                         permittingRead: { !Task.isCancelled })
                     guard case .success(.some(let rawRole)) = reading[0],
                           CFGetTypeID(rawRole) == CFStringGetTypeID(),
-                          let role = rawRole as? String else { return nil }
+                          let role = rawRole as? String else { return refusedControlBar("window_child_role_unread") }
                     if role == kAXToolbarRole as String,
                        !matches.contains(where: { CFEqual($0, child) }) { matches.append(child) }
                 }
@@ -514,9 +548,12 @@ extension AXLogicProElements {
                     permittingRead: { ReadTimeline.tick(); return !Task.isCancelled },
                     observingAbort: { ReadTimeline.noteAbort($0) }
                 )
-                guard case .success(let observed) = scalar else {
+                let observed: AXHelpers.Census
+                switch scalar {
+                case .success(let value): observed = value
+                case .failure(let error):
                     ReadTimeline.endWalk(scalarPass, completed: false)
-                    return nil
+                    return refusedControlBar("control_bar_census_refused:\(error.diagnosticLabel)")
                 }
                 ReadTimeline.endWalk(scalarPass, completed: true)
                 census = observed
@@ -529,9 +566,12 @@ extension AXLogicProElements {
                 let description: String?
                 switch reading {
                 case .success(.some(let value)):
-                    guard CFGetTypeID(value) == CFStringGetTypeID(), let text = value as? String else { return nil }
+                    guard CFGetTypeID(value) == CFStringGetTypeID(), let text = value as? String else {
+                        return refusedControlBar("candidate_description_malformed")
+                    }
                     description = text
-                case .failure(let error) where !error.isDefinitiveAbsence: return nil
+                case .failure(let error) where !error.isDefinitiveAbsence:
+                    return refusedControlBar("candidate_description_unread:\(error.diagnosticLabel)")
                 default: description = nil
                 }
                 if AXLocalePolicy.controlBarGroupLabel.matches(description ?? "", mode: .exactStrict) {
@@ -579,7 +619,7 @@ extension AXLogicProElements {
                     runtime: runtime,
                     deduplicatingElements: false,
                     permittingRead: { !Task.isCancelled }
-                ) else { return nil }
+                ) else { return refusedControlBar("control_bar_controls_census_refused") }
                 controls = observed
             }
             var holdsTransportControl = false
@@ -620,7 +660,9 @@ extension AXLogicProElements {
                     holdsTransportControl = true
                 }
             }
-            if !holdsTransportControl && unreadControlMetadata { return nil }
+            if !holdsTransportControl && unreadControlMetadata {
+                return refusedControlBar("control_bar_controls_metadata_unread")
+            }
             if holdsTransportControl { withControls.append(group) }
         }
         // Exactly one, or nothing. Two bars that both hold transport controls is a tree this code
@@ -671,7 +713,8 @@ extension AXLogicProElements {
         visited.insert(root)
         let unavailable = AXHelpers.AXStatusError(raw: AXError.cannotComplete.rawValue)
 
-        func visit(_ element: AXUIElement, knownRole: String?, remaining: Int)
+        func visit(_ element: AXUIElement, knownRole: String?, remaining: Int,
+                   parent: AXUIElement?, index: Int?)
             -> Result<Void, AXHelpers.AXStatusError> {
             guard permittingRead() else { return .failure(unavailable) }
             let children: [AXUIElement]
@@ -683,23 +726,23 @@ extension AXLogicProElements {
                 return .success(())
             case .failure(let error):
                 observingAbort(detail(element, kAXChildrenAttribute as String, error,
-                    depth: maxDepth - remaining, knownRole: knownRole))
+                    depth: maxDepth - remaining, knownRole: knownRole).at(element, parent: parent, index: index))
                 return .failure(error)
             }
             guard permittingRead() else { return .failure(unavailable) }
             observingChildren(element, children)
             guard remaining > 0 else {
-                for child in children {
+                for (childIndex, child) in children.enumerated() {
                     guard permittingRead() else { return .failure(unavailable) }
                     guard deduplicatingElements, visited.contains(child) else {
-                        observingAbort(.init(attribute: "depth_bound", error: "unvisited_descendant",
-                            role: nil, subrole: nil, depth: maxDepth + 1))
+                        observingAbort(AXHelpers.CensusAbort(attribute: "depth_bound", error: "unvisited_descendant",
+                            role: nil, subrole: nil, depth: maxDepth + 1).at(child, parent: element, index: childIndex))
                         return .failure(unavailable)
                     }
                 }
                 return .success(())
             }
-            for child in children {
+            for (childIndex, child) in children.enumerated() {
                 guard permittingRead() else { return .failure(unavailable) }
                 // Without deduplication a repeated element is walked again, so a cycle reaches the
                 // depth bound and refuses, as it did before #1565.
@@ -707,9 +750,10 @@ extension AXLogicProElements {
                 // #1565: deduplication bounds repeats; this bounds distinct elements, so the walk is
                 // finite even before the deadline cancels it. Refuse with a named reason.
                 if let maxUniqueNodes, visited.count - 1 > maxUniqueNodes {
-                    observingAbort(.init(attribute: "unique_nodes",
+                    observingAbort(AXHelpers.CensusAbort(attribute: "unique_nodes",
                         error: AXHelpers.AXStatusError.uniqueNodeBudgetExceeded.diagnosticLabel,
-                        role: nil, subrole: nil, depth: maxDepth - remaining + 1))
+                        role: nil, subrole: nil, depth: maxDepth - remaining + 1)
+                        .at(child, parent: element, index: childIndex))
                     return .failure(.uniqueNodeBudgetExceeded)
                 }
                 let reading: Result<String?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
@@ -719,25 +763,25 @@ extension AXLogicProElements {
                 case .success(.some(let observed)): role = observed
                 case .success(.none):
                     observingAbort(detail(child, kAXRoleAttribute as String, .malformedAttribute,
-                        depth: maxDepth - remaining + 1))
+                        depth: maxDepth - remaining + 1).at(child, parent: element, index: childIndex))
                     return .failure(.malformedAttribute)
                 case .failure(let error):
                     observingAbort(detail(child, kAXRoleAttribute as String, error,
-                        depth: maxDepth - remaining + 1))
+                        depth: maxDepth - remaining + 1).at(child, parent: element, index: childIndex))
                     return .failure(error)
                 }
                 guard permittingRead() else { return .failure(unavailable) }
                 observingRole(child, role)
                 if roles.contains(role) { matches.append(child) }
                 if leafRoles.contains(role) { continue }
-                if case .failure(let error) = visit(child, knownRole: role, remaining: remaining - 1) {
+                if case .failure(let error) = visit(child, knownRole: role, remaining: remaining - 1, parent: element, index: childIndex) {
                     return .failure(error)
                 }
             }
             return .success(())
         }
 
-        switch visit(root, knownRole: nil, remaining: maxDepth) {
+        switch visit(root, knownRole: nil, remaining: maxDepth, parent: nil, index: nil) {
         case .success:
             guard permittingRead() else { return .failure(unavailable) }
             return .success(.init(
@@ -960,31 +1004,42 @@ extension AXLogicProElements {
     ///   3. Main window's entire slider descendants (last-resort, also covers
     ///      test doubles that build a minimal AX tree without the wrapper groups)
     static func findTempoSlider(runtime: Runtime = .production) -> AXUIElement? {
+        tempoSliderLookup(runtime: runtime).element
+    }
+
+    /// `found` is the slider; `refused` means the Control Bar lookup could not complete, so no
+    /// fallback root may supply a slider in its place (#1565 review).
+    static func tempoSliderLookup(runtime: Runtime = .production) -> ControlBarResolution {
         // Resolve the next fallback only after the preceding root had no tempo control. Eager
         // array construction repeated the window census even when the first root sufficed.
-        let searchRoots: [() -> AXUIElement?] = [
-            { getControlBar(runtime: runtime) },
-            { getTransportBar(runtime: runtime) },
-            { mainWindow(runtime: runtime) },
+        let searchRoots: [() -> ControlBarResolution] = [
+            { controlBarResolution(runtime: runtime) },
+            { getTransportBar(runtime: runtime).map { .found($0) } ?? .absent },
+            { mainWindow(runtime: runtime).map { .found($0) } ?? .absent },
         ]
 
         for resolve in searchRoots {
-            guard !Task.isCancelled else { return nil }
-            guard let root = resolve() else { continue }
-            guard !Task.isCancelled else { return nil }
+            guard !Task.isCancelled else { return .refused("cancelled") }
+            let root: AXUIElement
+            switch resolve() {
+            case .refused(let reason): return .refused(reason)
+            case .absent: continue
+            case .found(let element): root = element
+            }
+            guard !Task.isCancelled else { return .refused("cancelled") }
             let sliders = AXHelpers.findAllDescendants(
                 of: root, role: kAXSliderRole, maxDepth: 8, runtime: runtime.ax
             )
             for s in sliders {
-                guard !Task.isCancelled else { return nil }
+                guard !Task.isCancelled else { return .refused("cancelled") }
                 let desc = (AXHelpers.getDescription(s, runtime: runtime.ax) ?? "").lowercased()
-                guard !Task.isCancelled else { return nil }
+                guard !Task.isCancelled else { return .refused("cancelled") }
                 if AXLocalePolicy.tempoSliderLabel.matches(desc, mode: .exactStrict) {
-                    return s
+                    return .found(s)
                 }
             }
         }
-        return nil
+        return .absent
     }
 
     /// Find the `beat` component below Logic Pro 12.3's Playhead Position group.

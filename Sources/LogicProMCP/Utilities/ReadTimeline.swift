@@ -43,7 +43,7 @@ final class ReadTimeline: @unchecked Sendable {
         var lastNs: UInt64
         var maxGapNs: UInt64 = 0
         /// #1565: why the pass stopped, with the step count at that moment. First one wins.
-        var abort: (cause: AXHelpers.CensusAbort, step: Int)?
+        var abort: (cause: AXHelpers.CensusAbort, step: Int, atNs: UInt64)?
     }
 
     private let lock = NSLock()
@@ -116,10 +116,11 @@ final class ReadTimeline: @unchecked Sendable {
     /// Record why the open census pass is about to fail. No-op outside a timed read.
     static func noteAbort(_ abort: AXHelpers.CensusAbort) { current?.noteAbort(abort) }
 
-    func noteAbort(_ abort: AXHelpers.CensusAbort) {
+    func noteAbort(_ abort: AXHelpers.CensusAbort, atNs: UInt64? = nil) {
         lock.withLock {
+            let at = atNs ?? Self.nowNs()
             guard let index = openWalk, walks[index].abort == nil else { return }
-            walks[index].abort = (abort, walks[index].steps)
+            walks[index].abort = (abort, walks[index].steps, at)
         }
     }
 
@@ -211,7 +212,8 @@ final class ReadTimeline: @unchecked Sendable {
                 "max_gap_ms": Self.ms(from: 0, to: walk.maxGapNs),
                 "completed": ended == nil ? NSNull() : (walk.completed ?? false) as Any,
             ]
-            if let abort = walk.abort {
+            // An abort after the cutoff is not part of a snapshot taken at the cutoff.
+            if let abort = walk.abort, abort.atNs <= cutoff {
                 row["abort"] = [
                     "attribute": abort.cause.attribute,
                     "error": abort.cause.error,

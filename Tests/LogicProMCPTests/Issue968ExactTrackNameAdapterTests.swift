@@ -275,7 +275,8 @@ private final class ExactNameFixture: @unchecked Sendable {
                 }, attributeValueResult: ax.attributeValueResult,
                 performActionResult: ax.performActionResult, elementAtPosition: ax.elementAtPosition,
                 attributeValuesResult: { [self] element, attributes in
-                    if CFEqual(element, window), attributes == [kAXRoleAttribute, kAXIdentifierAttribute,
+                    // #1677 review: the strict Mixer census batches the role alone, then these four.
+                    if CFEqual(element, window), attributes == [kAXIdentifierAttribute,
                         kAXDescriptionAttribute, kAXTitleAttribute, kAXChildrenAttribute] as [String] {
                         globalMixerDiscoveries += 1
                     }

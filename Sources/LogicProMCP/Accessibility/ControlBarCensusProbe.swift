@@ -87,8 +87,13 @@ enum ControlBarCensusProbe {
                 "depth": abort.depth,
             ]
         }
-        if case .failure = result, let element = tracker.last {
+        // #1565 review: the element the pass reports it stopped on, not the last one observed;
+        // a budget or depth stop happens before the stopping element's role is observed.
+        if case .failure = result, let element = tracker.aborts.first?.element ?? tracker.last {
             row["last_element_path"] = tracker.path(to: element, root: window)
+            if let abort = tracker.aborts.first, let parent = abort.parent, let index = abort.childIndex {
+                row["stopped_edge"] = ["parent_path": tracker.path(to: parent, root: window), "child_index": index]
+            }
             let slots = AXHelpers.getNonHelpAttributes(
                 element, [kAXRoleAttribute as String, kAXChildrenAttribute as String], runtime: runtime)
             row["last_element_batched_slots"] = [
