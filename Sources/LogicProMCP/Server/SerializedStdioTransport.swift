@@ -61,10 +61,24 @@ actor SerializedStdioTransport: Transport {
     /// the stderr sink while the other was still waiting for its report (#1003).
     private let reportMidFrameStall: @Sendable (Int, TimeInterval) -> Void
 
+    /// Called once the client is gone: stdin reached EOF or failed, or stdout refused a frame with
+    /// EPIPE. #1565: without it the end of the input only ended the SDK's receive loop, and nothing
+    /// bounded the teardown after it or noticed a client that died while some other process still
+    /// held the write end of our stdin. The reason is a short tag for the log line.
+    private let onPeerGone: (@Sendable (String) -> Void)?
+
+    /// Counts requests read against replies written, so a shutdown after stdin EOF can finish the
+    /// replies it already owes before exiting (#1565 review STDIO-003).
+    private let responseLedger: ResponseLedger?
+
     init(input: Int32 = STDIN_FILENO, output: Int32 = STDOUT_FILENO, logger: Logger? = nil,
          writeDeadline: TimeInterval = 30,
          reportMidFrameStall: @escaping @Sendable (Int, TimeInterval) -> Void
-            = SerializedStdioTransport.reportMidFrameStallToStderr) {
+            = SerializedStdioTransport.reportMidFrameStallToStderr,
+         onPeerGone: (@Sendable (String) -> Void)? = nil,
+         responseLedger: ResponseLedger? = nil) {
+        self.onPeerGone = onPeerGone
+        self.responseLedger = responseLedger
         self.inputFD = input
         self.outputFD = output
         self.writeDeadline = writeDeadline
@@ -83,8 +97,12 @@ actor SerializedStdioTransport: Transport {
         let fd = inputFD
         let cont = continuation
         let flag = running
+        let peerGone = onPeerGone
+        let ledger = responseLedger
         let thread = Thread {
-            SerializedStdioTransport.readLoop(fd: fd, continuation: cont, running: flag)
+            let reason = SerializedStdioTransport.readLoop(fd: fd, continuation: cont, running: flag,
+                                                           ledger: ledger)
+            if let reason { peerGone?(reason) }
         }
         thread.name = "logic-pro-mcp.stdio.read"
         thread.stackSize = 1 << 20
@@ -184,6 +202,20 @@ actor SerializedStdioTransport: Transport {
         let fd = outputFD
         let deadline = writeDeadline
         let report = reportMidFrameStall
+        let peerGone = onPeerGone
+        do {
+            try await write(frame, fd: fd, deadline: deadline, report: report)
+            responseLedger?.wrote(data)
+        } catch let error as POSIXError where error.code == .EPIPE {
+            responseLedger?.writeFailed()
+            peerGone?("stdout_closed")
+            throw error
+        }
+    }
+
+    private func write(
+        _ frame: Data, fd: Int32, deadline: TimeInterval, report: @escaping @Sendable (Int, TimeInterval) -> Void
+    ) async throws {
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Swift.Error>) in
             // Serial queue + blocking write ⇒ each frame is flushed atomically,
             // start-to-finish, before the next send's bytes touch the fd.
@@ -235,11 +267,15 @@ actor SerializedStdioTransport: Transport {
     /// Blocking read loop: accumulate bytes, split on newlines, yield each
     /// complete frame (without its trailing newline). Exits on EOF, hard error,
     /// or `disconnect()`.
+    /// Returns why the input ended when the PEER ended it (`stdin_eof`, `stdin_error`), or nil when
+    /// `disconnect()` stopped the loop from our side.
+    @discardableResult
     private static func readLoop(
         fd: Int32,
         continuation: AsyncThrowingStream<Data, Swift.Error>.Continuation,
-        running: RunFlag
-    ) {
+        running: RunFlag,
+        ledger: ResponseLedger? = nil
+    ) -> String? {
         let bufferSize = 65536
         var buffer = [UInt8](repeating: 0, count: bufferSize)
         var pending = Data()
@@ -250,11 +286,11 @@ actor SerializedStdioTransport: Transport {
             if n < 0 {
                 if errno == EINTR { continue }
                 continuation.finish(throwing: POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO))
-                return
+                return "stdin_error"
             }
             if n == 0 {
                 continuation.finish() // EOF
-                return
+                return "stdin_eof"
             }
             pending.append(contentsOf: buffer[0..<n])
             while let newline = pending.firstIndex(of: UInt8(ascii: "\n")) {
@@ -265,11 +301,14 @@ actor SerializedStdioTransport: Transport {
                     // the MCP schema fails the SDK's decode (#1048). Every other frame is unchanged.
                     // Nothing is logged here: a write to stderr blocks while the client leaves that pipe
                     // full, and this thread has not yet handed the request on.
-                    continuation.yield(InitializeExperimentalFilter.filter(Data(frame)).frame)
+                    let filtered = InitializeExperimentalFilter.filter(Data(frame)).frame
+                    ledger?.accepted(filtered)
+                    continuation.yield(filtered)
                 }
             }
         }
         continuation.finish()
+        return nil
     }
 
     /// Blocking full-frame write. Loops over partial writes and EINTR until the

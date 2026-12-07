@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
-- No caller-facing changes have landed after the v3.20.2 source candidate.
+- The server now exits when its client goes away (#1565). Before, it ended only on stdin EOF: a client that died while another process still held the write end of the server's stdin, a closed stdout, or SIGHUP left the process running and polling Logic (measured on origin/main: still running after 10 s in 3 of 3 runs for the first two, killed by signal without cleanup for SIGHUP). Every cause (the parent's exit, SIGHUP, SIGTERM, SIGINT, stdin EOF or error, EPIPE on stdout) now goes through one shutdown. It first finishes the replies to requests already read (up to 10 s after stdin EOF, while stdout still works; a 12-request `tools/list` batch sent just before EOF is written whole) and waits for a mutation holding the gate, then stops the poller, channels and MIDI ports once (with the 3 s cleanup grace SIGTERM had before) and exits 0, or 1 if any owed reply was not written. Replies are matched to request ids, so an error reply to a malformed frame cannot stand in for a valid one. Stdout closing, a signal or the parent's exit during that reply wait ends it early. Its watchdog and diagnostics no longer depend on stderr being read or open. Measured with this change: every case exited in 0.055 to 0.169 s, 3 of 3 runs each.
 
 ---
 

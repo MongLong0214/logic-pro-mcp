@@ -1,0 +1,211 @@
+{
+ "what": "repro.py runs against two debug builds of LogicProMCP, three runs per scenario per build",
+ "binaries": {
+  "main": {
+   "commit": "dc1d89af (origin/main)",
+   "sha256": "adb7ba4ebea3bda72c0231058fbb60ccf1ef898ec9b29d2c1dacf189021c02b8"
+  },
+  "fix": {
+   "commit": "fix/server-exits-on-client-disconnect after review round 1 (#1679)",
+   "sha256": "396be1b868e24e2ab98400461d3ef3234f62c58d29dd6de620941dce4a3c8021"
+  }
+ },
+ "exit_status_note": "exit_status: 0 = clean exit; negative = Python's returncode for death by that signal (-1 = SIGHUP); null in eof/sighup/stdoutclose = still running when the 10 s wait ended (the script then SIGKILLed it). In parentkill the server is not the script's child, so its status cannot be read and is always null; exited_within_10s says whether it ended. With the fix, stdoutclose exits 1 on purpose: a reply could not be written (EPIPE).",
+ "rows": [
+  {
+   "binary": "main",
+   "run": 1,
+   "scenario": "eof",
+   "exited_within_10s": true,
+   "exit_seconds": 0.16,
+   "exit_status": 0
+  },
+  {
+   "binary": "main",
+   "run": 1,
+   "scenario": "parentkill",
+   "exited_within_10s": false,
+   "exit_seconds": null,
+   "exit_status": null,
+   "after_last_stdin_writer_closed_seconds": 0.095
+  },
+  {
+   "binary": "main",
+   "run": 1,
+   "scenario": "sighup",
+   "exited_within_10s": true,
+   "exit_seconds": 0.116,
+   "exit_status": -1
+  },
+  {
+   "binary": "main",
+   "run": 1,
+   "scenario": "stdoutclose",
+   "exited_within_10s": false,
+   "exit_seconds": null,
+   "exit_status": null
+  },
+  {
+   "binary": "main",
+   "run": 2,
+   "scenario": "eof",
+   "exited_within_10s": true,
+   "exit_seconds": 0.158,
+   "exit_status": 0
+  },
+  {
+   "binary": "main",
+   "run": 2,
+   "scenario": "parentkill",
+   "exited_within_10s": false,
+   "exit_seconds": null,
+   "exit_status": null,
+   "after_last_stdin_writer_closed_seconds": 0.167
+  },
+  {
+   "binary": "main",
+   "run": 2,
+   "scenario": "sighup",
+   "exited_within_10s": true,
+   "exit_seconds": 0.006,
+   "exit_status": -1
+  },
+  {
+   "binary": "main",
+   "run": 2,
+   "scenario": "stdoutclose",
+   "exited_within_10s": false,
+   "exit_seconds": null,
+   "exit_status": null
+  },
+  {
+   "binary": "main",
+   "run": 3,
+   "scenario": "eof",
+   "exited_within_10s": true,
+   "exit_seconds": 0.118,
+   "exit_status": 0
+  },
+  {
+   "binary": "main",
+   "run": 3,
+   "scenario": "parentkill",
+   "exited_within_10s": false,
+   "exit_seconds": null,
+   "exit_status": null,
+   "after_last_stdin_writer_closed_seconds": 0.134
+  },
+  {
+   "binary": "main",
+   "run": 3,
+   "scenario": "sighup",
+   "exited_within_10s": true,
+   "exit_seconds": 0.064,
+   "exit_status": -1
+  },
+  {
+   "binary": "main",
+   "run": 3,
+   "scenario": "stdoutclose",
+   "exited_within_10s": false,
+   "exit_seconds": null,
+   "exit_status": null
+  },
+  {
+   "binary": "fix",
+   "run": 1,
+   "scenario": "eof",
+   "exited_within_10s": true,
+   "exit_seconds": 0.069,
+   "exit_status": 0
+  },
+  {
+   "binary": "fix",
+   "run": 1,
+   "scenario": "parentkill",
+   "exited_within_10s": true,
+   "exit_seconds": 0.085,
+   "exit_status": null
+  },
+  {
+   "binary": "fix",
+   "run": 1,
+   "scenario": "sighup",
+   "exited_within_10s": true,
+   "exit_seconds": 0.159,
+   "exit_status": 0
+  },
+  {
+   "binary": "fix",
+   "run": 1,
+   "scenario": "stdoutclose",
+   "exited_within_10s": true,
+   "exit_seconds": 0.162,
+   "exit_status": 1
+  },
+  {
+   "binary": "fix",
+   "run": 2,
+   "scenario": "eof",
+   "exited_within_10s": true,
+   "exit_seconds": 0.167,
+   "exit_status": 0
+  },
+  {
+   "binary": "fix",
+   "run": 2,
+   "scenario": "parentkill",
+   "exited_within_10s": true,
+   "exit_seconds": 0.103,
+   "exit_status": null
+  },
+  {
+   "binary": "fix",
+   "run": 2,
+   "scenario": "sighup",
+   "exited_within_10s": true,
+   "exit_seconds": 0.14,
+   "exit_status": 0
+  },
+  {
+   "binary": "fix",
+   "run": 2,
+   "scenario": "stdoutclose",
+   "exited_within_10s": true,
+   "exit_seconds": 0.169,
+   "exit_status": 1
+  },
+  {
+   "binary": "fix",
+   "run": 3,
+   "scenario": "eof",
+   "exited_within_10s": true,
+   "exit_seconds": 0.055,
+   "exit_status": 0
+  },
+  {
+   "binary": "fix",
+   "run": 3,
+   "scenario": "parentkill",
+   "exited_within_10s": true,
+   "exit_seconds": 0.128,
+   "exit_status": null
+  },
+  {
+   "binary": "fix",
+   "run": 3,
+   "scenario": "sighup",
+   "exited_within_10s": true,
+   "exit_seconds": 0.089,
+   "exit_status": 0
+  },
+  {
+   "binary": "fix",
+   "run": 3,
+   "scenario": "stdoutclose",
+   "exited_within_10s": true,
+   "exit_seconds": 0.119,
+   "exit_status": 1
+  }
+ ]
+}
