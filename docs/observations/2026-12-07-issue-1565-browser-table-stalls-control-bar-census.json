@@ -2,7 +2,7 @@
  "schema": 3,
  "id": "2026-12-07-issue-1565-browser-table-stalls-control-bar-census",
  "date": "2026-12-07",
- "subject": "The Control Bar census behind logic://transport/state on Logic 13.0 in English, with and without the Browser open",
+ "subject": "Whole-window Accessibility searches behind logic://transport/state and the Mixer poller on Logic 13.0 in English, with and without the Browser open",
  "question": "Which element stops the batched Control Bar census (the #1565 3.20.2 signature: control_bar_census.batched incomplete within milliseconds, then a scalar pass that does not finish), and does a census that does not walk tables keep transport reads under the deadline?",
  "verdict": "works",
  "issues": [
@@ -25,7 +25,9 @@
   "Sources/LogicProMCP/Accessibility/AXLogicProElements+Transport.swift:AXLogicProElements.controlBarCensusLeafRoles",
   "Sources/LogicProMCP/Accessibility/AXLogicProElements+Transport.swift:AXLogicProElements.getControlBar",
   "Sources/LogicProMCP/Accessibility/AXHelpers.swift:AXHelpers.censusDescendantResult",
-  "Sources/LogicProMCP/Accessibility/ControlBarCensusProbe.swift:ControlBarCensusProbe.report"
+  "Sources/LogicProMCP/Accessibility/ControlBarCensusProbe.swift:ControlBarCensusProbe.report",
+  "Sources/LogicProMCP/Accessibility/AXLogicProElements+Mixer.swift:AXLogicProElements.mixerPopulationAreaLookup",
+  "Sources/LogicProMCP/Accessibility/AXHelpers.swift:AXHelpers.contentTableRoles"
  ],
  "evidence": [
   "evidence/2026-12-07-issue-1565-browser-table-stalls-control-bar-census.runs.json"
@@ -60,20 +62,50 @@
    "reads": "0.093 s and 0.120 s, ax_live"
   },
   {
-   "what": "this branch transport/state, Browser open",
-   "reads": "read 1 0.144 s ax_live (batched census 1387 steps, 31 ms, completed); reads 2 and 3 operation_timeout after waiting 26.7 s behind poller mixer.read_mixer_states"
-  },
-  {
    "what": "other variants (Tracks only; Mixer, Smart Controls, Editor, List Editors, Note Pads, Project Files, Toolbar, Inspector)",
    "result": "batched census completed in every one"
+  },
+  {
+   "what": "first fix (census only), Browser open",
+   "reads": "read 1 0.144 s ax_live; reads 2 and 3 operation_timeout after waiting 26.7 s behind poller mixer.read_mixer_states"
+  },
+  {
+   "what": "second session, Logic relaunched, Browser open, census as released (batched)",
+   "steps": 790,
+   "elements": 158,
+   "completed": false,
+   "error": "-25202"
+  },
+  {
+   "what": "second session, v3.20.2, Browser open: three transport/state reads then logic://mixer",
+   "seconds": [
+    26.797,
+    26.723,
+    26.733,
+    0.035
+   ],
+   "transport_errors": "operation_timeout x3"
+  },
+  {
+   "what": "second session, this branch (census and Mixer search skip table contents), Browser open: three transport/state reads then logic://mixer",
+   "seconds": [
+    0.549,
+    0.711,
+    0.223,
+    0.032
+   ],
+   "transport_source": "ax_live x3",
+   "holds_over_2s_logged": 0
   }
  ],
- "conclusion": "On this host the batched-census signature reported in the issue comes from Logic's Browser table, and it reproduced only with the Browser open. A census that reads a table's role without walking its rows completes in 31 ms. With the Browser open, the background Mixer read still holds the Accessibility channel past the deadline, and that is not resolved here.",
+ "conclusion": "On this host the batched-census signature reported in the issue comes from a large table in the window: Logic's Browser, which was the only one measured. It reproduced only with the Browser open. The Mixer poller's area search walked the same table. When both searches read a table's role without walking its rows, three transport reads and a Mixer read with the Browser open finish under 0.711 s, and no Accessibility hold over 2 s was logged.",
  "limits": [
   "One host: macOS 26.3; the reporter ran macOS 26.6.2.",
   "The reporter's batched pass stopped at 756 steps and this one at 816; whether it was the same element is not known until they run the probe.",
   "Customize Control Bar sets, LCD modes and window widths were not varied.",
-  "The after-run used a debug build, not a release build."
+  "Both after-runs used debug builds of the branch, not release builds.",
+  "The reporter said no Browser was open; their large subtree is a different, unmeasured element.",
+  "Mixer-visible reads with the Browser open were not obtained: logic://mixer answered mixer_not_visible on both binaries after View > Mixer."
  ],
  "supersedes": null,
  "canon_not_applicable": {

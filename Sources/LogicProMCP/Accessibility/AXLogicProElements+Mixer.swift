@@ -646,6 +646,10 @@ extension AXLogicProElements {
         }
         let role = try metadata(kAXRoleAttribute)
         observingExposure?.observeRole(element: element, role: role)
+        // #1565: a Mixer area is window chrome, never inside a table or outline. Measured with
+        // Logic's Browser open, this walk otherwise read identity, title and Help across the
+        // Browser's rows and held the Accessibility channel for 26.7 s.
+        if let role, AXHelpers.contentTableRoles.contains(role) { return false }
         if parentRequiresNonStripRole, role == (kAXLayoutItemRole as String) {
             sawIncompleteAbsence = true
         }

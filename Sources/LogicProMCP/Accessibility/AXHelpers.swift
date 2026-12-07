@@ -806,6 +806,13 @@ enum AXHelpers {
         }
     }
 
+    /// #1565, measured on Logic 13.0 (2026-12-07): Logic's Browser puts an AXTable of thousands of
+    /// rows in the arrange window, and whole-window searches that walked it ran past the resource
+    /// deadline. One rule for every broad search whose target is window chrome (the Control Bar,
+    /// the Mixer area): read a table's or outline's role, but do not walk inside it. A caller whose
+    /// target can live inside a table must not use this rule.
+    static let contentTableRoles: Set<String> = [kAXTableRole as String, kAXOutlineRole as String]
+
     /// #1565: why a complete census stopped, so a timed read can name the cause instead of a bare
     /// `completed: false`. `attribute` is the AX attribute whose read failed (or the bound that
     /// was hit); `error` is `AXStatusError.diagnosticLabel`; `role`/`subrole` are read only on this

@@ -38,6 +38,7 @@ extension AXLogicProElements {
             terminalRoles: [kAXButtonRole as String],
             maxDepth: 32,
             runtime: runtime.ax,
+            leafRoles: controlBarCensusLeafRoles,
             permittingRead: permits,
             observingRole: { observingExposure?.observeRole(element: $0, role: $1) },
             observingChildren: { observingExposure?.observeChildren(element: $0, children: $1) }
@@ -59,6 +60,7 @@ extension AXLogicProElements {
                     terminalRoles: [kAXButtonRole as String, kAXCheckBoxRole as String],
                     maxDepth: 4,
                     runtime: runtime.ax,
+                    deduplicatingElements: false,
                     permittingRead: permits,
                     observingRole: { observingExposure?.observeRole(element: $0, role: $1) },
                     observingChildren: { observingExposure?.observeChildren(element: $0, children: $1) }
@@ -563,7 +565,7 @@ extension AXLogicProElements {
             let batchedControls = AXHelpers.censusDescendantResult(
                 of: group, role: kAXCheckBoxRole, maxDepth: 4, runtime: runtime,
                 requiresCompleteTraversal: true, batchingRoleAndChildren: true,
-                deduplicatingElements: true, permittingRead: { !Task.isCancelled })
+                permittingRead: { !Task.isCancelled })
             guard !Task.isCancelled else { return nil }
             let controls: AXHelpers.Census
             switch batchedControls {
@@ -575,6 +577,7 @@ extension AXLogicProElements {
                     terminalRoles: [kAXButtonRole as String, kAXCheckBoxRole as String],
                     maxDepth: 4,
                     runtime: runtime,
+                    deduplicatingElements: false,
                     permittingRead: { !Task.isCancelled }
                 ) else { return nil }
                 controls = observed
@@ -635,13 +638,10 @@ extension AXLogicProElements {
     /// measured on the reporter's tree; it only makes the fallback finite apart from the deadline.
     static let controlBarCensusUniqueNodeBudget = 20_000
 
-    /// #1565, measured on Logic 13.0 (en-US, 2026-12-07): with the Browser open, the window holds an
-    /// AXTable of thousands of rows (`AXTable/AXRow/AXCell/AXButton`). A whole-window census walked
-    /// it: the batched pass stopped on a row's AXButton (AXChildren -25200) and the scalar retry ran
-    /// past the deadline. Pruning at AXRow still cost 62 s batched and 2.7 s scalar per read.
-    /// Tables and outlines are content, not window chrome: the census reads their role (they are
-    /// still counted, and could still be candidates) but does not walk inside them.
-    static let controlBarCensusLeafRoles: Set<String> = [kAXTableRole as String, kAXOutlineRole as String]
+    /// #1565: the Control Bar is window chrome, so the census follows `AXHelpers.contentTableRoles`.
+    /// Pruning at AXRow instead was measured and dropped: 62 s batched, 2.7 s scalar per read with
+    /// the Browser open.
+    static let controlBarCensusLeafRoles: Set<String> = AXHelpers.contentTableRoles
 
     static func completeControlBarCensus(
         of root: AXUIElement,
@@ -650,6 +650,7 @@ extension AXLogicProElements {
         maxDepth: Int,
         runtime: AXHelpers.Runtime,
         leafRoles: Set<String> = [],
+        deduplicatingElements: Bool = true,
         maxUniqueNodes: Int? = nil,
         readingAbortDetail: Bool = false,
         permittingRead: () -> Bool = { true },
@@ -690,7 +691,7 @@ extension AXLogicProElements {
             guard remaining > 0 else {
                 for child in children {
                     guard permittingRead() else { return .failure(unavailable) }
-                    guard visited.contains(child) else {
+                    guard deduplicatingElements, visited.contains(child) else {
                         observingAbort(.init(attribute: "depth_bound", error: "unvisited_descendant",
                             role: nil, subrole: nil, depth: maxDepth + 1))
                         return .failure(unavailable)
@@ -700,7 +701,9 @@ extension AXLogicProElements {
             }
             for child in children {
                 guard permittingRead() else { return .failure(unavailable) }
-                guard visited.insert(child) else { continue }
+                // Without deduplication a repeated element is walked again, so a cycle reaches the
+                // depth bound and refuses, as it did before #1565.
+                guard visited.insert(child) || !deduplicatingElements else { continue }
                 // #1565: deduplication bounds repeats; this bounds distinct elements, so the walk is
                 // finite even before the deadline cancels it. Refuse with a named reason.
                 if let maxUniqueNodes, visited.count - 1 > maxUniqueNodes {

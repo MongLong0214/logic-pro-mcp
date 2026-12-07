@@ -196,4 +196,46 @@ struct Issue1565BatchedSlotFailureTests {
             #expect(completed)
         }
     }
+
+    @Test("the Mixer area search reads a table's role but nothing inside it")
+    func mixerSearchDoesNotWalkATable() throws {
+        let builder = FakeAXRuntimeBuilder()
+        let window = builder.element(158_000), table = builder.element(158_001)
+        builder.setRole(table, kAXTableRole as String)
+        var inside: [AXUIElement] = []
+        var rows: [AXUIElement] = []
+        for index in 0..<40 {
+            let row = builder.element(158_100 + index * 2), cell = builder.element(158_101 + index * 2)
+            builder.setRole(row, kAXRowRole as String); builder.setChildren(row, [cell])
+            builder.setRole(cell, kAXCellRole as String); builder.setChildren(cell, [])
+            rows.append(row); inside += [row, cell]
+        }
+        builder.setChildren(table, rows)
+        builder.setChildren(window, [table])
+        let below = inside
+        let reads = Reads()
+        let runtime = builder.makeLogicRuntime(
+            attributeValueHandler: { element, _ in
+                if below.contains(where: { CFEqual($0, element) }) { reads.roles.append(element) }
+                return nil
+            },
+            attributeValueResultHandler: { element, _ in
+                if below.contains(where: { CFEqual($0, element) }) { reads.roles.append(element) }
+                return nil
+            },
+            childrenHandler: { element in
+                if below.contains(where: { CFEqual($0, element) }) { reads.children.append(element) }
+                return nil
+            },
+            childrenResultHandler: { element in
+                if below.contains(where: { CFEqual($0, element) }) { reads.children.append(element) }
+                return nil
+            },
+            setAttributeHandler: { _, _, _ in Issue.record("a lookup cannot write"); return false },
+            performActionHandler: { _, _ in Issue.record("a lookup cannot act"); return false })
+        let result = try AXLogicProElements.mixerPopulationAreaLookup(in: window, runtime: runtime)
+        #expect(result.lookup.mixer == nil)
+        #expect(reads.roles.isEmpty)
+        #expect(reads.children.isEmpty)
+    }
 }
