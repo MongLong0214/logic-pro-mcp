@@ -1,0 +1,713 @@
+{
+ "variants": [
+  {
+   "tag": "v00-ko-asis",
+   "conditions": "ko-KR, Logic already running, Project Chooser window only (no project)",
+   "binary": "diagnostic build (pre-fix census)",
+   "result": {
+    "ok": true,
+    "passes": [
+     {
+      "aborts": [],
+      "candidates": 15,
+      "completed": true,
+      "distinct_elements_with_role_read": 62,
+      "duration_ms": 35.5,
+      "pass": "batched_as_released",
+      "steps": 312
+     },
+     {
+      "aborts": [],
+      "candidates": 15,
+      "completed": true,
+      "distinct_elements_with_role_read": 62,
+      "duration_ms": 8.1,
+      "pass": "batched_isolating_slot_failures",
+      "steps": 312
+     },
+     {
+      "aborts": [],
+      "candidates": 16,
+      "completed": true,
+      "distinct_elements_with_role_read": 62,
+      "duration_ms": 7.3,
+      "pass": "scalar",
+      "steps": 251
+     }
+    ]
+   }
+  },
+  {
+   "tag": "v01-en-fresh",
+   "conditions": "en-US, Logic freshly relaunched, disposable fixture, Tracks window only",
+   "binary": "diagnostic build (pre-fix census)",
+   "result": {
+    "ok": true,
+    "passes": [
+     {
+      "aborts": [],
+      "candidates": 74,
+      "completed": true,
+      "distinct_elements_with_role_read": 576,
+      "duration_ms": 145.7,
+      "pass": "batched_as_released",
+      "steps": 2882
+     },
+     {
+      "aborts": [],
+      "candidates": 75,
+      "completed": true,
+      "distinct_elements_with_role_read": 577,
+      "duration_ms": 52.2,
+      "pass": "batched_isolating_slot_failures",
+      "steps": 2887
+     },
+     {
+      "aborts": [
+       {
+        "attribute": "AXChildren",
+        "depth": 7,
+        "error": "-25200",
+        "role": "AXCell",
+        "subrole": null
+       }
+      ],
+      "completed": false,
+      "distinct_elements_with_role_read": 469,
+      "duration_ms": 41.6,
+      "error": "-25200",
+      "last_element_batched_slots": {
+       "AXChildren": "status:-25212",
+       "AXRole": "CFString:AXCell"
+      },
+      "last_element_path": "AXWindow/AXGroup[11]/AXGroup[0]/AXGroup[20]/AXScrollArea[0]/AXTable[0]/AXRow[0]/AXCell[0]",
+      "last_element_scalar_reads": {
+       "AXChildren": "status:-25200",
+       "AXRole": "CFString:AXCell"
+      },
+      "pass": "scalar",
+      "steps": 1878
+     }
+    ]
+   }
+  },
+  {
+   "tag": "v03-Browser",
+   "conditions": "en-US, View > Browser toggled on from the previous state",
+   "binary": "diagnostic build (pre-fix census)",
+   "result": {
+    "ok": true,
+    "passes": [
+     {
+      "aborts": [
+       {
+        "attribute": "AXChildren",
+        "depth": 11,
+        "error": "-25200",
+        "role": "AXButton",
+        "subrole": null
+       }
+      ],
+      "completed": false,
+      "distinct_elements_with_role_read": 163,
+      "duration_ms": 2480.8,
+      "error": "-25200",
+      "last_element_batched_slots": {
+       "AXChildren": "status:-25200",
+       "AXRole": "CFString:AXButton"
+      },
+      "last_element_path": "AXWindow/AXGroup[8]/AXGroup[0]/AXSplitGroup[0]/AXGroup[0]/AXSplitGroup[5]/AXGroup[2]/AXScrollArea[0]/AXTable[0]/AXRow[1]/AXCell[0]/AXButton[0]",
+      "last_element_scalar_reads": {
+       "AXChildren": "status:-25200",
+       "AXRole": "CFString:AXButton"
+      },
+      "pass": "batched_as_released",
+      "steps": 816
+     },
+     {
+      "aborts": [
+       {
+        "attribute": "AXChildren",
+        "depth": 11,
+        "error": "-25200",
+        "role": "AXButton",
+        "subrole": null
+       }
+      ],
+      "completed": false,
+      "distinct_elements_with_role_read": 163,
+      "duration_ms": 2471.5,
+      "error": "-25200",
+      "last_element_batched_slots": {
+       "AXChildren": "status:-25200",
+       "AXRole": "CFString:AXButton"
+      },
+      "last_element_path": "AXWindow/AXGroup[8]/AXGroup[0]/AXSplitGroup[0]/AXGroup[0]/AXSplitGroup[5]/AXGroup[2]/AXScrollArea[0]/AXTable[0]/AXRow[1]/AXCell[0]/AXButton[0]",
+      "last_element_scalar_reads": {
+       "AXChildren": "status:-25200",
+       "AXRole": "CFString:AXButton"
+      },
+      "pass": "batched_isolating_slot_failures",
+      "steps": 818
+     },
+     {
+      "aborts": [
+       {
+        "attribute": "unique_nodes",
+        "depth": 10,
+        "error": "unique_node_budget_exceeded",
+        "role": null,
+        "subrole": null
+       }
+      ],
+      "completed": false,
+      "distinct_elements_with_role_read": 20000,
+      "duration_ms": 90904.9,
+      "error": "unique_node_budget_exceeded",
+      "last_element_batched_slots": {
+       "AXChildren": "status:-25212",
+       "AXRole": "CFString:AXButton"
+      },
+      "last_element_path": "AXWindow/AXGroup[8]/AXGroup[0]/AXSplitGroup[0]/AXGroup[0]/AXSplitGroup[5]/AXGroup[2]/AXScrollArea[0]/AXTable[0]/AXRow[2480]/AXCell[2]/AXButton[0]",
+      "last_element_scalar_reads": {
+       "AXChildren": "status:-25212",
+       "AXRole": "CFString:AXButton"
+      },
+      "pass": "scalar",
+      "steps": 80003
+     }
+    ]
+   }
+  },
+  {
+   "tag": "v03-Mixer",
+   "conditions": "en-US, View > Mixer toggled on from the previous state",
+   "binary": "diagnostic build (pre-fix census)",
+   "result": {
+    "ok": true,
+    "passes": [
+     {
+      "aborts": [],
+      "candidates": 59,
+      "completed": true,
+      "distinct_elements_with_role_read": 389,
+      "duration_ms": 58.8,
+      "pass": "batched_as_released",
+      "steps": 1947
+     },
+     {
+      "aborts": [],
+      "candidates": 59,
+      "completed": true,
+      "distinct_elements_with_role_read": 389,
+      "duration_ms": 38.5,
+      "pass": "batched_isolating_slot_failures",
+      "steps": 1947
+     },
+     {
+      "aborts": [
+       {
+        "attribute": "AXChildren",
+        "depth": 7,
+        "error": "-25200",
+        "role": "AXCell",
+        "subrole": null
+       }
+      ],
+      "completed": false,
+      "distinct_elements_with_role_read": 281,
+      "duration_ms": 24.6,
+      "error": "-25200",
+      "last_element_batched_slots": {
+       "AXChildren": "status:-25212",
+       "AXRole": "CFString:AXCell"
+      },
+      "last_element_path": "AXWindow/AXGroup[10]/AXGroup[0]/AXGroup[20]/AXScrollArea[0]/AXTable[0]/AXRow[0]/AXCell[0]",
+      "last_element_scalar_reads": {
+       "AXChildren": "status:-25200",
+       "AXRole": "CFString:AXCell"
+      },
+      "pass": "scalar",
+      "steps": 1126
+     }
+    ]
+   }
+  },
+  {
+   "tag": "v03-Smart_Controls",
+   "conditions": "en-US, View > Smart Controls toggled on from the previous state",
+   "binary": "diagnostic build (pre-fix census)",
+   "result": {
+    "ok": true,
+    "passes": [
+     {
+      "aborts": [],
+      "candidates": 61,
+      "completed": true,
+      "distinct_elements_with_role_read": 421,
+      "duration_ms": 59.6,
+      "pass": "batched_as_released",
+      "steps": 2107
+     },
+     {
+      "aborts": [],
+      "candidates": 61,
+      "completed": true,
+      "distinct_elements_with_role_read": 421,
+      "duration_ms": 34.9,
+      "pass": "batched_isolating_slot_failures",
+      "steps": 2107
+     },
+     {
+      "aborts": [
+       {
+        "attribute": "AXChildren",
+        "depth": 7,
+        "error": "-25200",
+        "role": "AXCell",
+        "subrole": null
+       }
+      ],
+      "completed": false,
+      "distinct_elements_with_role_read": 313,
+      "duration_ms": 26.7,
+      "error": "-25200",
+      "last_element_batched_slots": {
+       "AXChildren": "status:-25212",
+       "AXRole": "CFString:AXCell"
+      },
+      "last_element_path": "AXWindow/AXGroup[11]/AXGroup[0]/AXGroup[20]/AXScrollArea[0]/AXTable[0]/AXRow[0]/AXCell[0]",
+      "last_element_scalar_reads": {
+       "AXChildren": "status:-25200",
+       "AXRole": "CFString:AXCell"
+      },
+      "pass": "scalar",
+      "steps": 1254
+     }
+    ]
+   }
+  },
+  {
+   "tag": "v03-Editor",
+   "conditions": "en-US, View > Editor toggled on from the previous state",
+   "binary": "diagnostic build (pre-fix census)",
+   "result": {
+    "ok": true,
+    "passes": [
+     {
+      "aborts": [],
+      "candidates": 73,
+      "completed": true,
+      "distinct_elements_with_role_read": 615,
+      "duration_ms": 76.2,
+      "pass": "batched_as_released",
+      "steps": 3077
+     },
+     {
+      "aborts": [],
+      "candidates": 73,
+      "completed": true,
+      "distinct_elements_with_role_read": 615,
+      "duration_ms": 56.1,
+      "pass": "batched_isolating_slot_failures",
+      "steps": 3077
+     },
+     {
+      "aborts": [
+       {
+        "attribute": "AXChildren",
+        "depth": 7,
+        "error": "-25200",
+        "role": "AXCell",
+        "subrole": null
+       }
+      ],
+      "completed": false,
+      "distinct_elements_with_role_read": 507,
+      "duration_ms": 49.2,
+      "error": "-25200",
+      "last_element_batched_slots": {
+       "AXChildren": "status:-25212",
+       "AXRole": "CFString:AXCell"
+      },
+      "last_element_path": "AXWindow/AXGroup[11]/AXGroup[0]/AXGroup[20]/AXScrollArea[0]/AXTable[0]/AXRow[0]/AXCell[0]",
+      "last_element_scalar_reads": {
+       "AXChildren": "status:-25200",
+       "AXRole": "CFString:AXCell"
+      },
+      "pass": "scalar",
+      "steps": 2030
+     }
+    ]
+   }
+  },
+  {
+   "tag": "v03-List_Editors",
+   "conditions": "en-US, View > List Editors toggled on from the previous state",
+   "binary": "diagnostic build (pre-fix census)",
+   "result": {
+    "ok": true,
+    "passes": [
+     {
+      "aborts": [],
+      "candidates": 46,
+      "completed": true,
+      "distinct_elements_with_role_read": 246,
+      "duration_ms": 24.9,
+      "pass": "batched_as_released",
+      "steps": 1232
+     },
+     {
+      "aborts": [],
+      "candidates": 46,
+      "completed": true,
+      "distinct_elements_with_role_read": 246,
+      "duration_ms": 17.6,
+      "pass": "batched_isolating_slot_failures",
+      "steps": 1232
+     },
+     {
+      "aborts": [],
+      "candidates": 47,
+      "completed": true,
+      "distinct_elements_with_role_read": 246,
+      "duration_ms": 27.1,
+      "pass": "scalar",
+      "steps": 987
+     }
+    ]
+   }
+  },
+  {
+   "tag": "v03-Note_Pads",
+   "conditions": "en-US, View > Note Pads toggled on from the previous state",
+   "binary": "diagnostic build (pre-fix census)",
+   "result": {
+    "ok": true,
+    "passes": [
+     {
+      "aborts": [],
+      "candidates": 48,
+      "completed": true,
+      "distinct_elements_with_role_read": 254,
+      "duration_ms": 28.2,
+      "pass": "batched_as_released",
+      "steps": 1272
+     },
+     {
+      "aborts": [],
+      "candidates": 48,
+      "completed": true,
+      "distinct_elements_with_role_read": 254,
+      "duration_ms": 22.8,
+      "pass": "batched_isolating_slot_failures",
+      "steps": 1272
+     },
+     {
+      "aborts": [],
+      "candidates": 49,
+      "completed": true,
+      "distinct_elements_with_role_read": 254,
+      "duration_ms": 28.5,
+      "pass": "scalar",
+      "steps": 1019
+     }
+    ]
+   }
+  },
+  {
+   "tag": "v03-Project_Files",
+   "conditions": "en-US, View > Project Files toggled on from the previous state",
+   "binary": "diagnostic build (pre-fix census)",
+   "result": {
+    "ok": true,
+    "passes": [
+     {
+      "aborts": [],
+      "candidates": 52,
+      "completed": true,
+      "distinct_elements_with_role_read": 277,
+      "duration_ms": 35.1,
+      "pass": "batched_as_released",
+      "steps": 1387
+     },
+     {
+      "aborts": [],
+      "candidates": 52,
+      "completed": true,
+      "distinct_elements_with_role_read": 277,
+      "duration_ms": 27.8,
+      "pass": "batched_isolating_slot_failures",
+      "steps": 1387
+     },
+     {
+      "aborts": [],
+      "candidates": 53,
+      "completed": true,
+      "distinct_elements_with_role_read": 277,
+      "duration_ms": 31.5,
+      "pass": "scalar",
+      "steps": 1111
+     }
+    ]
+   }
+  },
+  {
+   "tag": "v03-Toolbar",
+   "conditions": "en-US, View > Toolbar toggled on from the previous state",
+   "binary": "diagnostic build (pre-fix census)",
+   "result": {
+    "ok": true,
+    "passes": [
+     {
+      "aborts": [],
+      "candidates": 48,
+      "completed": true,
+      "distinct_elements_with_role_read": 267,
+      "duration_ms": 28,
+      "pass": "batched_as_released",
+      "steps": 1337
+     },
+     {
+      "aborts": [],
+      "candidates": 48,
+      "completed": true,
+      "distinct_elements_with_role_read": 267,
+      "duration_ms": 21.5,
+      "pass": "batched_isolating_slot_failures",
+      "steps": 1337
+     },
+     {
+      "aborts": [],
+      "candidates": 49,
+      "completed": true,
+      "distinct_elements_with_role_read": 267,
+      "duration_ms": 26.2,
+      "pass": "scalar",
+      "steps": 1071
+     }
+    ]
+   }
+  },
+  {
+   "tag": "v03-Inspector",
+   "conditions": "en-US, View > Inspector toggled on from the previous state",
+   "binary": "diagnostic build (pre-fix census)",
+   "result": {
+    "ok": true,
+    "passes": [
+     {
+      "aborts": [],
+      "candidates": 37,
+      "completed": true,
+      "distinct_elements_with_role_read": 183,
+      "duration_ms": 24.7,
+      "pass": "batched_as_released",
+      "steps": 917
+     },
+     {
+      "aborts": [],
+      "candidates": 37,
+      "completed": true,
+      "distinct_elements_with_role_read": 183,
+      "duration_ms": 16.6,
+      "pass": "batched_isolating_slot_failures",
+      "steps": 917
+     },
+     {
+      "aborts": [],
+      "candidates": 38,
+      "completed": true,
+      "distinct_elements_with_role_read": 183,
+      "duration_ms": 20.8,
+      "pass": "scalar",
+      "steps": 735
+     }
+    ]
+   }
+  },
+  {
+   "tag": "v04-browser-state",
+   "conditions": "en-US, Browser open (re-check)",
+   "binary": "diagnostic build (pre-fix census)",
+   "result": {
+    "ok": true,
+    "passes": [
+     {
+      "aborts": [
+       {
+        "attribute": "AXChildren",
+        "depth": 11,
+        "error": "-25200",
+        "role": "AXButton",
+        "subrole": null
+       }
+      ],
+      "completed": false,
+      "distinct_elements_with_role_read": 163,
+      "duration_ms": 2579.1,
+      "error": "-25200",
+      "last_element_batched_slots": {
+       "AXChildren": "status:-25200",
+       "AXRole": "CFString:AXButton"
+      },
+      "last_element_path": "AXWindow/AXGroup[8]/AXGroup[0]/AXSplitGroup[0]/AXGroup[0]/AXSplitGroup[5]/AXGroup[2]/AXScrollArea[0]/AXTable[0]/AXRow[1]/AXCell[0]/AXButton[0]",
+      "last_element_scalar_reads": {
+       "AXChildren": "status:-25200",
+       "AXRole": "CFString:AXButton"
+      },
+      "pass": "batched_as_released",
+      "steps": 816
+     },
+     {
+      "aborts": [
+       {
+        "attribute": "AXChildren",
+        "depth": 11,
+        "error": "-25200",
+        "role": "AXButton",
+        "subrole": null
+       }
+      ],
+      "completed": false,
+      "distinct_elements_with_role_read": 163,
+      "duration_ms": 2525.3,
+      "error": "-25200",
+      "last_element_batched_slots": {
+       "AXChildren": "status:-25200",
+       "AXRole": "CFString:AXButton"
+      },
+      "last_element_path": "AXWindow/AXGroup[8]/AXGroup[0]/AXSplitGroup[0]/AXGroup[0]/AXSplitGroup[5]/AXGroup[2]/AXScrollArea[0]/AXTable[0]/AXRow[1]/AXCell[0]/AXButton[0]",
+      "last_element_scalar_reads": {
+       "AXChildren": "status:-25200",
+       "AXRole": "CFString:AXButton"
+      },
+      "pass": "batched_isolating_slot_failures",
+      "steps": 818
+     },
+     {
+      "aborts": [
+       {
+        "attribute": "unique_nodes",
+        "depth": 10,
+        "error": "unique_node_budget_exceeded",
+        "role": null,
+        "subrole": null
+       }
+      ],
+      "completed": false,
+      "distinct_elements_with_role_read": 20000,
+      "duration_ms": 109656.3,
+      "error": "unique_node_budget_exceeded",
+      "last_element_batched_slots": {
+       "AXChildren": "status:-25212",
+       "AXRole": "CFString:AXButton"
+      },
+      "last_element_path": "AXWindow/AXGroup[8]/AXGroup[0]/AXSplitGroup[0]/AXGroup[0]/AXSplitGroup[5]/AXGroup[2]/AXScrollArea[0]/AXTable[0]/AXRow[2480]/AXCell[2]/AXButton[0]",
+      "last_element_scalar_reads": {
+       "AXChildren": "status:-25212",
+       "AXRole": "CFString:AXButton"
+      },
+      "pass": "scalar",
+      "steps": 80003
+     }
+    ]
+   }
+  },
+  {
+   "tag": "v07-fix-browser",
+   "conditions": "en-US, Browser open",
+   "binary": "fix build: table/outline leaves, AXButton terminal",
+   "result": {
+    "ok": true,
+    "passes": [
+     {
+      "aborts": [
+       {
+        "attribute": "AXChildren",
+        "depth": 11,
+        "error": "-25200",
+        "role": "AXButton",
+        "subrole": null
+       }
+      ],
+      "completed": false,
+      "distinct_elements_with_role_read": 163,
+      "duration_ms": 2569.9,
+      "error": "-25200",
+      "last_element_batched_slots": {
+       "AXChildren": "status:-25200",
+       "AXRole": "CFString:AXButton"
+      },
+      "last_element_path": "AXWindow/AXGroup[8]/AXGroup[0]/AXSplitGroup[0]/AXGroup[0]/AXSplitGroup[5]/AXGroup[2]/AXScrollArea[0]/AXTable[0]/AXRow[1]/AXCell[0]/AXButton[0]",
+      "last_element_scalar_reads": {
+       "AXChildren": "status:-25200",
+       "AXRole": "CFString:AXButton"
+      },
+      "pass": "batched_whole_window",
+      "steps": 817
+     },
+     {
+      "aborts": [],
+      "candidates": 53,
+      "completed": true,
+      "distinct_elements_with_role_read": 277,
+      "duration_ms": 2642.4,
+      "pass": "batched",
+      "steps": 1387
+     },
+     {
+      "aborts": [],
+      "candidates": 54,
+      "completed": true,
+      "distinct_elements_with_role_read": 277,
+      "duration_ms": 30.2,
+      "pass": "scalar",
+      "steps": 1109
+     }
+    ]
+   }
+  }
+ ],
+ "transport_state_reads": {
+  "v3.20.2 release (sha256 e86dc18e78be284cb2f8fafac7d20eae56e62928da7bf9165d7b802c2b677067), Browser open": [
+   "read 1: 26.678 s source=None error=operation_timeout fetched_at=None",
+   "read 2: 26.675 s source=None error=operation_timeout fetched_at=None",
+   "read 3: 26.671 s source=None error=operation_timeout fetched_at=None",
+   "walk=transport.get_state:control_bar_census.batched:steps=816,duration_ms=26.0,max_gap_ms=8.8",
+   "walk=transport.get_state:control_bar_census.scalar:steps=45343,duration_ms=26618.2,max_gap_ms=14.5",
+   "wait=transport.get_state:0.0ms,acquired=true",
+   "wait=transport.get_state:26664.1ms,acquired=false,ran=[poller:transport.get_state/26664.1ms]",
+   "wait=transport.get_state:26663.1ms,acquired=false,ran=[poller:transport.get_state/26663.1ms]"
+  ],
+  "v3.20.2 release, Browser closed": [
+   "read 1: 0.093 s source=ax_live error=None fetched_at=2026-12-07T12:33:24.000Z",
+   "read 2: 0.120 s source=ax_live error=None fetched_at=2026-12-07T12:33:26.000Z",
+   "walk=transport.get_state:control_bar_census.batched:steps=1232,duration_ms=16.3,max_gap_ms=1.4",
+   "walk=transport.get_tempo:control_bar_census.batched:steps=1232,duration_ms=10.6,max_gap_ms=0.4",
+   "walk=transport.get_state:control_bar_census.batched:steps=1232,duration_ms=24.5,max_gap_ms=1.3",
+   "walk=transport.get_tempo:control_bar_census.batched:steps=1232,duration_ms=10.4,max_gap_ms=0.4",
+   "wait=transport.get_state:0.0ms,acquired=true",
+   "wait=transport.get_tempo:0.0ms,acquired=true",
+   "wait=transport.get_state:0.0ms,acquired=true",
+   "wait=transport.get_tempo:0.0ms,acquired=true"
+  ],
+  "fix build, Browser open": [
+   "read 1: 0.144 s source=ax_live error=None fetched_at=2026-12-07T13:02:58.000Z",
+   "read 2: 26.674 s source=None error=operation_timeout fetched_at=None",
+   "read 3: 26.682 s source=None error=operation_timeout fetched_at=None",
+   "walk=transport.get_state:control_bar_census.batched:steps=1387,duration_ms=30.9,max_gap_ms=9.9",
+   "walk=transport.get_tempo:control_bar_census.batched:steps=1387,duration_ms=28.4,max_gap_ms=9.3",
+   "wait=transport.get_state:0.0ms,acquired=true",
+   "wait=transport.get_tempo:0.0ms,acquired=true",
+   "wait=transport.get_state:26663.9ms,acquired=false,ran=[poller:mixer.read_mixer_states/26663.9ms]",
+   "wait=transport.get_state:26663.1ms,acquired=false,ran=[poller:mixer.read_mixer_states/26663.1ms]"
+  ],
+  "v3.20.2 release, Browser open, rerun": [
+   "read 1: 26.678 s source=None error=operation_timeout fetched_at=None",
+   "walk=transport.get_state:control_bar_census.batched:steps=816,duration_ms=26.0,max_gap_ms=8.8",
+   "walk=transport.get_state:control_bar_census.scalar:steps=48108,duration_ms=26632.3,max_gap_ms=8.8",
+   "wait=transport.get_state:0.0ms,acquired=true"
+  ]
+ }
+}

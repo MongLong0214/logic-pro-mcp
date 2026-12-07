@@ -721,6 +721,23 @@ enum MainEntrypoint {
             return 0
         }
 
+        if arguments.contains("--probe-control-bar-census") {
+            // #1565: read-only. Runs each Control Bar census pass once and names where it stopped.
+            guard let window = AXLogicProElements.mainWindow() else {
+                writeStdout("{\"ok\":false,\"error\":\"no Logic Pro main window\"}\n")
+                return 1
+            }
+            let payload = ControlBarCensusProbe.report(
+                window: window, runtime: AXLogicProElements.Runtime.production.ax)
+            guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
+                  let text = String(data: data, encoding: .utf8) else {
+                writeStdout("{\"ok\":false,\"error\":\"could not encode the probe\"}\n")
+                return 1
+            }
+            writeStdout(text + "\n")
+            return 0
+        }
+
         if arguments.contains("--check-permissions") {
             let status = permissionCheck()
             writeStderr(status.summary + "\n")

@@ -8,7 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
-- No caller-facing changes have landed after the v3.20.2 source candidate.
+- `logic://transport/state` and tempo reads no longer stall on the Control Bar census when Logic 13's Browser is open (#1565). Measured on Logic 13.0 in en-US: the Browser's file table (thousands of rows) made the batched census stop on a row's button (AXChildren -25200) and the scalar retry walk the table until the 26.7 s deadline; 3.20.2 timed out on every read with the Browser open and answered in 0.1 s with it closed. The census now reads a table's or outline's role but not its rows, a button whose children cannot be read is a leaf in both passes, repeated references to one element are visited once, the scalar retry stops after 20,000 distinct elements, and a cancelled read stops instead of starting the legacy fallback. With the fix and the Browser open the census takes about 30 ms, but later reads can still time out behind the background Mixer read, which also slows down with the Browser open; #1565 stays open for that.
+- `read_timing.ax_walks` names why a census pass stopped (`abort`: attribute, AX status or malformed shape, role, subrole, depth, step), and `LogicProMCP --probe-control-bar-census` runs each Control Bar census pass once, read-only, and prints where it stopped with the element's path.
 
 ---
 

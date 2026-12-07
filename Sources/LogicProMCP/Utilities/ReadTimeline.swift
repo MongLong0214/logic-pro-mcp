@@ -42,6 +42,8 @@ final class ReadTimeline: @unchecked Sendable {
         var steps = 0
         var lastNs: UInt64
         var maxGapNs: UInt64 = 0
+        /// #1565: why the pass stopped, with the step count at that moment. First one wins.
+        var abort: (cause: AXHelpers.CensusAbort, step: Int)?
     }
 
     private let lock = NSLock()
@@ -111,6 +113,16 @@ final class ReadTimeline: @unchecked Sendable {
     /// Start one census pass named `name`. Steps counted by `tick` go to the open pass.
     static func beginWalk(_ name: String) -> Int? { current?.beginWalk(name) }
     static func endWalk(_ id: Int?, completed: Bool) { current?.endWalk(id, completed: completed) }
+    /// Record why the open census pass is about to fail. No-op outside a timed read.
+    static func noteAbort(_ abort: AXHelpers.CensusAbort) { current?.noteAbort(abort) }
+
+    func noteAbort(_ abort: AXHelpers.CensusAbort) {
+        lock.withLock {
+            guard let index = openWalk, walks[index].abort == nil else { return }
+            walks[index].abort = (abort, walks[index].steps)
+        }
+    }
+
     /// Count one step of the open census pass (the census calls this from its permission check).
     static func tick() { current?.countStep() }
 
@@ -192,13 +204,24 @@ final class ReadTimeline: @unchecked Sendable {
         if !waitRows.isEmpty { out["ax_waits"] = waitRows }
         let walkRows: [[String: Any]] = walks.filter { $0.startNs <= cutoff }.map { walk in
             let ended = walk.endNs.flatMap { $0 <= cutoff ? $0 : nil }
-            return [
+            var row: [String: Any] = [
                 "name": walk.name,
                 "steps": walk.steps,
                 "duration_ms": Self.ms(from: walk.startNs, to: ended ?? cutoff),
                 "max_gap_ms": Self.ms(from: 0, to: walk.maxGapNs),
                 "completed": ended == nil ? NSNull() : (walk.completed ?? false) as Any,
-            ] as [String: Any]
+            ]
+            if let abort = walk.abort {
+                row["abort"] = [
+                    "attribute": abort.cause.attribute,
+                    "error": abort.cause.error,
+                    "role": abort.cause.role.map { $0 as Any } ?? NSNull(),
+                    "subrole": abort.cause.subrole.map { $0 as Any } ?? NSNull(),
+                    "depth": abort.cause.depth,
+                    "step": abort.step,
+                ] as [String: Any]
+            }
+            return row
         }
         if !walkRows.isEmpty { out["ax_walks"] = walkRows }
         return out
@@ -268,6 +291,9 @@ final class ReadTimeline: @unchecked Sendable {
         var line = "read_timing route=\(route) outcome=\(outcome) elapsed_ms=\(snap["elapsed_ms"] ?? "?") phases=[\(phases)]"
         for walk in snap["ax_walks"] as? [[String: Any]] ?? [] {
             line += " walk=\(walk["name"] ?? "?"):steps=\(walk["steps"] ?? "?"),duration_ms=\(walk["duration_ms"] ?? "?"),max_gap_ms=\(walk["max_gap_ms"] ?? "?")"
+            if let abort = walk["abort"] as? [String: Any] {
+                line += ",abort=\(abort["attribute"] ?? "?"):\(abort["error"] ?? "?")@step\(abort["step"] ?? "?"),depth=\(abort["depth"] ?? "?"),role=\(abort["role"] ?? "?"),subrole=\(abort["subrole"] ?? "?")"
+            }
         }
         for wait in snap["ax_waits"] as? [[String: Any]] ?? [] {
             let blockers = (wait["blockers"] as? [[String: Any]] ?? [])

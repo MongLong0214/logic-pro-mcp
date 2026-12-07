@@ -1,0 +1,82 @@
+{
+ "schema": 3,
+ "id": "2026-12-07-issue-1565-browser-table-stalls-control-bar-census",
+ "date": "2026-12-07",
+ "subject": "The Control Bar census behind logic://transport/state on Logic 13.0 in English, with and without the Browser open",
+ "question": "Which element stops the batched Control Bar census (the #1565 3.20.2 signature: control_bar_census.batched incomplete within milliseconds, then a scalar pass that does not finish), and does a census that does not walk tables keep transport reads under the deadline?",
+ "verdict": "works",
+ "issues": [
+  1565
+ ],
+ "surface": "arrange.transport",
+ "host": {
+  "app": "Logic Pro",
+  "version": "13.0",
+  "build": "7801",
+  "locale": "en-US",
+  "os": "macOS 26.3"
+ },
+ "reverify": {
+  "kind": "script",
+  "command": "python3 Scripts/observations/probe_transport_read_timing.py .build/release/LogicProMCP --reads 3 --gap 3 (with View > Browser shown; also run .build/release/LogicProMCP --probe-control-bar-census)",
+  "expected": "With the Browser shown, the batched_whole_window pass stops with AXChildren -25200 on an AXButton under AXTable/AXRow/AXCell, while the batched and scalar passes complete. The first transport read answers ax_live."
+ },
+ "depends": [
+  "Sources/LogicProMCP/Accessibility/AXLogicProElements+Transport.swift:AXLogicProElements.controlBarCensusLeafRoles",
+  "Sources/LogicProMCP/Accessibility/AXLogicProElements+Transport.swift:AXLogicProElements.getControlBar",
+  "Sources/LogicProMCP/Accessibility/AXHelpers.swift:AXHelpers.censusDescendantResult",
+  "Sources/LogicProMCP/Accessibility/ControlBarCensusProbe.swift:ControlBarCensusProbe.report"
+ ],
+ "evidence": [
+  "evidence/2026-12-07-issue-1565-browser-table-stalls-control-bar-census.runs.json"
+ ],
+ "method": "Disposable copy of the R11 qualification fixture, Logic relaunched with its AppleLanguages set to en-US, Tracks window only. Panes were toggled by clicking View menu items by name through System Events. Each variant ran the read-only --probe-control-bar-census once. Then transport reads went through probe_transport_read_timing.py against the v3.20.2 release binary (sha256 e86dc18e78be284cb2f8fafac7d20eae56e62928da7bf9165d7b802c2b677067) and against a debug build of this branch.",
+ "observations": [
+  {
+   "what": "Browser open, census as released (batched)",
+   "steps": 816,
+   "elements": 163,
+   "completed": false,
+   "stopped_on": "AXWindow/AXGroup[8]/AXGroup[0]/AXSplitGroup[0]/AXGroup[0]/AXSplitGroup[5]/AXGroup[2]/AXScrollArea[0]/AXTable[0]/AXRow[1]/AXCell[0]/AXButton[0]",
+   "batched_slots": {
+    "AXRole": "AXButton",
+    "AXChildren": "-25200"
+   },
+   "scalar_reads": {
+    "AXRole": "AXButton",
+    "AXChildren": "-25200"
+   }
+  },
+  {
+   "what": "Browser open, scalar census as released",
+   "result": "walked the Browser table: 20,000 distinct elements by AXRow[2480] in 91 s, or until the 26.7 s resource deadline in the server"
+  },
+  {
+   "what": "v3.20.2 transport/state, Browser open",
+   "reads": "3 of 3 operation_timeout at 26.7 s"
+  },
+  {
+   "what": "v3.20.2 transport/state, Browser closed",
+   "reads": "0.093 s and 0.120 s, ax_live"
+  },
+  {
+   "what": "this branch transport/state, Browser open",
+   "reads": "read 1 0.144 s ax_live (batched census 1387 steps, 31 ms, completed); reads 2 and 3 operation_timeout after waiting 26.7 s behind poller mixer.read_mixer_states"
+  },
+  {
+   "what": "other variants (Tracks only; Mixer, Smart Controls, Editor, List Editors, Note Pads, Project Files, Toolbar, Inspector)",
+   "result": "batched census completed in every one"
+  }
+ ],
+ "conclusion": "On this host the batched-census signature reported in the issue comes from Logic's Browser table, and it reproduced only with the Browser open. A census that reads a table's role without walking its rows completes in 31 ms. With the Browser open, the background Mixer read still holds the Accessibility channel past the deadline, and that is not resolved here.",
+ "limits": [
+  "One host: macOS 26.3; the reporter ran macOS 26.6.2.",
+  "The reporter's batched pass stopped at 756 steps and this one at 816; whether it was the same element is not known until they run the probe.",
+  "Customize Control Bar sets, LCD modes and window widths were not varied.",
+  "The after-run used a debug build, not a release build."
+ ],
+ "supersedes": null,
+ "canon_not_applicable": {
+  "reason": "This record measures the Accessibility tree's shape and AX statuses and the server's read timing. It adds no Apple label vocabulary and claims no string-corpus value."
+ }
+}

@@ -454,7 +454,10 @@ extension AXLogicProElements {
                 of: window, role: kAXGroupRole, maxDepth: 32, runtime: runtime,
                 requiresCompleteTraversal: true, batchingRoleAndChildren: true,
                 deduplicatingElements: true,
-                permittingRead: { ReadTimeline.tick(); return !Task.isCancelled }
+                terminalRoles: [kAXButtonRole as String], leafRoles: controlBarCensusLeafRoles,
+                readingAbortDetail: true,
+                permittingRead: { ReadTimeline.tick(); return !Task.isCancelled },
+                observingAbort: { ReadTimeline.noteAbort($0) }
             )
             if case .success = batched {
                 ReadTimeline.endWalk(batchedPass, completed: true)
@@ -504,7 +507,10 @@ extension AXLogicProElements {
                     terminalRoles: [kAXButtonRole as String],
                     maxDepth: 32,
                     runtime: runtime,
-                    permittingRead: { ReadTimeline.tick(); return !Task.isCancelled }
+                    leafRoles: controlBarCensusLeafRoles,
+                    maxUniqueNodes: controlBarCensusUniqueNodeBudget, readingAbortDetail: true,
+                    permittingRead: { ReadTimeline.tick(); return !Task.isCancelled },
+                    observingAbort: { ReadTimeline.noteAbort($0) }
                 )
                 guard case .success(let observed) = scalar else {
                     ReadTimeline.endWalk(scalarPass, completed: false)
@@ -625,17 +631,41 @@ extension AXLogicProElements {
     /// `AXGroup` or `AXToolbar`, so that verified terminal role cannot conceal another candidate.
     /// Container read failures remain unknown and fail the whole census, as do missing roles and a
     /// non-empty tree beyond the depth bound.
+    /// #1565: distinct elements a scalar Control Bar census may read before it refuses. Not
+    /// measured on the reporter's tree; it only makes the fallback finite apart from the deadline.
+    static let controlBarCensusUniqueNodeBudget = 20_000
+
+    /// #1565, measured on Logic 13.0 (en-US, 2026-12-07): with the Browser open, the window holds an
+    /// AXTable of thousands of rows (`AXTable/AXRow/AXCell/AXButton`). A whole-window census walked
+    /// it: the batched pass stopped on a row's AXButton (AXChildren -25200) and the scalar retry ran
+    /// past the deadline. Pruning at AXRow still cost 62 s batched and 2.7 s scalar per read.
+    /// Tables and outlines are content, not window chrome: the census reads their role (they are
+    /// still counted, and could still be candidates) but does not walk inside them.
+    static let controlBarCensusLeafRoles: Set<String> = [kAXTableRole as String, kAXOutlineRole as String]
+
     static func completeControlBarCensus(
         of root: AXUIElement,
         matching roles: Set<String>,
         terminalRoles: Set<String>,
         maxDepth: Int,
         runtime: AXHelpers.Runtime,
+        leafRoles: Set<String> = [],
+        maxUniqueNodes: Int? = nil,
+        readingAbortDetail: Bool = false,
         permittingRead: () -> Bool = { true },
         observingRole: (AXUIElement, String?) -> Void = { _, _ in },
-        observingChildren: (AXUIElement, [AXUIElement]) -> Void = { _, _ in }
+        observingChildren: (AXUIElement, [AXUIElement]) -> Void = { _, _ in },
+        observingAbort: (AXHelpers.CensusAbort) -> Void = { _ in }
     ) -> Result<AXHelpers.Census, AXHelpers.AXStatusError> {
         var matches: [AXUIElement] = []
+        // Role/subrole of a failing element cost two more reads; only callers that ask pay them.
+        func detail(_ element: AXUIElement, _ attribute: String, _ error: AXHelpers.AXStatusError,
+                    depth: Int, knownRole: String? = nil) -> AXHelpers.CensusAbort {
+            readingAbortDetail
+                ? AXHelpers.abortDiagnostic(element, attribute: attribute, error: error, depth: depth,
+                    knownRole: knownRole, runtime: runtime, permittingRead: permittingRead)
+                : .init(attribute: attribute, error: error.diagnosticLabel, role: knownRole, subrole: nil, depth: depth)
+        }
         var visited = AXHelpers.ElementIdentitySet()
         visited.insert(root)
         let unavailable = AXHelpers.AXStatusError(raw: AXError.cannotComplete.rawValue)
@@ -651,30 +681,52 @@ extension AXLogicProElements {
                 guard permittingRead() else { return .failure(unavailable) }
                 return .success(())
             case .failure(let error):
+                observingAbort(detail(element, kAXChildrenAttribute as String, error,
+                    depth: maxDepth - remaining, knownRole: knownRole))
                 return .failure(error)
             }
             guard permittingRead() else { return .failure(unavailable) }
             observingChildren(element, children)
             guard remaining > 0 else {
                 for child in children {
-                    guard permittingRead(), visited.contains(child) else { return .failure(unavailable) }
+                    guard permittingRead() else { return .failure(unavailable) }
+                    guard visited.contains(child) else {
+                        observingAbort(.init(attribute: "depth_bound", error: "unvisited_descendant",
+                            role: nil, subrole: nil, depth: maxDepth + 1))
+                        return .failure(unavailable)
+                    }
                 }
                 return .success(())
             }
             for child in children {
                 guard permittingRead() else { return .failure(unavailable) }
                 guard visited.insert(child) else { continue }
+                // #1565: deduplication bounds repeats; this bounds distinct elements, so the walk is
+                // finite even before the deadline cancels it. Refuse with a named reason.
+                if let maxUniqueNodes, visited.count - 1 > maxUniqueNodes {
+                    observingAbort(.init(attribute: "unique_nodes",
+                        error: AXHelpers.AXStatusError.uniqueNodeBudgetExceeded.diagnosticLabel,
+                        role: nil, subrole: nil, depth: maxDepth - remaining + 1))
+                    return .failure(.uniqueNodeBudgetExceeded)
+                }
                 let reading: Result<String?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
                     child, kAXRoleAttribute as String, runtime: runtime)
                 let role: String
                 switch reading {
                 case .success(.some(let observed)): role = observed
-                case .success(.none): return .failure(.malformedAttribute)
-                case .failure(let error): return .failure(error)
+                case .success(.none):
+                    observingAbort(detail(child, kAXRoleAttribute as String, .malformedAttribute,
+                        depth: maxDepth - remaining + 1))
+                    return .failure(.malformedAttribute)
+                case .failure(let error):
+                    observingAbort(detail(child, kAXRoleAttribute as String, error,
+                        depth: maxDepth - remaining + 1))
+                    return .failure(error)
                 }
                 guard permittingRead() else { return .failure(unavailable) }
                 observingRole(child, role)
                 if roles.contains(role) { matches.append(child) }
+                if leafRoles.contains(role) { continue }
                 if case .failure(let error) = visit(child, knownRole: role, remaining: remaining - 1) {
                     return .failure(error)
                 }
