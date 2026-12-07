@@ -36,6 +36,7 @@ harder question, **"what have we never measured?"**
 | `system.midi` | CoreMIDI endpoints, MCU, control surfaces |
 | `system.preferences` | Settings and Key Commands |
 | `system.bundle` | the shipped application's own files — `.strings` tables, QuickHelp, nibs — read off disk rather than off a running Logic. A reading here is about what Apple ships, not about what the interface does with it |
+| `server.stdio_lifecycle` | this server's own process over stdio: when it starts, serves and exits relative to its client. Not a Logic surface; a reading here is about LogicProMCP, not Logic |
 
 Add a row before using a new value. A taxonomy that grows silently per record is a list of strings,
 not a map — `Scripts/check-observation-records.py` refuses a `surface` that is not in this table.
