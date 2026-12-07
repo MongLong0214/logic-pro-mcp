@@ -242,6 +242,10 @@ enum ArmKeyCommandSetup {
         /// report whether the CGEvent post succeeded. The assignment chord's result
         /// gates State A honesty: a failed post must never be reported as posted.
         var postChord: @Sendable (CGKeyCode, CGEventFlags) -> Bool
+        /// The layout switch Option-K and the assignment chord go through, the same one `tracks.arm`
+        /// posts its chord through, so Learn records the Latin chord arm will send (IME-03).
+        /// `.unswitched` by default, so a test runtime never selects a real input source.
+        var inputSource: KeyCommandInputSource = .unswitched
         /// Type text as real keystrokes into the focused element (drives Logic's
         /// live list filter — a programmatic AXValue set does not filter). Checks
         /// cancellation before each code unit; returns false if the command deadline
@@ -283,6 +287,7 @@ enum ArmKeyCommandSetup {
                 postChord: { keyCode, flags in
                     AXMouseHelper.Runtime.production.postFlaggedKeyEvent(keyCode, flags)
                 },
+                inputSource: .production,
                 // Stop typing mid-string on a deadline OR a lost gate — no key after
                 // either boundary.
                 typeText: { AXMouseHelper.typeText($0, isCancelled: { Task.isCancelled || !ownsGate() }) },
@@ -295,6 +300,13 @@ enum ArmKeyCommandSetup {
                 verifyArmFlip: verifyArmFlip
             )
         }
+    }
+
+    /// A key that went out under a switched layout whose restore did not read back, said in a sentence.
+    static func restoreFailureSentence(_ posting: KeyCommandInputSource.Posting) -> String? {
+        guard case let .switched(originalID, layoutID, restore) = posting, !restore.restored else { return nil }
+        return "The key went out under \(layoutID) in place of \(originalID), and selecting \(originalID) back "
+            + "did not read back: the input source reads \(KeyCommandInputSource.name(restore.after))."
     }
 
     private static let optionKKeyCode: CGKeyCode = 40          // kVK_ANSI_K
@@ -450,7 +462,17 @@ enum ArmKeyCommandSetup {
             // Carry the Option+K post result (never a discarded Boolean): a failed
             // post is reported honestly and fails closed rather than polling on a
             // key Logic never accepted.
-            guard runtime.postChord(optionKKeyCode, optionFlag) else {
+            // Option-K opens nothing under 2-Set Korean (recorded limit), so it goes through the
+            // same layout switch; Logic is read frontmost again directly in front of the post.
+            let optionK = runtime.inputSource.withKeyCommandLayout(
+                keyCode: optionKKeyCode, flags: optionFlag, includeControlChords: true, settleAfter: { $0 }, {
+                guard runtime.logicIsFrontmost(), !mutationBlocked() else { return false }
+                return runtime.postChord(optionKKeyCode, optionFlag)
+            })
+            if case let .posted(_, posting) = optionK, let failure = Self.restoreFailureSentence(posting) {
+                return fail(stage: "input_source_restore_failed", hint: failure + " Setup terminated unsuccessfully.")
+            }
+            guard case .posted(true, _) = optionK else {
                 return fail(
                     stage: "open_key_commands",
                     hint: "Could not post Option+K to open the Key Commands window (Logic did not accept "
@@ -721,8 +743,31 @@ enum ArmKeyCommandSetup {
         // Assignment-chord post honesty: carry the CGEvent post result. A failed
         // post must NEVER be reported as posted or proceed to verify — fail closed
         // with chord_posted:false and best-effort cleanup.
-        let chordPosted = runtime.postChord(keyCode, modifiers)
+        // IME-03: under 2-Set Korean Learn records the chord as Control-Shift-ㄷ, which the arm
+        // setter (which switches the layout) would never send. The window and Learn are read again
+        // inside the switch, directly in front of the post.
+        var chordPosted = false
+        var restoreFailure: String?
+        switch runtime.inputSource.withKeyCommandLayout(
+            keyCode: keyCode, flags: modifiers, includeControlChords: true, settleAfter: { $0 }, {
+            guard focusedWindowIs(kcWindow, runtime: runtime),
+                  checkboxState(learn, runtime: runtime) == true else { return false }
+            return runtime.postChord(keyCode, modifiers)
+        }) {
+        case let .posted(sent, posting):
+            chordPosted = sent
+            restoreFailure = Self.restoreFailureSentence(posting)
+        case .refused:
+            chordPosted = false
+        }
         evidence.chordPosted = chordPosted
+        if let restoreFailure {
+            recordLearnCleanup(learn, wasOn: learnWasOn)
+            return fail(
+                stage: "input_source_restore_failed",
+                hint: restoreFailure + " Setup terminated unsuccessfully."
+            )
+        }
         guard chordPosted else {
             recordLearnCleanup(learn, wasOn: learnWasOn)
             return fail(

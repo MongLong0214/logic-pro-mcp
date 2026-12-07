@@ -2438,10 +2438,11 @@ extension AccessibilityChannel {
                     ))
                 }
             }
+            // IME-02: a landed toggle whose key left the input source changed says so.
             return .success(HonestContract.encodeStateA(extras: baseExtras.merging([
                 "observed": desired,
                 "action": action
-            ]) { _, new in new }))
+            ].merging(restoreFailedExtras(lastKeyPosting)) { _, new in new }) { _, new in new }))
 
         case .exhausted:
             // Even a FAILED arm may have started transport Record via a
@@ -2925,22 +2926,44 @@ extension AccessibilityChannel {
             // Double-toggle guard: a SUCCESSFUL post THIS call already happened and
             // its flip published late — credit it without re-posting.
             if anyPosted, armValue() == expected { return .flipped }
-            guard processRuntime.logicIsFrontmost(),
-                  selectionIsExclusive(index: 0, runtime: runtime) else {
+            // IME-03: the chord goes out exactly as tracks.arm sends it, through the shared layout
+            // switch, and every check below is read inside it, directly in front of the post.
+            enum Leg { case stop, lateFlip, posted(Bool) }
+            let outcome = keyRuntime.inputSource.withKeyCommandLayout(
+                keyCode: keyCode, flags: modifiers, includeControlChords: true,
+                settleAfter: { if case .posted(true) = $0 { return true } else { return false } }, {
+                () -> Leg in
+                // A flip of an earlier post that published during the wait is credited, never re-posted.
+                if anyPosted, armValue() == expected { return .lateFlip }
+                guard processRuntime.logicIsFrontmost(),
+                      selectionIsExclusive(index: 0, runtime: runtime) else { return .stop }
+                if syntheticKeyFocusRefusal(runtime: runtime) != nil { return .stop }
+                // Causality: arm must be NOT-yet-`expected` right before the post, so an
+                // arm already at `expected` (an external flip) is never chord-credited.
+                guard armValue() != expected else { return .stop }
+                // No new key after the deadline (checkpoint immediately before the post).
+                if isCancelled() { return .stop }
+                // Only a SUCCESSFUL post can be credited for a subsequent transition.
+                return .posted(keyRuntime.postFlaggedKeyEvent(keyCode, modifiers))
+            })
+            let posted: Bool
+            switch outcome {
+            case .refused:
                 return anyPosted ? .postedNoFlip : .couldNotPost
+            case let .posted(leg, posting):
+                // A source that did not come back ends the verification: nothing more is posted.
+                if case let .switched(_, _, restore) = posting, !restore.restored {
+                    if case .lateFlip = leg { return .flipped }
+                    if case .posted(true) = leg {
+                        return ReadbackPoll.until(bound: UInt32(syntheticKeyRetryPollMs) * 1_000, confirm: false,
+                                                  check: { armValue() == expected }) ? .flipped : .postedNoFlip
+                    }
+                    return anyPosted ? .postedNoFlip : .couldNotPost
+                }
+                if case .lateFlip = leg { return .flipped }
+                guard case let .posted(sent) = leg else { return anyPosted ? .postedNoFlip : .couldNotPost }
+                posted = sent
             }
-            if syntheticKeyFocusRefusal(runtime: runtime) != nil {
-                return anyPosted ? .postedNoFlip : .couldNotPost
-            }
-            // Causality: arm must be NOT-yet-`expected` right before the post, so an
-            // arm already at `expected` (an external flip) is never chord-credited.
-            guard armValue() != expected else {
-                return anyPosted ? .postedNoFlip : .couldNotPost
-            }
-            // No new key after the deadline (checkpoint immediately before the post).
-            if isCancelled() { return anyPosted ? .postedNoFlip : .couldNotPost }
-            // Only a SUCCESSFUL post can be credited for a subsequent transition.
-            let posted = keyRuntime.postFlaggedKeyEvent(keyCode, modifiers)
             anyPosted = anyPosted || posted
             guard posted else {
                 if attempt < syntheticKeyRetryAttempts - 1 {
@@ -3056,16 +3079,14 @@ extension AccessibilityChannel {
                 onSelectionWrite: onSelectionWrite
             ) { return .refused(refusal) }
 
-            for attempt in 0..<syntheticKeyRetryAttempts {
-                // Fresh live halt barrier before EVERY post: a late read-back
-                // must never turn a successful toggle into a second toggle.
-                if readValue() == desired {
-                    return attempt == 0 ? .alreadyLanded : .landed
-                }
-                // Every read comes first: the rail as discovery finds it now, tied to the control this
-                // call reads its result from, and the focus. Whether Logic owns the keyboard is the
-                // last thing read, directly in front of the post, so a foreground change during
-                // any of the reads above is seen by it.
+            /// What one attempt inside the layout switch came to.
+            enum KeyAttempt { case alreadyDesired, refused(RungRefusal), posted(landed: Bool) }
+
+            /// The live gates, read in this order directly in front of a post: the value (a late
+            /// read-back must never turn a landed toggle into a second toggle), the rail and the
+            /// control the result is read from, the focus, and last whether Logic owns the keyboard.
+            func gates() -> KeyAttempt? {
+                if readValue() == desired { return .alreadyDesired }
                 guard TrackRailSession.fresh({
                     selectionIsExclusive(index: index, runtime: runtime, owning: button)
                 }) else {
@@ -3077,19 +3098,42 @@ extension AccessibilityChannel {
                 guard processRuntime.logicIsFrontmost() else {
                     return .refused(logicNotFrontmostRefusal(index: index))
                 }
+                return nil
+            }
+
+            for attempt in 0..<syntheticKeyRetryAttempts {
                 // The key and the read-back that must see Logic handle it run under a layout that
-                // types the key's letter; the user's input source is selected back after the poll.
-                // Control chords too: the arm chord was not observed under 2-Set Korean (2026-12-08).
-                switch keyRuntime.inputSource.withKeyCommandLayout(
-                    keyCode: keyCode, flags: flags, includeControlChords: true, {
+                // types the key's letter. The switch waits before the post, so every gate is read
+                // inside it, directly in front of the post (2026-12-08 review IME-01). Under an
+                // ASCII-capable source nothing is selected and the order is the one it always was.
+                let outcome = keyRuntime.inputSource.withKeyCommandLayout(
+                    keyCode: keyCode, flags: flags, includeControlChords: true,
+                    settleAfter: { if case .posted = $0 { return true } else { return false } }, {
+                    () -> KeyAttempt in
+                    if let stop = gates() { return stop }
                     postKey()
-                    return pollMatched(syntheticKeyRetryPollMs)
-                }) {
+                    return .posted(landed: pollMatched(syntheticKeyRetryPollMs))
+                })
+                switch outcome {
                 case let .refused(refusal):
                     return .refused(keyCommandInputSourceRefusal(index: index, refusal: refusal))
-                case let .posted(landed, posting):
+                case let .posted(attemptOutcome, posting):
                     onKeyPosting?(posting)
-                    if landed { return .landed }
+                    // IME-02: the user's source did not come back. Stop here, whatever the key
+                    // did: another attempt would read the layout left behind as the user's source.
+                    if case let .switched(_, _, restore) = posting, !restore.restored {
+                        switch attemptOutcome {
+                        case .posted(landed: true): return .landed
+                        case .alreadyDesired: return attempt == 0 ? .alreadyLanded : .landed
+                        default: return .refused(inputSourceRestoreFailedRefusal(index: index, posting: posting))
+                        }
+                    }
+                    switch attemptOutcome {
+                    case .alreadyDesired: return attempt == 0 ? .alreadyLanded : .landed
+                    case let .refused(refusal): return .refused(refusal)
+                    case .posted(landed: true): return .landed
+                    case .posted(landed: false): break
+                    }
                 }
                 if attempt < syntheticKeyRetryAttempts - 1 {
                     keyRuntime.sleepMicros(syntheticKeyRetrySettleMicros)
@@ -3526,6 +3570,37 @@ extension AccessibilityChannel {
             extras["input_source_switched"] = false
         }
         return extras
+    }
+
+    /// The user's input source did not read back after a key went out under a switched layout. The
+    /// retry stops and no other channel is tried (`fallback_unsafe`).
+    static func inputSourceRestoreFailedRefusal(index: Int, posting: KeyCommandInputSource.Posting) -> RungRefusal {
+        RungRefusal(
+            error: .axWriteFailed,
+            hint: "track \(index): the key command was not observed, and the input source could not be "
+                + "selected back afterwards. \(restoreFailedSentence(posting)) No further key was posted.",
+            extras: terminalNoHumanExtras(restoreFailedExtras(posting).merging([
+                "fallback_unsafe": true, "write_attempted": true,
+            ]) { _, new in new })
+        )
+    }
+
+    /// The reply fields for a key that went out under a switched layout whose restore did not read
+    /// back; empty otherwise. Added to State A too: the toggle landed and the source is left changed.
+    static func restoreFailedExtras(_ posting: KeyCommandInputSource.Posting?) -> [String: Any] {
+        guard case let .switched(originalID, layoutID, restore)? = posting, !restore.restored else { return [:] }
+        return [
+            "input_source_restore_failed": true,
+            "input_source_before": originalID,
+            "input_source_switched_to": layoutID,
+            "input_source_after": KeyCommandInputSource.name(restore.after),
+        ]
+    }
+
+    static func restoreFailedSentence(_ posting: KeyCommandInputSource.Posting?) -> String {
+        guard case let .switched(originalID, layoutID, restore)? = posting, !restore.restored else { return "" }
+        return "The key went out under \(layoutID) in place of \(originalID), and selecting \(originalID) back "
+            + "did not read back: the input source reads \(KeyCommandInputSource.name(restore.after))."
     }
 
     /// Nothing was posted: the key's letter could not be put through a layout that types it.

@@ -77,7 +77,8 @@ struct KeyCommandInputSource: Sendable {
     }
 
     /// Whether `withKeyCommandLayout` puts this key through an ASCII-capable layout: a plain letter,
-    /// and with `includeControlChords` a letter with Control and no Command. Measured 2026-12-08 on
+    /// and with `includeControlChords` a letter with Control or Option and no Command (Option-K
+    /// opening Key Commands is recorded dead under 2-Set Korean too). Measured 2026-12-08 on
     /// Logic 13.0 (7801) under 2-Set Korean: the track arm chord Control-Shift-E, posted to the HID
     /// event tap, was not observed 3 times in 3, while Control-B posted by the CGEvent channel ran
     /// on 2026-09-27, so Control chords are switched only where a caller asks.
@@ -85,7 +86,7 @@ struct KeyCommandInputSource: Sendable {
         if isPlainLetter(keyCode, flags: flags) { return true }
         return includeControlChords
             && CGEventChannel.Shortcut.letterKeyCodes.contains(keyCode)
-            && flags.contains(.maskControl)
+            && !flags.intersection([.maskControl, .maskAlternate]).isEmpty
             && !flags.contains(.maskCommand)
     }
 
@@ -99,7 +100,7 @@ struct KeyCommandInputSource: Sendable {
     }
 
     /// The input source as read after a switch was undone.
-    struct Restore {
+    struct Restore: Sendable {
         /// The reading after the user's source was selected back; nil when it did not read.
         let after: Reading?
         /// The user's source id, which `after` must name.
@@ -110,7 +111,7 @@ struct KeyCommandInputSource: Sendable {
     }
 
     /// How the key was posted.
-    enum Posting {
+    enum Posting: Sendable {
         /// Not a plain letter: no source was read or selected.
         case notALetter
         /// A plain letter under a source that already reads as ASCII-capable: nothing selected.
@@ -120,7 +121,7 @@ struct KeyCommandInputSource: Sendable {
     }
 
     /// Why nothing was posted.
-    struct Refusal {
+    struct Refusal: Sendable {
         /// The source read before anything was selected; nil when it did not read.
         let source: Reading?
         /// The switch step that stopped it; nil when the source did not read.
@@ -133,10 +134,19 @@ struct KeyCommandInputSource: Sendable {
         case refused(Refusal)
     }
 
+    /// One switch at a time in this process: a second caller (a Mixer reveal beside a CGEvent
+    /// shortcut, say) must not select the user's source back while another caller's key is
+    /// between its verified switch and its post.
+    private static let switchLock = NSRecursiveLock()
+
     /// Runs `body` (the post, and any read-back that must see the key handled) under a layout that
     /// types the plain letter `keyCode`, then selects the user's source back and reads it. The
     /// user's source is selected back whether `body` returns or throws (an error or a
     /// cancellation); a throw is rethrown after that.
+    ///
+    /// `body` runs after the switch and its wait, so it is where a caller re-checks its own target,
+    /// focus and frontmost conditions immediately before the post. The switched layout is read
+    /// once more directly before `body`; if it is no longer current, nothing is posted.
     func withKeyCommandLayout<T>(
         keyCode: CGKeyCode,
         flags: CGEventFlags,
@@ -153,11 +163,17 @@ struct KeyCommandInputSource: Sendable {
         guard !source.isASCIICapable else {
             return .posted(try body(), .asciiSource(id: source.id))
         }
+        Self.switchLock.lock()
+        defer { Self.switchLock.unlock() }
         switch switchToASCIICapableLayout(from: source, keyCode: keyCode) {
         case let .refused(failure, restore):
             return .refused(Refusal(source: source, failure: failure, restore: restore))
         case let .switched(originalID, layoutID):
             sleepMicros(settleMicros)
+            guard let still = currentInputSource(), still.id == layoutID, still.isASCIICapable else {
+                return .refused(Refusal(source: source, failure: "switch_lost_before_post",
+                                        restore: restore(originalID)))
+            }
             let value: T
             do {
                 value = try body()

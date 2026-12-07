@@ -295,6 +295,15 @@ actor ChannelRouter {
     ///
     /// Only a refusal that NAMED its cause is worth carrying forward: a bare string, or a success,
     /// tells the next caller nothing it could act on.
+    /// A typed failure from a channel that may have written: not one that says
+    /// `write_attempted: false`.
+    static func attemptedFailure(from raw: String) -> (error: String, hint: String)? {
+        guard let typed = typedRefusal(from: raw),
+              let object = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any],
+              object["write_attempted"] as? Bool != false else { return nil }
+        return typed
+    }
+
     static func typedRefusal(from raw: String) -> (error: String, hint: String)? {
         guard let data = raw.data(using: .utf8),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -482,9 +491,11 @@ actor ChannelRouter {
         // log while the caller received the next channel's vaguer answer. Measured 2026-09-14: that
         // gap cost hours of root-causing an operation that had described its own precondition.
         var walkedPastRefusal: (channel: String, error: String, hint: String)?
-        // The latest typed failure from a channel that executed. A later channel that answers only
-        // with free-form text (CGEvent's "No keyboard shortcut mapped", a not-ready health string)
-        // did not try the write, so it must not replace the reason of the channel that did.
+        // The latest typed failure from a channel that attempted the write. A later channel that
+        // answers only with free-form text (CGEvent's "No keyboard shortcut mapped", a not-ready
+        // health string) or with a typed refusal saying `write_attempted: false` (MCU's
+        // `track_state_unreadable`) sent nothing, so it must not replace the reason of the channel
+        // that did (2026-12-08 review IME-04).
         var executedFailure: (channel: String, error: String, hint: String, message: String)?
         let isBypass = Self.bypassReadinessOps.contains(operation)
 
@@ -684,7 +695,7 @@ actor ChannelRouter {
                             subsystem: "router"
                         )
                         lastError = msg
-                        if let typed = Self.typedRefusal(from: msg) {
+                        if let typed = Self.attemptedFailure(from: msg) {
                             executedFailure = (channelID.rawValue, typed.error, typed.hint, msg)
                         }
                         continue
@@ -699,7 +710,7 @@ actor ChannelRouter {
                 if walkedPastRefusal == nil, let typed = Self.typedRefusal(from: msg) {
                     walkedPastRefusal = (channelID.rawValue, typed.error, typed.hint)
                 }
-                if let typed = Self.typedRefusal(from: msg) {
+                if let typed = Self.attemptedFailure(from: msg) {
                     executedFailure = (channelID.rawValue, typed.error, typed.hint, msg)
                 }
                 lastError = msg

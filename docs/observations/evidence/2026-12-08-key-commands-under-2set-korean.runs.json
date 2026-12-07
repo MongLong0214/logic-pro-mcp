@@ -952,6 +952,150 @@
      "observed": false
     }
    ]
+  },
+  {
+   "build": "review1-release-1",
+   "file": "after-r1-1.json",
+   "calls": [
+    {
+     "call": "mute:true",
+     "seconds": 2.785,
+     "source_before": "com.apple.inputmethod.Korean.2SetKorean",
+     "source_after": "com.apple.inputmethod.Korean.2SetKorean",
+     "state": "A",
+     "action": "keyboard-mute",
+     "error": null,
+     "hint": null,
+     "observed": true
+    },
+    {
+     "call": "mute:false",
+     "seconds": 0.591,
+     "source_before": "com.apple.inputmethod.Korean.2SetKorean",
+     "source_after": "com.apple.inputmethod.Korean.2SetKorean",
+     "state": "A",
+     "action": "keyboard-mute",
+     "error": null,
+     "hint": null,
+     "observed": false
+    },
+    {
+     "call": "solo:true",
+     "seconds": 0.927,
+     "source_before": "com.apple.inputmethod.Korean.2SetKorean",
+     "source_after": "com.apple.inputmethod.Korean.2SetKorean",
+     "state": "A",
+     "action": "keyboard-solo",
+     "error": null,
+     "hint": null,
+     "observed": true
+    },
+    {
+     "call": "solo:false",
+     "seconds": 0.584,
+     "source_before": "com.apple.inputmethod.Korean.2SetKorean",
+     "source_after": "com.apple.inputmethod.Korean.2SetKorean",
+     "state": "A",
+     "action": "keyboard-solo",
+     "error": null,
+     "hint": null,
+     "observed": false
+    },
+    {
+     "call": "arm:true",
+     "seconds": 1.5,
+     "source_before": "com.apple.inputmethod.Korean.2SetKorean",
+     "source_after": "com.apple.inputmethod.Korean.2SetKorean",
+     "state": "A",
+     "action": "keyboard-arm",
+     "error": null,
+     "hint": null,
+     "observed": true
+    },
+    {
+     "call": "arm:false",
+     "seconds": 1.883,
+     "source_before": "com.apple.inputmethod.Korean.2SetKorean",
+     "source_after": "com.apple.inputmethod.Korean.2SetKorean",
+     "state": "A",
+     "action": "keyboard-arm",
+     "error": null,
+     "hint": null,
+     "observed": false
+    }
+   ]
+  },
+  {
+   "build": "review1-release-2",
+   "file": "after-r1-2.json",
+   "calls": [
+    {
+     "call": "mute:true",
+     "seconds": 1.274,
+     "source_before": "com.apple.inputmethod.Korean.2SetKorean",
+     "source_after": "com.apple.inputmethod.Korean.2SetKorean",
+     "state": "A",
+     "action": "keyboard-mute",
+     "error": null,
+     "hint": null,
+     "observed": true
+    },
+    {
+     "call": "mute:false",
+     "seconds": 0.91,
+     "source_before": "com.apple.inputmethod.Korean.2SetKorean",
+     "source_after": "com.apple.inputmethod.Korean.2SetKorean",
+     "state": "A",
+     "action": "keyboard-mute",
+     "error": null,
+     "hint": null,
+     "observed": false
+    },
+    {
+     "call": "solo:true",
+     "seconds": 1.206,
+     "source_before": "com.apple.inputmethod.Korean.2SetKorean",
+     "source_after": "com.apple.inputmethod.Korean.2SetKorean",
+     "state": "A",
+     "action": "keyboard-solo",
+     "error": null,
+     "hint": null,
+     "observed": true
+    },
+    {
+     "call": "solo:false",
+     "seconds": 0.92,
+     "source_before": "com.apple.inputmethod.Korean.2SetKorean",
+     "source_after": "com.apple.inputmethod.Korean.2SetKorean",
+     "state": "A",
+     "action": "keyboard-solo",
+     "error": null,
+     "hint": null,
+     "observed": false
+    },
+    {
+     "call": "arm:true",
+     "seconds": 2.392,
+     "source_before": "com.apple.inputmethod.Korean.2SetKorean",
+     "source_after": "com.apple.inputmethod.Korean.2SetKorean",
+     "state": "A",
+     "action": "keyboard-arm",
+     "error": null,
+     "hint": null,
+     "observed": true
+    },
+    {
+     "call": "arm:false",
+     "seconds": 1.494,
+     "source_before": "com.apple.inputmethod.Korean.2SetKorean",
+     "source_after": "com.apple.inputmethod.Korean.2SetKorean",
+     "state": "A",
+     "action": "keyboard-arm",
+     "error": null,
+     "hint": null,
+     "observed": false
+    }
+   ]
   }
  ]
 }

@@ -1230,3 +1230,31 @@ private func verifiedReadbackMismatchEnvelope() -> String {
     #expect(obj["failed_error"] as? String == "ax_write_failed")
     #expect(obj["last_channel_error"] as? String == "No keyboard shortcut mapped for: track.set_mute")
 }
+
+/// Review round 1 (IME-04): the production chain for mute, solo and arm is Accessibility, MCU,
+/// CGEvent. AX posts keys and exhausts its read-back; MCU refuses typed with write_attempted false;
+/// CGEvent has no mapping. The reply must name AX's failure and keep its input-source detail.
+@Test(arguments: ["track.set_mute", "track.set_solo", "track.set_arm"])
+func testExhaustedHintSkipsANoSendRefusal(_ operation: String) async throws {
+    let router = ChannelRouter()
+    let axHint = "Key command not observed after 3 key post(s); active input source "
+        + "com.apple.inputmethod.Korean.2SetKorean."
+    let ax = TerminalStateCChannel(id: .accessibility, envelope: HonestContract.encodeStateC(
+        error: .axWriteFailed, hint: axHint,
+        extras: ["input_source_id": "com.apple.inputmethod.Korean.2SetKorean", "keys_posted": 3]))
+    let mcu = TerminalStateCChannel(id: .mcu, envelope: HonestContract.encodeStateC(
+        error: .trackStateUnreadable, hint: "\(operation) sent nothing", extras: ["write_attempted": false]))
+    let cg = TerminalStateCChannel(id: .cgEvent, envelope: "No keyboard shortcut mapped for: \(operation)")
+    await router.register(ax)
+    await router.register(mcu)
+    await router.register(cg)
+
+    let result = await router.route(operation: operation, params: ["index": "1", "enabled": "true"])
+
+    let obj = try #require(try JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])
+    #expect(obj["error"] as? String == "channels_exhausted")
+    #expect(obj["failed_channel"] as? String == "Accessibility")
+    #expect(obj["hint"] as? String == axHint)
+    let lastError = try #require(obj["last_error"] as? String)
+    #expect(lastError.contains("com.apple.inputmethod.Korean.2SetKorean"))
+}

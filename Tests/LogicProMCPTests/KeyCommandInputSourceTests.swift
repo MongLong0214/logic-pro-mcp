@@ -14,6 +14,11 @@ final class FakeKeyCommandTIS: @unchecked Sendable {
     var asciiCapable: Set<String> = [abc, "com.apple.keylayout.US"]
     var offeredLayout: String? = abc
     var selectable: Set<String> = [korean, abc]
+    /// Runs on every wait the helper makes, so a test can change the world between the switch and
+    /// the post.
+    var onSettle: (() -> Void)?
+    /// When true, selecting the user's (non-ASCII) source back fails and ABC stays selected.
+    var restoreFails = false
 
     init(current: String?) { _current = current }
 
@@ -36,6 +41,7 @@ final class FakeKeyCommandTIS: @unchecked Sendable {
                 lock.withLock {
                     _log.append("select:\(id)")
                     guard selectable.contains(id) else { return false }
+                    if restoreFails, !asciiCapable.contains(id) { return false }
                     _current = id
                     return true
                 }
@@ -44,7 +50,7 @@ final class FakeKeyCommandTIS: @unchecked Sendable {
                 id.hasPrefix("com.apple.keylayout.") ? CGEventChannel.Shortcut.usLetters[code] : nil
             },
             layoutIsEnabled: { [self] id in selectable.contains(id) },
-            sleepMicros: { _ in }
+            sleepMicros: { [self] _ in onSettle?() }
         )
     }
 }
@@ -170,5 +176,66 @@ struct KeyCommandInputSourceTests {
         #expect(switched.contains("under \(TIS.abc)"))
         #expect(switched.contains("\(TIS.korean) reads as current again"))
         #expect(!switched.contains("composes characters"))
+    }
+}
+
+@Suite("Key command input source: review round 1")
+struct KeyCommandInputSourceReviewTests {
+    typealias TIS = FakeKeyCommandTIS
+
+    @Test("a layout lost during the wait posts nothing and the user's source is selected back")
+    func switchLostBeforePostPostsNothing() {
+        let tis = TIS(current: TIS.korean)
+        tis.onSettle = { [tis] in _ = tis.inputSource().selectInputSource(TIS.korean) }
+        var posts = 0
+        let outcome = tis.inputSource().withKeyCommandLayout(keyCode: 46, flags: []) { posts += 1 }
+        #expect(posts == 0)
+        guard case let .refused(refusal) = outcome else {
+            Issue.record("expected a refusal, got \(outcome)")
+            return
+        }
+        #expect(refusal.failure == "switch_lost_before_post")
+        #expect(tis.current == TIS.korean)
+    }
+
+    @Test("a restore that does not read back is reported in the posting")
+    func failedRestoreIsReported() {
+        let tis = TIS(current: TIS.korean)
+        tis.restoreFails = true
+        let outcome = tis.inputSource().withKeyCommandLayout(keyCode: 46, flags: []) { true }
+        guard case let .posted(_, .switched(originalID, _, restore)) = outcome else {
+            Issue.record("expected a switched post, got \(outcome)")
+            return
+        }
+        #expect(originalID == TIS.korean)
+        #expect(!restore.restored)
+        #expect(restore.after?.id == TIS.abc)
+    }
+
+    @Test("an Option letter chord is switched when the caller includes modified letters")
+    func optionChordIsSwitched() {
+        let tis = TIS(current: TIS.korean)
+        var at: String?
+        _ = tis.inputSource().withKeyCommandLayout(
+            keyCode: 40, flags: .maskAlternate, includeControlChords: true) { at = tis.current }
+        #expect(at == TIS.abc)
+        #expect(tis.current == TIS.korean)
+    }
+
+    @Test("the Mixer reveal key report names a failed restore and a refusal")
+    func mixerReportNamesRestoreAndRefusal() throws {
+        let korean = CGEventChannel.InputSourceReading(id: TIS.korean, isASCIICapable: false)
+        let abc = CGEventChannel.InputSourceReading(id: TIS.abc, isASCIICapable: true)
+        let failed = AccessibilityChannel.KeyInputSourceReport(posting: .switched(
+            originalID: TIS.korean, layoutID: TIS.abc,
+            restore: KeyCommandInputSource.Restore(after: abc, originalID: TIS.korean)))
+        let flagged = try #require(failed.extras["input_source_restore_failed"] as? Bool)
+        #expect(flagged)
+        #expect(failed.extras["mixer_reveal_key_input_source_after"] as? String == TIS.abc)
+        let refused = AccessibilityChannel.KeyInputSourceReport(refusal: KeyCommandInputSource.Refusal(
+            source: korean, failure: "no_ascii_capable_layout", restore: nil))
+        #expect(refused.extras["mixer_reveal_key_refused_because"] as? String == "no_ascii_capable_layout")
+        #expect(refused.extras["mixer_reveal_key_input_source_before"] as? String == TIS.korean)
+        #expect(refused.extras["input_source_restore_failed"] == nil)
     }
 }
