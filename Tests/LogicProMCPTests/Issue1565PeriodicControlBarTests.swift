@@ -198,8 +198,10 @@ struct Issue1565AbandonedReadTests {
         #expect(body["state"] as? String == "C")
         #expect(body["error"] as? String == "cancelled")
         #expect(body["operation"] as? String == operation)
-        #expect(body["write_attempted"] as? Bool == false)
-        #expect(body["terminal"] as? Bool == true)
+        let writeAttempted = try #require(body["write_attempted"] as? Bool)
+        #expect(!writeAttempted)
+        let terminal = try #require(body["terminal"] as? Bool)
+        #expect(terminal)
     }
 
     @Test("an already cancelled transport read does not acquire a runtime",
