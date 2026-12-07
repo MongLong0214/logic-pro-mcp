@@ -2,6 +2,15 @@
   "mcpServers": {
     "logic-pro": {
       "command": "/Users/roland/.local/bin/LogicProMCP"
+    },
+    "ace-studio": {
+      "command": "/Users/roland/.local/bin/ace-mcp-server"
+    },
+    "audio-mixing-mastering": {
+      "command": "/Users/roland/.agents/skills/audio-mixing-mastering/.venv/bin/python",
+      "args": [
+        "/Users/roland/.agents/skills/audio-mixing-mastering/audio_mcp_server.py"
+      ]
     }
   }
 }
