@@ -157,14 +157,17 @@ struct KeyCommandInputSource: Sendable {
         guard Self.needsASCIILayout(keyCode, flags: flags, includeControlChords: includeControlChords) else {
             return .posted(try body(), .notALetter)
         }
+        // Held from the first source read, the ASCII fast path included, through the post and the
+        // restore: a source read while another caller has ABC selected would read ABC as the
+        // user's and post after that caller restores 2-Set Korean (round 2 review IME-01).
+        Self.switchLock.lock()
+        defer { Self.switchLock.unlock() }
         guard let source = currentInputSource() else {
             return .refused(Refusal(source: nil, failure: nil, restore: nil))
         }
         guard !source.isASCIICapable else {
             return .posted(try body(), .asciiSource(id: source.id))
         }
-        Self.switchLock.lock()
-        defer { Self.switchLock.unlock() }
         switch switchToASCIICapableLayout(from: source, keyCode: keyCode) {
         case let .refused(failure, restore):
             return .refused(Refusal(source: source, failure: failure, restore: restore))

@@ -19,6 +19,8 @@ final class FakeKeyCommandTIS: @unchecked Sendable {
     var onSettle: (() -> Void)?
     /// When true, selecting the user's (non-ASCII) source back fails and ABC stays selected.
     var restoreFails = false
+    /// When true, the current source does not read.
+    var readFails = false
 
     init(current: String?) { _current = current }
 
@@ -31,6 +33,7 @@ final class FakeKeyCommandTIS: @unchecked Sendable {
             currentInputSource: { [self] in
                 lock.withLock {
                     _log.append("read:\(_current ?? "nil")")
+                    if readFails { return nil }
                     return _current.map {
                         CGEventChannel.InputSourceReading(id: $0, isASCIICapable: asciiCapable.contains($0))
                     }
@@ -237,5 +240,62 @@ struct KeyCommandInputSourceReviewTests {
         #expect(refused.extras["mixer_reveal_key_refused_because"] as? String == "no_ascii_capable_layout")
         #expect(refused.extras["mixer_reveal_key_input_source_before"] as? String == TIS.korean)
         #expect(refused.extras["input_source_restore_failed"] == nil)
+    }
+}
+
+@Suite("Key command input source: review round 2")
+struct KeyCommandInputSourceReviewRound2Tests {
+    typealias TIS = FakeKeyCommandTIS
+
+    final class Box: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _postedWhileHeld = false
+        private var _sourceAtPost: String?
+        private var _bSwitched = false
+        var postedWhileHeld: Bool { get { lock.withLock { _postedWhileHeld } } set { lock.withLock { _postedWhileHeld = newValue } } }
+        var sourceAtPost: String? { get { lock.withLock { _sourceAtPost } } set { lock.withLock { _sourceAtPost = newValue } } }
+        var bSwitched: Bool { get { lock.withLock { _bSwitched } } set { lock.withLock { _bSwitched = newValue } } }
+    }
+
+    /// IME-01: caller A (a Mixer reveal) holds ABC between its switch and its restore; caller B (a
+    /// CGEvent shortcut) starts then. B must wait, read 2-Set Korean after A's restore, and post
+    /// under a layout it selected itself.
+    @Test("a second caller waits for the first caller's switch and restore, then posts under ABC")
+    func secondCallerWaits() {
+        let tis = TIS(current: TIS.korean)
+        let source = tis.inputSource()
+        let aInBody = DispatchSemaphore(value: 0)
+        let releaseA = DispatchSemaphore(value: 0)
+        let aDone = DispatchSemaphore(value: 0)
+        let bDone = DispatchSemaphore(value: 0)
+        let aHolding = Box()
+        let box = Box()
+        aHolding.postedWhileHeld = true // reused as "A is holding"
+        Thread.detachNewThread {
+            _ = source.withKeyCommandLayout(keyCode: 7, flags: []) {
+                aInBody.signal()
+                releaseA.wait()
+                aHolding.postedWhileHeld = false
+            }
+            aDone.signal()
+        }
+        aInBody.wait()
+        #expect(tis.current == TIS.abc)
+        Thread.detachNewThread {
+            let outcome = source.withKeyCommandLayout(keyCode: 1, flags: []) {
+                if aHolding.postedWhileHeld { box.postedWhileHeld = true }
+                box.sourceAtPost = tis.current
+            }
+            if case .posted(_, .switched) = outcome { box.bSwitched = true }
+            bDone.signal()
+        }
+        Thread.sleep(forTimeInterval: 0.2)
+        releaseA.signal()
+        aDone.wait()
+        #expect(bDone.wait(timeout: .now() + 5) == .success)
+        #expect(!box.postedWhileHeld)
+        #expect(box.sourceAtPost == TIS.abc)
+        #expect(box.bSwitched)
+        #expect(tis.current == TIS.korean)
     }
 }

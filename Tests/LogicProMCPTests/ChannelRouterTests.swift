@@ -1258,3 +1258,23 @@ func testExhaustedHintSkipsANoSendRefusal(_ operation: String) async throws {
     let lastError = try #require(obj["last_error"] as? String)
     #expect(lastError.contains("com.apple.inputmethod.Korean.2SetKorean"))
 }
+
+/// Review round 2 (IME-07): when no channel attempted the write, MCU's typed no-send refusal is the
+/// diagnosis, not CGEvent's "No keyboard shortcut mapped".
+@Test func testExhaustedKeepsTypedNoSendRefusalWhenNothingAttempted() async throws {
+    let router = ChannelRouter()
+    let mcuHint = "track.set_mute sent nothing: the MCU mute button state did not read"
+    let mcu = TerminalStateCChannel(id: .mcu, envelope: HonestContract.encodeStateC(
+        error: .trackStateUnreadable, hint: mcuHint, extras: ["write_attempted": false]))
+    let cg = TerminalStateCChannel(id: .cgEvent, envelope: "No keyboard shortcut mapped for: track.set_mute")
+    await router.register(mcu)
+    await router.register(cg)
+
+    let result = await router.route(operation: "track.set_mute", params: ["index": "1", "enabled": "true"])
+
+    let obj = try #require(try JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])
+    #expect(obj["error"] as? String == "channels_exhausted")
+    #expect(obj["hint"] as? String == mcuHint)
+    #expect(obj["failed_channel"] as? String == "MCU")
+    #expect(obj["failed_error"] as? String == "track_state_unreadable")
+}

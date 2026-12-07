@@ -3106,6 +3106,9 @@ extension AccessibilityChannel {
                 // types the key's letter. The switch waits before the post, so every gate is read
                 // inside it, directly in front of the post (2026-12-08 review IME-01). Under an
                 // ASCII-capable source nothing is selected and the order is the one it always was.
+                // Round 2 review IME-08: a toggle that published in the retry gap is credited before
+                // any source read, so a switch that then fails or is refused cannot mask it.
+                if readValue() == desired { return attempt == 0 ? .alreadyLanded : .landed }
                 let outcome = keyRuntime.inputSource.withKeyCommandLayout(
                     keyCode: keyCode, flags: flags, includeControlChords: true,
                     settleAfter: { if case .posted = $0 { return true } else { return false } }, {

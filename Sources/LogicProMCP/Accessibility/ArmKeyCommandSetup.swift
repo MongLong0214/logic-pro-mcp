@@ -746,19 +746,44 @@ enum ArmKeyCommandSetup {
         // IME-03: under 2-Set Korean Learn records the chord as Control-Shift-ㄷ, which the arm
         // setter (which switches the layout) would never send. The window and Learn are read again
         // inside the switch, directly in front of the post.
+        // Round 2 review IME-05: the wait inside the switch is long enough for the deadline, the
+        // gate, the foreground app or the selected command to change, so all of them are read again
+        // there, directly in front of the post.
+        enum LearnPost { case posted(Bool), stopped(String) }
         var chordPosted = false
         var restoreFailure: String?
+        var stoppedAt: String?
         switch runtime.inputSource.withKeyCommandLayout(
-            keyCode: keyCode, flags: modifiers, includeControlChords: true, settleAfter: { $0 }, {
+            keyCode: keyCode, flags: modifiers, includeControlChords: true,
+            settleAfter: { if case .posted(true) = $0 { return true } else { return false } }, {
+            () -> LearnPost in
+            if mutationBlocked() { return .stopped("deadline") }
+            guard runtime.logicIsFrontmost() else { return .stopped("logic_not_frontmost") }
+            guard elementSelected(selectedNode, runtime: runtime),
+                  commandMatchesName(commandEl, runtime: runtime) else { return .stopped("selection_drifted") }
             guard focusedWindowIs(kcWindow, runtime: runtime),
-                  checkboxState(learn, runtime: runtime) == true else { return false }
-            return runtime.postChord(keyCode, modifiers)
+                  checkboxState(learn, runtime: runtime) == true else { return .stopped("key_commands_not_focused") }
+            return .posted(runtime.postChord(keyCode, modifiers))
         }) {
-        case let .posted(sent, posting):
+        case let .posted(.posted(sent), posting):
             chordPosted = sent
+            restoreFailure = Self.restoreFailureSentence(posting)
+        case let .posted(.stopped(stage), posting):
+            stoppedAt = stage
             restoreFailure = Self.restoreFailureSentence(posting)
         case .refused:
             chordPosted = false
+        }
+        if let stoppedAt {
+            evidence.chordPosted = false
+            if stoppedAt == "deadline" { return timedOut(learn: learn, learnWasOn: learnWasOn) }
+            recordLearnCleanup(learn, wasOn: learnWasOn)
+            return fail(
+                stage: stoppedAt,
+                hint: "Immediately before \(chordLabel(keyCode: keyCode, modifiers: modifiers)), after the input "
+                    + "source was prepared, the check \(stoppedAt) no longer held; the chord was not posted and "
+                    + "setup terminated unsuccessfully." + (restoreFailure.map { " " + $0 } ?? "")
+            )
         }
         evidence.chordPosted = chordPosted
         if let restoreFailure {

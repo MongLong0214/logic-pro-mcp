@@ -2695,4 +2695,39 @@ extension CoordFreeTrackToggleTests {
         #expect(sources.allSatisfy { $0 == FakeKeyCommandTIS.abc })
         #expect(tis.current == FakeKeyCommandTIS.korean)
     }
+
+    @Test("IME-08: a toggle that publishes in the retry gap is landed even when the next source read fails")
+    func toggleInRetryGapBeatsAFailedSourceRead() async throws {
+        let f = makeToggleFixture()
+        let tis = FakeKeyCommandTIS(current: FakeKeyCommandTIS.korean)
+        let key = KeyMouseRecorder() // the key itself never flips the value
+        let base = keyRuntime(key, tis: tis)
+        final class Flag: @unchecked Sendable { var value = false }
+        let published = Flag()
+        let runtime = AXMouseHelper.Runtime(
+            postMouseEvent: base.postMouseEvent,
+            postKeyEvent: base.postKeyEvent,
+            postUnicodeScalar: base.postUnicodeScalar,
+            sleepMicros: { micros in
+                // The retry gap after the first key: its toggle publishes, and TIS stops reading.
+                if micros == AccessibilityChannel.syntheticKeyRetrySettleMicros, !key.keyEvents.isEmpty, !published.value {
+                    published.value = true
+                    f.builder.setAttribute(f.mute[0], kAXValueAttribute as String, 1)
+                    tis.readFails = true
+                }
+            },
+            postFlaggedKeyEvent: base.postFlaggedKeyEvent,
+            prepareMouseClick: base.prepareMouseClick,
+            inputSource: base.inputSource
+        )
+        let channel = makeChannel(f, keyRuntime: runtime)
+
+        let result = await channel.execute(operation: "track.set_mute", params: ["index": "0", "enabled": "true"])
+
+        #expect(published.value)
+        #expect(result.isSuccess, "\(result.message)")
+        #expect(object(result.message)?["state"] as? String == "A")
+        #expect(key.keyEvents.count == 1)
+    }
 }
+

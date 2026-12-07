@@ -497,6 +497,9 @@ actor ChannelRouter {
         // `track_state_unreadable`) sent nothing, so it must not replace the reason of the channel
         // that did (2026-12-08 review IME-04).
         var executedFailure: (channel: String, error: String, hint: String, message: String)?
+        // Round 2 review IME-07: when no channel attempted the write, the latest typed no-send
+        // refusal (MCU's `track_state_unreadable`) is still a better diagnosis than free-form text.
+        var noSendFailure: (channel: String, error: String, hint: String, message: String)?
         let isBypass = Self.bypassReadinessOps.contains(operation)
 
         for channelID in chain {
@@ -712,6 +715,8 @@ actor ChannelRouter {
                 }
                 if let typed = Self.attemptedFailure(from: msg) {
                     executedFailure = (channelID.rawValue, typed.error, typed.hint, msg)
+                } else if let typed = Self.typedRefusal(from: msg) {
+                    noSendFailure = (channelID.rawValue, typed.error, typed.hint, msg)
                 }
                 lastError = msg
             }
@@ -761,7 +766,7 @@ actor ChannelRouter {
         var exhaustedExtras: [String: Any] = [:]
         var exhaustedHint = lastError
         var reportedError = lastError
-        if let executedFailure {
+        if let executedFailure = executedFailure ?? noSendFailure {
             exhaustedHint = executedFailure.hint
             reportedError = executedFailure.message
             exhaustedExtras = [
