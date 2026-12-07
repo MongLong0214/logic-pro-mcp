@@ -2302,6 +2302,7 @@ extension AccessibilityChannel {
         let posts = KeyPostCounter()
         let countingKeys = posts.counting(keyRuntime)
         let selectionWrites = KeyPostCounter()
+        var lastKeyPosting: KeyCommandInputSource.Posting?
         func ladder(includePress: Bool) -> [TrackToggleRung] {
             trackToggleLadder(
                 button: button,
@@ -2314,7 +2315,8 @@ extension AccessibilityChannel {
                 processRuntime: processRuntime,
                 environment: environment,
                 includePress: includePress,
-                onSelectionWrite: { selectionWrites.increment() }
+                onSelectionWrite: { selectionWrites.increment() },
+                onKeyPosting: { lastKeyPosting = $0 }
             )
         }
         var outcome = runTrackToggleLadder(
@@ -2436,10 +2438,11 @@ extension AccessibilityChannel {
                     ))
                 }
             }
+            // IME-02: a landed toggle whose key left the input source changed says so.
             return .success(HonestContract.encodeStateA(extras: baseExtras.merging([
                 "observed": desired,
                 "action": action
-            ]) { _, new in new }))
+            ].merging(restoreFailedExtras(lastKeyPosting)) { _, new in new }) { _, new in new }))
 
         case .exhausted:
             // Even a FAILED arm may have started transport Record via a
@@ -2456,10 +2459,14 @@ extension AccessibilityChannel {
                 ))
             }
             // Fail closed — NEVER a coordinate fallback.
+            let source = keyRuntime.inputSource.currentInputSource()
             return .error(HonestContract.encodeStateC(
                 error: .axWriteFailed,
-                hint: trackToggleFailHint(buttonName: buttonName, index: index, desired: desired),
-                extras: baseExtras.merging(terminalNoHumanExtras()) { _, new in new }
+                hint: trackToggleFailHint(buttonName: buttonName, index: index, desired: desired,
+                                          keysPosted: posts.count, posting: lastKeyPosting, source: source),
+                extras: baseExtras.merging(terminalNoHumanExtras(
+                    keyCommandExtras(keysPosted: posts.count, posting: lastKeyPosting, source: source)
+                )) { _, new in new }
             ))
         }
     }
@@ -2919,22 +2926,44 @@ extension AccessibilityChannel {
             // Double-toggle guard: a SUCCESSFUL post THIS call already happened and
             // its flip published late — credit it without re-posting.
             if anyPosted, armValue() == expected { return .flipped }
-            guard processRuntime.logicIsFrontmost(),
-                  selectionIsExclusive(index: 0, runtime: runtime) else {
+            // IME-03: the chord goes out exactly as tracks.arm sends it, through the shared layout
+            // switch, and every check below is read inside it, directly in front of the post.
+            enum Leg { case stop, lateFlip, posted(Bool) }
+            let outcome = keyRuntime.inputSource.withKeyCommandLayout(
+                keyCode: keyCode, flags: modifiers, includeControlChords: true,
+                settleAfter: { if case .posted(true) = $0 { return true } else { return false } }, {
+                () -> Leg in
+                // A flip of an earlier post that published during the wait is credited, never re-posted.
+                if anyPosted, armValue() == expected { return .lateFlip }
+                guard processRuntime.logicIsFrontmost(),
+                      selectionIsExclusive(index: 0, runtime: runtime) else { return .stop }
+                if syntheticKeyFocusRefusal(runtime: runtime) != nil { return .stop }
+                // Causality: arm must be NOT-yet-`expected` right before the post, so an
+                // arm already at `expected` (an external flip) is never chord-credited.
+                guard armValue() != expected else { return .stop }
+                // No new key after the deadline (checkpoint immediately before the post).
+                if isCancelled() { return .stop }
+                // Only a SUCCESSFUL post can be credited for a subsequent transition.
+                return .posted(keyRuntime.postFlaggedKeyEvent(keyCode, modifiers))
+            })
+            let posted: Bool
+            switch outcome {
+            case .refused:
                 return anyPosted ? .postedNoFlip : .couldNotPost
+            case let .posted(leg, posting):
+                // A source that did not come back ends the verification: nothing more is posted.
+                if case let .switched(_, _, restore) = posting, !restore.restored {
+                    if case .lateFlip = leg { return .flipped }
+                    if case .posted(true) = leg {
+                        return ReadbackPoll.until(bound: UInt32(syntheticKeyRetryPollMs) * 1_000, confirm: false,
+                                                  check: { armValue() == expected }) ? .flipped : .postedNoFlip
+                    }
+                    return anyPosted ? .postedNoFlip : .couldNotPost
+                }
+                if case .lateFlip = leg { return .flipped }
+                guard case let .posted(sent) = leg else { return anyPosted ? .postedNoFlip : .couldNotPost }
+                posted = sent
             }
-            if syntheticKeyFocusRefusal(runtime: runtime) != nil {
-                return anyPosted ? .postedNoFlip : .couldNotPost
-            }
-            // Causality: arm must be NOT-yet-`expected` right before the post, so an
-            // arm already at `expected` (an external flip) is never chord-credited.
-            guard armValue() != expected else {
-                return anyPosted ? .postedNoFlip : .couldNotPost
-            }
-            // No new key after the deadline (checkpoint immediately before the post).
-            if isCancelled() { return anyPosted ? .postedNoFlip : .couldNotPost }
-            // Only a SUCCESSFUL post can be credited for a subsequent transition.
-            let posted = keyRuntime.postFlaggedKeyEvent(keyCode, modifiers)
             anyPosted = anyPosted || posted
             guard posted else {
                 if attempt < syntheticKeyRetryAttempts - 1 {
@@ -2995,7 +3024,8 @@ extension AccessibilityChannel {
                     lock.withLock { posts += 1 }
                     return base.postFlaggedKeyEvent(code, flags)
                 },
-                prepareMouseClick: base.prepareMouseClick
+                prepareMouseClick: base.prepareMouseClick,
+                inputSource: base.inputSource
             )
         }
     }
@@ -3024,7 +3054,8 @@ extension AccessibilityChannel {
         processRuntime: ProcessUtils.Runtime,
         environment: [String: String] = ProcessInfo.processInfo.environment,
         includePress: Bool = true,
-        onSelectionWrite: (() -> Void)? = nil
+        onSelectionWrite: (() -> Void)? = nil,
+        onKeyPosting: ((KeyCommandInputSource.Posting) -> Void)? = nil
     ) -> [TrackToggleRung] {
         let pressRung: TrackToggleRung = ("press", 250, { _ in
             _ = AXHelpers.performAction(button, kAXPressAction, runtime: runtime.ax)
@@ -3032,6 +3063,8 @@ extension AccessibilityChannel {
         })
 
         func retryingKeyOutcome(
+            keyCode: CGKeyCode,
+            flags: CGEventFlags,
             pollMatched: (Int) -> Bool,
             postKey: () -> Void
         ) -> RungOutcome {
@@ -3046,16 +3079,14 @@ extension AccessibilityChannel {
                 onSelectionWrite: onSelectionWrite
             ) { return .refused(refusal) }
 
-            for attempt in 0..<syntheticKeyRetryAttempts {
-                // Fresh live halt barrier before EVERY post: a late read-back
-                // must never turn a successful toggle into a second toggle.
-                if readValue() == desired {
-                    return attempt == 0 ? .alreadyLanded : .landed
-                }
-                // Every read comes first: the rail as discovery finds it now, tied to the control this
-                // call reads its result from, and the focus. Whether Logic owns the keyboard is the
-                // last thing read, directly in front of the post, so a foreground change during
-                // any of the reads above is seen by it.
+            /// What one attempt inside the layout switch came to.
+            enum KeyAttempt { case alreadyDesired, refused(RungRefusal), posted(landed: Bool) }
+
+            /// The live gates, read in this order directly in front of a post: the value (a late
+            /// read-back must never turn a landed toggle into a second toggle), the rail and the
+            /// control the result is read from, the focus, and last whether Logic owns the keyboard.
+            func gates() -> KeyAttempt? {
+                if readValue() == desired { return .alreadyDesired }
                 guard TrackRailSession.fresh({
                     selectionIsExclusive(index: index, runtime: runtime, owning: button)
                 }) else {
@@ -3067,8 +3098,46 @@ extension AccessibilityChannel {
                 guard processRuntime.logicIsFrontmost() else {
                     return .refused(logicNotFrontmostRefusal(index: index))
                 }
-                postKey()
-                if pollMatched(syntheticKeyRetryPollMs) { return .landed }
+                return nil
+            }
+
+            for attempt in 0..<syntheticKeyRetryAttempts {
+                // The key and the read-back that must see Logic handle it run under a layout that
+                // types the key's letter. The switch waits before the post, so every gate is read
+                // inside it, directly in front of the post (2026-12-08 review IME-01). Under an
+                // ASCII-capable source nothing is selected and the order is the one it always was.
+                // Round 2 review IME-08: a toggle that published in the retry gap is credited before
+                // any source read, so a switch that then fails or is refused cannot mask it.
+                if readValue() == desired { return attempt == 0 ? .alreadyLanded : .landed }
+                let outcome = keyRuntime.inputSource.withKeyCommandLayout(
+                    keyCode: keyCode, flags: flags, includeControlChords: true,
+                    settleAfter: { if case .posted = $0 { return true } else { return false } }, {
+                    () -> KeyAttempt in
+                    if let stop = gates() { return stop }
+                    postKey()
+                    return .posted(landed: pollMatched(syntheticKeyRetryPollMs))
+                })
+                switch outcome {
+                case let .refused(refusal):
+                    return .refused(keyCommandInputSourceRefusal(index: index, refusal: refusal))
+                case let .posted(attemptOutcome, posting):
+                    onKeyPosting?(posting)
+                    // IME-02: the user's source did not come back. Stop here, whatever the key
+                    // did: another attempt would read the layout left behind as the user's source.
+                    if case let .switched(_, _, restore) = posting, !restore.restored {
+                        switch attemptOutcome {
+                        case .posted(landed: true): return .landed
+                        case .alreadyDesired: return attempt == 0 ? .alreadyLanded : .landed
+                        default: return .refused(inputSourceRestoreFailedRefusal(index: index, posting: posting))
+                        }
+                    }
+                    switch attemptOutcome {
+                    case .alreadyDesired: return attempt == 0 ? .alreadyLanded : .landed
+                    case let .refused(refusal): return .refused(refusal)
+                    case .posted(landed: true): return .landed
+                    case .posted(landed: false): break
+                    }
+                }
                 if attempt < syntheticKeyRetryAttempts - 1 {
                     keyRuntime.sleepMicros(syntheticKeyRetrySettleMicros)
                 }
@@ -3079,14 +3148,14 @@ extension AccessibilityChannel {
         switch buttonName {
         case "Solo":
             let keyRung: TrackToggleRung = ("keyboard-solo", syntheticKeyRetryPollMs, { poll in
-                retryingKeyOutcome(pollMatched: poll) {
+                retryingKeyOutcome(keyCode: trackSoloKeyCode, flags: [], pollMatched: poll) {
                     _ = keyRuntime.postKeyEvent(trackSoloKeyCode)
                 }
             })
             return includePress ? [pressRung, keyRung] : [keyRung]
         case "Mute":
             let keyRung: TrackToggleRung = ("keyboard-mute", syntheticKeyRetryPollMs, { poll in
-                retryingKeyOutcome(pollMatched: poll) {
+                retryingKeyOutcome(keyCode: trackMuteKeyCode, flags: [], pollMatched: poll) {
                     _ = keyRuntime.postKeyEvent(trackMuteKeyCode)
                 }
             })
@@ -3120,7 +3189,7 @@ extension AccessibilityChannel {
                             + "recording; any bare key triggers a global command) — configure a modifier chord"
                     ))
                 }
-                return retryingKeyOutcome(pollMatched: poll) {
+                return retryingKeyOutcome(keyCode: code, flags: flags, pollMatched: poll) {
                     _ = keyRuntime.postFlaggedKeyEvent(code, flags)
                 }
             })
@@ -3456,6 +3525,114 @@ extension AccessibilityChannel {
     static func trackToggleFailHint(buttonName: String, index: Int, desired: Bool) -> String {
         trackToggleFailHintBody(buttonName: buttonName, index: index, desired: desired)
             + inputSourceHintSuffix()
+    }
+
+    /// The exhausted ladder's hint, naming the input source the key commands were read through.
+    /// A key that went out under a layout selected in place of the user's source is said to have,
+    /// so the user's source is not blamed for a key it never typed.
+    static func trackToggleFailHint(
+        buttonName: String, index: Int, desired: Bool, keysPosted: Int,
+        posting: KeyCommandInputSource.Posting?, source: CGEventChannel.InputSourceReading?
+    ) -> String {
+        let body = trackToggleFailHintBody(buttonName: buttonName, index: index, desired: desired)
+        guard keysPosted > 0 else { return body }
+        let name = KeyCommandInputSource.name(source)
+        switch posting {
+        case let .switched(originalID, layoutID, restore)?:
+            let restored = restore.restored
+                ? "\(originalID) reads as current again"
+                : "selecting \(originalID) back did not read back: the input source reads "
+                    + "\(KeyCommandInputSource.name(restore.after))"
+            return body + " Key command not observed after \(keysPosted) key post(s); active input source "
+                + "\(originalID). Each key went out under \(layoutID), selected in its place, and "
+                + "\(restored)."
+        case .asciiSource?, .notALetter?:
+            return body + " Key command not observed after \(keysPosted) key post(s); active input source "
+                + "\(name)." + inputSourceHintSuffix(source?.id)
+        case nil:
+            return body + inputSourceHintSuffix(source?.id)
+        }
+    }
+
+    /// The reply fields naming how the ladder's key commands were posted.
+    static func keyCommandExtras(
+        keysPosted: Int, posting: KeyCommandInputSource.Posting?,
+        source: CGEventChannel.InputSourceReading?
+    ) -> [String: Any] {
+        guard keysPosted > 0 else { return [:] }
+        var extras: [String: Any] = [
+            "keys_posted": keysPosted,
+            "input_source_id": KeyCommandInputSource.name(source),
+        ]
+        if case let .switched(originalID, layoutID, restore)? = posting {
+            extras["input_source_switched"] = true
+            extras["input_source_before"] = originalID
+            extras["input_source_switched_to"] = layoutID
+            extras["input_source_restored"] = restore.restored
+        } else if posting != nil {
+            extras["input_source_switched"] = false
+        }
+        return extras
+    }
+
+    /// The user's input source did not read back after a key went out under a switched layout. The
+    /// retry stops and no other channel is tried (`fallback_unsafe`).
+    static func inputSourceRestoreFailedRefusal(index: Int, posting: KeyCommandInputSource.Posting) -> RungRefusal {
+        RungRefusal(
+            error: .axWriteFailed,
+            hint: "track \(index): the key command was not observed, and the input source could not be "
+                + "selected back afterwards. \(restoreFailedSentence(posting)) No further key was posted.",
+            extras: terminalNoHumanExtras(restoreFailedExtras(posting).merging([
+                "fallback_unsafe": true, "write_attempted": true,
+            ]) { _, new in new })
+        )
+    }
+
+    /// The reply fields for a key that went out under a switched layout whose restore did not read
+    /// back; empty otherwise. Added to State A too: the toggle landed and the source is left changed.
+    static func restoreFailedExtras(_ posting: KeyCommandInputSource.Posting?) -> [String: Any] {
+        guard case let .switched(originalID, layoutID, restore)? = posting, !restore.restored else { return [:] }
+        return [
+            "input_source_restore_failed": true,
+            "input_source_before": originalID,
+            "input_source_switched_to": layoutID,
+            "input_source_after": KeyCommandInputSource.name(restore.after),
+        ]
+    }
+
+    static func restoreFailedSentence(_ posting: KeyCommandInputSource.Posting?) -> String {
+        guard case let .switched(originalID, layoutID, restore)? = posting, !restore.restored else { return "" }
+        return "The key went out under \(layoutID) in place of \(originalID), and selecting \(originalID) back "
+            + "did not read back: the input source reads \(KeyCommandInputSource.name(restore.after))."
+    }
+
+    /// Nothing was posted: the key's letter could not be put through a layout that types it.
+    static func keyCommandInputSourceRefusal(index: Int, refusal: KeyCommandInputSource.Refusal) -> RungRefusal {
+        let name = KeyCommandInputSource.name(refusal.source)
+        var extras: [String: Any] = [
+            "reason": refusal.source == nil ? "input_source_unreadable" : "input_source_blocks_plain_letters",
+            "input_source_id": name,
+            "write_attempted": false,
+        ]
+        if let failure = refusal.failure { extras["input_source_switch_failure"] = failure }
+        var restored = ""
+        if let restore = refusal.restore {
+            extras["input_source_restored"] = restore.restored
+            restored = restore.restored
+                ? " The input source reads \(restore.originalID) again."
+                : " Selecting \(restore.originalID) back did not read back: the input source reads "
+                    + "\(KeyCommandInputSource.name(restore.after))."
+        }
+        let why = refusal.source == nil
+            ? "The active input source did not read, so whether the key would reach Logic as a letter is unknown."
+            : "The active input source \(name) is not ASCII-capable, and no ASCII-capable layout that types "
+                + "this key's letter could be selected for it (\(refusal.failure ?? "unknown"))."
+        return RungRefusal(
+            error: .notSupported,
+            hint: "track \(index): key command not posted. \(why)\(restored) The key was not posted and the "
+                + "invocation terminated.",
+            extras: terminalNoHumanExtras(extras)
+        )
     }
 
     private static func trackToggleFailHintBody(

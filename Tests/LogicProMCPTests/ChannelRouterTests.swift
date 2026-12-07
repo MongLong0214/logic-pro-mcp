@@ -1202,3 +1202,79 @@ private func verifiedReadbackMismatchEnvelope() -> String {
 // pinned verifier is 7,522 lines behind, and a Phase-B record cannot pass its own shape
 // rule). They come back with it. What stays is the router change itself, which depends on
 // nothing in that subsystem.
+
+// MARK: - 2026-12-08: the channel that tried reports the failure
+
+/// Measured 2026-12-08 under 2-Set Korean: track.set_mute's AX rung posted 'm' three times and
+/// failed with a hint naming the input source, then CGEvent (which has no mute shortcut and tried
+/// nothing) answered "No keyboard shortcut mapped", and that text became the reply's hint.
+@Test func testExhaustedHintComesFromTheChannelThatTried() async throws {
+    let router = ChannelRouter()
+    let axHint = "track 1 Mute=true: read-back never matched. Key command not observed after 3 key post(s); "
+        + "active input source com.apple.inputmethod.Korean.2SetKorean."
+    let ax = TerminalStateCChannel(
+        id: .accessibility,
+        envelope: HonestContract.encodeStateC(error: .axWriteFailed, hint: axHint)
+    )
+    let cg = TerminalStateCChannel(id: .cgEvent, envelope: "No keyboard shortcut mapped for: track.set_mute")
+    await router.register(ax)
+    await router.register(cg)
+
+    let result = await router.route(operation: "track.set_mute", params: ["index": "1", "enabled": "true"])
+
+    #expect(!result.isSuccess)
+    let obj = try #require(try JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])
+    #expect(obj["error"] as? String == "channels_exhausted")
+    #expect(obj["hint"] as? String == axHint)
+    #expect(obj["failed_channel"] as? String == "Accessibility")
+    #expect(obj["failed_error"] as? String == "ax_write_failed")
+    #expect(obj["last_channel_error"] as? String == "No keyboard shortcut mapped for: track.set_mute")
+}
+
+/// Review round 1 (IME-04): the production chain for mute, solo and arm is Accessibility, MCU,
+/// CGEvent. AX posts keys and exhausts its read-back; MCU refuses typed with write_attempted false;
+/// CGEvent has no mapping. The reply must name AX's failure and keep its input-source detail.
+@Test(arguments: ["track.set_mute", "track.set_solo", "track.set_arm"])
+func testExhaustedHintSkipsANoSendRefusal(_ operation: String) async throws {
+    let router = ChannelRouter()
+    let axHint = "Key command not observed after 3 key post(s); active input source "
+        + "com.apple.inputmethod.Korean.2SetKorean."
+    let ax = TerminalStateCChannel(id: .accessibility, envelope: HonestContract.encodeStateC(
+        error: .axWriteFailed, hint: axHint,
+        extras: ["input_source_id": "com.apple.inputmethod.Korean.2SetKorean", "keys_posted": 3]))
+    let mcu = TerminalStateCChannel(id: .mcu, envelope: HonestContract.encodeStateC(
+        error: .trackStateUnreadable, hint: "\(operation) sent nothing", extras: ["write_attempted": false]))
+    let cg = TerminalStateCChannel(id: .cgEvent, envelope: "No keyboard shortcut mapped for: \(operation)")
+    await router.register(ax)
+    await router.register(mcu)
+    await router.register(cg)
+
+    let result = await router.route(operation: operation, params: ["index": "1", "enabled": "true"])
+
+    let obj = try #require(try JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])
+    #expect(obj["error"] as? String == "channels_exhausted")
+    #expect(obj["failed_channel"] as? String == "Accessibility")
+    #expect(obj["hint"] as? String == axHint)
+    let lastError = try #require(obj["last_error"] as? String)
+    #expect(lastError.contains("com.apple.inputmethod.Korean.2SetKorean"))
+}
+
+/// Review round 2 (IME-07): when no channel attempted the write, MCU's typed no-send refusal is the
+/// diagnosis, not CGEvent's "No keyboard shortcut mapped".
+@Test func testExhaustedKeepsTypedNoSendRefusalWhenNothingAttempted() async throws {
+    let router = ChannelRouter()
+    let mcuHint = "track.set_mute sent nothing: the MCU mute button state did not read"
+    let mcu = TerminalStateCChannel(id: .mcu, envelope: HonestContract.encodeStateC(
+        error: .trackStateUnreadable, hint: mcuHint, extras: ["write_attempted": false]))
+    let cg = TerminalStateCChannel(id: .cgEvent, envelope: "No keyboard shortcut mapped for: track.set_mute")
+    await router.register(mcu)
+    await router.register(cg)
+
+    let result = await router.route(operation: "track.set_mute", params: ["index": "1", "enabled": "true"])
+
+    let obj = try #require(try JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])
+    #expect(obj["error"] as? String == "channels_exhausted")
+    #expect(obj["hint"] as? String == mcuHint)
+    #expect(obj["failed_channel"] as? String == "MCU")
+    #expect(obj["failed_error"] as? String == "track_state_unreadable")
+}

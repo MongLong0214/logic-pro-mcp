@@ -189,7 +189,10 @@ extension OperationTraceTests {
     func issue1110MappedPostFailureRetainsGateAndOriginalSourceRestoration(_ switched: Bool) async throws {
         let original = CGEventChannel.InputSourceReading(id: "fixture.original", isASCIICapable: false)
         let layout = CGEventChannel.InputSourceReading(id: "com.apple.keylayout.ABC", isASCIICapable: true)
-        let probe = PostGateProbe(failPost: 1, sources: switched ? [original, layout, original] : [layout])
+        // Scripted reads, one per TIS read: the user's source, ABC after the switch, ABC again
+        // directly before the post (#1680), then the user's source after the restore. `select`
+        // does not move the script, so every read production makes must be listed.
+        let probe = PostGateProbe(failPost: 1, sources: switched ? [original, layout, layout, original] : [layout])
         let runtime = CGEventChannel.Runtime(
             isLogicProRunning: { true }, logicProPID: { 4242 },
             postKeyEvent: { _, _, _ in probe.post() }, sleepMicros: { _ in },

@@ -23,7 +23,7 @@
     "cost": "about three minutes per language on the locale-campaign fixture; needs LIVE.lock, the 2-Set Korean source, and the Accessibility grant for /usr/bin/python3"
   },
   "depends": [
-    "Sources/LogicProMCP/Channels/CGEventChannel.swift:switchToASCIICapableLayout",
+    "Sources/LogicProMCP/Channels/KeyCommandInputSource.swift:switchToASCIICapableLayout",
     "Sources/LogicProMCP/Channels/ChannelRouter.swift:effectiveChain"
   ],
   "evidence": [

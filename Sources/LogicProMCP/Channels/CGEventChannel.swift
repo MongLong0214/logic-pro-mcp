@@ -325,7 +325,7 @@ actor CGEventChannel: Channel {
     /// string to the Latin letter did not help (measured 2026-09-28, Q, N and X, two focus
     /// placements), so under a source that is not ASCII-capable `execute` posts a plain letter
     /// (`Shortcut.isPlainLetter`) only after selecting TIS's ASCII-capable layout and reading it
-    /// back as current, then selects the user's source again (`switchToASCIICapableLayout`). When
+    /// back as current, then selects the user's source again (`KeyCommandInputSource`). When
     /// the switch cannot be made or read back it refuses and posts nothing (`inputSourceRefusal`).
     ///
     /// An op whose function has no default binding carries NO entry: a keystroke bound to some
@@ -490,33 +490,28 @@ actor CGEventChannel: Channel {
         // forward, and nothing is posted.
         // #1039: a non-ASCII source no longer refuses outright. The key goes out between a
         // verified switch to TIS's ASCII-capable layout and the user's source selected back.
-        var switched: (originalID: String, layoutID: String)?
-        if shortcut.isPlainLetter {
-            guard let source = runtime.currentInputSource() else {
-                return Self.retainingFrontmostError(
-                    Self.inputSourceRefusal(operation: operation, source: nil).message,
-                    from: observedPreparation)
-            }
-            if !source.isASCIICapable {
-                switch switchToASCIICapableLayout(from: source, keyCode: shortcut.keyCode) {
-                case let .refused(failure, restore):
-                    return Self.retainingFrontmostError(Self.inputSourceRefusal(
-                        operation: operation, source: source, switchFailure: failure, restore: restore
-                    ).message, from: observedPreparation)
-                case let .switched(originalID, layoutID):
-                    switched = (originalID, layoutID)
-                    runtime.sleepMicros(runtime.inputSourceSettleMicros)
-                }
-            }
+        // #1039 and 2026-12-08: the switch is the shared `KeyCommandInputSource`, the one every
+        // plain-letter key command to Logic goes through.
+        let sent: Bool
+        let posting: KeyCommandInputSource.Posting
+        switch KeyCommandInputSource(runtime).withKeyCommandLayout(
+            keyCode: shortcut.keyCode, flags: shortcut.flags, settleAfter: { $0 }, {
+                runtime.postKeyEvent(shortcut.keyCode, shortcut.flags, pid)
+            }) {
+        case let .refused(refusal):
+            return Self.retainingFrontmostError(Self.inputSourceRefusal(
+                operation: operation, source: refusal.source, switchFailure: refusal.failure,
+                restore: refusal.restore
+            ).message, from: observedPreparation)
+        case let .posted(wasSent, how):
+            sent = wasSent
+            posting = how
         }
-
-        let sent = runtime.postKeyEvent(shortcut.keyCode, shortcut.flags, pid)
+        var switched: (originalID: String, layoutID: String)?
         var restore: InputSourceRestore?
-        if let switched {
-            if sent {
-                runtime.sleepMicros(runtime.inputSourceSettleMicros)
-            }
-            restore = restoreInputSource(switched.originalID)
+        if case let .switched(originalID, layoutID, restored) = posting {
+            switched = (originalID, layoutID)
+            restore = restored
         }
         if sent {
             // v3.1.1 (P2-2) — same rationale as above. Single key chord
@@ -532,7 +527,7 @@ actor CGEventChannel: Channel {
                 extras.merge(Self.switchedExtras(
                     originalID: switched.originalID, layoutID: switched.layoutID, restore: restore
                 )) { _, new in new }
-            } else if shortcut.isPlainLetter {
+            } else if case .asciiSource = posting {
                 // Read as ASCII-capable just above: posted with no switch.
                 extras["input_source_switched"] = false
             }
@@ -570,71 +565,8 @@ actor CGEventChannel: Channel {
 
     // MARK: - #1039 input-source switch
 
-    /// What selecting TIS's ASCII-capable layout for one plain letter came to.
-    enum InputSourceSwitch {
-        /// `layoutID` read back as the current, ASCII-capable source after it was selected.
-        case switched(originalID: String, layoutID: String)
-        /// Nothing may be posted. `failure` names the step that stopped it; `restore` is the
-        /// reading after the user's source was put back, nil when nothing had been selected.
-        case refused(failure: String, restore: InputSourceRestore?)
-    }
-
-    /// The input source as read after a switch was undone.
-    struct InputSourceRestore {
-        /// The reading after the user's source was selected back; nil when it did not read.
-        let after: InputSourceReading?
-        /// The user's source id, which `after` must name.
-        let originalID: String
-
-        /// The source reads as the one the user had. Decided by the reading, not by what
-        /// `TISSelectInputSource` returned.
-        var restored: Bool { after?.id == originalID }
-    }
-
-    /// #1039: select the ASCII-capable layout for a plain letter whose current source is not
-    /// ASCII-capable, and read it back as the current source before anything is posted.
-    ///
-    /// A source whose id did not read is not switched away from: nothing could select it back.
-    /// When the selection does not read back, the user's source is put back (unless the reading
-    /// already names it) and the switch is refused.
-    ///
-    /// Review R1: ASCII-capable does not mean the key types the letter the key map means. TIS can
-    /// name Dvorak or AZERTY, where the key for R types P or another letter, and with key-label
-    /// assignments that is another command. So the layout must type the U.S. letter on this key,
-    /// read from its key map before anything is selected; when TIS's does not, ABC or U.S. is
-    /// tried, and when none does, nothing is selected or posted. Review R2: a candidate must also be
-    /// enabled, since only an enabled source can be selected; a disabled ABC is passed over for an
-    /// enabled U.S.
-    func switchToASCIICapableLayout(from source: InputSourceReading, keyCode: CGKeyCode) -> InputSourceSwitch {
-        guard let originalID = source.id else {
-            return .refused(failure: "source_id_unreadable", restore: nil)
-        }
-        guard let offered = runtime.asciiCapableLayoutID() else {
-            return .refused(failure: "no_ascii_capable_layout", restore: nil)
-        }
-        let candidates = [offered] + Self.usLetterLayoutIDs.filter { $0 != offered }
-        guard let letter = Shortcut.usLetters[keyCode],
-              let layoutID = candidates.first(where: {
-                  runtime.layoutIsEnabled($0) && runtime.layoutLetter($0, keyCode) == letter
-              }) else {
-            return .refused(failure: "layout_types_another_letter", restore: nil)
-        }
-        let selected = runtime.selectInputSource(layoutID)
-        let reading = runtime.currentInputSource()
-        if selected, let reading, reading.id == layoutID, reading.isASCIICapable {
-            return .switched(originalID: originalID, layoutID: layoutID)
-        }
-        let restore = reading?.id == originalID
-            ? InputSourceRestore(after: reading, originalID: originalID)
-            : restoreInputSource(originalID)
-        return .refused(failure: selected ? "switch_not_verified" : "select_failed", restore: restore)
-    }
-
-    /// #1039: select the user's source again and read whether it is current.
-    func restoreInputSource(_ originalID: String) -> InputSourceRestore {
-        _ = runtime.selectInputSource(originalID)
-        return InputSourceRestore(after: runtime.currentInputSource(), originalID: originalID)
-    }
+    typealias InputSourceSwitch = KeyCommandInputSource.Switch
+    typealias InputSourceRestore = KeyCommandInputSource.Restore
 
     /// The reply fields of a plain letter posted through a switch. A source left on the layout is
     /// named in a hint as well as in `input_source_restored`, so the reply cannot read as clean.
