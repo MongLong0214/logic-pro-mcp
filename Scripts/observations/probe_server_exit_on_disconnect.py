@@ -23,6 +23,17 @@ def wait_gone(pid, limit):
         if not alive(pid): return time.monotonic() - t0
         time.sleep(0.02)
     return None
+def require_initialize(reply, cleanup):
+    """Exit 2 unless `reply` is a JSON-RPC result for id 1: no shutdown is measured without one."""
+    try:
+        msg = json.loads(reply.split(b"\n")[-2] if reply.endswith(b"\n") else reply)
+        ok = msg.get("id") == 1 and isinstance(msg.get("result"), dict)
+    except (ValueError, IndexError, AttributeError):
+        ok = False
+    print("initialize reply:", ok)
+    if not ok:
+        cleanup()
+        sys.exit(2)
 def readline(fd, limit=20):
     buf=b""; t0=time.monotonic()
     while b"\n" not in buf and time.monotonic()-t0<limit:
@@ -36,7 +47,7 @@ if mode == "eof":
     p = subprocess.Popen([binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     p.stdin.write(INIT.encode()); p.stdin.flush()
     got = readline(p.stdout.fileno())
-    print("initialize reply:", b'"result"' in got)
+    require_initialize(got, lambda: (p.kill(), p.wait()))
     t0 = time.monotonic(); p.stdin.close()
     gone = None
     while time.monotonic()-t0 < 10:
@@ -55,7 +66,8 @@ elif mode == "parentkill":
     spid = int(parent.stdout.readline())
     os.write(w, INIT.encode())
     got = readline(outr)
-    print("initialize reply:", b'"result"' in got, "server pid", spid)
+    require_initialize(got, lambda: (os.kill(spid, signal.SIGKILL), os.kill(parent.pid, signal.SIGKILL)))
+    print("server pid", spid)
     t0 = time.monotonic(); os.kill(parent.pid, signal.SIGKILL); parent.wait()
     gone = wait_gone(spid, 10)
     print(f"parentkill (stdin writer still open elsewhere): exited={gone is not None} seconds={gone if gone is None else round(gone,3)}")
@@ -66,7 +78,7 @@ elif mode == "parentkill":
 if mode in ("sighup", "stdoutclose"):
     p = subprocess.Popen([binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     p.stdin.write(INIT.encode()); p.stdin.flush()
-    print("initialize reply:", b'"result"' in readline(p.stdout.fileno()))
+    require_initialize(readline(p.stdout.fileno()), lambda: (p.kill(), p.wait()))
     t0 = time.monotonic()
     if mode == "sighup":
         p.send_signal(signal.SIGHUP)

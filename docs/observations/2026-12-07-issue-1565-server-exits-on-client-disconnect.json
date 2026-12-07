@@ -18,9 +18,15 @@
   },
   "reverify": {
     "kind": "script",
-    "command": "python3 Scripts/observations/probe_server_exit_on_disconnect.py .build/debug/LogicProMCP parentkill",
-    "expected": "exited=True within about 0.2 s for each of eof, parentkill, sighup and stdoutclose, with status 0 where shown; an origin/main dc1d89af binary stays running in parentkill and stdoutclose and dies by signal (-1) in sighup. Tests/LogicProMCPTests/Issue1565ClientDisconnectTests.swift checks eof, sighup and parentkill against the built binary.",
-    "cost": "a debug build; under 15 s per mode; the spawned server starts its normal poller, so Logic, if open, is read for those seconds"
+    "command": "python3 Scripts/observations/probe_server_exit_on_disconnect.py .build/debug/LogicProMCP eof",
+    "expected": "Each of the four invocations prints initialize reply: True and exited=True within about 0.2 s: eof and sighup with status 0, stdoutclose with status 1 (its reply could not be written), parentkill with no readable status. The probe exits 2 without measuring anything if initialize does not return a result for id 1. An origin/main dc1d89af binary stays running in parentkill and stdoutclose and dies by signal (-1) in sighup. Tests/LogicProMCPTests/Issue1565ClientDisconnectTests.swift and Issue1565ShutdownReviewTests.swift check these against the built binary.",
+    "cost": "a debug build; under 15 s per mode; the spawned server starts its normal poller, so Logic, if open, is read for those seconds",
+    "invocations": [
+      "python3 Scripts/observations/probe_server_exit_on_disconnect.py .build/debug/LogicProMCP eof",
+      "python3 Scripts/observations/probe_server_exit_on_disconnect.py .build/debug/LogicProMCP parentkill",
+      "python3 Scripts/observations/probe_server_exit_on_disconnect.py .build/debug/LogicProMCP sighup",
+      "python3 Scripts/observations/probe_server_exit_on_disconnect.py .build/debug/LogicProMCP stdoutclose"
+    ]
   },
   "depends": [
     "Sources/LogicProMCP/Server/ClientDisconnect.swift:DisconnectShutdown.trigger",
@@ -71,38 +77,6 @@
       "exit_status": null
     },
     {
-      "binary": "fix",
-      "run": 1,
-      "scenario": "eof",
-      "exited_within_10s": true,
-      "exit_seconds": 0.171,
-      "exit_status": 0
-    },
-    {
-      "binary": "fix",
-      "run": 1,
-      "scenario": "parentkill",
-      "exited_within_10s": true,
-      "exit_seconds": 0.062,
-      "exit_status": null
-    },
-    {
-      "binary": "fix",
-      "run": 1,
-      "scenario": "sighup",
-      "exited_within_10s": true,
-      "exit_seconds": 0.16,
-      "exit_status": 0
-    },
-    {
-      "binary": "fix",
-      "run": 1,
-      "scenario": "stdoutclose",
-      "exited_within_10s": true,
-      "exit_seconds": 0.11,
-      "exit_status": 0
-    },
-    {
       "binary": "main",
       "run": 2,
       "scenario": "eof",
@@ -134,38 +108,6 @@
       "exited_within_10s": false,
       "exit_seconds": null,
       "exit_status": null
-    },
-    {
-      "binary": "fix",
-      "run": 2,
-      "scenario": "eof",
-      "exited_within_10s": true,
-      "exit_seconds": 0.088,
-      "exit_status": 0
-    },
-    {
-      "binary": "fix",
-      "run": 2,
-      "scenario": "parentkill",
-      "exited_within_10s": true,
-      "exit_seconds": 0.164,
-      "exit_status": null
-    },
-    {
-      "binary": "fix",
-      "run": 2,
-      "scenario": "sighup",
-      "exited_within_10s": true,
-      "exit_seconds": 0.159,
-      "exit_status": 0
-    },
-    {
-      "binary": "fix",
-      "run": 2,
-      "scenario": "stdoutclose",
-      "exited_within_10s": true,
-      "exit_seconds": 0.043,
-      "exit_status": 0
     },
     {
       "binary": "main",
@@ -202,10 +144,74 @@
     },
     {
       "binary": "fix",
+      "run": 1,
+      "scenario": "eof",
+      "exited_within_10s": true,
+      "exit_seconds": 0.069,
+      "exit_status": 0
+    },
+    {
+      "binary": "fix",
+      "run": 1,
+      "scenario": "parentkill",
+      "exited_within_10s": true,
+      "exit_seconds": 0.085,
+      "exit_status": null
+    },
+    {
+      "binary": "fix",
+      "run": 1,
+      "scenario": "sighup",
+      "exited_within_10s": true,
+      "exit_seconds": 0.159,
+      "exit_status": 0
+    },
+    {
+      "binary": "fix",
+      "run": 1,
+      "scenario": "stdoutclose",
+      "exited_within_10s": true,
+      "exit_seconds": 0.162,
+      "exit_status": 1
+    },
+    {
+      "binary": "fix",
+      "run": 2,
+      "scenario": "eof",
+      "exited_within_10s": true,
+      "exit_seconds": 0.167,
+      "exit_status": 0
+    },
+    {
+      "binary": "fix",
+      "run": 2,
+      "scenario": "parentkill",
+      "exited_within_10s": true,
+      "exit_seconds": 0.103,
+      "exit_status": null
+    },
+    {
+      "binary": "fix",
+      "run": 2,
+      "scenario": "sighup",
+      "exited_within_10s": true,
+      "exit_seconds": 0.14,
+      "exit_status": 0
+    },
+    {
+      "binary": "fix",
+      "run": 2,
+      "scenario": "stdoutclose",
+      "exited_within_10s": true,
+      "exit_seconds": 0.169,
+      "exit_status": 1
+    },
+    {
+      "binary": "fix",
       "run": 3,
       "scenario": "eof",
       "exited_within_10s": true,
-      "exit_seconds": 0.021,
+      "exit_seconds": 0.055,
       "exit_status": 0
     },
     {
@@ -213,7 +219,7 @@
       "run": 3,
       "scenario": "parentkill",
       "exited_within_10s": true,
-      "exit_seconds": 0.148,
+      "exit_seconds": 0.128,
       "exit_status": null
     },
     {
@@ -221,7 +227,7 @@
       "run": 3,
       "scenario": "sighup",
       "exited_within_10s": true,
-      "exit_seconds": 0.024,
+      "exit_seconds": 0.089,
       "exit_status": 0
     },
     {
@@ -229,11 +235,11 @@
       "run": 3,
       "scenario": "stdoutclose",
       "exited_within_10s": true,
-      "exit_seconds": 0.17,
-      "exit_status": 0
+      "exit_seconds": 0.119,
+      "exit_status": 1
     }
   ],
-  "conclusion": "On origin/main the server exits only on stdin EOF (0.118 to 0.16 s, status 0). With the parent killed and the stdin write end still held elsewhere it was still running after 10 s in 3 of 3 runs, and ended 0.095 to 0.167 s after the last writer closed. SIGHUP killed it by signal (-1) in 3 of 3 runs, without cleanup. With stdout closed it was still running after 10 s in 3 of 3 runs. With this change every scenario ended in 3 of 3 runs: eof 0.021 to 0.171 s, parentkill 0.062 to 0.164 s, sighup 0.024 to 0.16 s and stdoutclose 0.043 to 0.17 s, with status 0 wherever it is observable.",
+  "conclusion": "On origin/main the server exits only on stdin EOF (0.118 to 0.16 s, status 0). With the parent killed and the stdin write end still held elsewhere it was still running after 10 s in 3 of 3 runs, and ended 0.095 to 0.167 s after the last writer closed. SIGHUP killed it by signal (-1) in 3 of 3 runs, without cleanup. With stdout closed it was still running after 10 s in 3 of 3 runs. With this change every scenario ended in 3 of 3 runs: eof 0.055 to 0.167 s (status 0), parentkill 0.085 to 0.128 s, sighup 0.089 to 0.159 s (status 0) and stdoutclose 0.119 to 0.169 s (status 1, the reply could not be written).",
   "limits": [
     "The parent-killed case is reproduced with a holder this script created. Which process kept the stdin write end open on the reporter's machine is not known; the record shows the server could not notice the client's death in that state, not that this was the reporter's state.",
     "Debug builds, one Mac, one load level. Timings are wall-clock samples of a loaded machine, not a bound; the bound is the 1.8 s exit timer in DisconnectShutdown.",

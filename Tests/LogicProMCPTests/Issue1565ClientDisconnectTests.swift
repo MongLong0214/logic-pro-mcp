@@ -187,7 +187,7 @@ struct Issue1565ClientDisconnectTests {
             inFlightMutation: { "track.rename" },
             stop: { recorder.add("stop") },
             exitProcess: { recorder.add("exit(\($0))") },
-            log: { if $0.hasPrefix("Abandoning in-flight track.rename") { recorder.add("abandoned") } }
+            log: { if $0.contains("abandoning track.rename") { recorder.add("abandoned") } }
         )
         shutdown.trigger(reason: "parent_exited")
         #expect(await Self.waitFor(recorder, "exit(0)"))
@@ -198,13 +198,47 @@ struct Issue1565ClientDisconnectTests {
     func hungTeardownStillExits() async {
         let recorder = Recorder()
         let shutdown = DisconnectShutdown(
-            drainSeconds: 0.1, totalSeconds: 0.4,
+            drainSeconds: 0.1, stopSeconds: 0.3,
             inFlightMutation: { nil },
             stop: { try? await Task.sleep(nanoseconds: 5_000_000_000) },
             exitProcess: { recorder.add("exit(\($0))") },
             log: { _ in }
         )
+        shutdown.trigger(reason: "SIGHUP")
+        #expect(await Self.waitFor(recorder, "exit(1)"))
+    }
+
+    @Test("stdin EOF waits for owed replies; a reply that could not be written exits 1")
+    func eofWaitsForOwedRepliesAndReportsAFailedFlush() async {
+        let recorder = Recorder()
+        let owed = InFlight(busyReads: 5)
+        let shutdown = DisconnectShutdown(
+            inFlightMutation: { nil },
+            pendingReplies: { owed.read() == nil ? 0 : 1 },
+            flushFailed: { true },
+            stop: { recorder.add("stop@\(owed.finished ? "after" : "before")") },
+            exitProcess: { recorder.add("exit(\($0))") },
+            log: { _ in }
+        )
         shutdown.trigger(reason: "stdin_eof")
         #expect(await Self.waitFor(recorder, "exit(1)"))
+        #expect(recorder.snapshot == ["stop@after", "exit(1)"])
+    }
+
+    @Test("the ledger counts requests and replies, not notifications")
+    func ledgerCountsRequestsAndReplies() {
+        let ledger = ResponseLedger()
+        ledger.accepted(Data(#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#.utf8))
+        ledger.accepted(Data(#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.utf8))
+        ledger.accepted(Data(#"[{"jsonrpc":"2.0","id":2,"method":"tools/list"}]"#.utf8))
+        ledger.accepted(Data("not json".utf8))
+        #expect(ledger.pending == 3)
+        ledger.wrote(Data(#"{"jsonrpc":"2.0","method":"notifications/resources/updated","params":{}}"#.utf8))
+        #expect(ledger.pending == 3)
+        ledger.wrote(Data(#"{"jsonrpc":"2.0","id":1,"result":{}}"#.utf8))
+        ledger.wrote(Data(#"[{"jsonrpc":"2.0","id":2,"result":{}}]"#.utf8))
+        ledger.wrote(Data(#"{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"x"}}"#.utf8))
+        #expect(ledger.pending == 0)
+        #expect(!ledger.flushFailed)
     }
 }

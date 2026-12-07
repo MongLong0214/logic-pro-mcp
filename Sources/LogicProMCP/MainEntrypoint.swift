@@ -742,10 +742,8 @@ enum MainEntrypoint {
         // channel transports, and virtual MIDI port teardown — leaking
         // resources every time a supervisor restarted the process.
         //
-        // The handler runs on a dedicated background queue (not `.main`) so
-        // `group.wait` cannot deadlock against an actor that needs the main
-        // runloop. Hard timeout caps cleanup at 3s; on overrun we still exit
-        // with a non-zero code so a supervisor can notice.
+        // The handlers run on a dedicated background queue (not `.main`). Cleanup is bounded by
+        // `DisconnectShutdown`'s watchdog; on overrun it exits non-zero so a supervisor can notice.
         let signalQueue = DispatchQueue(label: "logic-pro-mcp.signal")
         let signalSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: signalQueue)
         let intSource = DispatchSource.makeSignalSource(signal: SIGINT, queue: signalQueue)
@@ -753,40 +751,24 @@ enum MainEntrypoint {
         signal(SIGINT, SIG_IGN)
         ignoreBrokenPipeSignal()
 
-        let shutdownTimeout = DispatchTimeInterval.seconds(3)
-        let shutdown: @Sendable () -> Void = { [server] in
-            let group = DispatchGroup()
-            group.enter()
-            Task {
-                await server.stop()
-                group.leave()
-            }
-            if group.wait(timeout: .now() + shutdownTimeout) == .timedOut {
-                Log.error(
-                    "Shutdown timeout exceeded — exiting without confirmed cleanup",
-                    subsystem: "main"
-                )
-                exit(1)
-            }
-            Log.info("Server stopped — graceful shutdown complete", subsystem: "main")
-            exit(0)
-        }
-        signalSource.setEventHandler(handler: shutdown)
-        intSource.setEventHandler(handler: shutdown)
-        signalSource.resume()
-        intSource.resume()
-
-        // #1565: the client going away ends the process within 2s. Stdin EOF/error and an EPIPE on
-        // stdout arrive from the transport; SIGHUP and the parent's exit are caught here. The parent
-        // watch matters because a dead client is NOT an EOF while any other process still holds the
-        // write end of our stdin.
+        // #1565: one shutdown owns teardown for every cause. Stdin EOF/error and EPIPE on stdout
+        // arrive from the transport; SIGTERM, SIGINT, SIGHUP and the parent's exit are caught here.
+        // The parent watch matters because a dead client is NOT an EOF while any other process
+        // still holds the write end of our stdin. See `DisconnectShutdown` for the order and bounds.
         let disconnect = DisconnectShutdown(
             inFlightMutation: { [server] in server.inFlightMutation() },
+            pendingReplies: { ClientDisconnect.responses.pending },
+            flushFailed: { ClientDisconnect.responses.flushFailed },
             stop: { [server] in await server.stop() },
             exitProcess: { exit($0) },
+            enterQuietLogging: { Log.output = { BestEffortStderr.write($0) } },
             log: { Log.info($0, subsystem: "main") }
         )
         ClientDisconnect.install { disconnect.trigger(reason: $0) }
+        signalSource.setEventHandler { disconnect.trigger(reason: "SIGTERM") }
+        intSource.setEventHandler { disconnect.trigger(reason: "SIGINT") }
+        signalSource.resume()
+        intSource.resume()
         let hupSource = DispatchSource.makeSignalSource(signal: SIGHUP, queue: signalQueue)
         signal(SIGHUP, SIG_IGN)
         hupSource.setEventHandler { disconnect.trigger(reason: "SIGHUP") }
@@ -794,12 +776,13 @@ enum MainEntrypoint {
         let parentWatch = ClientDisconnect.watchParent(getppid(), queue: signalQueue) {
             disconnect.trigger(reason: "parent_exited")
         }
+        defer { ClientDisconnect.install(nil) }
 
         do {
             try await server.start()
             if disconnect.isInProgress {
-                // The disconnect shutdown owns the exit; returning here would race it to `exit`.
-                while true { try? await Task.sleep(nanoseconds: 1_000_000_000) }
+                // The shutdown owns the exit; returning here would race it to `exit`.
+                await ClientDisconnect.parkUntilExit()
             }
             withExtendedLifetime((hupSource, parentWatch)) {}
             return 0

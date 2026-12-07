@@ -67,12 +67,18 @@ actor SerializedStdioTransport: Transport {
     /// held the write end of our stdin. The reason is a short tag for the log line.
     private let onPeerGone: (@Sendable (String) -> Void)?
 
+    /// Counts requests read against replies written, so a shutdown after stdin EOF can finish the
+    /// replies it already owes before exiting (#1565 review STDIO-003).
+    private let responseLedger: ResponseLedger?
+
     init(input: Int32 = STDIN_FILENO, output: Int32 = STDOUT_FILENO, logger: Logger? = nil,
          writeDeadline: TimeInterval = 30,
          reportMidFrameStall: @escaping @Sendable (Int, TimeInterval) -> Void
             = SerializedStdioTransport.reportMidFrameStallToStderr,
-         onPeerGone: (@Sendable (String) -> Void)? = nil) {
+         onPeerGone: (@Sendable (String) -> Void)? = nil,
+         responseLedger: ResponseLedger? = nil) {
         self.onPeerGone = onPeerGone
+        self.responseLedger = responseLedger
         self.inputFD = input
         self.outputFD = output
         self.writeDeadline = writeDeadline
@@ -92,8 +98,10 @@ actor SerializedStdioTransport: Transport {
         let cont = continuation
         let flag = running
         let peerGone = onPeerGone
+        let ledger = responseLedger
         let thread = Thread {
-            let reason = SerializedStdioTransport.readLoop(fd: fd, continuation: cont, running: flag)
+            let reason = SerializedStdioTransport.readLoop(fd: fd, continuation: cont, running: flag,
+                                                           ledger: ledger)
             if let reason { peerGone?(reason) }
         }
         thread.name = "logic-pro-mcp.stdio.read"
@@ -197,7 +205,9 @@ actor SerializedStdioTransport: Transport {
         let peerGone = onPeerGone
         do {
             try await write(frame, fd: fd, deadline: deadline, report: report)
+            responseLedger?.wrote(data)
         } catch let error as POSIXError where error.code == .EPIPE {
+            responseLedger?.writeFailed()
             peerGone?("stdout_closed")
             throw error
         }
@@ -263,7 +273,8 @@ actor SerializedStdioTransport: Transport {
     private static func readLoop(
         fd: Int32,
         continuation: AsyncThrowingStream<Data, Swift.Error>.Continuation,
-        running: RunFlag
+        running: RunFlag,
+        ledger: ResponseLedger? = nil
     ) -> String? {
         let bufferSize = 65536
         var buffer = [UInt8](repeating: 0, count: bufferSize)
@@ -290,7 +301,9 @@ actor SerializedStdioTransport: Transport {
                     // the MCP schema fails the SDK's decode (#1048). Every other frame is unchanged.
                     // Nothing is logged here: a write to stderr blocks while the client leaves that pipe
                     // full, and this thread has not yet handed the request on.
-                    continuation.yield(InitializeExperimentalFilter.filter(Data(frame)).frame)
+                    let filtered = InitializeExperimentalFilter.filter(Data(frame)).frame
+                    ledger?.accepted(filtered)
+                    continuation.yield(filtered)
                 }
             }
         }

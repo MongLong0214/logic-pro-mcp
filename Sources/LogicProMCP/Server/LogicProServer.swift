@@ -76,6 +76,8 @@ struct LogicProServerRuntimeOverrides: @unchecked Sendable {
     var stopPoller: (@Sendable () async -> Void)?
     var stopChannels: (@Sendable () async -> Void)?
     var stopPorts: (@Sendable () async -> Void)?
+    /// Replaces the stdio transport of the production `serve` path, so a test can drive that path.
+    var makeTransport: (@Sendable () -> any Transport)?
 }
 
 /// Internal lifecycle plan executed serially by the server startup path.
@@ -1851,9 +1853,16 @@ actor LogicProServer {
                     // partial-write retry allows that under concurrency).
                     // #1565: the transport reports a client that is gone, so the process exits
                     // instead of polling Logic for days as an orphan (see ClientDisconnect).
-                    let transport = SerializedStdioTransport(onPeerGone: { ClientDisconnect.report($0) })
+                    let transport: any Transport = self.runtimeOverrides?.makeTransport?()
+                        ?? SerializedStdioTransport(onPeerGone: { ClientDisconnect.report($0) },
+                                                    responseLedger: ClientDisconnect.responses)
                     try await server.start(transport: transport)
                     await server.waitUntilCompleted()
+                    // The end of the input is not the end of the work: replies may still be owed
+                    // and a mutation may hold the gate. When the entry point owns teardown, the
+                    // runtime plan's own stop sequence must not run under that drain (#1565
+                    // review STDIO-002), so this waits for the process exit instead of returning.
+                    if ClientDisconnect.ownsTeardown { await ClientDisconnect.parkUntilExit() }
                 }
             },
             stopPoller: {
