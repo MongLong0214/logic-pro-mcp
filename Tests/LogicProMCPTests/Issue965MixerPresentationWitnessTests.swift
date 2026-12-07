@@ -114,7 +114,10 @@ struct Issue965MixerPresentationWitnessTests {
                 return base.attributeValueResult!(element, attribute)
             }, attributeValuesResult: { element, requested in
                 _ = batches.next()
-                #expect(requested == attributes, "Help must remain a separately guarded read")
+                // #1677 review: the role is batched alone first, then the other four, so a table
+                // is never asked for its children. Help still never rides in a batch.
+                #expect(requested == [kAXRoleAttribute as String] || requested == Array(attributes.dropFirst()),
+                    "Help must remain a separately guarded read")
                 if fault == "cancel" || fault == "null" {
                     if fault == "cancel" { stopped?.observe(stop: true) }
                     // Null would require individual status reads without a cutoff.
@@ -180,7 +183,8 @@ struct Issue965MixerPresentationWitnessTests {
             requiresCompleteAbsence: true)
         if case .childrenUnread = result.lookup {} else { Issue.record("Unobserved children became complete absence") }
         #expect(result.binding == nil)
-        #expect(batches.count == 1)
+        // The window's role batch and its metadata batch, then nothing below it (#1677 review split).
+        #expect(batches.count == 2)
     }
 
     @Test func batchedInitialChildrenCannotSurviveAChangingInspectorHelpRead() throws {

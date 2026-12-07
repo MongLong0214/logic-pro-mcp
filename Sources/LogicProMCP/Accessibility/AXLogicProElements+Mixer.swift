@@ -605,15 +605,41 @@ extension AXLogicProElements {
         let nonHelpAttributes = [kAXRoleAttribute, kAXIdentifierAttribute,
                                  kAXDescriptionAttribute, kAXTitleAttribute, kAXChildrenAttribute] as [String]
         var batchCutoff: Error?
-        let metadataBatch = requiresCompleteAbsence && runtime.attributeValuesResult != nil
-            ? AXHelpers.getNonHelpAttributes(element, nonHelpAttributes, runtime: runtime,
-                permittingRead: {
-                    // One thrown cutoff ends this batch even if a later check
-                    // would return normally; preserve its first actual cause.
-                    guard batchCutoff == nil else { return false }
-                    do { try check(); return true }
-                    catch { batchCutoff = error; return false }
-                }) : nil
+        let permitsBatch: () -> Bool = {
+            // One thrown cutoff ends this batch even if a later check
+            // would return normally; preserve its first actual cause.
+            guard batchCutoff == nil else { return false }
+            do { try check(); return true }
+            catch { batchCutoff = error; return false }
+        }
+        // #1565 review: the role is batched alone first, so a table's or outline's AXChildren is
+        // never requested; the other four attributes follow in one batch. A failed role batch
+        // stands for all five, with no second request.
+        var metadataBatch: [Result<AnyObject?, AXHelpers.AXStatusError>]?
+        if requiresCompleteAbsence, runtime.attributeValuesResult != nil {
+            let roleRead = AXHelpers.getNonHelpAttributes(element, [kAXRoleAttribute as String],
+                runtime: runtime, permittingRead: permitsBatch)
+            if let batchCutoff { throw batchCutoff }
+            switch roleRead[0] {
+            case .success(.some(let raw)):
+                guard let observed = raw as? String else {
+                    // A malformed role already makes this node unreadable; ask nothing more.
+                    metadataBatch = Array(repeating: roleRead[0], count: nonHelpAttributes.count)
+                    break
+                }
+                if AXHelpers.contentTableRoles.contains(observed) {
+                    observingExposure?.observeRole(element: element, role: observed)
+                    return false
+                }
+                metadataBatch = roleRead + AXHelpers.getNonHelpAttributes(element,
+                    Array(nonHelpAttributes.dropFirst()), runtime: runtime, permittingRead: permitsBatch)
+            case .success(.none):
+                metadataBatch = roleRead + AXHelpers.getNonHelpAttributes(element,
+                    Array(nonHelpAttributes.dropFirst()), runtime: runtime, permittingRead: permitsBatch)
+            case .failure:
+                metadataBatch = Array(repeating: roleRead[0], count: nonHelpAttributes.count)
+            }
+        }
         if let batchCutoff { throw batchCutoff }
 
         var sawUnreadCandidateText = false
@@ -646,6 +672,10 @@ extension AXLogicProElements {
         }
         let role = try metadata(kAXRoleAttribute)
         observingExposure?.observeRole(element: element, role: role)
+        // #1565: a Mixer area is window chrome, never inside a table or outline. Measured with
+        // Logic's Browser open, this walk otherwise read identity, title and Help across the
+        // Browser's rows and held the Accessibility channel for 26.7 s.
+        if let role, AXHelpers.contentTableRoles.contains(role) { return false }
         if parentRequiresNonStripRole, role == (kAXLayoutItemRole as String) {
             sawIncompleteAbsence = true
         }

@@ -1507,7 +1507,9 @@ struct Issue965HeldSelectionAssociationTests {
                     elementAtPosition: levelHit,
                     attributeValuesResult: { [self] element, attributes in
                         batchReadCalls += 1
-                        if CFEqual(element, window), attributes == [kAXRoleAttribute, kAXIdentifierAttribute,
+                        // #1677 review: the strict Mixer census batches the role alone, then these
+                        // four; this second shape is the one only that census asks the window for.
+                        if CFEqual(element, window), attributes == [kAXIdentifierAttribute,
                             kAXDescriptionAttribute, kAXTitleAttribute, kAXChildrenAttribute] as [String] {
                             coupledGuardPopulationScans += 1
                         }

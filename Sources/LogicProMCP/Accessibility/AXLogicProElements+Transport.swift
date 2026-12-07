@@ -34,10 +34,11 @@ extension AXLogicProElements {
         // siblings. Use its viewport census bound; an unvisited subtree still refuses.
         guard case .success(let containers) = completeControlBarCensus(
             of: window,
-            matching: [kAXGroupRole as String, kAXToolbarRole as String],
+            matching: controlBarCandidateRoles,
             terminalRoles: [kAXButtonRole as String],
             maxDepth: 32,
             runtime: runtime.ax,
+            leafRoles: controlBarCensusLeafRoles,
             permittingRead: permits,
             observingRole: { observingExposure?.observeRole(element: $0, role: $1) },
             observingChildren: { observingExposure?.observeChildren(element: $0, children: $1) }
@@ -59,6 +60,7 @@ extension AXLogicProElements {
                     terminalRoles: [kAXButtonRole as String, kAXCheckBoxRole as String],
                     maxDepth: 4,
                     runtime: runtime.ax,
+                    deduplicatingElements: false,
                     permittingRead: permits,
                     observingRole: { observingExposure?.observeRole(element: $0, role: $1) },
                     observingChildren: { observingExposure?.observeChildren(element: $0, children: $1) }
@@ -107,6 +109,11 @@ extension AXLogicProElements {
     /// Find the transport bar area (toolbar/group containing play, stop, record, etc.)
     static func getTransportBar(runtime: Runtime = .production) -> AXUIElement? {
         guard let window = mainWindow(runtime: runtime) else { return nil }
+        // #1677 review (CB-05): a Control Bar lookup that refused (ambiguous, cut off, unreadable)
+        // leaves no legacy container to fall back to, or a write could press an unrelated
+        // toolbar's button. Only a completed lookup that found nothing allows the scans below.
+        let resolution = controlBarResolution(runtime: runtime)
+        if case .refused = resolution { return nil }
 
         if let toolbar = AXHelpers.findChild(of: window, role: kAXToolbarRole, runtime: runtime.ax) {
             return toolbar
@@ -148,7 +155,7 @@ extension AXLogicProElements {
         // above — described "Control Bar", holding nothing — satisfies it. That was the first
         // attempt at this fix and the new test caught it returning the shell anyway. Name and
         // capability are different questions and this caller needs the second one.
-        if let identified = getControlBar(runtime: runtime),
+        if let identified = resolution.element,
            !transportControlKeywordHits(in: identified, runtime: runtime.ax).isEmpty {
             return identified
         }
@@ -362,11 +369,13 @@ extension AXLogicProElements {
     /// below the main arrange area that contains Play, Record, Cycle, Metronome,
     /// etc. as AXCheckBox widgets.
     static func getControlBar(runtime: Runtime = .production) -> AXUIElement? {
+        guard !Task.isCancelled else { return nil }
         ReadTimeline.mark("main_window_resolve")
         guard let window = mainWindow(runtime: runtime) else {
             ReadTimeline.mark("main_window_missing")
             return nil
         }
+        guard !Task.isCancelled else { return nil }
         if PeriodicRead.active {
             return periodicControlBar(in: window, runtime: runtime.ax)
         }
@@ -374,6 +383,40 @@ extension AXLogicProElements {
         let bar = getControlBar(in: window, runtime: runtime.ax)
         ReadTimeline.mark(bar == nil ? "control_bar_missing" : "control_bar_located")
         return bar
+    }
+
+    /// #1565 review: why a Control Bar lookup refused (a census cutoff, or a read it could not
+    /// complete), so a transport read refuses with that reason. A plain nil would read as "no
+    /// Control Bar" and fall back to a legacy container, which can publish another element's
+    /// state as live.
+    final class ControlBarRefusal: @unchecked Sendable {
+        @TaskLocal static var current: ControlBarRefusal?
+        private(set) var reason: String?
+        func note(_ reason: String) { if self.reason == nil { self.reason = reason } }
+    }
+
+    static func refusedControlBar(_ reason: String) -> AXUIElement? {
+        ControlBarRefusal.current?.note(reason)
+        return nil
+    }
+
+    enum ControlBarResolution {
+        case found(AXUIElement)
+        /// The lookup completed and named no Control Bar; legacy discovery may run.
+        case absent
+        /// The lookup could not complete; nothing else may stand in for the bar.
+        case refused(String)
+
+        var element: AXUIElement? { if case .found(let bar) = self { return bar } else { return nil } }
+    }
+
+    static func controlBarResolution(runtime: Runtime = .production) -> ControlBarResolution {
+        let box = ControlBarRefusal()
+        let bar = ControlBarRefusal.$current.withValue(box) { getControlBar(runtime: runtime) }
+        if let bar { return .found(bar) }
+        if Task.isCancelled { return .refused("cancelled") }
+        if let reason = box.reason { return .refused(reason) }
+        return .absent
     }
 
     /// #1565: set by the background poller around its cycle. The periodic transport read must not
@@ -405,21 +448,26 @@ extension AXLogicProElements {
         runtime: AXHelpers.Runtime,
         cache: ControlBarCache = sharedControlBarCache
     ) -> AXUIElement? {
+        guard !Task.isCancelled else { return nil }
         if let cached = cache.get(), CFEqual(cached.window, window),
            let role = AXHelpers.getRole(cached.bar, runtime: runtime),
+           !Task.isCancelled,
            role == kAXGroupRole as String || role == kAXToolbarRole as String,
            AXLocalePolicy.controlBarGroupLabel.matches(
-            AXHelpers.getDescription(cached.bar, runtime: runtime) ?? "", mode: .exactStrict) {
+            AXHelpers.getDescription(cached.bar, runtime: runtime) ?? "", mode: .exactStrict),
+           !Task.isCancelled {
             return cached.bar
         }
+        guard !Task.isCancelled else { return nil }
         cache.clear()
-        guard let bar = getControlBar(in: window, runtime: runtime) else { return nil }
+        guard let bar = getControlBar(in: window, runtime: runtime), !Task.isCancelled else { return nil }
         cache.set(window: window, bar: bar)
         return bar
     }
 
     /// The same discriminator, scoped to the window the caller actually acquired.
     static func getControlBar(in window: AXUIElement, runtime: AXHelpers.Runtime) -> AXUIElement? {
+        guard !Task.isCancelled else { return nil }
 
         // #628: "Control Bar" is not a unique AXDescription. Measured on one arrange window, two
         // groups carry it — (10, 54, 1900, 58) with twenty direct checkboxes, and
@@ -446,35 +494,48 @@ extension AXLogicProElements {
             let batched = AXHelpers.censusDescendantResult(
                 of: window, role: kAXGroupRole, maxDepth: 32, runtime: runtime,
                 requiresCompleteTraversal: true, batchingRoleAndChildren: true,
-                permittingRead: { ReadTimeline.tick(); return !Task.isCancelled }
+                deduplicatingElements: true,
+                alsoMatching: controlBarCandidateRoles,
+                terminalRoles: [kAXButtonRole as String], leafRoles: controlBarCensusLeafRoles,
+                readingAbortDetail: true,
+                permittingRead: { ReadTimeline.tick(); return !Task.isCancelled },
+                observingAbort: { ReadTimeline.noteAbort($0) }
             )
             if case .success = batched {
                 ReadTimeline.endWalk(batchedPass, completed: true)
             } else {
                 ReadTimeline.endWalk(batchedPass, completed: false)
             }
+            // A cancelled census is not a failed batch that authorizes another complete walk.
+            guard !Task.isCancelled else { return nil }
             let census: AXHelpers.Census
             switch batched {
             case .success(let observed):
                 var matches = observed.matches
                 let directChildren: [AXUIElement]
                 let children = AXHelpers.getNonHelpAttributes(
-                    window, [kAXChildrenAttribute as String], runtime: runtime)
+                    window, [kAXChildrenAttribute as String], runtime: runtime,
+                    permittingRead: { !Task.isCancelled })
                 switch children[0] {
                 case .success(.some(let raw)):
                     guard case .success(let observed) = AXHelpers.projectChildrenStatus(
-                        .success, raw) else { return nil }
+                        .success, raw) else { return refusedControlBar("window_children_malformed") }
                     directChildren = observed
                 case .success(.none): directChildren = []
-                case .failure: return nil
+                case .failure(let error): return refusedControlBar("window_children_unread:\(error.diagnosticLabel)")
                 }
+                var seen = AXHelpers.ElementIdentitySet()
                 for child in directChildren {
+                    guard !Task.isCancelled else { return nil }
+                    guard seen.insert(child) else { continue }
                     let reading = AXHelpers.getNonHelpAttributes(
-                        child, [kAXRoleAttribute as String], runtime: runtime)
+                        child, [kAXRoleAttribute as String], runtime: runtime,
+                        permittingRead: { !Task.isCancelled })
                     guard case .success(.some(let rawRole)) = reading[0],
                           CFGetTypeID(rawRole) == CFStringGetTypeID(),
-                          let role = rawRole as? String else { return nil }
-                    if role == kAXToolbarRole as String { matches.append(child) }
+                          let role = rawRole as? String else { return refusedControlBar("window_child_role_unread") }
+                    if role == kAXToolbarRole as String,
+                       !matches.contains(where: { CFEqual($0, child) }) { matches.append(child) }
                 }
                 census = .init(
                     element: matches.count == 1 ? matches[0] : nil,
@@ -484,28 +545,39 @@ extension AXLogicProElements {
                 let scalarPass = ReadTimeline.beginWalk("control_bar_census.scalar")
                 let scalar = completeControlBarCensus(
                     of: window,
-                    matching: [kAXGroupRole as String, kAXToolbarRole as String],
+                    matching: controlBarCandidateRoles,
                     terminalRoles: [kAXButtonRole as String],
                     maxDepth: 32,
                     runtime: runtime,
-                    permittingRead: { ReadTimeline.tick(); return !Task.isCancelled }
+                    leafRoles: controlBarCensusLeafRoles,
+                    maxUniqueNodes: controlBarCensusUniqueNodeBudget, readingAbortDetail: true,
+                    permittingRead: { ReadTimeline.tick(); return !Task.isCancelled },
+                    observingAbort: { ReadTimeline.noteAbort($0) }
                 )
-                guard case .success(let observed) = scalar else {
+                let observed: AXHelpers.Census
+                switch scalar {
+                case .success(let value): observed = value
+                case .failure(let error):
                     ReadTimeline.endWalk(scalarPass, completed: false)
-                    return nil
+                    return refusedControlBar("control_bar_census_refused:\(error.diagnosticLabel)")
                 }
                 ReadTimeline.endWalk(scalarPass, completed: true)
                 census = observed
             }
             for group in census.matches {
+                guard !Task.isCancelled else { return nil }
                 let reading: Result<AnyObject?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
                     group, kAXDescriptionAttribute as String, runtime: runtime)
+                guard !Task.isCancelled else { return nil }
                 let description: String?
                 switch reading {
                 case .success(.some(let value)):
-                    guard CFGetTypeID(value) == CFStringGetTypeID(), let text = value as? String else { return nil }
+                    guard CFGetTypeID(value) == CFStringGetTypeID(), let text = value as? String else {
+                        return refusedControlBar("candidate_description_malformed")
+                    }
                     description = text
-                case .failure(let error) where !error.isDefinitiveAbsence: return nil
+                case .failure(let error) where !error.isDefinitiveAbsence:
+                    return refusedControlBar("candidate_description_unread:\(error.diagnosticLabel)")
                 default: description = nil
                 }
                 if AXLocalePolicy.controlBarGroupLabel.matches(description ?? "", mode: .exactStrict) {
@@ -526,9 +598,11 @@ extension AXLogicProElements {
         }
         var withControls: [AXUIElement] = []
         for group in labelled {
+            if Task.isCancelled { break }
             if runtime.attributeValuesResult == nil {
                 let controls = AXHelpers.findAllDescendants(
                     of: group, role: kAXCheckBoxRole, maxDepth: 4, runtime: runtime)
+                if Task.isCancelled { break }
                 if controls.contains(where: { exactTransportControl($0, runtime: runtime) }) {
                     withControls.append(group)
                 }
@@ -536,7 +610,9 @@ extension AXLogicProElements {
             }
             let batchedControls = AXHelpers.censusDescendantResult(
                 of: group, role: kAXCheckBoxRole, maxDepth: 4, runtime: runtime,
-                requiresCompleteTraversal: true, batchingRoleAndChildren: true)
+                requiresCompleteTraversal: true, batchingRoleAndChildren: true,
+                permittingRead: { !Task.isCancelled })
+            guard !Task.isCancelled else { return nil }
             let controls: AXHelpers.Census
             switch batchedControls {
             case .success(let observed): controls = observed
@@ -546,15 +622,19 @@ extension AXLogicProElements {
                     matching: [kAXCheckBoxRole as String],
                     terminalRoles: [kAXButtonRole as String, kAXCheckBoxRole as String],
                     maxDepth: 4,
-                    runtime: runtime
-                ) else { return nil }
+                    runtime: runtime,
+                    deduplicatingElements: false,
+                    permittingRead: { !Task.isCancelled }
+                ) else { return refusedControlBar("control_bar_controls_census_refused") }
                 controls = observed
             }
             var holdsTransportControl = false
             var unreadControlMetadata = false
             for control in controls.matches {
+                guard !Task.isCancelled else { return nil }
                 let role: Result<String?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
                     control, kAXRoleAttribute as String, runtime: runtime)
+                guard !Task.isCancelled else { return nil }
                 guard case .success(.some(let observedRole)) = role else {
                     unreadControlMetadata = true
                     continue
@@ -562,8 +642,10 @@ extension AXLogicProElements {
                 guard observedRole == kAXCheckBoxRole as String else { continue }
                 let title: Result<String?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
                     control, kAXTitleAttribute as String, runtime: runtime)
+                guard !Task.isCancelled else { return nil }
                 let description: Result<String?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
                     control, kAXDescriptionAttribute as String, runtime: runtime)
+                guard !Task.isCancelled else { return nil }
                 let readTitle: String?
                 let readDescription: String?
                 switch title {
@@ -584,11 +666,18 @@ extension AXLogicProElements {
                     holdsTransportControl = true
                 }
             }
-            if !holdsTransportControl && unreadControlMetadata { return nil }
+            if !holdsTransportControl && unreadControlMetadata {
+                return refusedControlBar("control_bar_controls_metadata_unread")
+            }
             if holdsTransportControl { withControls.append(group) }
         }
         // Exactly one, or nothing. Two bars that both hold transport controls is a tree this code
         // has never seen and must not guess about; the callers all fail closed on nil.
+        guard !Task.isCancelled else { return nil }
+        // #1677 review: two qualifying bars is an ambiguity, not an absence, so it refuses and
+        // can never authorize the legacy fallback.
+        let candidates = withControls.isEmpty ? labelled : withControls
+        if candidates.count > 1 { return refusedControlBar("ambiguous_control_bar") }
         return controlBarCandidate(labelled: labelled, withControls: withControls)
     }
 
@@ -597,20 +686,50 @@ extension AXLogicProElements {
     /// `AXGroup` or `AXToolbar`, so that verified terminal role cannot conceal another candidate.
     /// Container read failures remain unknown and fail the whole census, as do missing roles and a
     /// non-empty tree beyond the depth bound.
+    /// #1565: distinct elements a scalar Control Bar census may read before it refuses. Not
+    /// measured on the reporter's tree; it only makes the fallback finite apart from the deadline.
+    static let controlBarCensusUniqueNodeBudget = 20_000
+
+    /// #1565: the Control Bar is window chrome, so the census follows `AXHelpers.contentTableRoles`.
+    /// Pruning at AXRow instead was measured and dropped: 62 s batched, 2.7 s scalar per read with
+    /// the Browser open.
+    static let controlBarCensusLeafRoles: Set<String> = AXHelpers.contentTableRoles
+
+    /// #1677 review: the one candidate rule for every Control Bar census (batched, scalar retry,
+    /// strict transport activity): an AXGroup or AXToolbar at any depth.
+    static let controlBarCandidateRoles: Set<String> = [kAXGroupRole as String, kAXToolbarRole as String]
+
     static func completeControlBarCensus(
         of root: AXUIElement,
         matching roles: Set<String>,
         terminalRoles: Set<String>,
         maxDepth: Int,
         runtime: AXHelpers.Runtime,
+        leafRoles: Set<String> = [],
+        deduplicatingElements: Bool = true,
+        maxUniqueNodes: Int? = nil,
+        readingAbortDetail: Bool = false,
         permittingRead: () -> Bool = { true },
         observingRole: (AXUIElement, String?) -> Void = { _, _ in },
-        observingChildren: (AXUIElement, [AXUIElement]) -> Void = { _, _ in }
+        observingChildren: (AXUIElement, [AXUIElement]) -> Void = { _, _ in },
+        observingAbort: (AXHelpers.CensusAbort) -> Void = { _ in }
     ) -> Result<AXHelpers.Census, AXHelpers.AXStatusError> {
         var matches: [AXUIElement] = []
+        // Role/subrole of a failing element cost two more reads; only callers that ask pay them.
+        func detail(_ element: AXUIElement, _ attribute: String, _ error: AXHelpers.AXStatusError,
+                    depth: Int, knownRole: String? = nil) -> AXHelpers.CensusAbort {
+            readingAbortDetail
+                ? AXHelpers.abortDiagnostic(element, attribute: attribute, error: error, depth: depth,
+                    knownRole: knownRole, runtime: runtime, permittingRead: permittingRead)
+                : .init(attribute: attribute, error: error.diagnosticLabel, role: knownRole, subrole: nil, depth: depth)
+        }
+        var visited = AXHelpers.ElementIdentitySet()
+        visited.insert(root)
+        var trail: [(element: AXUIElement, index: Int)] = []
         let unavailable = AXHelpers.AXStatusError(raw: AXError.cannotComplete.rawValue)
 
-        func visit(_ element: AXUIElement, knownRole: String?, remaining: Int)
+        func visit(_ element: AXUIElement, knownRole: String?, remaining: Int,
+                   parent: AXUIElement?, index: Int?)
             -> Result<Void, AXHelpers.AXStatusError> {
             guard permittingRead() else { return .failure(unavailable) }
             let children: [AXUIElement]
@@ -618,39 +737,72 @@ extension AXLogicProElements {
             case .success(let observed): children = observed
             case .failure(let error) where error.isDefinitiveAbsence: children = []
             case .failure where knownRole.map(terminalRoles.contains) == true:
+                guard permittingRead() else { return .failure(unavailable) }
                 return .success(())
             case .failure(let error):
+                observingAbort(detail(element, kAXChildrenAttribute as String, error,
+                    depth: maxDepth - remaining, knownRole: knownRole).at(element, parent: parent, index: index)
+                    .following(trail))
                 return .failure(error)
             }
             guard permittingRead() else { return .failure(unavailable) }
             observingChildren(element, children)
             guard remaining > 0 else {
-                return children.isEmpty
-                    ? .success(())
-                    : .failure(.init(raw: AXError.cannotComplete.rawValue))
+                for (childIndex, child) in children.enumerated() {
+                    guard permittingRead() else { return .failure(unavailable) }
+                    guard deduplicatingElements, visited.contains(child) else {
+                        observingAbort(AXHelpers.CensusAbort(attribute: "depth_bound", error: "unvisited_descendant",
+                            role: nil, subrole: nil, depth: maxDepth + 1).at(child, parent: element, index: childIndex)
+                            .following(trail + [(child, childIndex)]))
+                        return .failure(unavailable)
+                    }
+                }
+                return .success(())
             }
-            for child in children {
+            for (childIndex, child) in children.enumerated() {
                 guard permittingRead() else { return .failure(unavailable) }
+                // Without deduplication a repeated element is walked again, so a cycle reaches the
+                // depth bound and refuses, as it did before #1565.
+                guard visited.insert(child) || !deduplicatingElements else { continue }
+                trail.append((child, childIndex))
+                defer { trail.removeLast() }
+                // #1565: deduplication bounds repeats; this bounds distinct elements, so the walk is
+                // finite even before the deadline cancels it. Refuse with a named reason.
+                if let maxUniqueNodes, visited.count - 1 > maxUniqueNodes {
+                    observingAbort(AXHelpers.CensusAbort(attribute: "unique_nodes",
+                        error: AXHelpers.AXStatusError.uniqueNodeBudgetExceeded.diagnosticLabel,
+                        role: nil, subrole: nil, depth: maxDepth - remaining + 1)
+                        .at(child, parent: element, index: childIndex).following(trail))
+                    return .failure(.uniqueNodeBudgetExceeded)
+                }
                 let reading: Result<String?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
                     child, kAXRoleAttribute as String, runtime: runtime)
                 let role: String
                 switch reading {
                 case .success(.some(let observed)): role = observed
-                case .success(.none): return .failure(.malformedAttribute)
-                case .failure(let error): return .failure(error)
+                case .success(.none):
+                    observingAbort(detail(child, kAXRoleAttribute as String, .malformedAttribute,
+                        depth: maxDepth - remaining + 1).at(child, parent: element, index: childIndex).following(trail))
+                    return .failure(.malformedAttribute)
+                case .failure(let error):
+                    observingAbort(detail(child, kAXRoleAttribute as String, error,
+                        depth: maxDepth - remaining + 1).at(child, parent: element, index: childIndex).following(trail))
+                    return .failure(error)
                 }
                 guard permittingRead() else { return .failure(unavailable) }
                 observingRole(child, role)
                 if roles.contains(role) { matches.append(child) }
-                if case .failure(let error) = visit(child, knownRole: role, remaining: remaining - 1) {
+                if leafRoles.contains(role) { continue }
+                if case .failure(let error) = visit(child, knownRole: role, remaining: remaining - 1, parent: element, index: childIndex) {
                     return .failure(error)
                 }
             }
             return .success(())
         }
 
-        switch visit(root, knownRole: nil, remaining: maxDepth) {
+        switch visit(root, knownRole: nil, remaining: maxDepth, parent: nil, index: nil) {
         case .success:
+            guard permittingRead() else { return .failure(unavailable) }
             return .success(.init(
                 element: matches.count == 1 ? matches[0] : nil,
                 candidates: matches.count,
@@ -871,24 +1023,42 @@ extension AXLogicProElements {
     ///   3. Main window's entire slider descendants (last-resort, also covers
     ///      test doubles that build a minimal AX tree without the wrapper groups)
     static func findTempoSlider(runtime: Runtime = .production) -> AXUIElement? {
-        let searchRoots: [AXUIElement] = [
-            getControlBar(runtime: runtime),
-            getTransportBar(runtime: runtime),
-            mainWindow(runtime: runtime),
-        ].compactMap { $0 }
+        tempoSliderLookup(runtime: runtime).element
+    }
 
-        for root in searchRoots {
+    /// `found` is the slider; `refused` means the Control Bar lookup could not complete, so no
+    /// fallback root may supply a slider in its place (#1565 review).
+    static func tempoSliderLookup(runtime: Runtime = .production) -> ControlBarResolution {
+        // Resolve the next fallback only after the preceding root had no tempo control. Eager
+        // array construction repeated the window census even when the first root sufficed.
+        let searchRoots: [() -> ControlBarResolution] = [
+            { controlBarResolution(runtime: runtime) },
+            { getTransportBar(runtime: runtime).map { .found($0) } ?? .absent },
+            { mainWindow(runtime: runtime).map { .found($0) } ?? .absent },
+        ]
+
+        for resolve in searchRoots {
+            guard !Task.isCancelled else { return .refused("cancelled") }
+            let root: AXUIElement
+            switch resolve() {
+            case .refused(let reason): return .refused(reason)
+            case .absent: continue
+            case .found(let element): root = element
+            }
+            guard !Task.isCancelled else { return .refused("cancelled") }
             let sliders = AXHelpers.findAllDescendants(
                 of: root, role: kAXSliderRole, maxDepth: 8, runtime: runtime.ax
             )
             for s in sliders {
+                guard !Task.isCancelled else { return .refused("cancelled") }
                 let desc = (AXHelpers.getDescription(s, runtime: runtime.ax) ?? "").lowercased()
+                guard !Task.isCancelled else { return .refused("cancelled") }
                 if AXLocalePolicy.tempoSliderLabel.matches(desc, mode: .exactStrict) {
-                    return s
+                    return .found(s)
                 }
             }
         }
-        return nil
+        return .absent
     }
 
     /// Find the `beat` component below Logic Pro 12.3's Playhead Position group.

@@ -63,6 +63,17 @@ enum AXLogicProElements {
             self.rungMemory = rungMemory
         }
 
+        /// The same runtime with `ax` replaced by `ax.stoppingWhenCancelled()` (#1565 review).
+        func stoppingWhenCancelled() -> Runtime {
+            Runtime(
+                logicProPID: logicProPID, ax: ax.stoppingWhenCancelled(),
+                executeAppleScript: executeAppleScript,
+                executeAppleScriptWithTimeout: executeAppleScriptWithTimeout,
+                onScreenWindowList: onScreenWindowList, postPopupMenuEscape: postPopupMenuEscape,
+                focusedApplicationPID: focusedApplicationPID, observeFrontmost: observeFrontmost,
+                observeHost: observeHost, rungMemory: rungMemory)
+        }
+
         static let liveOnScreenWindowList: @Sendable () -> [[String: Any]]? = {
             CGWindowListCopyWindowInfo(
                 [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID
