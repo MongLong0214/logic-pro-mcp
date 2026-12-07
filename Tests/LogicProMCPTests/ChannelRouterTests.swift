@@ -1202,3 +1202,31 @@ private func verifiedReadbackMismatchEnvelope() -> String {
 // pinned verifier is 7,522 lines behind, and a Phase-B record cannot pass its own shape
 // rule). They come back with it. What stays is the router change itself, which depends on
 // nothing in that subsystem.
+
+// MARK: - 2026-12-08: the channel that tried reports the failure
+
+/// Measured 2026-12-08 under 2-Set Korean: track.set_mute's AX rung posted 'm' three times and
+/// failed with a hint naming the input source, then CGEvent (which has no mute shortcut and tried
+/// nothing) answered "No keyboard shortcut mapped", and that text became the reply's hint.
+@Test func testExhaustedHintComesFromTheChannelThatTried() async throws {
+    let router = ChannelRouter()
+    let axHint = "track 1 Mute=true: read-back never matched. Key command not observed after 3 key post(s); "
+        + "active input source com.apple.inputmethod.Korean.2SetKorean."
+    let ax = TerminalStateCChannel(
+        id: .accessibility,
+        envelope: HonestContract.encodeStateC(error: .axWriteFailed, hint: axHint)
+    )
+    let cg = TerminalStateCChannel(id: .cgEvent, envelope: "No keyboard shortcut mapped for: track.set_mute")
+    await router.register(ax)
+    await router.register(cg)
+
+    let result = await router.route(operation: "track.set_mute", params: ["index": "1", "enabled": "true"])
+
+    #expect(!result.isSuccess)
+    let obj = try #require(try JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])
+    #expect(obj["error"] as? String == "channels_exhausted")
+    #expect(obj["hint"] as? String == axHint)
+    #expect(obj["failed_channel"] as? String == "Accessibility")
+    #expect(obj["failed_error"] as? String == "ax_write_failed")
+    #expect(obj["last_channel_error"] as? String == "No keyboard shortcut mapped for: track.set_mute")
+}

@@ -452,7 +452,16 @@ extension AccessibilityChannel {
 
         static let production = Self(
             activateLogic: { ProcessUtils.Runtime.production.activateLogicPro() },
-            postKeyEvent: { CGEventChannel.Runtime.production.postKeyEvent($0, $1, $2) },
+            // A plain letter (X) goes out through the shared input-source switch, so a non-ASCII
+            // source does not turn it into its own character; a refused switch posts nothing.
+            postKeyEvent: { code, flags, pid in
+                switch KeyCommandInputSource.production.withKeyCommandLayout(keyCode: code, flags: flags, {
+                    CGEventChannel.Runtime.production.postKeyEvent(code, flags, pid)
+                }) {
+                case let .posted(sent, _): return sent
+                case .refused: return false
+                }
+            },
             pressEscape: { AXMouseHelper.pressEscape() },
             raiseMixerWindow: { forceMixerWindowFront() }
         )

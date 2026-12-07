@@ -8,7 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
-- No caller-facing changes have landed after the v3.20.2 source candidate.
+- `tracks.mute` and `tracks.solo` now work while an input source that is not ASCII-capable, such as 2-Set Korean, is selected. Only 2-Set Korean was measured; Japanese and Chinese input methods take the same path because they are not ASCII-capable either. On Logic 13 the track-header Mute and Solo checkboxes ignore an AX press, so the server selects the track and posts Logic's `m` or `s` key command, and under those input sources the key arrived as the source's own character and did nothing; the call ended State C `channels_exhausted`. Each plain-letter key command the server posts to Logic (track mute and solo, the Mixer reveal key, and the CGEvent channel's letter shortcuts) now goes through one shared step that selects an ASCII-capable layout for the key and its read-back and then selects the user's source again; nothing is selected when the source is already ASCII-capable, and the user's source is restored on errors too. Measured on Logic 13.0 (7801), ko-KR, under 2-Set Korean: mute and solo on and off now return State A with read-back, and 2-Set Korean is still selected after every call.
+- When every channel fails, the reply's `hint` now comes from the channel that actually tried. Before, a later channel that tried nothing (CGEvent's "No keyboard shortcut mapped for: track.set_mute") replaced the real cause. The reply also names `failed_channel` and `failed_error`, and keeps the later text in `last_channel_error`. A track toggle whose key command is never observed names the active input source (`input_source_id`) and whether the key went out under a switched layout.
 
 ---
 

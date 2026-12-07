@@ -482,6 +482,10 @@ actor ChannelRouter {
         // log while the caller received the next channel's vaguer answer. Measured 2026-09-14: that
         // gap cost hours of root-causing an operation that had described its own precondition.
         var walkedPastRefusal: (channel: String, error: String, hint: String)?
+        // The latest typed failure from a channel that executed. A later channel that answers only
+        // with free-form text (CGEvent's "No keyboard shortcut mapped", a not-ready health string)
+        // did not try the write, so it must not replace the reason of the channel that did.
+        var executedFailure: (channel: String, error: String, hint: String, message: String)?
         let isBypass = Self.bypassReadinessOps.contains(operation)
 
         for channelID in chain {
@@ -680,6 +684,9 @@ actor ChannelRouter {
                             subsystem: "router"
                         )
                         lastError = msg
+                        if let typed = Self.typedRefusal(from: msg) {
+                            executedFailure = (channelID.rawValue, typed.error, typed.hint, msg)
+                        }
                         continue
                     }
                     Log.debug(
@@ -691,6 +698,9 @@ actor ChannelRouter {
                 Log.debug("\(operation) failed via \(channelID.rawValue): \(msg), trying next", subsystem: "router")
                 if walkedPastRefusal == nil, let typed = Self.typedRefusal(from: msg) {
                     walkedPastRefusal = (channelID.rawValue, typed.error, typed.hint)
+                }
+                if let typed = Self.typedRefusal(from: msg) {
+                    executedFailure = (channelID.rawValue, typed.error, typed.hint, msg)
                 }
                 lastError = msg
             }
@@ -735,19 +745,35 @@ actor ChannelRouter {
         // channel's port is unwired" semantic; see
         // v3.4.5-rc5). `last_error` carries the original chain detail for
         // debugging; `operation` lets the harness route to per-op recovery.
+        // The channel that tried and failed explains the failure; a later channel's free-form
+        // text is kept as `last_channel_error`.
+        var exhaustedExtras: [String: Any] = [:]
+        var exhaustedHint = lastError
+        var reportedError = lastError
+        if let executedFailure {
+            exhaustedHint = executedFailure.hint
+            reportedError = executedFailure.message
+            exhaustedExtras = [
+                "failed_channel": executedFailure.channel,
+                "failed_error": executedFailure.error,
+            ]
+            if lastError != executedFailure.message {
+                exhaustedExtras["last_channel_error"] = lastError
+            }
+        }
         return .error(HonestContract.encodeStateC(
             error: .channelsExhausted,
-            hint: lastError,
-            extras: [
+            hint: exhaustedHint,
+            extras: exhaustedExtras.merging([
                 "operation": operation,
-                "last_error": lastError,
+                "last_error": reportedError,
                 "terminal": true,
                 "terminal_scope": "mcp_request_only",
                 "human_intervention_required": false,
                 "human_intervention_requests": 0,
                 "human_dependent_transitions": 0,
                 "safe_to_retry": false,
-            ]
+            ]) { _, new in new }
         ))
     }
 

@@ -91,6 +91,11 @@ enum AXMouseHelper {
         /// constructions compile unchanged. Used by the #106 record-arm path
         /// (Logic's configurable "Toggle Track Record Enable" key command).
         let postFlaggedKeyEvent: @Sendable (CGKeyCode, CGEventFlags) -> Bool
+        /// The input source a plain-letter key command is posted through
+        /// (`KeyCommandInputSource.withKeyCommandLayout`). Defaults to `.unswitched`, which reads
+        /// an ASCII-capable source and selects nothing, so a test runtime never selects a real
+        /// input source; `.production` uses TIS.
+        let inputSource: KeyCommandInputSource
 
         init(
             postMouseEvent: @escaping @Sendable (CGEventType, CGPoint, Int64) -> Bool,
@@ -98,8 +103,10 @@ enum AXMouseHelper {
             postUnicodeScalar: @escaping @Sendable (UniChar) -> Bool,
             sleepMicros: @escaping @Sendable (useconds_t) -> Void,
             postFlaggedKeyEvent: @escaping @Sendable (CGKeyCode, CGEventFlags) -> Bool = { _, _ in false },
-            prepareMouseClick: (@Sendable (CGPoint, Int64) -> PreparedMouseClick?)? = nil
+            prepareMouseClick: (@Sendable (CGPoint, Int64) -> PreparedMouseClick?)? = nil,
+            inputSource: KeyCommandInputSource = .unswitched
         ) {
+            self.inputSource = inputSource
             self.postMouseEvent = postMouseEvent
             self.prepareMouseClick = prepareMouseClick ?? { point, count in
                 .init(postDown: { postMouseEvent(.leftMouseDown, point, count) },
@@ -226,7 +233,8 @@ enum AXMouseHelper {
                 up.setIntegerValueField(.mouseEventClickState, value: clickCount)
                 return .init(postDown: { down.post(tap: .cghidEventTap); return true },
                              postUp: { up.post(tap: .cghidEventTap); return true })
-            }
+            },
+            inputSource: .production
         )
     }
 

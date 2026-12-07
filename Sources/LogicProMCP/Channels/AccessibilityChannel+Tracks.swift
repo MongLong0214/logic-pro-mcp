@@ -2302,6 +2302,7 @@ extension AccessibilityChannel {
         let posts = KeyPostCounter()
         let countingKeys = posts.counting(keyRuntime)
         let selectionWrites = KeyPostCounter()
+        var lastKeyPosting: KeyCommandInputSource.Posting?
         func ladder(includePress: Bool) -> [TrackToggleRung] {
             trackToggleLadder(
                 button: button,
@@ -2314,7 +2315,8 @@ extension AccessibilityChannel {
                 processRuntime: processRuntime,
                 environment: environment,
                 includePress: includePress,
-                onSelectionWrite: { selectionWrites.increment() }
+                onSelectionWrite: { selectionWrites.increment() },
+                onKeyPosting: { lastKeyPosting = $0 }
             )
         }
         var outcome = runTrackToggleLadder(
@@ -2456,10 +2458,14 @@ extension AccessibilityChannel {
                 ))
             }
             // Fail closed — NEVER a coordinate fallback.
+            let source = keyRuntime.inputSource.currentInputSource()
             return .error(HonestContract.encodeStateC(
                 error: .axWriteFailed,
-                hint: trackToggleFailHint(buttonName: buttonName, index: index, desired: desired),
-                extras: baseExtras.merging(terminalNoHumanExtras()) { _, new in new }
+                hint: trackToggleFailHint(buttonName: buttonName, index: index, desired: desired,
+                                          keysPosted: posts.count, posting: lastKeyPosting, source: source),
+                extras: baseExtras.merging(terminalNoHumanExtras(
+                    keyCommandExtras(keysPosted: posts.count, posting: lastKeyPosting, source: source)
+                )) { _, new in new }
             ))
         }
     }
@@ -2995,7 +3001,8 @@ extension AccessibilityChannel {
                     lock.withLock { posts += 1 }
                     return base.postFlaggedKeyEvent(code, flags)
                 },
-                prepareMouseClick: base.prepareMouseClick
+                prepareMouseClick: base.prepareMouseClick,
+                inputSource: base.inputSource
             )
         }
     }
@@ -3024,7 +3031,8 @@ extension AccessibilityChannel {
         processRuntime: ProcessUtils.Runtime,
         environment: [String: String] = ProcessInfo.processInfo.environment,
         includePress: Bool = true,
-        onSelectionWrite: (() -> Void)? = nil
+        onSelectionWrite: (() -> Void)? = nil,
+        onKeyPosting: ((KeyCommandInputSource.Posting) -> Void)? = nil
     ) -> [TrackToggleRung] {
         let pressRung: TrackToggleRung = ("press", 250, { _ in
             _ = AXHelpers.performAction(button, kAXPressAction, runtime: runtime.ax)
@@ -3032,6 +3040,8 @@ extension AccessibilityChannel {
         })
 
         func retryingKeyOutcome(
+            keyCode: CGKeyCode,
+            flags: CGEventFlags,
             pollMatched: (Int) -> Bool,
             postKey: () -> Void
         ) -> RungOutcome {
@@ -3067,8 +3077,20 @@ extension AccessibilityChannel {
                 guard processRuntime.logicIsFrontmost() else {
                     return .refused(logicNotFrontmostRefusal(index: index))
                 }
-                postKey()
-                if pollMatched(syntheticKeyRetryPollMs) { return .landed }
+                // The key and the read-back that must see Logic handle it run under a layout that
+                // types the key's letter; the user's input source is selected back after the poll.
+                // Control chords too: the arm chord was not observed under 2-Set Korean (2026-12-08).
+                switch keyRuntime.inputSource.withKeyCommandLayout(
+                    keyCode: keyCode, flags: flags, includeControlChords: true, {
+                    postKey()
+                    return pollMatched(syntheticKeyRetryPollMs)
+                }) {
+                case let .refused(refusal):
+                    return .refused(keyCommandInputSourceRefusal(index: index, refusal: refusal))
+                case let .posted(landed, posting):
+                    onKeyPosting?(posting)
+                    if landed { return .landed }
+                }
                 if attempt < syntheticKeyRetryAttempts - 1 {
                     keyRuntime.sleepMicros(syntheticKeyRetrySettleMicros)
                 }
@@ -3079,14 +3101,14 @@ extension AccessibilityChannel {
         switch buttonName {
         case "Solo":
             let keyRung: TrackToggleRung = ("keyboard-solo", syntheticKeyRetryPollMs, { poll in
-                retryingKeyOutcome(pollMatched: poll) {
+                retryingKeyOutcome(keyCode: trackSoloKeyCode, flags: [], pollMatched: poll) {
                     _ = keyRuntime.postKeyEvent(trackSoloKeyCode)
                 }
             })
             return includePress ? [pressRung, keyRung] : [keyRung]
         case "Mute":
             let keyRung: TrackToggleRung = ("keyboard-mute", syntheticKeyRetryPollMs, { poll in
-                retryingKeyOutcome(pollMatched: poll) {
+                retryingKeyOutcome(keyCode: trackMuteKeyCode, flags: [], pollMatched: poll) {
                     _ = keyRuntime.postKeyEvent(trackMuteKeyCode)
                 }
             })
@@ -3120,7 +3142,7 @@ extension AccessibilityChannel {
                             + "recording; any bare key triggers a global command) — configure a modifier chord"
                     ))
                 }
-                return retryingKeyOutcome(pollMatched: poll) {
+                return retryingKeyOutcome(keyCode: code, flags: flags, pollMatched: poll) {
                     _ = keyRuntime.postFlaggedKeyEvent(code, flags)
                 }
             })
@@ -3456,6 +3478,83 @@ extension AccessibilityChannel {
     static func trackToggleFailHint(buttonName: String, index: Int, desired: Bool) -> String {
         trackToggleFailHintBody(buttonName: buttonName, index: index, desired: desired)
             + inputSourceHintSuffix()
+    }
+
+    /// The exhausted ladder's hint, naming the input source the key commands were read through.
+    /// A key that went out under a layout selected in place of the user's source is said to have,
+    /// so the user's source is not blamed for a key it never typed.
+    static func trackToggleFailHint(
+        buttonName: String, index: Int, desired: Bool, keysPosted: Int,
+        posting: KeyCommandInputSource.Posting?, source: CGEventChannel.InputSourceReading?
+    ) -> String {
+        let body = trackToggleFailHintBody(buttonName: buttonName, index: index, desired: desired)
+        guard keysPosted > 0 else { return body }
+        let name = KeyCommandInputSource.name(source)
+        switch posting {
+        case let .switched(originalID, layoutID, restore)?:
+            let restored = restore.restored
+                ? "\(originalID) reads as current again"
+                : "selecting \(originalID) back did not read back: the input source reads "
+                    + "\(KeyCommandInputSource.name(restore.after))"
+            return body + " Key command not observed after \(keysPosted) key post(s); active input source "
+                + "\(originalID). Each key went out under \(layoutID), selected in its place, and "
+                + "\(restored)."
+        case .asciiSource?, .notALetter?:
+            return body + " Key command not observed after \(keysPosted) key post(s); active input source "
+                + "\(name)." + inputSourceHintSuffix(source?.id)
+        case nil:
+            return body + inputSourceHintSuffix(source?.id)
+        }
+    }
+
+    /// The reply fields naming how the ladder's key commands were posted.
+    static func keyCommandExtras(
+        keysPosted: Int, posting: KeyCommandInputSource.Posting?,
+        source: CGEventChannel.InputSourceReading?
+    ) -> [String: Any] {
+        guard keysPosted > 0 else { return [:] }
+        var extras: [String: Any] = [
+            "keys_posted": keysPosted,
+            "input_source_id": KeyCommandInputSource.name(source),
+        ]
+        if case let .switched(originalID, layoutID, restore)? = posting {
+            extras["input_source_switched"] = true
+            extras["input_source_before"] = originalID
+            extras["input_source_switched_to"] = layoutID
+            extras["input_source_restored"] = restore.restored
+        } else if posting != nil {
+            extras["input_source_switched"] = false
+        }
+        return extras
+    }
+
+    /// Nothing was posted: the key's letter could not be put through a layout that types it.
+    static func keyCommandInputSourceRefusal(index: Int, refusal: KeyCommandInputSource.Refusal) -> RungRefusal {
+        let name = KeyCommandInputSource.name(refusal.source)
+        var extras: [String: Any] = [
+            "reason": refusal.source == nil ? "input_source_unreadable" : "input_source_blocks_plain_letters",
+            "input_source_id": name,
+            "write_attempted": false,
+        ]
+        if let failure = refusal.failure { extras["input_source_switch_failure"] = failure }
+        var restored = ""
+        if let restore = refusal.restore {
+            extras["input_source_restored"] = restore.restored
+            restored = restore.restored
+                ? " The input source reads \(restore.originalID) again."
+                : " Selecting \(restore.originalID) back did not read back: the input source reads "
+                    + "\(KeyCommandInputSource.name(restore.after))."
+        }
+        let why = refusal.source == nil
+            ? "The active input source did not read, so whether the key would reach Logic as a letter is unknown."
+            : "The active input source \(name) is not ASCII-capable, and no ASCII-capable layout that types "
+                + "this key's letter could be selected for it (\(refusal.failure ?? "unknown"))."
+        return RungRefusal(
+            error: .notSupported,
+            hint: "track \(index): key command not posted. \(why)\(restored) The key was not posted and the "
+                + "invocation terminated.",
+            extras: terminalNoHumanExtras(extras)
+        )
     }
 
     private static func trackToggleFailHintBody(
