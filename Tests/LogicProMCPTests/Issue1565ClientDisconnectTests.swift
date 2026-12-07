@@ -225,20 +225,84 @@ struct Issue1565ClientDisconnectTests {
         #expect(recorder.snapshot == ["stop@after", "exit(1)"])
     }
 
-    @Test("the ledger counts requests and replies, not notifications")
+    @Test("the ledger counts replies per request id, not per frame or notification")
     func ledgerCountsRequestsAndReplies() {
         let ledger = ResponseLedger()
         ledger.accepted(Data(#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#.utf8))
         ledger.accepted(Data(#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.utf8))
-        ledger.accepted(Data(#"[{"jsonrpc":"2.0","id":2,"method":"tools/list"}]"#.utf8))
+        ledger.accepted(Data(#"[{"jsonrpc":"2.0","id":2,"method":"tools/list"},{"jsonrpc":"2.0","id":"x","method":"tools/list"}]"#.utf8))
         ledger.accepted(Data("not json".utf8))
         #expect(ledger.pending == 3)
         ledger.wrote(Data(#"{"jsonrpc":"2.0","method":"notifications/resources/updated","params":{}}"#.utf8))
         #expect(ledger.pending == 3)
         ledger.wrote(Data(#"{"jsonrpc":"2.0","id":1,"result":{}}"#.utf8))
-        ledger.wrote(Data(#"[{"jsonrpc":"2.0","id":2,"result":{}}]"#.utf8))
-        ledger.wrote(Data(#"{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"x"}}"#.utf8))
+        #expect(ledger.pending == 2)
+        // A reply naming an id nobody asked for settles nothing.
+        ledger.wrote(Data(#"{"jsonrpc":"2.0","id":"unrelated","error":{"code":-32600,"message":"x"}}"#.utf8))
+        #expect(ledger.pending == 2)
+        ledger.wrote(Data(#"[{"jsonrpc":"2.0","id":2,"result":{}},{"jsonrpc":"2.0","id":"x","result":{}}]"#.utf8))
         #expect(ledger.pending == 0)
         #expect(!ledger.flushFailed)
+    }
+
+    @Test("an error reply to `[]` cannot settle the valid batch that follows it")
+    func emptyBatchErrorDoesNotSettleTheNextBatch() {
+        let ledger = ResponseLedger()
+        ledger.accepted(Data("[]".utf8))
+        ledger.accepted(Data(#"[{"jsonrpc":"2.0","id":2,"method":"tools/list"},{"jsonrpc":"2.0","id":3,"method":"tools/list"}]"#.utf8))
+        #expect(ledger.pending == 2)
+        ledger.wrote(Data(#"{"jsonrpc":"2.0","id":"8F1D","error":{"code":-32600,"message":"Invalid Request"}}"#.utf8))
+        ledger.wrote(Data(#"{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Invalid Request"}}"#.utf8))
+        #expect(ledger.pending == 2)
+    }
+
+    @Test("a reply still owed when the drain ends exits 1, never 0")
+    func owedReplyAtDrainEndExitsOne() async {
+        let recorder = Recorder()
+        let shutdown = DisconnectShutdown(
+            replyDrainSeconds: 0.1,
+            inFlightMutation: { nil },
+            pendingReplies: { 1 },
+            stop: { recorder.add("stop") },
+            exitProcess: { recorder.add("exit(\($0))") },
+            log: { _ in }
+        )
+        shutdown.trigger(reason: "stdin_eof")
+        #expect(await Self.waitFor(recorder, "exit(1)"))
+        #expect(recorder.snapshot == ["stop", "exit(1)"])
+    }
+
+    @Test("a later trigger cuts an EOF reply drain short", arguments: ["stdout_closed", "SIGTERM", "SIGINT", "parent_exited"])
+    func laterTriggerShortensTheDrain(_ reason: String) async {
+        let recorder = Recorder()
+        let shutdown = DisconnectShutdown(
+            replyDrainSeconds: 60, drainSeconds: 0.1,
+            inFlightMutation: { nil },
+            pendingReplies: { 1 },
+            stop: { recorder.add("stop") },
+            exitProcess: { recorder.add("exit(\($0))") },
+            log: { _ in }
+        )
+        shutdown.trigger(reason: "stdin_eof")
+        for _ in 0..<5 { try? await Task.sleep(nanoseconds: 10_000_000) }
+        #expect(recorder.snapshot.isEmpty, "the 60 s reply drain ended on its own")
+        shutdown.trigger(reason: reason)
+        #expect(await Self.waitFor(recorder, "exit(1)"), "\(reason) did not cut the drain")
+        #expect(recorder.snapshot == ["stop", "exit(1)"])
+    }
+
+    @Test("a later trigger never extends the drain")
+    func laterTriggerNeverExtendsTheDrain() async {
+        let recorder = Recorder()
+        let shutdown = DisconnectShutdown(
+            replyDrainSeconds: 60, drainSeconds: 0.1,
+            inFlightMutation: { "track.rename" },
+            stop: { recorder.add("stop") },
+            exitProcess: { recorder.add("exit(\($0))") },
+            log: { _ in }
+        )
+        shutdown.trigger(reason: "SIGHUP")
+        shutdown.trigger(reason: "stdin_eof")
+        #expect(await Self.waitFor(recorder, "exit(0)"), "stdin EOF extended a 0.1 s drain")
     }
 }

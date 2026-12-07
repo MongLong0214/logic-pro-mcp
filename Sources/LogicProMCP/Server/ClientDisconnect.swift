@@ -71,45 +71,71 @@ enum ClientDisconnect {
 ///
 /// Stdin EOF means "no more requests", not "stop answering": a reply already owed is still written
 /// before the process exits (#1565 review STDIO-003, a 573 KB batch reply was cut at 64 KB).
+///
+/// Owed replies are kept per request id, not per frame (#1679 review STDIO-003): an error reply
+/// to a malformed frame such as `[]` carries no id of a request read here, so it cannot settle a
+/// valid batch's replies. A reply settles only the ids it names. A frame whose reply cannot be
+/// tied to an id (unparseable, or a request without one) is not counted, so the ledger can only
+/// err toward "still owed", never toward "all written".
 final class ResponseLedger: @unchecked Sendable {
     private let lock = NSLock()
-    private var owed = 0
+    private var owed: [String: Int] = [:]
     private var failed = false
 
-    var pending: Int { lock.lock(); defer { lock.unlock() }; return owed }
+    var pending: Int { lock.lock(); defer { lock.unlock() }; return owed.values.reduce(0, +) }
     /// A reply could not be written because stdout is gone (EPIPE).
     var flushFailed: Bool { lock.lock(); defer { lock.unlock() }; return failed }
 
     func accepted(_ frame: Data) {
-        guard Self.expectsReply(frame) else { return }
-        lock.lock(); owed += 1; lock.unlock()
+        let ids = Self.requestIDs(in: frame)
+        guard !ids.isEmpty else { return }
+        lock.lock()
+        for id in ids { owed[id, default: 0] += 1 }
+        lock.unlock()
     }
 
     func wrote(_ frame: Data) {
-        guard Self.isReply(frame) else { return }
-        lock.lock(); owed = max(0, owed - 1); lock.unlock()
+        let ids = Self.replyIDs(in: frame)
+        guard !ids.isEmpty else { return }
+        lock.lock()
+        for id in ids {
+            guard let count = owed[id] else { continue }
+            owed[id] = count > 1 ? count - 1 : nil
+        }
+        lock.unlock()
     }
 
     func writeFailed() { lock.lock(); failed = true; lock.unlock() }
 
-    /// A request with an id, a batch holding one, or a frame the SDK cannot parse (it answers that
-    /// with an error). Notifications and client responses get no reply.
-    static func expectsReply(_ frame: Data) -> Bool {
-        guard let value = try? JSONSerialization.jsonObject(with: frame, options: [.fragmentsAllowed]) else {
-            return true
+    /// The ids of the requests in a frame (a request object or a batch of them). Notifications and
+    /// client responses carry no method-plus-id and are owed nothing.
+    static func requestIDs(in frame: Data) -> [String] {
+        guard let value = try? JSONSerialization.jsonObject(with: frame) else { return [] }
+        let objects = (value as? [Any]) ?? [value]
+        return objects.compactMap { item in
+            guard let object = item as? [String: Any], object["method"] != nil else { return nil }
+            return key(object["id"])
         }
-        if let object = value as? [String: Any] { return object["method"] != nil && object["id"] != nil }
-        if let batch = value as? [Any] {
-            return batch.contains { ($0 as? [String: Any]).map { $0["method"] != nil && $0["id"] != nil } ?? true }
-        }
-        return true
     }
 
-    /// A response or a batch of responses; a server notification is not one.
-    static func isReply(_ frame: Data) -> Bool {
-        if frame.first == UInt8(ascii: "[") { return true }
-        guard let object = (try? JSONSerialization.jsonObject(with: frame)) as? [String: Any] else { return false }
-        return object["method"] == nil && object["id"] != nil
+    /// The ids a reply frame answers: a response object, or each response in a batch. A server
+    /// notification answers nothing.
+    static func replyIDs(in frame: Data) -> [String] {
+        guard let value = try? JSONSerialization.jsonObject(with: frame) else { return [] }
+        let objects = (value as? [Any]) ?? [value]
+        return objects.compactMap { item in
+            guard let object = item as? [String: Any], object["method"] == nil else { return nil }
+            return key(object["id"])
+        }
+    }
+
+    /// A JSON-RPC id as a key: strings and numbers are kept apart, null and absent are no id.
+    private static func key(_ id: Any?) -> String? {
+        if let string = id as? String { return "s:" + string }
+        if let number = id as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() {
+            return "n:" + number.stringValue
+        }
+        return nil
     }
 }
 
@@ -136,18 +162,30 @@ enum BestEffortStderr {
 /// gate. A write already under way normally reaches its own end (success, refusal or its own
 /// rollback). If it is still running at the drain limit it is abandoned exactly as the command
 /// deadline already abandons a hung operation (#201): no new step is started and nothing is undone
-/// blindly. The exit status is 0 unless a reply could not be written (EPIPE), or the watchdog fired.
+/// blindly.
+///
+/// The first trigger owns the shutdown. A later trigger can only bring the drain's end earlier,
+/// never later: stdout closing during an EOF reply drain ends the reply wait at once, and a signal
+/// or the parent's exit caps it at `drainSeconds` from then (#1679 review STDIO-005).
+///
+/// The exit status is 0 only when every owed reply was written; 1 when a reply could not be
+/// written (EPIPE), when the drain ended with a reply still owed, or when a watchdog fired.
 final class DisconnectShutdown: @unchecked Sendable {
     /// While stdout still works (stdin ended), owed replies get this long to be written.
     static let replyDrainSeconds: TimeInterval = 10
     /// Every other cause: the mutation drain and any reply still owed get this long.
     static let drainSeconds: TimeInterval = 1.0
-    /// Time for `stop` after the drain before the watchdog exits with status 1.
-    static let stopSeconds: TimeInterval = 0.8
+    /// Time for `stop` after the drain before the watchdog exits with status 1. The same 3 s the
+    /// SIGTERM/SIGINT path on main gave cleanup: stopping the poller waits for an AX poll already
+    /// under way, and at startup that poll can take over a second (#1679 review STDIO-006, where
+    /// 0.8 s cut a SIGTERM right after initialize).
+    static let stopSeconds: TimeInterval = 3.0
 
     private let lock = NSLock()
     private var started = false
     private var exited = false
+    private var drainEnd: UInt64 = 0
+    private var waitForReplies = true
     private let replyDrainSeconds: TimeInterval
     private let drainSeconds: TimeInterval
     private let stopSeconds: TimeInterval
@@ -195,17 +233,29 @@ final class DisconnectShutdown: @unchecked Sendable {
         reason.hasPrefix("stdin_") ? replyDrainSeconds : drainSeconds
     }
 
+    private static func nanoseconds(_ seconds: TimeInterval) -> UInt64 { UInt64(seconds * 1_000_000_000) }
+
     func trigger(reason: String) {
+        let drain = drainLimit(for: reason)
+        let now = DispatchTime.now().uptimeNanoseconds
+        let end = now + Self.nanoseconds(drain)
         lock.lock()
         let first = !started
         started = true
+        let shortened = !first && end < drainEnd
+        if first || shortened { drainEnd = end }
+        if reason == "stdout_closed" { waitForReplies = false }
         lock.unlock()
-        guard first else { return }
-        let drain = drainLimit(for: reason)
-        let waitForReplies = reason != "stdout_closed"
-        // The watchdog first, and it logs nothing: no state of stderr can hold the exit back.
-        DispatchQueue.global().asyncAfter(deadline: .now() + drain + stopSeconds) { [self] in
-            exitOnce(1)
+        // The watchdog first, and it logs nothing: no state of stderr can hold the exit back. A
+        // later trigger that brings the end earlier arms an earlier one; the first to fire wins.
+        if first || shortened || reason == "stdout_closed" {
+            DispatchQueue.global().asyncAfter(deadline: .now() + drain + stopSeconds) { [self] in
+                exitOnce(1)
+            }
+        }
+        guard first else {
+            log("Client disconnected (\(reason)) during shutdown — drain shortened")
+            return
         }
         enterQuietLogging()
         log("Client disconnected (\(reason)) — shutting down")
@@ -213,13 +263,14 @@ final class DisconnectShutdown: @unchecked Sendable {
         let pendingReplies = self.pendingReplies
         let stop = self.stop
         Task.detached { [self] in
-            let drainEnd = DispatchTime.now().uptimeNanoseconds + UInt64(drain * 1_000_000_000)
+            var owed = 0
             while true {
+                let (end, replies) = drainState()
                 let operation = inFlightMutation()
-                let owed = waitForReplies ? pendingReplies() : 0
+                owed = replies ? pendingReplies() : 0
                 if operation == nil && owed == 0 { break }
-                if DispatchTime.now().uptimeNanoseconds >= drainEnd {
-                    log("Drain limit \(drain)s reached: abandoning \(operation ?? "no mutation") with \(owed) reply(s) unwritten")
+                if DispatchTime.now().uptimeNanoseconds >= end {
+                    log("Drain limit reached: abandoning \(operation ?? "no mutation") with \(owed) reply(s) unwritten")
                     break
                 }
                 try? await Task.sleep(nanoseconds: 10_000_000)
@@ -228,8 +279,14 @@ final class DisconnectShutdown: @unchecked Sendable {
             let stopLimit = self.stopSeconds
             DispatchQueue.global().asyncAfter(deadline: .now() + stopLimit) { [self] in exitOnce(1) }
             await stop()
-            exitOnce(flushFailed() ? 1 : 0)
+            exitOnce(flushFailed() || owed > 0 || pendingReplies() > 0 ? 1 : 0)
         }
+    }
+
+    private func drainState() -> (end: UInt64, waitForReplies: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (drainEnd, waitForReplies)
     }
 
     private func exitOnce(_ status: Int32) {

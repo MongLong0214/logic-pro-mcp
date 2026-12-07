@@ -85,8 +85,9 @@ struct Issue1565ShutdownReviewTests {
 
     // MARK: STDIO-003
 
-    @Test("stdin EOF after a 12-request batch: the whole reply is written, then exit 0", .enabled(if: hasBinary))
-    func batchReplySurvivesStdinEOF() throws {
+    @Test("stdin EOF after a 12-request batch: the whole reply is written, then exit 0",
+          .enabled(if: hasBinary), arguments: [false, true])
+    func batchReplySurvivesStdinEOF(afterEmptyBatch: Bool) throws {
         let process = Process()
         process.executableURL = Self.executable
         let stdin = Pipe(), stdout = Pipe()
@@ -99,8 +100,9 @@ struct Issue1565ShutdownReviewTests {
         stdin.fileHandleForWriting.write(Self.initialize)
         #expect(Self.hasResult(Self.read(out, until: Self.hasResult)), "no initialize reply")
 
-        let batch = (2...13).map { #"{"jsonrpc":"2.0","id":\#($0),"method":"tools/list"}"# }
-        stdin.fileHandleForWriting.write(Data(("[" + batch.joined(separator: ",") + "]\n").utf8))
+        // `[]` first: the SDK answers it with an error that must not settle the batch's replies.
+        if afterEmptyBatch { stdin.fileHandleForWriting.write(Data("[]\n".utf8)) }
+        stdin.fileHandleForWriting.write(Self.batch)
         try stdin.fileHandleForWriting.close()
         usleep(1_200_000) // the reviewer's client started reading 1.2 s after closing stdin
         let reply = Self.read(out, polls: 300) { _ in false }
@@ -116,6 +118,71 @@ struct Issue1565ShutdownReviewTests {
         process.waitUntilExit()
         #expect(process.terminationReason == .exit)
         #expect(process.terminationStatus == 0)
+    }
+
+    private static let batch = Data(("[" + (2...13).map {
+        #"{"jsonrpc":"2.0","id":\#($0),"method":"tools/list"}"#
+    }.joined(separator: ",") + "]\n").utf8)
+
+    private static func launch() throws -> (Process, Pipe, Pipe) {
+        let process = Process()
+        process.executableURL = executable
+        let stdin = Pipe(), stdout = Pipe()
+        process.standardInput = stdin
+        process.standardOutput = stdout
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        stdin.fileHandleForWriting.write(initialize)
+        #expect(hasResult(read(stdout.fileHandleForReading.fileDescriptor, until: hasResult)), "no initialize reply")
+        return (process, stdin, stdout)
+    }
+
+    // MARK: STDIO-005
+
+    enum Cut: String, CaseIterable, Sendable { case stdoutClosed, sigterm }
+
+    /// Stdin closes with a large batch reply owed and nobody reading stdout, so the reply drain is
+    /// waiting (up to 10 s). A terminal event must end that wait: the exit comes within 150 polls
+    /// of 20 ms, with status 1 because the reply was not written.
+    @Test("a terminal event during an EOF reply drain ends it", .enabled(if: hasBinary), arguments: Cut.allCases)
+    func terminalEventCutsTheReplyDrain(_ cut: Cut) throws {
+        let (process, stdin, stdout) = try Self.launch()
+        defer { if process.isRunning { kill(process.processIdentifier, SIGKILL) } }
+        stdin.fileHandleForWriting.write(Self.batch)
+        try stdin.fileHandleForWriting.close()
+        usleep(300_000)
+        #expect(process.isRunning, "no drain was under way to cut")
+        switch cut {
+        case .stdoutClosed: try stdout.fileHandleForReading.close()
+        case .sigterm: kill(process.processIdentifier, SIGTERM)
+        }
+        #expect(Self.exited(process, polls: 150), "\(cut): the drain was not cut short")
+        if !process.isRunning {
+            process.waitUntilExit()
+            #expect(process.terminationReason == .exit)
+            #expect(process.terminationStatus == 1)
+        }
+    }
+
+    // MARK: STDIO-006
+
+    /// SIGTERM right after initialize, while the startup poll is under way: teardown completes and
+    /// the exit is 0, not the watchdog's 1. Bound: 250 polls of 20 ms, above the 1 s drain plus the
+    /// 3 s cleanup grace only if cleanup really hangs.
+    @Test("SIGTERM right after initialize finishes teardown and exits 0", .enabled(if: hasBinary))
+    func sigtermAfterInitializeExitsCleanly() throws {
+        let (process, stdin, _) = try Self.launch()
+        defer {
+            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+            try? stdin.fileHandleForWriting.close()
+        }
+        kill(process.processIdentifier, SIGTERM)
+        #expect(Self.exited(process, polls: 250))
+        if !process.isRunning {
+            process.waitUntilExit()
+            #expect(process.terminationReason == .exit)
+            #expect(process.terminationStatus == 0)
+        }
     }
 
     // MARK: STDIO-001
