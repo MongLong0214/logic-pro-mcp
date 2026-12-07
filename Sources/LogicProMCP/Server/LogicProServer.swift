@@ -209,6 +209,16 @@ final class LogicMutationGate: @unchecked Sendable {
         return !isReclaimableLocked(now: now)
     }
 
+    /// The operation that holds the gate and is still entitled to it, or nil. Same rule as
+    /// `isHeldByEntitledHolder`; used by the client-disconnect shutdown to let a write that is
+    /// already under way reach its end before the process exits (#1565).
+    func entitledHolderOperation(now: Date = Date()) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard activeOperation != nil, acquiredAt != nil, !isReclaimableLocked(now: now) else { return nil }
+        return activeOperation
+    }
+
     /// Whether the current holder could be taken from. Callers must hold `lock`.
     ///
     /// One rule, read by `tryAcquire` and by `isHeldByEntitledHolder`, so the poller cannot resume
@@ -1727,6 +1737,11 @@ actor LogicProServer {
         await resourceNotifier.reset()
     }
 
+    /// The mutating operation still under way, if any (#1565 disconnect drain).
+    nonisolated func inFlightMutation() -> String? {
+        mutationGate.entitledHolderOperation()
+    }
+
     func startProtocolProbe(
         transport: any Transport,
         dialogPresent: @escaping @Sendable () -> Bool = { false }
@@ -1834,7 +1849,9 @@ actor LogicProServer {
                     // responses can never interleave/corrupt the newline-
                     // delimited stream (the SDK StdioTransport's reentrant
                     // partial-write retry allows that under concurrency).
-                    let transport = SerializedStdioTransport()
+                    // #1565: the transport reports a client that is gone, so the process exits
+                    // instead of polling Logic for days as an orphan (see ClientDisconnect).
+                    let transport = SerializedStdioTransport(onPeerGone: { ClientDisconnect.report($0) })
                     try await server.start(transport: transport)
                     await server.waitUntilCompleted()
                 }

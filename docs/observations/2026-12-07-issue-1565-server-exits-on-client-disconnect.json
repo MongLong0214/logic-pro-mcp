@@ -1,0 +1,247 @@
+{
+  "schema": 3,
+  "id": "2026-12-07-issue-1565-server-exits-on-client-disconnect",
+  "date": "2026-12-07",
+  "subject": "LogicProMCP stdio server process lifetime after its client goes away",
+  "question": "When the MCP client goes away after initialize (stdin EOF, the parent killed while another process still holds the stdin write end, SIGHUP, or stdout closed), does the server process exit, how fast, and with what status, on origin/main and with this change?",
+  "verdict": "works",
+  "issues": [
+    1565
+  ],
+  "surface": "server.stdio_lifecycle",
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "en-US",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "reverify": {
+    "kind": "script",
+    "command": "python3 Scripts/observations/probe_server_exit_on_disconnect.py .build/debug/LogicProMCP parentkill",
+    "expected": "exited=True within about 0.2 s for each of eof, parentkill, sighup and stdoutclose, with status 0 where shown; an origin/main dc1d89af binary stays running in parentkill and stdoutclose and dies by signal (-1) in sighup. Tests/LogicProMCPTests/Issue1565ClientDisconnectTests.swift checks eof, sighup and parentkill against the built binary.",
+    "cost": "a debug build; under 15 s per mode; the spawned server starts its normal poller, so Logic, if open, is read for those seconds"
+  },
+  "depends": [
+    "Sources/LogicProMCP/Server/ClientDisconnect.swift:DisconnectShutdown.trigger",
+    "Sources/LogicProMCP/Server/ClientDisconnect.swift:ClientDisconnect.watchParent",
+    "Sources/LogicProMCP/Server/SerializedStdioTransport.swift:SerializedStdioTransport.send",
+    "Sources/LogicProMCP/MainEntrypoint.swift:MainEntrypoint.run"
+  ],
+  "evidence": [
+    "evidence/2026-12-07-issue-1565-server-exits-on-client-disconnect.runs.json"
+  ],
+  "method": "Scripts/observations/probe_server_exit_on_disconnect.py, a Python stdio client, spawned the debug server binary with pipes, sent initialize and waited for its result, then took the client away in one of four ways and polled every 20 ms for up to 10 s for the process to end: (eof) close the server's stdin; (parentkill) a python3 parent spawns the server on a pipe whose write end the script also holds, then the parent is SIGKILLed, so no EOF arrives; (sighup) send SIGHUP; (stdoutclose) close the read end of the server's stdout and send tools/list. Three runs per scenario for origin/main dc1d89af and for this change, each binary built from its own tree. No tool call was made; Logic Pro 13.0 was open and the server's normal background poller ran during each run of a few seconds. This record states no fact about Logic.",
+  "observations": [
+    {
+      "what": "wait per run before the script gave up and SIGKILLed the server",
+      "seconds": 10
+    },
+    {
+      "binary": "main",
+      "run": 1,
+      "scenario": "eof",
+      "exited_within_10s": true,
+      "exit_seconds": 0.16,
+      "exit_status": 0
+    },
+    {
+      "binary": "main",
+      "run": 1,
+      "scenario": "parentkill",
+      "exited_within_10s": false,
+      "exit_seconds": null,
+      "exit_status": null,
+      "after_last_stdin_writer_closed_seconds": 0.095
+    },
+    {
+      "binary": "main",
+      "run": 1,
+      "scenario": "sighup",
+      "exited_within_10s": true,
+      "exit_seconds": 0.116,
+      "exit_status": -1
+    },
+    {
+      "binary": "main",
+      "run": 1,
+      "scenario": "stdoutclose",
+      "exited_within_10s": false,
+      "exit_seconds": null,
+      "exit_status": null
+    },
+    {
+      "binary": "fix",
+      "run": 1,
+      "scenario": "eof",
+      "exited_within_10s": true,
+      "exit_seconds": 0.171,
+      "exit_status": 0
+    },
+    {
+      "binary": "fix",
+      "run": 1,
+      "scenario": "parentkill",
+      "exited_within_10s": true,
+      "exit_seconds": 0.062,
+      "exit_status": null
+    },
+    {
+      "binary": "fix",
+      "run": 1,
+      "scenario": "sighup",
+      "exited_within_10s": true,
+      "exit_seconds": 0.16,
+      "exit_status": 0
+    },
+    {
+      "binary": "fix",
+      "run": 1,
+      "scenario": "stdoutclose",
+      "exited_within_10s": true,
+      "exit_seconds": 0.11,
+      "exit_status": 0
+    },
+    {
+      "binary": "main",
+      "run": 2,
+      "scenario": "eof",
+      "exited_within_10s": true,
+      "exit_seconds": 0.158,
+      "exit_status": 0
+    },
+    {
+      "binary": "main",
+      "run": 2,
+      "scenario": "parentkill",
+      "exited_within_10s": false,
+      "exit_seconds": null,
+      "exit_status": null,
+      "after_last_stdin_writer_closed_seconds": 0.167
+    },
+    {
+      "binary": "main",
+      "run": 2,
+      "scenario": "sighup",
+      "exited_within_10s": true,
+      "exit_seconds": 0.006,
+      "exit_status": -1
+    },
+    {
+      "binary": "main",
+      "run": 2,
+      "scenario": "stdoutclose",
+      "exited_within_10s": false,
+      "exit_seconds": null,
+      "exit_status": null
+    },
+    {
+      "binary": "fix",
+      "run": 2,
+      "scenario": "eof",
+      "exited_within_10s": true,
+      "exit_seconds": 0.088,
+      "exit_status": 0
+    },
+    {
+      "binary": "fix",
+      "run": 2,
+      "scenario": "parentkill",
+      "exited_within_10s": true,
+      "exit_seconds": 0.164,
+      "exit_status": null
+    },
+    {
+      "binary": "fix",
+      "run": 2,
+      "scenario": "sighup",
+      "exited_within_10s": true,
+      "exit_seconds": 0.159,
+      "exit_status": 0
+    },
+    {
+      "binary": "fix",
+      "run": 2,
+      "scenario": "stdoutclose",
+      "exited_within_10s": true,
+      "exit_seconds": 0.043,
+      "exit_status": 0
+    },
+    {
+      "binary": "main",
+      "run": 3,
+      "scenario": "eof",
+      "exited_within_10s": true,
+      "exit_seconds": 0.118,
+      "exit_status": 0
+    },
+    {
+      "binary": "main",
+      "run": 3,
+      "scenario": "parentkill",
+      "exited_within_10s": false,
+      "exit_seconds": null,
+      "exit_status": null,
+      "after_last_stdin_writer_closed_seconds": 0.134
+    },
+    {
+      "binary": "main",
+      "run": 3,
+      "scenario": "sighup",
+      "exited_within_10s": true,
+      "exit_seconds": 0.064,
+      "exit_status": -1
+    },
+    {
+      "binary": "main",
+      "run": 3,
+      "scenario": "stdoutclose",
+      "exited_within_10s": false,
+      "exit_seconds": null,
+      "exit_status": null
+    },
+    {
+      "binary": "fix",
+      "run": 3,
+      "scenario": "eof",
+      "exited_within_10s": true,
+      "exit_seconds": 0.021,
+      "exit_status": 0
+    },
+    {
+      "binary": "fix",
+      "run": 3,
+      "scenario": "parentkill",
+      "exited_within_10s": true,
+      "exit_seconds": 0.148,
+      "exit_status": null
+    },
+    {
+      "binary": "fix",
+      "run": 3,
+      "scenario": "sighup",
+      "exited_within_10s": true,
+      "exit_seconds": 0.024,
+      "exit_status": 0
+    },
+    {
+      "binary": "fix",
+      "run": 3,
+      "scenario": "stdoutclose",
+      "exited_within_10s": true,
+      "exit_seconds": 0.17,
+      "exit_status": 0
+    }
+  ],
+  "conclusion": "On origin/main the server exits only on stdin EOF (0.118 to 0.16 s, status 0). With the parent killed and the stdin write end still held elsewhere it was still running after 10 s in 3 of 3 runs, and ended 0.095 to 0.167 s after the last writer closed. SIGHUP killed it by signal (-1) in 3 of 3 runs, without cleanup. With stdout closed it was still running after 10 s in 3 of 3 runs. With this change every scenario ended in 3 of 3 runs: eof 0.021 to 0.171 s, parentkill 0.062 to 0.164 s, sighup 0.024 to 0.16 s and stdoutclose 0.043 to 0.17 s, with status 0 wherever it is observable.",
+  "limits": [
+    "The parent-killed case is reproduced with a holder this script created. Which process kept the stdin write end open on the reporter's machine is not known; the record shows the server could not notice the client's death in that state, not that this was the reporter's state.",
+    "Debug builds, one Mac, one load level. Timings are wall-clock samples of a loaded machine, not a bound; the bound is the 1.8 s exit timer in DisconnectShutdown.",
+    "No mutating operation was in flight in these runs; the drain of an in-flight write is covered only by unit tests with a stand-in operation.",
+    "A parent that is launchd (pid 1) at startup is not watched."
+  ],
+  "supersedes": null,
+  "canon_not_applicable": {
+    "reason": "This record is about the LogicProMCP server process's own lifetime over stdio, not about Logic: no string Logic ships is read, cited or proved absent, and no reading here comes from Logic."
+  }
+}

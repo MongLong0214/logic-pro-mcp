@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
-- No caller-facing changes have landed after the v3.20.2 source candidate.
+- The server now exits when its client goes away (#1565). Before, it ended only on stdin EOF: a client that died while another process still held the write end of the server's stdin, a closed stdout, or SIGHUP left the process running and polling Logic (measured on origin/main: still running after 10 s in 3 of 3 runs for the first two, killed by signal without cleanup for SIGHUP). The parent's exit, SIGHUP, stdin EOF or error and EPIPE on stdout now start one shutdown that waits up to 1 s for an in-flight write to finish, stops the poller, channels and MIDI ports, and exits with status 0; a 1.8 s timer exits with status 1 if cleanup hangs. Measured with this change: every case exited in 0.021 to 0.171 s, 3 of 3 runs each.
 
 ---
 

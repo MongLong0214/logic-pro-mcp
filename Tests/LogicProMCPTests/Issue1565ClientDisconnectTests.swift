@@ -1,0 +1,210 @@
+import Darwin
+import Foundation
+import Testing
+@testable import LogicProMCP
+
+/// #1565: a stdio server whose client is gone must exit, not live on polling Logic.
+///
+/// The binary tests spawn the built debug server (the way an MCP client does), send `initialize`,
+/// then take the client away in one of three ways and require an exit with status 0 within 2s.
+/// Every wait is bounded and every spawned process is killed on the way out. The bound is a count of
+/// 20 ms polls, not a clock reading (#804): load only makes such a wait longer, never shorter.
+@Suite("#1565 server exits when its client disconnects", .serialized)
+struct Issue1565ClientDisconnectTests {
+    /// 100 polls of 20 ms: at least 2 s.
+    static let polls = 100
+
+    private static let executable = ProcessInfo.processInfo.environment[
+        "LPMCP_TEST_DEBUG_SERVER_EXECUTABLE"
+    ].map { URL(fileURLWithPath: $0) } ?? URL(
+        fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true
+    ).appendingPathComponent(".build/debug/LogicProMCP")
+
+    private static var hasBinary: Bool { FileManager.default.isExecutableFile(atPath: executable.path) }
+
+    private static let initialize = Data((#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":"#
+        + #"{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"issue1565","version":"0"}}}"#
+        + "\n").utf8)
+
+    /// Reads `fd` until a line containing `"result"` arrives or `polls` 200 ms polls pass.
+    private static func readUntilResult(_ fd: Int32, polls: Int = 150) -> String {
+        var collected = Data()
+        var buffer = [UInt8](repeating: 0, count: 65536)
+        for _ in 0..<polls where !String(decoding: collected, as: UTF8.self).contains(#""result""#) {
+            var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            guard poll(&pfd, 1, 200) > 0 else { continue }
+            let n = read(fd, &buffer, buffer.count)
+            if n <= 0 { break }
+            collected.append(contentsOf: buffer[0..<n])
+        }
+        return String(decoding: collected, as: UTF8.self)
+    }
+
+    /// Whether `pid` is gone within `polls` 20 ms polls. Works for a non-child: a reparented
+    /// process is reaped by launchd, after which `kill(pid, 0)` fails with ESRCH.
+    private static func isGone(_ pid: pid_t, polls: Int = polls) -> Bool {
+        for _ in 0..<polls {
+            if kill(pid, 0) != 0, errno == ESRCH { return true }
+            usleep(20_000)
+        }
+        return false
+    }
+
+    private static func hasExited(_ process: Process, polls: Int = polls) -> Bool {
+        for _ in 0..<polls {
+            if !process.isRunning { return true }
+            usleep(20_000)
+        }
+        return !process.isRunning
+    }
+
+    private static func launchServer() throws -> (Process, Pipe, Pipe) {
+        let process = Process()
+        process.executableURL = executable
+        let stdin = Pipe(), stdout = Pipe()
+        process.standardInput = stdin
+        process.standardOutput = stdout
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        stdin.fileHandleForWriting.write(initialize)
+        let reply = readUntilResult(stdout.fileHandleForReading.fileDescriptor)
+        #expect(reply.contains(#""result""#), "the server never answered initialize")
+        return (process, stdin, stdout)
+    }
+
+    @Test("stdin EOF: the server exits with status 0 within 2s", .enabled(if: hasBinary))
+    func exitsOnStdinEOF() throws {
+        let (process, stdin, _) = try Self.launchServer()
+        defer { if process.isRunning { kill(process.processIdentifier, SIGKILL) } }
+        try stdin.fileHandleForWriting.close()
+        let exited = Self.hasExited(process)
+        #expect(exited, "still running after \(Self.polls) polls of 20 ms after stdin EOF")
+        if exited {
+            process.waitUntilExit()
+            #expect(process.terminationReason == .exit)
+            #expect(process.terminationStatus == 0)
+        }
+    }
+
+    @Test("SIGHUP: the server exits with status 0 within 2s", .enabled(if: hasBinary))
+    func exitsCleanlyOnSIGHUP() throws {
+        let (process, stdin, _) = try Self.launchServer()
+        defer {
+            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+            try? stdin.fileHandleForWriting.close()
+        }
+        kill(process.processIdentifier, SIGHUP)
+        let exited = Self.hasExited(process)
+        #expect(exited, "still running after \(Self.polls) polls of 20 ms after SIGHUP")
+        if exited {
+            process.waitUntilExit()
+            // Before the fix SIGHUP's default disposition killed the process: no cleanup, a signal
+            // status. A clean exit is the point.
+            #expect(process.terminationReason == .exit)
+            #expect(process.terminationStatus == 0)
+        }
+    }
+
+    /// The client dies but another process still holds the write end of the server's stdin, so no EOF
+    /// ever arrives. Here that other holder is this test; in the field it is whatever inherited the
+    /// client's pipe. The parent is a shell that starts the server in the background, and SIGKILL on
+    /// the shell is the client crashing.
+    @Test("parent killed while stdin stays open: the server exits within 2s", .enabled(if: hasBinary))
+    func exitsWhenParentDiesWithoutEOF() throws {
+        let parent = Process()
+        parent.executableURL = URL(fileURLWithPath: "/bin/sh")
+        // `<&0` on purpose: a non-interactive shell otherwise gives a background job /dev/null as stdin.
+        parent.arguments = ["-c", #""$0" <&0 2>/dev/null & echo "pid=$!"; wait"#, Self.executable.path]
+        let stdin = Pipe(), stdout = Pipe()
+        parent.standardInput = stdin
+        parent.standardOutput = stdout
+        parent.standardError = FileHandle.nullDevice
+        try parent.run()
+        defer {
+            if parent.isRunning { kill(parent.processIdentifier, SIGKILL) }
+            try? stdin.fileHandleForWriting.close()
+        }
+        stdin.fileHandleForWriting.write(Self.initialize)
+        let text = Self.readUntilResult(stdout.fileHandleForReading.fileDescriptor)
+        let pidLine = try #require(text.split(separator: "\n").first { $0.hasPrefix("pid=") })
+        let serverPID = try #require(pid_t(pidLine.dropFirst(4)))
+        defer { if kill(serverPID, 0) == 0 { kill(serverPID, SIGKILL) } }
+        #expect(text.contains(#""result""#), "the server never answered initialize")
+
+        kill(parent.processIdentifier, SIGKILL)
+        parent.waitUntilExit()
+        #expect(Self.isGone(serverPID), "server \(serverPID) still running \(Self.polls) polls after its parent died")
+    }
+
+    // MARK: - The shutdown itself, without a process
+
+    private final class Recorder: @unchecked Sendable {
+        let lock = NSLock()
+        var events: [String] = []
+        func add(_ event: String) { lock.lock(); events.append(event); lock.unlock() }
+        var snapshot: [String] { lock.lock(); defer { lock.unlock() }; return events }
+    }
+
+    private static func waitFor(_ recorder: Recorder, _ event: String) async -> Bool {
+        for _ in 0..<200 {
+            if recorder.snapshot.contains(event) { return true }
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        return recorder.snapshot.contains(event)
+    }
+
+    /// Answers "track.rename" for the first `busyReads` reads, then nil.
+    private final class InFlight: @unchecked Sendable {
+        let lock = NSLock()
+        var reads = 0
+        let busyReads: Int
+        init(busyReads: Int) { self.busyReads = busyReads }
+        func read() -> String? { lock.lock(); defer { lock.unlock() }; reads += 1; return reads <= busyReads ? "track.rename" : nil }
+        var finished: Bool { lock.lock(); defer { lock.unlock() }; return reads > busyReads }
+    }
+
+    @Test("an in-flight write finishes before teardown; exit is 0 and happens once")
+    func drainsInFlightWriteBeforeStopping() async {
+        let recorder = Recorder()
+        let write = InFlight(busyReads: 5)
+        let shutdown = DisconnectShutdown(
+            inFlightMutation: { write.read() },
+            stop: { recorder.add("stop@\(write.finished ? "after" : "before")") },
+            exitProcess: { recorder.add("exit(\($0))") },
+            log: { _ in }
+        )
+        shutdown.trigger(reason: "stdin_eof")
+        shutdown.trigger(reason: "SIGHUP")
+        #expect(await Self.waitFor(recorder, "exit(0)"))
+        #expect(recorder.snapshot == ["stop@after", "exit(0)"])
+    }
+
+    @Test("a write that never finishes is abandoned at the drain limit and the exit stays bounded")
+    func abandonsAWriteThatNeverFinishes() async {
+        let recorder = Recorder()
+        let shutdown = DisconnectShutdown(
+            drainSeconds: 0.2,
+            inFlightMutation: { "track.rename" },
+            stop: { recorder.add("stop") },
+            exitProcess: { recorder.add("exit(\($0))") },
+            log: { if $0.hasPrefix("Abandoning in-flight track.rename") { recorder.add("abandoned") } }
+        )
+        shutdown.trigger(reason: "parent_exited")
+        #expect(await Self.waitFor(recorder, "exit(0)"))
+        #expect(recorder.snapshot == ["abandoned", "stop", "exit(0)"])
+    }
+
+    @Test("a teardown that hangs is cut off at the total bound with status 1")
+    func hungTeardownStillExits() async {
+        let recorder = Recorder()
+        let shutdown = DisconnectShutdown(
+            drainSeconds: 0.1, totalSeconds: 0.4,
+            inFlightMutation: { nil },
+            stop: { try? await Task.sleep(nanoseconds: 5_000_000_000) },
+            exitProcess: { recorder.add("exit(\($0))") },
+            log: { _ in }
+        )
+        shutdown.trigger(reason: "stdin_eof")
+        #expect(await Self.waitFor(recorder, "exit(1)"))
+    }
+}

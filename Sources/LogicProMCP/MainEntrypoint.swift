@@ -6,12 +6,15 @@ import Foundation
 protocol ServerStarting: Sendable {
     func start() async throws
     func stop() async
+    /// The mutating operation still under way, if any. Read by the client-disconnect shutdown.
+    func inFlightMutation() -> String?
 }
 
 extension ServerStarting {
     /// Default no-op so existing test mocks that only implement `start()` keep
     /// working. Production `LogicProServer` overrides with the real teardown.
     func stop() async {}
+    func inFlightMutation() -> String? { nil }
 }
 
 extension LogicProServer: ServerStarting {}
@@ -773,8 +776,32 @@ enum MainEntrypoint {
         signalSource.resume()
         intSource.resume()
 
+        // #1565: the client going away ends the process within 2s. Stdin EOF/error and an EPIPE on
+        // stdout arrive from the transport; SIGHUP and the parent's exit are caught here. The parent
+        // watch matters because a dead client is NOT an EOF while any other process still holds the
+        // write end of our stdin.
+        let disconnect = DisconnectShutdown(
+            inFlightMutation: { [server] in server.inFlightMutation() },
+            stop: { [server] in await server.stop() },
+            exitProcess: { exit($0) },
+            log: { Log.info($0, subsystem: "main") }
+        )
+        ClientDisconnect.install { disconnect.trigger(reason: $0) }
+        let hupSource = DispatchSource.makeSignalSource(signal: SIGHUP, queue: signalQueue)
+        signal(SIGHUP, SIG_IGN)
+        hupSource.setEventHandler { disconnect.trigger(reason: "SIGHUP") }
+        hupSource.resume()
+        let parentWatch = ClientDisconnect.watchParent(getppid(), queue: signalQueue) {
+            disconnect.trigger(reason: "parent_exited")
+        }
+
         do {
             try await server.start()
+            if disconnect.isInProgress {
+                // The disconnect shutdown owns the exit; returning here would race it to `exit`.
+                while true { try? await Task.sleep(nanoseconds: 1_000_000_000) }
+            }
+            withExtendedLifetime((hupSource, parentWatch)) {}
             return 0
         } catch {
             Log.error("Server failed: \(error)", subsystem: "main")
