@@ -884,6 +884,15 @@ enum AXHelpers {
         var element: AXUIElement? = nil
         var parent: AXUIElement? = nil
         var childIndex: Int? = nil
+        /// #1677 review (CB-03): the walk's own path from the root to `element`, each step the
+        /// element entered and its index in its parent's AXChildren. Empty at the root.
+        var trail: [(element: AXUIElement, index: Int)] = []
+
+        func following(_ trail: [(element: AXUIElement, index: Int)]) -> CensusAbort {
+            var copy = self
+            copy.trail = trail
+            return copy
+        }
 
         func at(_ element: AXUIElement?, parent: AXUIElement?, index: Int?) -> CensusAbort {
             var copy = self
@@ -984,6 +993,7 @@ enum AXHelpers {
             }
             guard permittingRead() else { return .failure(.init(raw: AXError.cannotComplete.rawValue)) }
             observingChildren(element, rootChildren)
+            var trail: [(element: AXUIElement, index: Int)] = []
             func visit(_ children: [AXUIElement], parent: AXUIElement, remaining: Int) -> Result<Void, AXStatusError> {
                 guard remaining > 0 else {
                     for (index, child) in children.enumerated() {
@@ -991,7 +1001,8 @@ enum AXHelpers {
                         guard visited?.contains(child) == true else {
                             if requiresCompleteTraversal {
                                 observingAbort(CensusAbort(attribute: "depth_bound", error: "unvisited_descendant",
-                                    role: nil, subrole: nil, depth: maxDepth + 1).at(child, parent: parent, index: index))
+                                    role: nil, subrole: nil, depth: maxDepth + 1).at(child, parent: parent, index: index)
+                                    .following(trail + [(child, index)]))
                             }
                             return .failure(.init(raw: AXError.cannotComplete.rawValue))
                         }
@@ -1003,6 +1014,8 @@ enum AXHelpers {
                         guard permittingRead() else { return .failure(.init(raw: AXError.cannotComplete.rawValue)) }
                         continue
                     }
+                    trail.append((child, index))
+                    defer { trail.removeLast() }
                     let readsChildren = requiresCompleteTraversal || remaining > 1
                     let depth = maxDepth - remaining + 1
                     let observes = requiresCompleteTraversal
@@ -1012,10 +1025,11 @@ enum AXHelpers {
                         if observes && readingAbortDetail {
                             observingAbort(abortDiagnostic(child, attribute: attribute, error: error, depth: depth,
                                 knownRole: knownRole, runtime: runtime, permittingRead: permittingRead)
-                                .at(child, parent: parent, index: index))
+                                .at(child, parent: parent, index: index).following(trail))
                         } else if observes {
                             observingAbort(CensusAbort(attribute: attribute, error: error.diagnosticLabel,
-                                role: knownRole, subrole: nil, depth: depth).at(child, parent: parent, index: index))
+                                role: knownRole, subrole: nil, depth: depth).at(child, parent: parent, index: index)
+                                .following(trail))
                         }
                         return .failure(error)
                     }

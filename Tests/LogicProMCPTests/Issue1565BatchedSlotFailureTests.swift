@@ -178,8 +178,9 @@ struct Issue1565BatchedSlotFailureTests {
         let f = try fixture(reads: reads)
         let report = ControlBarCensusProbe.report(window: f.window, runtime: f.runtime)
         let passes = try #require(report["passes"] as? [[String: Any]])
-        #expect(passes.compactMap { $0["pass"] as? String } == ["batched_whole_window", "batched", "scalar"])
-        let whole = try #require(passes.first)
+        // The current passes run first and the 3.20.2 comparison last (#1677 review, CB-06).
+        #expect(passes.compactMap { $0["pass"] as? String } == ["batched", "scalar", "batched_whole_window"])
+        let whole = try #require(passes.last)
         let wholeCompleted = try #require(whole["completed"] as? Bool)
         #expect(!wholeCompleted)
         #expect(whole["error"] as? String == "\(AXError.failure.rawValue)")
@@ -191,7 +192,7 @@ struct Issue1565BatchedSlotFailureTests {
         #expect(roleSlot.hasSuffix(":AXButton"))
         let scalar = try #require(whole["last_element_scalar_reads"] as? [String: String])
         #expect(scalar["AXChildren"] == "status:\(AXError.failure.rawValue)")
-        for later in passes.dropFirst() {
+        for later in passes.dropLast() {
             let completed = try #require(later["completed"] as? Bool)
             #expect(completed)
         }

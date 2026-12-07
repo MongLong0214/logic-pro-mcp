@@ -151,6 +151,10 @@ extension AccessibilityChannel {
         runtime: AXLogicProElements.Runtime = .production,
         mouseRuntime: AXMouseHelper.Runtime = .production
     ) -> ChannelResult {
+        // #1677 review (CB-05): a refused Control Bar lookup presses nothing, on any route.
+        if case .refused(let reason) = AXLogicProElements.controlBarResolution(runtime: runtime) {
+            return controlBarRefusal(operation: "transport.toggle:\(name)", reason: reason)
+        }
         // Try the Logic Pro 12 control-bar checkbox first (Korean + English UI).
         // Falls back to legacy toolbar button search.
         // One LabelSet per control, not one Korean string and one English one. The table was
@@ -822,6 +826,10 @@ extension AccessibilityChannel {
         let endPos = endStr.contains(".") ? endStr : "\(endStr).1.1.1"
         let requested = cycleRangeRequested(start: startPos, end: endPos)
 
+        // #1677 review (CB-05): a refused Control Bar lookup writes nothing on any route.
+        if case .refused(let reason) = AXLogicProElements.controlBarResolution(runtime: runtime) {
+            return controlBarRefusal(operation: "transport.set_cycle_range", reason: reason)
+        }
         // AX path: locate cycle locator text fields in the transport bar.
         // Logic Pro exposes two text fields whose descriptions contain
         // "cycle" + "start"/"end" (both ko/en locales covered).

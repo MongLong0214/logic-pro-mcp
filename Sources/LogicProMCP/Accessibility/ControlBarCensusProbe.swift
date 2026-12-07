@@ -13,6 +13,7 @@ enum ControlBarCensusProbe {
         var roles: [(element: AXUIElement, role: String?)] = []
         var last: AXUIElement?
         var steps = 0
+        var truncated: String?
         var aborts: [AXHelpers.CensusAbort] = []
         var nodes = AXHelpers.ElementIdentitySet()
 
@@ -92,10 +93,22 @@ enum ControlBarCensusProbe {
         }
         // #1565 review: the element the pass reports it stopped on, not the last one observed;
         // a budget or depth stop happens before the stopping element's role is observed.
+        if let truncated = tracker.truncated { row["truncated"] = truncated }
         if case .failure = result, let element = tracker.aborts.first?.element ?? tracker.last {
-            row["last_element_path"] = tracker.path(to: element, root: window)
-            if let abort = tracker.aborts.first, let parent = abort.parent, let index = abort.childIndex {
-                row["stopped_edge"] = ["parent_path": tracker.path(to: parent, root: window), "child_index": index]
+            // #1677 review (CB-03): the path is the walk's own trail at the abort, not a
+            // reconstruction from which parent listed an element first.
+            if let abort = tracker.aborts.first, !abort.trail.isEmpty {
+                func path(_ steps: ArraySlice<(element: AXUIElement, index: Int)>) -> String {
+                    (["AXWindow"] + steps.map { step in
+                        let role = tracker.roles.last(where: { CFEqual($0.element, step.element) })?.role ?? "?"
+                        return "\(role)[\(step.index)]"
+                    }).joined(separator: "/")
+                }
+                row["last_element_path"] = path(abort.trail[...])
+                row["stopped_edge"] = ["parent_path": path(abort.trail.dropLast()),
+                                       "child_index": abort.trail[abort.trail.count - 1].index]
+            } else {
+                row["last_element_path"] = tracker.path(to: element, root: window)
             }
             let slots = AXHelpers.getNonHelpAttributes(
                 element, [kAXRoleAttribute as String, kAXChildrenAttribute as String], runtime: runtime)
@@ -118,32 +131,43 @@ enum ControlBarCensusProbe {
         return row
     }
 
-    /// The probe report for `window`. Read-only: the runtime is only read through.
-    static func report(window: AXUIElement, runtime: AXHelpers.Runtime) -> [String: Any] {
+    /// The release comparison's work budget: permission checks and wall time. Past either it stops
+    /// and is reported as `truncated`, so it cannot keep the probe from returning (#1677 review).
+    static let comparisonStepBudget = 200_000
+    static let comparisonDeadlineNs: UInt64 = 10_000_000_000
+
+    /// The probe report for `window`. Read-only: the runtime is only read through. The current
+    /// census passes run first; the 3.20.2 comparison runs last, under its work budget.
+    static func report(
+        window: AXUIElement, runtime: AXHelpers.Runtime,
+        comparisonStepBudget: Int = comparisonStepBudget,
+        comparisonDeadlineNs: UInt64 = comparisonDeadlineNs
+    ) -> [String: Any] {
         var passes: [[String: Any]] = []
+        func batched(pruned: Bool, _ tracker: Tracker, permitting: () -> Bool)
+            -> Result<AXHelpers.Census, AXHelpers.AXStatusError> {
+            AXHelpers.censusDescendantResult(
+                of: window, role: kAXGroupRole, maxDepth: 32, runtime: runtime,
+                requiresCompleteTraversal: true, batchingRoleAndChildren: true,
+                // The release comparison repeats a repeated handle, as 3.20.2's loop did.
+                deduplicatingElements: pruned,
+                alsoMatching: pruned ? AXLogicProElements.controlBarCandidateRoles : [],
+                terminalRoles: pruned ? [kAXButtonRole as String] : [],
+                leafRoles: pruned ? AXLogicProElements.controlBarCensusLeafRoles : [],
+                readingAbortDetail: true,
+                permittingRead: permitting,
+                observingRole: tracker.observeRole,
+                observingChildren: tracker.observeChildren,
+                observingAbort: { tracker.aborts.append($0) })
+        }
         if runtime.attributeValuesResult != nil {
-            for pruned in [false, true] {
-                passes.append(pass(pruned ? "batched" : "batched_whole_window",
-                                   window: window, runtime: runtime) { tracker in
-                    AXHelpers.censusDescendantResult(
-                        of: window, role: kAXGroupRole, maxDepth: 32, runtime: runtime,
-                        requiresCompleteTraversal: true, batchingRoleAndChildren: true,
-                        // The release comparison repeats a repeated handle, as 3.20.2's loop did.
-                        deduplicatingElements: pruned,
-                        alsoMatching: pruned ? AXLogicProElements.controlBarCandidateRoles : [],
-                        terminalRoles: pruned ? [kAXButtonRole as String] : [],
-                        leafRoles: pruned ? AXLogicProElements.controlBarCensusLeafRoles : [],
-                        readingAbortDetail: true,
-                        permittingRead: { tracker.steps += 1; return true },
-                        observingRole: tracker.observeRole,
-                        observingChildren: tracker.observeChildren,
-                        observingAbort: { tracker.aborts.append($0) })
-                })
-            }
+            passes.append(pass("batched", window: window, runtime: runtime) { tracker in
+                batched(pruned: true, tracker, permitting: { tracker.steps += 1; return true })
+            })
         }
         passes.append(pass("scalar", window: window, runtime: runtime) { tracker in
             AXLogicProElements.completeControlBarCensus(
-                of: window, matching: [kAXGroupRole as String, kAXToolbarRole as String],
+                of: window, matching: AXLogicProElements.controlBarCandidateRoles,
                 terminalRoles: [kAXButtonRole as String], maxDepth: 32, runtime: runtime,
                 leafRoles: AXLogicProElements.controlBarCensusLeafRoles,
                 maxUniqueNodes: AXLogicProElements.controlBarCensusUniqueNodeBudget, readingAbortDetail: true,
@@ -152,6 +176,17 @@ enum ControlBarCensusProbe {
                 observingChildren: tracker.observeChildren,
                 observingAbort: { tracker.aborts.append($0) })
         })
+        if runtime.attributeValuesResult != nil {
+            let deadline = DispatchTime.now().uptimeNanoseconds + comparisonDeadlineNs
+            passes.append(pass("batched_whole_window", window: window, runtime: runtime) { tracker in
+                batched(pruned: false, tracker, permitting: {
+                    tracker.steps += 1
+                    if tracker.steps > comparisonStepBudget { tracker.truncated = "step_budget"; return false }
+                    if DispatchTime.now().uptimeNanoseconds > deadline { tracker.truncated = "deadline"; return false }
+                    return true
+                })
+            })
+        }
         return ["ok": true, "passes": passes]
     }
 }

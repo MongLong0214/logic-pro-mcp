@@ -181,4 +181,114 @@ struct Issue1565ReviewRestartTests {
         #expect(released["role_reads"] as? Int == 2)
         #expect(census["role_reads"] as? Int == 1)
     }
+
+    // MARK: Round 2 — CB-05
+
+    private final class Presses: @unchecked Sendable {
+        private let lock = NSLock()
+        private var items: [String] = []
+        func add(_ item: String) { lock.withLock { items.append(item) } }
+        var all: [String] { lock.withLock { items } }
+    }
+
+    @Test("a refused Control Bar lookup presses nothing: not the decoy toolbar's Cycle button")
+    func refusedLookupPressesNothing() throws {
+        let b = FakeAXRuntimeBuilder()
+        let app = b.element(160_500), window = b.element(160_501)
+        b.setAttribute(app, kAXMainWindowAttribute as String, window)
+        b.setRole(window, kAXWindowRole as String)
+        let first = b.element(160_510), container = b.element(160_520), second = b.element(160_521)
+        Self.makeBar(b, first, role: kAXGroupRole as String, labelled: true, playing: false, tempo: 120, ids: 160_511)
+        b.setRole(container, kAXGroupRole as String); b.setChildren(container, [second])
+        Self.makeBar(b, second, role: kAXToolbarRole as String, labelled: true, playing: false, tempo: 120, ids: 160_522)
+        let decoy = b.element(160_530), cycle = b.element(160_531)
+        b.setRole(decoy, kAXToolbarRole as String); b.setChildren(decoy, [cycle])
+        b.setRole(cycle, kAXButtonRole as String); b.setChildren(cycle, [])
+        b.setAttribute(cycle, kAXTitleAttribute as String, "Cycle")
+        b.setChildren(window, [decoy, first, container])
+        let presses = Presses()
+        let base = b.makeAXRuntime(appElement: app,
+            setAttributeHandler: { _, attribute, _ in presses.add("set \(attribute)"); return false },
+            performActionHandler: { _, action in presses.add(action); return true })
+        let ax = AXHelpers.Runtime(axApp: base.axApp, attributeValue: base.attributeValue,
+            setAttributeValue: base.setAttributeValue, children: base.children,
+            performAction: base.performAction, childCount: base.childCount,
+            childrenResult: base.childrenResult, attributeValueResult: base.attributeValueResult,
+            attributeValuesResult: { element, attributes in
+                .success(attributes.map { attribute -> AnyObject in
+                    if attribute == kAXChildrenAttribute as String { return base.children(element) as NSArray }
+                    return base.attributeValue(element, attribute) ?? NSNull()
+                })
+            })
+        let runtime = AXLogicProElements.Runtime(logicProPID: { 4242 }, ax: ax)
+        let mouse = AXMouseHelper.Runtime(
+            postMouseEvent: { _, _, _ in presses.add("mouse"); return false },
+            postKeyEvent: { _ in presses.add("key"); return false },
+            postUnicodeScalar: { _ in presses.add("unicode"); return false }, sleepMicros: { _ in })
+
+        for name in ["Cycle", "Metronome", "CountIn", "Play"] {
+            let result = AccessibilityChannel.defaultToggleTransportButton(named: name, runtime: runtime, mouseRuntime: mouse)
+            #expect(!result.isSuccess)
+            let body = try Self.body(result)
+            #expect(body["state"] as? String == "C")
+            #expect(body["control_bar_refusal"] as? String == "ambiguous_control_bar")
+        }
+        let range = AccessibilityChannel.defaultSetCycleRange(params: ["start": "1", "end": "5"], runtime: runtime,
+            runFallback: { _, _ in presses.add("fallback"); return true })
+        #expect(try Self.body(range)["control_bar_refusal"] as? String == "ambiguous_control_bar")
+        #expect(AXLogicProElements.getTransportBar(runtime: runtime) == nil)
+        #expect(AXLogicProElements.findTransportButton(named: "Cycle", runtime: runtime) == nil)
+        #expect(presses.all.isEmpty)
+    }
+
+    // MARK: Round 2 — CB-06
+
+    @Test("the probe returns current results first; a runaway release comparison stops on its budget")
+    func releaseComparisonIsBounded() throws {
+        let b = FakeAXRuntimeBuilder()
+        let app = b.element(160_600), window = b.element(160_601)
+        var level = window
+        for depth in 0..<12 {
+            let child = b.element(160_610 + depth)
+            b.setRole(child, kAXGroupRole as String)
+            b.setChildren(level, [child, child])
+            level = child
+        }
+        b.setChildren(level, [])
+        let runtime = try Self.runtime(b, app: app, failing: [])
+        let started = Date()
+        let passes = try #require(ControlBarCensusProbe.report(window: window, runtime: runtime.ax,
+            comparisonStepBudget: 1_000)["passes"] as? [[String: Any]])
+        #expect(Date().timeIntervalSince(started) < 30)
+        #expect(passes.compactMap { $0["pass"] as? String } == ["batched", "scalar", "batched_whole_window"])
+        for current in passes.prefix(2) {
+            let completed = try #require(current["completed"] as? Bool)
+            #expect(completed)
+        }
+        let comparison = try #require(passes.last)
+        #expect(comparison["truncated"] as? String == "step_budget")
+        let compared = try #require(comparison["completed"] as? Bool)
+        #expect(!compared)
+    }
+
+    // MARK: Round 2 — CB-03
+
+    @Test("the probe path follows the walk: window children [P, P] stop under index 0")
+    func probePathUsesTheWalksOwnTrail() throws {
+        let b = FakeAXRuntimeBuilder()
+        let app = b.element(160_700), window = b.element(160_701)
+        let p = b.element(160_710), failing = b.element(160_711)
+        b.setRole(p, kAXGroupRole as String); b.setChildren(p, [failing])
+        b.setRole(failing, kAXGroupRole as String)
+        b.setChildren(window, [p, p])
+        let runtime = try Self.runtime(b, app: app, failing: [failing])
+        let passes = try #require(ControlBarCensusProbe.report(window: window, runtime: runtime.ax)["passes"]
+            as? [[String: Any]])
+        let batched = try #require(passes.first { $0["pass"] as? String == "batched" })
+        #expect(batched["last_element_path"] as? String == "AXWindow/AXGroup[0]/AXGroup[0]")
+        let edge = try #require(batched["stopped_edge"] as? [String: Any])
+        #expect(edge["parent_path"] as? String == "AXWindow/AXGroup[0]")
+        let scalar = try #require(passes.first { $0["pass"] as? String == "scalar" })
+        #expect(scalar["last_element_path"] as? String == "AXWindow/AXGroup[0]/AXGroup[0]")
+    }
 }

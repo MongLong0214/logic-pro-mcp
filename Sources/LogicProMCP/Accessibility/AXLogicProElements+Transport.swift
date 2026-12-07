@@ -109,6 +109,11 @@ extension AXLogicProElements {
     /// Find the transport bar area (toolbar/group containing play, stop, record, etc.)
     static func getTransportBar(runtime: Runtime = .production) -> AXUIElement? {
         guard let window = mainWindow(runtime: runtime) else { return nil }
+        // #1677 review (CB-05): a Control Bar lookup that refused (ambiguous, cut off, unreadable)
+        // leaves no legacy container to fall back to, or a write could press an unrelated
+        // toolbar's button. Only a completed lookup that found nothing allows the scans below.
+        let resolution = controlBarResolution(runtime: runtime)
+        if case .refused = resolution { return nil }
 
         if let toolbar = AXHelpers.findChild(of: window, role: kAXToolbarRole, runtime: runtime.ax) {
             return toolbar
@@ -150,7 +155,7 @@ extension AXLogicProElements {
         // above — described "Control Bar", holding nothing — satisfies it. That was the first
         // attempt at this fix and the new test caught it returning the shell anyway. Name and
         // capability are different questions and this caller needs the second one.
-        if let identified = getControlBar(runtime: runtime),
+        if let identified = resolution.element,
            !transportControlKeywordHits(in: identified, runtime: runtime.ax).isEmpty {
             return identified
         }
@@ -720,6 +725,7 @@ extension AXLogicProElements {
         }
         var visited = AXHelpers.ElementIdentitySet()
         visited.insert(root)
+        var trail: [(element: AXUIElement, index: Int)] = []
         let unavailable = AXHelpers.AXStatusError(raw: AXError.cannotComplete.rawValue)
 
         func visit(_ element: AXUIElement, knownRole: String?, remaining: Int,
@@ -735,7 +741,8 @@ extension AXLogicProElements {
                 return .success(())
             case .failure(let error):
                 observingAbort(detail(element, kAXChildrenAttribute as String, error,
-                    depth: maxDepth - remaining, knownRole: knownRole).at(element, parent: parent, index: index))
+                    depth: maxDepth - remaining, knownRole: knownRole).at(element, parent: parent, index: index)
+                    .following(trail))
                 return .failure(error)
             }
             guard permittingRead() else { return .failure(unavailable) }
@@ -745,7 +752,8 @@ extension AXLogicProElements {
                     guard permittingRead() else { return .failure(unavailable) }
                     guard deduplicatingElements, visited.contains(child) else {
                         observingAbort(AXHelpers.CensusAbort(attribute: "depth_bound", error: "unvisited_descendant",
-                            role: nil, subrole: nil, depth: maxDepth + 1).at(child, parent: element, index: childIndex))
+                            role: nil, subrole: nil, depth: maxDepth + 1).at(child, parent: element, index: childIndex)
+                            .following(trail + [(child, childIndex)]))
                         return .failure(unavailable)
                     }
                 }
@@ -756,13 +764,15 @@ extension AXLogicProElements {
                 // Without deduplication a repeated element is walked again, so a cycle reaches the
                 // depth bound and refuses, as it did before #1565.
                 guard visited.insert(child) || !deduplicatingElements else { continue }
+                trail.append((child, childIndex))
+                defer { trail.removeLast() }
                 // #1565: deduplication bounds repeats; this bounds distinct elements, so the walk is
                 // finite even before the deadline cancels it. Refuse with a named reason.
                 if let maxUniqueNodes, visited.count - 1 > maxUniqueNodes {
                     observingAbort(AXHelpers.CensusAbort(attribute: "unique_nodes",
                         error: AXHelpers.AXStatusError.uniqueNodeBudgetExceeded.diagnosticLabel,
                         role: nil, subrole: nil, depth: maxDepth - remaining + 1)
-                        .at(child, parent: element, index: childIndex))
+                        .at(child, parent: element, index: childIndex).following(trail))
                     return .failure(.uniqueNodeBudgetExceeded)
                 }
                 let reading: Result<String?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
@@ -772,11 +782,11 @@ extension AXLogicProElements {
                 case .success(.some(let observed)): role = observed
                 case .success(.none):
                     observingAbort(detail(child, kAXRoleAttribute as String, .malformedAttribute,
-                        depth: maxDepth - remaining + 1).at(child, parent: element, index: childIndex))
+                        depth: maxDepth - remaining + 1).at(child, parent: element, index: childIndex).following(trail))
                     return .failure(.malformedAttribute)
                 case .failure(let error):
                     observingAbort(detail(child, kAXRoleAttribute as String, error,
-                        depth: maxDepth - remaining + 1).at(child, parent: element, index: childIndex))
+                        depth: maxDepth - remaining + 1).at(child, parent: element, index: childIndex).following(trail))
                     return .failure(error)
                 }
                 guard permittingRead() else { return .failure(unavailable) }
