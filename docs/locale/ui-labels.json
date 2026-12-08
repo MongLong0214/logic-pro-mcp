@@ -9,16 +9,16 @@
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 145, "superseded": 12, "unknown_version": 0, "unverified": 0, "derived": 97, "unmeasured": 2, "retired": 1, "not_measured_on_current": 111},
-  "ko-KR": {"current": 172, "superseded": 9, "unknown_version": 0, "unverified": 0, "derived": 73, "unmeasured": 2, "retired": 1, "not_measured_on_current": 84},
-  "ja-JP": {"current": 157, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 93, "unmeasured": 4, "retired": 1, "not_measured_on_current": 99},
-  "de-DE": {"current": 151, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 98, "unmeasured": 4, "retired": 1, "not_measured_on_current": 105},
-  "es-ES": {"current": 155, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 94, "unmeasured": 5, "retired": 1, "not_measured_on_current": 101},
-  "fr-FR": {"current": 148, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 102, "unmeasured": 5, "retired": 1, "not_measured_on_current": 108},
-  "it-IT": {"current": 146, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 97, "unmeasured": 12, "retired": 1, "not_measured_on_current": 110},
-  "pt-BR": {"current": 123, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 121, "unmeasured": 12, "retired": 1, "not_measured_on_current": 133},
-  "zh-CN": {"current": 160, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 88, "unmeasured": 6, "retired": 1, "not_measured_on_current": 96},
-  "zh-TW": {"current": 144, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 94, "unmeasured": 16, "retired": 1, "not_measured_on_current": 112}
+  "en-US": {"current": 145, "superseded": 12, "unknown_version": 0, "unverified": 0, "derived": 98, "unmeasured": 1, "retired": 1, "not_measured_on_current": 111},
+  "ko-KR": {"current": 172, "superseded": 9, "unknown_version": 0, "unverified": 0, "derived": 74, "unmeasured": 1, "retired": 1, "not_measured_on_current": 84},
+  "ja-JP": {"current": 157, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 94, "unmeasured": 3, "retired": 1, "not_measured_on_current": 99},
+  "de-DE": {"current": 151, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 99, "unmeasured": 3, "retired": 1, "not_measured_on_current": 105},
+  "es-ES": {"current": 155, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 95, "unmeasured": 4, "retired": 1, "not_measured_on_current": 101},
+  "fr-FR": {"current": 148, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 103, "unmeasured": 4, "retired": 1, "not_measured_on_current": 108},
+  "it-IT": {"current": 146, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 98, "unmeasured": 11, "retired": 1, "not_measured_on_current": 110},
+  "pt-BR": {"current": 123, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 122, "unmeasured": 11, "retired": 1, "not_measured_on_current": 133},
+  "zh-CN": {"current": 160, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 89, "unmeasured": 5, "retired": 1, "not_measured_on_current": 96},
+  "zh-TW": {"current": 144, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 95, "unmeasured": 15, "retired": 1, "not_measured_on_current": 112}
  },
  "labels": {
   "allMIDITracksAsMIDIFileMenuItem": {
@@ -4075,12 +4075,13 @@
    "coverage_derived": {"zh-CN": "strings:zh_CN:ships_up_to_case:个等份", "zh-TW": "strings:zh_TW:ships_up_to_case:細分"},
    "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current"}
   },
-  "systemOverloadAlertHeading": {
-   "canonical": "System Overload",
-   "variants": ["시스템 과부하", "システムが過負荷です", "Systemüberlastung", "Sobrecarga del sistema", "Surcharge du système", "Sistema in sovraccarico", "Sistema sovraccarico", "Sobrecarga do sistema", "系统过载", "系統超載"],
-   "rationale": "Logic's System Overload alert carries no AXIdentifier; its heading is the locale-independent way to tell it from other blocking dialogs. The strings are the first line of the values of the Logic.framework Localizable.strings rows keyed `System Overload\\n...` in all ten locales Logic 13.0 (7801) ships.",
+  "systemOverloadAlertText": {
+   "canonical": "System Overload\nThe audio engine was unable to process all required data in time.",
+   "variants": ["시스템 과부하\n오디오 엔진이 필요한 모든 데이터를 제시간에 처리할 수 없습니다.", "システムが過負荷です\nオーディオエンジンで、必要なデータの一部を時間内に処理できませんでした。", "Systemüberlastung\nDie Audio-Engine konnte nicht alle Daten in der vorgegebenen Zeit verarbeiten.", "Sobrecarga del sistema\nEl motor de audio no ha podido procesar a tiempo todos los datos necesarios a tiempo.", "Surcharge du système\nLe moteur audio n’a pas pu traiter toutes les données requises dans les temps.", "Sistema sovraccarico\nIl motore audio non è stato in grado di elaborare in tempo tutti i dati richiesti.", "Sobrecarga do sistema\nO mecanismo de áudio não pôde processar todos os dados necessários a tempo.", "系统过载\n音频引擎未能及时处理所有需要的数据。", "系統超載\n音訊引擎無法及時處理所有需要的資料。"],
+   "rationale": "Logic's System Overload alert has no AXIdentifier; the heading of Apple's own row is the locale-independent way to tell it from other blocking dialogs. Values of the row in all ten locales Logic 13.0 (7801) ships.",
    "match": "exact",
-   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:System Overload\nThe audio engine was unable to process all required data in time.", "ko-KR": "strings:ko:ships_up_to_case:시스템 과부하\n오디오 엔진이 필요한 모든 데이터를 제시간에 처리할 수 없습니다.", "ja-JP": "strings:ja:ships_up_to_case:システムが過負荷です\nオーディオエンジンで、必要なデータの一部を時間内に処理できませんでした。", "de-DE": "strings:de:ships_up_to_case:Systemüberlastung\nDie Audio-Engine konnte nicht alle Daten in der vorgegebenen Zeit verarbeiten.", "es-ES": "strings:es:ships_up_to_case:Sobrecarga del sistema\nEl motor de audio no ha podido procesar a tiempo todos los datos necesarios a tiempo.", "fr-FR": "strings:fr:ships_up_to_case:Surcharge du système\nLe moteur audio n’a pas pu traiter toutes les données requises dans les temps.", "it-IT": "strings:it:ships_up_to_case:Sistema sovraccarico\nIl motore audio non è stato in grado di elaborare in tempo tutti i dati richiesti.", "pt-BR": "strings:pt:ships_up_to_case:Sobrecarga do sistema\nO mecanismo de áudio não pôde processar todos os dados necessários a tempo.", "zh-CN": "strings:zh_CN:ships_up_to_case:系统过载\n音频引擎未能及时处理所有需要的数据。", "zh-TW": "strings:zh_TW:ships_up_to_case:系統超載\n音訊引擎無法及時處理所有需要的資料。"}
   },
   "tempoFieldLabel": {
    "canonical": "tempo",

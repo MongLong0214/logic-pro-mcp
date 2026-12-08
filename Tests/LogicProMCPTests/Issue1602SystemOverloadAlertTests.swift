@@ -58,11 +58,11 @@ func testIssue1602OverloadAlertIsNamedInEveryLocale(heading: String) throws {
 func testIssue1602EveryFamilyRefusesWithTheSameNamedReason(operation: String) throws {
     let info = try #require(AXLogicProElements.blockingDialogInfo(runtime: overloadDialogRuntime(heading: "System Overload")))
     let result = blockingLogicDialogResult(operation: operation, info: info, sheetAlert: { nil })
-    #expect(result.isError == true)
+    #expect(try #require(result.isError))
     let object = try #require(overloadObject(sharedToolText(result)))
     #expect(object["error"] as? String == "unsupported_state")
     #expect(object["blocking_alert"] as? String == "system_overload")
-    #expect(object["write_attempted"] as? Bool == false)
+    #expect(!(try #require(object["write_attempted"] as? Bool)))
     #expect(try #require(object["hint"] as? String).contains("System Overload alert is open"))
 }
 

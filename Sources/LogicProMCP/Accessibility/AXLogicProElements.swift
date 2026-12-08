@@ -634,8 +634,12 @@ enum AXLogicProElements {
     /// identifier; its heading (the first line of Apple's row, in every shipped locale) is what tells
     /// it apart, matched by prefix because the alert may show heading and body as one text.
     static func knownAlert(title: String, texts: [String]) -> String? {
-        let heading = AXLocalePolicy.systemOverloadAlertHeading
-        return ([title] + texts).contains { heading.matches($0, mode: .prefix) } ? "system_overload" : nil
+        let headings = AXLocalePolicy.systemOverloadAlertText.labels.compactMap {
+            $0.split(separator: "\n", maxSplits: 1).first.map(String.init)
+        }
+        let candidates = ([title] + texts).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        return candidates.contains { text in headings.contains { !text.isEmpty && text.hasPrefix($0) } }
+            ? "system_overload" : nil
     }
 
     /// #1602: the known alert shown in a sheet attached to one of Logic's windows, if any.

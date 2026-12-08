@@ -3962,7 +3962,7 @@ enum AXLocalePolicy {
         quantizeGridQuarterTriplet,
         quantizeGridEighthTriplet,
         quantizeGridSixteenthTriplet,
-        systemOverloadAlertHeading,
+        systemOverloadAlertText,
     ]
 }
 // #1094: the Region inspector's Quantize row. Measured in Korean on 2026-10-03 with one MIDI region
@@ -4048,17 +4048,15 @@ extension AXLocalePolicy {
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/1%2F16%20Triplet%20%281%2F24%29#value"
     )
 
-    /// #1602: the heading of Logic's System Overload alert. Apple ships it as the first line of three
-    /// `Localizable.strings` rows whose keys start `System Overload\n` (Logic.framework, 13.0 7801);
-    /// the alert shows the whole row, so the dialog text STARTS with one of these headings and is
-    /// matched by prefix. Italian uses two spellings across the three rows; both are listed. Read
-    /// offline from the installed Logic 13.0 (7801) bundle, all ten lproj folders, on 2026-12-08.
-    static let systemOverloadAlertHeading = LabelSet(
-        canonical: "System Overload",
-        variants: ["시스템 과부하", "システムが過負荷です", "Systemüberlastung", "Sobrecarga del sistema",
-                   "Surcharge du système", "Sistema in sovraccarico", "Sistema sovraccarico",
-                   "Sobrecarga do sistema", "系统过载", "系統超載"],
-        rationale: "Logic's System Overload alert carries no AXIdentifier; its heading is the locale-independent way to tell it from other blocking dialogs. The strings are the first line of the values of the Logic.framework Localizable.strings rows keyed `System Overload\\n...` in all ten locales Logic 13.0 (7801) ships."
+    /// #1602: Logic's System Overload alert text, `heading\nbody`, as Apple ships it in the shortest of
+    /// the three Logic.framework rows keyed `System Overload\n...` (the other two add advice after the
+    /// same two lines). The alert carries no identifier; `AXLogicProElements.knownAlert` compares the
+    /// dialog's text against each value's first line, the heading, by prefix.
+    static let systemOverloadAlertText = LabelSet(
+        canonical: "System Overload\nThe audio engine was unable to process all required data in time.",
+        variants: ["시스템 과부하\n오디오 엔진이 필요한 모든 데이터를 제시간에 처리할 수 없습니다.", "システムが過負荷です\nオーディオエンジンで、必要なデータの一部を時間内に処理できませんでした。", "Systemüberlastung\nDie Audio-Engine konnte nicht alle Daten in der vorgegebenen Zeit verarbeiten.", "Sobrecarga del sistema\nEl motor de audio no ha podido procesar a tiempo todos los datos necesarios a tiempo.", "Surcharge du système\nLe moteur audio n’a pas pu traiter toutes les données requises dans les temps.", "Sistema sovraccarico\nIl motore audio non è stato in grado di elaborare in tempo tutti i dati richiesti.", "Sobrecarga do sistema\nO mecanismo de áudio não pôde processar todos os dados necessários a tempo.", "系统过载\n音频引擎未能及时处理所有需要的数据。", "系統超載\n音訊引擎無法及時處理所有需要的資料。"],
+        rationale: "Logic's System Overload alert has no AXIdentifier; the heading of Apple's own row is the locale-independent way to tell it from other blocking dialogs. Values of the row in all ten locales Logic 13.0 (7801) ships.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/System%20Overload%0AThe%20audio%20engine%20was%20unable%20to%20process%20all%20required%20data%20in%20time.#value"
     )
 
     /// The tool's grid value -> the Region inspector's label for it.

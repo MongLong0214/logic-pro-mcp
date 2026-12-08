@@ -124,7 +124,7 @@ def policy_literals(source: str) -> set:
             # which is true and useless.
             found += _STRING.findall(match.group(3))[1::2]
         for value in found:
-            value = value.replace("\\u{00A0}", "\u00a0").replace('\\"', '"')
+            value = value.replace("\\u{00A0}", "\u00a0").replace('\\"', '"').replace("\\n", "\n")
             if value.strip():
                 out.add(canon.normalize(value))
     return out
@@ -218,7 +218,7 @@ def named_canonicals(source: str) -> dict:
     for match in re.finditer(r"static let (\w+)\s*=\s*LabelSet\(\s*canonical:\s*"
                              r'("(?:[^"\\]|\\.)*")', text):
         for value in _STRING.findall(match.group(2)):
-            value = value.replace("\\u{00A0}", "\u00a0").replace('\\"', '"')
+            value = value.replace("\\u{00A0}", "\u00a0").replace('\\"', '"').replace("\\n", "\n")
             if value.strip():
                 out[match.group(1)] = value
     return out
@@ -247,7 +247,7 @@ def canonical_literals(source: str) -> set:
     out = set()
     for match in _LABELSET.finditer(text):
         for value in _STRING.findall(match.group(1)):
-            value = value.replace("\\u{00A0}", "\u00a0").replace('\\"', '"')
+            value = value.replace("\\u{00A0}", "\u00a0").replace('\\"', '"').replace("\\n", "\n")
             if value.strip():
                 out.add(value)
     return out
