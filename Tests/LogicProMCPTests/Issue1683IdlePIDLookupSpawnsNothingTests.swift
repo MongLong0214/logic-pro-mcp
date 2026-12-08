@@ -98,3 +98,14 @@ func exitedPIDIsNotAlive() throws {
     #expect(ProcessUtils.pidIsAlive(getpid()))
     #expect(!ProcessUtils.pidIsAlive(process.processIdentifier))
 }
+
+@Test("a process-list cache primed with an exited Logic pid does not report Logic present")
+func primedCacheWithExitedPIDIsAbsent() throws {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+    try process.run()
+    process.waitUntilExit()
+    ProcessUtils.primeProcessListCache(process.processIdentifier)
+    // Read inside the cache's 500 ms life, as the close tick right after a quit does.
+    #expect(!ProcessUtils.logicProcessExistsInProcessTable())
+}

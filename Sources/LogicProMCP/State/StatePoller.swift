@@ -600,6 +600,9 @@ actor StatePoller {
                 await cache.updateDocumentState(false)
                 await cache.updateAXOccluded(false)
                 await cache.updateBlockingDialogButtons(nil)
+                // Keys a yielded cycle held name resources of the app that is gone; publishing
+                // them would read those back (AX, window list). Only the document changed.
+                keysHeldByAYield = []
                 _ = await finishPoll([.document])
                 // Hand off, not release: a refresh or population request queued behind this
                 // ownership must get its cycle.

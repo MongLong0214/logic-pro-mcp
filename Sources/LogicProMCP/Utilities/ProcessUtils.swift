@@ -501,6 +501,8 @@ enum ProcessUtils {
         if let cached = pidProcessListCache, cached.expiresAt > now {
             let cachedValue = cached.value
             pidCacheLock.unlock()
+            // #1683: a pid cached just before Logic exited must not answer "present".
+            if let cachedValue, !pidIsAlive(cachedValue) { return nil }
             return cachedValue
         }
         pidCacheLock.unlock()
@@ -513,6 +515,13 @@ enum ProcessUtils {
         pidProcessListCache = TimedPIDCache(value: pid, expiresAt: now.addingTimeInterval(pidCacheTTL))
         pidCacheLock.unlock()
         return pid
+    }
+
+    /// Test seam: prime the process-list cache as a lookup just before Logic exited would.
+    static func primeProcessListCache(_ pid: pid_t?) {
+        pidCacheLock.lock()
+        pidProcessListCache = TimedPIDCache(value: pid, expiresAt: Date().addingTimeInterval(pidCacheTTL))
+        pidCacheLock.unlock()
     }
 
     /// #1683: whether any Logic Pro process is in the kernel process table. No subprocess, no
@@ -528,7 +537,12 @@ enum ProcessUtils {
         // A server that runs no run loop can keep a terminated Logic in NSRunningApplication's
         // answer (measured: after quit the poll kept cycling and asking the document path), so
         // the bundle-ID answer counts only while its pid is still in the kernel table.
-        if let pid = logicProApp()?.processIdentifier, pidIsAlive(pid) { return true }
+        // Every registration of every known bundle ID, not only the preferred one: a stale
+        // preferred registration can sit beside a live renamed copy.
+        for variant in LogicProTarget.knownVariants {
+            let apps = NSRunningApplication.runningApplications(withBundleIdentifier: variant.bundleID)
+            if apps.contains(where: { pidIsAlive($0.processIdentifier) }) { return true }
+        }
         return logicProcessExistsInProcessTable()
     }
 
