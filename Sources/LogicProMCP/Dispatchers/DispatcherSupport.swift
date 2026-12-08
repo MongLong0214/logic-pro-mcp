@@ -193,7 +193,9 @@ func blockingLogicDialogResult(
     //
     // Defaulting to a fresh read keeps every existing call site compiling and behaving as before;
     // callers that have the decision should pass it.
-    decision: (reason: AXLogicProElements.DialogPresenceReason, windowsReadError: Int32?)? = nil
+    decision: (reason: AXLogicProElements.DialogPresenceReason, windowsReadError: Int32?)? = nil,
+    // #1602: the known alert shown in a sheet, read only when no top-level dialog was identified.
+    sheetAlert: () -> String? = { AXLogicProElements.knownAlertInSheets() }
 ) -> CallTool.Result {
     // #608: the guard has four ways to answer "blocked" and only one of them is a dialog. Measured,
     // the first call in a fresh process was refused because the windows read answered
@@ -260,6 +262,18 @@ func blockingLogicDialogResult(
         hint = "Refusing \(operation): an alert is covering Logic (role \(info.role), "
             + "\(info.buttonTitles.count) button(s)\(info.title.isEmpty ? "" : ", \"\(label)\""))"
             + " and no write was attempted. See next_step. This refusal actuated no dialog control."
+    }
+    // #1602: name Logic's System Overload alert. It is read from the dialog's own text, or from a
+    // sheet's when no top-level dialog was identified. Every write family refuses through this one
+    // function, so the named reason is the same whichever tool was called.
+    if (info?.knownAlert ?? (info == nil ? sheetAlert() : nil)) == "system_overload" {
+        extras["blocking_alert"] = "system_overload"
+        extras["alert_covering_logic"] = true
+        extras["next_step"] = "Clear the System Overload alert in Logic (it is not cleared by this server), "
+            + "then send this call again. No server restart is needed; the guard re-reads the screen on every call."
+        hint = "Refusing \(operation): Logic's System Overload alert is open (the audio engine could not "
+            + "keep up, so playback has stopped) and no write was attempted. See next_step. "
+            + "This refusal actuated no dialog control."
     }
     return toolTextResult(
         HonestContract.encodeStateC(error: .unsupportedState, hint: hint, extras: extras),

@@ -542,6 +542,9 @@ enum AXLogicProElements {
         let owningWindow: String
         let buttonTitles: [String]
         let recoveryAction: String
+        /// #1602: which known Logic alert this is, when its text names one. `"system_overload"` for
+        /// Logic's System Overload alert; nil for every other dialog.
+        var knownAlert: String? = nil
     }
 
     /// #453: the blocking dialog together with the ELEMENT it was read from and
@@ -620,10 +623,55 @@ enum AXLogicProElements {
                     role: role,
                     owningWindow: owningWindow,
                     buttonTitles: buttons.map(\.title),
-                    recoveryAction: blockingDialogRecoveryAction(title: title, buttons: buttons.map(\.title))
+                    recoveryAction: blockingDialogRecoveryAction(title: title, buttons: buttons.map(\.title)),
+                    knownAlert: knownAlert(title: title, texts: dialogStaticTexts(of: dialog, runtime: runtime.ax))
                 )
             )
         }
+    }
+
+    /// #1602: names a known alert from the dialog's own text. Logic's System Overload alert has no
+    /// identifier; its heading (the first line of Apple's row, in every shipped locale) is what tells
+    /// it apart, matched by prefix because the alert may show heading and body as one text.
+    static func knownAlert(title: String, texts: [String]) -> String? {
+        let heading = AXLocalePolicy.systemOverloadAlertHeading
+        return ([title] + texts).contains { heading.matches($0, mode: .prefix) } ? "system_overload" : nil
+    }
+
+    /// #1602: the known alert shown in a sheet attached to one of Logic's windows, if any.
+    static func knownAlertInSheets(runtime: Runtime = .production) -> String? {
+        guard let app = appRoot(runtime: runtime) else { return nil }
+        let windows: [AXUIElement] = AXHelpers.getAttribute(app, kAXWindowsAttribute, runtime: runtime.ax) ?? []
+        for window in windows {
+            guard case .success(let children) = AXHelpers.childrenResult(window, runtime: runtime.ax) else { continue }
+            for sheet in children where AXHelpers.getRole(sheet, runtime: runtime.ax) == (kAXSheetRole as String) {
+                let title = AXHelpers.getTitle(sheet, runtime: runtime.ax) ?? ""
+                if let alert = knownAlert(title: title, texts: dialogStaticTexts(of: sheet, runtime: runtime.ax)) {
+                    return alert
+                }
+            }
+        }
+        return nil
+    }
+
+    /// The values of the dialog's static texts, its own and one `AXGroup` deep. Best effort: this
+    /// only names the dialog, it never decides whether one is present, so an unreadable child is skipped.
+    static func dialogStaticTexts(of dialog: AXUIElement, runtime: AXHelpers.Runtime) -> [String] {
+        var texts: [String] = []
+        func collect(_ element: AXUIElement, descend: Bool) {
+            guard case .success(let children) = AXHelpers.childrenResult(element, runtime: runtime) else { return }
+            for child in children {
+                let role = AXHelpers.getRole(child, runtime: runtime)
+                if role == (kAXStaticTextRole as String) {
+                    let value: String? = AXHelpers.getAttribute(child, kAXValueAttribute, runtime: runtime)
+                    if let value, !value.isEmpty { texts.append(value) }
+                } else if role == (kAXGroupRole as String), descend {
+                    collect(child, descend: false)
+                }
+            }
+        }
+        collect(dialog, descend: true)
+        return texts
     }
 
     /// A complete button-set read. A failed child role or title is not "this

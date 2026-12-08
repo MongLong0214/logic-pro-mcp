@@ -9,16 +9,16 @@
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 145, "superseded": 12, "unknown_version": 0, "unverified": 0, "derived": 97, "unmeasured": 1, "retired": 1, "not_measured_on_current": 110},
-  "ko-KR": {"current": 172, "superseded": 9, "unknown_version": 0, "unverified": 0, "derived": 73, "unmeasured": 1, "retired": 1, "not_measured_on_current": 83},
-  "ja-JP": {"current": 157, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 93, "unmeasured": 3, "retired": 1, "not_measured_on_current": 98},
-  "de-DE": {"current": 151, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 98, "unmeasured": 3, "retired": 1, "not_measured_on_current": 104},
-  "es-ES": {"current": 155, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 94, "unmeasured": 4, "retired": 1, "not_measured_on_current": 100},
-  "fr-FR": {"current": 148, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 102, "unmeasured": 4, "retired": 1, "not_measured_on_current": 107},
-  "it-IT": {"current": 146, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 97, "unmeasured": 11, "retired": 1, "not_measured_on_current": 109},
-  "pt-BR": {"current": 123, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 121, "unmeasured": 11, "retired": 1, "not_measured_on_current": 132},
-  "zh-CN": {"current": 160, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 88, "unmeasured": 5, "retired": 1, "not_measured_on_current": 95},
-  "zh-TW": {"current": 144, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 94, "unmeasured": 15, "retired": 1, "not_measured_on_current": 111}
+  "en-US": {"current": 145, "superseded": 12, "unknown_version": 0, "unverified": 0, "derived": 97, "unmeasured": 2, "retired": 1, "not_measured_on_current": 111},
+  "ko-KR": {"current": 172, "superseded": 9, "unknown_version": 0, "unverified": 0, "derived": 73, "unmeasured": 2, "retired": 1, "not_measured_on_current": 84},
+  "ja-JP": {"current": 157, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 93, "unmeasured": 4, "retired": 1, "not_measured_on_current": 99},
+  "de-DE": {"current": 151, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 98, "unmeasured": 4, "retired": 1, "not_measured_on_current": 105},
+  "es-ES": {"current": 155, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 94, "unmeasured": 5, "retired": 1, "not_measured_on_current": 101},
+  "fr-FR": {"current": 148, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 102, "unmeasured": 5, "retired": 1, "not_measured_on_current": 108},
+  "it-IT": {"current": 146, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 97, "unmeasured": 12, "retired": 1, "not_measured_on_current": 110},
+  "pt-BR": {"current": 123, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 121, "unmeasured": 12, "retired": 1, "not_measured_on_current": 133},
+  "zh-CN": {"current": 160, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 88, "unmeasured": 6, "retired": 1, "not_measured_on_current": 96},
+  "zh-TW": {"current": 144, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 94, "unmeasured": 16, "retired": 1, "not_measured_on_current": 112}
  },
  "labels": {
   "allMIDITracksAsMIDIFileMenuItem": {
@@ -4074,6 +4074,13 @@
    "coverage_record_sha256": {"en-US": "26b6e0c0beb6397f00b273e4468f3b85f22713e1c1fa8d185f7479381836eec9", "fr-FR": "7ecf1af255820d5b7d175d9751e2601a3ff60686cc043f6d6d79beb2352051b7"},
    "coverage_derived": {"zh-CN": "strings:zh_CN:ships_up_to_case:个等份", "zh-TW": "strings:zh_TW:ships_up_to_case:細分"},
    "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current"}
+  },
+  "systemOverloadAlertHeading": {
+   "canonical": "System Overload",
+   "variants": ["시스템 과부하", "システムが過負荷です", "Systemüberlastung", "Sobrecarga del sistema", "Surcharge du système", "Sistema in sovraccarico", "Sistema sovraccarico", "Sobrecarga do sistema", "系统过载", "系統超載"],
+   "rationale": "Logic's System Overload alert carries no AXIdentifier; its heading is the locale-independent way to tell it from other blocking dialogs. The strings are the first line of the values of the Logic.framework Localizable.strings rows keyed `System Overload\\n...` in all ten locales Logic 13.0 (7801) ships.",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
   },
   "tempoFieldLabel": {
    "canonical": "tempo",

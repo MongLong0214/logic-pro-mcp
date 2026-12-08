@@ -3962,6 +3962,7 @@ enum AXLocalePolicy {
         quantizeGridQuarterTriplet,
         quantizeGridEighthTriplet,
         quantizeGridSixteenthTriplet,
+        systemOverloadAlertHeading,
     ]
 }
 // #1094: the Region inspector's Quantize row. Measured in Korean on 2026-10-03 with one MIDI region
@@ -4045,6 +4046,19 @@ extension AXLocalePolicy {
         variants: ["셋잇단 16분음표(1/24)", "1/16 - 3連符（1/24）", "1/16 Triole (1/24)", "Tresillo de semicorcheas", "Triolet 1/16 (1/24)", "Terzina da 1/16 (1/24)", "Tercina de Semicolcheias (1/24)", "16 分三连音符 (1/24)", "1/16 三連音（1/24）"],
         rationale: "The Region inspector's quantize value pop-up offers this row as a menu item and shows it as its value once chosen; the edit.quantize grid 1/16T. The Korean item was read on 2026-10-03 (lpm-evidence/1094/explore2-ko.json); the other languages are this row's values in Logic.framework.",
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/1%2F16%20Triplet%20%281%2F24%29#value"
+    )
+
+    /// #1602: the heading of Logic's System Overload alert. Apple ships it as the first line of three
+    /// `Localizable.strings` rows whose keys start `System Overload\n` (Logic.framework, 13.0 7801);
+    /// the alert shows the whole row, so the dialog text STARTS with one of these headings and is
+    /// matched by prefix. Italian uses two spellings across the three rows; both are listed. Read
+    /// offline from the installed Logic 13.0 (7801) bundle, all ten lproj folders, on 2026-12-08.
+    static let systemOverloadAlertHeading = LabelSet(
+        canonical: "System Overload",
+        variants: ["시스템 과부하", "システムが過負荷です", "Systemüberlastung", "Sobrecarga del sistema",
+                   "Surcharge du système", "Sistema in sovraccarico", "Sistema sovraccarico",
+                   "Sobrecarga do sistema", "系统过载", "系統超載"],
+        rationale: "Logic's System Overload alert carries no AXIdentifier; its heading is the locale-independent way to tell it from other blocking dialogs. The strings are the first line of the values of the Logic.framework Localizable.strings rows keyed `System Overload\\n...` in all ten locales Logic 13.0 (7801) ships."
     )
 
     /// The tool's grid value -> the Region inspector's label for it.
