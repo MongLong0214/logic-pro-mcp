@@ -58,5 +58,13 @@ struct Issue1708PluginConfigurationLocaleTests {
     func lackingConfigurationRefuses(row: Row) {
         #expect(choose("stereo", [row.mono]) == nil)
         #expect(choose("dual mono", [row.mono, row.monoToStereo]) == nil)
+        // A prefix matcher would take these: `mono` names Mono, not Mono->Stereo or Mono dual.
+        #expect(choose("mono", [row.monoToStereo]) == nil)
+        #expect(choose("mono", [row.dualMono]) == nil)
+    }
+
+    @Test("an exact offered title wins over format-set resolution")
+    func exactTitleWins() {
+        #expect(choose("Monokanäle", ["Dual Mono", "Monokanäle"]) == "Monokanäle")
     }
 }

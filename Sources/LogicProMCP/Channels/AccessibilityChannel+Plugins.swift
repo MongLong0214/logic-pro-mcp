@@ -626,6 +626,7 @@ extension AccessibilityChannel {
         // rather than falling back: the caller named a layout, and quietly giving them a different
         // one is the failure this whole path exists to avoid.
         if let requested, !requested.isEmpty {
+            if offered.contains(requested) { return requested }
             // #1708 — the request names a configuration, not a label of one locale: `mono` on a
             // Korean strip is the item titled `모노`. A value that names one of the four format
             // LabelSets (its canonical, any case, or any localized label) is matched against
@@ -633,7 +634,7 @@ extension AccessibilityChannel {
             if let format = pluginFormat(named: requested) {
                 return offered.first { format.matches($0) }
             }
-            return offered.contains(requested) ? requested : nil
+            return nil
         }
         if offered.contains(preferred) { return preferred }
         return offered.count == 1 ? offered[0] : nil
