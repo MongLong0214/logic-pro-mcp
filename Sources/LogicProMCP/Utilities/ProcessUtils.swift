@@ -124,7 +124,7 @@ enum ProcessUtils {
     /// is documented as thread-safe (it queries the launch services
     /// database; no runloop dependency). Calling it directly removes
     /// the false negative without losing safety.
-    private static func logicProApp() -> NSRunningApplication? {
+    static func logicProApp() -> NSRunningApplication? {
         LogicProTarget.runningApplication()
     }
 

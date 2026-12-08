@@ -58,5 +58,7 @@ struct Issue1683IdlePIDLookupSpawnsNothingTests {
         await poller.stop()
         #expect(sleeps.all.count == 5)
         #expect(reads.all == [], "read \(reads.all)")
+        let hasDocument = await cache.getHasDocument()
+        #expect(!hasDocument, "an absent Logic leaves no cached document")
     }
 }
