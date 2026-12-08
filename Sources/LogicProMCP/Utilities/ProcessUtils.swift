@@ -541,9 +541,25 @@ enum ProcessUtils {
         // preferred registration can sit beside a live renamed copy.
         for variant in LogicProTarget.knownVariants {
             let apps = NSRunningApplication.runningApplications(withBundleIdentifier: variant.bundleID)
-            if apps.contains(where: { pidIsAlive($0.processIdentifier) }) { return true }
+            if apps.contains(where: { pid($0.processIdentifier, runsBundle: variant.bundleID) }) { return true }
         }
         return logicProcessExistsInProcessTable()
+    }
+
+    /// Whether `pid` is alive and its executable sits in a bundle with `bundleID`, read from the
+    /// kernel. A stale NSRunningApplication can name a pid that has exited and been reused by an
+    /// unrelated process (live: the poll kept asking a quit Logic for its document for ~50 s on a
+    /// machine with heavy process churn), so liveness alone is not identity.
+    static func pid(_ pid: pid_t, runsBundle bundleID: String) -> Bool {
+        guard pidIsAlive(pid) else { return false }
+        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
+        guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return false }
+        var url = URL(fileURLWithPath: String(cString: buffer))
+        while url.path != "/" {
+            if url.pathExtension == "app" { return Bundle(url: url)?.bundleIdentifier == bundleID }
+            url.deleteLastPathComponent()
+        }
+        return false
     }
 
     static func pidIsAlive(_ pid: pid_t) -> Bool {

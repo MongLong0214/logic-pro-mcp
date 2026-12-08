@@ -67,27 +67,20 @@ struct Issue1683IdlePIDLookupSpawnsNothingTests {
         #expect(!hasDocument, "an absent Logic leaves no cached document")
     }
 
-    @Test("with Logic gone, the close publish's document-path read spawns nothing")
-    func closePublishDocumentReadSpawnsNothing() async {
+    @Test("with Logic gone, the AppleScript runner spawns nothing")
+    func runnerSpawnsNothingWithoutLogic() async {
         let spawns = Spawns()
+        let script = AppleScriptChannel.currentDocumentPathScript()
         BoundedProcessRunner.spawnObserver = { exe, args in
             if exe == "/usr/bin/osascript", args.joined(separator: "\n").contains("path of front document") {
                 spawns.add(exe)
             }
         }
-        let presence = AppleScriptChannel.logicPresence
-        AppleScriptChannel.logicPresence = { false }
-        defer {
-            BoundedProcessRunner.spawnObserver = nil
-            AppleScriptChannel.logicPresence = presence
-        }
-        // The read logic://project/info and the empty-cache logic://tracks make when the
-        // poller publishes "no document" to a subscribed client.
-        let metadata = await LogicProjectFileReader.read(runtime: .production)
-        #expect(metadata == nil)
-        // The channel's own document reads (project.get_info, transport reads) share the runner.
-        let channelRead = await AppleScriptChannel.executeAppleScript(AppleScriptChannel.currentDocumentPathScript())
-        #expect(!channelRead.isSuccess)
+        defer { BoundedProcessRunner.spawnObserver = nil }
+        // The document-path read behind logic://project/info and the channel's own reads, as the
+        // close publish makes them after Logic quits.
+        let result = await AppleScriptChannel.executeAppleScript(script, logicPresent: { false })
+        #expect(!result.isSuccess)
         #expect(spawns.all == [], "spawned \(spawns.all)")
     }
 }
@@ -111,4 +104,10 @@ func primedCacheWithExitedPIDIsAbsent() throws {
     ProcessUtils.primeProcessListCache(process.processIdentifier)
     // Read inside the cache's 500 ms life, as the close tick right after a quit does.
     #expect(!ProcessUtils.logicProcessExistsInProcessTable())
+}
+
+@Test("a live pid counts as Logic only when its executable is in a Logic bundle")
+func livePIDOfAnotherProgramIsNotLogic() {
+    // This test process is alive but is not Logic, as a reused pid would be.
+    #expect(!ProcessUtils.pid(getpid(), runsBundle: "com.apple.logic10"))
 }
