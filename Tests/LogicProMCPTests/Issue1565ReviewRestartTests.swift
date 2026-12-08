@@ -167,7 +167,7 @@ struct Issue1565ReviewRestartTests {
 
     // MARK: CB-04
 
-    @Test("the release comparison repeats a repeated handle as 3.20.2 did; the census does not")
+    @Test("the release comparison repeats a repeated handle as 3.20.3 did; the census does not")
     func releaseComparisonDoesNotDeduplicate() throws {
         let b = FakeAXRuntimeBuilder()
         let app = b.element(160_400), window = b.element(160_401), group = b.element(160_402)

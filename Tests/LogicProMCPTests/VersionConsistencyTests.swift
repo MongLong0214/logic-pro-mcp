@@ -124,20 +124,20 @@ private func formulaVersionViolations(
     }
     // The two states the release process passes through are accepted.
     #expect(formulaVersionViolations(
-        formulaVersion: "3.19.0", sourceVersion: "3.20.2",
+        formulaVersion: "3.19.0", sourceVersion: "3.20.3",
         registryVersion: "3.19.0", registryReleaseURL: release("3.19.0")).isEmpty)
     #expect(formulaVersionViolations(
-        formulaVersion: "3.20.2", sourceVersion: "3.20.2",
-        registryVersion: "3.20.2", registryReleaseURL: release("3.20.2")).isEmpty)
+        formulaVersion: "3.20.3", sourceVersion: "3.20.3",
+        registryVersion: "3.20.3", registryReleaseURL: release("3.20.3")).isEmpty)
     // Each mismatch is refused on its own.
     let counterexamples: [(formula: String, source: String, registry: String, url: String)] = [
-        ("3.21.0", "3.20.2", "3.21.0", release("3.21.0")),
-        ("3.20.3", "3.20.2", "3.20.3", release("3.20.3")),
-        ("4.0.0", "3.20.2", "4.0.0", release("4.0.0")),
-        ("3.18.0", "3.20.2", "3.19.0", release("3.19.0")),
-        ("3.19.0", "3.20.2", "3.20.0", release("3.20.0")),
-        ("3.19.0", "3.20.2", "3.19.0", release("3.18.0")),
-        ("3.19", "3.20.2", "3.19", release("3.19")),
+        ("3.21.0", "3.20.3", "3.21.0", release("3.21.0")),
+        ("3.20.4", "3.20.3", "3.20.4", release("3.20.4")),
+        ("4.0.0", "3.20.3", "4.0.0", release("4.0.0")),
+        ("3.18.0", "3.20.3", "3.19.0", release("3.19.0")),
+        ("3.19.0", "3.20.3", "3.20.0", release("3.20.0")),
+        ("3.19.0", "3.20.3", "3.19.0", release("3.18.0")),
+        ("3.19", "3.20.3", "3.19", release("3.19")),
         ("3.19.0", "3.20", "3.19.0", release("3.19.0")),
     ]
     for example in counterexamples {
@@ -263,7 +263,7 @@ private func workflowStep(_ workflow: String, named name: String) -> String? {
     let formulaVersionRange = try #require(Range(formulaVersionMatch.range(at: 1), in: formula))
     let formulaVersion = String(formula[formulaVersionRange])
 
-    #expect(sourceCandidateVersion == "3.20.2")
+    #expect(sourceCandidateVersion == "3.20.3")
     #expect(publishedVersion == "3.20.2")
     #expect(formulaVersion == publishedVersion)
 
