@@ -181,6 +181,37 @@ func toolTextResultTreatingUnverifiedAsError(_ result: ChannelResult) -> CallToo
     return toolTextResult(result)
 }
 
+/// #1602: a pre-write gate that keeps the census it decided on. `blocked()` runs the injected
+/// `dialogPresent` once; when that is the production check, the census it took is recorded and the
+/// refusal is built from it, never from a second read of the screen.
+final class DialogGate: @unchecked Sendable {
+    private let check: () -> Bool
+    private(set) var census: AXLogicProElements.DialogCensus?
+    init(_ check: @escaping () -> Bool) { self.check = check }
+
+    func blocked() -> Bool {
+        let (result, census) = Self.run(check)
+        self.census = census
+        return result
+    }
+
+    static func run(_ check: () -> Bool) -> (Bool, AXLogicProElements.DialogCensus?) {
+        let recorder = AXLogicProElements.CensusRecorder()
+        let result = AXLogicProElements.CensusRecorder.$current.withValue(recorder) { check() }
+        return (result, recorder.census)
+    }
+
+    func refusal(operation: String) -> CallTool.Result { Self.refusal(operation: operation, census: census) }
+
+    static func refusal(operation: String, census: AXLogicProElements.DialogCensus?) -> CallTool.Result {
+        guard let census else { return blockingLogicDialogResult(operation: operation) }
+        return blockingLogicDialogResult(
+            operation: operation, info: census.info,
+            decision: (census.reason, census.windowsReadError, census.knownAlert),
+            rereadCensusWhenUnidentified: false)
+    }
+}
+
 func blockingLogicDialogResult(
     operation: String,
     info: AXLogicProElements.BlockingDialogInfo? = AXLogicProElements.blockingDialogInfo(),
@@ -193,7 +224,8 @@ func blockingLogicDialogResult(
     //
     // Defaulting to a fresh read keeps every existing call site compiling and behaving as before;
     // callers that have the decision should pass it.
-    decision: (reason: AXLogicProElements.DialogPresenceReason, windowsReadError: Int32?, knownAlert: String?)? = nil
+    decision: (reason: AXLogicProElements.DialogPresenceReason, windowsReadError: Int32?, knownAlert: String?)? = nil,
+    rereadCensusWhenUnidentified: Bool = true
 ) -> CallTool.Result {
     // #608: the guard has four ways to answer "blocked" and only one of them is a dialog. Measured,
     // the first call in a fresh process was refused because the windows read answered
@@ -236,7 +268,7 @@ func blockingLogicDialogResult(
             + "or cleanup authority was inferred."
     // #190: preserve the observed dialog identity without fabricating when it appeared or turning
     // the observation into cleanup authority.
-    if info == nil {
+    if info == nil, rereadCensusWhenUnidentified {
         // #606: refusing without an identity is refusing on something nobody can name. Say what the
         // guard saw so the caller is not sent hunting for a dialog that is not there.
         extras["dialog_presence_census"] = AXLogicProElements.dialogPresenceCensus()

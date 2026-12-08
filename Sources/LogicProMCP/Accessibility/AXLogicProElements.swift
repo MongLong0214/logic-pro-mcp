@@ -361,10 +361,52 @@ enum AXLogicProElements {
     static func dialogPresenceDecision(
         runtime: Runtime = .production
     ) -> (reason: DialogPresenceReason, windowsReadError: Int32?, knownAlert: String?) {
+        let census = dialogCensus(runtime: runtime)
+        return (census.reason, census.windowsReadError, census.knownAlert)
+    }
+
+    /// #1602: one census, everything a refusal reports: why it blocked, the named alert, and the
+    /// identity of the very modal that alert was read from. A refusal built from this never reads
+    /// the screen again, so its message cannot describe a different moment than its decision.
+    struct DialogCensus: Sendable {
+        let reason: DialogPresenceReason
+        let windowsReadError: Int32?
+        let knownAlert: String?
+        let info: BlockingDialogInfo?
+    }
+
+    static func dialogCensus(runtime: Runtime = .production) -> DialogCensus {
         var carried: Int32?
         var alert: String?
-        let reason = dialogPresenceReason(runtime: runtime, windowsReadError: &carried, knownAlert: &alert)
-        return (reason, carried, reason == .blockingWindowFound ? alert : nil)
+        var modal: AXUIElement?
+        let reason = dialogPresenceReason(runtime: runtime, windowsReadError: &carried,
+                                          knownAlert: &alert, modalSeen: &modal)
+        let seen = reason == .blockingWindowFound
+        return DialogCensus(reason: reason, windowsReadError: carried,
+                            knownAlert: seen ? alert : nil,
+                            info: seen ? modal.flatMap { modalInfo($0, runtime: runtime) } : nil)
+    }
+
+    /// Identity of one modal element -- dialog window or sheet -- read once.
+    static func modalInfo(_ modal: AXUIElement, runtime: Runtime) -> BlockingDialogInfo? {
+        guard case .buttons(let buttons) = titledButtonsRead(of: modal, runtime: runtime.ax) else { return nil }
+        let title = (AXHelpers.getAttribute(modal, kAXTitleAttribute, runtime: runtime.ax) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let subrole: String? = AXHelpers.getAttribute(modal, kAXSubroleAttribute, runtime: runtime.ax)
+        let role = subrole ?? AXHelpers.getRole(modal, runtime: runtime.ax) ?? (kAXDialogSubrole as String)
+        let owningWindow = (mainWindow(runtime: runtime).flatMap {
+            AXHelpers.getTitle($0, runtime: runtime.ax)
+        } ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return BlockingDialogInfo(
+            title: title, role: role, owningWindow: owningWindow, buttonTitles: buttons.map(\.title),
+            recoveryAction: blockingDialogRecoveryAction(title: title, buttons: buttons.map(\.title)))
+    }
+
+    /// Set only while a pre-write gate runs (`DialogGate`), so the production `dialogPresent()` hands
+    /// the census it decided on to the refusal instead of the refusal taking a second one.
+    final class CensusRecorder: @unchecked Sendable {
+        var census: DialogCensus?
+        @TaskLocal static var current: CensusRecorder?
     }
 
     static func dialogPresenceReason(
@@ -373,20 +415,23 @@ enum AXLogicProElements {
     ) -> DialogPresenceReason {
         var ignored: Int32?
         var ignoredAlert: String?
+        var ignoredModal: AXUIElement?
         return dialogPresenceReason(runtime: runtime,
             renewingRetiredNonMainWindowCensusAround: heldMainWindow,
-            windowsReadError: &ignored, knownAlert: &ignoredAlert)
+            windowsReadError: &ignored, knownAlert: &ignoredAlert, modalSeen: &ignoredModal)
     }
 
     private static func dialogPresenceReason(
         runtime: Runtime,
         renewingRetiredNonMainWindowCensusAround heldMainWindow: AXUIElement? = nil,
         windowsReadError: inout Int32?,
-        knownAlert: inout String?
+        knownAlert: inout String?,
+        modalSeen: inout AXUIElement?
     ) -> DialogPresenceReason {
         let reason: DialogPresenceReason
         var axError: Int32?
         var alert: String?
+        var modal: AXUIElement?
         if let app = appRoot(runtime: runtime) {
             func rereadWindows(failureReason: DialogPresenceReason,
                                previousWindowsError: Int32? = nil,
@@ -399,7 +444,7 @@ enum AXLogicProElements {
                         return (.windowsReadFailed, previousWindowsError)
                     }
                     let findings = windows.map { blockingModalFinding($0, runtime: runtime.ax) }
-                    alert = namedAlert(findings, runtime: runtime.ax)
+                    (alert, modal) = namedModal(findings, runtime: runtime.ax)
                     return (summarise(findings), nil)
                 case .success(.absent): return (.windowsAttributeAbsent, previousWindowsError)
                 case .success(.malformed): return (.windowsAttributeMalformed, previousWindowsError)
@@ -443,7 +488,7 @@ enum AXLogicProElements {
                         requiring: heldMainWindow)
                 } else {
                     reason = summarise(findings.map(\.finding))
-                    alert = namedAlert(findings.map(\.finding), runtime: runtime.ax)
+                    (alert, modal) = namedModal(findings.map(\.finding), runtime: runtime.ax)
                 }
             case .success(.absent):
                 reason = .windowsAttributeAbsent
@@ -472,11 +517,17 @@ enum AXLogicProElements {
         }
         windowsReadError = axError
         knownAlert = alert
+        modalSeen = modal
         return reason
     }
 
     static func dialogPresent(runtime: Runtime = .production) -> Bool {
-        dialogPresenceReason(runtime: runtime).isBlocked
+        if let recorder = CensusRecorder.current {
+            let census = dialogCensus(runtime: runtime)
+            recorder.census = census
+            return census.reason.isBlocked
+        }
+        return dialogPresenceReason(runtime: runtime).isBlocked
     }
 
     /// Why a window counted as blocking — a modal that was SEEN, or a read that did not happen.
@@ -643,15 +694,21 @@ enum AXLogicProElements {
 
     /// #1602: the known alert among the modals one census saw, top-level dialogs and sheets alike,
     /// so an overload sheet is named even beside an unrelated dialog.
-    static func namedAlert(_ findings: [BlockingModalFinding], runtime: AXHelpers.Runtime) -> String? {
+    /// Returns the alert AND the modal it was read from; with no known alert, the first modal seen.
+    /// The refusal reports that one modal's identity, so name, title and buttons never mix.
+    static func namedModal(
+        _ findings: [BlockingModalFinding], runtime: AXHelpers.Runtime
+    ) -> (alert: String?, modal: AXUIElement?) {
+        var first: AXUIElement?
         for finding in findings {
             guard case .sawModal(let element) = finding else { continue }
+            if first == nil { first = element }
             let title: String = AXHelpers.getAttribute(element, kAXTitleAttribute, runtime: runtime) ?? ""
             if let alert = knownAlert(title: title, texts: dialogStaticTexts(of: element, runtime: runtime)) {
-                return alert
+                return (alert, element)
             }
         }
-        return nil
+        return (nil, first)
     }
 
     /// #1602: names a known alert from a modal's own text. Logic's System Overload alert has no
