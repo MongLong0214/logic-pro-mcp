@@ -8,6 +8,8 @@ import Foundation
 /// external process.
 enum BoundedProcessRunner {
     static let defaultOutputLimitBytes = 1_048_576
+    /// Test seam: sees every executable this task is about to spawn (#1683).
+    @TaskLocal static var spawnObserver: (@Sendable (String) -> Void)?
 
     struct Output: Equatable, Sendable {
         let exitCode: Int32
@@ -34,6 +36,7 @@ enum BoundedProcessRunner {
         timeout: TimeInterval,
         outputLimitBytes: Int = defaultOutputLimitBytes
     ) -> Result {
+        spawnObserver?(executable)
         let process = Process()
         let stdout = Pipe()
         let stderr = Pipe()

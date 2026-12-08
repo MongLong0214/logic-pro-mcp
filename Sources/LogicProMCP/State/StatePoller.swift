@@ -82,6 +82,12 @@ actor StatePoller {
         /// Defaults to "no mutation in flight", which is the pre-existing behaviour.
         var mutationInFlight: @Sendable () -> Bool = { false }
 
+        /// #1683 — whether a Logic Pro process exists, read from the kernel process table only:
+        /// no AX, no Apple Event, no WindowServer call, no subprocess. While it answers false the
+        /// background loop runs no cycle, so an idle server with Logic closed touches nothing but
+        /// this. Defaults to true so test runtimes keep exercising their cycles.
+        var logicProcessExists: @Sendable () -> Bool = { true }
+
         /// #1079 — what Logic's keyboard focus is right now, read through the same rule that keeps
         /// a synthetic key out of a text field (`AccessibilityChannel.readLogicKeyboardFocus`).
         /// The background loop yields its tick while this answers `.textEditing`; see
@@ -119,6 +125,12 @@ actor StatePoller {
             self.keyboardFocus = keyboardFocus
         }
 
+        func withLogicProcessCheck(_ check: @Sendable @escaping () -> Bool) -> Runtime {
+            var copy = self
+            copy.logicProcessExists = check
+            return copy
+        }
+
         /// The AX project reader supplies a title but cannot provide a trusted
         /// absolute bundle path.  This reader is the same validated
         /// current-document source used by `logic://project/info`; unlike the
@@ -134,7 +146,7 @@ actor StatePoller {
             blockingDialogInfo: { AXLogicProElements.blockingDialogInfo() },
             projectFileReader: .production,
             keyboardFocus: { AccessibilityChannel.readLogicKeyboardFocus(runtime: .production) }
-        )
+        ).withLogicProcessCheck { ProcessUtils.logicProcessExistsInProcessTable() }
 
         /// Test-friendly runtime for lifecycle-only coverage. Short-circuits
         /// the poll cycle by reporting no visible window — the real
@@ -196,6 +208,7 @@ actor StatePoller {
     private var endedSleeps: Set<UInt64> = []
     /// A wake that arrived while the loop was not parked in its sleep.
     private var wakePending = false
+    private var logicAbsentRecorded = false
     /// Parked `stop()` calls, waiting for a cycle they do not own to finish.
     private var quiesceWaiters: [CheckedContinuation<Void, Never>] = []
 
@@ -568,7 +581,24 @@ actor StatePoller {
             // Read last: it is itself an AX read, and while a mutation holds the surface even that
             // is one too many. Synchronous, so the invariant above — no suspension between this
             // check and `runCoalescedCycle`'s — still holds.
-            if !cycleInProgress, !runtime.mutationInFlight(),
+            // #1683: with Logic closed, every read below asks Logic's PID and window list and
+            // the `focus` read walks AX, all against a process that is not there. Skip the tick
+            // on the process-table answer alone and record "no document" once.
+            let logicPresent = runtime.logicProcessExists()
+            if !logicPresent {
+                // Once per closing, never while a requested refresh runs; no text field exists to
+                // yield to, so the publish takes the explicit path and reads no focus.
+                if !logicAbsentRecorded, !cycleInProgress {
+                    logicAbsentRecorded = true
+                    await cache.updateDocumentState(false)
+                    await cache.updateAXOccluded(false)
+                    await cache.updateBlockingDialogButtons(nil)
+                    _ = await finishPoll([.document])
+                }
+            } else {
+                logicAbsentRecorded = false
+            }
+            if logicPresent, !cycleInProgress, !runtime.mutationInFlight(),
                !Self.backgroundTickYields(to: runtime.keyboardFocus()) {
                 // #1565: a background cycle is this server's own load on Logic, so no request's
                 // CPU baseline window may include it (`LogicCPUObserver`).
