@@ -99,6 +99,7 @@ extension AccessibilityChannel {
             let samples = ownsAcquisition || readOnlyBound
                 ? AXHelpers.StripHelpSamples(permitsReadOnlyBoundExtraction: readOnlyBound) : nil
             let state = AXHelpers.StripHelpSamples.$current.withValue(samples) {
+                var panMode: PanModeObservation? = nil
                 func readScalars() -> (volume: Double?, pan: Double?, observedVolume: ChannelStripState.ScalarReadback?, observedPan: ChannelStripState.ScalarReadback?) {
                     func observed(_ control: AXUIElement?, failures: AXPluginInstanceIdentity.FailedReads) -> ChannelStripState.ScalarReadback? {
                         guard let control, !failures.any else { return nil }
@@ -138,6 +139,13 @@ extension AccessibilityChannel {
                         else if panControl == nil, sliders.count == 1, let volumeControl,
                                 CFEqual(sliders[0], volumeControl) { observedPan = .noControl }
                     }
+                    // #1571: binaural strips have no pan slider; the census above then calls pan
+                    // absent, which is why the mode is read from the strip and not from `pan`.
+                    if window != nil, mixer != nil {
+                        panMode = panFailures.any ? .init(state: .unreadable)
+                            : AXLogicProElements.panModeObservation(strip: strip, panControl: panControl,
+                                                                    panReadback: observedPan, runtime: runtime.ax)
+                    }
                     return (volume, pan, observedVolume, observedPan)
                 }
                 let scalars: (volume: Double?, pan: Double?, observedVolume: ChannelStripState.ScalarReadback?, observedPan: ChannelStripState.ScalarReadback?)
@@ -159,6 +167,7 @@ extension AccessibilityChannel {
                 )
                 state.volumeReadback = scalars.observedVolume
                 state.panReadback = scalars.observedPan
+                state.panModeObservation = panMode
                 if let window, let mixer, let document {
                     state.physicalBinding = .init(window: window, mixer: mixer, strip: strip, document: document)
                 }

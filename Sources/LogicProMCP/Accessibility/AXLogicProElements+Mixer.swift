@@ -2184,6 +2184,63 @@ extension AXLogicProElements {
         return observed
     }
 
+    /// #1571: which pan knob a strip carries, from Logic's locale-invariant AX descriptions only.
+    ///
+    /// Measured on Logic 13.0 (7801) in ko-KR, en-US and de-DE by switching one strip through each
+    /// mode: a Pan/Balance knob is an `AXSlider` whose `AXStaticText` child is described
+    /// `knob readout` (also present in every one of the ten 2026-11 mixer censuses); a Stereo Pan
+    /// knob's child is described `panner readout`; in Binaural mode the slider is gone and the strip
+    /// carries an `AXLayoutArea` described `pan`. The slider's own description and help are
+    /// localized and are not consulted here. Any failed read answers `unreadable`, never a mode.
+    static let panBalanceReadoutDescription = "knob readout"
+    static let stereoPanReadoutDescription = "panner readout"
+    static let binauralPannerDescription = "pan"
+
+    static func panModeObservation(
+        strip: AXUIElement, panControl: AXUIElement?, panReadback: ChannelStripState.ScalarReadback?,
+        runtime: AXHelpers.Runtime
+    ) -> PanModeObservation {
+        func string(_ element: AXUIElement, _ attribute: String) -> String?? {
+            let read: Result<String?, AXHelpers.AXStatusError> =
+                AXHelpers.getAttributeResult(element, attribute, runtime: runtime)
+            switch read {
+            case let .success(value): return .some(value)
+            case let .failure(error) where error.isDefinitiveAbsence: return .some(nil)
+            case .failure: return .none
+            }
+        }
+        if let panControl {
+            guard let children = childrenIfRead(panControl, runtime: runtime) else { return .init(state: .unreadable) }
+            var readouts: [String] = []
+            for child in children {
+                guard let role = string(child, kAXRoleAttribute as String) else { return .init(state: .unreadable) }
+                guard role == kAXStaticTextRole as String else { continue }
+                guard let description = string(child, kAXDescriptionAttribute as String) else {
+                    return .init(state: .unreadable)
+                }
+                readouts.append(description ?? "")
+            }
+            switch readouts {
+            case [panBalanceReadoutDescription]: return .init(state: .observed, mode: PanModeObservation.panBalance)
+            case [stereoPanReadoutDescription]: return .init(state: .observed, mode: PanModeObservation.stereoPan)
+            default: return .init(state: .unrecognized)
+            }
+        }
+        guard let children = childrenIfRead(strip, runtime: runtime) else { return .init(state: .unreadable) }
+        var binaural = 0
+        for child in children {
+            guard let role = string(child, kAXRoleAttribute as String) else { return .init(state: .unreadable) }
+            guard role == "AXLayoutArea" else { continue }
+            guard let description = string(child, kAXDescriptionAttribute as String) else {
+                return .init(state: .unreadable)
+            }
+            if description == binauralPannerDescription { binaural += 1 }
+        }
+        if binaural == 1 { return .init(state: .observed, mode: PanModeObservation.binaural) }
+        if binaural > 1 { return .init(state: .unrecognized) }
+        return panReadback == .noControl ? .init(state: .noControl) : .init(state: .unreadable)
+    }
+
     static func findPanControl(
         in strip: AXUIElement,
         runtime: AXHelpers.Runtime = .production,
