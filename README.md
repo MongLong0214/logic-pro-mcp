@@ -4,7 +4,7 @@ A local [Model Context Protocol](https://modelcontextprotocol.io) server that le
 
 <p align="center">
   <a href="https://claude.com/contact-sales/claude-for-oss"><img src="https://img.shields.io/badge/Claude_for_Open_Source-Selected-D97757.svg?style=flat-square&logo=anthropic&logoColor=white" alt="Claude for Open Source — Selected" /></a>
-  <img src="https://img.shields.io/badge/published_stable-v3.20.2-blue.svg?style=flat-square" />
+  <img src="https://img.shields.io/badge/published_stable-v3.20.3-blue.svg?style=flat-square" />
 </p>
 
 <p align="center">
@@ -21,8 +21,8 @@ A local [Model Context Protocol](https://modelcontextprotocol.io) server that le
 
 | Item | Value |
 |------|-------|
-| Server version | 3.20.3 (`ServerConfig.serverVersion`), not yet published |
-| Release state | **Current published stable**: [`v3.20.2`](https://github.com/MongLong0214/logic-pro-mcp/releases/tag/v3.20.2) (Homebrew, MCP registry, GitHub) |
+| Server version | 3.20.3 (`ServerConfig.serverVersion`) |
+| Release state | **Current published stable**: [`v3.20.3`](https://github.com/MongLong0214/logic-pro-mcp/releases/tag/v3.20.3) (Homebrew, MCP registry, GitHub) |
 | Logic Pro | Desktop Logic Pro (`com.apple.logic10`). The current version is declared once, in `AXLocalePolicy.currentLogicVersion`, and `LogicProSupport.latestValidatedLogicVersion` is derived from it (Logic 13.0 build 7801 is what `docs/canon/MANIFEST.json` pins today); the supported floor is 12.0.1 (`minimumSupportedLogicVersion`), best effort. Apple Creator Studio's Logic Pro is recognized, not supported |
 | macOS | 14 or later (`Package.swift`: `.macOS(.v14)`) |
 | Architecture | Release package is universal (`arm64` and `x86_64`, `LogicProMCP-macOS-universal.tar.gz`) |
@@ -31,7 +31,7 @@ A local [Model Context Protocol](https://modelcontextprotocol.io) server that le
 | Read resources | 19 static resources: health, transport, Tempo List, tracks, mixer, markers, project info/audit/cleanup plan, MIDI ports, MCU state, library inventory, stock plugins and instruments, Session Players, workflow skills |
 | Resource templates | 12 templates: operation catalog, per-track, region, mixer strip, plug-in and instrument lookup/search, Session Player, session plan, workflow lookup/search |
 
-`v3.20.2` is the current published stable on Homebrew, the MCP registry and GitHub. The source is at 3.20.3, which is not published yet. The Formula and `server.json` name it, and the installer URLs below pin it. The 3.20.2 installer line is also in [docs/SETUP.md](docs/SETUP.md).
+`v3.20.3` is the current published stable on Homebrew, the MCP registry and GitHub. The Formula and `server.json` name it, and the installer URLs below pin it. The 3.20.3 installer line is also in [docs/SETUP.md](docs/SETUP.md).
 
 ## Install
 
@@ -47,14 +47,14 @@ The Formula pins the release tarball URL and its SHA256. Upgrade with `brew upda
 
 ### MCP registry
 
-`server.json` publishes this server's metadata as `io.github.MongLong0214/logic-pro-mcp`. The record names the published registry release (`v3.20.2`), the same release the Formula names. The record is metadata-only: it points at the Homebrew install above and the GitHub release, and does not install anything itself.
+`server.json` publishes this server's metadata as `io.github.MongLong0214/logic-pro-mcp`. The record names the published registry release (`v3.20.3`), the same release the Formula names. The record is metadata-only: it points at the Homebrew install above and the GitHub release, and does not install anything itself.
 
 ### Pinned shell installer
 
 The installer is fail-closed: it refuses to run without an explicit `LOGIC_PRO_MCP_SHA256` archive pin. It verifies the downloaded `LogicProMCP-macOS-universal.tar.gz` archive before extraction. Copy the pin from the LogicProMCP-macOS-universal.tar.gz SHA256SUMS entry of the release:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/MongLong0214/logic-pro-mcp/v3.20.2/Scripts/install.sh -o install.sh
+curl -fsSL https://raw.githubusercontent.com/MongLong0214/logic-pro-mcp/v3.20.3/Scripts/install.sh -o install.sh
 # inspect install.sh, then:
 LOGIC_PRO_MCP_SHA256=<paste the SHA256SUMS entry for the universal archive> bash install.sh
 ```
@@ -63,7 +63,7 @@ To accept fetching the checksum from the same release as the archive, opt in exp
 
 ```bash
 LOGIC_PRO_MCP_ALLOW_SAME_ORIGIN=1 \
-bash <(curl -fsSL https://raw.githubusercontent.com/MongLong0214/logic-pro-mcp/v3.20.2/Scripts/install.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/MongLong0214/logic-pro-mcp/v3.20.3/Scripts/install.sh)
 ```
 
 By default the installer also registers the server with Claude Code and fails if the `claude` CLI is missing; set `LOGIC_PRO_MCP_REGISTER_CLAUDE=0` to skip that. See [SECURITY.md](SECURITY.md#installer-trust-model) for the trust tiers.
