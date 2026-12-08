@@ -7057,6 +7057,15 @@ extension AccessibilityChannel {
         }
 
         if poll.satisfied == nil {
+            // #1417 — the leaf was picked, so Logic may mount the plug-in (and open its editor)
+            // after the 2 s poll gives up: measured live, a Compressor mounted late and its editor
+            // stayed open. Close only editors this insert opened, by the same ownership proof.
+            let cleanupTarget = authorizedPluginTrack
+            trace.merge(closeEditorsOpenedByInsert(
+                since: preInsertWindows, pluginID: pluginID,
+                trackName: cleanupTarget?.trackName, observedPluginName: nil,
+                targetIsCurrent: { cleanupTarget.map { AXPluginTrackBinding.isStable($0, runtime: runtime) } ?? false },
+                runtime: runtime)) { $1 }
             return (
                 .postCommitTimeout(strategy: "slot_popup_axpick_menu_select"),
                 trace
