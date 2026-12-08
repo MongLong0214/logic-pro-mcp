@@ -1679,7 +1679,8 @@ private func testPlugin1108TerminalGuardReportsOnlyItsObservedSlotFacts(_ drift:
 
     #expect(try #require(obj["state"] as? String) == "A")
     let trace = try #require(obj["select_trace"] as? [String: Any])
-    #expect(trace["late_mount_poll_observed"] as? Bool == true)
+    let lateObserved = try #require(trace["late_mount_poll_observed"] as? Bool)
+    #expect(lateObserved)
     #expect(fixture.editorClosePresses.value == 1)
 }
 
@@ -1690,8 +1691,8 @@ private func testPlugin1108TerminalGuardReportsOnlyItsObservedSlotFacts(_ drift:
     #expect(try #require(obj["error"] as? String) == "operation_timeout")
     #expect(fixture.editorClosePresses.value == 0)
     let trace = try #require(obj["select_trace"] as? [String: Any])
-    #expect(trace["post_insert_editor_cleanup_reason"] as? String == "mount_not_observed")
-    #expect(trace["post_insert_new_windows_left_open"] as? Int == 1)
+    #expect(try #require(trace["post_insert_editor_cleanup_reason"] as? String) == "mount_not_observed")
+    #expect(try #require(trace["post_insert_new_windows_left_open"] as? Int) == 1)
 }
 
 @Test func testPlugin425SlotOpenFallsBackToCoordinateClickWhenCustomActionIsAbsent() async throws {
