@@ -1,0 +1,174 @@
+@preconcurrency import ApplicationServices
+import Foundation
+import Testing
+@testable import LogicProMCP
+
+/// #1694: `plugins.set_bypass_verified` on a strip holding Compressor, Channel EQ, Compressor,
+/// Gain — two copies of one plug-in, as in the live acceptance. Values follow the live read
+/// (slot bypass toggle is an AXCheckBox read 0/1; slot statuses "ok").
+/// A Boolean field as text ("true", "false" or "absent"), so a missing field never passes.
+private func flag(_ body: [String: Any], _ key: String) -> String {
+    (body[key] as? Bool).map { $0 ? "true" : "false" } ?? "absent"
+}
+
+@Suite struct Issue1694InsertBypassTests {
+    typealias Reading = AccessibilityChannel.InsertBypassReading
+
+    final class Strip: @unchecked Sendable {
+        let elements = (0..<4).map { AXUIElementCreateApplication(pid_t(16_940 + $0)) }
+        let controls = (0..<4).map { AXUIElementCreateApplication(pid_t(16_950 + $0)) }
+        var names = ["Compressor", "Channel EQ", "Compressor", "Gain"]
+        var bypassed = [false, false, false, false]
+        var sends: [SendSlotObservation] = []
+        var io = ["AXButton|Output|Stereo Out|"]
+        var presses: [Int] = []
+        var onPress: ((Int) -> Void)?
+
+        func read(_ slot: Int) -> Reading? {
+            Reading(slotElements: elements,
+                    slots: (0..<4).map { .init(index: $0, status: "ok", name: names[$0], bypassed: bypassed[$0]) },
+                    control: slot < 4 ? controls[slot] : nil, value: slot < 4 ? bypassed[slot] : nil,
+                    sends: sends, otherControls: io)
+        }
+        func press(_ element: AXUIElement) -> Bool {
+            guard let index = controls.firstIndex(where: { CFEqual($0, element) }) else { return false }
+            presses.append(index)
+            if let onPress { onPress(index) } else { bypassed[index].toggle() }
+            return true
+        }
+    }
+
+    private func run(_ strip: Strip, slot: Int = 2, bypassed: Bool) async -> [String: Any] {
+        let result = await AccessibilityChannel.insertBypassVerified(
+            params: ["slot": String(slot), "bypassed": bypassed ? "true" : "false"],
+            read: { strip.read($0) }, press: { strip.press($0) }, transportStopped: { true })
+        let text: String
+        switch result { case .success(let body), .error(let body): text = body }
+        return (try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]) ?? [:]
+    }
+
+    private func state(_ body: [String: Any]) -> String? { body["state"] as? String }
+
+    @Test func bypassesAndRestoresOnlySlotThreeAmongTwoCopies() async {
+        let strip = Strip()
+        let on = await run(strip, bypassed: true)
+        #expect(state(on) == "A")
+        #expect(flag(on, "bypassed") == "true" && flag(on, "changed") == "true")
+        #expect(strip.presses == [2])
+        #expect(strip.bypassed == [false, false, true, false])
+        let off = await run(strip, bypassed: false)
+        #expect(state(off) == "A" && flag(off, "bypassed") == "false")
+        #expect(strip.presses == [2, 2] && strip.bypassed == [false, false, false, false])
+    }
+
+    @Test func alreadyMatchingIsANoOpWithoutPress() async {
+        let strip = Strip(); strip.bypassed[2] = true
+        let body = await run(strip, bypassed: true)
+        #expect(state(body) == "A" && flag(body, "changed") == "false" && flag(body, "write_attempted") == "false")
+        #expect(strip.presses.isEmpty)
+    }
+
+    /// #726 class: the press landing on the other copy of the same plug-in must not read as success.
+    @Test func pressLandingOnTheOtherCopyIsNotStateA() async {
+        let strip = Strip(); strip.onPress = { _ in strip.bypassed[0].toggle() }
+        let body = await run(strip, bypassed: true)
+        #expect(state(body) == "B")
+        #expect(flag(body, "other_slots_sends_and_io_unchanged") == "false")
+    }
+
+    @Test func slotsSwappedBetweenReadsAreRefusedBeforeThePress() async {
+        let strip = Strip()
+        var reads = 0
+        let result = await AccessibilityChannel.insertBypassVerified(
+            params: ["slot": "2", "bypassed": "true"],
+            read: { slot in
+                reads += 1
+                // The second read sees the two Compressors' elements in swapped positions: same names.
+                guard reads > 1, let r = strip.read(slot) else { return strip.read(slot) }
+                var elements = r.slotElements; elements.swapAt(0, 2)
+                return Reading(slotElements: elements, slots: r.slots, control: r.control, value: r.value,
+                               sends: r.sends, otherControls: r.otherControls)
+            },
+            press: { strip.press($0) }, transportStopped: { true })
+        guard case .error(let text) = result else { Issue.record("expected refusal"); return }
+        #expect(text.contains("stale_snapshot"))
+        #expect(strip.presses.isEmpty)
+    }
+
+    @Test func routingChangeAfterPressIsNotStateA() async {
+        let strip = Strip(); strip.onPress = { i in strip.bypassed[i].toggle(); strip.io = ["AXButton|Output|Bus 1|"] }
+        #expect(state(await run(strip, bypassed: true)) == "B")
+    }
+
+    @Test func emptyUnreadAndBadParamsAreRefusedWithoutPress() async {
+        let strip = Strip()
+        #expect(state(await run(strip, slot: 7, bypassed: true)) == "C")
+        let unread = await AccessibilityChannel.insertBypassVerified(params: ["slot": "2", "bypassed": "true"],
+            read: { _ in nil }, press: { strip.press($0) }, transportStopped: { true })
+        guard case .error = unread else { Issue.record("expected refusal"); return }
+        let bad = await AccessibilityChannel.insertBypassVerified(params: ["slot": "2", "bypassed": "yes"],
+            read: { strip.read($0) }, press: { strip.press($0) }, transportStopped: { true })
+        guard case .error = bad else { Issue.record("expected refusal"); return }
+        #expect(strip.presses.isEmpty)
+    }
+
+    @Test func playingTransportIsRefused() async {
+        let strip = Strip()
+        let result = await AccessibilityChannel.insertBypassVerified(params: ["slot": "2", "bypassed": "true"],
+            read: { strip.read($0) }, press: { strip.press($0) }, transportStopped: { false })
+        guard case .error = result else { Issue.record("expected refusal"); return }
+        #expect(strip.presses.isEmpty)
+    }
+
+    @Test func commandIsRegisteredOnThePluginsTool() {
+        let spec = OperationRegistry.spec(tool: "logic_plugins", command: "set_bypass_verified")
+        #expect(spec?.id == .pluginsSetBypassVerified)
+        #expect(spec?.mutability == .mutating)
+    }
+}
+
+extension Issue1694InsertBypassTests {
+    /// A real physical Mixer reference issued from the Issue291 host census, for the registry-wide
+    /// route and trace suites that dispatch `set_bypass_verified`.
+    static func physicalMixerReference() async throws -> (reference: String, cache: StateCache, registry: TargetRegistry) {
+        let fixture = try Issue291InputAssignmentTests.Fixture()
+        let cache = StateCache(), registry = TargetRegistry(), router = ChannelRouter()
+        let channel = fixture.f.channel(logicOverride: fixture.runtime)
+        await router.register(channel)
+        let poller = StatePoller(axChannel: channel, cache: cache,
+            runtime: .init(hasVisibleWindow: { true }, dialogPresent: { false }, blockingDialogInfo: { nil },
+                projectFileReader: .unavailable, keyboardFocus: { .notTextEditing }))
+        #expect(await poller.refreshNow())
+        let resource = try await ResourceHandlers.read(uri: "logic://mixer", cache: cache,
+            router: router, targetRegistry: registry, fileReader: .unavailable)
+        let rows = try #require(sharedJSONObject(sharedResourceText(resource))?["strips"] as? [[String: Any]])
+        var reference: String?
+        for candidate in rows.compactMap({ $0["mixer_strip_ref"] as? String }) {
+            if let held = await registry.resolve(.init(rawValue: candidate))?.physicalMixerStrip,
+               CFEqual(held.strip, fixture.f.strips[0]) { reference = candidate }
+        }
+        return (try #require(reference), cache, registry)
+    }
+}
+
+extension Issue1694InsertBypassTests {
+    /// Measured live in ko: the value after un-bypassing landed after the first readback.
+    @Test func lateLandingValueIsReadBackWithoutASecondPress() async {
+        let strip = Strip(); strip.bypassed[2] = true
+        var pending = false
+        strip.onPress = { _ in pending = true }
+        var reads = 0
+        let result = await AccessibilityChannel.insertBypassVerified(
+            params: ["slot": "2", "bypassed": "false"],
+            read: { slot in
+                reads += 1
+                if pending, reads >= 5 { strip.bypassed[2] = false; pending = false }
+                return strip.read(slot)
+            },
+            press: { strip.press($0) }, transportStopped: { true })
+        guard case .success(let text) = result else { Issue.record("expected success"); return }
+        let body = (try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]) ?? [:]
+        #expect(body["state"] as? String == "A" && flag(body, "bypassed") == "false")
+        #expect(strip.presses == [2])
+    }
+}

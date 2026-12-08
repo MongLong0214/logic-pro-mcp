@@ -118,6 +118,7 @@ struct OperationCatalogTests {
         .mixerGetSendDestinationVerified: ["ordinal"],
         .mixerGetSendBypassVerified: ["ordinal"],
         .mixerSetSendBypassVerified: ["ordinal", "bypassed", "expected_current"],
+        .pluginsSetBypassVerified: ["slot", "bypassed"],
         .mixerSetSendLevelVerified: ["ordinal", "level_db", "expected_current"],
         .mixerSetSendModeVerified: ["ordinal", "mode", "expected_current"],
         .mixerSetMasterVolume: ["value", "volume"],

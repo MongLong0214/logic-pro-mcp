@@ -342,6 +342,10 @@ enum SemanticOracleTable {
         .mixerSetSendModeVerified:
             "semantic oracle pending — occupied-send mode requires its own audited write-and-restore "
             + "recipe and independent readback oracle; a same-host checked-menu receipt is not independent qualification evidence",
+        .pluginsSetBypassVerified:
+            "semantic oracle pending — a bounded native insert-slot bypass round trip exists, "
+            + "but no audited qualification write-and-restore recipe or independent readback "
+            + "oracle exists; the handler's checkbox receipt is not independent qualification evidence",
         .pluginsSetEQBandVerified:
             "live 2026-08-30 evidence establishes the Channel EQ raw AXValue ranges and "
             + "one-step increment-walk behavior only; no end-to-end write/readback round "
