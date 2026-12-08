@@ -88,3 +88,13 @@ struct Issue1683IdlePIDLookupSpawnsNothingTests {
         #expect(spawns.all == [], "spawned \(spawns.all)")
     }
 }
+
+@Test("a pid that has exited does not count as a running Logic")
+func exitedPIDIsNotAlive() throws {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+    try process.run()
+    process.waitUntilExit()
+    #expect(ProcessUtils.pidIsAlive(getpid()))
+    #expect(!ProcessUtils.pidIsAlive(process.processIdentifier))
+}

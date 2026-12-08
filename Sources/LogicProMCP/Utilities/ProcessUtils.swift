@@ -525,7 +525,15 @@ enum ProcessUtils {
     /// Apple Event, no window list; safe to ask on every idle tick and before any read that
     /// would otherwise ask Logic over Apple Events.
     static func logicProcessPresent() -> Bool {
-        logicProApp() != nil || logicProcessExistsInProcessTable()
+        // A server that runs no run loop can keep a terminated Logic in NSRunningApplication's
+        // answer (measured: after quit the poll kept cycling and asking the document path), so
+        // the bundle-ID answer counts only while its pid is still in the kernel table.
+        if let pid = logicProApp()?.processIdentifier, pidIsAlive(pid) { return true }
+        return logicProcessExistsInProcessTable()
+    }
+
+    static func pidIsAlive(_ pid: pid_t) -> Bool {
+        pid > 0 && (kill(pid, 0) == 0 || errno == EPERM)
     }
 
     /// `pid executable-path` lines for every process this user can read, like `ps -axo pid=,comm=`.
