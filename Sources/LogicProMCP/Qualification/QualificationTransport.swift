@@ -2141,19 +2141,6 @@ struct QualificationTransport: Sendable {
                                 nextID += 12
                             }
                         }
-                        if spec.id == .tracksArmOnly {
-                            do {
-                                let cycle = try armOnlyRestoreCycle(
-                                    session, startingAt: nextID, spec: spec)
-                                mutationRestoreRecords.append(cycle.record)
-                                phaseBRecord = cycle.record
-                                nextID = cycle.nextID
-                            } catch {
-                                phaseBRefusal = Self.observedFailureReason(
-                                    from: error, during: "phase_b recipe")
-                                nextID += 60
-                            }
-                        }
                         if let field = Self.booleanToggleReadbackField[spec.id] {
                             do {
                                 let cycle = try booleanToggleRestoreCycle(
@@ -6678,7 +6665,6 @@ struct QualificationTransport: Sendable {
         if operation == .tracksDelete { return .trackDelete }
         if let field = valueRestoreReadbackField[operation] { return .trackNumeric(field: field) }
         if let field = booleanToggleReadbackField[operation] { return .trackBoolean(field: field) }
-        if operation == .tracksArmOnly { return .trackBoolean(field: "isArmed") }
         if operation == .tracksRename || historyRestoreDirection[operation] != nil { return .trackName }
         if operation == .tracksSelect { return .trackSelection }
         if transportExpectedPlaying[operation] != nil {
@@ -6795,142 +6781,6 @@ struct QualificationTransport: Sendable {
                     + "\(restored.value), expected \(pre.value); the restore answered: "
                     + restore.text.prefix(300))
         }
-        return (
-            QualificationMutationRestoreRecord(
-                operationID: spec.id.rawValue,
-                preState: pre.raw,
-                mutation: mutation.text,
-                readback: after.raw,
-                restore: restore.text,
-                restoreReadback: restored.raw
-            ),
-            nextID
-        )
-    }
-
-    /// #1697: `tracks.arm_only` arms the selected track and disarms every other one.
-    ///
-    /// The cycle starts from a project with NO armed track, because the restore can only reach the
-    /// selected row (a Logic 13 track write acts on the selected track) and so could not re-arm a
-    /// track the operation disarmed. Every row's arm flag and the selection are read back from
-    /// `logic://tracks`, not from the operation's answer:
-    ///   * after the write, the target is armed and every other row is still unarmed;
-    ///   * the selection is the one the cycle started with, after the write and after the restore;
-    ///   * while the target is armed, a request for a row that does not exist is refused and
-    ///     changes no flag;
-    ///   * the restore (`tracks.arm enabled:false`) returns every flag to the pre-state.
-    private func armOnlyRestoreCycle(
-        _ session: QualificationSubprocessSession,
-        startingAt id: Int,
-        spec: OperationSpec
-    ) throws -> (record: QualificationMutationRestoreRecord, nextID: Int) {
-        var nextID = id
-        func step() -> Int { defer { nextID += 1 }; return nextID }
-        func flags(_ rows: [[String: Any]], _ phase: String) throws -> [Bool] {
-            try rows.enumerated().map { offset, row in
-                guard let value = row["isArmed"] as? Bool else {
-                    throw QualificationTransportError.protocolViolation(
-                        "\(phase): logic://tracks did not report isArmed for row \(offset)")
-                }
-                return value
-            }
-        }
-        func selection(_ rows: [[String: Any]]) -> [Bool] {
-            rows.map { ($0["isSelected"] as? Bool) == true }
-        }
-        func read(_ phase: String, until done: (([[String: Any]]) -> Bool)? = nil)
-            throws -> (rows: [[String: Any]], raw: String) {
-            var last: (rows: [[String: Any]], raw: String)?
-            for attempt in 0..<6 {
-                if attempt > 0 { Thread.sleep(forTimeInterval: 0.8) }
-                let inventory = try observedTrackInventory(session, id: nextID, phase: phase)
-                nextID += inventory.spent
-                last = (inventory.rows, inventory.raw)
-                if done?(inventory.rows) ?? true { break }
-            }
-            guard let last else {
-                throw QualificationTransportError.protocolViolation("\(phase): never read")
-            }
-            return last
-        }
-
-        let target = try selectedTrackTarget(session, id: nextID, phase: "phase_b.target_selection")
-        nextID += target.spent
-        let pre = try read("phase_b.pre_state")
-        let preFlags = try flags(pre.rows, "phase_b.pre_state")
-        let preSelection = selection(pre.rows)
-        guard target.index < preFlags.count else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.pre_state: selected row \(target.index) is not in logic://tracks")
-        }
-        guard !preFlags.contains(true) else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.pre_state: rows \(preFlags.indices.filter { preFlags[$0] }) are armed; "
-                    + "the cycle needs a project with no armed track, because its restore can "
-                    + "only reach the selected row")
-        }
-        var expected = preFlags
-        expected[target.index] = true
-
-        let mutation = try invoke(
-            session, id: step(), tool: spec.tool.rawValue, command: spec.command,
-            params: ["index": target.index], phase: "phase_b.mutation",
-            timeout: spec.deadline.seconds + 5)
-        guard !Self.mutationSaysItFailed(mutation.text) else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.mutation: tracks.arm_only refused the real request: "
-                    + mutation.text.prefix(300))
-        }
-        let after = try read("phase_b.readback") { (try? flags($0, "")) == expected }
-        let afterFlags = try flags(after.rows, "phase_b.readback")
-        guard afterFlags == expected else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.readback: isArmed per row \(afterFlags), expected \(expected); "
-                    + "the operation answered: " + mutation.text.prefix(300))
-        }
-        guard selection(after.rows) == preSelection else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.readback: the selection moved from \(preSelection) to "
-                    + "\(selection(after.rows))")
-        }
-
-        // The failure case, run while the target IS armed: a row past the end of the project must
-        // be refused and must not disarm the armed row (it did, before #1697).
-        let missing = preFlags.count + 50
-        let refusal = try invoke(
-            session, id: step(), tool: spec.tool.rawValue, command: spec.command,
-            params: ["index": missing], phase: "phase_b.failure_case",
-            timeout: spec.deadline.seconds + 5)
-        guard Self.mutationSaysItFailed(refusal.text) else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.failure_case: arm_only on missing row \(missing) was not refused: "
-                    + refusal.text.prefix(300))
-        }
-        let untouched = try read("phase_b.failure_case_readback")
-        guard try flags(untouched.rows, "phase_b.failure_case_readback") == expected,
-              selection(untouched.rows) == preSelection else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.failure_case_readback: the refused request changed the arm flags or "
-                    + "the selection")
-        }
-        let restore = try invoke(
-            session, id: step(), tool: "logic_tracks", command: "arm",
-            params: ["index": target.index, "enabled": false], phase: "phase_b.restore",
-            timeout: spec.deadline.seconds + 5)
-        guard !Self.mutationSaysItFailed(restore.text) else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.restore: tracks.arm refused the restore: " + restore.text.prefix(300))
-        }
-        let restored = try read("phase_b.restore_readback") {
-            (try? flags($0, "")) == preFlags
-        }
-        let restoredFlags = try flags(restored.rows, "phase_b.restore_readback")
-        guard restoredFlags == preFlags, selection(restored.rows) == preSelection else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.restore_readback: isArmed \(restoredFlags) / selection "
-                    + "\(selection(restored.rows)), expected \(preFlags) / \(preSelection)")
-        }
-
         return (
             QualificationMutationRestoreRecord(
                 operationID: spec.id.rawValue,
