@@ -17,17 +17,22 @@
     "os": "macOS 26.3 (25D125)"
   },
   "reverify": {
-    "kind": "manual",
-    "command": "On a disposable copy of the R11 fixture, call logic_tracks create_audio, then logic_mixer insert_plugin with Gain, Sample Delay and Compressor (configuration set to the strip's mono menu leaf, confirmed true). Then, with a fresh server process for each call, call logic_plugins get_param_verified on phase_invert, gain, delay, phase_invert_left and threshold, and list Logic's windows after each reply.",
-    "expected": "All three inserts return State A. phase_invert, gain, delay and threshold return State A with editor_close_observed true. phase_invert_left returns State B. After every read, Logic's only window is the project's main window.",
-    "cost": "A disposable project copy; about 4 minutes per locale; no save."
+    "kind": "harness",
+    "command": "python3 Scripts/livekit/live_1417_mono_sample_delay_insert_and_reads.py <worktree> <head-sha>",
+    "expected": "1417/mono-sample-delay-inserts passes (Sample Delay insert answers State A) and 1417/mono-reads-close-their-editors passes; with the SmpleDly entry removed the first check fails with the v3.20.3 reading.",
+    "cost": "A release build and an open disposable project; about 2 minutes; adds one audio track, no save."
   },
   "depends": [
     "Sources/LogicProMCP/Channels/AccessibilityChannel+Plugins.swift:AccessibilityChannel.slotDisplayNames",
     "Sources/LogicProMCP/Channels/AccessibilityChannel+VerifiedPlugins.swift:AccessibilityChannel.closeEditorsOpenedByInsert"
   ],
-  "evidence": [],
-  "method": "Ran the v3.20.3 release binary and this branch's release build as stdio MCP clients against a copy of the R11 fixture, in ko, en and de. One setup server created a mono audio track and inserted the three plug-ins. Then each binary read five parameters, one fresh server per read. System Events listed Logic's windows after every reply.",
+  "evidence": [
+    "evidence/2026-12-09-issue-1417-mono-gain-sample-delay-reads.probe-before-ko.json",
+    "evidence/2026-12-09-issue-1417-mono-gain-sample-delay-reads.probe-ba-ko.json",
+    "evidence/2026-12-09-issue-1417-mono-gain-sample-delay-reads.probe-en.json",
+    "evidence/2026-12-09-issue-1417-mono-gain-sample-delay-reads.probe-de.json"
+  ],
+  "method": "Ran the v3.20.3 release binary and this branch's release build as stdio MCP clients against a copy of the R11 fixture, in ko, en and de. One setup server created a mono audio track and inserted the three plug-ins. Then each binary read five parameters, one fresh server per read. System Events listed Logic's windows after every reply. Before: published v3.20.3 binary, sha256 ac3cb9409fdd14e4fbb78733ac4532fe625aa9d011a45c62f257af3d4e4ac5e3. After: release build of branch fix/fix-1417 at ab0845e7, sha256 7b269c6ec3ee9dbaf0bb08460e24bba02f7edf3258e3300f1f91a8bb96a6dabb. probe-before-ko is the v3.20.3-only run (setup and reads); probe-ba-ko, probe-en and probe-de used the branch build for setup and both binaries for the reads. Each evidence file is the probe's raw output: every setup reply and every read reply with the window list taken after it.",
   "observations": [
     {
       "what": "v3.20.3 insert_plugin Sample Delay, ko",

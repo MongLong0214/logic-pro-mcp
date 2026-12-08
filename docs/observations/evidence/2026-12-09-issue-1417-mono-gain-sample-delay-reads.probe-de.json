@@ -1,0 +1,872 @@
+{
+ "fixture": "/Users/isaac/.hermes/cache/logic-cto/bugs/1417/F1417-sw.logicx",
+ "setup": {
+  "create_audio": {
+   "dialog_confirmation_attempted": false,
+   "menu_clicked": "Neue Audiospur",
+   "observed_delta": 1,
+   "observed_track_index": 3,
+   "observed_track_name": "Audio 3",
+   "observed_track_type": "audio",
+   "requested_delta": 1,
+   "requested_track_type": "audio",
+   "state": "A",
+   "success": true,
+   "trace_id": "lpmcp_C3F6BC95-AE25-4A34-AFD9-F50E87B529E3",
+   "track_count_after": 5,
+   "track_count_before": 4,
+   "track_type_verification_source": "inspector_channel_strip",
+   "verification_source": "track_count_delta",
+   "verified": true
+  },
+  "Gain inventory": {
+   "complete": true,
+   "hc_schema": 2,
+   "mixer_reveal_attempted": false,
+   "mixer_reveal_strategies": [],
+   "mixer_strip_index": 3,
+   "operation": "logic_plugins.get_inventory",
+   "plugins": [
+    {
+     "bypassed": null,
+     "insert": 0,
+     "name": null,
+     "occupied": false,
+     "plugin_id": null,
+     "plugin_insert_ref": "ins_AEB08816-887E-4D10-9163-114195113311",
+     "read_status": "empty"
+    },
+    {
+     "bypassed": null,
+     "insert": 1,
+     "name": null,
+     "occupied": false,
+     "plugin_id": null,
+     "plugin_insert_ref": "ins_12D0A2C4-24B9-4A6A-B415-509562976EC4",
+     "read_status": "empty"
+    },
+    {
+     "bypassed": null,
+     "insert": 2,
+     "name": null,
+     "occupied": false,
+     "plugin_id": null,
+     "plugin_insert_ref": "ins_A36E5F2C-9EF9-4E0E-8798-5D98D523ED39",
+     "read_status": "empty"
+    }
+   ],
+   "plugins_fetched_at": "2026-12-08T15:41:03.176Z",
+   "plugins_source": "ax",
+   "plugins_unknown_reason": null,
+   "project_file_path": "/Users/isaac/.hermes/cache/logic-cto/bugs/1417/F1417-sw.logicx",
+   "project_name": "F1417-sw",
+   "project_ref": "prj_76EB3967-21D9-416E-A72F-FA288D761FFD",
+   "state": "A",
+   "success": true,
+   "track": 3,
+   "track_name": "Audio 3",
+   "verified": true
+  },
+  "Gain": {
+   "menu_leaf_chosen": "Mono",
+   "observed_plugin_name": "Gain",
+   "plugin_name": "Gain",
+   "post_insert_editor_cleanup_observed": true,
+   "post_insert_editor_close_attempts": 1,
+   "post_insert_editor_windows_closed": true,
+   "post_insert_editor_windows_opened": 1,
+   "post_insert_editor_windows_owned": 1,
+   "post_insert_focus_baseline_read": true,
+   "post_insert_focus_restore_attempted": false,
+   "post_insert_focus_restored": true,
+   "post_insert_main_window_focused": true,
+   "post_insert_unowned_windows_left_open": 0,
+   "preexisting_slots_unchanged": true,
+   "slot": 0,
+   "slots_after": [
+    "Gain",
+    null,
+    null
+   ],
+   "slots_before": [
+    null,
+    null,
+    null
+   ],
+   "state": "A",
+   "success": true,
+   "trace_id": "lpmcp_5084132E-5015-46C9-A456-D6264DCB4105",
+   "track": 3,
+   "verified": true,
+   "verify_source": "ax_plugin_slot"
+  },
+  "Gain windows": "F1417-sw - Spuren",
+  "Sample Delay inventory": {
+   "complete": true,
+   "hc_schema": 2,
+   "mixer_reveal_attempted": false,
+   "mixer_reveal_strategies": [],
+   "mixer_strip_index": 3,
+   "operation": "logic_plugins.get_inventory",
+   "plugins": [
+    {
+     "bypassed": false,
+     "insert": 0,
+     "name": "Gain",
+     "occupied": true,
+     "plugin_id": "logic.stock.effect.gain",
+     "plugin_insert_ref": "ins_104C2B9C-7C4F-4CE1-81D6-64EF2648384F",
+     "read_status": "ok"
+    },
+    {
+     "bypassed": null,
+     "insert": 1,
+     "name": null,
+     "occupied": false,
+     "plugin_id": null,
+     "plugin_insert_ref": "ins_4C791077-6DFF-4FA9-92CF-C825125DA6D4",
+     "read_status": "empty"
+    },
+    {
+     "bypassed": null,
+     "insert": 2,
+     "name": null,
+     "occupied": false,
+     "plugin_id": null,
+     "plugin_insert_ref": "ins_B61F7A90-DAA1-44AC-912B-DB5FAFDD6697",
+     "read_status": "empty"
+    }
+   ],
+   "plugins_fetched_at": "2026-12-08T15:41:08.595Z",
+   "plugins_source": "ax",
+   "plugins_unknown_reason": null,
+   "project_file_path": "/Users/isaac/.hermes/cache/logic-cto/bugs/1417/F1417-sw.logicx",
+   "project_name": "F1417-sw",
+   "project_ref": "prj_F1138882-67D0-4559-970D-B14ABF574110",
+   "state": "A",
+   "success": true,
+   "track": 3,
+   "track_name": "Audio 3",
+   "verified": true
+  },
+  "Sample Delay": {
+   "menu_leaf_chosen": "Mono",
+   "observed_plugin_name": "SmpleDly",
+   "plugin_name": "Sample Delay",
+   "post_insert_editor_cleanup_observed": true,
+   "post_insert_editor_close_attempts": 1,
+   "post_insert_editor_windows_closed": true,
+   "post_insert_editor_windows_opened": 1,
+   "post_insert_editor_windows_owned": 1,
+   "post_insert_focus_baseline_read": true,
+   "post_insert_focus_restore_attempted": false,
+   "post_insert_focus_restored": true,
+   "post_insert_main_window_focused": true,
+   "post_insert_unowned_windows_left_open": 0,
+   "preexisting_slots_unchanged": true,
+   "slot": 1,
+   "slots_after": [
+    "Gain",
+    "SmpleDly",
+    null
+   ],
+   "slots_before": [
+    "Gain",
+    null,
+    null
+   ],
+   "state": "A",
+   "success": true,
+   "trace_id": "lpmcp_DABA00B5-E6E6-4B3A-9F6A-E13B96F7427A",
+   "track": 3,
+   "verified": true,
+   "verify_source": "ax_plugin_slot"
+  },
+  "Sample Delay windows": "F1417-sw - Spuren",
+  "Compressor inventory": {
+   "complete": true,
+   "hc_schema": 2,
+   "mixer_reveal_attempted": false,
+   "mixer_reveal_strategies": [],
+   "mixer_strip_index": 3,
+   "operation": "logic_plugins.get_inventory",
+   "plugins": [
+    {
+     "bypassed": false,
+     "insert": 0,
+     "name": "Gain",
+     "occupied": true,
+     "plugin_id": "logic.stock.effect.gain",
+     "plugin_insert_ref": "ins_26018329-3AF4-4268-9F7E-CF1AEBD3137C",
+     "read_status": "ok"
+    },
+    {
+     "bypassed": false,
+     "insert": 1,
+     "name": "SmpleDly",
+     "occupied": true,
+     "plugin_id": "logic.stock.effect.sample_delay",
+     "plugin_insert_ref": "ins_60AC6625-BEB8-425D-AD14-81194736B23E",
+     "read_status": "ok"
+    },
+    {
+     "bypassed": null,
+     "insert": 2,
+     "name": null,
+     "occupied": false,
+     "plugin_id": null,
+     "plugin_insert_ref": "ins_6D82C48D-92EC-4669-A071-56487986C37A",
+     "read_status": "empty"
+    }
+   ],
+   "plugins_fetched_at": "2026-12-08T15:41:14.175Z",
+   "plugins_source": "ax",
+   "plugins_unknown_reason": null,
+   "project_file_path": "/Users/isaac/.hermes/cache/logic-cto/bugs/1417/F1417-sw.logicx",
+   "project_name": "F1417-sw",
+   "project_ref": "prj_E0F9E321-EF48-49D7-9E5E-9EC886A8B484",
+   "state": "A",
+   "success": true,
+   "track": 3,
+   "track_name": "Audio 3",
+   "verified": true
+  },
+  "Compressor": {
+   "menu_leaf_chosen": "Mono",
+   "observed_plugin_name": "Compressor",
+   "plugin_name": "Compressor",
+   "post_insert_editor_cleanup_observed": true,
+   "post_insert_editor_close_attempts": 1,
+   "post_insert_editor_windows_closed": true,
+   "post_insert_editor_windows_opened": 1,
+   "post_insert_editor_windows_owned": 1,
+   "post_insert_focus_baseline_read": true,
+   "post_insert_focus_restore_attempted": false,
+   "post_insert_focus_restored": true,
+   "post_insert_main_window_focused": true,
+   "post_insert_unowned_windows_left_open": 0,
+   "preexisting_slots_unchanged": true,
+   "slot": 2,
+   "slots_after": [
+    "Gain",
+    "SmpleDly",
+    "Compressor"
+   ],
+   "slots_before": [
+    "Gain",
+    "SmpleDly",
+    null
+   ],
+   "state": "A",
+   "success": true,
+   "trace_id": "lpmcp_AE37055B-1F97-4B27-90BD-ED50A6DD27DA",
+   "track": 3,
+   "verified": true,
+   "verify_source": "ax_plugin_slot"
+  },
+  "Compressor windows": "F1417-sw - Spuren",
+  "stop": {
+   "pid": 78417,
+   "steps": [
+    {
+     "step": "close_stdin",
+     "exited": true,
+     "returncode": 0
+    }
+   ],
+   "returncode": 0,
+   "pid_gone": true,
+   "reader_finished": true
+  }
+ },
+ "reads": [
+  {
+   "binary": "/Users/isaac/.hermes/cache/logic-cto/bugs/1417/LogicProMCP-before",
+   "plugin": "logic.stock.effect.gain",
+   "param": "phase_invert",
+   "inventory_row": [
+    {
+     "bypassed": false,
+     "insert": 0,
+     "name": "Gain",
+     "occupied": true,
+     "plugin_id": "logic.stock.effect.gain",
+     "plugin_insert_ref": "ins_66A86022-F7DF-4E5C-9C1C-E0BA7F9C1653",
+     "read_status": "ok"
+    }
+   ],
+   "reply": {
+    "display_read_status": "read",
+    "editor_close_attempted": true,
+    "editor_close_observed": true,
+    "hc_schema": 2,
+    "observation_scope": "current_insert_parameter",
+    "observed_display": "Norm",
+    "observed_raw": false,
+    "opener_action_attempted": true,
+    "operation": "logic_plugins.get_param_verified",
+    "param": "phase_invert",
+    "parameter_read_status": "read",
+    "plugin_view_restore_attempted": true,
+    "plugin_view_restore_observed": true,
+    "raw_unit": "boolean",
+    "state": "A",
+    "success": true,
+    "target_fingerprint": "3:7:Audio 3|insert=0|plugin=logic.stock.effect.gain",
+    "target_identity": {
+     "insert": 0,
+     "plugin_id": "logic.stock.effect.gain",
+     "track_index": 3
+    },
+    "target_ref": "ins_66A86022-F7DF-4E5C-9C1C-E0BA7F9C1653",
+    "verified": true,
+    "verify_source": "ax_plugin_window",
+    "write_attempted": false
+   },
+   "windows_after": "F1417-sw - Spuren",
+   "stop": {
+    "pid": 82134,
+    "steps": [
+     {
+      "step": "close_stdin",
+      "exited": true,
+      "returncode": 0
+     }
+    ],
+    "returncode": 0,
+    "pid_gone": true,
+    "reader_finished": true
+   }
+  },
+  {
+   "binary": "/Users/isaac/.hermes/cache/logic-cto/bugs/1417/LogicProMCP-before",
+   "plugin": "logic.stock.effect.gain",
+   "param": "gain",
+   "inventory_row": [
+    {
+     "bypassed": false,
+     "insert": 0,
+     "name": "Gain",
+     "occupied": true,
+     "plugin_id": "logic.stock.effect.gain",
+     "plugin_insert_ref": "ins_37E80264-73AE-426C-8ECB-BD2C89579936",
+     "read_status": "ok"
+    }
+   ],
+   "reply": {
+    "display_read_status": "read",
+    "editor_close_attempted": true,
+    "editor_close_observed": true,
+    "hc_schema": 2,
+    "observation_scope": "current_insert_parameter",
+    "observed_display": "0.0 dB",
+    "observed_raw": 960,
+    "opener_action_attempted": true,
+    "operation": "logic_plugins.get_param_verified",
+    "param": "gain",
+    "parameter_read_status": "read",
+    "plugin_view_restore_attempted": true,
+    "plugin_view_restore_observed": true,
+    "raw_unit": "raw_ax_value",
+    "state": "A",
+    "success": true,
+    "target_fingerprint": "3:7:Audio 3|insert=0|plugin=logic.stock.effect.gain",
+    "target_identity": {
+     "insert": 0,
+     "plugin_id": "logic.stock.effect.gain",
+     "track_index": 3
+    },
+    "target_ref": "ins_37E80264-73AE-426C-8ECB-BD2C89579936",
+    "verified": true,
+    "verify_source": "ax_plugin_window",
+    "write_attempted": false
+   },
+   "windows_after": "F1417-sw - Spuren",
+   "stop": {
+    "pid": 83369,
+    "steps": [
+     {
+      "step": "close_stdin",
+      "exited": true,
+      "returncode": 0
+     }
+    ],
+    "returncode": 0,
+    "pid_gone": true,
+    "reader_finished": true
+   }
+  },
+  {
+   "binary": "/Users/isaac/.hermes/cache/logic-cto/bugs/1417/LogicProMCP-before",
+   "plugin": "logic.stock.effect.sample_delay",
+   "param": "delay",
+   "inventory_row": [
+    {
+     "bypassed": false,
+     "insert": 1,
+     "name": "SmpleDly",
+     "occupied": true,
+     "plugin_id": "logic.stock.effect.sample_delay",
+     "plugin_insert_ref": "ins_49DE3374-DAD7-454E-A47D-1CFD837F45FB",
+     "read_status": "ok"
+    }
+   ],
+   "reply": {
+    "display_read_status": "read",
+    "editor_close_attempted": true,
+    "editor_close_observed": true,
+    "hc_schema": 2,
+    "observation_scope": "current_insert_parameter",
+    "observed_display": "0 samples",
+    "observed_raw": 0,
+    "opener_action_attempted": true,
+    "operation": "logic_plugins.get_param_verified",
+    "param": "delay",
+    "parameter_read_status": "read",
+    "plugin_view_restore_attempted": true,
+    "plugin_view_restore_observed": true,
+    "raw_unit": "samples",
+    "state": "A",
+    "success": true,
+    "target_fingerprint": "3:7:Audio 3|insert=1|plugin=logic.stock.effect.sample_delay",
+    "target_identity": {
+     "insert": 1,
+     "plugin_id": "logic.stock.effect.sample_delay",
+     "track_index": 3
+    },
+    "target_ref": "ins_49DE3374-DAD7-454E-A47D-1CFD837F45FB",
+    "verified": true,
+    "verify_source": "ax_plugin_window",
+    "write_attempted": false
+   },
+   "windows_after": "F1417-sw - Spuren",
+   "stop": {
+    "pid": 84635,
+    "steps": [
+     {
+      "step": "close_stdin",
+      "exited": true,
+      "returncode": 0
+     }
+    ],
+    "returncode": 0,
+    "pid_gone": true,
+    "reader_finished": true
+   }
+  },
+  {
+   "binary": "/Users/isaac/.hermes/cache/logic-cto/bugs/1417/LogicProMCP-before",
+   "plugin": "logic.stock.effect.gain",
+   "param": "phase_invert_left",
+   "inventory_row": [
+    {
+     "bypassed": false,
+     "insert": 0,
+     "name": "Gain",
+     "occupied": true,
+     "plugin_id": "logic.stock.effect.gain",
+     "plugin_insert_ref": "ins_E4573029-A1DF-412F-B206-3EB3E7762614",
+     "read_status": "ok"
+    }
+   ],
+   "reply": {
+    "editor_close_attempted": true,
+    "editor_close_observed": true,
+    "hc_schema": 2,
+    "observation_scope": "current_insert_parameter",
+    "opener_action_attempted": true,
+    "operation": "logic_plugins.get_param_verified",
+    "param": "phase_invert_left",
+    "parameter_read_status": "rowLabelNotFound",
+    "plugin_view_restore_attempted": true,
+    "plugin_view_restore_observed": true,
+    "raw_unit": "boolean",
+    "reason": "readback_unavailable",
+    "state": "B",
+    "success": true,
+    "target_identity": {
+     "insert": 0,
+     "plugin_id": "logic.stock.effect.gain",
+     "track_index": 3
+    },
+    "verified": false,
+    "verify_source": "ax_plugin_window",
+    "write_attempted": false
+   },
+   "windows_after": "F1417-sw - Spuren",
+   "stop": {
+    "pid": 85879,
+    "steps": [
+     {
+      "step": "close_stdin",
+      "exited": true,
+      "returncode": 0
+     }
+    ],
+    "returncode": 0,
+    "pid_gone": true,
+    "reader_finished": true
+   }
+  },
+  {
+   "binary": "/Users/isaac/.hermes/cache/logic-cto/bugs/1417/LogicProMCP-before",
+   "plugin": "logic.stock.effect.compressor",
+   "param": "threshold",
+   "inventory_row": [
+    {
+     "bypassed": false,
+     "insert": 2,
+     "name": "Compressor",
+     "occupied": true,
+     "plugin_id": "logic.stock.effect.compressor",
+     "plugin_insert_ref": "ins_E5DE75F6-1952-4576-B073-33CB918F8AA8",
+     "read_status": "ok"
+    }
+   ],
+   "reply": {
+    "display_read_status": "read",
+    "editor_close_attempted": true,
+    "editor_close_observed": true,
+    "hc_schema": 2,
+    "observation_scope": "current_insert_parameter",
+    "observed_display": "60 %",
+    "observed_raw": 60,
+    "opener_action_attempted": true,
+    "operation": "logic_plugins.get_param_verified",
+    "param": "threshold",
+    "parameter_read_status": "read",
+    "plugin_view_restore_attempted": false,
+    "plugin_view_restore_observed": true,
+    "raw_unit": "normalized",
+    "state": "A",
+    "success": true,
+    "target_fingerprint": "3:7:Audio 3|insert=2|plugin=logic.stock.effect.compressor",
+    "target_identity": {
+     "insert": 2,
+     "plugin_id": "logic.stock.effect.compressor",
+     "track_index": 3
+    },
+    "target_ref": "ins_E5DE75F6-1952-4576-B073-33CB918F8AA8",
+    "verified": true,
+    "verify_source": "ax_plugin_window",
+    "write_attempted": false
+   },
+   "windows_after": "F1417-sw - Spuren",
+   "stop": {
+    "pid": 86894,
+    "steps": [
+     {
+      "step": "close_stdin",
+      "exited": true,
+      "returncode": 0
+     }
+    ],
+    "returncode": 0,
+    "pid_gone": true,
+    "reader_finished": true
+   }
+  },
+  {
+   "binary": "/Users/isaac/.hermes/cache/logic-cto/bugs/1417/LogicProMCP-after",
+   "plugin": "logic.stock.effect.gain",
+   "param": "phase_invert",
+   "inventory_row": [
+    {
+     "bypassed": false,
+     "insert": 0,
+     "name": "Gain",
+     "occupied": true,
+     "plugin_id": "logic.stock.effect.gain",
+     "plugin_insert_ref": "ins_99E7B01A-8242-4EBC-9164-DE3C84F92080",
+     "read_status": "ok"
+    }
+   ],
+   "reply": {
+    "display_read_status": "read",
+    "editor_close_attempted": true,
+    "editor_close_observed": true,
+    "hc_schema": 2,
+    "observation_scope": "current_insert_parameter",
+    "observed_display": "Norm",
+    "observed_raw": false,
+    "opener_action_attempted": true,
+    "operation": "logic_plugins.get_param_verified",
+    "param": "phase_invert",
+    "parameter_read_status": "read",
+    "plugin_view_restore_attempted": true,
+    "plugin_view_restore_observed": true,
+    "raw_unit": "boolean",
+    "state": "A",
+    "success": true,
+    "target_fingerprint": "3:7:Audio 3|insert=0|plugin=logic.stock.effect.gain",
+    "target_identity": {
+     "insert": 0,
+     "plugin_id": "logic.stock.effect.gain",
+     "track_index": 3
+    },
+    "target_ref": "ins_99E7B01A-8242-4EBC-9164-DE3C84F92080",
+    "verified": true,
+    "verify_source": "ax_plugin_window",
+    "write_attempted": false
+   },
+   "windows_after": "F1417-sw - Spuren",
+   "stop": {
+    "pid": 87696,
+    "steps": [
+     {
+      "step": "close_stdin",
+      "exited": true,
+      "returncode": 0
+     }
+    ],
+    "returncode": 0,
+    "pid_gone": true,
+    "reader_finished": true
+   }
+  },
+  {
+   "binary": "/Users/isaac/.hermes/cache/logic-cto/bugs/1417/LogicProMCP-after",
+   "plugin": "logic.stock.effect.gain",
+   "param": "gain",
+   "inventory_row": [
+    {
+     "bypassed": false,
+     "insert": 0,
+     "name": "Gain",
+     "occupied": true,
+     "plugin_id": "logic.stock.effect.gain",
+     "plugin_insert_ref": "ins_3D4BC237-6FF5-4B52-AAB5-37BB9996C873",
+     "read_status": "ok"
+    }
+   ],
+   "reply": {
+    "display_read_status": "read",
+    "editor_close_attempted": true,
+    "editor_close_observed": true,
+    "hc_schema": 2,
+    "observation_scope": "current_insert_parameter",
+    "observed_display": "0.0 dB",
+    "observed_raw": 960,
+    "opener_action_attempted": true,
+    "operation": "logic_plugins.get_param_verified",
+    "param": "gain",
+    "parameter_read_status": "read",
+    "plugin_view_restore_attempted": true,
+    "plugin_view_restore_observed": true,
+    "raw_unit": "raw_ax_value",
+    "state": "A",
+    "success": true,
+    "target_fingerprint": "3:7:Audio 3|insert=0|plugin=logic.stock.effect.gain",
+    "target_identity": {
+     "insert": 0,
+     "plugin_id": "logic.stock.effect.gain",
+     "track_index": 3
+    },
+    "target_ref": "ins_3D4BC237-6FF5-4B52-AAB5-37BB9996C873",
+    "verified": true,
+    "verify_source": "ax_plugin_window",
+    "write_attempted": false
+   },
+   "windows_after": "F1417-sw - Spuren",
+   "stop": {
+    "pid": 89198,
+    "steps": [
+     {
+      "step": "close_stdin",
+      "exited": true,
+      "returncode": 0
+     }
+    ],
+    "returncode": 0,
+    "pid_gone": true,
+    "reader_finished": true
+   }
+  },
+  {
+   "binary": "/Users/isaac/.hermes/cache/logic-cto/bugs/1417/LogicProMCP-after",
+   "plugin": "logic.stock.effect.sample_delay",
+   "param": "delay",
+   "inventory_row": [
+    {
+     "bypassed": false,
+     "insert": 1,
+     "name": "SmpleDly",
+     "occupied": true,
+     "plugin_id": "logic.stock.effect.sample_delay",
+     "plugin_insert_ref": "ins_04B10D55-940D-4218-968F-EE4DBC814CE5",
+     "read_status": "ok"
+    }
+   ],
+   "reply": {
+    "display_read_status": "read",
+    "editor_close_attempted": true,
+    "editor_close_observed": true,
+    "hc_schema": 2,
+    "observation_scope": "current_insert_parameter",
+    "observed_display": "0 samples",
+    "observed_raw": 0,
+    "opener_action_attempted": true,
+    "operation": "logic_plugins.get_param_verified",
+    "param": "delay",
+    "parameter_read_status": "read",
+    "plugin_view_restore_attempted": true,
+    "plugin_view_restore_observed": true,
+    "raw_unit": "samples",
+    "state": "A",
+    "success": true,
+    "target_fingerprint": "3:7:Audio 3|insert=1|plugin=logic.stock.effect.sample_delay",
+    "target_identity": {
+     "insert": 1,
+     "plugin_id": "logic.stock.effect.sample_delay",
+     "track_index": 3
+    },
+    "target_ref": "ins_04B10D55-940D-4218-968F-EE4DBC814CE5",
+    "verified": true,
+    "verify_source": "ax_plugin_window",
+    "write_attempted": false
+   },
+   "windows_after": "F1417-sw - Spuren",
+   "stop": {
+    "pid": 90376,
+    "steps": [
+     {
+      "step": "close_stdin",
+      "exited": true,
+      "returncode": 0
+     }
+    ],
+    "returncode": 0,
+    "pid_gone": true,
+    "reader_finished": true
+   }
+  },
+  {
+   "binary": "/Users/isaac/.hermes/cache/logic-cto/bugs/1417/LogicProMCP-after",
+   "plugin": "logic.stock.effect.gain",
+   "param": "phase_invert_left",
+   "inventory_row": [
+    {
+     "bypassed": false,
+     "insert": 0,
+     "name": "Gain",
+     "occupied": true,
+     "plugin_id": "logic.stock.effect.gain",
+     "plugin_insert_ref": "ins_072B4AB7-71D3-411F-B995-377ACD462A7B",
+     "read_status": "ok"
+    }
+   ],
+   "reply": {
+    "editor_close_attempted": true,
+    "editor_close_observed": true,
+    "hc_schema": 2,
+    "observation_scope": "current_insert_parameter",
+    "opener_action_attempted": true,
+    "operation": "logic_plugins.get_param_verified",
+    "param": "phase_invert_left",
+    "parameter_read_status": "rowLabelNotFound",
+    "plugin_view_restore_attempted": true,
+    "plugin_view_restore_observed": true,
+    "raw_unit": "boolean",
+    "reason": "readback_unavailable",
+    "state": "B",
+    "success": true,
+    "target_identity": {
+     "insert": 0,
+     "plugin_id": "logic.stock.effect.gain",
+     "track_index": 3
+    },
+    "verified": false,
+    "verify_source": "ax_plugin_window",
+    "write_attempted": false
+   },
+   "windows_after": "F1417-sw - Spuren",
+   "stop": {
+    "pid": 91985,
+    "steps": [
+     {
+      "step": "close_stdin",
+      "exited": true,
+      "returncode": 0
+     }
+    ],
+    "returncode": 0,
+    "pid_gone": true,
+    "reader_finished": true
+   }
+  },
+  {
+   "binary": "/Users/isaac/.hermes/cache/logic-cto/bugs/1417/LogicProMCP-after",
+   "plugin": "logic.stock.effect.compressor",
+   "param": "threshold",
+   "inventory_row": [
+    {
+     "bypassed": false,
+     "insert": 2,
+     "name": "Compressor",
+     "occupied": true,
+     "plugin_id": "logic.stock.effect.compressor",
+     "plugin_insert_ref": "ins_7D0C3588-739D-4D5F-B468-F7D8EE1EAACB",
+     "read_status": "ok"
+    }
+   ],
+   "reply": {
+    "display_read_status": "read",
+    "editor_close_attempted": true,
+    "editor_close_observed": true,
+    "hc_schema": 2,
+    "observation_scope": "current_insert_parameter",
+    "observed_display": "60 %",
+    "observed_raw": 60,
+    "opener_action_attempted": true,
+    "operation": "logic_plugins.get_param_verified",
+    "param": "threshold",
+    "parameter_read_status": "read",
+    "plugin_view_restore_attempted": false,
+    "plugin_view_restore_observed": true,
+    "raw_unit": "normalized",
+    "state": "A",
+    "success": true,
+    "target_fingerprint": "3:7:Audio 3|insert=2|plugin=logic.stock.effect.compressor",
+    "target_identity": {
+     "insert": 2,
+     "plugin_id": "logic.stock.effect.compressor",
+     "track_index": 3
+    },
+    "target_ref": "ins_7D0C3588-739D-4D5F-B468-F7D8EE1EAACB",
+    "verified": true,
+    "verify_source": "ax_plugin_window",
+    "write_attempted": false
+   },
+   "windows_after": "F1417-sw - Spuren",
+   "stop": {
+    "pid": 92427,
+    "steps": [
+     {
+      "step": "close_stdin",
+      "exited": true,
+      "returncode": 0
+     }
+    ],
+    "returncode": 0,
+    "pid_gone": true,
+    "reader_finished": true
+   }
+  }
+ ],
+ "project_path": "/Users/isaac/.hermes/cache/logic-cto/bugs/1417/F1417-sw.logicx",
+ "track": {
+  "automationMode": "off",
+  "id": 3,
+  "is_stack_header": false,
+  "isArmed": false,
+  "isInputMonitoring": false,
+  "isMuted": false,
+  "isSelected": true,
+  "isSoloed": false,
+  "name": "Audio 3",
+  "pan": 0.007874015748031496,
+  "track_ref": "trk_A3E8A3FF-48F2-48B2-BA6B-E912C3BB8493",
+  "type": "unknown",
+  "volume": 0
+ }
+}
