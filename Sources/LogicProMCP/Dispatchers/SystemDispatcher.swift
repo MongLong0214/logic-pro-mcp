@@ -362,8 +362,12 @@ struct SystemDispatcher: OperationTraceDispatching {
             Diagnostics, help, and saga coordination for the Logic Pro MCP server. \
             Commands: health, permissions, refresh_cache, export_support_bundle, saga_preflight, \
             saga_execute, saga_status, saga_cancel, list_recent_traces, get_trace, clear_traces, \
-            setup_arm_key, setup_midi_key_commands, setup_control_surface, help. \
+            setup_arm_key, setup_midi_key_commands, setup_control_surface, dialog_state, dialog_respond, help. \
             Params by command: \
+            dialog_state -> {} (the open modal: owner, title, message, buttons with role default/cancel/destructive \
+            from AX and the label Logic shows, plus a single-use dialog_ref); \
+            dialog_respond -> { dialog_ref: String, button: String, confirm?: Bool } (button is a role or a label; \
+            refused as stale unless the same dialog is still open; destructive buttons need confirm: true); \
             help -> { category: String } (returns full param docs for a dispatcher); \
             refresh_cache -> {} (force AX re-poll); \
             list_recent_traces -> { limit?: Int }; \
@@ -1788,6 +1792,14 @@ struct SystemDispatcher: OperationTraceDispatching {
                         extras: extras
                     ))
             }
+            return await finalizeTrace(result, traceID: traceID)
+
+        case "dialog_state":
+            return ClientDialogCommands.state()
+
+        case "dialog_respond":
+            let traceID = await startTraceIfEnabled(command: command)
+            let result = await ClientDialogCommands.respond(params: params)
             return await finalizeTrace(result, traceID: traceID)
 
         case "help":
