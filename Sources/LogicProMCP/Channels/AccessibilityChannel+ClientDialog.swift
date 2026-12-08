@@ -5,28 +5,33 @@ import MCP
 /// #1696: `system.dialog_state` reads the modal Logic is showing; `system.dialog_respond` presses one
 /// of its buttons, but only on the exact dialog a `dialog_ref` was issued for.
 ///
-/// The dialog is found by `clientDialogLookup`, the reconciler's own sheet and top-level scans, and
-/// identified by its AX element as `acknowledgeTopLevelAlert` does. Button roles come from the
-/// dialog's `AXDefaultButton` and `AXCancelButton` attributes, never from label text, so they read the
-/// same in every Logic locale. AX has no attribute that marks a button destructive, so every button
-/// that is neither the default nor the cancel button is reported `destructive` and needs
-/// `confirm: true`: a Save / Don't Save / Cancel sheet then needs confirm for exactly Don't Save.
+/// The dialog comes from `clientDialogScan`, which uses the reconciler's own sheet and top-level
+/// scans. A ref is bound to the dialog element, the window it belongs to and each button element
+/// (all by `CFEqual`), plus the title, message and labels. Roles come from the dialog's
+/// `AXDefaultButton` and `AXCancelButton` attributes, never from label text, so they read the same in
+/// every Logic locale. A role says which control is the default; it says nothing about what pressing
+/// it does, so every button except the AX cancel button needs `confirm: true`.
 extension AccessibilityChannel {
 
     enum ClientDialogButtonRole: String, Sendable {
         case `default`
         case cancel
-        case destructive
+        case other
     }
 
     struct ClientDialogButton {
         let element: AXUIElement
         let label: String
         let role: ClientDialogButtonRole
+
+        /// Only the cancel button is known not to act; everything else needs explicit consent.
+        var requiresConfirm: Bool { role != .cancel }
     }
 
     struct ClientDialogSnapshot {
         let element: AXUIElement
+        /// The window the sheet is attached to, or the modal window itself.
+        let host: AXUIElement
         /// `sheet` or `window`.
         let owner: String
         /// Title of the window a sheet is attached to; empty for a top-level dialog.
@@ -35,9 +40,8 @@ extension AccessibilityChannel {
         let message: String
         let buttons: [ClientDialogButton]
 
-        /// What a `dialog_ref` is bound to besides the element itself.
         var contentKey: [String] {
-            [owner, title, message] + buttons.map { "\($0.role.rawValue)\u{1F}\($0.label)" }
+            [owner, ownerWindowTitle, title, message] + buttons.map { "\($0.role.rawValue)\u{1F}\($0.label)" }
         }
     }
 
@@ -48,20 +52,17 @@ extension AccessibilityChannel {
     }
 
     static func readClientDialog(runtime: AXLogicProElements.Runtime = .production) -> ClientDialogRead {
-        let element: AXUIElement
-        let owner: String
-        switch clientDialogLookup(runtime: runtime) {
-        case .none:
-            return .none
-        case .unreadable(let failure):
-            return .unreadable(failure.wireReason)
-        case .sheet(let sheet):
-            element = sheet
-            owner = "sheet"
-        case .window(let window):
-            element = window
-            owner = "window"
-        }
+        let scan = clientDialogScan(runtime: runtime)
+        if case .unreadable(let failure) = scan { return .unreadable(failure.wireReason) }
+        guard let candidate = scan.current else { return .none }
+        return readClientDialog(candidate, runtime: runtime)
+    }
+
+    static func readClientDialog(
+        _ candidate: ClientDialogCandidate,
+        runtime: AXLogicProElements.Runtime
+    ) -> ClientDialogRead {
+        let element = candidate.element
         let ax = runtime.ax
         let buttons: [(element: AXUIElement, title: String)]
         switch AXLogicProElements.titledButtonsRead(of: element, runtime: ax) {
@@ -76,28 +77,33 @@ extension AccessibilityChannel {
         guard let texts = staticTexts(of: element, depth: 0, runtime: ax) else {
             return .unreadable("dialog_text_unreadable")
         }
+        guard let title = text(element, kAXTitleAttribute as String, ax) else {
+            return .unreadable("dialog_title_unreadable")
+        }
+        var ownerWindowTitle = ""
+        if candidate.isSheet {
+            guard let hostTitle = text(candidate.host, kAXTitleAttribute as String, ax) else {
+                return .unreadable("dialog_owner_title_unreadable")
+            }
+            ownerWindowTitle = hostTitle
+        }
         let classified = buttons.map { button -> ClientDialogButton in
             let role: ClientDialogButtonRole
-            if let defaultButton, CFEqual(defaultButton, button.element) {
-                role = .default
-            } else if let cancelButton, CFEqual(cancelButton, button.element) {
+            if let cancelButton, CFEqual(cancelButton, button.element) {
                 role = .cancel
+            } else if let defaultButton, CFEqual(defaultButton, button.element) {
+                role = .default
             } else {
-                role = .destructive
+                role = .other
             }
             return ClientDialogButton(element: button.element, label: button.title, role: role)
         }
-        var ownerWindowTitle = ""
-        if owner == "sheet",
-           let parent: AXUIElement = AXHelpers.getAttribute(element, kAXParentAttribute as String, runtime: ax) {
-            ownerWindowTitle = (AXHelpers.getTitle(parent, runtime: ax) ?? "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-        }
         return .dialog(ClientDialogSnapshot(
             element: element,
-            owner: owner,
+            host: candidate.host,
+            owner: candidate.isSheet ? "sheet" : "window",
             ownerWindowTitle: ownerWindowTitle,
-            title: (AXHelpers.getTitle(element, runtime: ax) ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
+            title: title,
             message: texts.joined(separator: "\n"),
             buttons: classified
         ))
@@ -114,24 +120,39 @@ extension AccessibilityChannel {
             as Result<AXUIElement?, AXHelpers.AXStatusError> {
         case .success(let value):
             return .success(value)
-        case .failure(let error)
-            where error.raw == AXError.attributeUnsupported.rawValue || error.raw == AXError.noValue.rawValue:
+        case .failure(let error) where isAbsence(error):
             return .success(nil)
         case .failure(let error):
             return .failure(error)
         }
     }
 
-    /// The dialog's text in AX order: every `AXStaticText` value outside its buttons. nil when the
-    /// tree could not be read, so a partial message never binds a `dialog_ref`.
+    /// A string attribute that binds a ref: absent reads as empty, a failed read is nil (never "").
+    private static func text(_ element: AXUIElement, _ attribute: String, _ runtime: AXHelpers.Runtime) -> String? {
+        switch AXHelpers.getAttributeResult(element, attribute, runtime: runtime)
+            as Result<String?, AXHelpers.AXStatusError> {
+        case .success(let value):
+            return (value ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        case .failure(let error) where isAbsence(error):
+            return ""
+        case .failure:
+            return nil
+        }
+    }
+
+    private static func isAbsence(_ error: AXHelpers.AXStatusError) -> Bool {
+        error.raw == AXError.attributeUnsupported.rawValue || error.raw == AXError.noValue.rawValue
+    }
+
+    /// The dialog's text in AX order: every `AXStaticText` value outside its buttons. nil when any
+    /// read failed, so a partial message never binds a `dialog_ref`.
     private static func staticTexts(of element: AXUIElement, depth: Int, runtime: AXHelpers.Runtime) -> [String]? {
         guard depth < 6 else { return [] }
         let children: [AXUIElement]
         switch AXHelpers.childrenResult(element, runtime: runtime) {
         case .success(let observed):
             children = observed
-        case .failure(let error)
-            where error.raw == AXError.attributeUnsupported.rawValue || error.raw == AXError.noValue.rawValue:
+        case .failure(let error) where isAbsence(error):
             return []
         case .failure:
             return nil
@@ -146,9 +167,8 @@ extension AccessibilityChannel {
             }
             if role == (kAXButtonRole as String) { continue }
             if role == (kAXStaticTextRole as String) {
-                let value: String? = AXHelpers.getAttribute(child, kAXValueAttribute as String, runtime: runtime)
-                let text = (value ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                if !text.isEmpty { texts.append(text) }
+                guard let value = text(child, kAXValueAttribute as String, runtime) else { return nil }
+                if !value.isEmpty { texts.append(value) }
                 continue
             }
             guard let nested = staticTexts(of: child, depth: depth + 1, runtime: runtime) else { return nil }
@@ -166,6 +186,8 @@ final class ClientDialogRegistry: @unchecked Sendable {
     private struct Entry {
         let ref: String
         let element: AXUIElement
+        let host: AXUIElement
+        let buttons: [AXUIElement]
         let contentKey: [String]
     }
 
@@ -177,18 +199,35 @@ final class ClientDialogRegistry: @unchecked Sendable {
         let ref = "dlg_" + UUID().uuidString.lowercased()
         lock.lock()
         defer { lock.unlock() }
-        entries.append(Entry(ref: ref, element: snapshot.element, contentKey: snapshot.contentKey))
+        entries.append(Entry(ref: ref, element: snapshot.element, host: snapshot.host,
+                             buttons: snapshot.buttons.map(\.element), contentKey: snapshot.contentKey))
         if entries.count > capacity { entries.removeFirst(entries.count - capacity) }
         return ref
     }
 
-    /// Whether `ref` was issued for the dialog in `snapshot`: the same AX element with the same
-    /// owner, title, message and buttons.
-    func matches(_ ref: String, _ snapshot: AccessibilityChannel.ClientDialogSnapshot) -> Bool {
+    enum Claim: Equatable {
+        case claimed
+        case unknown
+        case differentDialog
+    }
+
+    /// Match and consume in one step: `ref` is claimed only if it was issued for the dialog in
+    /// `snapshot` — the same dialog, host and button elements and the same text — and no other
+    /// caller has claimed it.
+    func claim(_ ref: String, _ snapshot: AccessibilityChannel.ClientDialogSnapshot) -> Claim {
         lock.lock()
         defer { lock.unlock() }
-        guard let entry = entries.first(where: { $0.ref == ref }) else { return false }
-        return CFEqual(entry.element, snapshot.element) && entry.contentKey == snapshot.contentKey
+        guard let index = entries.firstIndex(where: { $0.ref == ref }) else { return .unknown }
+        let entry = entries[index]
+        let buttons = snapshot.buttons.map(\.element)
+        guard CFEqual(entry.element, snapshot.element),
+              CFEqual(entry.host, snapshot.host),
+              entry.buttons.count == buttons.count,
+              zip(entry.buttons, buttons).allSatisfy({ CFEqual($0, $1) }),
+              entry.contentKey == snapshot.contentKey
+        else { return .differentDialog }
+        entries.remove(at: index)
+        return .claimed
     }
 
     func isKnown(_ ref: String) -> Bool {
@@ -197,7 +236,7 @@ final class ClientDialogRegistry: @unchecked Sendable {
         return entries.contains { $0.ref == ref }
     }
 
-    func consume(_ ref: String) {
+    func forget(_ ref: String) {
         lock.lock()
         defer { lock.unlock() }
         entries.removeAll { $0.ref == ref }
@@ -239,11 +278,15 @@ enum ClientDialogCommands {
         closeDeadline: Duration = .seconds(3)
     ) async -> CallTool.Result {
         let operation = "system.dialog_respond"
+        for key in ["dialog_ref", "button", "label"] where params[key] != nil && params[key]?.stringValue == nil {
+            return toolInvalidParamsResult("\(key) must be a string.", extras: ["operation": operation])
+        }
         let ref = stringParam(params, "dialog_ref")
         let choice = stringParam(params, "button")
-        guard !ref.isEmpty, !choice.isEmpty else {
+        let caption = stringParam(params, "label")
+        guard !ref.isEmpty, !(choice.isEmpty && caption.isEmpty) else {
             return toolInvalidParamsResult(
-                "dialog_respond needs dialog_ref (from system.dialog_state) and button (a role: default, cancel, destructive; or a label as dialog_state reported it).",
+                "dialog_respond needs dialog_ref (from system.dialog_state) and button (a role: default or cancel, or a label) or label (a label only); given both, they must name the same button.",
                 extras: ["operation": operation]
             )
         }
@@ -271,44 +314,65 @@ enum ClientDialogCommands {
                 extras: ["operation": operation, "unreadable_reason": reason, "write_attempted": false]
             )
         case .none:
-            registry.consume(ref)
+            registry.forget(ref)
             return stale("no_dialog_open")
         case .dialog(let current):
             snapshot = current
         }
-        guard registry.matches(ref, snapshot) else { return stale("different_dialog") }
 
-        let roleMatches = ClientDialogButtonRoleName(rawValue: choice).map { name in
-            snapshot.buttons.filter { $0.role.rawValue == name.rawValue }
-        } ?? []
-        let labelMatches = snapshot.buttons.filter { $0.label == choice }
-        let candidates = roleMatches.isEmpty ? labelMatches : (labelMatches.isEmpty ? roleMatches : roleMatches + labelMatches)
-        let distinct = candidates.reduce(into: [AccessibilityChannel.ClientDialogButton]()) { acc, button in
-            if !acc.contains(where: { CFEqual($0.element, button.element) }) { acc.append(button) }
+        // Resolve the button on the dialog as read now; the claim below proves it is the dialog,
+        // and these are the button elements, the ref was issued for.
+        var byButton: [AccessibilityChannel.ClientDialogButton] = []
+        if let role = AccessibilityChannel.ClientDialogButtonRole(rawValue: choice), role != .other {
+            byButton = snapshot.buttons.filter { $0.role == role }
         }
-        guard !distinct.isEmpty else {
+        byButton += snapshot.buttons.filter { b in
+            b.label == choice && !byButton.contains { CFEqual($0.element, b.element) }
+        }
+        let byCaption = snapshot.buttons.filter { $0.label == caption }
+        let matches: [AccessibilityChannel.ClientDialogButton]
+        if caption.isEmpty {
+            matches = byButton
+        } else if choice.isEmpty {
+            matches = byCaption
+        } else {
+            matches = byCaption.filter { b in byButton.contains { CFEqual($0.element, b.element) } }
+        }
+        let listed: [[String: Any]] = snapshot.buttons.map {
+            ["label": $0.label, "role": $0.role.rawValue, "requires_confirm": $0.requiresConfirm]
+        }
+        guard !matches.isEmpty else {
             return toolInvalidParamsResult(
                 "No button on this dialog has that role or label.",
-                extras: ["operation": operation, "refusal": "button_not_found", "write_attempted": false,
-                         "buttons": snapshot.buttons.map { ["label": $0.label, "role": $0.role.rawValue] }]
+                extras: ["operation": operation, "refusal": "button_not_found", "write_attempted": false, "buttons": listed]
             )
         }
-        guard distinct.count == 1, let button = distinct.first else {
+        guard matches.count == 1, let button = matches.first else {
             return toolInvalidParamsResult(
-                "More than one button matches; choose by label.",
-                extras: ["operation": operation, "refusal": "button_ambiguous", "write_attempted": false,
-                         "buttons": snapshot.buttons.map { ["label": $0.label, "role": $0.role.rawValue] }]
+                "More than one button matches; choose one with the label parameter.",
+                extras: ["operation": operation, "refusal": "button_ambiguous", "write_attempted": false, "buttons": listed]
             )
         }
-        if button.role == .destructive, !confirm {
+        if button.requiresConfirm, !confirm {
             return toolStateCResult(
                 .consentRequired,
-                hint: "This button is destructive. Repeat the call with confirm: true to press it.",
+                hint: "Only the dialog's cancel button can be pressed without consent. Repeat the call with confirm: true to press this one.",
                 extras: ["operation": operation, "refusal": "confirmation_required", "write_attempted": false,
                          "button": button.label, "role": button.role.rawValue]
             )
         }
-        registry.consume(ref)
+        switch registry.claim(ref, snapshot) {
+        case .unknown: return stale("unknown_ref")
+        case .differentDialog: return stale("different_dialog")
+        case .claimed: break
+        }
+        guard OperationTraceContext.claimDeadlineEffect("dialog_press") else {
+            return toolStateCResult(
+                .cancelled,
+                hint: "The deadline passed before the press; nothing was pressed.",
+                extras: ["operation": operation, "refusal": "deadline_passed", "write_attempted": false]
+            )
+        }
         switch AXHelpers.performActionResult(button.element, kAXPressAction as String, runtime: runtime.ax) {
         case .failure(let error):
             return toolStateCResult(
@@ -320,39 +384,34 @@ enum ClientDialogCommands {
         case .success:
             break
         }
-        // Readback: the dialog that was answered is no longer the one open. Another dialog (Logic
-        // can chain them) does not count as this one still being open.
+        // Readback from complete scans only: the answered element must be gone. Another dialog that
+        // the press opened is reported, never read as "closed".
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: closeDeadline)
-        var closed = false
-        var lastReadable = true
+        var answered = false
+        var otherOpen = false
         while true {
-            switch AccessibilityChannel.readClientDialog(runtime: runtime) {
-            case .none:
-                closed = true
-                lastReadable = true
-            case .dialog(let current):
-                closed = !CFEqual(current.element, snapshot.element)
-                lastReadable = true
-            case .unreadable:
-                lastReadable = false
+            let scan = AccessibilityChannel.clientDialogScan(runtime: runtime)
+            if case .complete(let all) = scan {
+                answered = !all.contains { CFEqual($0.element, snapshot.element) }
+                otherOpen = answered && !all.isEmpty
             }
-            if closed || clock.now >= deadline { break }
+            if answered || clock.now >= deadline { break }
             try? await Task.sleep(for: .milliseconds(100))
         }
-        let body: [String: Value] = [
-            "operation": .string(operation),
-            "success": .bool(closed),
-            "pressed": .string(button.label),
-            "role": .string(button.role.rawValue),
-            "dialog_closed": .bool(closed),
-            "readback_readable": .bool(lastReadable),
+        let extras: [String: Any] = [
+            "operation": operation,
+            "pressed": button.label,
+            "role": button.role.rawValue,
+            "write_attempted": true,
+            "dialog_answered": answered,
+            "dialog_closed": answered && !otherOpen,
+            "another_dialog_open": otherOpen,
         ]
-        return toolTextResult(text: encodeValue(body), structured: .object(body), isError: !closed)
-    }
-
-    private enum ClientDialogButtonRoleName: String {
-        case `default`, cancel, destructive
+        let text = answered
+            ? HonestContract.encodeStateA(extras: extras)
+            : HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras)
+        return toolTextResult(text)
     }
 
     private static func describe(_ snapshot: AccessibilityChannel.ClientDialogSnapshot) -> [String: Value] {
@@ -365,7 +424,7 @@ enum ClientDialogCommands {
                 .object([
                     "label": .string(button.label),
                     "role": .string(button.role.rawValue),
-                    "requires_confirm": .bool(button.role == .destructive),
+                    "requires_confirm": .bool(button.requiresConfirm),
                 ])
             }),
         ]

@@ -16,7 +16,7 @@ struct Issue1696DialogRegistryTests {
         let spec = OperationRegistry.spec(tool: "logic_system", command: "dialog_respond")
         #expect(spec?.id.rawValue == "system.dialog_respond")
         #expect(spec?.mutability == Mutability.`mutating`)
-        #expect(try #require(spec?.allowedParams.isSuperset(of: ["dialog_ref", "button", "confirm"])))
+        #expect(try #require(spec?.allowedParams.isSuperset(of: ["dialog_ref", "button", "label", "confirm"])))
     }
 
     @Test func dialogRespondIsNotRefusedBecauseADialogIsOpen() {

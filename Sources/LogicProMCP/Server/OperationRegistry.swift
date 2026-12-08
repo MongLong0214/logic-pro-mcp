@@ -738,8 +738,8 @@ enum OperationRegistry {
         (.systemSetupControlSurface, "setup_control_surface", Mutability.`mutating`, DeadlineClass.long, VerificationPolicy.readbackRequired, ["consent"]),
         // WHY: #1696 reads the open modal and issues a single-use dialog_ref bound to that AX element.
         (.systemDialogState, "dialog_state", Mutability.readOnly, DeadlineClass.short, VerificationPolicy.none, []),
-        // WHY: #1696 presses one button of the dialog a dialog_ref names; refuses a stale ref and an unconfirmed destructive button.
-        (.systemDialogRespond, "dialog_respond", Mutability.`mutating`, DeadlineClass.short, VerificationPolicy.readbackRequired, ["dialog_ref", "button", "confirm"]),
+        // WHY: #1696 presses one button of the dialog a dialog_ref names; refuses a stale ref and any unconfirmed button but the AX cancel button.
+        (.systemDialogRespond, "dialog_respond", Mutability.`mutating`, DeadlineClass.short, VerificationPolicy.readbackRequired, ["dialog_ref", "button", "label", "confirm"]),
     ] as [(OperationID, String, Mutability, DeadlineClass, VerificationPolicy, Set<String>)]).map { entry in
         OperationSpec(
             id: entry.0,

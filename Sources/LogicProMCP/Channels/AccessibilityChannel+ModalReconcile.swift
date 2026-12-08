@@ -2386,30 +2386,33 @@ extension AccessibilityChannel {
         }
     }
 
-    // MARK: - #1696 client dialog lookup
+    // MARK: - #1696 client dialog scan
 
-    /// The modal a client is asked to decide (#1696), found by the same scans the reconciler uses:
-    /// a sheet on any window first (`anyWindowSheetLookup`, which outranks top-level dialogs here as
-    /// in `readModalSignalsAndAlertTarget`), then the AXModal-gated top-level window set with the
-    /// same help-tag and non-blocking-dialog exclusions as `topLevelDialogRead`. Identity is the
-    /// element itself, as in `acknowledgeTopLevelAlert`.
-    enum ClientDialogLookup {
-        case none
-        case sheet(AXUIElement)
-        case window(AXUIElement)
-        case unreadable(ModalReadFailure)
+    /// Every modal a client could be asked to decide (#1696), from ONE `AXWindows` read: for each
+    /// window, its sheet (the reconciler's `firstSheetLookup`) and, when the window itself is
+    /// AXModal, the window (with `topLevelDialogRead`'s help-tag and non-blocking-dialog
+    /// exclusions). Reading the list once means a modal and a sheet seen in two different lists
+    /// can never both be missed during a transition. Any unreadable entry makes the scan
+    /// unreadable rather than partial.
+    struct ClientDialogCandidate {
+        let element: AXUIElement
+        /// The window the sheet hangs on, or the modal window itself.
+        let host: AXUIElement
+        let isSheet: Bool
     }
 
-    static func clientDialogLookup(runtime: AXLogicProElements.Runtime) -> ClientDialogLookup {
-        let sheetFailure: ModalReadFailure?
-        switch anyWindowSheetLookup(runtime: runtime) {
-        case .found(let sheet):
-            return .sheet(sheet)
-        case .incomplete(let reason, _), .unreadable(let reason, _):
-            sheetFailure = reason
-        case .absent:
-            sheetFailure = nil
+    enum ClientDialogScan {
+        case complete([ClientDialogCandidate])
+        case unreadable(ModalReadFailure)
+
+        /// The dialog a client is shown: a sheet first, as the reconciler classifies.
+        var current: ClientDialogCandidate? {
+            guard case .complete(let all) = self else { return nil }
+            return all.first(where: \.isSheet) ?? all.first
         }
+    }
+
+    static func clientDialogScan(runtime: AXLogicProElements.Runtime) -> ClientDialogScan {
         guard let app = AXLogicProElements.appRoot(runtime: runtime) else {
             return .unreadable(.appRootUnavailable)
         }
@@ -2422,24 +2425,33 @@ extension AccessibilityChannel {
         case .failure(let error):
             return .unreadable(.axWindowsReadFailed(error))
         }
-        var modalFailure: ModalReadFailure?
+        var found: [ClientDialogCandidate] = []
         for window in windows {
+            let modal: Bool
             switch AXHelpers.getAttributeResult(
                 window, kAXModalAttribute as String, runtime: runtime.ax
             ) as Result<Bool?, AXHelpers.AXStatusError> {
             case .success(.some(false)):
-                continue
-            case .success(.none):
-                if windowRoleReadsAsHelpTag(window, runtime: runtime.ax) { continue }
-                if modalFailure == nil { modalFailure = .topLevelWindowModalReadFailed(.malformedAttribute) }
-                continue
-            case .failure(let error):
-                if windowRoleReadsAsHelpTag(window, runtime: runtime.ax) { continue }
-                if modalFailure == nil { modalFailure = .topLevelWindowModalReadFailed(error) }
-                continue
+                modal = false
             case .success(.some(true)):
                 if windowRoleReadsAsHelpTag(window, runtime: runtime.ax) { continue }
+                modal = true
+            case .success(.none):
+                if windowRoleReadsAsHelpTag(window, runtime: runtime.ax) { continue }
+                return .unreadable(.topLevelWindowModalReadFailed(.malformedAttribute))
+            case .failure(let error):
+                if windowRoleReadsAsHelpTag(window, runtime: runtime.ax) { continue }
+                return .unreadable(.topLevelWindowModalReadFailed(error))
             }
+            switch firstSheetLookup(in: window, maxDepth: 32, runtime: runtime.ax, site: .anyWindowSheetLookup) {
+            case .found(let sheet):
+                found.append(ClientDialogCandidate(element: sheet, host: window, isSheet: true))
+            case .incomplete(let reason, _), .unreadable(let reason, _):
+                return .unreadable(reason)
+            case .absent:
+                break
+            }
+            guard modal else { continue }
             // AXModal already proved this window blocks; a failed subrole read only means the
             // dialog-only exclusions below cannot clear it.
             let subrole: String?
@@ -2452,9 +2464,8 @@ extension AccessibilityChannel {
             guard AXLogicProElements.isBlockingModalWindow(
                 window, observedSubrole: subrole, runtime: runtime.ax
             ) else { continue }
-            return .window(window)
+            found.append(ClientDialogCandidate(element: window, host: window, isSheet: false))
         }
-        if let failure = sheetFailure ?? modalFailure { return .unreadable(failure) }
-        return .none
+        return .complete(found)
     }
 }

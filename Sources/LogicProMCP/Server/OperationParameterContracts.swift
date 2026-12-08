@@ -419,8 +419,9 @@ extension OperationRegistry {
             "system.dialog_respond": .init(params: [
                 "dialog_ref": .enforced(.string, .string("dlg_00000000-0000-0000-0000-000000001696")),
                 "button": .enforced(.string, .string("cancel")),
+                "label": .enforced(.string, .string("cancel")),
                 "confirm": .enforced(.boolean, .bool(false)),
-            ], required: [["dialog_ref"], ["button"]]),
+            ], required: [["dialog_ref"], ["button", "label"]]),
             "system.export_support_bundle": .init(params: ["dir": .enforced(.string, .string("lpm-957-bundle"))], required: []),
             "system.setup_arm_key": .init(params: [
                 "consent": .unconstrained("only the string \"true\" consents; any other value, a JSON true included, reads as no consent"),

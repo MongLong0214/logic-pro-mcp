@@ -364,10 +364,11 @@ struct SystemDispatcher: OperationTraceDispatching {
             saga_execute, saga_status, saga_cancel, list_recent_traces, get_trace, clear_traces, \
             setup_arm_key, setup_midi_key_commands, setup_control_surface, dialog_state, dialog_respond, help. \
             Params by command: \
-            dialog_state -> {} (the open modal: owner, title, message, buttons with role default/cancel/destructive \
+            dialog_state -> {} (the open modal: owner, title, message, buttons with role default/cancel/other \
             from AX and the label Logic shows, plus a single-use dialog_ref); \
-            dialog_respond -> { dialog_ref: String, button: String, confirm?: Bool } (button is a role or a label; \
-            refused as stale unless the same dialog is still open; destructive buttons need confirm: true); \
+            dialog_respond -> { dialog_ref: String, button?: String, label?: String, confirm?: Bool } (button is a role \
+            or a label, label is a label only; refused as stale unless the same dialog and buttons are still open; \
+            every button except the AX cancel button needs confirm: true); \
             help -> { category: String } (returns full param docs for a dispatcher); \
             refresh_cache -> {} (force AX re-poll); \
             list_recent_traces -> { limit?: Int }; \
