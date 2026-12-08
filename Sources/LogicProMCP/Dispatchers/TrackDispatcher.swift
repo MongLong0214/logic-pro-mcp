@@ -665,6 +665,17 @@ struct TrackDispatcher: OperationTraceDispatching {
                 return result
             }
             let tracks = await cache.getTracks()
+            // #1697: the disarm sweep runs BEFORE the target arm, so a target that is not in the
+            // project used to disarm every other track and only then fail (measured on Logic 13:
+            // `arm_only {index: 99}` refused and the armed row 1 read back disarmed). Refuse a
+            // target the track list does not contain before anything is written.
+            if !tracks.isEmpty, !tracks.contains(where: { $0.id == index }) {
+                return toolInvalidParamsResult(
+                    "arm_only target index \(index) is not a track in the project "
+                        + "(\(tracks.count) tracks); nothing was disarmed",
+                    extras: ["operation": "track.arm_only", "write_attempted": false]
+                )
+            }
             let traceID = await startTraceIfEnabled(command: command)
             // #389: arm_only's write is the whole disarm-sweep + target-arm
             // sequence, so ONE arm scope spans it — the once-commit bit puts the

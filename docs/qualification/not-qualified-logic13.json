@@ -503,11 +503,6 @@
       "detail": "consent-first zero-write probe only (consent_required / invalid_params); the handler changes persistent Logic preferences, so qualifying it needs an owner decision (DESIGN 9)"
     },
     {
-      "operation": "tracks.arm_only",
-      "reason": "unknown_param_probe_only",
-      "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs fixture tracks and logic://tracks plus host headers as the readback (DESIGN 6a)"
-    },
-    {
       "operation": "tracks.create_audio",
       "reason": "recipe_disabled",
       "detail": "recipe exists but the Phase C kill switch (phaseCTrackCyclesEnabled=false) keeps it off until a leaking run is explained AND a clean one is reproducible (CTO decision)"
