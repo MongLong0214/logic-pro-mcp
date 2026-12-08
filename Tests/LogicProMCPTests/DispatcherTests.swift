@@ -2976,7 +2976,8 @@ private actor SelectiveFailChannel: Channel {
         cache: cache
     )
 
-    #expect(result.isError == true)
+    let isError = try #require(result.isError as Bool?)
+    #expect(isError)
     #expect(dispatcherText(result).contains("not a track in the project"))
     #expect(await ax.executedOps.isEmpty)
 }
