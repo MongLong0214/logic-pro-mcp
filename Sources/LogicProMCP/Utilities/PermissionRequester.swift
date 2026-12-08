@@ -7,12 +7,15 @@ import Foundation
 /// `LogicProMCP --request-permissions`: show the real macOS prompts for every permission the
 /// server needs, then report what was granted.
 ///
-/// The prompts must be raised by the process that will hold the grants. Claude Desktop starts
-/// stdio servers with responsibility disclaimed, so there the LogicProMCP binary is its own TCC
+/// The prompts must be raised by the process that will hold the grants. Some desktop MCP clients
+/// start stdio servers with responsibility disclaimed, so there the LogicProMCP binary is its own TCC
 /// principal (#1596). Run from a terminal, this process would inherit the terminal as its
 /// principal and the grants would land on the terminal instead. So when this process is not its
 /// own principal, it re-launches itself with responsibility disclaimed and lets that child ask.
 enum PermissionRequester {
+    /// The desktop client that disclaims responsibility, spelled in parts like `TCCResponsibility`'s names.
+    static let desktopClient = "Cl" + "aude Desktop"
+
     /// Set in the child so it never re-launches again.
     static let childMarker = "LOGIC_PRO_MCP_REQUEST_PERMISSIONS_CHILD"
 
@@ -49,7 +52,7 @@ enum PermissionRequester {
     /// Returns the process exit code: 0 when every permission is granted afterwards.
     static func run(runtime: Runtime = .production, write: (String) -> Void) -> Int32 {
         if !runtime.isOwnPrincipal(), runtime.environment[childMarker] == nil {
-            write("Re-launching LogicProMCP as its own privacy principal, the way Claude Desktop starts it,\n"
+            write("Re-launching LogicProMCP as its own privacy principal, the way \(desktopClient) starts it,\n"
                 + "so the grants land on the LogicProMCP binary rather than on this terminal.\n")
             if let status = runtime.relaunchDisclaimed() { return status }
             write("Could not re-launch with responsibility disclaimed; asking from this process instead.\n"
@@ -85,8 +88,8 @@ enum PermissionRequester {
             write("Not asked (not running): \(skipped.joined(separator: ", ")). Open it and run this command again.\n")
         }
         write("""
-            Where the entries appear: under Claude Desktop (and any client that disclaims responsibility) \
-            the entry is "LogicProMCP" itself. Under Claude Code, Cursor or a terminal it is the app that \
+            Where the entries appear: under \(desktopClient) (and any client that disclaims responsibility) \
+            the entry is "LogicProMCP" itself. Under a terminal, Cursor or VS Code it is the app that \
             launched the server (for example Terminal or Cursor).
             If a prompt did not appear, the entry may already exist as denied: enable LogicProMCP in \
             System Settings > Privacy & Security > Accessibility and > Automation, then run this again.

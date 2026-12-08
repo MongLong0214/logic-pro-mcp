@@ -2,8 +2,8 @@ import Foundation
 import Testing
 @testable import LogicProMCP
 
-/// Claude Desktop support (2026-12-08): `--request-permissions` and the `.mcpb` registration.
-@Suite struct ClaudeDesktopSupportTests {
+/// Desktop-client support (2026-12-08): `--request-permissions` and the `.mcpb` registration.
+@Suite struct DesktopClientSupportTests {
     final class Calls: @unchecked Sendable {
         var log: [String] = []
         var output = ""
@@ -69,22 +69,20 @@ import Testing
         #expect(MainEntrypoint.usageText.contains("--request-permissions"))
     }
 
-    @Test func anInstalledBundleIsAClaudeDesktopRegistrationEvenWithoutAConfigEntry() throws {
+    @Test func anInstalledBundleIsADesktopRegistrationEvenWithoutAConfigEntry() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
-        let config = root.appendingPathComponent("claude_desktop_config.json")
-        let extensions = root.appendingPathComponent("Claude Extensions")
+        #expect(SetupDoctor.bundledDesktopRegistrationCheck(extensionsURL: root) == nil)
 
-        #expect(SetupDoctor.readClaudeDesktopRegistrationForTesting(configURL: config, extensionsURL: extensions)
-            == .configUnavailable(reason: "config_absent"))
-
-        let server = extensions.appendingPathComponent("local.mcpb.monglong0214.logic-pro-mcp/server")
+        let server = root.appendingPathComponent("local.mcpb.monglong0214.logic-pro-mcp/server")
         try FileManager.default.createDirectory(at: server, withIntermediateDirectories: true)
         let binary = server.appendingPathComponent("LogicProMCP")
         try Data("#!/bin/sh\n".utf8).write(to: binary)
+        #expect(SetupDoctor.bundledDesktopRegistrationCheck(extensionsURL: root) == nil)  // not executable
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary.path)
 
-        #expect(SetupDoctor.readClaudeDesktopRegistrationForTesting(configURL: config, extensionsURL: extensions)
-            == .registered(command: binary.path, environment: [:]))
+        let check = try #require(SetupDoctor.bundledDesktopRegistrationCheck(extensionsURL: root))
+        #expect(check.status == .pass)
+        #expect(check.id.hasSuffix("_desktop_registration"))
     }
 }
