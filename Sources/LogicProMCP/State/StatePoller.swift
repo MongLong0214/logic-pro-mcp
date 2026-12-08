@@ -208,6 +208,7 @@ actor StatePoller {
     private var endedSleeps: Set<UInt64> = []
     /// A wake that arrived while the loop was not parked in its sleep.
     private var wakePending = false
+    private var absenceCleared = false
     /// Parked `stop()` calls, waiting for a cycle they do not own to finish.
     private var quiesceWaiters: [CheckedContinuation<Void, Never>] = []
 
@@ -587,13 +588,22 @@ actor StatePoller {
             // While absent, a cached document is cleared under cycle ownership, so a refresh
             // that cached one between ticks is cleared on the next tick, and the publish happens
             // once per closing (the cleared cache reads no document the next time).
-            if !logicPresent, !cycleInProgress, await cache.getHasDocument(), !cycleInProgress {
+            // The first absent tick after Logic was present always clears (a cycle that yielded
+            // part-way can leave project state with hasDocument unset); later absent ticks clear
+            // only a document a refresh cached since.
+            if logicPresent { absenceCleared = false }
+            let documentCached = !logicPresent && !cycleInProgress && absenceCleared
+                ? await cache.getHasDocument() : false
+            if !logicPresent, !cycleInProgress, !absenceCleared || documentCached {
                 cycleInProgress = true
+                absenceCleared = true
                 await cache.updateDocumentState(false)
                 await cache.updateAXOccluded(false)
                 await cache.updateBlockingDialogButtons(nil)
                 _ = await finishPoll([.document])
-                releaseCycle()
+                // Hand off, not release: a refresh or population request queued behind this
+                // ownership must get its cycle.
+                handOffCycle()
             }
             if logicPresent, !cycleInProgress, !runtime.mutationInFlight(),
                !Self.backgroundTickYields(to: runtime.keyboardFocus()) {
