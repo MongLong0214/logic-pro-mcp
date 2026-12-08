@@ -71,6 +71,8 @@ private func midi(_ command: String, _ params: [String: Value], _ router: Channe
     await MIDIDispatcher.handle(command: command, params: params, router: router, cache: StateCache())
 }
 
+private func isErr(_ result: CallTool.Result) -> Bool { result.isError ?? false }
+
 private func text(_ result: CallTool.Result) -> String {
     result.content.compactMap { if case .text(let t, _, _) = $0 { return t } else { return nil } }.joined()
 }
@@ -84,7 +86,7 @@ private func text(_ result: CallTool.Result) -> String {
         let router = try await makeRouter(sink)
         let notes = (0..<128).map { Value.int($0) }
         let result = await midi("send_chord", ["notes": .array(notes), "velocity": .int(90), "duration_ms": .int(0)], router)
-        #expect(result.isError != true, "\(text(result))")
+        #expect(!isErr(result), "\(text(result))")
         let expected = (0..<128).map { [UInt8(0x90), UInt8($0), 90] } + (0..<128).map { [UInt8(0x80), UInt8($0), 0] }
         #expect(sink.messages == expected)
     }
@@ -93,14 +95,14 @@ private func text(_ result: CallTool.Result) -> String {
         let sink = MIDIWireSink()
         let router = try await makeRouter(sink)
         let one = await midi("send_chord", ["notes": .array([.int(60)]), "duration_ms": .int(0)], router)
-        #expect(one.isError != true)
+        #expect(!isErr(one))
         #expect(sink.messages == [[0x90, 60, 100], [0x80, 60, 0]])
 
         let tooMany = await midi("send_chord", ["notes": .array((0..<129).map { .int($0 % 128) })], router)
-        #expect(tooMany.isError == true)
+        #expect(isErr(tooMany))
         #expect(text(tooMany).contains("1..128"))
         let none = await midi("send_chord", ["notes": .array([])], router)
-        #expect(none.isError == true)
+        #expect(isErr(none))
         #expect(sink.messages.count == 2, "a refused chord must send nothing")
     }
 
@@ -109,7 +111,7 @@ private func text(_ result: CallTool.Result) -> String {
         let router = try await makeRouter(sink)
         sink.failAfter = 3
         let result = await midi("send_chord", ["notes": .array([.int(60), .int(64), .int(67), .int(71), .int(74)]), "duration_ms": .int(0)], router)
-        #expect(result.isError == true)
+        #expect(isErr(result))
         // Three note-ons reached the wire; the sink then refuses everything, so the note-offs are
         // attempted but cannot be recorded. Let it through again and the cleanup must land.
         #expect(sink.messages == [[0x90, 60, 100], [0x90, 64, 100], [0x90, 67, 100]])
@@ -158,7 +160,7 @@ private func text(_ result: CallTool.Result) -> String {
         let router = try await makeRouter(sink)
         let start = Date()
         let result = await midi("send_note", ["note": .int(60), "velocity": .int(100), "duration_ms": .int(0)], router)
-        #expect(result.isError != true, "\(text(result))")
+        #expect(!isErr(result), "\(text(result))")
         #expect(Date().timeIntervalSince(start) < 0.5)
         #expect(sink.messages == [[0x90, 60, 100], [0x80, 60, 0]])
     }
@@ -168,10 +170,10 @@ private func text(_ result: CallTool.Result) -> String {
         let router = try await makeRouter(sink)
         for bad in [-1, 30_001] {
             let note = await midi("send_note", ["note": .int(60), "duration_ms": .int(bad)], router)
-            #expect(note.isError == true)
+            #expect(isErr(note))
             #expect(text(note).contains("0..30000"))
             let chord = await midi("send_chord", ["notes": .array([.int(60)]), "duration_ms": .int(bad)], router)
-            #expect(chord.isError == true)
+            #expect(isErr(chord))
         }
         #expect(sink.messages.isEmpty)
         // 30000 stays the accepted maximum (validated, not sent: the hold would take 30 s).
@@ -187,12 +189,12 @@ private func text(_ result: CallTool.Result) -> String {
         let router = try await makeRouter(sink)
         for v in [0, 8192, 16383] {
             let r = await midi("send_pitch_bend", ["value": .int(v)], router)
-            #expect(r.isError != true, "\(text(r))")
+            #expect(!isErr(r), "\(text(r))")
         }
         #expect(sink.messages == [[0xE0, 0x00, 0x00], [0xE0, 0x00, 0x40], [0xE0, 0x7F, 0x7F]])
         for v in [-1, 16384] {
             let r = await midi("send_pitch_bend", ["value": .int(v)], router)
-            #expect(r.isError == true)
+            #expect(isErr(r))
         }
         #expect(sink.messages.count == 3)
     }
@@ -202,19 +204,19 @@ private func text(_ result: CallTool.Result) -> String {
         let router = try await makeRouter(sink)
         for v in [-8192, 0, 8191] {
             let r = await midi("send_pitch_bend", ["signed_value": .int(v), "channel": .int(2)], router)
-            #expect(r.isError != true, "\(text(r))")
+            #expect(!isErr(r), "\(text(r))")
         }
         #expect(sink.messages == [[0xE1, 0x00, 0x00], [0xE1, 0x00, 0x40], [0xE1, 0x7F, 0x7F]])
         for v in [-8193, 8192] {
             let r = await midi("send_pitch_bend", ["signed_value": .int(v)], router)
-            #expect(r.isError == true)
+            #expect(isErr(r))
             #expect(text(r).contains("-8192..8191"))
         }
         let both = await midi("send_pitch_bend", ["value": .int(8192), "signed_value": .int(0)], router)
-        #expect(both.isError == true)
+        #expect(isErr(both))
         #expect(text(both).contains("not both"))
         let neither = await midi("send_pitch_bend", [:], router)
-        #expect(neither.isError == true)
+        #expect(isErr(neither))
         #expect(sink.messages.count == 3, "refusals send nothing")
     }
 }
@@ -270,7 +272,7 @@ private final class FailOnce: @unchecked Sendable {
         let mock = MockChannel(id: .accessibility)
         await router.register(mock)
         let bad = await EditDispatcher.handle(command: "duplicate", params: ["scope": .string("everything")], router: router, cache: StateCache())
-        #expect(bad.isError == true)
+        #expect(isErr(bad))
         #expect(await mock.executedOps.isEmpty)
         _ = await EditDispatcher.handle(command: "duplicate", params: ["scope": .string("all_regions")], router: router, cache: StateCache())
         _ = await EditDispatcher.handle(command: "duplicate", params: [:], router: router, cache: StateCache())
@@ -292,8 +294,8 @@ private final class FailOnce: @unchecked Sendable {
         _ = await TransportDispatcher.handle(command: "rewind_continuous", params: [:], router: router, cache: StateCache())
         #expect(await mcu.executedOps.map(\.0) == ["transport.fast_forward_continuous", "transport.rewind_continuous"])
         // The wind is remembered for the next stop, which takes (and clears) it.
-        #expect(await TransportWindState.shared.takeActive() == true)
-        #expect(await TransportWindState.shared.takeActive() == false)
+        #expect(await TransportWindState.shared.takeActive())
+        #expect(!(await TransportWindState.shared.takeActive()))
     }
 }
 
@@ -334,10 +336,10 @@ private actor AnsweringMCUSurface: MCUTransportProtocol {
         let surface = AnsweringMCUSurface(answerAfterMs: 200)
         let mcu = MCUChannel(transport: surface, cache: StateCache())
         try await mcu.start()
-        #expect(await mcu.healthCheck().available == false, "no feedback yet right after start")
+        #expect(!(await mcu.healthCheck().available), "no feedback yet right after start")
         let waited = await mcu.awaitFirstFeedback(timeoutMs: 1_500)
         #expect(waited != nil)
-        #expect(await mcu.healthCheck().available == true)
+        #expect(await mcu.healthCheck().available)
     }
 
     @Test func silenceStillRefusesAfterTheBound() async throws {
@@ -347,6 +349,6 @@ private actor AnsweringMCUSurface: MCUTransportProtocol {
         let started = Date()
         #expect(await mcu.awaitFirstFeedback(timeoutMs: 300) == nil)
         #expect(Date().timeIntervalSince(started) < 2)
-        #expect(await mcu.healthCheck().available == false)
+        #expect(!(await mcu.healthCheck().available))
     }
 }
