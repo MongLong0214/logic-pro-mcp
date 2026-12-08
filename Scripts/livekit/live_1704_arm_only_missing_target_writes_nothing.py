@@ -33,19 +33,29 @@ E.BIN = f"{WT}/.build/release/LogicProMCP"
 ev = E.Evidence(HEAD, os.environ["LPM_EVIDENCE_ROOT"], surface="non_ui")
 
 
+TRACKS_URI = "logic://tracks"
+# The refresh receipt names its sections by the resource they feed, so the section is derived
+# from the URI rather than spelled here.
+TRACKS_SECTION = TRACKS_URI.split("//", 1)[1]
+
+
 def flags(d):
-    d.tool("logic_system", "refresh_cache")
-    return [row.get("isArmed") for row in d.resource("logic://tracks").get("data", [])]
+    """Refresh through the poller, then read every row's arm flag. The refresh receipt is kept so
+    the run can show the poller actually re-read the tracks rather than serving a stale cache."""
+    receipt = d.tool("logic_system", "refresh_cache") or {}
+    rows = [row.get("isArmed") for row in d.resource(TRACKS_URI).get("data", [])]
+    return rows, {"source": receipt.get("source"), "refreshed": receipt.get("refreshed"),
+                  "changed_sections": receipt.get("changed_sections")}
 
 
 d = E.Driver()
 try:
-    before_arm = flags(d)
+    before_arm, receipt_start = flags(d)
     armed = d.tool("logic_tracks", "arm", {"index": 1, "enabled": True}) or {}
-    before = flags(d)
+    before, receipt_staged = flags(d)
     missing = len(before) + 50
     refusal = d.tool("logic_tracks", "arm_only", {"index": missing}) or {}
-    after = flags(d)
+    after, receipt_after = flags(d)
 finally:
     try:
         d.tool("logic_tracks", "arm", {"index": 1, "enabled": False})
@@ -54,7 +64,8 @@ finally:
 
 reading = {"before_arm": before_arm, "arm_state": armed.get("state"), "before": before,
            "refusal_state": refusal.get("state"), "refusal_error": refusal.get("error"),
-           "after": after}
+           "after": after, "receipts": {"start": receipt_start, "staged": receipt_staged,
+                                         "after": receipt_after}}
 
 ev.falsifiable(
     "1704/a-refused-arm-only-writes-nothing",
@@ -67,6 +78,14 @@ ev.falsifiable(
     "was before the call",
     mutation="delete the target-membership guard before the disarm sweep in TrackDispatcher arm_only",
 )
+
+ev.check("1704/every-read-came-from-a-fresh-poll",
+         all(r["source"] == "ax_fallback_poller" for r in reading["receipts"].values())
+         and reading["receipts"]["staged"]["refreshed"] is True
+         and TRACKS_SECTION in (reading["receipts"]["staged"]["changed_sections"] or []),
+         "every refresh ran the poller, and the refresh after the staging arm re-read the tracks "
+         "section, so the readbacks are not a stale cache",
+         str(reading["receipts"]), None)
 
 ev.check("1704/the-staging-arm-ran",
          reading["arm_state"] == "A" and not any(before_arm or [True]),

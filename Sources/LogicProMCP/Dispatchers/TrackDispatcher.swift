@@ -68,7 +68,10 @@ struct TrackDispatcher: OperationTraceDispatching {
         // is a no-op — but the target_ref path is only reachable behind the
         // off-by-default flag, and every production entry point supplies it.
         liveTrackName: (@Sendable (Int) -> String?)? = nil,
-        liveTrackNames: (@Sendable () -> [Int: String]?)? = nil
+        liveTrackNames: (@Sendable () -> [Int: String]?)? = nil,
+        // #1704: `arm_only`'s live Arrange read (name and arm state per row). Nil by default so
+        // the deterministic suite never reaches into live AX; production wires the real reader.
+        liveTrackArms: (@Sendable () -> [AXLogicProElements.LiveArmRow]?)? = nil
     ) async -> CallTool.Result {
         if let projectFailure = await TargetRefResolver.validateProjectReference(
             params,
@@ -645,6 +648,7 @@ struct TrackDispatcher: OperationTraceDispatching {
             let index: Int
             let resolvedReference: TargetReference?
             let resolvedFingerprint: String?
+            var resolvedBinding: TargetBinding?
             switch await TargetRefResolver.resolveMutationIndex(
                 params,
                 targetRegistry: targetRegistry,
@@ -661,15 +665,16 @@ struct TrackDispatcher: OperationTraceDispatching {
                 index = resolved.index
                 resolvedReference = resolved.reference
                 resolvedFingerprint = resolved.binding?.observedFingerprint
+                resolvedBinding = resolved.binding
             case .failure(let result):
                 return result
             }
-            // #1697: the disarm sweep runs BEFORE the target arm, so the target must be checked
-            // before anything is written, and against Logic rather than the poller's cache: a
-            // track deleted or added since the last poll makes the cache answer for a project that
-            // is no longer there (measured on Logic 13: `arm_only {index: 99}` refused and the armed
-            // row 1 read back disarmed). An unreadable inventory is a refusal, not a pass.
-            guard let live = liveTrackNames?(), !live.isEmpty else {
+            // #1697/#1704: the disarm sweep runs BEFORE the target arm, so everything it decides
+            // is read from Logic right before the first write, not from the poller's cache. A
+            // cache one poll old let a refused request disarm a track (measured on Logic 13:
+            // `arm_only {index: 99}` refused and the armed row 1 read back disarmed), skipped a
+            // track armed after the poll, and refused a track added after it.
+            guard let inventory = liveTrackArms?(), !inventory.isEmpty else {
                 return toolStateCResult(
                     .readbackUnavailable,
                     hint: "arm_only could not read the Arrange track list, so the target was not "
@@ -677,22 +682,32 @@ struct TrackDispatcher: OperationTraceDispatching {
                     extras: ["operation": "track.arm_only", "write_attempted": false]
                 )
             }
-            guard live[index] != nil else {
+            guard index < inventory.count else {
                 return toolInvalidParamsResult(
                     "arm_only target index \(index) is not a track in the project "
-                        + "(\(live.count) tracks); nothing was disarmed",
+                        + "(\(inventory.count) tracks); nothing was disarmed",
                     extras: ["operation": "track.arm_only", "write_attempted": false]
                 )
             }
-            // The sweep covers the tracks Logic has now. A cached arm state is used only when the
-            // cached row still carries the live name at that index; otherwise it is unknown.
-            let cached = Dictionary(
-                (await cache.getTracks()).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            let tracks: [TrackState] = live.keys.sorted().map { id in
-                if let row = cached[id], row.name == live[id] { return row }
-                var unknown = TrackState(id: id, name: live[id] ?? "", type: .audio)
-                unknown.isArmed = nil
-                return unknown
+            guard let targetName = inventory[index].name else {
+                return toolStateCResult(
+                    .readbackUnavailable,
+                    hint: "arm_only could not read the target row \(index); nothing was disarmed",
+                    extras: ["operation": "track.arm_only", "write_attempted": false]
+                )
+            }
+            // A target_ref names a track, not a row: the row must still carry that track's name.
+            if let resolvedBinding, resolvedBinding.kind == .track,
+               !targetName.utf8.elementsEqual(resolvedBinding.descriptor.trackName.utf8) {
+                return TargetRefResolver.staleTargetReferenceResult(
+                    params["target_ref"]?.stringValue, operation: "track.arm_only")
+            }
+            // The sweep decides from these live values. A row whose name or arm state did not
+            // read is never sent a disarm and keeps the result out of State A (unverifiedDisarm).
+            let tracks: [TrackState] = inventory.enumerated().map { offset, row in
+                var track = TrackState(id: offset, name: row.name ?? "", type: .unknown)
+                track.isArmed = row.name == nil ? nil : row.isArmed
+                return track
             }
             let traceID = await startTraceIfEnabled(command: command)
             // #389: arm_only's write is the whole disarm-sweep + target-arm

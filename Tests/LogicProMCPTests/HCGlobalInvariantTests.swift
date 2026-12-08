@@ -582,7 +582,8 @@ struct HCGlobalInvariantTests {
                 router: router,
                 cache: cache,
                 targetRegistry: targetRegistry,
-                liveTrackNames: hcLiveTrackHeaders
+                liveTrackNames: hcLiveTrackHeaders,
+                liveTrackArms: hcLiveTrackArms
             )
         case "logic_mixer":
             if routeCase.command == "set_send_mode_verified" {
@@ -667,6 +668,12 @@ struct HCGlobalInvariantTests {
     /// "Kick" — the seed-set routes corroborate against this, not the cache.
     private static let hcLiveTrackHeaders: @Sendable () -> [Int: String]? = {
         [0: "Kick", 1: "Kick", 2: "Bass"]
+    }
+
+    /// #1704: the live per-row arm read `arm_only` decides from, mirroring `seedCache`.
+    private static let hcLiveTrackArms: @Sendable () -> [AXLogicProElements.LiveArmRow]? = {
+        [.init(name: "Kick", isArmed: true), .init(name: "Kick", isArmed: false),
+         .init(name: "Bass", isArmed: false)]
     }
 
     private static func seedCache(_ cache: StateCache) async {

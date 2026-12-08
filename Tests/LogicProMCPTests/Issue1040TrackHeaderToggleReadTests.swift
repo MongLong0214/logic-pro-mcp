@@ -280,7 +280,7 @@ struct Issue1040UnreadToggleConsumerTests {
 
         let result = await TrackDispatcher.handle(
             command: "arm_only", params: ["index": .int(1)], router: router, cache: cache,
-            liveTrackNames: { [0: "Unread", 1: "Target", 2: "Disarmed"] })
+            liveTrackArms: { [.init(name: "Unread", isArmed: nil), .init(name: "Target", isArmed: false), .init(name: "Disarmed", isArmed: false)] })
 
         let data = Data(sharedToolText(result).utf8)
         let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
