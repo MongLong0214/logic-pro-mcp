@@ -19,13 +19,18 @@ struct Issue1683IdlePIDLookupSpawnsNothingTests {
         // Let any process-list cache an earlier test filled expire, so the lookup really runs.
         try await Task.sleep(nanoseconds: 700_000_000)
         let spawns = Spawns()
-        let pid = BoundedProcessRunner.$spawnObserver.withValue({ spawns.add($0) }) {
-            // The process-table read is the step that spawned `ps`/`pgrep` whether or not Logic
-            // runs; the System Events step ran after it whenever Logic was absent.
-            _ = ProcessUtils.logicProcessExistsInProcessTable()
-            _ = ProcessUtils.isLogicProRunning(runtime: .production)
-            return ProcessUtils.logicProPID(runtime: .production)
+        // Other tests may spawn concurrently; count only the PID lookups' executables.
+        BoundedProcessRunner.spawnObserver = { exe, args in
+            if exe == "/bin/ps" || exe == "/usr/bin/pgrep" || args.joined().contains("System Events") {
+                spawns.add(exe)
+            }
         }
+        defer { BoundedProcessRunner.spawnObserver = nil }
+        // The process-table read is the step that spawned `ps`/`pgrep` whether or not Logic
+        // runs; the System Events step ran after it whenever Logic was absent.
+        _ = ProcessUtils.logicProcessExistsInProcessTable()
+        _ = ProcessUtils.isLogicProRunning(runtime: .production)
+        let pid = ProcessUtils.logicProPID(runtime: .production)
         #expect(spawns.all == [], "spawned \(spawns.all)")
         // The in-process table agrees with `ps` about this process itself.
         #expect(ProcessUtils.inProcessProcessList().contains("\(getpid()) /"))
@@ -60,5 +65,26 @@ struct Issue1683IdlePIDLookupSpawnsNothingTests {
         #expect(reads.all == [], "read \(reads.all)")
         let hasDocument = await cache.getHasDocument()
         #expect(!hasDocument, "an absent Logic leaves no cached document")
+    }
+
+    @Test("with Logic gone, the close publish's document-path read spawns nothing")
+    func closePublishDocumentReadSpawnsNothing() async {
+        let spawns = Spawns()
+        BoundedProcessRunner.spawnObserver = { exe, args in
+            if exe == "/usr/bin/osascript", args.joined(separator: "\n").contains("path of front document") {
+                spawns.add(exe)
+            }
+        }
+        let presence = AppleScriptChannel.documentPathPresence
+        AppleScriptChannel.documentPathPresence = { false }
+        defer {
+            BoundedProcessRunner.spawnObserver = nil
+            AppleScriptChannel.documentPathPresence = presence
+        }
+        // The read logic://project/info and the empty-cache logic://tracks make when the
+        // poller publishes "no document" to a subscribed client.
+        let metadata = await LogicProjectFileReader.read(runtime: .production)
+        #expect(metadata == nil)
+        #expect(spawns.all == [], "spawned \(spawns.all)")
     }
 }

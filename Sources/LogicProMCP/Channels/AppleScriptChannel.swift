@@ -697,9 +697,15 @@ actor AppleScriptChannel: Channel {
     /// fails for any reason.
     @Sendable
     static func currentDocumentPath() async -> String? {
+        // #1683: no Logic process means no document. Asking anyway spawned `osascript` from the
+        // poller's close-transition publish, which re-reads subscribed resources.
+        guard documentPathPresence() else { return nil }
         let result = await Self.executeAppleScript(currentDocumentPathScript())
         return Self.parseCurrentDocumentPath(from: result)
     }
+
+    /// Test seam for the presence check in `currentDocumentPath()`.
+    nonisolated(unsafe) static var documentPathPresence: @Sendable () -> Bool = { ProcessUtils.logicProcessPresent() }
 
     static func parseCurrentDocumentPath(from result: ChannelResult) -> String? {
         guard result.isSuccess else { return nil }

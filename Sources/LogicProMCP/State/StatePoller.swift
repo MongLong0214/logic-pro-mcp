@@ -146,9 +146,7 @@ actor StatePoller {
             blockingDialogInfo: { AXLogicProElements.blockingDialogInfo() },
             projectFileReader: .production,
             keyboardFocus: { AccessibilityChannel.readLogicKeyboardFocus(runtime: .production) }
-        ).withLogicProcessCheck {
-            ProcessUtils.logicProApp() != nil || ProcessUtils.logicProcessExistsInProcessTable()
-        }
+        ).withLogicProcessCheck { ProcessUtils.logicProcessPresent() }
 
         /// Test-friendly runtime for lifecycle-only coverage. Short-circuits
         /// the poll cycle by reporting no visible window — the real

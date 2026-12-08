@@ -521,6 +521,13 @@ enum ProcessUtils {
         logicProPIDViaProcessList() != nil
     }
 
+    /// #1683: Logic is present by the process table or a registered bundle ID. No subprocess, no
+    /// Apple Event, no window list; safe to ask on every idle tick and before any read that
+    /// would otherwise ask Logic over Apple Events.
+    static func logicProcessPresent() -> Bool {
+        logicProApp() != nil || logicProcessExistsInProcessTable()
+    }
+
     /// `pid executable-path` lines for every process this user can read, like `ps -axo pid=,comm=`.
     static func inProcessProcessList() -> String {
         let capacity = proc_listallpids(nil, 0)
