@@ -2942,7 +2942,8 @@ private actor SelectiveFailChannel: Channel {
         command: "arm_only",
         params: ["index": .int(1)],
         router: router,
-        cache: cache
+        cache: cache,
+        liveTrackNames: armOnlyLive(await cache.getTracks())
     )
 
     let isError = try #require(result.isError as Bool?)
@@ -2973,12 +2974,103 @@ private actor SelectiveFailChannel: Channel {
         command: "arm_only",
         params: ["index": .int(99)],
         router: router,
-        cache: cache
+        cache: cache,
+        liveTrackNames: armOnlyLive(await cache.getTracks())
     )
 
     let isError = try #require(result.isError as Bool?)
     #expect(isError)
     #expect(dispatcherText(result).contains("not a track in the project"))
+    #expect(await ax.executedOps.isEmpty)
+}
+
+/// The live Arrange inventory `arm_only` validates against, built from a project's rows (#1697).
+private func armOnlyLive(_ tracks: [TrackState]) -> @Sendable () -> [Int: String]? {
+    let names = Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, $0.name) })
+    return { names }
+}
+
+/// #1697 review: a cache one poll stale. The last track was deleted in Logic; the cache still
+/// has it, armed row 0 included. The target must be checked against Logic, not the cache.
+@Test func testArmOnlyTargetDeletedSinceThePollDisarmsNothing() async throws {
+    let router = ChannelRouter()
+    let ax = SelectiveFailChannel(id: .accessibility)
+    await router.register(ax)
+    let cache = StateCache()
+    await cache.updateTracks([
+        TrackState(id: 0, name: "Armed", type: .audio, isArmed: true),
+        TrackState(id: 1, name: "Deleted", type: .audio),
+    ])
+
+    let result = await TrackDispatcher.handle(
+        command: "arm_only", params: ["index": .int(1)], router: router, cache: cache,
+        liveTrackNames: { [0: "Armed"] })
+
+    let isError = try #require(result.isError as Bool?)
+    #expect(isError)
+    #expect(dispatcherText(result).contains("not a track in the project"))
+    #expect(await ax.executedOps.isEmpty)
+}
+
+/// The other way: a track added since the poll is a real target and is armed.
+@Test func testArmOnlyTargetAddedSinceThePollIsArmed() async throws {
+    let router = ChannelRouter()
+    let ax = SelectiveFailChannel(id: .accessibility)
+    await router.register(ax)
+    let cache = StateCache()
+    await cache.updateTracks([TrackState(id: 0, name: "Old", type: .audio, isArmed: false)])
+
+    let result = await TrackDispatcher.handle(
+        command: "arm_only", params: ["index": .int(1)], router: router, cache: cache,
+        liveTrackNames: { [0: "Old", 1: "New"] })
+
+    #expect(!dispatcherText(result).contains("not a track in the project"))
+    let ops = await ax.executedOps
+    #expect(ops.map(\.0) == ["track.set_arm"])
+    #expect(ops.first?.1 == ["index": "1", "enabled": "true"])
+}
+
+/// An empty cache is not a pass: the target is still checked against Logic, and a track the
+/// cache never read is reported unverified rather than sent a disarm.
+@Test func testArmOnlyEmptyCacheStillChecksTheTarget() async throws {
+    let router = ChannelRouter()
+    let ax = SelectiveFailChannel(id: .accessibility)
+    await router.register(ax)
+    let cache = StateCache()
+
+    let missing = await TrackDispatcher.handle(
+        command: "arm_only", params: ["index": .int(5)], router: router, cache: cache,
+        liveTrackNames: { [0: "A", 1: "B"] })
+    #expect(dispatcherText(missing).contains("not a track in the project"))
+    #expect(await ax.executedOps.isEmpty)
+
+    let present = await TrackDispatcher.handle(
+        command: "arm_only", params: ["index": .int(1)], router: router, cache: cache,
+        liveTrackNames: { [0: "A", 1: "B"] })
+    let object = try #require(parseDispatcherObject(dispatcherText(present)))
+    #expect(object["unverifiedDisarm"] as? [Int] == [0])
+    #expect(await ax.executedOps.map(\.1) == [["index": "1", "enabled": "true"]])
+}
+
+/// An unreadable Arrange inventory refuses before any write.
+@Test func testArmOnlyUnreadableInventoryRefusesBeforeWriting() async throws {
+    let router = ChannelRouter()
+    let ax = SelectiveFailChannel(id: .accessibility)
+    await router.register(ax)
+    let cache = StateCache()
+    await cache.updateTracks([
+        TrackState(id: 0, name: "Armed", type: .audio, isArmed: true),
+        TrackState(id: 1, name: "Target", type: .audio),
+    ])
+
+    for reader in [nil, { nil }] as [(@Sendable () -> [Int: String]?)?] {
+        let result = await TrackDispatcher.handle(
+            command: "arm_only", params: ["index": .int(1)], router: router, cache: cache,
+            liveTrackNames: reader)
+        let isError = try #require(result.isError as Bool?)
+        #expect(isError)
+        #expect(dispatcherText(result).contains("could not read the Arrange track list"))
+    }
     #expect(await ax.executedOps.isEmpty)
 }
 
@@ -3013,7 +3105,8 @@ private actor SelectiveFailChannel: Channel {
         command: "arm_only",
         params: ["index": .int(1)],
         router: router,
-        cache: cache
+        cache: cache,
+        liveTrackNames: armOnlyLive(await cache.getTracks())
     )
 
     let isError = try #require(result.isError as Bool?)
@@ -3065,7 +3158,8 @@ private actor SelectiveFailChannel: Channel {
         command: "arm_only",
         params: ["index": .int(1)],
         router: router,
-        cache: cache
+        cache: cache,
+        liveTrackNames: armOnlyLive(await cache.getTracks())
     )
 
     let isError = try #require(result.isError as Bool?)
@@ -3099,7 +3193,8 @@ private actor SelectiveFailChannel: Channel {
         command: "arm_only",
         params: ["index": .int(1)],
         router: router,
-        cache: cache
+        cache: cache,
+        liveTrackNames: armOnlyLive(await cache.getTracks())
     )
 
     let isError = try #require(result.isError as Bool?)

@@ -692,12 +692,14 @@ struct TargetRefResolutionTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let (registry, cache, reference) = await boundTrack(index: 2)
             let (router, channels) = await makeRouter()
+            let names = Dictionary(uniqueKeysWithValues: (await cache.getTracks()).map { ($0.id, $0.name) })
             let result = await TrackDispatcher.handle(
                 command: "arm_only",
                 params: ["target_ref": .string(reference.rawValue)],
                 router: router,
                 cache: cache,
-                targetRegistry: registry
+                targetRegistry: registry,
+                liveTrackNames: { names }
             )
             let v1 = try #require(result.isError)
             #expect(!v1)

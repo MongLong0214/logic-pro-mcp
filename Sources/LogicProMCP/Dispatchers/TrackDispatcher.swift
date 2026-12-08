@@ -664,17 +664,35 @@ struct TrackDispatcher: OperationTraceDispatching {
             case .failure(let result):
                 return result
             }
-            let tracks = await cache.getTracks()
-            // #1697: the disarm sweep runs BEFORE the target arm, so a target that is not in the
-            // project used to disarm every other track and only then fail (measured on Logic 13:
-            // `arm_only {index: 99}` refused and the armed row 1 read back disarmed). Refuse a
-            // target the track list does not contain before anything is written.
-            if !tracks.isEmpty, !tracks.contains(where: { $0.id == index }) {
-                return toolInvalidParamsResult(
-                    "arm_only target index \(index) is not a track in the project "
-                        + "(\(tracks.count) tracks); nothing was disarmed",
+            // #1697: the disarm sweep runs BEFORE the target arm, so the target must be checked
+            // before anything is written, and against Logic rather than the poller's cache: a
+            // track deleted or added since the last poll makes the cache answer for a project that
+            // is no longer there (measured on Logic 13: `arm_only {index: 99}` refused and the armed
+            // row 1 read back disarmed). An unreadable inventory is a refusal, not a pass.
+            guard let live = liveTrackNames?(), !live.isEmpty else {
+                return toolStateCResult(
+                    .readbackUnavailable,
+                    hint: "arm_only could not read the Arrange track list, so the target was not "
+                        + "checked; nothing was disarmed",
                     extras: ["operation": "track.arm_only", "write_attempted": false]
                 )
+            }
+            guard live[index] != nil else {
+                return toolInvalidParamsResult(
+                    "arm_only target index \(index) is not a track in the project "
+                        + "(\(live.count) tracks); nothing was disarmed",
+                    extras: ["operation": "track.arm_only", "write_attempted": false]
+                )
+            }
+            // The sweep covers the tracks Logic has now. A cached arm state is used only when the
+            // cached row still carries the live name at that index; otherwise it is unknown.
+            let cached = Dictionary(
+                (await cache.getTracks()).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let tracks: [TrackState] = live.keys.sorted().map { id in
+                if let row = cached[id], row.name == live[id] { return row }
+                var unknown = TrackState(id: id, name: live[id] ?? "", type: .audio)
+                unknown.isArmed = nil
+                return unknown
             }
             let traceID = await startTraceIfEnabled(command: command)
             // #389: arm_only's write is the whole disarm-sweep + target-arm
