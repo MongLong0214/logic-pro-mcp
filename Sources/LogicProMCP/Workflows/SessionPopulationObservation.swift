@@ -328,6 +328,7 @@ enum SessionPopulationObservation {
         var domains: [Domain]
         var allowUINavigation: Bool
         var projectRef: String?
+        var includeOrganizationSuggestions: Bool
 
         var needsTracks: Bool { domains.contains { [.tracks, .hierarchy, .associations].contains($0) } }
         var needsStrips: Bool { domains.contains { [.strips, .routing, .associations].contains($0) } }
@@ -342,12 +343,14 @@ enum SessionPopulationObservation {
             scope: Scope = .wholeProject,
             domains: [Domain] = Request.defaultDomains,
             allowUINavigation: Bool = false,
-            projectRef: String? = nil
+            projectRef: String? = nil,
+            includeOrganizationSuggestions: Bool = false
         ) {
             self.scope = scope
             self.domains = domains
             self.allowUINavigation = allowUINavigation
             self.projectRef = projectRef
+            self.includeOrganizationSuggestions = includeOrganizationSuggestions
         }
     }
 
@@ -695,6 +698,8 @@ enum SessionPopulationObservation {
         let uiEffects: UIEffects
         var presentationObservation: PresentationObservation? = nil
         var hostObservation: ProcessUtils.LogicHostObservation = .init()
+        /// Opt-in advisory cues from the same capture; never an executable or approved plan.
+        var organizationSuggestions: ProjectSessionAudit.OrganizationSuggestions? = nil
 
         enum CodingKeys: String, CodingKey {
             case schema
@@ -716,6 +721,7 @@ enum SessionPopulationObservation {
             case uiEffects = "ui_effects"
             case presentationObservation = "presentation_observation"
             case hostObservation = "host_observation"
+            case organizationSuggestions = "organization_suggestions"
         }
     }
 

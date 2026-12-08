@@ -549,6 +549,7 @@ extension OperationRegistry {
             "project.inspect_session": .init(params: [
                 "snapshot_id": .unconstrained("a value that is not a string is read as no snapshot"),
                 "allow_ui_navigation": .enforced(.boolean, .bool(false)),
+                "include_organization_suggestions": .enforced(.boolean, .bool(false)),
                 "scope": .unconstrained("checked by the inspection request's own parse"),
                 "domains": .unconstrained("checked by the inspection request's own parse"),
                 "project_ref": projectRef,

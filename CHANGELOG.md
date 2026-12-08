@@ -8,7 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
-- No caller-facing changes have landed after the v3.20.3 source candidate.
+### Added
+
+- `logic_project.inspect_session` accepts opt-in `include_organization_suggestions: true` to add bounded, read-only organization candidates from the captured track names. English and Korean name cues are advisory: conflicting, unknown, duplicated or unreadable targets remain unresolved, every suggested role remains `accepted: false`, and the report keeps its original coverage and snapshot identity. The default response is unchanged; retained lookup returns the original bytes and cannot add suggestions afterward. This is an inspection increment for #1688, not a rename, color, stack or execution capability. Does not drive Logic.
 
 ---
 

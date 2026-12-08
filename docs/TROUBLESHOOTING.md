@@ -282,3 +282,11 @@ Your install is v3.11.0 from Homebrew or the pinned shell installer: that releas
 - `consent_required`: pass `consent: true`. The operation mutates Logic's global key commands and never runs implicitly.
 - `verify_environment_unavailable`: no selectable track was available to functionally test the chord; open a project with at least one track and retry. Nothing was changed.
 - `chord_conflict`: the chord is already assigned to another command. The setup never steals an existing binding — choose a different chord via `LOGIC_PRO_MCP_ARM_KEYCODE` / `LOGIC_PRO_MCP_ARM_MODIFIERS`, or free the chord in Logic ▸ Key Commands and retry.
+
+## Session organization suggestions
+
+Use `logic_project` with `command: "inspect_session"` and `params: {"include_organization_suggestions": true}` for read-only name-based candidates. The default response omits them. If you provide `domains`, include `"tracks"`; the flag must be a Boolean, and retained `snapshot_id` lookup cannot change it.
+
+An unknown or ambiguous role is not an error to retry blindly. The captured name may have no recognized English or Korean cue, may contain conflicting cues, or its target may be duplicated, unbound or unreadable. Suggestions do not inspect audio, instruments or plugin contents. Review the row's reason and the original population coverage. For more than 128 captured rows, `truncated` and `omitted_rows` disclose the remaining scope; this is an advisory response-size bound, not a whole-session plan.
+
+Every role member remains `accepted: false`. These candidates do not execute rename, color, sort or stack operations, and cannot be supplied as an approved plan. Use explicit intent with the existing repair-planning contract after resolving the candidates. This feature adds no Logic actuation.

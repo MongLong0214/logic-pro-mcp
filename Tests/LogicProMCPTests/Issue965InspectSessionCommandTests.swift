@@ -334,6 +334,71 @@ struct Issue965InspectSessionCommandTests {
         }
     }
 
+    @Test("organization suggestions are opt-in and retain the capture identity")
+    func organizationSuggestionsAreOptIn() async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(true) {
+            let cache = await populatedCache()
+            let registry = TargetRegistry()
+            let ordinary = try successBody(await inspect([:], cache: cache, targetRegistry: registry))
+            #expect(ordinary["organization_suggestions"] == nil)
+            let disabled = try successBody(await inspect(
+                ["include_organization_suggestions": .bool(false)], cache: cache, targetRegistry: registry
+            ))
+            #expect(disabled["organization_suggestions"] == nil)
+
+            let result = await inspect(["include_organization_suggestions": .bool(true)],
+                                       cache: cache, targetRegistry: registry)
+            let body = try successBody(result)
+            let suggestions = try section(body, "organization_suggestions")
+            #expect(suggestions["schema"] as? String == "logic_pro_mcp_organization_suggestions.v1")
+            #expect(suggestions["snapshot_id"] as? String == body["snapshot_id"] as? String)
+            #expect(suggestions["read_only"] as? Bool == true)
+            #expect(suggestions["source"] as? String == "track_name")
+            #expect(suggestions["scope"] as? String == body["scope"] as? String)
+            let tracks = try section(body, "tracks")
+            #expect(suggestions["coverage"] as? String == tracks["coverage"] as? String)
+
+            let id = try #require(body["snapshot_id"] as? String)
+            let lookup = await inspect(["snapshot_id": .string(id)], cache: cache, targetRegistry: registry)
+            #expect(lookup.isError != true)
+            #expect(sharedToolText(lookup) == sharedToolText(result))
+        }
+    }
+
+    @Test("organization suggestions reject non-Boolean inputs and missing tracks scope")
+    func organizationSuggestionInputsAreStrict() async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(false) {
+            for invalid in [Value.string("true"), .int(1), .null] {
+                let result = await inspect(["include_organization_suggestions": invalid],
+                                           cache: StateCache(), targetRegistry: nil)
+                let body = try stateCBody(result)
+                #expect(body["error"] as? String == "invalid_params")
+                #expect(body["snapshot_id"] == nil)
+            }
+            let result = await inspect([
+                "include_organization_suggestions": .bool(true),
+                "domains": .array([.string("routing")]),
+            ], cache: StateCache(), targetRegistry: nil)
+            let body = try stateCBody(result)
+            #expect(body["error"] as? String == "invalid_params")
+            #expect(body["snapshot_id"] == nil)
+        }
+    }
+
+    @Test("retained snapshot lookup cannot change organization suggestions")
+    func snapshotLookupRefusesSuggestionOverrides() async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(false) {
+            for flag in [false, true] {
+                let result = await inspect([
+                    "snapshot_id": .string("snapshot_from_a_prior_capture"),
+                    "include_organization_suggestions": .bool(flag),
+                ], cache: StateCache(), targetRegistry: nil)
+                let body = try stateCBody(result)
+                #expect(body["error"] as? String == "invalid_params")
+            }
+        }
+    }
+
     @Test("strict validation rejects an unknown param and admits the declared ones")
     func unknownParamsAreRejectedByStrictValidation() throws {
         let rejected = try #require(LogicProServer.strictParamValidationResult(
@@ -350,6 +415,7 @@ struct Issue965InspectSessionCommandTests {
             command: "inspect_session",
             params: [
                 "allow_ui_navigation": .bool(false),
+                "include_organization_suggestions": .bool(true),
                 "domains": .array([.string("tracks")]),
                 "project_ref": .string("prj_any"),
                 "scope": .string("whole_project"),
