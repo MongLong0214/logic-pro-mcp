@@ -6,6 +6,8 @@ extension AccessibilityChannel {
     ///
     /// The target is the insert slot at a physical position, held as its AX element. Nothing here
     /// keys on the plug-in's name: two copies of one plug-in on a strip are two elements (#726).
+    /// A reading exists only when every part of the strip read; anything unread makes it nil, so an
+    /// unknown is never compared as equal to another unknown.
     struct InsertBypassReading {
         struct Slot: Equatable {
             let index: Int
@@ -15,37 +17,68 @@ extension AccessibilityChannel {
         }
         let slotElements: [AXUIElement]
         let slots: [Slot]
-        /// The target slot's own bypass toggle and its value; nil when the slot is not an occupied
-        /// insert with a readable toggle.
+        /// The target slot's own bypass toggle and its value.
         let control: AXUIElement?
         let value: Bool?
         let sends: [SendSlotObservation]
-        /// Raw role/description/title/string-value of every strip child that is not an insert slot
-        /// (the I/O, send and fader controls), so a change to routing shows as a difference.
+        /// Every non-insert strip child and its descendants (depth 4): depth, role, description,
+        /// title and typed value. Numbers stay numbers, so a fader at 100 and at 90 differ.
         let otherControls: [String]
+        let output: AXLogicProElements.OutputSlotReading
     }
 
-    /// Reads the strip in `AXMixerStripBinding.current`. Nil when any part did not read: an unread
-    /// strip is unknown, never an empty one.
+    /// A typed, status-preserving rendering of one AX attribute; nil when it could not be read.
+    private static func typedAttribute(_ element: AXUIElement, _ attribute: String, runtime: AXHelpers.Runtime) -> String? {
+        let read: Result<AnyObject?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(element, attribute, runtime: runtime)
+        switch read {
+        case .failure(let error): return error.isDefinitiveAbsence ? "-" : nil
+        case .success(nil): return "-"
+        case .success(let value?):
+            if CFGetTypeID(value) == CFStringGetTypeID(), let text = value as? String { return "s:" + text }
+            if CFGetTypeID(value) == CFBooleanGetTypeID(), let flag = value as? Bool { return "b:\(flag)" }
+            if CFGetTypeID(value) == CFNumberGetTypeID(), let number = value as? NSNumber { return "n:" + number.stringValue }
+            if CFGetTypeID(value) == AXUIElementGetTypeID() { return "e" }
+            return "o:" + String(describing: value)
+        }
+    }
+
+    /// Reads the strip in `AXMixerStripBinding.current`. Nil when the binding is no longer the live
+    /// strip of its Mixer, or when any slot, send, I/O or other control did not read.
     static func readInsertBypass(slot: Int, runtime: AXLogicProElements.Runtime) -> InsertBypassReading? {
-        guard let physical = AXMixerStripBinding.current,
+        guard let physical = AXMixerStripBinding.current, physical.currentIndex(runtime: runtime) != nil,
               let children = AXLogicProElements.childrenIfRead(physical.strip, runtime: runtime.ax),
               let sends = AXLogicProElements.sendSlotObservations(in: physical.strip, runtime: runtime.ax) else { return nil }
+        let output = AXLogicProElements.outputSlotReading(in: physical.strip, runtime: runtime.ax)
+        guard output != .unreadable else { return nil }
         let inserts = AXLogicProElements.audioPluginInsertSlots(children: children, runtime: runtime.ax)
-        guard !inserts.contains(where: { $0.readStatus == .unclassified }) else { return nil }
+        // Every occupied slot needs its name and bypass, so peers are compared on evidence.
+        guard !inserts.contains(where: { $0.readStatus == .unclassified || $0.readStatus == .occupiedUnreadable
+                || ($0.occupied && $0.isBypassed == nil) }) else { return nil }
+        var others: [String] = []
+        for child in children where !inserts.contains(where: { CFEqual($0.element, child) }) {
+            // A child that is not a slot must read completely. One whose children did not read, or a
+            // group with none, could be an insert row the enumerator skipped; slots after it would be
+            // renumbered, so the whole reading is refused.
+            guard let walk = AXLogicProElements.preOrderDescendants(of: child, maxDepth: 4, runtime: runtime.ax) else { return nil }
+            let role = typedAttribute(child, kAXRoleAttribute as String, runtime: runtime.ax)
+            if role == "s:" + (kAXGroupRole as String), walk.isEmpty { return nil }
+            for (element, depth) in [(child, 0)] + walk.map({ ($0.element, $0.depth) }) {
+                var row = ["\(depth)"]
+                for attribute in [kAXRoleAttribute, kAXDescriptionAttribute, kAXTitleAttribute, kAXValueAttribute] as [String] {
+                    guard let value = typedAttribute(element, attribute, runtime: runtime.ax) else { return nil }
+                    row.append(value)
+                }
+                others.append(row.joined(separator: "|"))
+            }
+        }
         let target = inserts.first(where: { $0.index == slot && $0.occupied })
         let control = target.flatMap { AXLogicProElements.pluginSlotBypassControl($0.element, runtime: runtime.ax) }
-        let others = children.filter { child in !inserts.contains(where: { CFEqual($0.element, child) }) }.map { child in
-            let value: String? = AXHelpers.getAttribute(child, kAXValueAttribute as String, runtime: runtime.ax)
-            return [AXHelpers.getRole(child, runtime: runtime.ax), AXHelpers.getDescription(child, runtime: runtime.ax),
-                    AXHelpers.getTitle(child, runtime: runtime.ax), value].map { $0 ?? "" }.joined(separator: "|")
-        }
         return InsertBypassReading(
             slotElements: inserts.map(\.element),
             slots: inserts.map { .init(index: $0.index, status: $0.readStatus.rawValue, name: $0.name, bypassed: $0.isBypassed) },
             control: control,
             value: control.flatMap { AXValueExtractors.extractButtonState($0, runtime: runtime.ax) },
-            sends: sends, otherControls: others)
+            sends: sends, otherControls: others, output: output)
     }
 
     /// True when `after` is the same strip as `before` with every slot held by the same element,
@@ -54,7 +87,12 @@ extension AccessibilityChannel {
         guard before.slotElements.count == after.slotElements.count,
               zip(before.slotElements, after.slotElements).allSatisfy({ CFEqual($0, $1) }),
               let beforeControl = before.control, let afterControl = after.control, CFEqual(beforeControl, afterControl),
-              before.sends == after.sends, before.otherControls == after.otherControls else { return false }
+              before.sends == after.sends, before.otherControls == after.otherControls,
+              before.output == after.output, before.output != .unreadable else { return false }
+        // Peer bypass must be read on both sides; nil is unproven, never equal.
+        guard (before.slots + after.slots).allSatisfy({ $0.index == slot || $0.status == "empty" || $0.bypassed != nil }) else {
+            return false
+        }
         func masked(_ slots: [InsertBypassReading.Slot]) -> [InsertBypassReading.Slot] {
             slots.map { $0.index == slot ? .init(index: $0.index, status: $0.status, name: $0.name, bypassed: nil) : $0 }
         }
@@ -93,7 +131,7 @@ extension AccessibilityChannel {
             return !playing && !recording
         }
         guard let before = read(slot) else {
-            return refuse(.readbackUnavailable, "The bound strip's insert slots, sends and I/O did not all read.")
+            return refuse(.readbackUnavailable, "The bound strip is not the live one, or its insert slots, sends and I/O did not all read.")
         }
         guard let target = before.slots.first(where: { $0.index == slot }), target.status != "empty" else {
             return refuse(.elementNotFound, "Insert slot \(slot) is not an occupied insert on this strip.")
@@ -107,17 +145,27 @@ extension AccessibilityChannel {
             extras["changed"] = false; extras["verify_source"] = "ax_insert_slot_bypass_checkbox"
             return .success(HonestContract.encodeStateA(extras: extras))
         }
-        guard let stopped = transportStopped() else {
-            return refuse(.transportStateUnknown, "Stopped transport must be observed.")
+        func stoppedOrRefusal() -> ChannelResult? {
+            guard let stopped = transportStopped() else { return refuse(.transportStateUnknown, "Stopped transport must be observed.") }
+            return stopped ? nil : refuse(.unsupportedState, "Bypass changes require stopped transport.")
         }
-        guard stopped else { return refuse(.unsupportedState, "Bypass changes require stopped transport.") }
-        // The element pressed is the one read; a second read just before the press must still agree.
+        if let refusal = stoppedOrRefusal() { return refusal }
+        // The element pressed is the one read: the deciding read must hold the same strip, slot
+        // elements and toggle, and transport is observed again after it, at the action boundary.
         guard let deciding = read(slot), let decidingControl = deciding.control, CFEqual(decidingControl, control),
               deciding.value == current, insertBypassOnlyTargetChanged(before, deciding, slot: slot) else {
             return refuse(.staleSnapshot, "The strip changed before the press.")
         }
+        if let refusal = stoppedOrRefusal() { return refusal }
         extras["write_attempted"] = true
-        extras["press_succeeded"] = press(control)
+        let pressed = press(control)
+        extras["press_succeeded"] = pressed
+        guard pressed else {
+            // A failed press may not be credited with any change seen afterwards.
+            extras["bypassed"] = read(slot)?.value ?? NSNull()
+            extras["hint"] = "The press was not acknowledged; any later value is not attributed to this request."
+            return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras))
+        }
         var after = read(slot)
         // The press is acknowledged before its value lands: measured live (ko, Logic 13.0) the first
         // read after un-bypassing still showed bypassed. Re-read for up to one second; never press again.

@@ -1720,7 +1720,7 @@ extension AXLogicProElements {
     /// A string that decides whether an element is part of a routing slot, with the two
     /// statuses that are answers (`isDefinitiveAbsence`) read as "has none", so `.failure` is only
     /// ever an unread or malformed value, never a silently omitted possible competitor.
-    private static func slotDecidingString(
+    static func slotDecidingString(
         _ element: AXUIElement,
         _ attribute: String,
         runtime: AXHelpers.Runtime
@@ -1809,7 +1809,7 @@ extension AXLogicProElements {
     /// children read at any level failed with a status that is not an answer. Input, output and
     /// send readers share this walk rather than flattening a failed read into "no children". The depth is what
     /// lets a group be paired with its next SIBLING rather than with its own last descendant.
-    private static func preOrderDescendants(
+    static func preOrderDescendants(
         of element: AXUIElement,
         maxDepth: Int,
         runtime: AXHelpers.Runtime,

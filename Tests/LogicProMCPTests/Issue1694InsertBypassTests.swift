@@ -20,15 +20,18 @@ private func flag(_ body: [String: Any], _ key: String) -> String {
         var names = ["Compressor", "Channel EQ", "Compressor", "Gain"]
         var bypassed = [false, false, false, false]
         var sends: [SendSlotObservation] = []
-        var io = ["AXButton|Output|Stereo Out|"]
+        var io = ["0|s:AXSlider|s:Volume|-|n:100"]
+        var output: AXLogicProElements.OutputSlotReading = .destination("Stereo Out")
+        var peerBypassUnread = false
         var presses: [Int] = []
         var onPress: ((Int) -> Void)?
 
         func read(_ slot: Int) -> Reading? {
             Reading(slotElements: elements,
-                    slots: (0..<4).map { .init(index: $0, status: "ok", name: names[$0], bypassed: bypassed[$0]) },
+                    slots: (0..<4).map { .init(index: $0, status: "ok", name: names[$0],
+                                               bypassed: peerBypassUnread && $0 == 0 ? nil : bypassed[$0]) },
                     control: slot < 4 ? controls[slot] : nil, value: slot < 4 ? bypassed[slot] : nil,
-                    sends: sends, otherControls: io)
+                    sends: sends, otherControls: io, output: output)
         }
         func press(_ element: AXUIElement) -> Bool {
             guard let index = controls.firstIndex(where: { CFEqual($0, element) }) else { return false }
@@ -87,7 +90,7 @@ private func flag(_ body: [String: Any], _ key: String) -> String {
                 guard reads > 1, let r = strip.read(slot) else { return strip.read(slot) }
                 var elements = r.slotElements; elements.swapAt(0, 2)
                 return Reading(slotElements: elements, slots: r.slots, control: r.control, value: r.value,
-                               sends: r.sends, otherControls: r.otherControls)
+                               sends: r.sends, otherControls: r.otherControls, output: r.output)
             },
             press: { strip.press($0) }, transportStopped: { true })
         guard case .error(let text) = result else { Issue.record("expected refusal"); return }
@@ -130,8 +133,10 @@ private func flag(_ body: [String: Any], _ key: String) -> String {
 extension Issue1694InsertBypassTests {
     /// A real physical Mixer reference issued from the Issue291 host census, for the registry-wide
     /// route and trace suites that dispatch `set_bypass_verified`.
-    static func physicalMixerReference() async throws -> (reference: String, cache: StateCache, registry: TargetRegistry) {
-        let fixture = try Issue291InputAssignmentTests.Fixture()
+    static func physicalMixerReference(
+        _ fixture: Issue291InputAssignmentTests.Fixture? = nil
+    ) async throws -> (reference: String, cache: StateCache, registry: TargetRegistry) {
+        let fixture = try fixture ?? Issue291InputAssignmentTests.Fixture()
         let cache = StateCache(), registry = TargetRegistry(), router = ChannelRouter()
         let channel = fixture.f.channel(logicOverride: fixture.runtime)
         await router.register(channel)
@@ -170,5 +175,93 @@ extension Issue1694InsertBypassTests {
         let body = (try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]) ?? [:]
         #expect(body["state"] as? String == "A" && flag(body, "bypassed") == "false")
         #expect(strip.presses == [2])
+    }
+}
+
+/// Review round 1 (PR #1709), one regression per blocker, each from the reviewer's reproduction.
+extension Issue1694InsertBypassTests {
+    private func call(_ strip: Strip, read: ((Int) -> Reading?)? = nil, press: ((AXUIElement) -> Bool)? = nil,
+                      stopped: (() -> Bool?)? = nil) async -> [String: Any] {
+        let result = await AccessibilityChannel.insertBypassVerified(
+            params: ["slot": "2", "bypassed": "true"],
+            read: read ?? { strip.read($0) }, press: press ?? { strip.press($0) }, transportStopped: stopped ?? { true })
+        let text: String
+        switch result { case .success(let body), .error(let body): text = body }
+        return (try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]) ?? [:]
+    }
+
+    /// BYP-01: a strip retired from the live Mixer that still answers AX is neither read nor pressed.
+    @Test func byp01RetiredStripIsRefusedWithZeroPresses() async throws {
+        let fx = try Issue291InputAssignmentTests.Fixture()
+        let held = try await Self.physicalMixerReference(fx)
+        let binding = try #require(await held.registry.resolve(.init(rawValue: held.reference))?.physicalMixerStrip)
+        #expect(binding.currentIndex(runtime: fx.runtime) != nil)   // control: live before retirement
+        fx.f.reorder([1])
+        #expect(binding.currentIndex(runtime: fx.runtime) == nil)
+        var presses = 0
+        let result = await AXMixerStripBinding.$current.withValue(binding) {
+            await AccessibilityChannel.insertBypassVerified(params: ["slot": "0", "bypassed": "true"],
+                runtime: fx.runtime, press: { _ in presses += 1; return true }, transportStopped: { true })
+        }
+        guard case .error(let text) = result else { Issue.record("expected State C"); return }
+        #expect(text.contains("readback_unavailable"))
+        #expect(presses == 0)
+    }
+
+    /// BYP-02: a strip child whose children do not read is refused rather than skipped, so later
+    /// slots cannot be renumbered onto it.
+    @Test func byp02UnreadableGroupRefusesTheWholeReading() async throws {
+        let fx = try Issue291InputAssignmentTests.Fixture()
+        let held = try await Self.physicalMixerReference(fx)
+        let binding = try #require(await held.registry.resolve(.init(rawValue: held.reference))?.physicalMixerStrip)
+        let readable = AXMixerStripBinding.$current.withValue(binding) {
+            AccessibilityChannel.readInsertBypass(slot: 0, runtime: fx.f.logic)
+        }
+        #expect(readable != nil)   // control: the same strip reads without the hidden group
+        let hidden = fx.f.b.element(1_694_001)
+        fx.f.b.setAttribute(hidden, kAXRoleAttribute as String, kAXGroupRole as String)
+        let children = fx.f.b.makeAXRuntime().children(binding.strip)
+        fx.f.b.setChildren(binding.strip, [hidden] + children)
+        fx.f.childrenReadResult = { element in CFEqual(element, hidden) ? .failure(.init(raw: AXError.cannotComplete.rawValue)) : nil }
+        let refused = AXMixerStripBinding.$current.withValue(binding) {
+            AccessibilityChannel.readInsertBypass(slot: 0, runtime: fx.f.logic)
+        }
+        #expect(refused == nil)
+    }
+
+    /// BYP-03: a failed press is not credited with another writer's change.
+    @Test func byp03FailedPressIsNotStateAEvenIfTheValueLands() async {
+        let strip = Strip()
+        let body = await call(strip, press: { _ in strip.bypassed[2] = true; return false })
+        #expect(state(body) == "B")
+        #expect(flag(body, "press_succeeded") == "false")
+        #expect(flag(body, "changed") == "absent")
+    }
+
+    /// BYP-04: a changed nested output, a changed fader number, and a peer bypass unread on both
+    /// reads each withhold State A.
+    @Test func byp04OutputChangeIsNotStateA() async {
+        let strip = Strip(); strip.onPress = { i in strip.bypassed[i].toggle(); strip.output = .destination("Bus 1") }
+        #expect(state(await call(strip)) == "B")
+    }
+
+    @Test func byp04NumericChangeIsNotStateA() async {
+        let strip = Strip(); strip.onPress = { i in strip.bypassed[i].toggle(); strip.io = ["0|s:AXSlider|s:Volume|-|n:90"] }
+        #expect(state(await call(strip)) == "B")
+    }
+
+    @Test func byp04UnreadPeerBypassIsRefusedWithZeroPresses() async {
+        let strip = Strip(); strip.peerBypassUnread = true
+        #expect(state(await call(strip)) == "C")
+        #expect(strip.presses.isEmpty)
+    }
+
+    /// BYP-05: playback starting during the deciding read stops the press.
+    @Test func byp05TransportStartingBeforeThePressIsRefused() async {
+        let strip = Strip()
+        var reads = 0
+        let body = await call(strip, stopped: { reads += 1; return reads == 1 })
+        #expect(state(body) == "C")
+        #expect(strip.presses.isEmpty)
     }
 }
