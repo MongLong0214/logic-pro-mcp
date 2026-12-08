@@ -126,6 +126,8 @@ def subtree(el, depth=0, out=None):
 def choose(el, item):
     rightclick(el); time.sleep(0.8)
     menus = menu_items()
+    if not menus:
+        sys.exit("no context menu opened")
     items = kids(menus[0])
     title = ax.value(items[item], "AXTitle")["value"]
     return title, ax.perform(items[item], "AXPress")
@@ -155,3 +157,10 @@ if __name__ == "__main__":
     result["strips"] = [{k: s.get(k) for k in ("name", "pan", "pan_mode")} for s in body.get("strips") or []]
     print(json.dumps(result, ensure_ascii=False, indent=1))
     ax.close()
+    # Fail unless both presses succeeded and the six strips read back the intended modes
+    # (the v3.20.3 binary, which reports no pan_mode, fails here by design).
+    pressed = [result["modes"][k][1] for k in ("binaural", "stereo")]
+    modes = [(s.get("pan_mode") or {}).get("mode") for s in result["strips"]]
+    expected = ["pan_balance", "binaural", "stereo_pan", "pan_balance", "pan_balance", None]
+    if pressed != [0, 0] or modes != expected:
+        sys.exit(f"mismatch: presses {pressed}, modes {modes}, expected {expected}")

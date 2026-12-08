@@ -142,9 +142,8 @@ extension AccessibilityChannel {
                     // #1571: binaural strips have no pan slider; the census above then calls pan
                     // absent, which is why the mode is read from the strip and not from `pan`.
                     if window != nil, mixer != nil {
-                        panMode = panFailures.any ? .init(state: .unreadable)
-                            : AXLogicProElements.panModeObservation(strip: strip, panControl: panControl,
-                                                                    panReadback: observedPan, runtime: runtime.ax)
+                        panMode = AXLogicProElements.panModeObservation(
+                            strip: strip, scalarCensusFoundNoPan: observedPan == .noControl, runtime: runtime.ax)
                     }
                     return (volume, pan, observedVolume, observedPan)
                 }
