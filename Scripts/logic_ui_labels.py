@@ -11,14 +11,38 @@ tables, which is two of the ten languages Logic has.
 
 from typing import Final
 
+#: bounceAddToProjectSetting
+BOUNCE_ADD_TO_PROJECT: Final[tuple[str, ...]] = ('add to project', 'adicionar ao projeto', 'aggiungi al progetto', 'ajouter au projet', 'añadir al proyecto', 'zum projekt hinzufügen', 'プロジェクトに追加', '加入計畫案', '添加到项目', '프로젝트에 추가',)
+
+#: bounceBitDepthLabel
+BOUNCE_BIT_DEPTH_POPUP: Final[tuple[str, ...]] = ('bit depth:', 'bit-tiefe:', 'profondeur de bit\xa0:', 'profondità bit:', 'profundidad de bits:', 'profundidade de bits:', 'ビット数:', '位元深度：', '位深度：', '비트 심도:',)
+
 #: okButton
 BOUNCE_CONFIRM_BUTTONS: Final[tuple[str, ...]] = ('aceptar', 'ok', '好', '확인',)
 
 #: bounceMenuItem
 BOUNCE_DIALOG_KEYWORDS: Final[tuple[str, ...]] = ('bounce', 'bouncen', 'renderizar', 'バウンス', '併軌', '并轨', '바운스',)
 
+#: bounceFileTypeAiff
+BOUNCE_FILE_TYPE_AIFF: Final[tuple[str, ...]] = ('aiff',)
+
+#: bounceFileTypeCaf
+BOUNCE_FILE_TYPE_CAF: Final[tuple[str, ...]] = ('caf',)
+
+#: bounceFileTypeLabel
+BOUNCE_FILE_TYPE_POPUP: Final[tuple[str, ...]] = ('dateityp:', 'file type:', 'tipo de archivo:', 'tipo de arquivo:', 'tipo di file:', 'type de fichier\xa0:', 'ファイルタイプ:', '文件类型：', '檔案類型：', '파일 유형:',)
+
+#: bounceFileTypeWave
+BOUNCE_FILE_TYPE_WAV: Final[tuple[str, ...]] = ('wave',)
+
+#: bounceUncompressedDestination
+BOUNCE_PCM_DESTINATION: Final[tuple[str, ...]] = ('non compresso', 'não comprimido', 'sans compression', 'sin comprimir', 'uncompressed', 'unkomprimiert', '未压缩', '未壓縮', '非圧縮', '비압축',)
+
 #: projectOrSectionMenuItem
 BOUNCE_PROJECT_OR_SECTION: Final[tuple[str, ...]] = ('progetto o sezione…', 'project or section...', 'project or section…', 'projekt oder abschnitt …', 'projekt oder abschnitt\xa0…', 'projet ou section…', 'projeto ou seção…', 'proyecto o sección…', 'プロジェクトまたは選択範囲…', '計畫案或段落⋯', '项目或部分…', '프로젝트 또는 섹션...', '프로젝트 또는 섹션…',)
+
+#: bounceSampleRateLabel
+BOUNCE_SAMPLE_RATE_POPUP: Final[tuple[str, ...]] = ('abtastrate:', 'campionamento:', 'frecuencia de muestreo:', 'fréquence d’échantillonnage\xa0:', 'sample rate:', 'taxa de amostragem:', 'サンプルレート:', '取樣頻率：', '采样速率：', '샘플률:',)
 
 #: bounceRealtimeSetting + bounceOfflineSetting + bounceNormalizeSetting + literals Apple does not translate: pcm, audio tail
 BOUNCE_SETTINGS_MARKERS: Final[tuple[str, ...]] = ('audio tail', 'déconnecté', 'echtzeit', 'in tempo reale', 'normaliser', 'normalisieren', 'normalizar', 'normalize', 'normalizza', 'off-line', 'offline', 'pcm', 'realtime', 'sin conexión', 'tempo real', 'temps réel', 'tiempo real', 'オフライン', 'ノーマライズ', 'リアルタイム', '即時', '实时', '標準化', '正常化', '离线', '離線', '노멀라이즈', '실시간', '오프라인',)

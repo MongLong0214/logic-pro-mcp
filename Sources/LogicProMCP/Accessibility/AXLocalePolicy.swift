@@ -3431,6 +3431,70 @@ enum AXLocalePolicy {
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FBounce.strings/ko/bvc-ZG-Qju.title#value"
     )
 
+    /// #1695: The Bounce dialog's file-type popup, matched by its AX title (measured ko-KR 2026-12-08: `파일 유형:`).
+    static let bounceFileTypeLabel = LabelSet(
+        canonical: "File Type:",
+        variants: ["파일 유형:", "ファイルタイプ:", "Dateityp:", "Tipo de archivo:", "Type de fichier\u{00A0}:", "Tipo di file:", "Tipo de arquivo:", "文件类型：", "檔案類型："],
+        rationale: "The Bounce dialog's file-type popup, matched by its AX title (measured ko-KR 2026-12-08: `파일 유형:`). Every member is a value of the row Apple keys `100441.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko as for bounceRealtimeSetting.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FBounce.strings/ko/100441.title#value"
+    )
+
+    /// #1695: The Bounce dialog's bit-depth popup, matched by its AX title (measured ko-KR 2026-12-08: `비트 심도:`).
+    static let bounceBitDepthLabel = LabelSet(
+        canonical: "Bit Depth:",
+        variants: ["비트 심도:", "ビット数:", "Bit-Tiefe:", "Profundidad de bits:", "Profondeur de bit\u{00A0}:", "Profondità bit:", "Profundidade de bits:", "位深度：", "位元深度："],
+        rationale: "The Bounce dialog's bit-depth popup, matched by its AX title (measured ko-KR 2026-12-08: `비트 심도:`). Every member is a value of the row Apple keys `100463.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko as for bounceRealtimeSetting.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FBounce.strings/ko/100463.title#value"
+    )
+
+    /// #1695: The Bounce dialog's sample-rate popup, matched by its AX title (measured ko-KR 2026-12-08: `샘플률:`).
+    static let bounceSampleRateLabel = LabelSet(
+        canonical: "Sample Rate:",
+        variants: ["샘플률:", "サンプルレート:", "Abtastrate:", "Frecuencia de muestreo:", "Fréquence d’échantillonnage\u{00A0}:", "Campionamento:", "Taxa de amostragem:", "采样速率：", "取樣頻率："],
+        rationale: "The Bounce dialog's sample-rate popup, matched by its AX title (measured ko-KR 2026-12-08: `샘플률:`). Every member is a value of the row Apple keys `100453.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko as for bounceRealtimeSetting.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FBounce.strings/ko/100453.title#value"
+    )
+
+    /// #1695: The Bounce dialog's PCM destination row, matched by its checkbox's AXDescription (measured ko-KR 2026-12-08: `비압축`).
+    static let bounceUncompressedDestination = LabelSet(
+        canonical: "Uncompressed",
+        variants: ["비압축", "非圧縮", "Unkomprimiert", "Sin comprimir", "Sans compression", "Non compresso", "Não Comprimido", "未压缩", "未壓縮"],
+        rationale: "The Bounce dialog's PCM destination row, matched by its checkbox's AXDescription (measured ko-KR 2026-12-08: `비압축`). #1695 turns this row on and every other destination off. Every member is a value of the row Apple keys `300667.label` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko as for bounceRealtimeSetting.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FBounce.strings/ko/300667.label#value"
+    )
+
+    /// #1695: The Bounce dialog's Add to Project checkbox (measured ko-KR 2026-12-08: `프로젝트에 추가`, on by default).
+    static let bounceAddToProjectSetting = LabelSet(
+        canonical: "Add to Project",
+        variants: ["프로젝트에 추가", "プロジェクトに追加", "Zum Projekt hinzufügen", "Añadir al proyecto", "Ajouter au projet", "Aggiungi al progetto", "Adicionar ao Projeto", "添加到项目", "加入計畫案"],
+        rationale: "The Bounce dialog's Add to Project checkbox (measured ko-KR 2026-12-08: `프로젝트에 추가`, on by default). #1695 turns it off so a bounce writes a file and does not also change the project. Every member is a value of the row Apple keys `100445.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko as for bounceRealtimeSetting.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FBounce.strings/ko/100445.title#value"
+    )
+
+    /// #1695: A file-type popup item.
+    static let bounceFileTypeWave = LabelSet(
+        canonical: "WAVE",
+        variants: [],
+        rationale: "A file-type popup item. Apple ships it untranslated in every locale. Every member is a value of the row Apple keys `452.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko as for bounceRealtimeSetting.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FBounce.strings/ko/452.title#value"
+    )
+
+    /// #1695: A file-type popup item.
+    static let bounceFileTypeAiff = LabelSet(
+        canonical: "AIFF",
+        variants: [],
+        rationale: "A file-type popup item. Apple ships it untranslated in every locale. Every member is a value of the row Apple keys `451.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko as for bounceRealtimeSetting.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FBounce.strings/ko/451.title#value"
+    )
+
+    /// #1695: A file-type popup item.
+    static let bounceFileTypeCaf = LabelSet(
+        canonical: "CAF",
+        variants: [],
+        rationale: "A file-type popup item. Apple ships it untranslated in every locale. Every member is a value of the row Apple keys `742.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko as for bounceRealtimeSetting.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FBounce.strings/ko/742.title#value"
+    )
+
     static let regionHelpKeyword = LabelSet(
         canonical: "region",
         variants: ["리전", "リージョン", "Région", "Pasaje", "Regione", "Região", "片段", "區段"],
@@ -3946,6 +4010,14 @@ enum AXLocalePolicy {
         bounceNormalizeSetting,
         bounceOfflineSetting,
         bounceRealtimeSetting,
+        bounceFileTypeLabel,
+        bounceBitDepthLabel,
+        bounceSampleRateLabel,
+        bounceUncompressedDestination,
+        bounceAddToProjectSetting,
+        bounceFileTypeWave,
+        bounceFileTypeAiff,
+        bounceFileTypeCaf,
         eventListItemCountHelp,
         eventListRegionPathHelp,
         regionHelpKeyword,

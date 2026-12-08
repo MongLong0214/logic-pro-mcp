@@ -9,16 +9,16 @@
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 145, "superseded": 12, "unknown_version": 0, "unverified": 0, "derived": 97, "unmeasured": 1, "retired": 1, "not_measured_on_current": 110},
-  "ko-KR": {"current": 172, "superseded": 9, "unknown_version": 0, "unverified": 0, "derived": 73, "unmeasured": 1, "retired": 1, "not_measured_on_current": 83},
-  "ja-JP": {"current": 157, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 93, "unmeasured": 3, "retired": 1, "not_measured_on_current": 98},
-  "de-DE": {"current": 151, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 98, "unmeasured": 3, "retired": 1, "not_measured_on_current": 104},
-  "es-ES": {"current": 155, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 94, "unmeasured": 4, "retired": 1, "not_measured_on_current": 100},
-  "fr-FR": {"current": 148, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 102, "unmeasured": 4, "retired": 1, "not_measured_on_current": 107},
-  "it-IT": {"current": 146, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 97, "unmeasured": 11, "retired": 1, "not_measured_on_current": 109},
-  "pt-BR": {"current": 123, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 121, "unmeasured": 11, "retired": 1, "not_measured_on_current": 132},
-  "zh-CN": {"current": 160, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 88, "unmeasured": 5, "retired": 1, "not_measured_on_current": 95},
-  "zh-TW": {"current": 144, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 94, "unmeasured": 15, "retired": 1, "not_measured_on_current": 111}
+  "en-US": {"current": 145, "superseded": 12, "unknown_version": 0, "unverified": 0, "derived": 105, "unmeasured": 1, "retired": 1, "not_measured_on_current": 118},
+  "ko-KR": {"current": 172, "superseded": 9, "unknown_version": 0, "unverified": 0, "derived": 81, "unmeasured": 1, "retired": 1, "not_measured_on_current": 91},
+  "ja-JP": {"current": 157, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 101, "unmeasured": 3, "retired": 1, "not_measured_on_current": 106},
+  "de-DE": {"current": 151, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 106, "unmeasured": 3, "retired": 1, "not_measured_on_current": 112},
+  "es-ES": {"current": 155, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 102, "unmeasured": 4, "retired": 1, "not_measured_on_current": 108},
+  "fr-FR": {"current": 148, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 110, "unmeasured": 4, "retired": 1, "not_measured_on_current": 115},
+  "it-IT": {"current": 146, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 105, "unmeasured": 11, "retired": 1, "not_measured_on_current": 117},
+  "pt-BR": {"current": 123, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 129, "unmeasured": 11, "retired": 1, "not_measured_on_current": 140},
+  "zh-CN": {"current": 160, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 96, "unmeasured": 5, "retired": 1, "not_measured_on_current": 103},
+  "zh-TW": {"current": 144, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 102, "unmeasured": 15, "retired": 1, "not_measured_on_current": 119}
  },
  "labels": {
   "allMIDITracksAsMIDIFileMenuItem": {
@@ -307,6 +307,54 @@
    "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:beats", "ja-JP": "niblabels:ja:ships_up_to_case:拍", "de-DE": "niblabels:de:ships_up_to_case:beats", "es-ES": "niblabels:es:ships_up_to_case:tiempos", "it-IT": "strings:it:ships_up_to_case:battiti", "pt-BR": "niblabels:pt:ships_up_to_case:batidas", "zh-CN": "strings:zh_CN:ships_up_to_case:个节拍"},
    "coverage_currency": {"ko-KR": "current", "fr-FR": "current", "zh-TW": "current"}
   },
+  "bounceAddToProjectSetting": {
+   "canonical": "Add to Project",
+   "variants": ["프로젝트에 추가", "プロジェクトに追加", "Zum Projekt hinzufügen", "Añadir al proyecto", "Ajouter au projet", "Aggiungi al progetto", "Adicionar ao Projeto", "添加到项目", "加入計畫案"],
+   "rationale": "The Bounce dialog's Add to Project checkbox (measured ko-KR 2026-12-08: `프로젝트에 추가`, on by default). #1695 turns it off so a bounce writes a file and does not also change the project. Every member is a value of the row Apple keys `100445.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko as for bounceRealtimeSetting.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Add to Project", "ko-KR": "strings:ko:ships_up_to_case:프로젝트에 추가", "ja-JP": "strings:ja:ships_up_to_case:プロジェクトに追加", "de-DE": "strings:de:ships_up_to_case:Zum Projekt hinzufügen", "es-ES": "strings:es:ships_up_to_case:Añadir al proyecto", "fr-FR": "strings:fr:ships_up_to_case:Ajouter au projet", "it-IT": "strings:it:ships_up_to_case:Aggiungi al progetto", "pt-BR": "strings:pt:ships_up_to_case:Adicionar ao Projeto", "zh-CN": "strings:zh_CN:ships_up_to_case:添加到项目", "zh-TW": "strings:zh_TW:ships_up_to_case:加入計畫案"}
+  },
+  "bounceBitDepthLabel": {
+   "canonical": "Bit Depth:",
+   "variants": ["비트 심도:", "ビット数:", "Bit-Tiefe:", "Profundidad de bits:", "Profondeur de bit :", "Profondità bit:", "Profundidade de bits:", "位深度：", "位元深度："],
+   "rationale": "The Bounce dialog's bit-depth popup, matched by its AX title (measured ko-KR 2026-12-08: `비트 심도:`). Every member is a value of the row Apple keys `100463.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko as for bounceRealtimeSetting.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Bit Depth:", "ko-KR": "strings:ko:ships_up_to_case:비트 심도:", "ja-JP": "strings:ja:ships_up_to_case:ビット数:", "de-DE": "strings:de:ships_up_to_case:Bit-Tiefe:", "es-ES": "strings:es:ships_up_to_case:Profundidad de bits:", "fr-FR": "strings:fr:ships_up_to_case:Profondeur de bit :", "it-IT": "strings:it:ships_up_to_case:Profondità bit:", "pt-BR": "strings:pt:ships_up_to_case:Profundidade de bits:", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:位深度：", "zh-TW": "strings:zh_TW:ships_up_to_case:位元深度："}
+  },
+  "bounceFileTypeAiff": {
+   "canonical": "AIFF",
+   "variants": [],
+   "rationale": "A file-type popup item. Apple ships it untranslated in every locale. Every member is a value of the row Apple keys `451.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko as for bounceRealtimeSetting.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:AIFF", "ko-KR": "strings:ko:ships_up_to_case:AIFF", "ja-JP": "strings:ja:ships_up_to_case:AIFF", "de-DE": "strings:de:ships_up_to_case:AIFF", "es-ES": "strings:es:ships_up_to_case:AIFF", "fr-FR": "strings:fr:ships_up_to_case:AIFF", "it-IT": "strings:it:ships_up_to_case:AIFF", "pt-BR": "strings:pt:ships_up_to_case:AIFF", "zh-CN": "strings:zh_CN:ships_up_to_case:AIFF", "zh-TW": "strings:zh_TW:ships_up_to_case:AIFF"}
+  },
+  "bounceFileTypeCaf": {
+   "canonical": "CAF",
+   "variants": [],
+   "rationale": "A file-type popup item. Apple ships it untranslated in every locale. Every member is a value of the row Apple keys `742.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko as for bounceRealtimeSetting.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:CAF", "ko-KR": "strings:ko:ships_up_to_case:CAF", "ja-JP": "strings:ja:ships_up_to_case:CAF", "de-DE": "strings:de:ships_up_to_case:CAF", "es-ES": "strings:es:ships_up_to_case:CAF", "fr-FR": "strings:fr:ships_up_to_case:CAF", "it-IT": "strings:it:ships_up_to_case:CAF", "pt-BR": "strings:pt:ships_up_to_case:CAF", "zh-CN": "strings:zh_CN:ships_up_to_case:CAF", "zh-TW": "strings:zh_TW:ships_up_to_case:CAF"}
+  },
+  "bounceFileTypeLabel": {
+   "canonical": "File Type:",
+   "variants": ["파일 유형:", "ファイルタイプ:", "Dateityp:", "Tipo de archivo:", "Type de fichier :", "Tipo di file:", "Tipo de arquivo:", "文件类型：", "檔案類型："],
+   "rationale": "The Bounce dialog's file-type popup, matched by its AX title (measured ko-KR 2026-12-08: `파일 유형:`). Every member is a value of the row Apple keys `100441.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko as for bounceRealtimeSetting.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:File Type:", "ko-KR": "strings:ko:ships_up_to_case:파일 유형:", "ja-JP": "strings:ja:ships_up_to_case:ファイルタイプ:", "de-DE": "strings:de:ships_up_to_case:Dateityp:", "es-ES": "strings:es:ships_up_to_case:Tipo de archivo:", "fr-FR": "strings:fr:ships_up_to_case:Type de fichier :", "it-IT": "strings:it:ships_up_to_case:Tipo di file:", "pt-BR": "strings:pt:ships_up_to_case:Tipo de arquivo:", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:文件类型：", "zh-TW": "strings:zh_TW:ships_up_to_case:檔案類型："}
+  },
+  "bounceFileTypeWave": {
+   "canonical": "WAVE",
+   "variants": [],
+   "rationale": "A file-type popup item. Apple ships it untranslated in every locale. Every member is a value of the row Apple keys `452.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko as for bounceRealtimeSetting.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:WAVE", "ko-KR": "strings:ko:ships_up_to_case:WAVE", "ja-JP": "strings:ja:ships_up_to_case:WAVE", "de-DE": "strings:de:ships_up_to_case:WAVE", "es-ES": "strings:es:ships_up_to_case:WAVE", "fr-FR": "strings:fr:ships_up_to_case:WAVE", "it-IT": "strings:it:ships_up_to_case:WAVE", "pt-BR": "strings:pt:ships_up_to_case:WAVE", "zh-CN": "strings:zh_CN:ships_up_to_case:WAVE", "zh-TW": "strings:zh_TW:ships_up_to_case:WAVE"}
+  },
   "bounceMenuItem": {
    "canonical": "Bounce",
    "variants": ["바운스", "バウンス", "Bouncen", "Renderizar", "并轨", "併軌"],
@@ -354,6 +402,22 @@
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
    "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Realtime", "ko-KR": "strings:ko:ships_up_to_case:실시간", "ja-JP": "strings:ja:ships_up_to_case:リアルタイム", "de-DE": "strings:de:ships_up_to_case:Echtzeit", "es-ES": "strings:es:ships_up_to_case:Tiempo real", "fr-FR": "strings:fr:ships_up_to_case:Temps réel", "it-IT": "strings:it:ships_up_to_case:In tempo reale", "pt-BR": "strings:pt:ships_up_to_case:Tempo Real", "zh-CN": "strings:zh_CN:ships_up_to_case:实时", "zh-TW": "strings:zh_TW:ships_up_to_case:即時"}
+  },
+  "bounceSampleRateLabel": {
+   "canonical": "Sample Rate:",
+   "variants": ["샘플률:", "サンプルレート:", "Abtastrate:", "Frecuencia de muestreo:", "Fréquence d’échantillonnage :", "Campionamento:", "Taxa de amostragem:", "采样速率：", "取樣頻率："],
+   "rationale": "The Bounce dialog's sample-rate popup, matched by its AX title (measured ko-KR 2026-12-08: `샘플률:`). Every member is a value of the row Apple keys `100453.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko as for bounceRealtimeSetting.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Sample Rate:", "ko-KR": "strings:ko:ships_up_to_case:샘플률:", "ja-JP": "strings:ja:ships_up_to_case:サンプルレート:", "de-DE": "strings:de:ships_up_to_case:Abtastrate:", "es-ES": "strings:es:ships_up_to_case:Frecuencia de muestreo:", "fr-FR": "strings:fr:ships_up_to_case:Fréquence d’échantillonnage :", "it-IT": "strings:it:ships_up_to_case:Campionamento:", "pt-BR": "strings:pt:ships_up_to_case:Taxa de amostragem:", "zh-CN": "strings:zh_CN:ships_up_to_case:采样速率：", "zh-TW": "strings:zh_TW:ships_up_to_case:取樣頻率："}
+  },
+  "bounceUncompressedDestination": {
+   "canonical": "Uncompressed",
+   "variants": ["비압축", "非圧縮", "Unkomprimiert", "Sin comprimir", "Sans compression", "Non compresso", "Não Comprimido", "未压缩", "未壓縮"],
+   "rationale": "The Bounce dialog's PCM destination row, matched by its checkbox's AXDescription (measured ko-KR 2026-12-08: `비압축`). #1695 turns this row on and every other destination off. Every member is a value of the row Apple keys `300667.label` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko as for bounceRealtimeSetting.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Uncompressed", "ko-KR": "strings:ko:ships_up_to_case:비압축", "ja-JP": "strings:ja:ships_up_to_case:非圧縮", "de-DE": "strings:de:ships_up_to_case:Unkomprimiert", "es-ES": "strings:es:ships_up_to_case:Sin comprimir", "fr-FR": "strings:fr:ships_up_to_case:Sans compression", "it-IT": "strings:it:ships_up_to_case:Non compresso", "pt-BR": "strings:pt:ships_up_to_case:Não Comprimido", "zh-CN": "strings:zh_CN:ships_up_to_case:未压缩", "zh-TW": "strings:zh_TW:ships_up_to_case:未壓縮"}
   },
   "busOutputLabelPrefix": {
    "canonical": "bus",

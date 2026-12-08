@@ -8,6 +8,6 @@
   {"id": "go_to_position", "surface": "arrange.locators", "open": [{"label": "goToPositionMenuItem"}]},
   {"id": "control_surface_setup", "surface": "system.midi", "open": [{"label": "controlSurfaceSetupMenuItem"}]},
   {"id": "step_input_keyboard", "surface": "editor.step", "open": [{"label": "showStepInputKeyboardMenuItem"}, {"shortcut": {"char": "K", "mods": 2}}]},
-  {"id": "export_all_tracks_as_audio_files", "surface": "project.export", "open": [{"label": "allTracksAsAudioFilesMenuItem"}]}
+  {"id": "export_all_tracks_as_audio_files", "surface": "project.export", "open": [{"label": "allTracksAsAudioFilesMenuItem"}]}, {"id": "bounce", "surface": "project.export", "open": [{"label": "projectOrSectionMenuItem", "under": "bounceMenuItem"}]}
  ]
 }

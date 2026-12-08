@@ -235,3 +235,50 @@ class LogicBounceSupportTests(unittest.TestCase):
             self.assertTrue(os.path.exists(staged))
             with open(escaped_final, "rb") as handle:
                 self.assertEqual(handle.read(), b"sentinel")
+
+
+class PCMContractItemMatchingTests(unittest.TestCase):
+    """#1695: popup items as Logic 13.0 ships them (Bounce.strings 443/408/300763 and 446/460/419/436)."""
+    DEPTHS = {
+        "ko": ("16비트", "24비트", "32비트 부동소수"), "de": ("16-Bit", "24-Bit", "32-Bit-Float"),
+        "es": ("16\u00a0bits", "24\u00a0bits", "32\u00a0bits flotante"),
+        "fr": ("16 bits", "24 bits", "32\u00a0bits en virgule flottante"),
+        "ja": ("16ビット", "24ビット", "32ビットフロート"), "zh_CN": ("16 位", "24 位", "32 位浮点"),
+    }
+    RATES = {
+        "ko": ("44.1kHz", "48kHz", "88.2kHz", "96kHz"), "de": ("44,1 kHz", "48 kHz", "88,2 kHz", "96 kHz"),
+        "fr": ("44,1\u00a0kHz", "48\u00a0kHz", "88,2 kHz", "96\u00a0kHz"),
+    }
+
+    def test_bit_depth_items_in_every_spelling(self):
+        for locale, (d16, d24, d32) in self.DEPTHS.items():
+            items = ["8", d16, d24, d32]
+            with self.subTest(locale=locale):
+                self.assertEqual(logic_bounce_ui.match_bit_depth_item(items, "16"), d16)
+                self.assertEqual(logic_bounce_ui.match_bit_depth_item(items, "24"), d24)
+                self.assertEqual(logic_bounce_ui.match_bit_depth_item(items, "32f"), d32)
+
+    def test_sample_rate_items_in_every_spelling(self):
+        for locale, items in self.RATES.items():
+            with self.subTest(locale=locale):
+                for item, rate in zip(items, (44100, 48000, 88200, 96000)):
+                    self.assertEqual(logic_bounce_ui.match_sample_rate_item(list(items), rate), item)
+                self.assertIsNone(logic_bounce_ui.match_sample_rate_item(list(items), 192000))
+
+    def test_file_type_items(self):
+        items = ["AIFF", "WAVE", "CAF"]
+        self.assertEqual(logic_bounce_ui.match_file_type_item(items, "wav"), "WAVE")
+        self.assertEqual(logic_bounce_ui.match_file_type_item(items, "aiff"), "AIFF")
+        self.assertEqual(logic_bounce_ui.match_file_type_item(items, "caf"), "CAF")
+        self.assertIsNone(logic_bounce_ui.match_file_type_item(["AIFF"], "wav"))
+
+    def test_exact_destination_refuses_an_existing_target_before_any_ui(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = os.path.join(tmp, "x.wav")
+            open(target, "wb").close()
+            args = mock.Mock(target_path=target, budget_seconds=5)
+            with mock.patch.object(logic_bounce, "bounce_project_identity") as identity, \
+                    mock.patch("builtins.print") as printed:
+                self.assertEqual(logic_bounce.contract_bounce(args), 1)
+            identity.assert_not_called()
+            self.assertEqual(json.loads(printed.call_args[0][0])["error"], "target_exists")

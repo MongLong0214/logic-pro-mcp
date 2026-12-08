@@ -1516,6 +1516,17 @@ enum SemanticOracleFixtures {
                 """,
             readback: "{}"
         ),
+        // ProjectBounce.run → State A: the header read from the written file matches the request.
+        .projectBounce: SemanticOracleFixture(
+            response: """
+                {"success":true,"verified":true,"state":"A","operation":"project.bounce",\
+                "path":"/Users/qualification/exports/mix.wav","size_bytes":576044,\
+                "file_type":"wav","bit_depth":"24","sample_rate":48000,"channel_count":2,\
+                "frame_count":96000,"duration_seconds":2.0,"source":"file_header",\
+                "matches_request":true,"replaced_existing":false,"elapsed_seconds":9.4}
+                """,
+            readback: "{}"
+        ),
         // ProjectExportExecutor.aggregate → logic_pro_mcp_export_run.v1, completed
         // fresh run: one project, one bounced+verified artifact (state A,
         // bounce_fired true, on-disk logic_audio evidence). uncertain/failed 0.

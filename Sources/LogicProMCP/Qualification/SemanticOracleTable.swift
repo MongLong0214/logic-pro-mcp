@@ -176,7 +176,7 @@ enum SemanticOracleTable {
     /// step_input/create_virtual_port — every one routes to a send-only channel that
     /// emits State B send_only_no_readback with no read-back).
     static let phaseB3MutatingOperationIDs: Set<OperationID> = [
-        // project (2 lifecycle ops — standalone bounce is registry-unsupported;
+        // project (2 lifecycle ops — standalone bounce joined later, see postClosure (#1695);
         // new/open/close/launch/quit reach no State A; save_as is envelope-only)
         .projectSave, .projectSaveAs,
         // tracks (6 — the 4 create_* + delete + record_sequence topology writes)
@@ -256,6 +256,8 @@ enum SemanticOracleTable {
         .midiExportTrackMIDI, .midiReadTrackNotes,
         .mixerBank,
         .mixerSetOutputVerified,
+        // #1695: standalone bounce reaches State A only when the written file's header matches.
+        .projectBounce,
     ]
 
     /// Every mutating operation the table covers: the B1 verified-write increment
@@ -517,10 +519,6 @@ enum SemanticOracleTable {
             "registry .unsupported — Logic 12.x exposes no numeric cycle-locator AX fields, "
             + "so AccessibilityChannel.defaultSetCycleRange fails closed with State C "
             + "not_implemented and can never verify a write; excluded from mutatingSpecIDs",
-        .projectBounce:
-            "registry .unsupported — standalone bounce formerly stopped at a human-owned dialog; "
-            + "it now terminates before UI while project.export_run remains the unattended "
-            + "artifact-producing path, so no successful standalone State-A oracle exists",
     ]
 
     static let all: [OperationOracle] = [
@@ -608,6 +606,7 @@ enum SemanticOracleTable {
         // #373 Phase B4 — plugin-insert / export / cleanup / edit verified-execution oracles.
         mixerInsertPlugin,
         pluginsInsertVerified,
+        projectBounce,
         projectExportRun,
         projectExportResume,
         projectCleanupApply,
@@ -3139,6 +3138,25 @@ enum SemanticOracleTable {
     // `projects.0.artifacts.0` because the first project need not carry the first
     // artifact — the aggregate `artifacts_failed/uncertain == 0` captures the
     // per-artifact "every artifact reached State A" invariant.
+    // ProjectBounce.run → HonestContract State A, emitted only when the PCM header read from the
+    // written file matches the request (otherwise State B readback_mismatch).
+    static let projectBounce = OperationOracle(
+        .projectBounce,
+        strength: .shapeAndDomain,
+        constraints: [
+            .valueEquals(key: "state", expected: .string("A")),
+            .valueEquals(key: "verified", expected: .bool(true)),
+            .valueEquals(key: "success", expected: .bool(true)),
+            .valueEquals(key: "source", expected: .string("file_header")),
+            .valueEquals(key: "matches_request", expected: .bool(true)),
+            .enumMember(key: "file_type", allowed: ["wav", "aiff", "caf"]),
+            .enumMember(key: "bit_depth", allowed: ["16", "24", "32f"]),
+            .numericRange(key: "size_bytes", min: 1, max: 1e12),
+            .numericRange(key: "channel_count", min: 1, max: 64),
+            .typedField(key: "path", type: .string),
+        ]
+    )
+
     static let projectExportRun = OperationOracle(
         .projectExportRun,
         strength: .shapeAndDomain,

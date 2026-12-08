@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import os
 import subprocess
 import time
 from ctypes import CDLL, POINTER, Structure, byref, c_bool, c_double, c_int64, c_size_t, c_uint16, c_uint32, c_uint64, c_void_p
@@ -574,3 +575,336 @@ end try""",
             if result == "ok":
                 return True
     return False
+
+
+# --------------------------------------------------------------------------------------------------
+# #1695: the PCM contract. Every control is found by a generated label table or an AX identifier,
+# never by a coordinate; every setting is read back after it is made.
+# --------------------------------------------------------------------------------------------------
+from logic_ui_labels import (  # noqa: E402
+    BOUNCE_ADD_TO_PROJECT,
+    BOUNCE_BIT_DEPTH_POPUP,
+    BOUNCE_FILE_TYPE_AIFF,
+    BOUNCE_FILE_TYPE_CAF,
+    BOUNCE_FILE_TYPE_POPUP,
+    BOUNCE_FILE_TYPE_WAV,
+    BOUNCE_PCM_DESTINATION,
+    BOUNCE_SAMPLE_RATE_POPUP,
+)
+import re  # noqa: E402
+
+#: Logic's cycle toggle in the control bar. An AX identifier, the same in every language.
+CYCLE_BUTTON_IDENTIFIER: Final = "controlBar/cycleButton"
+FILE_TYPE_ITEMS: Final[dict[str, tuple[str, ...]]] = {
+    "wav": BOUNCE_FILE_TYPE_WAV, "aiff": BOUNCE_FILE_TYPE_AIFF, "caf": BOUNCE_FILE_TYPE_CAF,
+}
+_SETTINGS_GROUP: Final = "group 1 of front window"
+
+
+def match_file_type_item(items: list[str], file_type: str) -> Optional[str]:
+    wanted = FILE_TYPE_ITEMS.get(file_type, ())
+    hits = [item for item in items if item.strip().lower() in wanted]
+    return hits[0] if len(hits) == 1 else None
+
+
+def bit_depth_of_item(item: str) -> Optional[str]:
+    """The leading digits of a bit-depth item, in any language; Logic offers 32 bit only as float."""
+    m = re.match(r"\s*(\d+)", item)
+    if not m:
+        return None
+    bits = int(m.group(1))
+    return f"{bits}f" if bits == 2 ** 5 else str(bits)
+
+
+def sample_rate_of_item(item: str) -> Optional[int]:
+    """The leading number of a sample-rate item in kHz (either decimal mark), as Hz."""
+    m = re.match(r"\s*(\d+(?:[.,]\d+)?)", item)
+    if not m:
+        return None
+    return int(round(float(m.group(1).replace(",", ".")) * 1000))
+
+
+def match_bit_depth_item(items: list[str], bit_depth: str) -> Optional[str]:
+    hits = [item for item in items if bit_depth_of_item(item) == bit_depth]
+    return hits[0] if len(hits) == 1 else None
+
+
+def match_sample_rate_item(items: list[str], sample_rate: int) -> Optional[str]:
+    hits = [item for item in items if sample_rate_of_item(item) == sample_rate]
+    return hits[0] if len(hits) == 1 else None
+
+
+def _as_quote(value: str) -> str:
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _popup_index(labels: tuple[str, ...], run_osa: RunOsa = osa) -> int:
+    raw = _process_body(
+        "try\n"
+        "    set i to 0\n"
+        f"    repeat with pb in pop up buttons of {_SETTINGS_GROUP}\n"
+        "        set i to i + 1\n"
+        "        set n to \"\"\n"
+        "        try\n            set n to name of pb as text\n        end try\n"
+        f"        if {_applescript_list(labels)} contains n then return i as text\n"
+        "    end repeat\n"
+        "end try\n"
+        "return \"0\"", run_osa=run_osa)
+    return int(raw) if raw.isdigit() else 0
+
+
+def _popup_ref(labels: tuple[str, ...], run_osa: RunOsa = osa) -> str:
+    # The popup's AX name is its label (`파일 유형:`); its description is the generic role text.
+    # Index 0 is refused by AppleScript at use, so an unresolved popup reads as nothing.
+    index = _popup_index(labels, run_osa)
+    return f"pop up button {index} of {_SETTINGS_GROUP}" if index > 0 else "missing value"
+
+
+def popup_value(labels: tuple[str, ...], run_osa: RunOsa = osa) -> str:
+    return _process_body(f"try\n    return value of {_popup_ref(labels, run_osa)}\non error\n    return \"\"\nend try",
+                         run_osa=run_osa)
+
+
+def popup_items(labels: tuple[str, ...], run_osa: RunOsa = osa,
+                sleep_fn: Callable[[float], None] = time.sleep) -> list[str]:
+    """Open the popup, read its item names, close it with Escape (which chooses nothing)."""
+    _process_body(f"try\n    perform action \"AXPress\" of {_popup_ref(labels, run_osa)}\nend try", run_osa=run_osa)
+    sleep_fn(0.6)
+    raw = _process_body(
+        "try\n    set AppleScript's text item delimiters to linefeed\n"
+        f"    return (name of menu items of menu 1 of {_popup_ref(labels, run_osa)}) as text\n"
+        "on error\n    return \"\"\nend try", run_osa=run_osa)
+    _process_body("key code 53", run_osa=run_osa, action=True)
+    sleep_fn(0.4)
+    return [line for line in raw.splitlines() if line.strip() and line.strip() != "missing value"]
+
+
+def choose_popup_item(labels: tuple[str, ...], item: str, run_osa: RunOsa = osa,
+                      sleep_fn: Callable[[float], None] = time.sleep) -> bool:
+    if popup_value(labels, run_osa) == item:
+        return True
+    _process_body(f"try\n    perform action \"AXPress\" of {_popup_ref(labels, run_osa)}\nend try", run_osa=run_osa)
+    sleep_fn(0.6)
+    _process_body(f"try\n    click menu item {_as_quote(item)} of menu 1 of {_popup_ref(labels, run_osa)}\nend try",
+                  run_osa=run_osa)
+    sleep_fn(0.6)
+    return popup_value(labels, run_osa) == item
+
+
+def set_checkbox_by_label(labels: tuple[str, ...], container: str, want: bool, run_osa: RunOsa = osa) -> str:
+    """Set the one checkbox in `container` whose name or description is a label; return its read-back
+    value ("1"/"0") or what went wrong."""
+    body = (
+        "set hits to {}\n"
+        f"repeat with cb in checkboxes of {container}\n"
+        "    set n to \"\"\n"
+        "    set d to \"\"\n"
+        "    try\n        set n to name of cb as text\n    end try\n"
+        "    try\n        set d to description of cb as text\n    end try\n"
+        f"    if ({_applescript_list(labels)} contains n) or ({_applescript_list(labels)} contains d) then "
+        "set end of hits to contents of cb\n"
+        "end repeat\n"
+        "if (count of hits) is not 1 then return \"count:\" & (count of hits)\n"
+        "set cb to item 1 of hits\n"
+        f"if (value of cb as integer) is not {1 if want else 0} then click cb\n"
+        "delay 0.3\n"
+        "return (value of cb as integer) as text"
+    )
+    return _process_body(f"try\n{body}\non error e\n    return \"error:\" & e\nend try", run_osa=run_osa)
+
+
+def set_only_pcm_destination(run_osa: RunOsa = osa) -> bool:
+    """Turn the Uncompressed destination row on and every other destination row off."""
+    body = (
+        "set out to \"\"\n"
+        "set hits to 0\n"
+        "repeat with r in rows of table 1 of scroll area 1 of front window\n"
+        "    set cb to checkbox 1 of UI element 1 of r\n"
+        f"    set isPcm to (description of cb is in {_applescript_list(BOUNCE_PCM_DESTINATION)})\n"
+        "    if isPcm then set hits to hits + 1\n"
+        "    set wantValue to 0\n"
+        "    if isPcm then set wantValue to 1\n"
+        "    if (value of cb as integer) is not wantValue then click cb\n"
+        "    delay 0.2\n"
+        "    if (value of cb as integer) is not wantValue then return \"unset\"\n"
+        "end repeat\n"
+        "if hits is not 1 then return \"pcm_rows:\" & hits\n"
+        "return \"ok\""
+    )
+    return _process_body(f"try\n{body}\non error e\n    return \"error:\" & e\nend try", run_osa=run_osa) == "ok"
+
+
+def configure_pcm_settings(file_type: str, bit_depth: str, sample_rate: int, run_osa: RunOsa = osa,
+                           sleep_fn: Callable[[float], None] = time.sleep) -> tuple[bool, dict]:
+    """Set destination, file type, bit depth and sample rate on the open Bounce dialog.
+
+    Returns (ok, report). The report carries what each popup offered and what it reads after the
+    choice, so a refusal says which control did not take the value.
+    """
+    report: dict = {}
+    if not set_only_pcm_destination(run_osa):
+        report["failed"] = "pcm_destination"
+        return False, report
+    sleep_fn(0.5)
+    report["add_to_project"] = set_checkbox_by_label(BOUNCE_ADD_TO_PROJECT, _SETTINGS_GROUP, False, run_osa)
+    if report["add_to_project"] != "0":
+        report["failed"] = "add_to_project"
+        return False, report
+    steps = (
+        ("file_type", BOUNCE_FILE_TYPE_POPUP, lambda items: match_file_type_item(items, file_type)),
+        ("bit_depth", BOUNCE_BIT_DEPTH_POPUP, lambda items: match_bit_depth_item(items, bit_depth)),
+        ("sample_rate", BOUNCE_SAMPLE_RATE_POPUP, lambda items: match_sample_rate_item(items, sample_rate)),
+    )
+    for name, labels, match in steps:
+        items = popup_items(labels, run_osa, sleep_fn)
+        report[f"{name}_items"] = items
+        item = match(items)
+        if item is None:
+            report["failed"] = f"{name}_not_offered"
+            return False, report
+        if not choose_popup_item(labels, item, run_osa, sleep_fn):
+            report["failed"] = f"{name}_not_set"
+            report[f"{name}_value"] = popup_value(labels, run_osa)
+            return False, report
+        report[f"{name}_value"] = item
+    return True, report
+
+
+def cycle_state(run_osa: RunOsa = osa) -> Optional[bool]:
+    raw = _process_body(_cycle_body("return"), run_osa=run_osa)
+    return {"1": True, "0": False}.get(raw)
+
+
+def set_cycle(enabled: bool, run_osa: RunOsa = osa) -> Optional[bool]:
+    """Set Logic's cycle toggle (found by AX identifier); returns the state read back."""
+    _process_body(_cycle_body(f"if (value of c as integer) is not {1 if enabled else 0} then click c\n"
+                              "delay 0.4\nreturn"), run_osa=run_osa)
+    return cycle_state(run_osa)
+
+
+def _cycle_body(action: str) -> str:
+    return (
+        "try\n"
+        "    repeat with g in groups of toolbar 1 of (first window whose subrole is \"AXStandardWindow\")\n"
+        "        repeat with c in checkboxes of g\n"
+        f"            if value of attribute \"AXIdentifier\" of c is {_as_quote(CYCLE_BUTTON_IDENTIFIER)} then\n"
+        f"                {action} (value of c as integer) as text\n"
+        "            end if\n"
+        "        end repeat\n"
+        "    end repeat\n"
+        "end try\n"
+        "return \"\""
+    )
+
+
+def _wait(predicate: Callable[[], bool], seconds: float, sleep_fn: Callable[[float], None] = time.sleep) -> bool:
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if predicate():
+            return True
+        sleep_fn(0.25)
+    return predicate()
+
+
+#: macOS save-panel AX identifiers, measured on Logic 13.0 (7801) / macOS 26, ko-KR 2026-12-08. They are
+#: AppKit's and the same in every language, so no label table is involved.
+SAVE_PANEL_NAME_FIELD_ID: Final = "saveAsNameTextField"
+SAVE_PANEL_OK_BUTTON_ID: Final = "OKButton"
+SAVE_PANEL_WHERE_POPUP_ID: Final = "where popup"
+GOTO_SHEET_ID: Final = "GoToWindow"
+GOTO_PATH_FIELD_ID: Final = "PathTextField"
+_PANEL: Final = "splitter group 1 of front window"
+
+
+_PLURAL: Final = {"text field": "text fields", "button": "buttons", "pop up button": "pop up buttons",
+                   "sheet": "sheets"}
+
+
+def _by_id(kind: str, identifier: str, container: str = _PANEL, run_osa: RunOsa = osa) -> str:
+    """`<kind> N of <container>` for the element whose AXIdentifier is `identifier` (N=0 when none)."""
+    raw = _process_body(
+        "try\n"
+        "    set i to 0\n"
+        f"    repeat with e in {_PLURAL[kind]} of {container}\n"
+        "        set i to i + 1\n"
+        "        try\n"
+        f"            if (value of attribute \"AXIdentifier\" of e) is {_as_quote(identifier)} then return i as text\n"
+        "        end try\n"
+        "    end repeat\n"
+        "end try\n"
+        "return \"0\"", run_osa=run_osa)
+    index = int(raw) if raw.isdigit() else 0
+    return f"{kind} {index} of {container}" if index > 0 else "missing value"
+
+
+def _goto_sheet(run_osa: RunOsa = osa) -> str:
+    return _by_id("sheet", GOTO_SHEET_ID, "front window", run_osa)
+
+
+def _read(ref: str, run_osa: RunOsa) -> str:
+    return _process_body(f"try\n    return value of {ref}\non error\n    return \"\"\nend try", run_osa=run_osa)
+
+
+def _exists(ref: str, run_osa: RunOsa) -> bool:
+    return _process_body(f"try\n    return exists {ref}\non error\n    return false\nend try", run_osa=run_osa) == "true"
+
+
+def set_save_panel_destination(folder: str, name: str, run_osa: RunOsa = osa,
+                               sleep_fn: Callable[[float], None] = time.sleep) -> tuple[bool, dict]:
+    """Point the bounce save panel at `folder` through its Go To Folder sheet and name the file.
+
+    No click lands on a coordinate: the folder goes through the sheet macOS opens for Cmd-Shift-G,
+    the name through `saveAsNameTextField`, and both are read back (the Where popup must then name
+    the folder).
+    """
+    stem = os.path.splitext(name)[0]
+    report: dict = {}
+    _process_body("key code 5 using {command down, shift down}", run_osa=run_osa, action=True)
+    if not _wait(lambda: _exists(_goto_sheet(run_osa), run_osa), 4.0, sleep_fn):
+        report["failed"] = "goto_sheet_did_not_appear"
+        return False, report
+    field = _by_id("text field", GOTO_PATH_FIELD_ID, _goto_sheet(run_osa), run_osa)
+    folder_text = folder.rstrip("/") + "/"
+    _process_body(f"try\n    set value of {field} to {_as_quote(folder_text)}\nend try", run_osa=run_osa)
+    sleep_fn(0.4)
+    report["goto_value"] = _read(field, run_osa)
+    if report["goto_value"] != folder_text:
+        _process_body("key code 53", run_osa=run_osa, action=True)
+        report["failed"] = "goto_value_not_set"
+        return False, report
+    _process_body("key code 36", run_osa=run_osa, action=True)
+    if not _wait(lambda: not _exists(_goto_sheet(run_osa), run_osa), 4.0, sleep_fn):
+        report["failed"] = "goto_sheet_did_not_close"
+        return False, report
+    sleep_fn(0.5)
+    report["where"] = _read(_by_id("pop up button", SAVE_PANEL_WHERE_POPUP_ID, _PANEL, run_osa), run_osa)
+    if report["where"] != os.path.basename(folder.rstrip("/")):
+        report["failed"] = "destination_not_selected"
+        return False, report
+    name_field = _by_id("text field", SAVE_PANEL_NAME_FIELD_ID, _PANEL, run_osa)
+    _process_body(f"try\n    set value of {name_field} to {_as_quote(stem)}\nend try", run_osa=run_osa)
+    sleep_fn(0.4)
+    report["name_value"] = _read(name_field, run_osa)
+    if os.path.splitext(report["name_value"])[0] != stem:
+        report["failed"] = "name_not_set"
+        return False, report
+    return True, report
+
+
+def click_save_panel_confirm(run_osa: RunOsa = osa) -> bool:
+    result = _process_body(
+        f"try\n    click {_by_id('button', SAVE_PANEL_OK_BUTTON_ID, _PANEL, run_osa)}\n    return \"ok\"\non error\n    return \"\"\nend try",
+        run_osa=run_osa)
+    return result == "ok"
+
+
+def cancel_open_bounce_ui(seconds: float = 15.0, sleep_fn: Callable[[float], None] = time.sleep) -> bool:
+    """Escape out of whatever bounce UI is open -- settings, save panel or the render's progress --
+    until the project window is unobstructed again."""
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if bounce_project_identity() is not None:
+            return True
+        _process_body("key code 53", action=True)
+        sleep_fn(0.6)
+    return bounce_project_identity() is not None
