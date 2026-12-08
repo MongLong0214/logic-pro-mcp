@@ -108,6 +108,7 @@ class Fake:
 def ctx(version="v1.3.0", dry=False, root=REPO):
     c = P.Ctx(version, dry, root=root)
     c.work, c.date = Path(tempfile.mkdtemp()) / "work-not-created-yet", "2026-02-03"
+    c.mcpb_sha = "b" * 64  # what verify_release reads from the published SHA256SUMS
     return c
 
 
@@ -330,7 +331,8 @@ class CutTests(unittest.TestCase):
         c.version, c.ver = "v1.3.0", "1.3.0"
         formula = 'version "1.3.0"\nsha256 "' + "a" * 64 + '"\nhttps://github.com/MongLong0214/logic-pro-mcp/releases/download/v#{version}/LogicProMCP-macOS-universal.tar.gz\n'
         server = {"version": "1.3.0", "_meta": {"io.modelcontextprotocol.registry/publisher-provided": {
-            "distribution": {"release": "https://github.com/MongLong0214/logic-pro-mcp/releases/tag/v1.3.0"}}}}
+            "distribution": {"release": "https://github.com/MongLong0214/logic-pro-mcp/releases/tag/v1.3.0"}}},
+            "packages": StageStateTests.SERVER["packages"]}
         with mock.patch.object(P, "verify_release", return_value="a" * 64):
             self.assertTrue(complete(c, formula, server, published))
 
@@ -1147,7 +1149,10 @@ class StageStateTests(unittest.TestCase):
                  "https://raw.githubusercontent.com/x/y/v1.3.0/Scripts/install.sh\nhttps://raw.githubusercontent.com/x/y/v1.3.0/Scripts/install.sh\n"
                  "names the published registry release (`v1.3.0`)\n")
     SERVER = {"version": "1.3.0", "_meta": {"io.modelcontextprotocol.registry/publisher-provided": {
-        "distribution": {"release": "https://github.com/MongLong0214/logic-pro-mcp/releases/tag/v1.3.0"}}}}
+        "distribution": {"release": "https://github.com/MongLong0214/logic-pro-mcp/releases/tag/v1.3.0"}}},
+        "packages": [{"registryType": "mcpb",
+                      "identifier": "https://github.com/MongLong0214/logic-pro-mcp/releases/download/v1.3.0/LogicProMCP.mcpb",
+                      "fileSha256": "b" * 64, "transport": {"type": "stdio"}}]}
 
     def test_metadata_is_done_only_with_version_checksum_release_and_readme(self):
         readme = self.README_OK
@@ -1181,6 +1186,17 @@ class StageStateTests(unittest.TestCase):
                 mock.patch.object(P, "pr_stage", return_value=("pending-sentinel", "edit ran")) as stage:
             self.assertEqual(P.stage_metadata(c), ("pending-sentinel", "edit ran"))
             stage.assert_called_once()
+
+    def test_metadata_needs_the_release_bundle_in_packages(self):
+        c = ctx()
+        with mock.patch.object(P, "verify_release", return_value="a" * 64):
+            self.assertTrue(complete(c, self.FORMULA, self.SERVER, self.README_OK))
+            for why, change in (("no packages", lambda d: d.pop("packages")),
+                                ("other release", lambda d: d["packages"][0].update(identifier=d["packages"][0]["identifier"].replace("v1.3.0", "v1.2.0"))),
+                                ("stale sha", lambda d: d["packages"][0].update(fileSha256="c" * 64))):
+                doc = json.loads(json.dumps(self.SERVER))
+                change(doc)
+                self.assertFalse(complete(c, self.FORMULA, doc, self.README_OK), why)
 
     def test_metadata_needs_the_canonical_release_url_and_the_published_sentence(self):
         readme = self.README_OK
@@ -1252,8 +1268,10 @@ class StageStateTests(unittest.TestCase):
         path.write_text(text)
         return path
 
-    def manifest(self, universal, arm="1" * 64, binary="2" * 64):
-        return f"{universal}  {P.ASSET}\n{arm}  LogicProMCP-macOS-arm64.tar.gz\n{binary}  LogicProMCP\n"
+    BUNDLE = __import__("hashlib").sha256(b"bundle").hexdigest()
+
+    def manifest(self, universal, arm="1" * 64, binary="2" * 64, bundle=BUNDLE):
+        return f"{universal}  {P.ASSET}\n{arm}  LogicProMCP-macOS-arm64.tar.gz\n{binary}  LogicProMCP\n{bundle}  {P.MCPB}\n"
 
     def test_checksum_manifest_follows_the_candidate_verifiers_rules(self):
         self.assertEqual(P.parse_sums(self.sums_file(self.manifest("a" * 64)))[P.ASSET], "a" * 64)
@@ -1266,11 +1284,12 @@ class StageStateTests(unittest.TestCase):
 
     def verify_with(self, sums_text, archive=b"bytes", assets=None):
         release = {"draft": False, "prerelease": False, "assets": [{"name": n} for n in assets or (
-            "LogicProMCP", P.ASSET, "LogicProMCP-macOS-arm64.tar.gz", "RELEASE-METADATA.json", "SHA256SUMS.txt")]}
+            "LogicProMCP", P.ASSET, "LogicProMCP-macOS-arm64.tar.gz", P.MCPB, "RELEASE-METADATA.json", "SHA256SUMS.txt")]}
 
         def fake_gh(args, check=True, stdin=None):
             directory = Path(args[args.index("--dir") + 1])
             (directory / P.ASSET).write_bytes(archive)
+            (directory / P.MCPB).write_bytes(b"bundle")
             (directory / "SHA256SUMS.txt").write_text(sums_text)
             return cp(0)
 

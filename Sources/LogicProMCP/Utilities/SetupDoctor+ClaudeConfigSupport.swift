@@ -35,10 +35,22 @@ extension SetupDoctor {
     }
 
 
+    /// Folder Claude Desktop unpacks the `LogicProMCP.mcpb` extension into. Claude names it
+    /// `local.mcpb.<author>.<name>` from the bundle manifest (`Scripts/build_mcpb.py`).
+    static let claudeDesktopExtensionFolder = "local.mcpb.monglong0214.logic-pro-mcp"
+
     static func readProductionClaudeDesktopRegistration(
         configURL: URL = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/Claude/claude_desktop_config.json")
+            .appendingPathComponent("Library/Application Support/Claude/claude_desktop_config.json"),
+        extensionsURL: URL = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/Claude/Claude Extensions")
     ) -> ClaudeRegistration {
+        // A one-click `.mcpb` install is a registration too; it never appears in the config file.
+        let bundled = extensionsURL.appendingPathComponent(claudeDesktopExtensionFolder)
+            .appendingPathComponent("server/LogicProMCP")
+        if FileManager.default.isExecutableFile(atPath: bundled.path) {
+            return .registered(command: bundled.path, environment: [:])
+        }
         let object: [String: Any]
         switch loadClaudeConfigObject(at: configURL) {
         case let .loaded(config):
@@ -52,6 +64,10 @@ extension SetupDoctor {
         return matchClaudeRegistration(in: [servers])
     }
 
+
+    static func readClaudeDesktopRegistrationForTesting(configURL: URL, extensionsURL: URL) -> ClaudeRegistration {
+        readProductionClaudeDesktopRegistration(configURL: configURL, extensionsURL: extensionsURL)
+    }
 
     static func readClaudeRegistrationForTesting(configURL: URL) -> ClaudeRegistration {
         readProductionClaudeRegistration(configURL: configURL)

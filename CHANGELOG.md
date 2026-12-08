@@ -8,7 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
-- No caller-facing changes have landed after the v3.20.3 source candidate.
+- Claude Desktop is a supported client (#1655, #1596). Each release now carries `LogicProMCP.mcpb`, a one-click Claude Desktop bundle (MCP Bundle manifest 0.3, macOS only, tool list read from the binary), listed in `SHA256SUMS.txt` and, from the release's metadata step, in `server.json` `packages` with its sha256. The manual path is an absolute `command` in `claude_desktop_config.json`. `LogicProMCP doctor --client claude-desktop` recognises the bundle install. Does not drive Logic; Logic 12.4 not run.
+- Release binaries are signed with the project's own code-signing certificate under the fixed identifier `com.monglong0214.logic-pro-mcp`, with the hardened runtime and the Apple Events entitlement, so the designated requirement is the same for every release and macOS privacy grants carry over to later releases. Grants made for an earlier, ad-hoc-signed release are not kept: grant once more after installing the first signed release. It is not an Apple Developer ID signature and releases are not notarized; `RELEASE-METADATA.json` `signing` is read from the signature (`self-signed`, or `adhoc` when the signing secret is absent). Does not drive Logic; Logic 12.4 not run.
+- `LogicProMCP --request-permissions` shows the macOS prompts for Accessibility, event posting and Automation of Logic Pro and System Events, then prints the result. Run from a terminal it re-launches itself with responsibility disclaimed, the way Claude Desktop starts the server, so the grants land on `LogicProMCP` and not on the terminal. Logic Pro must be running to be asked. Does not drive Logic; Logic 12.4 not run.
 
 ---
 

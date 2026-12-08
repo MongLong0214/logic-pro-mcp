@@ -271,6 +271,15 @@ non-zero on `failed` (1) and `held` (3).
   present at `preflight` also stops there; run `--from cut --until candidate` to continue the earlier stages.
 - **README.** "What changed in X.Y.Z" is generated from the CHANGELOG section (`python3
   Scripts/release_notes.py write`); `Scripts/check-readme-release-notes.py` fails CI when they disagree.
+- **Signing.** The candidate job signs the binary with `Scripts/release-sign.sh` when the repository
+  secrets `LPM_CODESIGN_P12` (base64 of the project certificate's `.p12`) and
+  `LPM_CODESIGN_P12_PASSWORD` exist, and checks that the designated requirement names
+  `Scripts/codesign-cert.pem`. Without them the binary is ad-hoc signed and `RELEASE-METADATA.json` says
+  `adhoc`. Never replace the certificate: a new one changes the designated requirement and every user
+  must grant permissions again. The same secret signs `LogicProMCP.mcpb` (`mcpb sign --self-signed`).
+- **Claude Desktop bundle.** `release-package.sh` builds `LogicProMCP.mcpb` (`Scripts/build_mcpb.py`, tool
+  list read from the binary) and lists it in `SHA256SUMS.txt`; the `metadata` stage writes it into
+  `server.json` `packages` with its sha256.
 - **Site.** The landing site (`logic-pro-mcp-site`) pins its version in `product-facts.ts`, in claim-ledger
   `sourceRef`s, in per-tag evidence files and in prose, so the `site` stage writes its facts file and
   stops with `site-needs-manual-structure` until the site reads `app/content/release-facts.json`.

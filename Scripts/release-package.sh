@@ -46,7 +46,16 @@ if [ ! -x "$binary_file" ]; then
   exit 1
 fi
 
-rm -f LogicProMCP-macOS-universal.tar.gz LogicProMCP-macOS-arm64.tar.gz SHA256SUMS.txt RELEASE-METADATA.json
+# Read from the binary, never from a flag: "self-signed" only when its designated requirement
+# names the project certificate (Scripts/release-sign.sh), "adhoc" otherwise.
+cert_sha1="$(openssl x509 -in Scripts/codesign-cert.pem -noout -fingerprint -sha1 | sed 's/.*=//; s/://g' | tr 'A-F' 'a-f')"
+if codesign -d -r- "$binary_file" 2>&1 | grep -qF "certificate root = H\"$cert_sha1\""; then
+  signing=self-signed
+else
+  signing=adhoc
+fi
+
+rm -f LogicProMCP-macOS-universal.tar.gz LogicProMCP-macOS-arm64.tar.gz LogicProMCP.mcpb SHA256SUMS.txt RELEASE-METADATA.json
 rm -f release-artifacts.sha256
 
 lipo_out=$(lipo -info "$binary_file" 2>/dev/null || true)
@@ -71,15 +80,15 @@ else
   arch_json="[$arch_list]"
 fi
 
-python3 - "$release_version" "$source_sha" "$arch_json" > RELEASE-METADATA.json <<'PY'
+python3 - "$release_version" "$source_sha" "$arch_json" "$signing" > RELEASE-METADATA.json <<'PY'
 import json
 import sys
 
-version, source_sha, arch_json = sys.argv[1:]
+version, source_sha, arch_json, signing = sys.argv[1:]
 metadata = {
     "version": version,
     "source_sha": source_sha,
-    "signing": "unsigned",
+    "signing": signing,
     "architectures": json.loads(arch_json),
 }
 print(json.dumps(metadata, separators=(",", ":")))
@@ -103,3 +112,19 @@ shasum -a 256 LogicProMCP-macOS-universal.tar.gz > SHA256SUMS.txt
 shasum -a 256 LogicProMCP-macOS-arm64.tar.gz >> SHA256SUMS.txt
 binary_sha=$(shasum -a 256 "$binary_file" | awk '{print $1}')
 printf '%s  LogicProMCP\n' "$binary_sha" >> SHA256SUMS.txt
+
+# Claude Desktop bundle. Signed with the project certificate when the CI secret is present.
+python3 Scripts/build_mcpb.py --binary "$binary_file" --version "$release_version" --out LogicProMCP.mcpb
+if [ -n "${LPM_CODESIGN_P12:-}" ]; then
+  mcpb_work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/lpm-mcpb.XXXXXX")
+  printf '%s' "$LPM_CODESIGN_P12" | base64 --decode > "$mcpb_work/sign.p12"
+  openssl pkcs12 -in "$mcpb_work/sign.p12" -nocerts -nodes -passin env:LPM_CODESIGN_P12_PASSWORD \
+    -out "$mcpb_work/key.pem" 2>/dev/null \
+    || openssl pkcs12 -legacy -in "$mcpb_work/sign.p12" -nocerts -nodes -passin env:LPM_CODESIGN_P12_PASSWORD \
+      -out "$mcpb_work/key.pem"
+  npx --yes @anthropic-ai/mcpb@2.1.2 sign LogicProMCP.mcpb \
+    --cert Scripts/codesign-cert.pem --key "$mcpb_work/key.pem" --self-signed >&2
+  rm -rf "$mcpb_work"
+fi
+mcpb_sha=$(shasum -a 256 LogicProMCP.mcpb | awk '{print $1}')
+printf '%s  LogicProMCP.mcpb\n' "$mcpb_sha" >> SHA256SUMS.txt

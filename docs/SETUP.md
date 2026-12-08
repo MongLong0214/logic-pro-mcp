@@ -6,7 +6,7 @@ Minimal install and Logic Pro integration guide for Logic Pro MCP v3.20.3.
 
 - macOS 14+
 - Logic Pro — **latest release prioritized (the release `AXLocalePolicy.currentLogicVersion` declares)**; works down to the 12.0.1 floor on a best-effort basis. Supported Mac variant: desktop **Logic Pro** (`com.apple.logic10`, `/Applications/Logic Pro.app`). Apple Creator Studio **Logic Pro Creator Studio** (`com.apple.mobilelogic`, `/Applications/Logic Pro Creator Studio.app`) is recognised, not supported; the two use different process names for System Events automation. Desktop **Logic Pro** is the only variant the release qualification matrix covers (`shipVariants = [.desktop]`), and the only one this release supports. Without `LOGIC_PRO_BUNDLE_ID` the server can still select Creator Studio: it targets the frontmost Logic; failing that a running one, then an installed one, desktop first in both. So a Creator Studio that is frontmost, or is the only Logic running, becomes the target, with no qualification evidence behind it. Set `LOGIC_PRO_BUNDLE_ID=com.apple.logic10` to keep the server on desktop Logic Pro.
-- Claude Code, Cursor, or another MCP client (Claude Desktop is not a supported client, see #1596 and #1655)
+- Claude Code, Claude Desktop, Cursor, or another MCP client
 - Homebrew, or Command Line Tools with Swift if building from source
 
 ## Install
@@ -51,6 +51,19 @@ Source build:
 claude mcp add --scope user logic-pro -- /absolute/path/to/.build/release/LogicProMCP
 ```
 
+### Claude Desktop
+
+Install either way:
+
+- **Bundle:** open `LogicProMCP.mcpb` from the release assets in Claude Desktop and choose Install. Claude unpacks it to `~/Library/Application Support/Claude/Claude Extensions/local.mcpb.monglong0214.logic-pro-mcp/`.
+- **Config:** add `"logic-pro": {"command": "/opt/homebrew/bin/LogicProMCP"}` under `mcpServers` in `~/Library/Application Support/Claude/claude_desktop_config.json` (absolute path), then restart Claude Desktop.
+
+Claude Desktop starts servers through its `disclaimer` helper, so macOS evaluates the `LogicProMCP` binary itself, not Claude: the Accessibility and Automation entries must be for `LogicProMCP`. With Logic Pro open, run `LogicProMCP --request-permissions` once (for the bundle, the `server/LogicProMCP` inside the folder above). It re-launches itself the same way Claude does, shows the real prompts, and prints what was granted. `LogicProMCP doctor --client claude-desktop` recognises either install.
+
+Release binaries are signed with the project certificate under the fixed identifier `com.monglong0214.logic-pro-mcp`, so the grants carry over to later releases. The first signed release is the exception: a grant made for an earlier, ad-hoc-signed binary is tied to that build, so grant once more after installing it. A source build is ad-hoc signed and needs a new grant after each rebuild.
+
+Do not point Claude Desktop at a binary downloaded with a web browser: it is quarantined, and macOS blocks a quarantined binary that is not notarized. Homebrew and the `.mcpb` install leave no quarantine attribute.
+
 ### Multiple server launches
 
 Claude Desktop can launch the same configured MCP server separately for chat and Code/Cowork. Only one process reserves the virtual MIDI port group (CoreMIDI, MCU, Key Commands and Scripter); other processes keep MIDI channels degraded instead of taking a subset of the ports. Check `logic_system health` for ownership failures. A process that did not acquire the group does not automatically take over later: stop competing launches and restart the intended server. Normal CoreMIDI startup/census failures can still degrade the owner. No additional Logic control surface or permission change is needed to resolve a duplicate launch. See [Troubleshooting](TROUBLESHOOTING.md#duplicate-server-launches-and-midi-ownership).
@@ -71,6 +84,8 @@ Verify:
 LogicProMCP --check-permissions
 LogicProMCP doctor
 ```
+
+`LogicProMCP --request-permissions` shows the prompts instead of only reading the state. It asks as `LogicProMCP` itself (the Claude Desktop case); for a client that lends its own grants, grant that client instead.
 
 ### Forcing a Logic Pro variant
 
