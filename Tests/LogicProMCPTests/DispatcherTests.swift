@@ -3370,7 +3370,8 @@ func testEditDispatcherQuantizeCarriesTheExactValidAlias(_ input: String) async 
     let object = try #require(parseDispatcherObject(dispatcherText(result)))
     #expect(object["error"] as? String == "invalid_params")
     #expect(object["operation"] as? String == "project.bounce")
-    #expect(object["bounce_fired"] as? Bool == false)
+    let fired = try #require(object["bounce_fired"] as? Bool)
+    #expect(!fired)
     #expect(await accessibility.executedOps.isEmpty)
 }
 
