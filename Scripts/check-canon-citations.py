@@ -1989,15 +1989,21 @@ _DERIVED_FROM_SITE = {}
 
 
 def _is_derived_from(rel: str, ref_text: str) -> bool:
-    """Whether this reference appears in that file only as the value of a `derivedFrom:` field."""
+    """Whether this reference appears in that file as a `derivedFrom:` or `alsoDerivedFrom:` row.
+
+    Both fields are held by `check-labelsets-are-derived.py` to the same per-locale rule (#291), so
+    an `alsoDerivedFrom` row is exempt from the English-quote rule for the same reason (#1602).
+    """
     if rel not in _DERIVED_FROM_SITE:
         try:
             with open(os.path.join(REPO, rel), encoding="utf-8", errors="replace") as handle:
                 body = handle.read()
         except OSError:
             body = ""
+        also = [ref for block in re.findall(r'alsoDerivedFrom:\s*\[([^\]]*)\]', body)
+                for ref in re.findall(r'"([^"]*)"', block)]
         _DERIVED_FROM_SITE[rel] = set(
-            re.findall(r'derivedFrom:\s*"([^"]*)"', body))
+            re.findall(r'derivedFrom:\s*"([^"]*)"', body)) | set(also)
     return ref_text in _DERIVED_FROM_SITE[rel]
 
 
@@ -2057,10 +2063,16 @@ def _quotes_the_value(folded_body: str, ref, committed: str) -> bool:
                 if (ref.locale, canon.short_digest(candidate)) in pinned:
                     return True
         return False
-    for line in folded_body.splitlines():
+    lines = folded_body.splitlines()
+    for line in lines:
         for candidate in _quote_candidates(line):
             if canon.short_digest(candidate) == committed:
                 return True
+    # #1602: Apple ships two-line rows (`System Overload\n<body>`). Such a value can only be quoted
+    # on two consecutive lines, so each pair is also a candidate, compared whole by digest.
+    for first, second in zip(lines, lines[1:]):
+        if canon.short_digest(first.strip() + "\n" + second.strip()) == committed:
+            return True
     return False
 
 

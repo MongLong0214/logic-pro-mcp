@@ -888,6 +888,18 @@ class AValueCitationInABody(unittest.TestCase):
         self.assertFalse(self.guard._quotes_the_value("value:    Count In\n", ref, ""))
 
 
+    def test_a_two_line_row_is_quoted_on_two_consecutive_lines(self):
+        """#1602: Apple ships `System Overload\\n<body>` rows; one line can never hold them."""
+        ref = self.canon.CanonRef.parse(
+            "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2F"
+            "Localizable.strings/en/System%20Overload%0AThe%20audio%20engine%20was%20unable%20to%20"
+            "process%20all%20required%20data%20in%20time.#value")
+        committed = self.canon.resolve_offline(ref)
+        quoted = "System Overload\nThe audio engine was unable to process all required data in time.\n"
+        self.assertTrue(self.guard._quotes_the_value(quoted, ref, committed))
+        self.assertFalse(self.guard._quotes_the_value("System Overload\n", ref, committed))
+
+
 class ARecordMayDeclareTheAxisInapplicable(unittest.TestCase):
     """Rule 13, and the bound that keeps it from becoming a free pass.
 
