@@ -46,13 +46,22 @@ if [ ! -x "$binary_file" ]; then
   exit 1
 fi
 
-# Read from the binary, never from a flag: "self-signed" only when its designated requirement
-# names the project certificate (Scripts/release-sign.sh), "adhoc" otherwise.
+# Read from the binary, never from a flag. "self-signed" only when the signature is valid on every
+# architecture and satisfies the project requirement (Scripts/release-sign.sh); "adhoc" only when
+# codesign reports an ad-hoc signature. Anything else (unsigned, invalid, another signer) stops here.
 cert_sha1="$(openssl x509 -in Scripts/codesign-cert.pem -noout -fingerprint -sha1 | sed 's/.*=//; s/://g' | tr 'A-F' 'a-f')"
-if codesign -d -r- "$binary_file" 2>&1 | grep -qF "certificate root = H\"$cert_sha1\""; then
+project_requirement="identifier \"com.monglong0214.logic-pro-mcp\" and certificate root = H\"$cert_sha1\""
+if ! codesign --verify --strict --all-architectures "$binary_file" 2>/dev/null; then
+  echo "::error::release binary has no valid signature"
+  exit 1
+fi
+if codesign --verify --all-architectures -R="$project_requirement" "$binary_file" 2>/dev/null; then
   signing=self-signed
-else
+elif codesign -dv "$binary_file" 2>&1 | grep -qx "Signature=adhoc"; then
   signing=adhoc
+else
+  echo "::error::release binary is signed by neither the project certificate nor ad hoc"
+  exit 1
 fi
 
 rm -f LogicProMCP-macOS-universal.tar.gz LogicProMCP-macOS-arm64.tar.gz LogicProMCP.mcpb SHA256SUMS.txt RELEASE-METADATA.json

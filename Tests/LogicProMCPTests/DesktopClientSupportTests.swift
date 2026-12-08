@@ -46,12 +46,24 @@ import Testing
         let calls = Calls()
         let logic = LogicProTarget.current.bundleID
         let status = PermissionRequester.run(
-            runtime: runtime(ownPrincipal: false, running: [logic, "com.apple.systemevents"],
+            runtime: runtime(ownPrincipal: true, running: [logic, "com.apple.systemevents"],
                              environment: [PermissionRequester.childMarker: "1"], calls: calls),
             write: { calls.output += $0 })
         #expect(status == 0)
         #expect(calls.log == ["ax", "postEvent", "ae:\(logic)", "ae:com.apple.systemevents"])
         #expect(calls.output.contains("the entry is \"LogicProMCP\" itself"))
+    }
+
+    @Test func nothingIsRequestedUnderAnotherIdentity() {
+        for (marker, relaunch) in [([PermissionRequester.childMarker: "1"], Int32?.some(0)), ([:], nil)] {
+            let calls = Calls()
+            let status = PermissionRequester.run(
+                runtime: runtime(ownPrincipal: false, running: [LogicProTarget.current.bundleID],
+                                 relaunch: relaunch, environment: marker, calls: calls),
+                write: { calls.output += $0 })
+            #expect(status == 1)
+            #expect(calls.log.allSatisfy { $0 == "relaunch" })
+        }
     }
 
     @Test func aTargetThatIsNotRunningIsReportedNotAskedAndTheExitIsNonZero() {

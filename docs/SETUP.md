@@ -60,7 +60,7 @@ Install either way:
 
 Claude Desktop starts servers through its `disclaimer` helper, so macOS evaluates the `LogicProMCP` binary itself, not Claude: the Accessibility and Automation entries must be for `LogicProMCP`. With Logic Pro open, run `LogicProMCP --request-permissions` once (for the bundle, the `server/LogicProMCP` inside the folder above). It re-launches itself the same way Claude does, shows the real prompts, and prints what was granted. `LogicProMCP doctor --client claude-desktop` recognises either install.
 
-Release binaries are signed with the project certificate under the fixed identifier `com.monglong0214.logic-pro-mcp`, so the grants carry over to later releases. The first signed release is the exception: a grant made for an earlier, ad-hoc-signed binary is tied to that build, so grant once more after installing it. A source build is ad-hoc signed and needs a new grant after each rebuild.
+Release binaries are signed with the project certificate under the fixed identifier `com.monglong0214.logic-pro-mcp`, so with the `.mcpb` install (same folder on update) the grants carry over to later releases. macOS also records a command-line tool's grant with its path, and Homebrew installs each version in its own `Cellar` folder, so with the config path grant again after each `brew upgrade`. The first signed release is the exception: a grant made for an earlier, ad-hoc-signed binary is tied to that build, so grant once more after installing it. A source build is ad-hoc signed and needs a new grant after each rebuild.
 
 Do not point Claude Desktop at a binary downloaded with a web browser: it is quarantined, and macOS blocks a quarantined binary that is not notarized. Homebrew and the `.mcpb` install leave no quarantine attribute.
 

@@ -112,7 +112,7 @@ import Testing
     // The signing mode is read from the binary's own signature (2026-12-08: project certificate,
     // Scripts/release-sign.sh), never asserted. Nothing claims notarization, which this project does not do.
     #expect(packageScript.contains("\"signing\": signing"))
-    #expect(packageScript.contains("codesign -d -r- \"$binary_file\""))
+    #expect(packageScript.contains("codesign --verify --strict --all-architectures \"$binary_file\""))
     for forbidden in ["spctl", "notarytool", "APPLE_NOTARY", "MACOS_CERT"] {
         #expect(!workflow.contains(forbidden), "release workflow contains \(forbidden)")
         #expect(!packageScript.contains(forbidden), "package script contains \(forbidden)")

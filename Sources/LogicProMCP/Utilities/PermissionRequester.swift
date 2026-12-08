@@ -51,12 +51,15 @@ enum PermissionRequester {
 
     /// Returns the process exit code: 0 when every permission is granted afterwards.
     static func run(runtime: Runtime = .production, write: (String) -> Void) -> Int32 {
-        if !runtime.isOwnPrincipal(), runtime.environment[childMarker] == nil {
-            write("Re-launching LogicProMCP as its own privacy principal, the way \(desktopClient) starts it,\n"
-                + "so the grants land on the LogicProMCP binary rather than on this terminal.\n")
-            if let status = runtime.relaunchDisclaimed() { return status }
-            write("Could not re-launch with responsibility disclaimed; asking from this process instead.\n"
-                + "The grants will then belong to the app that started this command.\n")
+        if !runtime.isOwnPrincipal() {
+            // Never ask under another identity: the grants would land on the launcher.
+            if runtime.environment[childMarker] == nil {
+                write("Re-launching LogicProMCP as its own privacy principal, the way \(desktopClient) starts it,\n"
+                    + "so the grants land on the LogicProMCP binary rather than on this terminal.\n")
+                if let status = runtime.relaunchDisclaimed() { return status }
+            }
+            write("Could not run as LogicProMCP's own privacy principal; nothing was requested.\n")
+            return 1
         }
 
         write("Requesting Accessibility (System Settings > Privacy & Security > Accessibility)...\n")
