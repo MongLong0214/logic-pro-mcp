@@ -1,0 +1,70 @@
+{
+  "schema": 3,
+  "id": "2026-12-09-issue-1417-mono-gain-sample-delay-reads",
+  "date": "2026-12-09",
+  "subject": "Mono Gain, Sample Delay and Compressor on Logic 13: insert, parameter read and editor cleanup",
+  "question": "On a mono audio track in Logic 13, do insert_plugin and insert_verified mount Gain, Sample Delay and Compressor and close their editors, and do cold get_param_verified reads of the mono parameters return State A and close the editor?",
+  "verdict": "works",
+  "issues": [
+    1417
+  ],
+  "surface": "plugin.window",
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "ko-KR",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "reverify": {
+    "kind": "manual",
+    "command": "On a disposable copy of the R11 fixture, call logic_tracks create_audio, then logic_mixer insert_plugin with Gain, Sample Delay and Compressor (configuration set to the strip's mono menu leaf, confirmed true). Then, with a fresh server process for each call, call logic_plugins get_param_verified on phase_invert, gain, delay, phase_invert_left and threshold, and list Logic's windows after each reply.",
+    "expected": "All three inserts return State A. phase_invert, gain, delay and threshold return State A with editor_close_observed true. phase_invert_left returns State B. After every read, Logic's only window is the project's main window.",
+    "cost": "A disposable project copy; about 4 minutes per locale; no save."
+  },
+  "depends": [
+    "Sources/LogicProMCP/Channels/AccessibilityChannel+Plugins.swift:AccessibilityChannel.slotDisplayNames",
+    "Sources/LogicProMCP/Channels/AccessibilityChannel+VerifiedPlugins.swift:AccessibilityChannel.closeEditorsOpenedByInsert"
+  ],
+  "evidence": [],
+  "method": "Ran the v3.20.3 release binary and this branch's release build as stdio MCP clients against a copy of the R11 fixture, in ko, en and de. One setup server created a mono audio track and inserted the three plug-ins. Then each binary read five parameters, one fresh server per read. System Events listed Logic's windows after every reply.",
+  "observations": [
+    {
+      "what": "v3.20.3 insert_plugin Sample Delay, ko",
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed_plugin_name": "SmpleDly",
+      "rollback_succeeded": true
+    },
+    {
+      "what": "branch insert_plugin Sample Delay, ko en de",
+      "state": "A"
+    },
+    {
+      "what": "v3.20.3 insert_verified Compressor, ko, first attempt",
+      "state": "C",
+      "error": "operation_timeout",
+      "windows_after": "the track's plug-in editor and the main window"
+    },
+    {
+      "what": "cold reads, both binaries, ko en de (30 reads)",
+      "phase_invert": "A Norm",
+      "gain": "A 0.0 dB",
+      "delay": "A 0 samples",
+      "phase_invert_left": "B",
+      "threshold": "A 60 %",
+      "editor_close_observed": "true on every read",
+      "windows_after": "main window only"
+    }
+  ],
+  "canon_not_applicable": {
+    "reason": "This record measures insert readback, read states and editor cleanup. The slot readback name it records is not a string in the pinned corpus (logic_canon.py locate found it nowhere), so it carries no Apple label citation."
+  },
+  "conclusion": "The mono parameter keys read correctly and the editors close, in ko, en and de. Two setup defects were real: insert_plugin rejected the Sample Delay slot name and rolled the insert back, and insert_verified's timeout path left a late-mounting plug-in's editor open.",
+  "limits": [
+    "Logic 13.0 build 7801 on one host; the reporter's Logic 12.4 en-US intermittent first-read cleanup failure was not reproduced.",
+    "The insert_verified timeout happened once and did not recur, so the cleanup on that path is not driven live by this change.",
+    "Evidence files are retained under the author's cache at bugs/1417, not committed."
+  ],
+  "supersedes": null
+}
