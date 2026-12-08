@@ -1,0 +1,54 @@
+{
+  "id": "2026-12-08-1697-arm-only-refusal-disarmed-other-tracks",
+  "date": "2026-12-08",
+  "schema": 3,
+  "subject": "tracks.arm_only on a target index the project does not contain",
+  "question": "When tracks.arm_only is asked for a row past the end of the project, does it change any other track before it refuses?",
+  "verdict": "works",
+  "issues": [
+    1697
+  ],
+  "surface": "arrange.track_headers",
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "ko-KR",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "reverify": {
+    "kind": "manual",
+    "command": "Open a copy of the qualification fixture (four tracks), arm row 1 with tracks.arm {index:1, enabled:true}, call tracks.arm_only {index:99}, refresh_cache, read logic://tracks.",
+    "expected": "The request is refused and row 1 still reads isArmed true."
+  },
+  "depends": [
+    "Sources/LogicProMCP/Dispatchers/TrackDispatcher.swift"
+  ],
+  "evidence": [],
+  "method": "A scripted MCP client drove the published v3.20.3 binary and then this branch's release build over stdio against a disposable copy of QualFixtureR11, with refresh_cache before every logic://tracks read. The two runs issued the same calls in the same order.",
+  "canon_not_applicable": {
+    "reason": "This record measures what the server writes to the arm flags when it refuses a request, not a string shipped in Logic's canonical data."
+  },
+  "observations": [
+    {
+      "binary": "v3.20.3",
+      "before": "row 1 isArmed true, rows 0,2,3 false",
+      "call": "tracks.arm_only {index: 99}",
+      "answer_state": "C",
+      "after": "every row isArmed false"
+    },
+    {
+      "binary": "this branch",
+      "before": "row 1 isArmed true, rows 0,2,3 false",
+      "call": "tracks.arm_only {index: 99}",
+      "answer_state": "C",
+      "answer_error": "invalid_params",
+      "after": "row 1 isArmed true, rows 0,2,3 false"
+    }
+  ],
+  "conclusion": "With the target checked against the track list before the sweep, a refused arm_only writes nothing. On v3.20.3 the sweep ran first and a refused request disarmed the armed track.",
+  "limits": [
+    "Measured in ko-KR only, with one project shape (four tracks, one armed). The check uses the server's cached track list: if that cache is empty the target is not checked, which is safe only because an empty list makes the sweep do nothing."
+  ],
+  "supersedes": null
+}

@@ -2955,6 +2955,33 @@ private actor SelectiveFailChannel: Channel {
     #expect(!armedSuccess)
 }
 
+/// #1697, measured on Logic 13 (ko): four tracks, row 1 armed, `arm_only {index: 99}` answered
+/// State C and row 1 read back disarmed. A missing target must be refused before any disarm.
+@Test func testArmOnlyMissingTargetDisarmsNothing() async throws {
+    let router = ChannelRouter()
+    let ax = SelectiveFailChannel(id: .accessibility)
+    await router.register(ax)
+    let cache = StateCache()
+    await cache.updateTracks([
+        TrackState(id: 0, name: "오디오 1", type: .audio),
+        TrackState(id: 1, name: "오디오 2", type: .audio, isArmed: true),
+        TrackState(id: 2, name: "Deluxe Classic", type: .softwareInstrument),
+        TrackState(id: 3, name: "Studio Grand", type: .softwareInstrument),
+    ])
+
+    let result = await TrackDispatcher.handle(
+        command: "arm_only",
+        params: ["index": .int(99)],
+        router: router,
+        cache: cache
+    )
+
+    let isError = try #require(result.isError as Bool?)
+    #expect(isError)
+    #expect(dispatcherText(result).contains("not a track in the project"))
+    #expect(await ax.executedOps.isEmpty)
+}
+
 @Test func testArmOnlyRequiresExplicitIndex() async {
     let router = ChannelRouter()
     let ax = MockChannel(id: .accessibility)
