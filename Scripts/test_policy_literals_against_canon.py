@@ -92,6 +92,12 @@ class Extraction(unittest.TestCase):
         self.assertTrue(any(os.path.join("Scripts", "livekit") in f for f in files),
                         "no livekit harness in the scan")
 
+    def test_a_multi_line_value_decodes_like_the_corpus(self):
+        # #1602: a LabelSet value spelled `heading\\nbody` is Apple's two-line row, decoded by the
+        # same function bare literals use -- not the two characters backslash and n.
+        source = 'static let x = LabelSet(\n canonical: "System Overload\\nThe audio engine.",\n variants: [],\n rationale: "r"\n)\n'
+        self.assertEqual(guard.policy_literals(source), {"System Overload\nThe audio engine."})
+
     def test_the_nbsp_in_a_variant_is_folded(self):
         self.assertIn("녹음", guard.policy_literals(SAMPLE))
 
