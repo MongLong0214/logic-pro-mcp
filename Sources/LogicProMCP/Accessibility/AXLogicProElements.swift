@@ -355,12 +355,16 @@ enum AXLogicProElements {
         return .noBlockingWindow
     }
 
+    /// #1602: `knownAlert` is named from the SAME census that decided the refusal -- the modal
+    /// elements that census saw, top-level dialogs and sheets alike -- and only when the reason is
+    /// an actually seen modal. A failed read never names an alert.
     static func dialogPresenceDecision(
         runtime: Runtime = .production
-    ) -> (reason: DialogPresenceReason, windowsReadError: Int32?) {
+    ) -> (reason: DialogPresenceReason, windowsReadError: Int32?, knownAlert: String?) {
         var carried: Int32?
-        let reason = dialogPresenceReason(runtime: runtime, windowsReadError: &carried)
-        return (reason, carried)
+        var alert: String?
+        let reason = dialogPresenceReason(runtime: runtime, windowsReadError: &carried, knownAlert: &alert)
+        return (reason, carried, reason == .blockingWindowFound ? alert : nil)
     }
 
     static func dialogPresenceReason(
@@ -368,18 +372,21 @@ enum AXLogicProElements {
         renewingRetiredNonMainWindowCensusAround heldMainWindow: AXUIElement? = nil
     ) -> DialogPresenceReason {
         var ignored: Int32?
+        var ignoredAlert: String?
         return dialogPresenceReason(runtime: runtime,
             renewingRetiredNonMainWindowCensusAround: heldMainWindow,
-            windowsReadError: &ignored)
+            windowsReadError: &ignored, knownAlert: &ignoredAlert)
     }
 
     private static func dialogPresenceReason(
         runtime: Runtime,
         renewingRetiredNonMainWindowCensusAround heldMainWindow: AXUIElement? = nil,
-        windowsReadError: inout Int32?
+        windowsReadError: inout Int32?,
+        knownAlert: inout String?
     ) -> DialogPresenceReason {
         let reason: DialogPresenceReason
         var axError: Int32?
+        var alert: String?
         if let app = appRoot(runtime: runtime) {
             func rereadWindows(failureReason: DialogPresenceReason,
                                previousWindowsError: Int32? = nil,
@@ -391,7 +398,9 @@ enum AXLogicProElements {
                        windows.filter({ CFEqual($0, heldWindow) }).count != 1 {
                         return (.windowsReadFailed, previousWindowsError)
                     }
-                    return (summarise(windows.map { blockingModalFinding($0, runtime: runtime.ax) }), nil)
+                    let findings = windows.map { blockingModalFinding($0, runtime: runtime.ax) }
+                    alert = namedAlert(findings, runtime: runtime.ax)
+                    return (summarise(findings), nil)
                 case .success(.absent): return (.windowsAttributeAbsent, previousWindowsError)
                 case .success(.malformed): return (.windowsAttributeMalformed, previousWindowsError)
                 case .failure(let error): return (failureReason, error.raw)
@@ -432,7 +441,10 @@ enum AXLogicProElements {
                     // exception and continues to refuse retired elements.
                     (reason, axError) = rereadWindows(failureReason: .windowsReadFailed,
                         requiring: heldMainWindow)
-                } else { reason = summarise(findings.map(\.finding)) }
+                } else {
+                    reason = summarise(findings.map(\.finding))
+                    alert = namedAlert(findings.map(\.finding), runtime: runtime.ax)
+                }
             case .success(.absent):
                 reason = .windowsAttributeAbsent
             case .success(.malformed):
@@ -459,6 +471,7 @@ enum AXLogicProElements {
             reason = .appRootUnresolvable
         }
         windowsReadError = axError
+        knownAlert = alert
         return reason
     }
 
@@ -475,7 +488,9 @@ enum AXLogicProElements {
     /// observation.
     enum BlockingModalFinding {
         case none
-        case sawModal
+        /// The modal element itself -- a dialog window or a sheet -- so the alert it shows is named
+        /// from what this census saw rather than from a second read (#1602).
+        case sawModal(AXUIElement)
         case readFailed(AXHelpers.AXStatusError)
 
         var isBlocking: Bool { if case .none = self { return false }; return true }
@@ -501,7 +516,7 @@ enum AXLogicProElements {
         _ window: AXUIElement,
         runtime: AXHelpers.Runtime
     ) -> BlockingModalFinding {
-        if isBlockingDialogWindow(window, runtime: runtime) { return .sawModal }
+        if isBlockingDialogWindow(window, runtime: runtime) { return .sawModal(window) }
         switch AXHelpers.childrenResult(window, runtime: runtime) {
         case .failure(let error)
             where error.raw == AXError.attributeUnsupported.rawValue
@@ -516,7 +531,7 @@ enum AXLogicProElements {
                     child, kAXRoleAttribute as String, runtime: runtime
                 ) as Result<String?, AXHelpers.AXStatusError> {
                 case .success(.some(let role)) where role == (kAXSheetRole as String):
-                    return .sawModal
+                    return .sawModal(child)
                 case .failure(let error)
                     where error.raw == AXError.attributeUnsupported.rawValue
                         || error.raw == AXError.noValue.rawValue:
@@ -542,9 +557,6 @@ enum AXLogicProElements {
         let owningWindow: String
         let buttonTitles: [String]
         let recoveryAction: String
-        /// #1602: which known Logic alert this is, when its text names one. `"system_overload"` for
-        /// Logic's System Overload alert; nil for every other dialog.
-        var knownAlert: String? = nil
     }
 
     /// #453: the blocking dialog together with the ELEMENT it was read from and
@@ -623,39 +635,39 @@ enum AXLogicProElements {
                     role: role,
                     owningWindow: owningWindow,
                     buttonTitles: buttons.map(\.title),
-                    recoveryAction: blockingDialogRecoveryAction(title: title, buttons: buttons.map(\.title)),
-                    knownAlert: knownAlert(title: title, texts: dialogStaticTexts(of: dialog, runtime: runtime.ax))
+                    recoveryAction: blockingDialogRecoveryAction(title: title, buttons: buttons.map(\.title))
                 )
             )
         }
     }
 
-    /// #1602: names a known alert from the dialog's own text. Logic's System Overload alert has no
-    /// identifier; its heading (the first line of Apple's row, in every shipped locale) is what tells
-    /// it apart, matched by prefix because the alert may show heading and body as one text.
-    static func knownAlert(title: String, texts: [String]) -> String? {
-        let headings = AXLocalePolicy.systemOverloadAlertText.labels.compactMap {
-            $0.split(separator: "\n", maxSplits: 1).first.map(String.init)
-        }
-        let candidates = ([title] + texts).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-        return candidates.contains { text in headings.contains { !text.isEmpty && text.hasPrefix($0) } }
-            ? "system_overload" : nil
-    }
-
-    /// #1602: the known alert shown in a sheet attached to one of Logic's windows, if any.
-    static func knownAlertInSheets(runtime: Runtime = .production) -> String? {
-        guard let app = appRoot(runtime: runtime) else { return nil }
-        let windows: [AXUIElement] = AXHelpers.getAttribute(app, kAXWindowsAttribute, runtime: runtime.ax) ?? []
-        for window in windows {
-            guard case .success(let children) = AXHelpers.childrenResult(window, runtime: runtime.ax) else { continue }
-            for sheet in children where AXHelpers.getRole(sheet, runtime: runtime.ax) == (kAXSheetRole as String) {
-                let title = AXHelpers.getTitle(sheet, runtime: runtime.ax) ?? ""
-                if let alert = knownAlert(title: title, texts: dialogStaticTexts(of: sheet, runtime: runtime.ax)) {
-                    return alert
-                }
+    /// #1602: the known alert among the modals one census saw, top-level dialogs and sheets alike,
+    /// so an overload sheet is named even beside an unrelated dialog.
+    static func namedAlert(_ findings: [BlockingModalFinding], runtime: AXHelpers.Runtime) -> String? {
+        for finding in findings {
+            guard case .sawModal(let element) = finding else { continue }
+            let title: String = AXHelpers.getAttribute(element, kAXTitleAttribute, runtime: runtime) ?? ""
+            if let alert = knownAlert(title: title, texts: dialogStaticTexts(of: element, runtime: runtime)) {
+                return alert
             }
         }
         return nil
+    }
+
+    /// #1602: names a known alert from a modal's own text. Logic's System Overload alert has no
+    /// identifier; it is identified by two whole lines of one of Apple's rows -- the heading AND the
+    /// message beneath it -- each matched exactly as a full line of the modal's text. A prefix is not
+    /// identity: `System Overload.mp3 not added` names a file, not the alert.
+    static func knownAlert(title: String, texts: [String]) -> String? {
+        let lines = Set(([title] + texts)
+            .flatMap { $0.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) } }
+            .filter { !$0.isEmpty })
+        let named = AXLocalePolicy.systemOverloadAlertText.labels.contains { value in
+            let rows = value.split(separator: "\n", omittingEmptySubsequences: true)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+            return rows.count >= 2 && lines.contains(rows[0]) && lines.contains(rows[1])
+        }
+        return named ? "system_overload" : nil
     }
 
     /// The values of the dialog's static texts, its own and one `AXGroup` deep. Best effort: this

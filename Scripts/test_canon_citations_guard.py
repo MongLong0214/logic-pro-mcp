@@ -900,6 +900,34 @@ class AValueCitationInABody(unittest.TestCase):
         self.assertFalse(self.guard._quotes_the_value("System Overload\n", ref, committed))
 
 
+    HIDE_MIXER = ("logic-canon://strings/Contents%2FFrameworks%2FMAMobileGeneralUI.framework%2FVersions%2FA%2F"
+                  "Resources%2FLocalizable.strings/en/Hide%20Mixer#value")
+    POLICY = "Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift"
+
+    def test_only_a_declared_row_in_the_policy_file_is_exempt(self):
+        self.guard._DERIVED_FROM_SITE.clear()
+        self.assertTrue(self.guard._is_derived_from(self.POLICY, self.HIDE_MIXER))
+
+    def test_an_html_comment_cannot_grant_the_derived_from_exemption(self):
+        """#1602 review: a Markdown comment naming `alsoDerivedFrom` used to exempt its file."""
+        self.guard._DERIVED_FROM_SITE.clear()
+        self.assertFalse(self.guard._is_derived_from("docs/notes.md", self.HIDE_MIXER))
+
+    def test_a_second_undeclared_use_in_the_policy_file_is_not_exempt(self):
+        body = open(os.path.join(self.guard.REPO, self.POLICY), encoding="utf-8").read()
+        body += f"\n// <!-- alsoDerivedFrom: [\"{self.HIDE_MIXER}\"] -->\n"
+        self.guard._DERIVED_FROM_SITE.clear()
+        declared = {}
+        for _n, _m, refs, _o in self.guard._derived_guard().derivations(body):
+            for ref in refs:
+                declared[ref] = declared.get(ref, 0) + 1
+        self.guard._DERIVED_FROM_SITE[self.POLICY] = (body, declared)
+        try:
+            self.assertFalse(self.guard._is_derived_from(self.POLICY, self.HIDE_MIXER))
+        finally:
+            self.guard._DERIVED_FROM_SITE.clear()
+
+
 class ARecordMayDeclareTheAxisInapplicable(unittest.TestCase):
     """Rule 13, and the bound that keeps it from becoming a free pass.
 

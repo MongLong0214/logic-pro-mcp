@@ -98,6 +98,12 @@ class Extraction(unittest.TestCase):
         source = 'static let x = LabelSet(\n canonical: "System Overload\\nThe audio engine.",\n variants: [],\n rationale: "r"\n)\n'
         self.assertEqual(guard.policy_literals(source), {"System Overload\nThe audio engine."})
 
+    def test_an_escaped_backslash_n_is_not_a_newline(self):
+        # #1602 review: Swift `"\\\\n"` is a backslash and `n`. A fabricated variant spelled that
+        # way must stay a different string from Apple's two-line row, so the guard can flag it.
+        source = 'static let x = LabelSet(\n canonical: "System Overload\\\\nThe audio engine.",\n variants: [],\n rationale: "r"\n)\n'
+        self.assertEqual(guard.policy_literals(source), {"System Overload\\nThe audio engine."})
+
     def test_the_nbsp_in_a_variant_is_folded(self):
         self.assertIn("녹음", guard.policy_literals(SAMPLE))
 
