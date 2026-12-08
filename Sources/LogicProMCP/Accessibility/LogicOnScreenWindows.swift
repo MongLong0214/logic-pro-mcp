@@ -76,21 +76,34 @@ enum LogicOnScreenWindows {
     /// this reads the prompt's owner and the frontmost gate refuses until the prompt is answered:
     /// a refusal that may be needless, never a keystroke into the prompt.
     ///
-    /// A modal-panel window counts only when its owner is also the focused application, or when
-    /// the focused application was not read. Measured 2026-12-09: loginwindow's Force Quit
-    /// Applications window sat at layer 8 in front of an active Logic, the AX focused application
-    /// was Logic, and an M posted at the HID tap muted and then unmuted Logic's selected track; the
-    /// window held no keyboard, and reading it as the owner refused every live run.
+    /// A modal-panel window of another process stops counting only when the focused application
+    /// read as Logic and the window's owner is not a system prompt agent. Measured 2026-12-09:
+    /// loginwindow's Force Quit Applications window sat at layer 8 in front of an active Logic, the
+    /// AX focused application was Logic, and an M posted at the HID tap muted and then unmuted
+    /// Logic's selected track; the window held no keyboard, and reading it as the owner refused
+    /// every live run. A permission or authentication prompt keeps owning the keyboard whatever
+    /// the focus reads: a key that lands in one can answer it. An owner whose bundle does not read
+    /// is treated as such a prompt.
+    static let promptAgentBundleIDs: Set<String> = [
+        "com.apple.UserNotificationCenter", "com.apple.coreservices.uiagent",
+        "com.apple.SecurityAgent", "com.apple.LocalAuthentication.UIAgent",
+    ]
+
     static func keyboardWindow(
-        _ windows: [[String: Any]], focusedApplicationPID: pid_t? = nil
+        _ windows: [[String: Any]], logicPID: pid_t? = nil, focusedApplicationPID: pid_t? = nil,
+        bundleIDForPID: (pid_t) -> String? = ProcessUtils.bundleIDForPID
     ) -> [String: Any]? {
         let modalPanel = modalPanelLevel
         return windows.first { window in
             let layer = intValue(window[kCGWindowLayer as String])
             if layer == 0 { return true }
             guard layer == modalPanel else { return false }
-            guard let focusedApplicationPID else { return true }
-            return ProcessUtils.pidValue(from: window[kCGWindowOwnerPID as String]) == focusedApplicationPID
+            guard let logicPID, let focusedApplicationPID, focusedApplicationPID == logicPID,
+                  let owner = ProcessUtils.pidValue(from: window[kCGWindowOwnerPID as String]),
+                  owner != logicPID,
+                  let bundle = bundleIDForPID(owner), !promptAgentBundleIDs.contains(bundle)
+            else { return true }
+            return false
         }
     }
 
@@ -110,9 +123,12 @@ enum LogicOnScreenWindows {
     /// This one answers nil, rather than false, when there is no keyboard window or its owner
     /// cannot be read: an Escape must not be sent on the strength of a reading that was not taken.
     static func keyboardOwnerIsLogic(
-        _ windows: [[String: Any]], logicPID: pid_t, focusedApplicationPID: pid_t?
+        _ windows: [[String: Any]], logicPID: pid_t, focusedApplicationPID: pid_t?,
+        bundleIDForPID: (pid_t) -> String? = ProcessUtils.bundleIDForPID
     ) -> Bool? {
-        guard let window = keyboardWindow(windows, focusedApplicationPID: focusedApplicationPID),
+        guard let window = keyboardWindow(
+            windows, logicPID: logicPID, focusedApplicationPID: focusedApplicationPID,
+            bundleIDForPID: bundleIDForPID),
               let owner = ProcessUtils.pidValue(from: window[kCGWindowOwnerPID as String]) else { return nil }
         guard owner == logicPID else { return false }
         if let focusedApplicationPID, focusedApplicationPID != logicPID { return false }

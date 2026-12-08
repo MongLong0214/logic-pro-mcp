@@ -15,13 +15,14 @@ import Testing
         [kCGWindowOwnerPID as String: 51624, kCGWindowLayer as String: 0],
     ] }
     static func bundle(_ pid: pid_t) -> String? { pid == logic ? "com.apple.logic10" : "com.apple.loginwindow" }
+    static func promptBundle(_ id: String) -> (pid_t) -> String? { { $0 == logic ? "com.apple.logic10" : id } }
 
     @Test func foreignModalPanelIsNotTheOwnerWhileLogicIsFocused() throws {
         let o = ProcessUtils.keyboardOwnershipObservation(
             windows: Self.windows, focusedApplicationPID: Self.logic, bundleIDForPID: Self.bundle)
         #expect(o.reason == .logicOwnsKeyboard)
         let owner = try #require(LogicOnScreenWindows.keyboardOwnerIsLogic(
-            Self.windows, logicPID: Self.logic, focusedApplicationPID: Self.logic))
+            Self.windows, logicPID: Self.logic, focusedApplicationPID: Self.logic, bundleIDForPID: Self.bundle))
         #expect(owner)
     }
 
@@ -35,5 +36,27 @@ import Testing
         let o = ProcessUtils.keyboardOwnershipObservation(
             windows: Self.windows, focusedApplicationPID: nil, bundleIDForPID: Self.bundle)
         #expect(o.reason == .keyboardOwnerNotLogic)
+    }
+
+    /// A permission or authentication prompt in the Force Quit window's place keeps the keyboard
+    /// with Logic focused, and so does an owner whose bundle does not read.
+    @Test(arguments: ["com.apple.UserNotificationCenter", "com.apple.coreservices.uiagent",
+                      "com.apple.SecurityAgent", "com.apple.LocalAuthentication.UIAgent"])
+    func promptAgentKeepsTheKeyboardWhileLogicIsFocused(bundle: String) throws {
+        let o = ProcessUtils.keyboardOwnershipObservation(
+            windows: Self.windows, focusedApplicationPID: Self.logic, bundleIDForPID: Self.promptBundle(bundle))
+        #expect(o.reason == .keyboardOwnerNotLogic)
+        #expect(o.keyboardOwnerPID == Self.loginwindow)
+        let owner = try #require(LogicOnScreenWindows.keyboardOwnerIsLogic(
+            Self.windows, logicPID: Self.logic, focusedApplicationPID: Self.logic,
+            bundleIDForPID: Self.promptBundle(bundle)))
+        #expect(!owner)
+    }
+
+    @Test func unreadOwnerBundleKeepsTheKeyboardWhileLogicIsFocused() {
+        let o = ProcessUtils.keyboardOwnershipObservation(
+            windows: Self.windows, focusedApplicationPID: Self.logic,
+            bundleIDForPID: { $0 == Self.logic ? "com.apple.logic10" : nil })
+        #expect(o.reason == .keyboardBundleUnavailable)
     }
 }

@@ -238,7 +238,17 @@ enum ProcessUtils {
     static func keyboardOwnershipObservation(
         windows: [[String: Any]], focusedApplicationPID: pid_t?, bundleIDForPID: (pid_t) -> String?
     ) -> KeyboardOwnershipObservation {
-        let window = LogicOnScreenWindows.keyboardWindow(windows, focusedApplicationPID: focusedApplicationPID)
+        // Logic's pid, as far as this reading knows it: the focused application when it is Logic.
+        // Read only when a modal-panel window is on screen; nothing else needs it.
+        let modalOnScreen = windows.contains {
+            pidValue(from: $0[kCGWindowLayer as String]) == pid_t(LogicOnScreenWindows.modalPanelLevel)
+        }
+        let focusedLogic = modalOnScreen ? focusedApplicationPID.flatMap {
+            LogicProTarget.isLogicFrontmostBundleID(bundleIDForPID($0)) ? $0 : nil
+        } : nil
+        let window = LogicOnScreenWindows.keyboardWindow(
+            windows, logicPID: focusedLogic, focusedApplicationPID: focusedApplicationPID,
+            bundleIDForPID: bundleIDForPID)
         let pid = pidValue(from: window?[kCGWindowOwnerPID as String])
         let bundle = pid.flatMap(bundleIDForPID)
         let layer = (window?[kCGWindowLayer as String] as? Int)
