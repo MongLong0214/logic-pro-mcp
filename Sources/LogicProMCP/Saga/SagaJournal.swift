@@ -1213,8 +1213,9 @@ enum SagaWire {
             guard let name = params["name"]?.stringValue, !name.isEmpty else {
                 throw SagaWireError.invalid("\(context).name must be a non-empty string")
             }
-            guard name.count <= 128 else {
-                throw SagaWireError.invalid("\(context).name must be 128 characters or fewer")
+            guard name.count <= TrackDispatcher.maxTrackNameLength,
+                  name.utf8.count <= TrackDispatcher.maxTrackNameUTF8Bytes else {
+                throw SagaWireError.invalid("\(context).name must be \(TrackDispatcher.maxTrackNameLength) characters and \(TrackDispatcher.maxTrackNameUTF8Bytes) UTF-8 bytes or fewer")
             }
             return ["name": .string(name)]
 

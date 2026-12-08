@@ -1,0 +1,157 @@
+import ApplicationServices
+import Foundation
+
+/// #1692: `edit.duplicate` with an explicit scope, through Edit > Repeat > Once.
+///
+/// `selection` repeats the regions already selected; `all_regions` first selects every region with
+/// Edit > Select > All (identifier `selectAll:`, locale-free) and then repeats them. Repeat > Once is
+/// addressed by its measured labels (`editRepeatMenuItem`, `editRepeatOnceMenuItem`): its identifier
+/// is the shared `localMenuItemAction:` and cannot name it.
+///
+/// The result is read back, not assumed: the region count before and after, both from the same
+/// enumeration. State A only when the arrangement was completely read both times and grew by exactly
+/// the number of regions that were selected when Once was pressed.
+extension AccessibilityChannel {
+    enum DuplicateScope: String, CaseIterable, Sendable {
+        case selection
+        case allRegions = "all_regions"
+    }
+
+    struct DuplicateObservation: Equatable, Sendable {
+        let regionCount: Int
+        let selectedCount: Int
+        let complete: Bool
+    }
+
+    /// The verdict, separated from AX so it can be tested on measured numbers.
+    static func duplicateVerdict(
+        scope: DuplicateScope,
+        before: DuplicateObservation,
+        pressedWith: DuplicateObservation,
+        after: DuplicateObservation
+    ) -> ChannelResult {
+        let extras: [String: Any] = [
+            "operation": "edit.duplicate",
+            "scope": scope.rawValue,
+            "regions_before": before.regionCount,
+            "selected_when_repeated": pressedWith.selectedCount,
+            "regions_after": after.regionCount,
+            "verify_source": "arrange_region_count",
+            "write_attempted": true,
+        ]
+        guard before.complete, pressedWith.complete, after.complete else {
+            return .success(HonestContract.encodeStateB(
+                reason: .readbackUnavailable,
+                extras: extras.merging(["note": "the arrangement was not completely in view, so the region count cannot prove the duplicate"]) { a, _ in a }
+            ))
+        }
+        if after.regionCount == pressedWith.regionCount + pressedWith.selectedCount {
+            return .success(HonestContract.encodeStateA(extras: extras))
+        }
+        return .success(HonestContract.encodeStateB(
+            reason: .readbackMismatch,
+            extras: extras.merging(["expected_regions_after": pressedWith.regionCount + pressedWith.selectedCount]) { a, _ in a }
+        ))
+    }
+
+    static func defaultDuplicateRegions(
+        scope: DuplicateScope,
+        runtime: AXLogicProElements.Runtime = .production,
+        settle: @Sendable () async -> Void = { try? await Task.sleep(nanoseconds: 300_000_000) }
+    ) async -> ChannelResult {
+        func observe() -> DuplicateObservation? {
+            guard case .success(let result) = enumerateRegionItems(runtime: runtime),
+                  let selected = selectedRegionInfos(runtime: runtime) else { return nil }
+            return DuplicateObservation(
+                regionCount: result.regions.count,
+                selectedCount: selected.count,
+                complete: result.coversWholeArrangement
+            )
+        }
+        func refuse(_ error: HonestContract.FailureError, _ hint: String, _ more: [String: Any] = [:]) -> ChannelResult {
+            .error(HonestContract.encodeStateC(
+                error: error,
+                hint: hint,
+                extras: ["operation": "edit.duplicate", "scope": scope.rawValue, "write_attempted": false]
+                    .merging(more) { _, b in b }
+            ))
+        }
+        // Logic builds a menu's AXMenu child only once the menu has been opened (see
+        // `defaultUndoOrRedo`), so the Edit menu is opened before anything in it is looked up. Until
+        // then a lookup finds nothing, which the first live runs read as "not found" in ko and de.
+        func openEditMenu() async -> AXUIElement? {
+            guard let bar = AXLogicProElements.getMenuBar(runtime: runtime),
+                  let edit = AXLocalePolicy.findMenuBarItem(in: bar, matching: AXLocalePolicy.editMenuBar, runtime: runtime.ax),
+                  await openMenuAndConfirm(edit, runtime: runtime) else { return nil }
+            return edit
+        }
+        func pressEnabled(_ item: AXUIElement?) -> Bool {
+            guard let item else { return false }
+            let enabled: Bool? = AXHelpers.getAttribute(item, kAXEnabledAttribute as String, runtime: runtime.ax)
+            guard enabled == true else { return false }
+            return AXHelpers.performAction(item, kAXPressAction, runtime: runtime.ax)
+        }
+
+        _ = ProcessUtils.Runtime.production.activateLogicPro()
+        guard let before = observe() else {
+            return refuse(.readbackUnavailable, "edit.duplicate could not read the arrangement's regions before writing")
+        }
+        guard before.regionCount > 0 else {
+            return refuse(.elementNotFound, "edit.duplicate: the arrangement has no regions", ["regions_before": 0])
+        }
+
+        var pressedWith = before
+        if scope == .allRegions {
+            let opened = await openEditMenu() != nil
+            let selectAll = opened ? AXLogicProElements.menuItem(
+                identifier: "selectAll:", inMenuBar: AXLocalePolicy.editMenuBar, runtime: runtime
+            ) : nil
+            guard pressEnabled(selectAll) else {
+                AXMouseHelper.pressEscape()
+                return refuse(.elementNotFound, "edit.duplicate: Edit > Select > All was not found or not enabled")
+            }
+            await settle()
+            guard let selected = observe() else {
+                return refuse(.readbackUnavailable, "edit.duplicate could not read the selection after Select All",
+                              ["write_attempted": true, "selection_changed": true])
+            }
+            guard selected.selectedCount == selected.regionCount else {
+                return .error(HonestContract.encodeStateC(
+                    error: .readbackMismatch,
+                    hint: "Select All left \(selected.selectedCount) of \(selected.regionCount) regions selected; nothing was repeated",
+                    extras: ["operation": "edit.duplicate", "scope": scope.rawValue, "write_attempted": true,
+                             "selection_changed": true, "repeat_attempted": false]
+                ))
+            }
+            pressedWith = selected
+        }
+        guard pressedWith.selectedCount > 0 else {
+            return refuse(.elementNotFound, "edit.duplicate scope selection: no region is selected",
+                          ["regions_before": before.regionCount, "selected_before": 0])
+        }
+
+        var once: AXUIElement?
+        if let edit = await openEditMenu(),
+           let repeatItem = AXLocalePolicy.findMenuItem(under: edit, matching: AXLocalePolicy.editRepeatMenuItem, maxDepth: 2, runtime: runtime.ax),
+           await openMenuAndConfirm(repeatItem, runtime: runtime) {
+            once = AXLocalePolicy.findMenuItem(under: repeatItem, matching: AXLocalePolicy.editRepeatOnceMenuItem, maxDepth: 2, runtime: runtime.ax)
+        }
+        guard pressEnabled(once) else {
+            AXMouseHelper.pressEscape()
+            AXMouseHelper.pressEscape()
+            var more: [String: Any] = ["repeat_once_item": once == nil ? "absent" : "disabled_or_press_refused",
+                                       "selected_when_repeated": pressedWith.selectedCount]
+            if scope == .allRegions { more["selection_changed"] = true }
+            return refuse(.elementNotFound, "edit.duplicate: Edit > Repeat > Once was not found or not enabled", more)
+        }
+        await settle()
+        guard let after = observe() else {
+            return .success(HonestContract.encodeStateB(
+                reason: .readbackUnavailable,
+                extras: ["operation": "edit.duplicate", "scope": scope.rawValue, "write_attempted": true,
+                         "regions_before": before.regionCount]
+            ))
+        }
+        return duplicateVerdict(scope: scope, before: before, pressedWith: pressedWith, after: after)
+    }
+}

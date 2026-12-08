@@ -308,6 +308,10 @@ extension OperationRegistry {
                                      required: [["view"]]),
 
             // logic_edit
+            // #1692: which regions Edit > Repeat > Once duplicates. Defaults to the selection, as before.
+            "edit.duplicate": .init(params: [
+                "scope": .enforced(.string, .string("selection"), allowed: AccessibilityChannel.DuplicateScope.allCases.map(\.rawValue)),
+            ], required: []),
             "edit.quantize": .init(params: [
                 "value": .enforced(.string, .string("1/16"), allowed: EditDispatcher.validQuantizeGrids),
                 "grid": .enforced(.string, .string("1/16"), allowed: EditDispatcher.validQuantizeGrids),
@@ -325,8 +329,14 @@ extension OperationRegistry {
                                   required: [["controller"], ["value"]]),
             "midi.send_program_change": .init(params: ["program": index(1), "channel": channel, "port": port],
                                               required: [["program"]]),
-            "midi.send_pitch_bend": .init(params: ["value": index(8192), "channel": channel, "port": port],
-                                          required: [["value"]]),
+            // #1692: `value` is unsigned (centre 8192), `signed_value` signed (centre 0); exactly one.
+            "midi.send_pitch_bend": .init(params: [
+                "value": index(8192),
+                "signed_value": .unconstrained(
+                    "an integer -8192..8191 the dispatcher checks itself; refused beside value, so the census cannot send it with the others",
+                    sample: .int(0)),
+                "channel": channel, "port": port,
+            ], required: [["value", "signed_value"]]),
             "midi.send_aftertouch": .init(params: ["value": index(64), "channel": channel, "port": port],
                                           required: [["value"]]),
             "midi.send_sysex": .init(params: [

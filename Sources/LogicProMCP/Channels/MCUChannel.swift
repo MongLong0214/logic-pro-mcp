@@ -485,6 +485,13 @@ actor MCUChannel: Channel {
             return await sendTransport(.record)
         case "transport.toggle_cycle":
             return await sendTransport(.cycle)
+        // #1692: the shuttle. Logic keeps winding after the press until a stop.
+        case "transport.rewind_continuous":
+            return await sendTransport(.rewind)
+        case "transport.fast_forward_continuous":
+            return await sendTransport(.fastForward)
+        case "transport.stop_wind":
+            return await sendTransport(.stop)
         case "track.set_mute":
             return await executeStripButton(.mute, operation: operation, params: params)
         case "track.set_solo":
@@ -501,6 +508,41 @@ actor MCUChannel: Channel {
             return .error("Unknown MCU operation: \(operation)")
         }
     }
+
+    /// #1692: the first MCU use starts the channel and sends the Device Query in the same call, so
+    /// the health check that follows always ran before Logic could answer, and the first
+    /// `fast_forward_continuous` of a session was refused with "MCU feedback not detected".
+    /// When no feedback has arrived yet and every endpoint with our name is ours, wait a bounded
+    /// time for the first feedback. Returns how long it took, or nil if none came; a
+    /// foreign or unread endpoint census is not waited on.
+    func awaitFirstFeedback(timeoutMs: Int = MCUChannel.firstFeedbackTimeoutMs) async -> Int? {
+        if await cache.getMCUConnection().isConnected { return 0 }
+        let census = await transport.endpointCensus()
+        guard census.isObserved, census.endpointCount != nil, census.hasForeignEndpoint != nil,
+              !census.hasForeignConflict else { return nil }
+        // The Device Query `start()` sent is the one Logic answers (260-275 ms, measured); nothing
+        // more is sent here, so a refusal still sends nothing.
+        let start = DispatchTime.now().uptimeNanoseconds
+        while true {
+            let elapsedMs = Int((DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
+            if await cache.getMCUConnection().isConnected {
+                Log.info("MCU first feedback after \(elapsedMs) ms", subsystem: "mcu")
+                return elapsedMs
+            }
+            if elapsedMs >= timeoutMs || Task.isCancelled {
+                Log.info("MCU no feedback within \(timeoutMs) ms", subsystem: "mcu")
+                return nil
+            }
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+    }
+    /// Measured on Logic 13.0 (7801), ko, 2026-12-08, first MCU call of a fresh server: Logic's
+    /// first feedback came 260-275 ms after the Device Query in 6 of 7 runs; once, right after another
+    /// job had relaunched Logic, none came within 1.5 s. 3 s covers the measured case about ten times
+    /// over and doubles the one slow observation, and is paid only by a call that would otherwise be
+    /// refused. A prewarm at project open was rejected (r-4555ec3b4165): publishing the MCU port
+    /// changes the viewport numbers Logic reports, for users who never call an MCU operation.
+    static let firstFeedbackTimeoutMs = 3_000
 
     func healthCheck() async -> ChannelHealth {
         // Health is a read-time CoreMIDI observation. Do not republish the

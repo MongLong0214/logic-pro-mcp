@@ -533,9 +533,15 @@ actor ChannelRouter {
                 }
             }
 
-            let health = channelID == .mcu && mcuDeferred
+            var health = channelID == .mcu && mcuDeferred
                 ? ChannelHealth.unavailable("MCU is deferred until an MCU write or consented setup")
                 : await channel.healthCheck()
+            // #1692: a just-started MCU has had no time to hear from Logic. Wait (bounded) for its
+            // first feedback before refusing, so the first MCU call of a session is not lost.
+            if !health.available, channelID == .mcu, !mcuDeferred, let mcu = channel as? MCUChannel,
+               await mcu.awaitFirstFeedback() != nil {
+                health = await channel.healthCheck()
+            }
             guard health.available else {
                 if operationReadyChannels.contains(channelID) {
                     return .error(HonestContract.encodeStateC(

@@ -16,10 +16,17 @@ struct TransportDispatcher: OperationTraceDispatching {
         130_000_000, 130_000_000, 130_000_000, 130_000_000, 170_000_000, 100_000_000,
     ]
     static let supportedTempoRange: ClosedRange<Double> = 5.0...999.0
+    /// #1692: the highest bar goto_position accepts. Measured on Logic 13.0 (7801) in en and de on
+    /// 2026-12-08: Logic never moves the playhead past the project end. A 128-bar project landed every
+    /// request from 130 to 99999 at 129.1; with a region ending at bar 9991, 9990 landed at 9990.1 and
+    /// 9999..99999 at 9991.1. The readback answers those State B with the observed bar. A bar past
+    /// 9999 cannot be reached here because no supported operation extends a project beyond it
+    /// (record_sequence takes bar 1..9999), so the bound stays 9999.
+    static let maxGotoBar = 9_999
 
     static let tool = Tool(
         name: "logic_transport",
-        description: "Control Logic Pro transport. Commands: play, stop, record, pause, rewind, fast_forward, toggle_cycle, toggle_metronome, set_tempo, goto_position, set_cycle_range, toggle_count_in, toggle_autopunch. Params: set_tempo -> { tempo: Float } (5.0-999.0); goto_position -> { bar: Int (1..9999) } or { position: String } where String is bar.beat.sub.tick (e.g. \"9.1.1.1\") or HH:MM:SS:FF SMPTE (e.g. \"00:00:08:12\"); set_cycle_range -> { start: Int, end: Int } (UNSUPPORTED/best-effort: Logic 12.x exposes no numeric cycle-locator fields, so this fails closed with State C not_implemented and CANNOT verify a write); others -> {}.",
+        description: "Control Logic Pro transport. Commands: play, stop, record, pause, rewind, fast_forward, rewind_continuous, fast_forward_continuous, toggle_cycle, toggle_metronome, set_tempo, goto_position, set_cycle_range, toggle_count_in, toggle_autopunch. Params: set_tempo -> { tempo: Float } (5.0-999.0); goto_position -> { bar: Int (1..9999) } or { position: String } where String is bar.beat.sub.tick (e.g. \"9.1.1.1\") or HH:MM:SS:FF SMPTE (e.g. \"00:00:08:12\"); set_cycle_range -> { start: Int, end: Int } (UNSUPPORTED/best-effort: Logic 12.x exposes no numeric cycle-locator fields, so this fails closed with State C not_implemented and CANNOT verify a write); rewind/fast_forward move the playhead one bar and stop; rewind_continuous/fast_forward_continuous start winding (MMC) that keeps going until stop; others -> {}.",
         inputSchema: commandParamsToolSchema(commandDescription: "Transport command to execute")
     )
 
@@ -91,6 +98,15 @@ struct TransportDispatcher: OperationTraceDispatching {
             let result = await withWriteBoundaryArmed(traceID) {
                 await router.route(operation: "transport.fast_forward")
             }
+            return await finalizeTrace(toolTextResult(result), traceID: traceID)
+
+        case "rewind_continuous", "fast_forward_continuous":
+            let traceID = await startTraceIfEnabled(command: command)
+            let result = await withWriteBoundaryArmed(traceID) {
+                await router.route(operation: "transport.\(command)")
+            }
+            // A press that went out may have started a wind, whatever the reply says about it.
+            if result.isSuccess { await TransportWindState.shared.started() }
             return await finalizeTrace(toolTextResult(result), traceID: traceID)
 
         case "toggle_cycle":
@@ -179,12 +195,12 @@ struct TransportDispatcher: OperationTraceDispatching {
             if params["bar"] != nil {
                 guard let bar = intParamOrNil(params, "bar") else {
                     return toolInvalidParamsResult(
-                        "goto_position 'bar' must be an integer in 1..9999"
+                        "goto_position 'bar' must be an integer in 1..\(maxGotoBar)"
                     )
                 }
-                guard (1...9999).contains(bar) else {
+                guard (1...maxGotoBar).contains(bar) else {
                     return toolInvalidParamsResult(
-                        "goto_position 'bar' must be in 1..9999 (got \(bar))"
+                        "goto_position 'bar' must be in 1..\(maxGotoBar) (got \(bar))"
                     )
                 }
                 let traceID = await startTraceIfEnabled(command: command)
@@ -260,6 +276,8 @@ struct TransportDispatcher: OperationTraceDispatching {
         case "pause": return "transport.pause"
         case "rewind": return "transport.rewind"
         case "fast_forward": return "transport.fast_forward"
+        case "rewind_continuous": return "transport.rewind_continuous"
+        case "fast_forward_continuous": return "transport.fast_forward_continuous"
         case "toggle_cycle": return "transport.toggle_cycle"
         case "toggle_metronome": return "transport.toggle_metronome"
         case "set_tempo": return "transport.set_tempo"
@@ -277,7 +295,11 @@ struct TransportDispatcher: OperationTraceDispatching {
         sleep: @escaping (UInt64) async -> Void,
         traceID: TraceID?
     ) async -> CallTool.Result {
-        if let beforeState = await readTransportState(router: router),
+        // #1692: a wind this server started reads as stopped (Play off) while the playhead moves,
+        // so it counts as moving here: stop writes instead of answering "already stopped".
+        let winding = await TransportWindState.shared.takeActive()
+        if !winding,
+           let beforeState = await readTransportState(router: router),
            beforeState.isPlaying == false,
            beforeState.isRecording == false {
             // verify_source distinguishes the two verified-stop paths for
@@ -298,7 +320,9 @@ struct TransportDispatcher: OperationTraceDispatching {
         }
 
         let writeResult = await withWriteBoundaryArmed(traceID) {
-            await router.route(operation: "transport.stop")
+            // #1692: a wind the MCU buttons started is ended by that surface's Stop button first.
+            if winding { _ = await router.route(operation: "transport.stop_wind") }
+            return await router.route(operation: "transport.stop")
         }
         guard writeResult.isSuccess else {
             return toolTextResult(writeResult)
@@ -326,6 +350,22 @@ struct TransportDispatcher: OperationTraceDispatching {
             )
 
             if liveState.isPlaying == false, liveState.isRecording == false {
+                // #1692: Play reads off during a wind too, so after one the playhead must also
+                // hold still across a second read before stop is State A.
+                if winding {
+                    await sleep(400_000_000)
+                    let again = await ResourceHandlers.readLiveTransportState(router: router).state
+                    var extras = observedExtras
+                    extras["wind_was_active"] = true
+                    extras["position_held"] = again?.positionReadback?.value
+                    guard let first = liveState.positionReadback?.value,
+                          let second = again?.positionReadback?.value, first == second else {
+                        return toolTextResult(HonestContract.encodeStateB(
+                            reason: .readbackMismatch, extras: extras
+                        ), isError: true)
+                    }
+                    return toolTextResult(HonestContract.encodeStateA(extras: extras))
+                }
                 return toolTextResult(HonestContract.encodeStateA(extras: observedExtras))
             }
 
@@ -766,7 +806,7 @@ struct TransportDispatcher: OperationTraceDispatching {
         // Bar/beat format.
         let dots = trimmed.split(separator: ".", omittingEmptySubsequences: false)
         if dots.count == 4 {
-            guard let bar = Int(dots[0]), (1...9999).contains(bar),
+            guard let bar = Int(dots[0]), (1...maxGotoBar).contains(bar),
                   let beat = Int(dots[1]), (1...16).contains(beat),
                   let sub = Int(dots[2]), (1...16).contains(sub),
                   let tick = Int(dots[3]), (1...999).contains(tick) else {
@@ -1223,5 +1263,18 @@ struct TransportDispatcher: OperationTraceDispatching {
             return text
         }
         return value
+    }
+}
+
+/// #1692: whether a continuous wind this process started may still be running. Logic shows the wind
+/// with Play off, so the transport read cannot see it; stop takes this flag to decide to write.
+actor TransportWindState {
+    static let shared = TransportWindState()
+    private var active = false
+    func started() { active = true }
+    /// Reads and clears: the stop that takes it is the one that ends the wind.
+    func takeActive() -> Bool {
+        defer { active = false }
+        return active
     }
 }

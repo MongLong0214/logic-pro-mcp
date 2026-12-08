@@ -9,16 +9,16 @@
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 145, "superseded": 12, "unknown_version": 0, "unverified": 0, "derived": 97, "unmeasured": 1, "retired": 1, "not_measured_on_current": 110},
-  "ko-KR": {"current": 172, "superseded": 9, "unknown_version": 0, "unverified": 0, "derived": 73, "unmeasured": 1, "retired": 1, "not_measured_on_current": 83},
-  "ja-JP": {"current": 157, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 93, "unmeasured": 3, "retired": 1, "not_measured_on_current": 98},
-  "de-DE": {"current": 151, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 98, "unmeasured": 3, "retired": 1, "not_measured_on_current": 104},
-  "es-ES": {"current": 155, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 94, "unmeasured": 4, "retired": 1, "not_measured_on_current": 100},
-  "fr-FR": {"current": 148, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 102, "unmeasured": 4, "retired": 1, "not_measured_on_current": 107},
-  "it-IT": {"current": 146, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 97, "unmeasured": 11, "retired": 1, "not_measured_on_current": 109},
-  "pt-BR": {"current": 123, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 121, "unmeasured": 11, "retired": 1, "not_measured_on_current": 132},
-  "zh-CN": {"current": 160, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 88, "unmeasured": 5, "retired": 1, "not_measured_on_current": 95},
-  "zh-TW": {"current": 144, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 94, "unmeasured": 15, "retired": 1, "not_measured_on_current": 111}
+  "en-US": {"current": 145, "superseded": 12, "unknown_version": 0, "unverified": 0, "derived": 97, "unmeasured": 3, "retired": 1, "not_measured_on_current": 112},
+  "ko-KR": {"current": 172, "superseded": 9, "unknown_version": 0, "unverified": 0, "derived": 73, "unmeasured": 3, "retired": 1, "not_measured_on_current": 85},
+  "ja-JP": {"current": 157, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 93, "unmeasured": 5, "retired": 1, "not_measured_on_current": 100},
+  "de-DE": {"current": 151, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 98, "unmeasured": 5, "retired": 1, "not_measured_on_current": 106},
+  "es-ES": {"current": 155, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 94, "unmeasured": 6, "retired": 1, "not_measured_on_current": 102},
+  "fr-FR": {"current": 148, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 102, "unmeasured": 6, "retired": 1, "not_measured_on_current": 109},
+  "it-IT": {"current": 146, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 97, "unmeasured": 13, "retired": 1, "not_measured_on_current": 111},
+  "pt-BR": {"current": 123, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 121, "unmeasured": 13, "retired": 1, "not_measured_on_current": 134},
+  "zh-CN": {"current": 160, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 88, "unmeasured": 7, "retired": 1, "not_measured_on_current": 97},
+  "zh-TW": {"current": 144, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 94, "unmeasured": 17, "retired": 1, "not_measured_on_current": 113}
  },
  "labels": {
   "allMIDITracksAsMIDIFileMenuItem": {
@@ -808,6 +808,20 @@
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "26b6e0c0beb6397f00b273e4468f3b85f22713e1c1fa8d185f7479381836eec9"},
    "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+  },
+  "editRepeatMenuItem": {
+   "canonical": "Repeat",
+   "variants": ["반복", "Wiederholen", "Repetir", "Répéter", "Ripeti", "リピート", "重复", "重複"],
+   "rationale": "Edit menu submenu holding Once and Multiple…. Read off the Edit menu in the Logic 13.0 (7801) navigation-free censuses of 2026-11-18 (en-US, ko-KR) and 2026-11-20 (the other eight); in each it is the one top-level Edit item with that title. German Wiederholen is also the stem of the Redo row, which reads Wiederholen nicht möglich or Wiederholen: …, so the match is exact, never contains.",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+  },
+  "editRepeatOnceMenuItem": {
+   "canonical": "Once",
+   "variants": ["한 번", "Einmal", "Una vez", "Une fois", "Una volta", "1回", "Uma Vez", "一次", "1 次"],
+   "rationale": "Leaf of Edit > Repeat that duplicates the region selection once. Read off the Edit menu in the Logic 13.0 (7801) navigation-free censuses of 2026-11-18 (en-US, ko-KR) and 2026-11-20 (the other eight); its identifier is the shared localMenuItemAction:, so the title is the only thing that tells it from Multiple….",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
   },
   "eventListColumnChannel": {
    "canonical": "Ch",

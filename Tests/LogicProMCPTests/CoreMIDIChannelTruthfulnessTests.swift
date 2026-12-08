@@ -632,7 +632,7 @@ private func expectCoreMIDIStateB(
     let failingCases: [(String, [String: String], String)] = [
         ("midi.send_note", [:], "requires 'note'"),
         ("midi.send_note", ["note": "60", "channel": "16"], "wire byte in 0-15"),
-        ("midi.send_note", ["note": "60", "duration_ms": "0"], "duration_ms"),
+        ("midi.send_note", ["note": "60", "duration_ms": "30001"], "duration_ms"),
         ("midi.note_on", [:], "requires 'note'"),
         ("midi.note_off", [:], "requires 'note'"),
         ("midi.send_cc", ["controller": "74"], "requires 'controller' and 'value'"),
@@ -644,8 +644,8 @@ private func expectCoreMIDIStateB(
         ("midi.send_sysex", ["bytes": "F0 7F nope F7"], "invalid hex token"),
         ("midi.send_sysex", ["bytes": "F0 80 F7"], "body bytes"),
         ("midi.send_sysex", ["bytes": "F0 " + Array(repeating: "7D", count: 1023).joined(separator: " ") + " F7"], "1024-byte limit"),
-        ("midi.send_chord", ["notes": "60, nope,64"], "must contain 1..24"),
-        ("midi.send_chord", ["notes": "60,64", "duration_ms": "0"], "duration_ms"),
+        ("midi.send_chord", ["notes": "60, nope,64"], "must contain 1..128"),
+        ("midi.send_chord", ["notes": "60,64", "duration_ms": "30001"], "duration_ms"),
         ("midi.step_input", [:], "step_input requires explicit 'note'"),
         ("unknown.operation", [:], "Unknown CoreMIDI operation"),
     ]

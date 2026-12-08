@@ -1224,10 +1224,10 @@ extension AccessibilityChannel {
     ) async -> ChannelResult {
         var requestedPosition: String? = nil
         if let barStr = params["bar"], let b = Int(barStr) {
-            guard (1...9999).contains(b) else {
+            guard (1...TransportDispatcher.maxGotoBar).contains(b) else {
                 return .error(HonestContract.encodeStateC(
                     error: .invalidParams,
-                    hint: "goto_position requires 'bar' (Int 1..9999) or 'position' (B.B.S.S)"
+                    hint: "goto_position requires 'bar' (Int 1..\(TransportDispatcher.maxGotoBar)) or 'position' (B.B.S.S)"
                 ))
             }
             requestedPosition = "\(b).1.1.1"
@@ -1237,14 +1237,14 @@ extension AccessibilityChannel {
             }
             let parts = pos.split(separator: ".", omittingEmptySubsequences: false)
             guard parts.count == 4,
-                  let b = Int(parts[0]), (1...9999).contains(b),
+                  let b = Int(parts[0]), (1...TransportDispatcher.maxGotoBar).contains(b),
                   let beat = Int(parts[1]), (1...16).contains(beat),
                   let subdivision = Int(parts[2]), (1...16).contains(subdivision),
                   let tick = Int(parts[3]), (1...999).contains(tick)
             else {
                 return .error(HonestContract.encodeStateC(
                     error: .invalidParams,
-                    hint: "goto_position requires 'bar' (Int 1..9999) or 'position' (B.B.S.S)"
+                    hint: "goto_position requires 'bar' (Int 1..\(TransportDispatcher.maxGotoBar)) or 'position' (B.B.S.S)"
                 ))
             }
             // Keep the caller's complete request. The dialog must never silently replace its
@@ -1255,7 +1255,7 @@ extension AccessibilityChannel {
         else {
             return .error(HonestContract.encodeStateC(
                 error: .invalidParams,
-                hint: "goto_position requires 'bar' (Int 1..9999) or 'position' (B.B.S.S)"
+                hint: "goto_position requires 'bar' (Int 1..\(TransportDispatcher.maxGotoBar)) or 'position' (B.B.S.S)"
             ))
         }
 

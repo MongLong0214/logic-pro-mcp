@@ -461,10 +461,10 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
         let parsed = notesStr
             .split(separator: ",")
             .compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
-        guard !parsed.isEmpty, parsed.count <= 24, parsed.allSatisfy({ (0...127).contains($0) }) else {
+        guard !parsed.isEmpty, parsed.count <= 128, parsed.allSatisfy({ (0...127).contains($0) }) else {
             return .error(HonestContract.encodeStateC(
                 error: .invalidParams,
-                hint: "send_chord.keycmd 'notes' must be 1..24 ints in 0..127 (CSV)",
+                hint: "send_chord.keycmd 'notes' must be 1..128 ints in 0..127 (CSV)",
                 extras: ["operation": "midi.send_chord.keycmd"]
             ))
         }
@@ -740,7 +740,7 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
     static let manualValidationDetailSuffix =
         "Mapped Logic key-command unattended execution unavailable: bindings have no programmatic setup or outcome readback. " +
         "Effectively keycmd-only (no working non-keycmd fallback on Logic 12.2): " +
-        "edit.delete, edit.duplicate, edit.normalize, " +
+        "edit.delete, edit.normalize, " +
         "nav.goto_marker, transport.capture_recording, view.toggle_inspector, view.toggle_step_editor. " +
         "Other preset ops have an AX/MCU/AppleScript/CGEvent fallback and do not use this unverified path. " +
         "Orphans (in mappingTable + routingTable but no MCP tool exposes a call path): " +

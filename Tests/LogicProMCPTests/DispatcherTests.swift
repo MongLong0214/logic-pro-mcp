@@ -2586,13 +2586,13 @@ actor VerifiedSelectMockChannel: Channel {
 
     let result = await TrackDispatcher.handle(
         command: "rename",
-        params: ["index": .int(0), "name": .string(String(repeating: "A", count: 129))],
+        params: ["index": .int(0), "name": .string(String(repeating: "A", count: TrackDispatcher.maxTrackNameLength + 1))],
         router: router,
         cache: StateCache()
     )
 
     #expect(result.isError!)
-    #expect(dispatcherText(result).contains("128 characters or fewer"))
+    #expect(dispatcherText(result).contains("\(TrackDispatcher.maxTrackNameLength) characters or fewer"))
     #expect(await ax.executedOps.isEmpty)
 }
 
@@ -3116,7 +3116,8 @@ private actor SelectiveFailChannel: Channel {
         ("join", "edit.join"),
         ("bounce_in_place", "edit.bounce_in_place"),
         ("normalize", "edit.normalize"),
-        ("duplicate", "edit.duplicate"),
+        // #1692: duplicate routes to Accessibility (Edit > Repeat > Once) with a named scope; see
+        // Issue1692EditTransportContractTests.
     ]
 
     for testCase in cases {
@@ -3135,7 +3136,7 @@ private actor SelectiveFailChannel: Channel {
         #expect(!result.isError!, "Expected \(testCase.command) to succeed")
         let ops = await keyCmd.executedOps
         #expect(ops.count == 1)
-        #expect(ops[0].0 == testCase.operation)
+        #expect(ops.first?.0 == testCase.operation)
     }
 }
 
