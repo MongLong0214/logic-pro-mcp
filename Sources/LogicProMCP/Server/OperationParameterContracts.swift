@@ -589,7 +589,7 @@ extension OperationRegistry {
             contracts["project.\(op)"] = .init(params: params,
                                                required: [["projects", "project", "path"], ["output_root", "outputRoot"]])
         }
-        for (tool, ops) in [("tracks", ["mute", "solo", "arm"])] {
+        for (tool, ops) in [("tracks", ["mute", "solo", "arm", "set_input_monitoring"])] {
             for op in ops {
                 contracts["\(tool).\(op)"] = .init(params: [
                     "index": index(), "track": index(), "target_ref": targetRef, "project_ref": projectRef,

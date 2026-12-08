@@ -515,7 +515,7 @@ enum WorkflowSkillCatalog {
             "select", "create_audio", "create_instrument", "create_drummer",
             "create_external_midi", "delete", "duplicate", "rename",
             "mute", "solo", "arm", "arm_only", "record_sequence", "sort_verified",
-            "set_automation", "set_instrument",
+            "set_automation", "set_instrument", "set_input_monitoring",
             "resolve_path", "list_library", "scan_library", "scan_plugin_presets",
         ],
         "logic_mixer": [

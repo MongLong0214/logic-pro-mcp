@@ -2105,6 +2105,8 @@ actor AccessibilityChannel: Channel {
             return runtime.setTrackToggle(params, "Solo")
         case "track.set_arm":
             return runtime.setTrackToggle(params, "Record")
+        case "track.set_input_monitoring":
+            return runtime.setTrackToggle(params, Self.inputMonitoringButtonName)
         case "track.rename":
             return runtime.renameTrack(params)
         case "mixer.rename_exact":

@@ -1210,6 +1210,7 @@ struct OperationRegistryTests {
         ("tracks.sort_verified", "sort_verified", .mutating, .medium, .readbackRequired),
         ("tracks.set_automation", "set_automation", .mutating, .short, .readbackRequired),
         ("tracks.set_instrument", "set_instrument", .mutating, .medium, .readbackRequired),
+        ("tracks.set_input_monitoring", "set_input_monitoring", .mutating, .short, .readbackRequired),
         ("tracks.list_library", "list_library", .readOnly, .long, .none),
         ("tracks.scan_library", "scan_library", .readOnly, .long, .none),
         ("tracks.resolve_path", "resolve_path", .readOnly, .short, .none),
@@ -1242,7 +1243,7 @@ struct OperationRegistryTests {
         let tool = try #require(ToolID(rawValue: "logic_tracks"))
         let targetBearingCommands: Set<String> = [
             "select", "delete", "duplicate", "rename", "mute", "solo", "arm", "arm_only",
-            "set_automation", "set_instrument",
+            "set_automation", "set_instrument", "set_input_monitoring",
         ]
 
         for entry in Self.trackCommands {
@@ -1281,7 +1282,7 @@ struct OperationRegistryTests {
         #expect(expected == Set([
             "select", "create_audio", "create_instrument", "create_drummer", "create_external_midi",
             "delete", "duplicate", "rename", "mute", "solo", "arm", "arm_only", "record_sequence", "sort_verified",
-            "set_automation", "set_instrument",
+            "set_automation", "set_instrument", "set_input_monitoring",
         ]))
         #expect(OperationRegistry.mutatingCommands(tool: tool) == expected)
         for command in ["list_library", "scan_library", "resolve_path", "scan_plugin_presets"] {
@@ -1295,7 +1296,7 @@ struct OperationRegistryTests {
 
     @Test("tracks deadlines preserve short medium long and read-only long tiers")
     func tracksDeadlineParity() {
-        #expect(Self.trackCommands.filter { $0.deadline == .short }.count == 14)
+        #expect(Self.trackCommands.filter { $0.deadline == .short }.count == 15)
         #expect(Self.trackCommands.filter { $0.deadline == .medium }.map(\.command) == ["sort_verified", "set_instrument"])
         #expect(Set(Self.trackCommands.filter { $0.deadline == .long }.map(\.command)) == Set([
             "record_sequence", "list_library", "scan_library", "scan_plugin_presets",

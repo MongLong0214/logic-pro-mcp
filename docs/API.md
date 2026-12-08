@@ -160,7 +160,9 @@ successful refresh clears the old key. Clients must accept historical payloads w
 
 Use explicit indices or names. Track mutation fails closed when the target cannot be identified or read back.
 
-Common commands: `select`, `create_audio`, `create_instrument`, `create_drummer`, `create_external_midi`, `delete`, `duplicate`, `rename`, `mute`, `solo`, `arm`, `arm_only`, `record_sequence`, `set_automation`, `set_instrument`, `list_library`, `scan_library`, `resolve_path`, `scan_plugin_presets`.
+Common commands: `select`, `create_audio`, `create_instrument`, `create_drummer`, `create_external_midi`, `delete`, `duplicate`, `rename`, `mute`, `solo`, `arm`, `arm_only`, `record_sequence`, `set_automation`, `set_instrument`, `set_input_monitoring`, `list_library`, `scan_library`, `resolve_path`, `scan_plugin_presets`.
+
+`set_input_monitoring {index|track|target_ref, enabled}` presses the track header's Input Monitoring checkbox and reports State A only after a fresh header lookup reads the requested value; when the value already matches it is an observed no-op. A header without that checkbox is refused with `unsupported_track_type`.
 
 **`delete`, `duplicate`, and `set_instrument` no longer accept a bare index.** They are `corroborated` (see [Index binding](#index-binding)): pass `expected_name` (the track name you expect at that index) or `target_ref`. Without one, they fail closed with `index_binding_corroboration_required` and write nothing.
 

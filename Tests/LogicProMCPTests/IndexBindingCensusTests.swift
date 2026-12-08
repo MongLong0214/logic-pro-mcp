@@ -111,6 +111,7 @@ struct IndexBindingCensusTests {
             .tracksArm,                // reversible toggle
             .tracksArmOnly,            // reversible toggle
             .tracksSetAutomation,      // reversible mode switch
+            .tracksSetInputMonitoring, // reversible toggle (#1693)
         ]
         #expect(Self.ids { $0.indexBinding == .legacyIndexAllowed } == expectedLegacy)
 

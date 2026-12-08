@@ -90,6 +90,7 @@ struct OperationRegistryCoverageTests {
             .tracksArmOnly,
             .tracksSetAutomation,
             .tracksSetInstrument,
+            .tracksSetInputMonitoring,
             .midiExportTrackMIDI,
             .midiReadTrackNotes,
         ]

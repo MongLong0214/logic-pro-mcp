@@ -237,7 +237,7 @@ private let operationTraceCensusInternalWriteRoutes: Set<String> = [
     "plugin.insert", "plugin.insert_verified", "plugin.set_eq_band_verified", "plugin.set_param_verified",
     "region.move_to_playhead",
     "track.create_audio", "track.create_drummer", "track.create_external_midi", "track.create_instrument",
-    "track.rename", "track.select", "track.set_arm", "track.set_automation", "track.set_instrument",
+    "track.rename", "track.select", "track.set_arm", "track.set_automation", "track.set_input_monitoring", "track.set_instrument",
     "track.set_mute", "track.set_solo", "track.sort_verified",
     "transport.resume",
     "view.toggle_mixer",
@@ -1140,7 +1140,7 @@ private func operationTraceCoverageParams(
             "expected_order": .array(fixtures.sortExpectedOrder.map { .string($0) }),
             "confirmed": .bool(true),
         ]
-    case .tracksMute, .tracksSolo, .tracksArm:
+    case .tracksMute, .tracksSolo, .tracksArm, .tracksSetInputMonitoring:
         return ["index": .int(0), "enabled": .bool(true)]
     case .tracksRecordSequence:
         return ["notes": .string("60,0,100")]

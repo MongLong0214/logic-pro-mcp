@@ -1448,6 +1448,8 @@ extension AXLogicProElements {
             id = .trackHeaderSoloToggle
         } else if labels == AXLocalePolicy.trackRecordEnableCheckbox.labels {
             id = .trackHeaderArmToggle
+        } else if labels == AXLocalePolicy.trackInputMonitoringButton.labels {
+            id = .trackHeaderInputMonitoringToggle
         } else {
             id = .trackHeaderMuteToggle
         }
@@ -1541,6 +1543,20 @@ extension AXLogicProElements {
     static func findTrackArmButton(trackIndex: Int, runtime: Runtime = .production) -> AXUIElement? {
         guard let header = findTrackHeader(at: trackIndex, runtime: runtime) else { return nil }
         return trackArmControl(in: header, ax: runtime.ax)
+    }
+
+    /// The Input Monitoring checkbox inside one track header (#1693), or `nil`.
+    ///
+    /// Measured on Logic 13.0 (7801), ko-KR, 2026-12-08: every audio and software-instrument header
+    /// carries an AXCheckBox described `입력 모니터링` with an EMPTY AXIdentifier, so the label set is
+    /// the only locale-independent-enough handle there is. Checkbox role only: there is no
+    /// single-letter legacy title to fall back on, and a title fallback could bind another button.
+    static func trackInputMonitoringControl(in header: AXUIElement, ax: AXHelpers.Runtime) -> AXUIElement? {
+        let checkboxes = AXHelpers.findAllDescendants(of: header, role: kAXCheckBoxRole, maxDepth: 4, runtime: ax)
+        let candidates = trackToggleCandidates(
+            among: checkboxes, labels: AXLocalePolicy.trackInputMonitoringButton.labels, runtime: ax
+        )
+        return candidates.count == 1 ? candidates[0] : nil
     }
 
     /// #109: the arrange Horizontal-Zoom AXSlider (range 0...1, settable).

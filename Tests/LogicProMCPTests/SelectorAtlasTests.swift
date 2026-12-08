@@ -169,6 +169,7 @@ struct SelectorAtlasTests {
             .trackHeaderMuteToggle,
             .trackHeaderSoloToggle,
             .trackHeaderArmToggle,
+            .trackHeaderInputMonitoringToggle,
             .controlBar,
             .transportPlayButton,
             .trackHeaderNameField,
