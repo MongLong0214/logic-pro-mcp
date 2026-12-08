@@ -2,8 +2,8 @@
   "schema": 3,
   "id": "2026-12-09-issue-1417-mono-gain-sample-delay-reads",
   "date": "2026-12-09",
-  "subject": "Mono Gain, Sample Delay and Compressor on Logic 13: insert, parameter read and editor cleanup",
-  "question": "On a mono audio track in Logic 13, do insert_plugin and insert_verified mount Gain, Sample Delay and Compressor and close their editors, and do cold get_param_verified reads of the mono parameters return State A and close the editor?",
+  "subject": "Mono Gain and Sample Delay on Logic 13: the Sample Delay insert and cold parameter reads",
+  "question": "On a mono audio track in Logic 13, does insert_plugin mount Sample Delay, and do cold get_param_verified reads of the mono Gain and Sample Delay parameters (and Compressor threshold) return State A and close the editor?",
   "verdict": "works",
   "issues": [
     1417
@@ -19,12 +19,11 @@
   "reverify": {
     "kind": "harness",
     "command": "python3 Scripts/livekit/live_1417_mono_sample_delay_insert_and_reads.py <worktree> <head-sha>",
-    "expected": "1417/mono-sample-delay-inserts passes (Sample Delay insert answers State A) and 1417/mono-reads-close-their-editors passes; with the SmpleDly entry removed the first check fails with the v3.20.3 reading.",
+    "expected": "1417/mono-sample-delay-inserts passes (Sample Delay answers State A on the Mono row, at the slot the inventory shows) and 1417/mono-reads-close-their-editors passes; the harness exits 1 otherwise. With the SmpleDly entry removed the first check fails with the v3.20.3 reading.",
     "cost": "A release build and an open disposable project; about 2 minutes; adds one audio track, no save."
   },
   "depends": [
-    "Sources/LogicProMCP/Channels/AccessibilityChannel+Plugins.swift:AccessibilityChannel.slotDisplayNames",
-    "Sources/LogicProMCP/Channels/AccessibilityChannel+VerifiedPlugins.swift:AccessibilityChannel.closeEditorsOpenedByInsert"
+    "Sources/LogicProMCP/Channels/AccessibilityChannel+Plugins.swift:AccessibilityChannel.slotDisplayNames"
   ],
   "evidence": [
     "evidence/2026-12-09-issue-1417-mono-gain-sample-delay-reads.probe-before-ko.json",
@@ -46,12 +45,6 @@
       "state": "A"
     },
     {
-      "what": "v3.20.3 insert_verified Compressor, ko, first attempt",
-      "state": "C",
-      "error": "operation_timeout",
-      "windows_after": "the track's plug-in editor and the main window"
-    },
-    {
       "what": "cold reads, both binaries, ko en de (30 reads)",
       "phase_invert": "A Norm",
       "gain": "A 0.0 dB",
@@ -65,11 +58,11 @@
   "canon_not_applicable": {
     "reason": "This record measures insert readback, read states and editor cleanup. The slot readback name it records is not a string in the pinned corpus (logic_canon.py locate found it nowhere), so it carries no Apple label citation."
   },
-  "conclusion": "The mono parameter keys read correctly and the editors close, in ko, en and de. Two setup defects were real: insert_plugin rejected the Sample Delay slot name and rolled the insert back, and insert_verified's timeout path left a late-mounting plug-in's editor open.",
+  "conclusion": "The mono parameter keys read correctly and the editors close, in ko, en and de, from a fresh server for every read. insert_plugin rejected the Sample Delay slot name and rolled the insert back; with the measured slot name accepted it answers State A.",
   "limits": [
     "Logic 13.0 build 7801 on one host; the reporter's Logic 12.4 en-US intermittent first-read cleanup failure was not reproduced.",
-    "The insert_verified timeout happened once and did not recur, so the cleanup on that path is not driven live by this change.",
-    "Evidence files are retained under the author's cache at bugs/1417, not committed."
+    "Setup passed the localized Mono leaf as configuration; the harness requests mono and depends on #1708 for non-English Logic.",
+    "Local paths in the committed probe outputs are replaced by identifiers: the binary names map to the two sha256 values in the method, and fixture-copy names a disposable copy of QualFixtureR11."
   ],
   "supersedes": null
 }

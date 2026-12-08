@@ -911,6 +911,17 @@ private struct SlotPopupInsertFixture {
     let searchFieldID: Int
     let leftoverMenuItemID: Int?
     let coordinateFallbackClick: () -> Bool
+    var editorClosePresses = MutableBox(0)
+}
+
+/// #1417 — an editor window appearing after the leaf pick, as Logic 13 shows one (AXDialog titled
+/// with the track name, close button, plug-in and track header texts).
+enum Late1417Editor {
+    /// The pick does not mount within the first 2 s poll; Gain mounts at the target slot about
+    /// 2.4 s after the pick and its editor opens with it.
+    case mountsLateWithItsEditor
+    /// Nothing mounts; a Gain editor on the same track (one the user opened) appears instead.
+    case foreignEditorWithoutMount
 }
 
 /// The full AX tree the real insert driver walks. The action handler models the
@@ -934,7 +945,8 @@ private func makeSlotPopupInsertFixture(
     leftoverNeighbourMenuVisible: Bool = false,
     includeOtherMixerWindow: Bool = false,
     failBindingReadOnceAfterSelection: Bool = false,
-    postOpenerDrift: PostOpenerDrift? = nil
+    postOpenerDrift: PostOpenerDrift? = nil,
+    late1417Editor: Late1417Editor? = nil
 ) -> SlotPopupInsertFixture {
     let b = FakeAXRuntimeBuilder()
     let app = b.element(9000)
@@ -1143,12 +1155,51 @@ private func makeSlotPopupInsertFixture(
     if includeOtherMixerWindow {
         b.setAttribute(app, kAXWindowsAttribute as String, [otherWindow, window])
     }
+    let mountGain: @Sendable () -> Void = {
+        b.setAttribute(slot, kAXRoleAttribute as String, kAXGroupRole as String)
+        b.setAttribute(slot, kAXDescriptionAttribute as String, "Gain")
+        let bypass = b.element(9012)
+        let open = b.element(9013)
+        b.setAttribute(bypass, kAXRoleAttribute as String, kAXCheckBoxRole as String)
+        b.setAttribute(bypass, kAXDescriptionAttribute as String, "바이패스")
+        b.setAttribute(bypass, kAXValueAttribute as String, 0)
+        b.setAttribute(open, kAXRoleAttribute as String, kAXButtonRole as String)
+        b.setAttribute(open, kAXDescriptionAttribute as String, "열기")
+        b.setChildren(slot, [bypass, open])
+    }
+    // #1417 editor window: title and header are what Logic 13 shows for Gain on "Track 1".
+    let editor = b.element(9070), editorClose = b.element(9071)
+    let editorBypass = b.element(9072), editorPlugin = b.element(9073), editorTrack = b.element(9074)
+    b.setAttribute(editor, kAXRoleAttribute as String, kAXWindowRole as String)
+    b.setAttribute(editor, kAXSubroleAttribute as String, kAXDialogSubrole as String)
+    b.setAttribute(editor, kAXTitleAttribute as String, "Track 1")
+    b.setAttribute(editor, kAXCloseButtonAttribute as String, editorClose)
+    b.setAttribute(editorClose, kAXRoleAttribute as String, kAXButtonRole as String)
+    b.setAttribute(editorClose, kAXDescriptionAttribute as String, "닫기")
+    b.setAttribute(editorClose, kAXWindowAttribute as String, editor)
+    b.setAttribute(editorBypass, kAXRoleAttribute as String, kAXCheckBoxRole as String)
+    b.setAttribute(editorBypass, kAXDescriptionAttribute as String, "바이패스")
+    b.setAttribute(editorPlugin, kAXRoleAttribute as String, kAXStaticTextRole as String)
+    b.setAttribute(editorPlugin, kAXValueAttribute as String, "Gain")
+    b.setAttribute(editorTrack, kAXRoleAttribute as String, kAXStaticTextRole as String)
+    b.setAttribute(editorTrack, kAXValueAttribute as String, "Track 1")
+    b.setChildren(editor, [editorClose, editorBypass, editorPlugin, editorTrack])
+    let openEditor: @Sendable () -> Void = { b.setAttribute(app, kAXWindowsAttribute as String, [window, editor]) }
+    let pickedAt = MutableBox<Date?>(nil)
+    let lateMounted = MutableBox(false)
+    let editorClosePresses = MutableBox(0)
     let bindingReadFailure = SelectionBindingReadFailure()
     let popupOpened = SlotPopupOpenedState()
     if popupInitiallyVisible { popupOpened.markOpened() }
     let runtime = b.makeLogicRuntime(
         appElement: app,
         attributeValueResultHandler: { element, attribute in
+            if late1417Editor == .mountsLateWithItsEditor, !lateMounted.value,
+               let picked = pickedAt.value, Date().timeIntervalSince(picked) > 2.4 {
+                lateMounted.value = true
+                mountGain()
+                openEditor()
+            }
             if postOpenerDrift == .nameReadFailure, popupOpened.isOpened,
                CFEqual(element, stripName), attribute == kAXValueAttribute as String {
                 return .failure(AXHelpers.AXStatusError(raw: AXError.cannotComplete.rawValue))
@@ -1175,6 +1226,11 @@ private func makeSlotPopupInsertFixture(
         performActionHandler: { element, action in
             let elementID = b.elementID(element)
             actions.record(elementID: elementID, action: action)
+            if CFEqual(element, editorClose), action == kAXPressAction as String {
+                editorClosePresses.value += 1
+                b.setAttribute(app, kAXWindowsAttribute as String, [window])
+                return true
+            }
             if CFEqual(element, headerRow), action == kAXPressAction as String {
                 bindingReadFailure.markSelected()
             }
@@ -1198,18 +1254,9 @@ private func makeSlotPopupInsertFixture(
                 return slotOpenResult
             }
             if elementID == leafKey, action == pickAction {
-                if mountGainOnLeafPick {
-                    b.setAttribute(slot, kAXRoleAttribute as String, kAXGroupRole as String)
-                    b.setAttribute(slot, kAXDescriptionAttribute as String, "Gain")
-                    let bypass = b.element(9012)
-                    let open = b.element(9013)
-                    b.setAttribute(bypass, kAXRoleAttribute as String, kAXCheckBoxRole as String)
-                    b.setAttribute(bypass, kAXDescriptionAttribute as String, "바이패스")
-                    b.setAttribute(bypass, kAXValueAttribute as String, 0)
-                    b.setAttribute(open, kAXRoleAttribute as String, kAXButtonRole as String)
-                    b.setAttribute(open, kAXDescriptionAttribute as String, "열기")
-                    b.setChildren(slot, [bypass, open])
-                }
+                if mountGainOnLeafPick { mountGain() }
+                if late1417Editor != nil { pickedAt.value = Date() }
+                if late1417Editor == .foreignEditorWithoutMount { openEditor() }
                 return leafPickResult
             }
             return true
@@ -1240,7 +1287,8 @@ private func makeSlotPopupInsertFixture(
             popupOpened.markOpened()
             b.setChildren(app, leftoverMenu.map { [window, $0, popupMenu] } ?? [window, popupMenu])
             return true
-        }
+        },
+        editorClosePresses: editorClosePresses
     )
 }
 
@@ -1620,6 +1668,30 @@ private func testPlugin1108TerminalGuardReportsOnlyItsObservedSlotFacts(_ drift:
     #expect(fixture.actions.contains(elementID: fixture.leafItemID, action: kAXPickAction as String))
     let verified = try #require(obj["verified"] as? Bool)
     #expect(!verified)
+}
+
+// #1417 — Logic 13 (ko-KR) mounted a Compressor after the 2 s post-pick poll gave up, and the
+// timeout reply left its editor open. A late mount at the exact target slot is now confirmed by a
+// second poll and its editor closed; with no mount, an editor that appears is not this insert's.
+@Test func testPlugin1417LateMountAtTheTargetSlotIsConfirmedAndItsEditorClosed() async throws {
+    let fixture = makeSlotPopupInsertFixture(leafPickResult: true, late1417Editor: .mountsLateWithItsEditor)
+    let obj = await run425Insert(fixture: fixture, slotOpenActions: [slotPopupOpenCustomAction])
+
+    #expect(try #require(obj["state"] as? String) == "A")
+    let trace = try #require(obj["select_trace"] as? [String: Any])
+    #expect(trace["late_mount_poll_observed"] as? Bool == true)
+    #expect(fixture.editorClosePresses.value == 1)
+}
+
+@Test func testPlugin1417TimeoutWithoutAMountClosesNoEditorAndReportsIt() async throws {
+    let fixture = makeSlotPopupInsertFixture(leafPickResult: true, late1417Editor: .foreignEditorWithoutMount)
+    let obj = await run425Insert(fixture: fixture, slotOpenActions: [slotPopupOpenCustomAction])
+
+    #expect(try #require(obj["error"] as? String) == "operation_timeout")
+    #expect(fixture.editorClosePresses.value == 0)
+    let trace = try #require(obj["select_trace"] as? [String: Any])
+    #expect(trace["post_insert_editor_cleanup_reason"] as? String == "mount_not_observed")
+    #expect(trace["post_insert_new_windows_left_open"] as? Int == 1)
 }
 
 @Test func testPlugin425SlotOpenFallsBackToCoordinateClickWhenCustomActionIsAbsent() async throws {

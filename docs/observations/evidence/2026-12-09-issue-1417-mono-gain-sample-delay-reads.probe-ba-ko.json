@@ -1,5 +1,5 @@
 {
- "fixture": "/Users/isaac/.hermes/cache/logic-cto/bugs/1417/F1417-ba-ko.logicx",
+ "fixture": "fixture-copy:F1417-ba-ko.logicx",
  "setup": {
   "create_audio": {
    "dialog_confirmation_attempted": false,
@@ -58,7 +58,7 @@
    "plugins_fetched_at": "2026-12-08T15:37:29.903Z",
    "plugins_source": "ax",
    "plugins_unknown_reason": null,
-   "project_file_path": "/Users/isaac/.hermes/cache/logic-cto/bugs/1417/F1417-ba-ko.logicx",
+   "project_file_path": "fixture-copy:F1417-ba-ko.logicx",
    "project_name": "F1417-ba-ko",
    "project_ref": "prj_BC4009AB-4506-4C91-A76E-565E3AFD3291",
    "state": "A",
@@ -140,7 +140,7 @@
    "plugins_fetched_at": "2026-12-08T15:37:35.290Z",
    "plugins_source": "ax",
    "plugins_unknown_reason": null,
-   "project_file_path": "/Users/isaac/.hermes/cache/logic-cto/bugs/1417/F1417-ba-ko.logicx",
+   "project_file_path": "fixture-copy:F1417-ba-ko.logicx",
    "project_name": "F1417-ba-ko",
    "project_ref": "prj_0F36DE68-1D9E-4778-A998-DBF552A9D0CC",
    "state": "A",
@@ -222,7 +222,7 @@
    "plugins_fetched_at": "2026-12-08T15:37:40.619Z",
    "plugins_source": "ax",
    "plugins_unknown_reason": null,
-   "project_file_path": "/Users/isaac/.hermes/cache/logic-cto/bugs/1417/F1417-ba-ko.logicx",
+   "project_file_path": "fixture-copy:F1417-ba-ko.logicx",
    "project_name": "F1417-ba-ko",
    "project_ref": "prj_BC75E2D5-43C4-4BF2-9198-D054545ADB0C",
    "state": "A",
@@ -281,7 +281,7 @@
  },
  "reads": [
   {
-   "binary": "/Users/isaac/.hermes/cache/logic-cto/bugs/1417/LogicProMCP-before",
+   "binary": "v3.20.3-release-binary",
    "plugin": "logic.stock.effect.gain",
    "param": "phase_invert",
    "inventory_row": [
@@ -339,7 +339,7 @@
    }
   },
   {
-   "binary": "/Users/isaac/.hermes/cache/logic-cto/bugs/1417/LogicProMCP-before",
+   "binary": "v3.20.3-release-binary",
    "plugin": "logic.stock.effect.gain",
    "param": "gain",
    "inventory_row": [
@@ -397,7 +397,7 @@
    }
   },
   {
-   "binary": "/Users/isaac/.hermes/cache/logic-cto/bugs/1417/LogicProMCP-before",
+   "binary": "v3.20.3-release-binary",
    "plugin": "logic.stock.effect.sample_delay",
    "param": "delay",
    "inventory_row": [
@@ -455,7 +455,7 @@
    }
   },
   {
-   "binary": "/Users/isaac/.hermes/cache/logic-cto/bugs/1417/LogicProMCP-before",
+   "binary": "v3.20.3-release-binary",
    "plugin": "logic.stock.effect.gain",
    "param": "phase_invert_left",
    "inventory_row": [
@@ -509,7 +509,7 @@
    }
   },
   {
-   "binary": "/Users/isaac/.hermes/cache/logic-cto/bugs/1417/LogicProMCP-before",
+   "binary": "v3.20.3-release-binary",
    "plugin": "logic.stock.effect.compressor",
    "param": "threshold",
    "inventory_row": [
@@ -567,7 +567,7 @@
    }
   },
   {
-   "binary": "/Users/isaac/.hermes/cache/logic-cto/bugs/1417/LogicProMCP-after",
+   "binary": "fix-1417-release-binary",
    "plugin": "logic.stock.effect.gain",
    "param": "phase_invert",
    "inventory_row": [
@@ -625,7 +625,7 @@
    }
   },
   {
-   "binary": "/Users/isaac/.hermes/cache/logic-cto/bugs/1417/LogicProMCP-after",
+   "binary": "fix-1417-release-binary",
    "plugin": "logic.stock.effect.gain",
    "param": "gain",
    "inventory_row": [
@@ -683,7 +683,7 @@
    }
   },
   {
-   "binary": "/Users/isaac/.hermes/cache/logic-cto/bugs/1417/LogicProMCP-after",
+   "binary": "fix-1417-release-binary",
    "plugin": "logic.stock.effect.sample_delay",
    "param": "delay",
    "inventory_row": [
@@ -741,7 +741,7 @@
    }
   },
   {
-   "binary": "/Users/isaac/.hermes/cache/logic-cto/bugs/1417/LogicProMCP-after",
+   "binary": "fix-1417-release-binary",
    "plugin": "logic.stock.effect.gain",
    "param": "phase_invert_left",
    "inventory_row": [
@@ -795,7 +795,7 @@
    }
   },
   {
-   "binary": "/Users/isaac/.hermes/cache/logic-cto/bugs/1417/LogicProMCP-after",
+   "binary": "fix-1417-release-binary",
    "plugin": "logic.stock.effect.compressor",
    "param": "threshold",
    "inventory_row": [
@@ -853,7 +853,7 @@
    }
   }
  ],
- "project_path": "/Users/isaac/.hermes/cache/logic-cto/bugs/1417/F1417-ba-ko.logicx",
+ "project_path": "fixture-copy:F1417-ba-ko.logicx",
  "track": {
   "automationMode": "off",
   "id": 3,

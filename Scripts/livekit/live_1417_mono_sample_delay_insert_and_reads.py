@@ -13,9 +13,11 @@ v3.20.3: `insert_plugin` with Sample Delay on a mono strip mounted the plug-in, 
 
 WHAT THIS CHECKS
 ----------------
-Create a mono audio track, insert Gain and Sample Delay with the strip's mono menu leaf (the first
-leaf a refusal offers when the English one is not on the menu), then read `phase_invert`, `gain` and
-`delay` and require State A with the editor closed after each read.
+Create a mono audio track and insert Gain and Sample Delay with `configuration: "mono"`; require the
+Sample Delay reply to be State A on the Mono row with the inventory naming the same slot. Then read
+`phase_invert`, `gain` and `delay`, each from a fresh server, and require State A with the editor
+closed. On a non-English Logic the mono request needs #1708; without it the insert is refused and
+this harness fails rather than choosing another leaf.
 """
 import os
 import sys
@@ -32,6 +34,9 @@ E.REPO = WT
 E.BIN = f"{WT}/.build/release/LogicProMCP"
 ev = E.Evidence(HEAD, os.environ["LPM_EVIDENCE_ROOT"], surface="non_ui")
 PLUGIN_IDS = {"Gain": "logic.stock.effect.gain", "Sample Delay": "logic.stock.effect.sample_delay"}
+#: The Mono row of the insert menu in every language Logic ships, as AXLocalePolicy.pluginFormatMono
+#: holds it. A leaf outside this set (Mono->Stereo, Dual Mono) is a different instance format.
+MONO_ROW = {"Mono", "모노", "モノラル", "单声道", "單聲道"}
 
 
 def tracks(d):
@@ -39,51 +44,68 @@ def tracks(d):
     return [t for t in d.resource("logic://tracks").get("data", []) if isinstance(t, dict)]
 
 
-def insert(d, track, name):
-    reply = d.tool("logic_mixer", "insert_plugin",
-                   {"track": track, "plugin": name, "configuration": "Mono", "confirmed": True}) or {}
-    offered = reply.get("menu_leaf_offered") or []
-    if reply.get("state") == "C" and offered:
-        reply = d.tool("logic_mixer", "insert_plugin",
-                       {"track": track, "plugin": name, "configuration": offered[0], "confirmed": True}) or {}
-    return reply
-
-
 d = E.Driver()
-reads = {}
 try:
     created = d.tool("logic_tracks", "create_audio") or {}
     rows = [t for t in tracks(d) if t.get("name") == created.get("observed_track_name")]
     track = rows[0]["id"] if len(rows) == 1 else None
-    inserted = {name: insert(d, track, name) for name in PLUGIN_IDS} if track is not None else {}
-    inventory = d.tool("logic_plugins", "get_inventory", {"track": track}) or {} if track is not None else {}
-    refs = {row.get("plugin_id"): row.get("plugin_insert_ref") for row in inventory.get("plugins") or []
-            if isinstance(row, dict)}
-    for plugin, param in (("Gain", "phase_invert"), ("Gain", "gain"), ("Sample Delay", "delay")):
-        ref = refs.get(PLUGIN_IDS[plugin])
-        reply = d.tool("logic_plugins", "get_param_verified", {"target_ref": ref, "param": param}) or {} if ref else {}
-        reads[param] = [reply.get("state"), reply.get("observed_display"), reply.get("editor_close_observed")]
+    inserted = {}
+    for name in PLUGIN_IDS:
+        if track is not None:
+            inserted[name] = d.tool("logic_mixer", "insert_plugin", {
+                "track": track, "plugin": name, "configuration": "mono", "confirmed": True}) or {}
+    inventory = (d.tool("logic_plugins", "get_inventory", {"track": track}) or {}) if track is not None else {}
 finally:
     d.close()
 
-reading = {"track": track, "insert_states": {k: v.get("state") for k, v in inserted.items()},
-           "sample_delay_observed": (inserted.get("Sample Delay") or {}).get("observed_plugin_name"),
+rows = [row for row in inventory.get("plugins") or [] if isinstance(row, dict)]
+refs = {row.get("plugin_id"): row.get("plugin_insert_ref") for row in rows}
+slots = {row.get("plugin_id"): row.get("insert") for row in rows}
+
+# Each read in its own server process: the report concerned the first read after a server start.
+reads = {}
+for plugin, param in (("Gain", "phase_invert"), ("Gain", "gain"), ("Sample Delay", "delay")):
+    ref = refs.get(PLUGIN_IDS[plugin])
+    if not ref:
+        reads[param] = None
+        continue
+    d = E.Driver()
+    try:
+        reply = d.tool("logic_plugins", "get_param_verified", {"target_ref": ref, "param": param}) or {}
+    finally:
+        d.close()
+    reads[param] = [reply.get("state"), reply.get("observed_display"), reply.get("editor_close_observed")]
+
+sd = inserted.get("Sample Delay") or {}
+reading = {"track": track,
+           "insert_states": {k: v.get("state") for k, v in inserted.items()},
+           "menu_leaf_chosen": {k: v.get("menu_leaf_chosen") for k, v in inserted.items()},
+           "sample_delay_reply_slot": sd.get("slot"),
+           "sample_delay_inventory_slot": slots.get(PLUGIN_IDS["Sample Delay"]),
+           "sample_delay_observed": sd.get("observed_plugin_name"),
            "reads": reads}
 
 ev.falsifiable(
     "1417/mono-sample-delay-inserts",
-    lambda o: o["insert_states"].get("Sample Delay") == "A",
+    lambda o: (o["insert_states"].get("Sample Delay") == "A"
+               and o["menu_leaf_chosen"].get("Sample Delay") in MONO_ROW
+               and o["sample_delay_reply_slot"] is not None
+               and o["sample_delay_reply_slot"] == o["sample_delay_inventory_slot"]),
     reading,
     {"insert_states": {"Gain": "A", "Sample Delay": "B"}, "sample_delay_observed": "SmpleDly",
+     "sample_delay_inventory_slot": None,
      "note": "the v3.20.3 reading: readback_mismatch, insert rolled back"},
-    "insert_plugin with Sample Delay on a mono strip answers State A",
+    "insert_plugin with Sample Delay and configuration mono answers State A on the Mono row, and "
+    "the inventory shows Sample Delay at the slot the reply names",
     mutation="remove the Sample Delay entry from AccessibilityChannel.slotDisplayNames",
 )
 
 ev.check("1417/mono-reads-close-their-editors",
-         all(v[0] == "A" and v[2] is True for v in reads.values()) and len(reads) == 3,
-         "phase_invert, gain and delay each answer State A with editor_close_observed true",
+         len(reads) == 3 and all(v is not None and v[0] == "A" and v[2] is True for v in reads.values()),
+         "phase_invert, gain and delay, each from a fresh server, answer State A with "
+         "editor_close_observed true",
          f"reads={reads}", None)
 
-ev.write()
+out = ev.write()
 print(__doc__)
+sys.exit(0 if E.is_clean(out) else 1)

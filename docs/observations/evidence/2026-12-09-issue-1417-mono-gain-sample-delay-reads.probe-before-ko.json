@@ -1,5 +1,5 @@
 {
- "fixture": "/Users/isaac/.hermes/cache/logic-cto/bugs/1417/F1417-before-ko.logicx",
+ "fixture": "fixture-copy:F1417-before-ko.logicx",
  "setup": {
   "create_audio": {
    "dialog_confirmation_attempted": false,
@@ -58,7 +58,7 @@
    "plugins_fetched_at": "2026-12-08T11:30:10.655Z",
    "plugins_source": "ax",
    "plugins_unknown_reason": null,
-   "project_file_path": "/Users/isaac/.hermes/cache/logic-cto/bugs/1417/F1417-before-ko.logicx",
+   "project_file_path": "fixture-copy:F1417-before-ko.logicx",
    "project_name": "F1417-before-ko",
    "project_ref": "prj_E5B09A40-4FBF-45B8-8B32-D17EEFE6F810",
    "state": "A",
@@ -140,7 +140,7 @@
    "plugins_fetched_at": "2026-12-08T11:30:16.043Z",
    "plugins_source": "ax",
    "plugins_unknown_reason": null,
-   "project_file_path": "/Users/isaac/.hermes/cache/logic-cto/bugs/1417/F1417-before-ko.logicx",
+   "project_file_path": "fixture-copy:F1417-before-ko.logicx",
    "project_name": "F1417-before-ko",
    "project_ref": "prj_DF11957F-50F4-49F6-9AD1-8D9BD1CB42C0",
    "state": "A",
@@ -219,7 +219,7 @@
    "plugins_fetched_at": "2026-12-08T11:30:21.384Z",
    "plugins_source": "ax",
    "plugins_unknown_reason": null,
-   "project_file_path": "/Users/isaac/.hermes/cache/logic-cto/bugs/1417/F1417-before-ko.logicx",
+   "project_file_path": "fixture-copy:F1417-before-ko.logicx",
    "project_name": "F1417-before-ko",
    "project_ref": "prj_DF11957F-50F4-49F6-9AD1-8D9BD1CB42C0",
    "state": "A",
@@ -278,7 +278,7 @@
  },
  "reads": [
   {
-   "binary": "/Users/isaac/.hermes/cache/logic-cto/bugs/1417/LogicProMCP-before",
+   "binary": "v3.20.3-release-binary",
    "plugin": "logic.stock.effect.gain",
    "param": "phase_invert",
    "inventory_row": [
@@ -336,7 +336,7 @@
    }
   },
   {
-   "binary": "/Users/isaac/.hermes/cache/logic-cto/bugs/1417/LogicProMCP-before",
+   "binary": "v3.20.3-release-binary",
    "plugin": "logic.stock.effect.gain",
    "param": "gain",
    "inventory_row": [
@@ -394,7 +394,7 @@
    }
   },
   {
-   "binary": "/Users/isaac/.hermes/cache/logic-cto/bugs/1417/LogicProMCP-before",
+   "binary": "v3.20.3-release-binary",
    "plugin": "logic.stock.effect.sample_delay",
    "param": "delay",
    "inventory_row": [],
@@ -414,7 +414,7 @@
    }
   },
   {
-   "binary": "/Users/isaac/.hermes/cache/logic-cto/bugs/1417/LogicProMCP-before",
+   "binary": "v3.20.3-release-binary",
    "plugin": "logic.stock.effect.gain",
    "param": "phase_invert_left",
    "inventory_row": [
@@ -468,7 +468,7 @@
    }
   },
   {
-   "binary": "/Users/isaac/.hermes/cache/logic-cto/bugs/1417/LogicProMCP-before",
+   "binary": "v3.20.3-release-binary",
    "plugin": "logic.stock.effect.compressor",
    "param": "threshold",
    "inventory_row": [
@@ -526,7 +526,7 @@
    }
   }
  ],
- "project_path": "/Users/isaac/.hermes/cache/logic-cto/bugs/1417/F1417-before-ko.logicx",
+ "project_path": "fixture-copy:F1417-before-ko.logicx",
  "track": {
   "automationMode": "off",
   "id": 3,

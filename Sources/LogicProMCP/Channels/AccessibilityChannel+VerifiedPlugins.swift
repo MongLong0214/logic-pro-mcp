@@ -7010,11 +7010,25 @@ extension AccessibilityChannel {
         }
         #endif
 
-        let poll = await pollStripInventoryUntil(
-            track: track, runtime: runtime, timeoutMs: 2_000
-        ) { inv in
+        func mountObserved(_ inv: [Int: InventoryEntry]) -> Bool {
             newlyMountedSlot(pluginID: pluginID, pre: preInventory, post: inv) != nil
                 || newlyMountedAnyPlugin(pre: preInventory, post: inv) != nil
+        }
+        var lateMount = false
+        var poll = await pollStripInventoryUntil(
+            track: track, runtime: runtime, timeoutMs: 2_000, condition: mountObserved
+        )
+        if poll.satisfied == nil {
+            // #1417 — measured live (Logic 13.0, ko-KR): a Compressor mounted after this poll gave
+            // up, and the editor it opened stayed open. Look once more, so a late mount is handled
+            // by the mounted path below (exact-slot readback, then owned-editor cleanup) instead of
+            // being reported as a timeout with its editor left behind.
+            let late = await pollStripInventoryUntil(
+                track: track, runtime: runtime, timeoutMs: 3_000, condition: mountObserved
+            )
+            trace["late_mount_poll_observed"] = late.satisfied != nil
+            lateMount = late.satisfied != nil
+            if late.satisfied != nil || late.lastReadable != nil { poll = late }
         }
         guard let postInventory = poll.satisfied ?? poll.lastReadable else {
             return (.readbackUnavailable, trace)
@@ -7024,6 +7038,15 @@ extension AccessibilityChannel {
             trace["observed_slot"] = detected.slot
             trace["observed_name"] = detected.name ?? NSNull()
             let cleanupTarget = authorizedPluginTrack
+            // A late mount is tied to its editor only when the strip holds no other instance of the
+            // plug-in: the editor names a plug-in and a track, not a slot, so a second instance's
+            // editor (one the user opened during the wait) would pass the same title and header.
+            let instances = postInventory.values.filter { $0.pluginID == pluginID }.count
+            if lateMount, instances != 1 {
+                trace["post_insert_editor_cleanup_observed"] = false
+                trace["post_insert_editor_cleanup_reason"] = "editor_instance_ambiguous"
+                return (.mounted(slot: detected.slot, pluginID: pluginID, observedName: detected.name), trace)
+            }
             trace.merge(closeEditorsOpenedByInsert(
                 since: preInsertWindows, pluginID: pluginID,
                 trackName: cleanupTarget?.trackName, observedPluginName: detected.name,
@@ -7057,15 +7080,20 @@ extension AccessibilityChannel {
         }
 
         if poll.satisfied == nil {
-            // #1417 — the leaf was picked, so Logic may mount the plug-in (and open its editor)
-            // after the 2 s poll gives up: measured live, a Compressor mounted late and its editor
-            // stayed open. Close only editors this insert opened, by the same ownership proof.
-            let cleanupTarget = authorizedPluginTrack
-            trace.merge(closeEditorsOpenedByInsert(
-                since: preInsertWindows, pluginID: pluginID,
-                trackName: cleanupTarget?.trackName, observedPluginName: nil,
-                targetIsCurrent: { cleanupTarget.map { AXPluginTrackBinding.isStable($0, runtime: runtime) } ?? false },
-                runtime: runtime)) { $1 }
+            // No mount was observed, so no window can be tied to this insert: nothing is closed.
+            // Windows that appeared since the baseline are reported as residual state instead.
+            trace["post_insert_editor_cleanup_observed"] = false
+            trace["post_insert_editor_cleanup_reason"] = "mount_not_observed"
+            if let preInsertWindows,
+               let app = AXLogicProElements.appRoot(runtime: runtime),
+               case .success(.some(let windows)) = AXHelpers.getAttributeResult(
+                   app, kAXWindowsAttribute as String, runtime: runtime.ax
+               ) as Result<[AXUIElement]?, AXHelpers.AXStatusError> {
+                trace["post_insert_new_windows_left_open"] = windows.filter { window in
+                    !CFEqual(window, preInsertWindows.main)
+                        && !preInsertWindows.windows.contains { CFEqual($0, window) }
+                }.count
+            }
             return (
                 .postCommitTimeout(strategy: "slot_popup_axpick_menu_select"),
                 trace
