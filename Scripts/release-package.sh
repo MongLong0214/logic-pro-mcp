@@ -113,18 +113,8 @@ shasum -a 256 LogicProMCP-macOS-arm64.tar.gz >> SHA256SUMS.txt
 binary_sha=$(shasum -a 256 "$binary_file" | awk '{print $1}')
 printf '%s  LogicProMCP\n' "$binary_sha" >> SHA256SUMS.txt
 
-# Claude Desktop bundle. Signed with the project certificate when the CI secret is present.
+# Claude Desktop bundle. Not `mcpb sign`ed: with the project's self-signed certificate,
+# `mcpb verify` and `mcpb info` (2.1.2) still report "Not signed", so it would show users nothing.
 python3 Scripts/build_mcpb.py --binary "$binary_file" --version "$release_version" --out LogicProMCP.mcpb
-if [ -n "${LPM_CODESIGN_P12:-}" ]; then
-  mcpb_work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/lpm-mcpb.XXXXXX")
-  printf '%s' "$LPM_CODESIGN_P12" | base64 --decode > "$mcpb_work/sign.p12"
-  openssl pkcs12 -in "$mcpb_work/sign.p12" -nocerts -nodes -passin env:LPM_CODESIGN_P12_PASSWORD \
-    -out "$mcpb_work/key.pem" 2>/dev/null \
-    || openssl pkcs12 -legacy -in "$mcpb_work/sign.p12" -nocerts -nodes -passin env:LPM_CODESIGN_P12_PASSWORD \
-      -out "$mcpb_work/key.pem"
-  npx --yes @anthropic-ai/mcpb@2.1.2 sign LogicProMCP.mcpb \
-    --cert Scripts/codesign-cert.pem --key "$mcpb_work/key.pem" --self-signed >&2
-  rm -rf "$mcpb_work"
-fi
 mcpb_sha=$(shasum -a 256 LogicProMCP.mcpb | awk '{print $1}')
 printf '%s  LogicProMCP.mcpb\n' "$mcpb_sha" >> SHA256SUMS.txt

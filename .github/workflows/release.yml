@@ -107,8 +107,6 @@ jobs:
           LOGIC_PRO_MCP_PACKAGE_BINARY: LogicProMCP
           LOGIC_PRO_MCP_RELEASE_VERSION: ${{ inputs.release_version }}
           LOGIC_PRO_MCP_RELEASE_SOURCE_SHA: ${{ inputs.candidate_sha }}
-          LPM_CODESIGN_P12: ${{ secrets.LPM_CODESIGN_P12 }}
-          LPM_CODESIGN_P12_PASSWORD: ${{ secrets.LPM_CODESIGN_P12_PASSWORD }}
         run: bash Scripts/release-package.sh
       - name: Verify package and fixed outer inventory
         env:

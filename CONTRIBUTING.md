@@ -276,7 +276,7 @@ non-zero on `failed` (1) and `held` (3).
   `LPM_CODESIGN_P12_PASSWORD` exist, and checks that the designated requirement names
   `Scripts/codesign-cert.pem`. Without them the binary is ad-hoc signed and `RELEASE-METADATA.json` says
   `adhoc`. Never replace the certificate: a new one changes the designated requirement and every user
-  must grant permissions again. The same secret signs `LogicProMCP.mcpb` (`mcpb sign --self-signed`).
+  must grant permissions again. The `.mcpb` file itself is not `mcpb sign`ed: with this certificate `mcpb verify` still reports it unsigned.
 - **Claude Desktop bundle.** `release-package.sh` builds `LogicProMCP.mcpb` (`Scripts/build_mcpb.py`, tool
   list read from the binary) and lists it in `SHA256SUMS.txt`; the `metadata` stage writes it into
   `server.json` `packages` with its sha256.
