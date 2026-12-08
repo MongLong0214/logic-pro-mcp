@@ -219,6 +219,9 @@ it can be merged, and most of it is owned by CI or the authorized automation.
 - Security-sensitive change → update `SECURITY.md`.
 - Logic-facing write or readback change → update `docs/API.md`, `docs/TROUBLESHOOTING.md` and
   `CHANGELOG.md` when the public behaviour or the live evidence changes.
+- A `CHANGELOG.md` entry that changes how the server drives Logic ends by naming the Logic versions
+  (with build) and locales it ran on, and says "Logic 12.4 not run" when 12.4 was not run (#1678).
+  An entry that does not touch Logic says "Does not drive Logic".
 - Release version change → leave published install URLs pinned to the existing stable tag until a
   real release exists. Publishing bumps `ServerConfig`, the manifest, the Formula, the installer
   default, the tests, README, SETUP, API and CHANGELOG together through the authorized release
