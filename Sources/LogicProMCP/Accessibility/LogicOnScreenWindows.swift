@@ -75,11 +75,22 @@ enum LogicOnScreenWindows {
     /// prompt was again the first window at either level while `lsappinfo front` named Logic, so
     /// this reads the prompt's owner and the frontmost gate refuses until the prompt is answered:
     /// a refusal that may be needless, never a keystroke into the prompt.
-    static func keyboardWindow(_ windows: [[String: Any]]) -> [String: Any]? {
+    ///
+    /// A modal-panel window counts only when its owner is also the focused application, or when
+    /// the focused application was not read. Measured 2026-12-09: loginwindow's Force Quit
+    /// Applications window sat at layer 8 in front of an active Logic, the AX focused application
+    /// was Logic, and an M posted at the HID tap muted and then unmuted Logic's selected track; the
+    /// window held no keyboard, and reading it as the owner refused every live run.
+    static func keyboardWindow(
+        _ windows: [[String: Any]], focusedApplicationPID: pid_t? = nil
+    ) -> [String: Any]? {
         let modalPanel = modalPanelLevel
         return windows.first { window in
             let layer = intValue(window[kCGWindowLayer as String])
-            return layer == 0 || layer == modalPanel
+            if layer == 0 { return true }
+            guard layer == modalPanel else { return false }
+            guard let focusedApplicationPID else { return true }
+            return ProcessUtils.pidValue(from: window[kCGWindowOwnerPID as String]) == focusedApplicationPID
         }
     }
 
@@ -101,7 +112,7 @@ enum LogicOnScreenWindows {
     static func keyboardOwnerIsLogic(
         _ windows: [[String: Any]], logicPID: pid_t, focusedApplicationPID: pid_t?
     ) -> Bool? {
-        guard let window = keyboardWindow(windows),
+        guard let window = keyboardWindow(windows, focusedApplicationPID: focusedApplicationPID),
               let owner = ProcessUtils.pidValue(from: window[kCGWindowOwnerPID as String]) else { return nil }
         guard owner == logicPID else { return false }
         if let focusedApplicationPID, focusedApplicationPID != logicPID { return false }

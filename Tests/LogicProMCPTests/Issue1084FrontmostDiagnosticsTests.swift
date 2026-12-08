@@ -98,7 +98,7 @@ private func ownershipPayload(_ reading: ProcessUtils.KeyboardOwnershipObservati
 @Test func ownershipSnapshotPreservesFirstNormalOrModalAndSkipsFloating() {
     let windows = [ownershipWindow(99, layer: 3), ownershipWindow(77, layer: 8), ownershipWindow(4242)]
     let observed = ProcessUtils.keyboardOwnershipObservation(
-        windows: windows, focusedApplicationPID: 4242,
+        windows: windows, focusedApplicationPID: 77,
         bundleIDForPID: { $0 == 4242 ? ownershipLogicBundle : "com.apple.finder" })
     #expect(!observed.isReady)
     #expect(observed.reason == .keyboardOwnerNotLogic)

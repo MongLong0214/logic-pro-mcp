@@ -238,7 +238,7 @@ enum ProcessUtils {
     static func keyboardOwnershipObservation(
         windows: [[String: Any]], focusedApplicationPID: pid_t?, bundleIDForPID: (pid_t) -> String?
     ) -> KeyboardOwnershipObservation {
-        let window = LogicOnScreenWindows.keyboardWindow(windows)
+        let window = LogicOnScreenWindows.keyboardWindow(windows, focusedApplicationPID: focusedApplicationPID)
         let pid = pidValue(from: window?[kCGWindowOwnerPID as String])
         let bundle = pid.flatMap(bundleIDForPID)
         let layer = (window?[kCGWindowLayer as String] as? Int)

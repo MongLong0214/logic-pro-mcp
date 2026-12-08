@@ -359,10 +359,14 @@ struct Issue942PostLeafDecisionTests {
             windows: windows, focusedApplicationPID: Self.helperPID, bundleIDForPID: readsAsLogic))
     }
 
-    /// Both readings must say Logic. Mutation this kills: the focused application overriding the
-    /// window reading, so a prompt in front of Logic reads as Logic's because Logic is focused.
+    /// Both readings must say Logic. A prompt in front of Logic owns the keyboard while its own
+    /// process is the focused application (as measured: `lsappinfo front` named it) or while the
+    /// focus did not read. With Logic focused, a foreign modal-panel window no longer counts:
+    /// measured 2026-12-09, a Force Quit window at layer 8 in front of a focused Logic and an M at
+    /// the HID tap muted Logic's track (ForeignModalPanelKeyboardOwnerTests).
     @Test func aFocusedLogicDoesNotOverrideAnotherProcesssKeyboardWindow() {
-        #expect(Self.keyboardOwner(Self.alertOverLogic, focused: Self.logicPID) == "other")
+        #expect(Self.keyboardOwner(Self.alertOverLogic, focused: Self.alertPID) == "other")
+        #expect(Self.keyboardOwner(Self.alertOverLogic, focused: nil) == "other")
         let unreadableOwner: [[String: Any]] = [
             Self.window(owner: "Logic Pro", number: 1, layer: NSNumber(value: 0)),
         ]
