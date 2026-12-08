@@ -17,15 +17,20 @@
     "os": "macOS 26.3 (25D125)"
   },
   "reverify": {
-    "kind": "manual",
-    "command": "Open a copy of the qualification fixture (four tracks), arm row 1 with tracks.arm {index:1, enabled:true}, call tracks.arm_only {index:99}, refresh_cache, read logic://tracks.",
-    "expected": "The request is refused and row 1 still reads isArmed true."
+    "kind": "harness",
+    "command": "python3 Scripts/livekit/live_1704_arm_only_missing_target_writes_nothing.py <worktree> <head-sha>",
+    "expected": "arm_only on a row past the end is refused (State C) and every row reads back with the arm flag it had before the call; on v3.20.3 the armed row reads back disarmed",
+    "cost": "~1 min with Logic open on a copy of the qualification fixture"
   },
   "depends": [
-    "Sources/LogicProMCP/Dispatchers/TrackDispatcher.swift"
+    "Sources/LogicProMCP/Dispatchers/TrackDispatcher.swift",
+    "Scripts/livekit/live_1704_arm_only_missing_target_writes_nothing.py"
   ],
-  "evidence": [],
-  "method": "A scripted MCP client drove the published v3.20.3 binary and then this branch's release build over stdio against a disposable copy of QualFixtureR11, with refresh_cache before every logic://tracks read. The two runs issued the same calls in the same order.",
+  "evidence": [
+    "evidence/2026-12-08-1697-arm-only-refusal-disarmed-other-tracks.before-v3.20.3.jsonl",
+    "evidence/2026-12-08-1697-arm-only-refusal-disarmed-other-tracks.after-candidate.jsonl"
+  ],
+  "method": "A scripted MCP client drove the published v3.20.3 binary and then this branch's release build over stdio against a disposable copy of QualFixtureR11, with refresh_cache before every logic://tracks read. The two runs issued the same calls in the same order. Before: published v3.20.3 binary, sha256 ac3cb9409fdd14e4fbb78733ac4532fe625aa9d011a45c62f257af3d4e4ac5e3. After: release build of branch fix/qual-tracks-mixer at e0e04ecf, sha256 835f4d45c9e7aa7ab0f4c34eb34bd3a9e5a9705efe04285e93f86970bb220d5c, whose TrackDispatcher.swift is byte-identical to this change. Each evidence file is the client log: one JSON line per call, with logic://tracks rows as [index, name, isArmed, isSelected].",
   "canon_not_applicable": {
     "reason": "This record measures what the server writes to the arm flags when it refuses a request, not a string shipped in Logic's canonical data."
   },
