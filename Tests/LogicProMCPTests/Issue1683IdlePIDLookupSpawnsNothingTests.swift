@@ -75,16 +75,19 @@ struct Issue1683IdlePIDLookupSpawnsNothingTests {
                 spawns.add(exe)
             }
         }
-        let presence = AppleScriptChannel.documentPathPresence
-        AppleScriptChannel.documentPathPresence = { false }
+        let presence = AppleScriptChannel.logicPresence
+        AppleScriptChannel.logicPresence = { false }
         defer {
             BoundedProcessRunner.spawnObserver = nil
-            AppleScriptChannel.documentPathPresence = presence
+            AppleScriptChannel.logicPresence = presence
         }
         // The read logic://project/info and the empty-cache logic://tracks make when the
         // poller publishes "no document" to a subscribed client.
         let metadata = await LogicProjectFileReader.read(runtime: .production)
         #expect(metadata == nil)
+        // The channel's own document reads (project.get_info, transport reads) share the runner.
+        let channelRead = await AppleScriptChannel.executeAppleScript(AppleScriptChannel.currentDocumentPathScript())
+        #expect(!channelRead.isSuccess)
         #expect(spawns.all == [], "spawned \(spawns.all)")
     }
 }

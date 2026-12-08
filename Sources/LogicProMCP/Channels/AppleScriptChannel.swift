@@ -507,7 +507,12 @@ actor AppleScriptChannel: Channel {
         _ source: String,
         timeout: TimeInterval = ServerConfig.appleScriptTimeout
     ) async -> ChannelResult {
-        await Task.detached(priority: .userInitiated) {
+        // #1683: every script here talks to Logic. With no Logic process there is nothing to ask,
+        // and asking spawned `osascript` from resource reads after Logic quit (live: three
+        // document-path queries 20-55 s after the process was gone). Launching goes through
+        // NSWorkspace, not this runner.
+        guard logicPresence() else { return .error("Logic Pro is not running") }
+        return await Task.detached(priority: .userInitiated) {
             let execution = BoundedProcessRunner.run(
                 executable: "/usr/bin/osascript",
                 arguments: appleScriptArguments(for: source),
@@ -697,15 +702,12 @@ actor AppleScriptChannel: Channel {
     /// fails for any reason.
     @Sendable
     static func currentDocumentPath() async -> String? {
-        // #1683: no Logic process means no document. Asking anyway spawned `osascript` from the
-        // poller's close-transition publish, which re-reads subscribed resources.
-        guard documentPathPresence() else { return nil }
         let result = await Self.executeAppleScript(currentDocumentPathScript())
         return Self.parseCurrentDocumentPath(from: result)
     }
 
-    /// Test seam for the presence check in `currentDocumentPath()`.
-    nonisolated(unsafe) static var documentPathPresence: @Sendable () -> Bool = { ProcessUtils.logicProcessPresent() }
+    /// Test seam for the presence check in `executeAppleScript`.
+    nonisolated(unsafe) static var logicPresence: @Sendable () -> Bool = { ProcessUtils.logicProcessPresent() }
 
     static func parseCurrentDocumentPath(from result: ChannelResult) -> String? {
         guard result.isSuccess else { return nil }
