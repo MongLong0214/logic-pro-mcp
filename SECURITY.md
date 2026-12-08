@@ -150,8 +150,10 @@ Releases are built with Command Line Tools. The release binary is signed with th
 code-signing certificate (`Scripts/codesign-cert.pem`, a self-signed certificate; its private key
 exists only in the `LPM_CODESIGN_P12` repository secret and the maintainer's keychain) under the
 fixed identifier `com.monglong0214.logic-pro-mcp`, with the hardened runtime. Its designated
-requirement is therefore the same for every release, which is what keeps macOS privacy grants
-across upgrades. It is not an Apple Developer ID signature and releases are not notarized:
+requirement is therefore the same for every release, which keeps macOS privacy grants across
+upgrades as long as the binary stays at the same path (the Claude Desktop `.mcpb` install); macOS
+also records a command-line tool's grant with its path, so a Homebrew upgrade, which installs into a
+new versioned `Cellar` folder, needs a new grant. It is not an Apple Developer ID signature and releases are not notarized:
 Gatekeeper blocks a quarantined copy (one downloaded with a web browser), and Homebrew and the
 Claude Desktop `.mcpb` install leave none. `RELEASE-METADATA.json` records `signing` as read from
 the signature itself: `self-signed` or `adhoc` (a release built without the secret). The release workflow packages the exact release build, verifies the archive manifest, checks
