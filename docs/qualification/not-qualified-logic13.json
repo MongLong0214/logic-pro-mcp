@@ -328,6 +328,11 @@
       "detail": "the oracle declares an independent-readback deferral (best status is protocolSmoke); needs a plannable parameter on a fixture insert"
     },
     {
+      "operation": "plugins.set_bypass_verified",
+      "reason": "unknown_param_probe_only",
+      "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a fixture insert + bypass recipe with independent readback and restore (#1694)"
+    },
+    {
       "operation": "plugins.set_eq_band_verified",
       "reason": "unknown_param_probe_only",
       "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; opens a plug-in editor and Logic leaves key focus on a strip (needs product P7); needs editor-open variant (P4)"
