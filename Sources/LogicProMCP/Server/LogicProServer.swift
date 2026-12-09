@@ -36,7 +36,7 @@ enum ServerCatalog {
         toolWithOutputSchema(AudioDispatcher.tool, outputSchema: genericObjectOutputSchema()),
         toolWithOutputSchema(SystemDispatcher.tool, outputSchema: genericObjectOutputSchema()),
         toolWithOutputSchema(PluginsDispatcher.tool, outputSchema: honestContractOutputSchema()),
-    ]
+    ].map { CommandSchemaProjection.annotated($0) }
 
     /// O(1) membership set for the registered tool names — used by the
     /// protocol-boundary validation to reject an unknown `tools/call` name.
