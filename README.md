@@ -1,6 +1,6 @@
 # Logic Pro MCP
 
-A local [Model Context Protocol](https://modelcontextprotocol.io) server that lets an MCP client (Claude Code, Cursor, Codex, VS Code and others) drive Logic Pro on macOS: transport, tracks, mixer, MIDI, plug-ins, navigation, project lifecycle and audio-file analysis. It talks to the client over stdio, and every write is checked against what Logic reports back.
+A local [Model Context Protocol](https://modelcontextprotocol.io) server that lets an MCP client (Claude Code, Claude Desktop, Cursor, Codex, VS Code and others) drive Logic Pro on macOS: transport, tracks, mixer, MIDI, plug-ins, navigation, project lifecycle and audio-file analysis. It talks to the client over stdio, and every write is checked against what Logic reports back.
 
 <p align="center">
   <a href="https://claude.com/contact-sales/claude-for-oss"><img src="https://img.shields.io/badge/Claude_for_Open_Source-Selected-D97757.svg?style=flat-square&logo=anthropic&logoColor=white" alt="Claude for Open Source — Selected" /></a>
@@ -12,7 +12,7 @@ A local [Model Context Protocol](https://modelcontextprotocol.io) server that le
   <br /><sub>A real Claude Code session, live on Logic Pro 13.0 with v3.19.0, at 1.0x. Click for the <a href="docs/media/logic-pro-mcp-demo.mp4">2 min film with sound</a>.</sub>
 </p>
 
-[Install](#install) · [Register a client](#register-with-an-mcp-client) · [Permissions](#permissions) · [Tools](#tools-and-operations) · [Safety model](#safety-model) · [What changed in 3.20.2](#what-changed-in-3202) · [Demo](docs/media/logic-pro-mcp-demo.mp4)
+[Install](#install) · [Register a client](#register-with-an-mcp-client) · [Permissions](#permissions) · [Tools](#tools-and-operations) · [Safety model](#safety-model) · [What changed in 3.20.3](#what-changed-in-3203) · [Demo](docs/media/logic-pro-mcp-demo.mp4)
 
 > ### 🏆 Selected for Anthropic's [Claude for Open Source](https://claude.com/contact-sales/claude-for-oss) program
 > Logic Pro MCP has been **officially selected for Anthropic's Claude for Open Source program** — recognition from the makers of Claude that this project is open-source work worth supporting. This server is built with Claude, for Claude-powered agents — and is now officially supported by the program.
@@ -76,7 +76,7 @@ cd logic-pro-mcp
 swift build -c release
 ```
 
-The binary is `.build/release/LogicProMCP`. Published binaries are unsigned (see [SECURITY.md](SECURITY.md#deployment-security)), so a reinstalled or rebuilt binary is a new executable identity and Accessibility/Automation grants may need to be granted again.
+The binary is `.build/release/LogicProMCP`. A local build is ad-hoc signed, so every rebuild is a new identity to macOS and Accessibility/Automation must be granted again. Release binaries are signed with the project certificate instead, so their grants carry over to later releases when the binary stays at the same path, as the Claude Desktop `.mcpb` install does; a Homebrew upgrade moves it to a new `Cellar` path and needs a new grant (see [SECURITY.md](SECURITY.md#deployment-security)).
 
 ## Register with an MCP client
 
@@ -98,7 +98,36 @@ Cursor, VS Code, Codex and any other client that accepts a stdio server entry us
 }
 ```
 
-Supported clients are those macOS holds responsible for the server they start, for example Claude Code run from Terminal. Claude Desktop is not a supported client (see #1596 and #1655): macOS may evaluate the `LogicProMCP` binary itself, and a permission grant on the client app does not apply.
+Which app needs the macOS permissions depends on the client. Claude Code in a terminal, Cursor and VS Code pass their own grants to the server they start. Claude Desktop starts the server as its own privacy principal, so the grants must be on `LogicProMCP` itself (see [Claude Desktop](#claude-desktop)).
+
+### Claude Desktop
+
+One click: download `LogicProMCP.mcpb` from the [latest release](https://github.com/MongLong0214/logic-pro-mcp/releases/latest) and open it. Claude Desktop shows the extension and its tools; choose Install.
+
+Manual: install with Homebrew (above), then add this to `~/Library/Application Support/Claude/claude_desktop_config.json` and restart Claude Desktop:
+
+```json
+{
+  "mcpServers": {
+    "logic-pro": {
+      "command": "/opt/homebrew/bin/LogicProMCP"
+    }
+  }
+}
+```
+
+Claude Desktop needs the absolute path. Use the Homebrew or `.mcpb` binary, not one downloaded with a browser: a browser marks it quarantined, and macOS then blocks it because it is not notarized.
+
+Permissions: open Logic Pro, then run the command below once. It shows the real macOS prompts as `LogicProMCP` itself, the way Claude Desktop starts it, and prints what was granted.
+
+```bash
+# Homebrew install:
+LogicProMCP --request-permissions
+# .mcpb install:
+~/Library/Application\ Support/Claude/Claude\ Extensions/local.mcpb.monglong0214.logic-pro-mcp/server/LogicProMCP --request-permissions
+```
+
+In System Settings > Privacy & Security, the entries are named `LogicProMCP` under Accessibility and under Automation (Logic Pro and System Events). Release binaries are signed with the project certificate under a fixed identifier, so with the `.mcpb` install, which keeps the same folder on update, the grants carry over to later releases. The first signed release is the exception: grants made for an earlier, ad-hoc-signed binary do not carry over, so grant once more after installing it. A Homebrew install lives in a versioned folder (`Cellar/logic-pro-mcp/<version>`), and macOS records a command-line tool's grant with its path, so with the manual config run `LogicProMCP --request-permissions` again after each `brew upgrade`.
 
 For a source build, set `command` to the absolute path of `.build/release/LogicProMCP`.
 
@@ -222,20 +251,18 @@ The package exposes the `LogicProMCP` target as the library product `LogicProMCP
 .product(name: "LogicProMCPKit", package: "logic-pro-mcp")
 ```
 
-<!-- release-notes:begin 3.20.2 -->
-## What changed in 3.20.2
+<!-- release-notes:begin 3.20.3 -->
+## What changed in 3.20.3
 
-Compared with v3.20.1. The full per-change list, with every stated limit, is in [CHANGELOG.md](CHANGELOG.md).
+Compared with v3.20.2. The full per-change list, with every stated limit, is in [CHANGELOG.md](CHANGELOG.md).
 
-3.20.2 makes the `logic://transport/state` timeout of #1565 measurable: the reply says which phase of the read was slow and what Logic's CPU was doing, and cached snapshots are labelled by their age. It does not claim to fix that timeout. It also makes every write refuse while a blocking Logic dialog is open and lets `insert_plugin` fill a fourth Audio FX slot.
+3.20.3 stops the Control Bar census and the Mixer area search from walking table rows, which made `logic://transport/state` time out with Logic's Browser open (26.7 s before, 0.22–0.71 s after), names every census refusal, exits the server when its client goes away and makes key commands work under non-ASCII input sources such as 2-Set Korean; #1565 is not confirmed fixed for its reporter, whose Browser was closed, so their large subtree may be elsewhere.
 
-- Every operation that writes through Logic's UI now refuses while a blocking dialog is open (#1602).
-- `insert_plugin` can insert into the fourth Audio FX slot on Logic 13.0 build 7801 (#1618): after three inserts the strip keeps one more, short row, and it is now used as the next slot only when it is the single short row directly below the last slot and the slot census is unchanged right before the …
-- Stem export from the Export panel's List view no longer refuses with `stem_destination_volume_root_not_confirmed` when the destination has to be reached through the volume in the sidebar (#1553).
-- `logic://transport/state` now says where a read spent its time, including a read that times out (#1565).
-- `logic://tracks`, `logic://markers` and `logic://project/info` no longer label a cached snapshot `source: "ax_live"` at any age (#1565).
-- `logic://system/health` reports `cache.transport_age_sec: null` with `transport_age_reason: "no_transport_fetch_yet"` before transport has been fetched.
-- Timeout replies now report Logic's CPU twice (#1565).
+- `logic://transport/state` and tempo reads, and the background Mixer read, no longer stall on a large table in Logic's window (#1565).
+- `read_timing.ax_walks` names why a census pass stopped (`abort`: attribute, AX status or malformed shape, role, subrole, depth, step), and `LogicProMCP --probe-control-bar-census` runs each Control Bar census pass once, read-only, and prints where it stopped with the element's path.
+- `tracks.mute` and `tracks.solo` now work while an input source that is not ASCII-capable, such as 2-Set Korean, is selected.
+- When every channel fails, the reply's `hint` now comes from the channel that actually tried.
+- The server now exits when its client goes away (#1565).
 <!-- release-notes:end -->
 
 ## Known limitations

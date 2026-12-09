@@ -36,7 +36,7 @@ enum ServerCatalog {
         toolWithOutputSchema(AudioDispatcher.tool, outputSchema: genericObjectOutputSchema()),
         toolWithOutputSchema(SystemDispatcher.tool, outputSchema: genericObjectOutputSchema()),
         toolWithOutputSchema(PluginsDispatcher.tool, outputSchema: honestContractOutputSchema()),
-    ]
+    ].map { CommandSchemaProjection.annotated($0) }
 
     /// O(1) membership set for the registered tool names — used by the
     /// protocol-boundary validation to reject an unknown `tools/call` name.
@@ -843,10 +843,12 @@ actor LogicProServer {
         command: String,
         dialogPresent: @Sendable () -> Bool
     ) -> CallTool.Result? {
-        guard needsSharedPreWriteDialogCheck(tool: tool, command: command), dialogPresent() else { return nil }
+        guard needsSharedPreWriteDialogCheck(tool: tool, command: command) else { return nil }
+        let (blocked, census) = DialogGate.run(dialogPresent)
+        guard blocked else { return nil }
         let operation = OperationRegistry.spec(tool: tool, command: command)?.id.rawValue
             ?? operationName(tool: tool, command: command)
-        return blockingLogicDialogResult(operation: operation)
+        return DialogGate.refusal(operation: operation, census: census)
     }
 
     /// Per-command server-side deadline in seconds. Set far above each

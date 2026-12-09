@@ -18,16 +18,19 @@ PACKAGE_FILES = [
     "LogicProMCP",
     "LogicProMCP-macOS-universal.tar.gz",
     "LogicProMCP-macOS-arm64.tar.gz",
+    "LogicProMCP.mcpb",
     "RELEASE-METADATA.json",
     "SHA256SUMS.txt",
     "release-artifacts.sha256",
 ]
-PUBLIC_ASSETS = PACKAGE_FILES[:5]
+PUBLIC_ASSETS = PACKAGE_FILES[:6]
 INNER_FILES = [
     "LogicProMCP-macOS-universal.tar.gz",
     "LogicProMCP-macOS-arm64.tar.gz",
     "LogicProMCP",
+    "LogicProMCP.mcpb",
 ]
+SIGNING_MODES = {"adhoc", "self-signed"}
 ARCHIVE_MEMBERS = [
     "LogicProMCP",
     "docs/SETUP.md",
@@ -299,6 +302,28 @@ def verify_archive(path, loose_binary):
         raise VerificationError(f"invalid release archive {path}: {error}") from error
 
 
+def verify_bundle(path, loose_binary, version):
+    """The Claude Desktop bundle carries the candidate binary and names the candidate version."""
+    regular_file(path, "Claude Desktop bundle")
+    try:
+        with zipfile.ZipFile(path) as bundle:
+            names = bundle.namelist()
+            require(len(names) == len(set(names)), "bundle contains duplicate members")
+            for name in names:
+                pure = PurePosixPath(name)
+                require(not pure.is_absolute() and ".." not in pure.parts, f"unsafe bundle member: {name}")
+            manifest = json.loads(bundle.read("manifest.json"), object_pairs_hook=strict_object)
+            require(isinstance(manifest, dict), "bundle manifest must be an object")
+            require(manifest.get("version") == version.lstrip("v"), "bundle manifest version mismatch")
+            entry = manifest.get("server", {}).get("entry_point")
+            require(entry == "server/LogicProMCP", "bundle entry point mismatch")
+            require(bundle.read(entry) == loose_binary, "bundle executable differs from candidate bytes")
+            mode = (bundle.getinfo(entry).external_attr >> 16) & 0o777
+            require(mode & 0o111 == 0o111, "bundle executable is not executable")
+    except (OSError, KeyError, ValueError, zipfile.BadZipFile) as error:
+        raise VerificationError(f"invalid Claude Desktop bundle {path}: {error}") from error
+
+
 def command_package(args):
     root = Path(args.directory)
     require(root.is_dir() and not root.is_symlink(), "candidate package directory is invalid")
@@ -315,7 +340,7 @@ def command_package(args):
             "release metadata keys mismatch")
     require(metadata["version"] == args.version, "release metadata version mismatch")
     require(metadata["source_sha"] == args.source_sha, "release metadata source SHA mismatch")
-    require(metadata["signing"] == "unsigned", "release metadata signing mode mismatch")
+    require(metadata["signing"] in SIGNING_MODES, "release metadata signing mode mismatch")
     architectures = metadata["architectures"]
     require(isinstance(architectures, list) and len(architectures) == 2 and
             set(architectures) == {"arm64", "x86_64"}, "release architectures mismatch")
@@ -333,6 +358,7 @@ def command_package(args):
     loose_binary = (root / "LogicProMCP").read_bytes()
     verify_archive(root / "LogicProMCP-macOS-universal.tar.gz", loose_binary)
     verify_archive(root / "LogicProMCP-macOS-arm64.tar.gz", loose_binary)
+    verify_bundle(root / "LogicProMCP.mcpb", loose_binary, args.version)
     print(json.dumps({
         "manifest_sha256": manifest_digest,
         "source_sha": args.source_sha,

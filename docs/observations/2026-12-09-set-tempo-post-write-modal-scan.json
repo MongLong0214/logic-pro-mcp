@@ -1,0 +1,55 @@
+{
+ "schema": 3,
+ "id": "2026-12-09-set-tempo-post-write-modal-scan",
+ "date": "2026-12-09",
+ "subject": "Post-write modal scan of transport.set_tempo on Logic 13 is intermittently incomplete",
+ "question": "Does the modal scan taken right after a set_tempo slider write sometimes come back incomplete with no blocker present, and does a bounded rescan of an incomplete scan give State A on every call?",
+ "verdict": "works",
+ "issues": [],
+ "surface": "arrange.transport",
+ "host": {
+  "app": "Logic Pro",
+  "version": "13.0",
+  "build": "7801",
+  "locale": "ko-KR",
+  "os": "macOS 26.3 (25D125)"
+ },
+ "reverify": {
+  "kind": "harness",
+  "command": "python3 Scripts/observations/set-tempo-repeat.py <LogicProMCP> out.json 16 97 120",
+  "expected": "With a disposable QualFixtureR11 copy in front, 16 of 16 calls return State A via slider. Run it inside a GUI session through logic-run.sh.",
+  "cost": "A disposable fixture copy closed without saving; under a minute per run."
+ },
+ "depends": [
+  "Sources/LogicProMCP/Channels/AccessibilityChannel+Transport.swift:AccessibilityChannel.observeTempoModalAfterWrite",
+  "Sources/LogicProMCP/Channels/AccessibilityChannel+Transport.swift:AccessibilityChannel.defaultSetTempo"
+ ],
+ "evidence": [
+  "evidence/2026-12-09-set-tempo-post-write-modal-scan.runs.json",
+  "evidence/2026-12-09-set-tempo-post-write-modal-scan.fix.json"
+ ],
+ "method": "QualFixtureR11 copied with ditto and opened with open -a; logic_transport set_tempo alternating 97 and 120, 16 calls per run, driven by a real MCP client over stdio inside the Aqua tmux through logic-run.sh. Binaries: origin/main product as the v3.20.3 release binary (sha256 ac3cb9409fdd14e4fbb78733ac4532fe625aa9d011a45c62f257af3d4e4ac5e3), the #1701 merge candidate 21fd5209 (sha256 bfe80126d40d5f81264fc9fe62261a7ba320d66f0a1f751f492884710b896acb), this branch's first release build (sha256 28b718c3e3cacc2245fa1377bcd2bdef40a651edfee25cf60944a252845d9914), and its release build after review (sha256 863ef164ed322ff87fe95ba24d940ce20df38fc7e93dce5d76f49f3356d78741), the latter through Scripts/observations/set-tempo-repeat.py.",
+ "observations": [
+  {
+   "what": "origin/main, 32 calls over two sessions",
+   "result": "29 State A; 3 State C readback_lost_after_write with blocking_modal unreadable_modal_scan, blocker_scan_before_write complete and blocker_present_before_write false"
+  },
+  {
+   "what": "#1701 candidate 21fd5209 (no product source difference from origin/main), 16 calls",
+   "result": "16 State A"
+  },
+  {
+   "what": "this branch after review, 16 calls through the harness",
+   "result": "16 State A via slider"
+  }
+ ],
+ "conclusion": "On origin/main, 3 of 32 set_tempo calls were refused with readback_lost_after_write and blocking_modal unreadable_modal_scan, each with a complete pre-write scan that saw no blocker and an unreadable post-write scan. With rescans of an incomplete post-write scan, this branch returned State A via slider in 16 of 16 calls.",
+ "limits": [
+  "One Logic 13.0 build 7801 host, ko-KR, one fixture. The failing AX source was not identified; the response now reports unreadable_reason so a later failure names it.",
+  "16 calls on the fix cannot rule out a rarer failure that outlasts 450 ms; such a call still refuses with unreadable_modal_scan."
+ ],
+ "supersedes": null,
+ "canon_not_applicable": {
+  "reason": "This record measures whether the post-write modal scan completes. It adds no Apple label vocabulary and claims no string-corpus value."
+ }
+}

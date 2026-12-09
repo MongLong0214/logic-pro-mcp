@@ -53,6 +53,7 @@ that key describes the control the change is about. That is the same trust bound
 say what the value is used FOR in a form a machine can check against the code. `used_for` is
 required and read by a person.
 """
+import functools
 import glob
 import importlib.util
 import json
@@ -1989,16 +1990,36 @@ _DERIVED_FROM_SITE = {}
 
 
 def _is_derived_from(rel: str, ref_text: str) -> bool:
-    """Whether this reference appears in that file only as the value of a `derivedFrom:` field."""
+    """Whether every occurrence of this reference in that file is a row of a LabelSet declaration.
+
+    The rows are the ones `check-labelsets-are-derived.py` itself parses and checks per locale --
+    `derivedFrom` and each `alsoDerivedFrom` -- read from the one policy file it checks. A comment
+    or a second, undeclared use of the same reference is not exempt (#1602 review): a file-wide
+    regex let an HTML comment grant the exemption.
+    """
+    policy = os.path.relpath(_derived_guard().SWIFT, REPO)
+    if rel != policy:
+        return False
     if rel not in _DERIVED_FROM_SITE:
-        try:
-            with open(os.path.join(REPO, rel), encoding="utf-8", errors="replace") as handle:
-                body = handle.read()
-        except OSError:
-            body = ""
-        _DERIVED_FROM_SITE[rel] = set(
-            re.findall(r'derivedFrom:\s*"([^"]*)"', body))
-    return ref_text in _DERIVED_FROM_SITE[rel]
+        with open(os.path.join(REPO, rel), encoding="utf-8", errors="replace") as handle:
+            body = handle.read()
+        declared = {}
+        for _name, _members, refs, _orphaned in _derived_guard().derivations(body):
+            for ref in refs:
+                declared[ref] = declared.get(ref, 0) + 1
+        _DERIVED_FROM_SITE[rel] = (body, declared)
+    body, declared = _DERIVED_FROM_SITE[rel]
+    return declared.get(ref_text, 0) > 0 and body.count(ref_text) == declared[ref_text]
+
+
+@functools.lru_cache(maxsize=None)
+def _derived_guard():
+    spec = importlib.util.spec_from_file_location(
+        "labelsets_derived_for_citations",
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "check-labelsets-are-derived.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def _citation_bears_on(references, body: str, changed_paths) -> bool:
@@ -2057,10 +2078,16 @@ def _quotes_the_value(folded_body: str, ref, committed: str) -> bool:
                 if (ref.locale, canon.short_digest(candidate)) in pinned:
                     return True
         return False
-    for line in folded_body.splitlines():
+    lines = folded_body.splitlines()
+    for line in lines:
         for candidate in _quote_candidates(line):
             if canon.short_digest(candidate) == committed:
                 return True
+    # #1602: Apple ships two-line rows (`System Overload\n<body>`). Such a value can only be quoted
+    # on two consecutive lines, so each pair is also a candidate, compared whole by digest.
+    for first, second in zip(lines, lines[1:]):
+        if canon.short_digest(first.strip() + "\n" + second.strip()) == committed:
+            return True
     return False
 
 

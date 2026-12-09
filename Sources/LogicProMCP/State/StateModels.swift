@@ -199,6 +199,8 @@ struct ChannelStripState: Sendable, Codable {
     /// decoded or unread scalar values cannot protect an approved routing footprint.
     var volumeReadback: ScalarReadback? = nil
     var panReadback: ScalarReadback? = nil
+    /// Which pan knob the strip carries (#1571). Nil is not read (legacy/MCU data).
+    var panModeObservation: PanModeObservation? = nil
     /// The strip's sends, when they have been READ (#291).
     ///
     /// This was `[SendState] = []`, so every strip of every project serialised `"sends": []` — and
@@ -250,6 +252,7 @@ struct ChannelStripState: Sendable, Codable {
         case inputObservation = "input_observation"
         case outputObservation = "output_observation"
         case typeLabelObservation = "observed_type_label"
+        case panModeObservation = "pan_mode"
         case pluginsSource = "plugins_source"
         case pluginsReadError = "plugins_read_error"
     }
@@ -287,6 +290,56 @@ enum OutputSlotObservationState: String, Sendable, Codable {
     case observedDestination = "observed_destination"
     case noSlot = "no_slot"
     case unreadable
+}
+
+/// What the strip's pan control was seen to be (#1571). `pan` is unchanged; this says which knob
+/// that number came from. Identified only from Logic's own locale-invariant AX descriptions,
+/// measured on Logic 13.0: the readout child of a Pan/Balance knob reads `knob readout`, a
+/// Stereo Pan knob's reads `panner readout`, and a Binaural panner is an `AXLayoutArea`
+/// described `pan` in place of the slider.
+enum PanModeObservationState: String, Sendable, Codable {
+    case observed
+    /// A pan control was read but is none of the measured shapes.
+    case unrecognized
+    /// The complete slider census proved no pan control and no Binaural panner (e.g. Master).
+    case noControl = "no_control"
+    /// A read failed, or the census was incomplete. Not the same as absent.
+    case unreadable
+}
+
+struct PanModeObservation: Sendable, Codable, Equatable {
+    static let panBalance = "pan_balance"
+    static let stereoPan = "stereo_pan"
+    static let binaural = "binaural"
+    /// Logic's Mixer knob exposes only the position (AXValue -64...+63); no attribute carries the
+    /// Stereo Pan spread or handle positions (Logic 13.0). Never inferred from `pan`.
+    static let spreadNotExposed = "spread_not_exposed_by_accessibility"
+
+    let state: PanModeObservationState
+    /// `pan_balance`, `stereo_pan` or `binaural` when `state` is `observed`.
+    let mode: String?
+
+    init(state: PanModeObservationState, mode: String? = nil) {
+        self.state = state; self.mode = mode
+    }
+
+    enum CodingKeys: String, CodingKey { case state, mode, spread, spreadReason = "spread_reason" }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(state, forKey: .state)
+        try c.encodeIfPresent(mode, forKey: .mode)
+        if mode == Self.stereoPan {
+            try c.encodeNil(forKey: .spread)
+            try c.encode(Self.spreadNotExposed, forKey: .spreadReason)
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        state = try c.decode(PanModeObservationState.self, forKey: .state)
+        mode = try c.decodeIfPresent(String.self, forKey: .mode)
+    }
 }
 
 /// A local output-slot observation, not a routing endpoint or edge.
