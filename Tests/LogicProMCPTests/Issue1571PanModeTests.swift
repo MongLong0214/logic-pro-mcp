@@ -153,6 +153,16 @@ struct Issue1571PanModeTests {
         #expect(classify(b, s) == .init(state: .unreadable))
     }
 
+    /// ROUND1-ESCAPE: a Binaural area whose AXRole reads empty must not let the Balance knob win.
+    @Test("an empty role beside a visible panner is unreadable")
+    func emptyRoleBesidePanner() {
+        let b = FakeAXRuntimeBuilder()
+        let pan = slider(b, 15881, description: "Balance", readout: "knob readout")
+        let a = area(b, 15883, description: "pan")
+        b.setAttribute(a, kAXRoleAttribute as String, "")
+        #expect(classify(b, strip(b, 15880, [pan, a])) == .init(state: .unreadable))
+    }
+
     @Test("an unfamiliar graphic panner or readout is unrecognized, never no_control")
     func unfamiliarPanner() {
         let b = FakeAXRuntimeBuilder()

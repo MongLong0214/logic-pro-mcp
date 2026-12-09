@@ -2238,7 +2238,8 @@ extension AXLogicProElements {
                     return .init(state: .unreadable)
                 }
             }
-            guard case .value(let role?) = string(visit.element, kAXRoleAttribute as String) else {
+            // An empty role is a possible competing panner, as in `completelyReadSliders`.
+            guard case .value(let role?) = string(visit.element, kAXRoleAttribute as String), !role.isEmpty else {
                 return .init(state: .unreadable)
             }
             if role == kAXSliderRole as String {
