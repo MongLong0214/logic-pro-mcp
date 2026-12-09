@@ -634,6 +634,8 @@ enum MainEntrypoint {
                      AXLocalePolicy.trackSoloButton.labels),
                     ("AXLogicProElements.findTrackArmButton",
                      AXLocalePolicy.trackRecordEnableCheckbox.labels),
+                    ("AXLogicProElements.inputMonitoringControl",
+                     AXLocalePolicy.trackInputMonitoringButton.labels),
                 ] {
                     // Still the product's own predicate — `trackToggleCandidates` resolves through
                     // the selector atlas now, and this calls it rather than a copy, which is the

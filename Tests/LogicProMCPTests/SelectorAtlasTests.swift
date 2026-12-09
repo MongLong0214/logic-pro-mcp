@@ -648,6 +648,8 @@ struct Issue290SnapshotRedactionTests {
         "logic-12.x-desktop-ko-window.json",
         "logic-12.x-desktop-ko-control-bar.json",
         "logic-12.x-desktop-en-control-bar.json",
+        "logic-13.0-desktop-ko-track-headers.json",
+        "logic-13.0-desktop-en-track-headers.json",
     ]
 
     static func fixtureURL(_ name: String) -> URL {
@@ -785,7 +787,7 @@ struct Issue290AtlasDiffTests {
 
     @Test("a baseline against itself is stable, and reusable only once every selector is covered")
     func identicalBaselinesAreStable() throws {
-        let rail = try baseline()
+        let rail = try logic13Rail()
         let drifts = AtlasDiff.between(baseline: rail, current: rail)
         #expect(!drifts.isEmpty)
         #expect(drifts.allSatisfy { $0.status == .stable })
@@ -960,7 +962,7 @@ struct Issue290AtlasDiffTests {
         #expect(scored >= 0.6, ".controlBar scored \(scored), below its own threshold")
         #expect(!AtlasDiff.uncovered(baseline: bar, current: bar).contains(.controlBar))
 
-        let rail = try baseline()
+        let rail = try logic13Rail()
         let unmeasured = AtlasDiff.uncovered(baseline: rail, current: rail)
             .intersection(AtlasDiff.uncovered(baseline: bar, current: bar))
         #expect(AtlasDiff.verdict(baselines: [(rail, rail), (bar, bar)]) == .reuseFull,
@@ -968,6 +970,42 @@ struct Issue290AtlasDiffTests {
 
         // And the rail alone still is not enough, or the union above proved nothing.
         #expect(AtlasDiff.verdict(baselines: [(rail, rail)]) == .failClosedMutation)
+    }
+
+    /// Logic 13.0 track headers (ko, and en alongside), captured live 2026-12-09 with `--ax-snapshot`. The 12.x
+    /// baselines predate the Input Monitoring checkbox, so only this one can cover it.
+    private func logic13Rail() throws -> AXSnapshot.Document {
+        try load("logic-13.0-desktop-ko-track-headers.json")
+    }
+
+    @Test("the Logic 13 rail covers Input Monitoring, and losing only its labels refuses full reuse")
+    func inputMonitoringIsMeasuredAndItsLossRefusesFullReuse() throws {
+        let rail = try logic13Rail()
+        let bar = try controlBarBaseline()
+        #expect(!AtlasDiff.uncovered(baseline: rail, current: rail)
+                    .contains(.trackHeaderInputMonitoringToggle))
+        #expect(AtlasDiff.verdict(baselines: [(rail, rail), (bar, bar)]) == .reuseFull)
+
+        // Every other selector untouched; only the monitoring checkbox descriptions renamed.
+        let json = try String(contentsOf: Issue290SnapshotRedactionTests.fixtureURL(
+            "logic-13.0-desktop-ko-track-headers.json"), encoding: .utf8)
+        #expect(json.contains("\"입력 모니터링\""))
+        let renamed = try JSONDecoder().decode(AXSnapshot.Document.self, from: Data(
+            json.replacingOccurrences(of: "\"입력 모니터링\"",
+                                      with: "\"len:6 non-latin+space\"").utf8))
+        let moved = AtlasDiff.between(baseline: rail, current: renamed)
+            .filter { $0.status != .stable }.map(\.selectorID)
+        #expect(moved == [.trackHeaderInputMonitoringToggle])
+        #expect(AtlasDiff.verdict(baselines: [(rail, renamed), (bar, bar)]) != .reuseFull)
+        let outcome = AtlasQualification.outcome(armed: true, pairs: [
+            .init(scope: rail.scope, baseline: rail, current: renamed),
+            .init(scope: bar.scope, baseline: bar, current: bar),
+        ])
+        guard case let .diffed(verdict, _, _, _) = outcome else {
+            Issue.record("expected a diffed outcome, got \(outcome)")
+            return
+        }
+        #expect(verdict != .reuseFull)
     }
 
     @Test("the control bar is covered in both languages, and the pair is not drift")

@@ -25,6 +25,7 @@ enum AtlasDiff {
             AXLogicProElements.toggleSelector(labels: AXLocalePolicy.trackMuteButton.labels),
             AXLogicProElements.toggleSelector(labels: AXLocalePolicy.trackSoloButton.labels),
             AXLogicProElements.toggleSelector(labels: AXLocalePolicy.trackRecordEnableCheckbox.labels),
+            AXLogicProElements.toggleSelector(labels: AXLocalePolicy.trackInputMonitoringButton.labels),
         ]
     }
 

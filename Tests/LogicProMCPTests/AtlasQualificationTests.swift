@@ -20,7 +20,7 @@ struct AtlasQualificationTests {
     }
 
     private func pairs() throws -> [AtlasQualification.Pair] {
-        let rail = try fixture("logic-12.x-desktop-ko-track-headers.json")
+        let rail = try fixture("logic-13.0-desktop-ko-track-headers.json")
         let bar = try fixture("logic-12.x-desktop-ko-control-bar.json")
         return [
             AtlasQualification.Pair(scope: rail.scope, baseline: rail, current: rail),
@@ -70,7 +70,7 @@ struct AtlasQualificationTests {
         // Driven by removing the label from the tree, not by editing an expected verdict. Every
         // alias, because `fader` is one of them and stripping only `volume` leaves the selector
         // resolving — a mutation that cannot be seen is not a control.
-        let rail = try fixture("logic-12.x-desktop-ko-track-headers.json")
+        let rail = try fixture("logic-13.0-desktop-ko-track-headers.json")
         var text = String(decoding: try JSONEncoder().encode(rail), as: UTF8.self)
         for alias in AXLocalePolicy.sliderVolumeHint.labels {
             text = text.replacingOccurrences(
