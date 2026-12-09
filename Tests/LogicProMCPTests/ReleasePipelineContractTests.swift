@@ -69,7 +69,7 @@ import Testing
     #expect(gate.contains("QUALIFICATION_ROOT=\"${2:-$TRUSTED_ROOT}\""))
     #expect(gate.contains("cd \"$QUALIFICATION_ROOT\""))
     #expect(!gate.contains("swift build -c release"))
-    let inventory = try #require(gate.range(of: "test_inventory=\"$(swift test list)\""))
+    let inventory = try #require(gate.range(of: "test_inventory=\"$(swift test list $LPM_SWIFT_TEST_BUILD_FLAGS)\""))
     let stage = try #require(gate.range(of: "cp \"$CANDIDATE\" .build/release/LogicProMCP"))
     let logic = try #require(gate.range(of: "if ! pgrep -xq \"Logic Pro\"; then"))
     let permission = try #require(gate.range(of: ".build/release/LogicProMCP --check-permissions"))
@@ -123,7 +123,7 @@ import Testing
         let commandRange = try #require(gate.range(of: command, range: boundary..<gate.endIndex))
         boundary = commandRange.upperBound
     }
-    let inventory = try #require(gate.range(of: "test_inventory=\"$(swift test list)\""))
+    let inventory = try #require(gate.range(of: "test_inventory=\"$(swift test list $LPM_SWIFT_TEST_BUILD_FLAGS)\""))
     let stage = try #require(gate.range(of: "cp \"$CANDIDATE\" .build/release/LogicProMCP"))
     #expect(boundary < inventory.lowerBound)
     #expect(boundary < stage.lowerBound)
