@@ -229,26 +229,75 @@ extension Issue1694InsertBypassTests {
         #expect(refused == nil)
     }
 
-    /// BYP-02: an insert row whose bypass toggle is hidden is not skipped; it still carries the
-    /// slot's open control, so the reading is refused rather than renumbering later slots onto it.
-    @Test func byp02RowWithHiddenBypassRefusesTheWholeReading() async throws {
+    /// BYP-02 / IBV-01: an insert row whose bypass toggle is hidden and whose Open label is only in
+    /// AXTitle is unresolved, so the whole reading is refused and nothing is pressed.
+    @Test func byp02TitleOnlyHiddenRowRefusesWithZeroPresses() async throws {
         let fx = try Issue291InputAssignmentTests.Fixture()
         let held = try await Self.physicalMixerReference(fx)
         let binding = try #require(await held.registry.resolve(.init(rawValue: held.reference))?.physicalMixerStrip)
-        let row = fx.f.b.element(1_694_010), open = fx.f.b.element(1_694_011), list = fx.f.b.element(1_694_012)
+        let row = fx.f.b.element(1_694_010), open = fx.f.b.element(1_694_011)
         fx.f.b.setAttribute(row, kAXRoleAttribute as String, kAXGroupRole as String)
-        fx.f.b.setAttribute(row, kAXDescriptionAttribute as String, "Compressor")
-        for (button, label) in [(open, "open"), (list, "list")] {
-            fx.f.b.setAttribute(button, kAXRoleAttribute as String, kAXButtonRole as String)
-            fx.f.b.setAttribute(button, kAXDescriptionAttribute as String, label)
-        }
-        fx.f.b.setChildren(row, [open, list])
+        fx.f.b.setAttribute(open, kAXRoleAttribute as String, kAXButtonRole as String)
+        fx.f.b.setAttribute(open, kAXTitleAttribute as String, "open")
+        fx.f.b.setChildren(row, [open])
         let children = fx.f.b.makeAXRuntime().children(binding.strip)
         fx.f.b.setChildren(binding.strip, [row] + children)
         let refused = AXMixerStripBinding.$current.withValue(binding) {
             AccessibilityChannel.readInsertBypass(slot: 0, runtime: fx.f.logic)
         }
         #expect(refused == nil)
+        var presses = 0
+        let result = await AXMixerStripBinding.$current.withValue(binding) {
+            await AccessibilityChannel.insertBypassVerified(params: ["slot": "0", "bypassed": "true"],
+                runtime: fx.f.logic, press: { _ in presses += 1; return true }, transportStopped: { true })
+        }
+        guard case .error = result else { Issue.record("expected State C"); return }
+        #expect(presses == 0)
+    }
+
+    /// IBV-01: an assigned send group carries a bypass toggle and a list button like an insert row,
+    /// but the send census identifies it, so it does not make the strip unresolved.
+    @Test func ibv01AssignedSendGroupIsIdentifiedNotUnresolved() {
+        let b = FakeAXRuntimeBuilder()
+        let send = b.element(1_694_020), bypass = b.element(1_694_021), list = b.element(1_694_022)
+        b.setAttribute(send, kAXRoleAttribute as String, kAXGroupRole as String)
+        b.setAttribute(bypass, kAXRoleAttribute as String, kAXCheckBoxRole as String)
+        b.setAttribute(bypass, kAXDescriptionAttribute as String, "bypass")
+        b.setAttribute(list, kAXRoleAttribute as String, kAXButtonRole as String)
+        b.setAttribute(list, kAXDescriptionAttribute as String, "list")
+        b.setChildren(send, [bypass, list])
+        let runtime = b.makeAXRuntime()
+        #expect(!AccessibilityChannel.hasUnresolvedInsertRow(children: [send], inserts: [], sendGroups: [send], runtime: runtime))
+        #expect(AccessibilityChannel.hasUnresolvedInsertRow(children: [send], inserts: [], sendGroups: [], runtime: runtime))
+    }
+
+    /// IBV-02: a timeout that wins during the final transport read forbids the press.
+    @Test func ibv02DeadlineWinningBeforeThePressMeansZeroPresses() async {
+        final class Race: @unchecked Sendable { var timedOut = false }
+        let strip = Strip(), race = Race()
+        var transportReads = 0
+        let context = OperationTraceContext(claimDeadlineEffect: { _ in !race.timedOut })
+        let body = await OperationTraceContext.$current.withValue(context) {
+            await call(strip, stopped: { transportReads += 1; if transportReads == 2 { race.timedOut = true }; return true })
+        }
+        #expect(transportReads == 2)
+        #expect(state(body) == "C")
+        #expect(flag(body, "write_attempted") == "false")
+        #expect(strip.presses.isEmpty)
+    }
+
+    /// IBV-03: a peer that changes between the after-read and its confirmation is not State A.
+    @Test func ibv03PeerChangingAfterTheTargetSampleIsStateB() async {
+        let strip = Strip()
+        var reads = 0
+        let body = await call(strip, read: { slot in
+            reads += 1
+            if reads == 4 { strip.bypassed[0] = true }
+            return strip.read(slot)
+        })
+        #expect(state(body) == "B")
+        #expect(flag(body, "other_slots_sends_and_io_unchanged") == "false")
+        #expect(strip.presses == [2])
     }
 
     /// BYP-R01: an unread peer bypass does not turn a verified no-op on the target into State C.
