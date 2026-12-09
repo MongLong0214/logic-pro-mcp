@@ -669,38 +669,40 @@ struct TrackDispatcher: OperationTraceDispatching {
             case .failure(let result):
                 return result
             }
+            // Every outcome from here on, the live-read refusals included, is traced.
+            let traceID = await startTraceIfEnabled(command: command)
             // #1697/#1704: the disarm sweep runs BEFORE the target arm, so everything it decides
             // is read from Logic right before the first write, not from the poller's cache. A
             // cache one poll old let a refused request disarm a track (measured on Logic 13:
             // `arm_only {index: 99}` refused and the armed row 1 read back disarmed), skipped a
             // track armed after the poll, and refused a track added after it.
             guard let inventory = liveTrackArms?(), !inventory.isEmpty else {
-                return toolStateCResult(
+                return await finalizeTrace(toolStateCResult(
                     .readbackUnavailable,
                     hint: "arm_only could not read the Arrange track list, so the target was not "
                         + "checked; nothing was disarmed",
                     extras: ["operation": "track.arm_only", "write_attempted": false]
-                )
+                ), traceID: traceID)
             }
             guard index < inventory.count else {
-                return toolInvalidParamsResult(
+                return await finalizeTrace(toolInvalidParamsResult(
                     "arm_only target index \(index) is not a track in the project "
                         + "(\(inventory.count) tracks); nothing was disarmed",
                     extras: ["operation": "track.arm_only", "write_attempted": false]
-                )
+                ), traceID: traceID)
             }
             guard let targetName = inventory[index].name else {
-                return toolStateCResult(
+                return await finalizeTrace(toolStateCResult(
                     .readbackUnavailable,
                     hint: "arm_only could not read the target row \(index); nothing was disarmed",
                     extras: ["operation": "track.arm_only", "write_attempted": false]
-                )
+                ), traceID: traceID)
             }
             // A target_ref names a track, not a row: the row must still carry that track's name.
             if let resolvedBinding, resolvedBinding.kind == .track,
                !targetName.utf8.elementsEqual(resolvedBinding.descriptor.trackName.utf8) {
-                return TargetRefResolver.staleTargetReferenceResult(
-                    params["target_ref"]?.stringValue, operation: "track.arm_only")
+                return await finalizeTrace(TargetRefResolver.staleTargetReferenceResult(
+                    params["target_ref"]?.stringValue, operation: "track.arm_only"), traceID: traceID)
             }
             // The sweep decides from these live values. A row whose name or arm state did not
             // read is never sent a disarm and keeps the result out of State A (unverifiedDisarm).
@@ -709,7 +711,6 @@ struct TrackDispatcher: OperationTraceDispatching {
                 track.isArmed = row.name == nil ? nil : row.isArmed
                 return track
             }
-            let traceID = await startTraceIfEnabled(command: command)
             // #389: arm_only's write is the whole disarm-sweep + target-arm
             // sequence, so ONE arm scope spans it — the once-commit bit puts the
             // boundary on whichever of those routes dispatches a channel first
