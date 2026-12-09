@@ -107,10 +107,13 @@ import Testing
     #expect(packageScript.contains("Scripts/logic_bounce_ui.py"))
     #expect(packageScript.contains("Scripts/logic_ui_jxa.py"))
     #expect(packageScript.contains("Scripts/logic_input_source.py"))
-    #expect(packageScript.contains("rm -f LogicProMCP-macOS-universal.tar.gz LogicProMCP-macOS-arm64.tar.gz SHA256SUMS.txt RELEASE-METADATA.json"))
+    #expect(packageScript.contains("rm -f LogicProMCP-macOS-universal.tar.gz LogicProMCP-macOS-arm64.tar.gz LogicProMCP.mcpb SHA256SUMS.txt RELEASE-METADATA.json"))
     #expect(packageScript.contains("binary_file=\"$binary_dir/$binary_name\""))
-    #expect(packageScript.contains("\"signing\": \"unsigned\""))
-    for forbidden in ["codesign", "spctl", "notarytool", "APPLE_NOTARY", "MACOS_CERT"] {
+    // The signing mode is read from the binary's own signature (2026-12-08: project certificate,
+    // Scripts/release-sign.sh), never asserted. Nothing claims notarization, which this project does not do.
+    #expect(packageScript.contains("\"signing\": signing"))
+    #expect(packageScript.contains("codesign --verify --strict --all-architectures \"$binary_file\""))
+    for forbidden in ["spctl", "notarytool", "APPLE_NOTARY", "MACOS_CERT"] {
         #expect(!workflow.contains(forbidden), "release workflow contains \(forbidden)")
         #expect(!packageScript.contains(forbidden), "package script contains \(forbidden)")
     }

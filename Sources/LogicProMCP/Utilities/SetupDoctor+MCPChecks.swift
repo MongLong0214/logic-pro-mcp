@@ -203,6 +203,7 @@ extension SetupDoctor {
                 skipReason: .clientNotSelected
             )
         }
+        if let bundle = bundledDesktopRegistrationCheck() { return bundle }
         switch runtime.readClaudeDesktopRegistration() {
         case .registered:
             return check(
