@@ -324,14 +324,14 @@ struct TransportDispatcher: OperationTraceDispatching {
             )))
         }
 
-        // #1692: a wind the MCU buttons started is ended by that surface's Stop button first. Its
-        // answer is kept and reported; it is not proof of anything, the readback below is.
-        let mcuStop = WindStopResultBox()
-        let writeResult = await withWriteBoundaryArmed(traceID) {
-            if winding { mcuStop.result = await router.route(operation: "transport.stop_wind") }
-            return await router.route(operation: "transport.stop")
+        if winding {
+            return await verifiedWindStopResult(router: router, cache: cache, sleep: sleep,
+                                                traceID: traceID, windState: windState)
         }
-        let mcuStopResult = mcuStop.result
+
+        let writeResult = await withWriteBoundaryArmed(traceID) {
+            await router.route(operation: "transport.stop")
+        }
         guard writeResult.isSuccess else {
             return toolTextResult(writeResult)
         }
@@ -358,30 +358,6 @@ struct TransportDispatcher: OperationTraceDispatching {
             )
 
             if liveState.isPlaying == false, liveState.isRecording == false {
-                // #1692: Play reads off during a wind too, so after one the playhead must also
-                // hold still across a second read before stop is State A.
-                if winding {
-                    await sleep(400_000_000)
-                    let again = await ResourceHandlers.readLiveTransportState(router: router).state
-                    var extras = observedExtras
-                    extras["wind_was_active"] = true
-                    extras["position_held"] = again?.positionReadback?.value
-                    if let mcuStopResult {
-                        extras["mcu_stop_result"] = jsonValue(from: mcuStopResult.message)
-                        extras["mcu_stop_sent"] = mcuStopResult.isSuccess
-                    }
-                    // Both samples must read stopped AND show the same playhead; a second sample
-                    // with Play or Record on is not a stop.
-                    guard let first = liveState.positionReadback?.value,
-                          let again, again.isPlaying == false, again.isRecording == false,
-                          let second = again.positionReadback?.value, first == second else {
-                        return toolTextResult(HonestContract.encodeStateB(
-                            reason: .readbackMismatch, extras: extras
-                        ), isError: true)
-                    }
-                    await windState.clear()
-                    return toolTextResult(HonestContract.encodeStateA(extras: extras))
-                }
                 return toolTextResult(HonestContract.encodeStateA(extras: observedExtras))
             }
 
@@ -427,6 +403,92 @@ struct TransportDispatcher: OperationTraceDispatching {
             hint: "transport.stop executed, but live transport state still reports playback or recording after 12 automatic readback attempts; this MCP request terminated.",
             extras: observedExtras
         ), isError: true)
+    }
+
+    /// #1692 stop after a wind this server started. A wind reads Play off while the playhead
+    /// moves, and Logic's ordinary Stop on an already-stopped transport jumps the playhead to the
+    /// project start or cycle locator. So the MCU Stop goes first and is verified on its own; the
+    /// ordinary Stop is pressed only when two samples prove the playhead is still moving. A pair
+    /// that cannot prove stillness (no tick-resolution readback) keeps the wind pending and
+    /// presses nothing more.
+    private static func verifiedWindStopResult(
+        router: ChannelRouter,
+        cache: StateCache,
+        sleep: @escaping (UInt64) async -> Void,
+        traceID: TraceID?,
+        windState: TransportWindState
+    ) async -> CallTool.Result {
+        let mcuStopResult = await withWriteBoundaryArmed(traceID) {
+            await router.route(operation: "transport.stop_wind")
+        }
+        var extras: [String: Any] = [
+            "operation": "transport.stop",
+            "requested_state": "stopped",
+            "verify_source": "ax_transport_state",
+            "write_attempted": true,
+            "wind_was_active": true,
+            "mcu_stop_result": jsonValue(from: mcuStopResult.message),
+            "mcu_stop_sent": mcuStopResult.isSuccess,
+        ]
+        var motion = await sampleWindMotion(router: router, cache: cache, sleep: sleep, extras: &extras)
+        if motion == .moving {
+            let stopResult = await withWriteBoundaryArmed(traceID) {
+                await router.route(operation: "transport.stop")
+            }
+            extras["transport_stop_sent"] = stopResult.isSuccess
+            extras["write_result"] = jsonValue(from: stopResult.message)
+            guard stopResult.isSuccess else { return toolTextResult(stopResult) }
+            motion = await sampleWindMotion(router: router, cache: cache, sleep: sleep, extras: &extras)
+        } else {
+            extras["transport_stop_sent"] = false
+        }
+        guard motion == .still else {
+            extras["stillness"] = motion == .moving ? "moving" : "unproven"
+            return toolTextResult(HonestContract.encodeStateB(
+                reason: .readbackMismatch, extras: extras
+            ), isError: true)
+        }
+        await windState.clear()
+        return toolTextResult(HonestContract.encodeStateA(extras: extras))
+    }
+
+    private enum WindMotion { case still, moving, unproven }
+
+    /// Longest gap the stillness check waits between its two reads.
+    static let windStillnessMaxGapNanoseconds: UInt64 = 2_500_000_000
+
+    /// Two live reads a gap apart. Still needs both stopped with the same readback, and that
+    /// readback must resolve motion over the gap: all four bar.beat.division.tick components, or
+    /// bar.beat with a gap longer than one beat at the read tempo (a moving transport, played or
+    /// wound, advances at least a beat per beat). Equal bar.beat over a shorter gap is unproven, so
+    /// the wind stays pending. Moving needs the same components on both reads with different
+    /// values, or Play on.
+    private static func sampleWindMotion(
+        router: ChannelRouter,
+        cache: StateCache,
+        sleep: @escaping (UInt64) async -> Void,
+        extras: inout [String: Any]
+    ) async -> WindMotion {
+        let first = await ResourceHandlers.readLiveTransportState(router: router).state
+        let beatNanoseconds = first.flatMap { $0.tempo > 0 ? UInt64(60_000_000_000 / $0.tempo) : nil }
+        let gap = max(400_000_000, beatNanoseconds.map { $0 + $0 / 4 } ?? 0)
+        let beatResolves = beatNanoseconds != nil && gap <= windStillnessMaxGapNanoseconds
+        await sleep(min(gap, windStillnessMaxGapNanoseconds))
+        let second = await ResourceHandlers.readLiveTransportState(router: router).state
+        if let second { await cache.updateTransport(second) }
+        extras["observed_before"] = first.map(transportStateSummary)
+        extras["observed_after"] = second.map(transportStateSummary)
+        extras["position_held"] = second?.positionReadback?.value
+        extras["stillness_gap_ms"] = Int(min(gap, windStillnessMaxGapNanoseconds) / 1_000_000)
+        guard let first, let second else { return .unproven }
+        if first.isPlaying || second.isPlaying { return .moving }
+        if first.isRecording || second.isRecording { return .unproven }
+        guard let a = first.positionReadback, let b = second.positionReadback,
+              !a.observedComponents.isEmpty,
+              a.observedComponents == b.observedComponents else { return .unproven }
+        if a.value != b.value { return .moving }
+        if Set(a.observedComponents) == Set(TransportPositionComponent.allCases) { return .still }
+        return beatResolves && a.observedComponents.contains(.beat) ? .still : .unproven
     }
 
     /// Verified `pause`. Logic's Pause (keypad Period) is a TOGGLE, and it does not turn Play off.
@@ -1294,6 +1356,3 @@ actor TransportWindState {
 }
 
 /// Carries the MCU Stop answer out of the write-boundary closure (one boundary for both presses).
-private final class WindStopResultBox: @unchecked Sendable {
-    var result: ChannelResult?
-}

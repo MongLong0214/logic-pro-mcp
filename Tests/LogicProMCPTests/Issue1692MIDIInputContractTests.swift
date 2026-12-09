@@ -1,3 +1,4 @@
+import ApplicationServices
 import CoreMIDI
 import Foundation
 import MCP
@@ -264,32 +265,108 @@ private final class FailOnce: @unchecked Sendable {
 @Suite("Issue1692 duplicate scope and transport winding") struct Issue1692EditTransportContractTests {
     private typealias Obs = AccessibilityChannel.DuplicateObservation
 
-    @Test func duplicateIsStateAOnlyWhenTheCountGrowsByTheRepeatedRegions() {
-        let before = Obs(regionCount: 3, selectedCount: 1, complete: true)
+    private typealias Key = AccessibilityChannel.DuplicateRegionKey
+    private static let r0 = Key(trackIndex: 0, startBar: 1, endBar: 5)
+    private static let r1 = Key(trackIndex: 1, startBar: 3, endBar: 7)
+    private static let r2 = Key(trackIndex: 2, startBar: 9, endBar: 13)
+
+    private func state(_ r: ChannelResult) -> String? {
+        (try? JSONSerialization.jsonObject(with: Data(r.message.utf8)) as? [String: Any])?["state"] as? String
+    }
+
+    @Test func duplicateIsStateAOnlyWhenEachSourceTrackGainsItsCopies() {
+        let before = Obs(regions: [Self.r0, Self.r1, Self.r2], selected: [Self.r0], complete: true)
+        let copy0 = Key(trackIndex: 0, startBar: 5, endBar: 9)
         let ok = AccessibilityChannel.duplicateVerdict(scope: .selection, before: before, pressedWith: before,
-                                                       after: Obs(regionCount: 4, selectedCount: 1, complete: true))
-        #expect(ok.message.contains("\"state\":\"A\"") || ok.message.contains("\"state\" : \"A\""))
+                                                       after: Obs(regions: before.regions + [copy0], selected: [], complete: true))
+        #expect(state(ok) == "A")
         let short = AccessibilityChannel.duplicateVerdict(scope: .selection, before: before, pressedWith: before,
-                                                          after: Obs(regionCount: 3, selectedCount: 1, complete: true))
+                                                          after: Obs(regions: before.regions, selected: [], complete: true))
         #expect(short.message.contains("readback_mismatch"))
-        let all = Obs(regionCount: 3, selectedCount: 3, complete: true)
+        let all = Obs(regions: before.regions, selected: before.regions, complete: true)
+        let copies = [copy0, Key(trackIndex: 1, startBar: 7, endBar: 11), Key(trackIndex: 2, startBar: 13, endBar: 17)]
         let allOK = AccessibilityChannel.duplicateVerdict(scope: .allRegions, before: before, pressedWith: all,
-                                                          after: Obs(regionCount: 6, selectedCount: 3, complete: true))
-        #expect(allOK.message.contains("\"state\":\"A\""))
+                                                          after: Obs(regions: before.regions + copies, selected: [], complete: true))
+        #expect(state(allOK) == "A")
         let partial = AccessibilityChannel.duplicateVerdict(scope: .allRegions, before: before, pressedWith: all,
-                                                            after: Obs(regionCount: 6, selectedCount: 3, complete: false))
+                                                            after: Obs(regions: before.regions + copies, selected: [], complete: false))
         #expect(partial.message.contains("readback_unavailable"))
     }
 
+    /// The count grows by one, but on track 2 while the selected region is on track 0.
+    @Test func aCopyOnTheWrongTrackIsNotADuplicate() {
+        let before = Obs(regions: [Self.r0, Self.r2], selected: [Self.r0], complete: true)
+        let wrong = AccessibilityChannel.duplicateVerdict(
+            scope: .selection, before: before, pressedWith: before,
+            after: Obs(regions: before.regions + [Key(trackIndex: 2, startBar: 13, endBar: 17)], selected: [], complete: true))
+        #expect(state(wrong) == "B")
+        #expect(wrong.message.contains("copies_not_on_the_source_tracks"))
+        // A source region that vanished while its track grew is not a duplicate either.
+        let moved = AccessibilityChannel.duplicateVerdict(
+            scope: .selection, before: before, pressedWith: before,
+            after: Obs(regions: [Self.r2, Key(trackIndex: 0, startBar: 5, endBar: 9), Key(trackIndex: 0, startBar: 9, endBar: 13)], selected: [], complete: true))
+        #expect(moved.message.contains("source_region_missing_after_repeat"))
+    }
+
     @Test func allRegionsRefusesAVisibleSubsetBeforeAnyPress() {
-        // Two regions in view, a third offscreen: the read is incomplete, so nothing is pressed.
-        let partial = Obs(regionCount: 2, selectedCount: 2, complete: false)
+        let partial = Obs(regions: [Self.r0, Self.r1], selected: [Self.r0, Self.r1], complete: false)
         #expect(AccessibilityChannel.allRegionsGateFailure(before: partial, afterSelectAll: nil) == "coverage_incomplete_before_select_all")
-        let whole = Obs(regionCount: 3, selectedCount: 0, complete: true)
+        let whole = Obs(regions: [Self.r0, Self.r1, Self.r2], selected: [], complete: true)
         #expect(AccessibilityChannel.allRegionsGateFailure(before: whole, afterSelectAll: nil) == nil)
-        #expect(AccessibilityChannel.allRegionsGateFailure(before: whole, afterSelectAll: Obs(regionCount: 3, selectedCount: 2, complete: true)) == "select_all_left_regions_unselected")
-        #expect(AccessibilityChannel.allRegionsGateFailure(before: whole, afterSelectAll: Obs(regionCount: 2, selectedCount: 2, complete: false)) == "coverage_incomplete_after_select_all")
-        #expect(AccessibilityChannel.allRegionsGateFailure(before: whole, afterSelectAll: Obs(regionCount: 3, selectedCount: 3, complete: true)) == nil)
+        #expect(AccessibilityChannel.allRegionsGateFailure(before: whole, afterSelectAll: Obs(regions: whole.regions, selected: [Self.r0, Self.r1], complete: true)) == "select_all_left_regions_unselected")
+        #expect(AccessibilityChannel.allRegionsGateFailure(before: whole, afterSelectAll: Obs(regions: [Self.r0, Self.r1], selected: [Self.r0, Self.r1], complete: false)) == "coverage_incomplete_after_select_all")
+        #expect(AccessibilityChannel.allRegionsGateFailure(before: whole, afterSelectAll: Obs(regions: whole.regions, selected: whole.regions, complete: true)) == nil)
+    }
+
+    /// Adapter level: two regions in view, one selected, the second's AXHelp read fails. The
+    /// enumeration drops it, so the read is not a full population and all_regions refuses before
+    /// pressing anything, though the visible read alone says "1 selected of 1".
+    @Test func aRegionWithUnreadableHelpBlocksAllRegions() throws {
+        let builder = FakeAXRuntimeBuilder()
+        let app = builder.element(1900), window = builder.element(1901), rail = builder.element(1902)
+        let header0 = builder.element(1903), header1 = builder.element(1904), content = builder.element(1905)
+        let seen = builder.element(1906), omitted = builder.element(1907)
+        builder.setAttribute(app, kAXMainWindowAttribute as String, window)
+        builder.setChildren(window, [rail, content])
+        builder.setAttribute(window, kAXPositionAttribute as String, axPoint(0, 0))
+        builder.setAttribute(window, kAXSizeAttribute as String, axSize(1_200, 400))
+        builder.setAttribute(rail, kAXRoleAttribute as String, kAXGroupRole as String)
+        builder.setAttribute(rail, kAXDescriptionAttribute as String, "Tracks header")
+        builder.setChildren(rail, [header0, header1])
+        for (i, h) in [header0, header1].enumerated() {
+            builder.setAttribute(h, kAXRoleAttribute as String, kAXLayoutItemRole as String)
+            builder.setAttribute(h, kAXPositionAttribute as String, axPoint(0, CGFloat(100 + 60 * i)))
+            builder.setAttribute(h, kAXSizeAttribute as String, axSize(200, 40))
+        }
+        builder.setAttribute(content, kAXRoleAttribute as String, kAXGroupRole as String)
+        builder.setAttribute(content, kAXDescriptionAttribute as String, "Tracks contents")
+        builder.setChildren(content, [seen, omitted])
+        for (i, r) in [seen, omitted].enumerated() {
+            builder.setAttribute(r, kAXRoleAttribute as String, kAXLayoutItemRole as String)
+            builder.setAttribute(r, kAXDescriptionAttribute as String, "MIDI Region")
+            builder.setAttribute(r, kAXHelpAttribute as String, "Region starts at 1 bars and ends at 2 bars, MIDI region.")
+            builder.setAttribute(r, kAXPositionAttribute as String, axPoint(240, CGFloat(108 + 60 * i)))
+            builder.setAttribute(r, kAXSizeAttribute as String, axSize(320, 24))
+        }
+        builder.setAttribute(seen, kAXSelectedAttribute as String, true)
+        let omittedID = builder.elementID(omitted)
+        let runtime = builder.makeLogicRuntime(
+            appElement: app,
+            attributeValueResultHandler: { element, attribute in
+                guard attribute == kAXHelpAttribute as String, builder.elementID(element) == omittedID else { return nil }
+                return .failure(.init(raw: AXError.cannotComplete.rawValue))
+            },
+            setAttributeHandler: nil, performActionHandler: nil)
+        guard case .success(let result) = AccessibilityChannel.enumerateRegionItems(runtime: runtime) else {
+            Issue.record("enumeration failed"); return
+        }
+        #expect(result.regions.count == 1)
+        #expect(result.coversWholeArrangement, "the viewport rule alone would call this complete")
+        let selection = try #require(AccessibilityChannel.selectedRegionObservation(from: result, runtime: runtime.ax))
+        let observed = Obs(from: result, selected: selection.selected)
+        #expect(observed.selectedCount == 1 && observed.regionCount == 1)
+        #expect(!observed.complete)
+        #expect(AccessibilityChannel.allRegionsGateFailure(before: observed, afterSelectAll: nil) == "coverage_incomplete_before_select_all")
     }
 
     @Test func duplicateRefusesAnUnknownScopeBeforeRouting() async {
@@ -341,9 +418,15 @@ private actor AnsweringMCUSurface: MCUTransportProtocol {
     private let delayMs: Int?
     private let endpoints: Int
     private(set) var queries = 0
+    /// Runs inside the endpoint census, standing in for a request that expires while it runs.
+    var duringCensus: (@Sendable () -> Void)?
     init(answerAfterMs delayMs: Int?, endpoints: Int = 1) { self.delayMs = delayMs; self.endpoints = endpoints }
+    func setDuringCensus(_ hook: @escaping @Sendable () -> Void) { duringCensus = hook }
     func start(onReceive: @escaping @Sendable (MIDIFeedback.Event) -> Void) async throws { self.onReceive = onReceive }
-    func endpointCensus() -> VirtualMIDIEndpointCensus { .init(endpointCount: endpoints, hasForeignEndpoint: false) }
+    func endpointCensus() -> VirtualMIDIEndpointCensus {
+        duringCensus?()
+        return .init(endpointCount: endpoints, hasForeignEndpoint: false)
+    }
     func stop() {}
     func send(_ bytes: [UInt8]) {
         guard bytes == MCUProtocol.encodeDeviceQuery() else { return }
@@ -392,6 +475,18 @@ private actor AnsweringMCUSurface: MCUTransportProtocol {
         #expect(await surface.queries == 2)
     }
 
+    @Test func aRequestThatExpiresDuringTheCensusSendsNoRetryQuery() async throws {
+        let surface = AnsweringMCUSurface(answerAfterMs: nil)
+        let mcu = MCUChannel(transport: surface, cache: StateCache())
+        try await mcu.start()
+        #expect(await mcu.awaitFirstFeedback(timeoutMs: 50) == nil)
+        #expect(await surface.queries == 1)
+        let authority = AuthorityFlag()
+        await surface.setDuringCensus { authority.expire() }
+        #expect(await mcu.awaitFirstFeedback(timeoutMs: 50, mayQuery: { authority.held }) == nil)
+        #expect(await surface.queries == 1, "an expired request sends no new Device Query")
+    }
+
     @Test func silenceStillRefusesAfterTheBound() async throws {
         let surface = AnsweringMCUSurface(answerAfterMs: nil)
         let mcu = MCUChannel(transport: surface, cache: StateCache())
@@ -400,6 +495,80 @@ private actor AnsweringMCUSurface: MCUTransportProtocol {
         #expect(await mcu.awaitFirstFeedback(timeoutMs: 300) == nil)
         #expect(Date().timeIntervalSince(started) < 2)
         #expect(!(await mcu.healthCheck().available))
+    }
+}
+
+private final class AuthorityFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = true
+    var held: Bool { lock.withLock { value } }
+    func expire() { lock.withLock { value = false } }
+}
+
+/// send_note through the server's deadline runner, which forwards the caller's cancel to the work.
+@Suite("Issue1692 send_note cancellation through the server") struct Issue1692SendNoteCancellationTests {
+    private func serverSendNote(_ router: ChannelRouter) -> Task<CallTool.Result, Never> {
+        Task {
+            await LogicProServer.runWithDeadline(tool: "logic_midi", command: "send_note") {
+                await midi("send_note", ["note": .int(60), "velocity": .int(100), "duration_ms": .int(30_000)], router)
+            }
+        }
+    }
+
+    @Test func aNoteCancelledBeforeItStartsSendsNothing() async throws {
+        let sink = MIDIWireSink()
+        let router = try await makeRouter(sink)
+        let task = serverSendNote(router)
+        task.cancel()
+        let result = await task.value
+        #expect(isErr(result))
+        #expect(sink.messages.isEmpty)
+    }
+
+    @Test func aNoteCancelledDuringItsHoldIsTurnedOffAndReportedCancelled() async throws {
+        let sink = MIDIWireSink()
+        let router = try await makeRouter(sink)
+        let task = serverSendNote(router)
+        let deadline = Date().addingTimeInterval(5)
+        while sink.messages.isEmpty, Date() < deadline { try await Task.sleep(nanoseconds: 1_000_000) }
+        task.cancel()
+        let started = Date()
+        let result = await task.value
+        #expect(Date().timeIntervalSince(started) < 5, "cancel must cut the 30 s hold short")
+        #expect(isErr(result))
+        #expect(text(result).contains("cancelled"))
+        #expect(sink.messages == [[0x90, 60, 100], [0x80, 60, 0]])
+    }
+
+    @Test func aKeyCmdNoteCancelledDuringItsHoldIsTurnedOffAndReportedCancelled() async throws {
+        let transport = MockKeyCmdTransport()
+        let channel = MIDIKeyCommandsChannel(transport: transport)
+        try await channel.start()
+        let task = Task {
+            await channel.execute(operation: "midi.send_note.keycmd",
+                                  params: ["note": "60", "velocity": "100", "channel": "0", "duration_ms": "30000"])
+        }
+        let deadline = Date().addingTimeInterval(5)
+        while await transport.sentBytes.isEmpty, Date() < deadline { try await Task.sleep(nanoseconds: 1_000_000) }
+        task.cancel()
+        let result = await task.value
+        #expect(!result.isSuccess)
+        #expect(result.message.contains("cancelled"))
+        #expect(await transport.sentBytes.count == 2)
+    }
+
+    @Test func aKeyCmdNoteCancelledBeforeItStartsSendsNothing() async throws {
+        let transport = MockKeyCmdTransport()
+        let channel = MIDIKeyCommandsChannel(transport: transport)
+        try await channel.start()
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await channel.execute(operation: "midi.send_note.keycmd",
+                                         params: ["note": "60", "velocity": "100", "channel": "0", "duration_ms": "0"])
+        }
+        let result = await task.value
+        #expect(!result.isSuccess)
+        #expect(await transport.sentBytes.isEmpty)
     }
 }
 

@@ -538,7 +538,9 @@ actor ChannelRouter {
                 : await channel.healthCheck()
             // #1692: a just-started MCU has had no time to hear from Logic. Wait (bounded) for its
             // first feedback before refusing, so the first MCU call of a session is not lost.
-            if !health.available, channelID == .mcu, !mcuDeferred, let mcu = channel as? MCUChannel,
+            // Passive reads stay observational: they never wait or ask Logic again.
+            if !health.available, channelID == .mcu, !mcuDeferred,
+               !Self.passiveMCUOperations.contains(operation), let mcu = channel as? MCUChannel,
                await mcu.awaitFirstFeedback() != nil {
                 health = await channel.healthCheck()
             }

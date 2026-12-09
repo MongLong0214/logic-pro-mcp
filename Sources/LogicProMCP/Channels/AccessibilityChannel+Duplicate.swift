@@ -8,19 +8,58 @@ import Foundation
 /// addressed by its measured labels (`editRepeatMenuItem`, `editRepeatOnceMenuItem`): its identifier
 /// is the shared `localMenuItemAction:` and cannot name it.
 ///
-/// The result is read back, not assumed: the region count before and after, both from the same
-/// enumeration. State A only when the arrangement was completely read both times and grew by exactly
-/// the number of regions that were selected when Once was pressed.
+/// The result is read back, not assumed: the regions before and after, each from one enumeration.
+/// State A only when the arrangement was completely read (every layout item classified) each time,
+/// every earlier region is still there, and each track gained exactly as many regions as it had
+/// selected when Once was pressed.
 extension AccessibilityChannel {
     enum DuplicateScope: String, CaseIterable, Sendable {
         case selection
         case allRegions = "all_regions"
     }
 
+    /// A region as the duplicate check compares it: its track row and its bar span.
+    struct DuplicateRegionKey: Hashable, Sendable {
+        let trackIndex: Int
+        let startBar: Int
+        let endBar: Int
+    }
+
     struct DuplicateObservation: Equatable, Sendable {
-        let regionCount: Int
-        let selectedCount: Int
+        let regions: [DuplicateRegionKey]
+        let selected: [DuplicateRegionKey]
+        /// Full-population evidence: the whole arrangement in view and every layout item read.
         let complete: Bool
+        var regionCount: Int { regions.count }
+        var selectedCount: Int { selected.count }
+
+        init(regions: [DuplicateRegionKey], selected: [DuplicateRegionKey], complete: Bool) {
+            self.regions = regions; self.selected = selected; self.complete = complete
+        }
+
+        init(from result: RegionEnumerationResult, selected: [SelectedRegionEventListReader.RegionIdentity]) {
+            self.init(
+                regions: result.regions.map { DuplicateRegionKey(trackIndex: $0.info.trackIndex, startBar: $0.info.startBar, endBar: $0.info.endBar) },
+                selected: selected.map { DuplicateRegionKey(trackIndex: $0.trackIndex, startBar: $0.startBar, endBar: $0.endBar) },
+                complete: result.coversWholePopulation
+            )
+        }
+    }
+
+    /// What Repeat > Once must add: per track, one new region for every repeated source on it, and
+    /// every region that was there before still there. Nil when the after read matches.
+    static func duplicateCopyMismatch(pressedWith: DuplicateObservation, after: DuplicateObservation) -> String? {
+        var remaining: [DuplicateRegionKey: Int] = [:]
+        for key in after.regions { remaining[key, default: 0] += 1 }
+        for key in pressedWith.regions {
+            guard let n = remaining[key], n > 0 else { return "source_region_missing_after_repeat" }
+            remaining[key] = n - 1
+        }
+        var addedPerTrack: [Int: Int] = [:]
+        for (key, n) in remaining where n > 0 { addedPerTrack[key.trackIndex, default: 0] += n }
+        var expectedPerTrack: [Int: Int] = [:]
+        for key in pressedWith.selected { expectedPerTrack[key.trackIndex, default: 0] += 1 }
+        return addedPerTrack == expectedPerTrack ? nil : "copies_not_on_the_source_tracks"
     }
 
     /// The verdict, separated from AX so it can be tested on measured numbers.
@@ -30,28 +69,27 @@ extension AccessibilityChannel {
         pressedWith: DuplicateObservation,
         after: DuplicateObservation
     ) -> ChannelResult {
-        let extras: [String: Any] = [
+        var extras: [String: Any] = [
             "operation": "edit.duplicate",
             "scope": scope.rawValue,
             "regions_before": before.regionCount,
             "selected_when_repeated": pressedWith.selectedCount,
             "regions_after": after.regionCount,
-            "verify_source": "arrange_region_count",
+            "verify_source": "arrange_region_tracks_and_spans",
             "write_attempted": true,
         ]
         guard before.complete, pressedWith.complete, after.complete else {
             return .success(HonestContract.encodeStateB(
                 reason: .readbackUnavailable,
-                extras: extras.merging(["note": "the arrangement was not completely in view, so the region count cannot prove the duplicate"]) { a, _ in a }
+                extras: extras.merging(["note": "the arrangement was not completely read, so the regions cannot prove the duplicate"]) { a, _ in a }
             ))
         }
-        if after.regionCount == pressedWith.regionCount + pressedWith.selectedCount {
-            return .success(HonestContract.encodeStateA(extras: extras))
+        if let mismatch = duplicateCopyMismatch(pressedWith: pressedWith, after: after) {
+            extras["mismatch"] = mismatch
+            extras["expected_regions_after"] = pressedWith.regionCount + pressedWith.selectedCount
+            return .success(HonestContract.encodeStateB(reason: .readbackMismatch, extras: extras))
         }
-        return .success(HonestContract.encodeStateB(
-            reason: .readbackMismatch,
-            extras: extras.merging(["expected_regions_after": pressedWith.regionCount + pressedWith.selectedCount]) { a, _ in a }
-        ))
+        return .success(HonestContract.encodeStateA(extras: extras))
     }
 
     /// The all_regions gates, kept pure so they can be tested on measured numbers: before Select All
@@ -75,11 +113,7 @@ extension AccessibilityChannel {
         func observe() -> DuplicateObservation? {
             guard case .success(let result) = enumerateRegionItems(runtime: runtime),
                   let selection = selectedRegionObservation(from: result, runtime: runtime.ax) else { return nil }
-            return DuplicateObservation(
-                regionCount: result.regions.count,
-                selectedCount: selection.selected.count,
-                complete: result.coversWholeArrangement
-            )
+            return DuplicateObservation(from: result, selected: selection.selected)
         }
         func refuse(_ error: HonestContract.FailureError, _ hint: String, _ more: [String: Any] = [:]) -> ChannelResult {
             .error(HonestContract.encodeStateC(

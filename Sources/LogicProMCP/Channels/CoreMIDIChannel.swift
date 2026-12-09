@@ -230,6 +230,16 @@ actor CoreMIDIChannel: Channel {
             guard let durationMs = Self.durationMs(params["duration_ms"], default: 500) else {
                 return .error("send_note 'duration_ms' must be in 0-30000")
             }
+            // #1692: like send_chord, a cancelled request starts no note, and a cancel during the
+            // hold ends it early with its Note Off and says so.
+            if Task.isCancelled {
+                return .error(HonestContract.encodeStateC(
+                    error: .cancelled,
+                    hint: "send_note cancelled before its note-on; nothing was sent",
+                    extras: ["operation": operation, "channel": "CoreMIDI", "cancelled": true,
+                             "write_attempted": false, "note_on_count": 0, "note_off_count": 0]
+                ))
+            }
             try await engine.sendNoteOn(channel: channel, note: note, velocity: velocity)
             do {
                 if durationMs > 0 {
@@ -244,6 +254,14 @@ actor CoreMIDIChannel: Channel {
                 // truthful via the top-level catch).
                 await bestEffortCoreMIDINoteOffs([note], channel: channel)
                 throw error
+            }
+            if Task.isCancelled {
+                return .error(HonestContract.encodeStateC(
+                    error: .cancelled,
+                    hint: "send_note cancelled during its hold; the note-on got its note-off",
+                    extras: ["operation": operation, "channel": "CoreMIDI", "cancelled": true,
+                             "note_on_count": 1, "note_off_count": 1]
+                ))
             }
             return Self.sendOnlySuccess(
                 operation: operation,

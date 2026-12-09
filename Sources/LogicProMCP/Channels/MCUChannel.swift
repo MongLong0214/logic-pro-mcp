@@ -521,7 +521,12 @@ actor MCUChannel: Channel {
     /// When no feedback has arrived yet and every endpoint with our name is ours, wait a bounded
     /// time for the first feedback. Returns how long it took, or nil if none came; a
     /// foreign or unread endpoint census is not waited on.
-    func awaitFirstFeedback(timeoutMs: Int = MCUChannel.firstFeedbackTimeoutMs) async -> Int? {
+    /// `mayQuery` is the calling request's current write authority, read at the retry send itself:
+    /// a request that expired or was cancelled while the census ran sends nothing.
+    func awaitFirstFeedback(
+        timeoutMs: Int = MCUChannel.firstFeedbackTimeoutMs,
+        mayQuery: @Sendable () -> Bool = { ChannelRouter.mcuUsePermitted }
+    ) async -> Int? {
         if await cache.getMCUConnection().isConnected { return 0 }
         guard feedbackIngress != nil else { return nil }   // not started, or stopped
         let census = await transport.endpointCensus()
@@ -531,6 +536,7 @@ actor MCUChannel: Channel {
         // measured), so a first refusal still sends nothing. A wait after one that went unanswered
         // asks again, rather than waiting out the bound on a question nobody will answer.
         if firstFeedbackWaitsMissed > 0 {
+            guard mayQuery() else { return nil }
             await transport.send(MCUProtocol.encodeDeviceQuery())
         }
         let start = DispatchTime.now().uptimeNanoseconds
