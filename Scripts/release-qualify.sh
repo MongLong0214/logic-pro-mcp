@@ -61,7 +61,11 @@ NOT_RUN=Tests/not-run-on-hosted.json
 python3 "$HELPER" verify-trusted --not-run "$NOT_RUN" --trusted "$TRUSTED_ROOT/$NOT_RUN"
 # The live tests are the file's `live` entries: no list of names lives in this script.
 python3 "$HELPER" list-ids --not-run "$NOT_RUN" --class live > /dev/null
-test_inventory="$(swift test list)"
+# Local test-build flags: batch mode and default parallelism push this Mac's compile tree past 8 GB;
+# per-file frontends one at a time peak near 3.3 GB. Every swift test here uses the same flags so none
+# of them rebuilds the test target with different ones.
+export LPM_SWIFT_TEST_BUILD_FLAGS="-j 1 -Xswiftc -disable-batch-mode"
+test_inventory="$(swift test list $LPM_SWIFT_TEST_BUILD_FLAGS)"
 # Each listed ID must name exactly one listed test before any live test executes.
 printf '%s\n' "$test_inventory" | python3 "$HELPER" verify-inventory --inventory /dev/stdin --not-run "$NOT_RUN"
 
@@ -105,7 +109,7 @@ run_live_lane() {
         results="$(mktemp -d ".build/live-tests/$lane.XXXXXX")"
         filter="$(python3 "$HELPER" host-filter --not-run "$NOT_RUN" --class live --lane "$lane" --id "$id")"
         live_status=0
-        LOGIC_PRO_MCP_RUN_LIVE_QA=1 swift test --no-parallel --xunit-output "$results/results.xml" \
+        LOGIC_PRO_MCP_RUN_LIVE_QA=1 swift test $LPM_SWIFT_TEST_BUILD_FLAGS --no-parallel --xunit-output "$results/results.xml" \
             --filter "$filter" || live_status=$?
         python3 "$HELPER" verify-host --not-run "$NOT_RUN" --class live --lane "$lane" --id "$id" \
             --xunit-directory "$results"
