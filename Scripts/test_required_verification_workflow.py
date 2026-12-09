@@ -1113,7 +1113,7 @@ echo REACHED_THE_END_OF_THE_TAIL
         self.assertLess(host, final)
         # The trusted copy decides which operator exemptions exist, before anything is driven.
         trusted = gate.index('verify-trusted --not-run "$NOT_RUN" --trusted "$TRUSTED_ROOT/$NOT_RUN"')
-        self.assertLess(trusted, gate.index('test_inventory="$(swift test list)"'))
+        self.assertLess(trusted, gate.index('test_inventory="$(swift test list $LPM_SWIFT_TEST_BUILD_FLAGS)"'))
         self.assertLess(trusted, gate.index('pgrep -xq "Logic Pro"'))
         # Each live test is judged from its own xUnit output, not from the exit status.
         self.assertIn("--xunit-output", gate)
