@@ -88,10 +88,11 @@ struct TrackDispatcher: OperationTraceDispatching {
             return conflict
         }
 
-        if let operation = modalGuardedTrackOperation(for: command), dialogPresent() {
+        let gate = DialogGate(dialogPresent)
+        if let operation = modalGuardedTrackOperation(for: command), gate.blocked() {
             let traceID = await startTraceIfEnabled(command: command)
             return await finalizeTrace(
-                blockingLogicDialogResult(operation: operation),
+                gate.refusal(operation: operation),
                 traceID: traceID
             )
         }
@@ -988,9 +989,10 @@ struct TrackDispatcher: OperationTraceDispatching {
             if !category.isEmpty { routeParams["category"] = category }
             if !preset.isEmpty { routeParams["preset"] = preset }
             let traceID = await startTraceIfEnabled(command: command)
-            if dialogPresent() {
+            let instrumentGate = DialogGate(dialogPresent)
+            if instrumentGate.blocked() {
                 return await finalizeTrace(
-                    blockingLogicDialogResult(operation: "track.set_instrument"),
+                    instrumentGate.refusal(operation: "track.set_instrument"),
                     traceID: traceID
                 )
             }

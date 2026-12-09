@@ -124,7 +124,9 @@ def policy_literals(source: str) -> set:
             # which is true and useless.
             found += _STRING.findall(match.group(3))[1::2]
         for value in found:
-            value = value.replace("\\u{00A0}", "\u00a0").replace('\\"', '"')
+            # One decode for both readers: a LabelSet value spelled with `\\n` is the same string
+            # Apple's row holds, exactly as a bare literal is (#1602).
+            value = _resolve_escapes(value)
             if value.strip():
                 out.add(canon.normalize(value))
     return out
@@ -150,20 +152,31 @@ _SWIFT_UNICODE_ESCAPE = re.compile(r'\\u\{([0-9A-Fa-f]{1,8})\}')
 
 
 def _resolve_escapes(raw: str) -> str:
-    """A Swift literal's text, with `\\u{...}` resolved and the ordinary escapes unwrapped.
+    """A Swift literal's text, decoded by the projection's single-pass decoder (#1602).
 
-    A malformed or out-of-range scalar is left as written rather than raised: this runs over every
-    string in the tree, and refusing to read one is not this rule's job.
+    One decoder for every reader here and for `locale_labels.py`: a chain of `.replace()` decodes
+    its own output, so `\\\\n` (an escaped backslash, then `n`) became a newline. A malformed or
+    out-of-range scalar is left as written rather than raised.
     """
-    def one(match):
-        try:
-            return chr(int(match.group(1), 16))
-        except (ValueError, OverflowError):
-            return match.group(0)
-    text = _SWIFT_UNICODE_ESCAPE.sub(one, raw)
-    for escape, literal in (("\\\\", "\\"), ('\\"', '"'), ("\\n", "\n"), ("\\t", "\t")):
-        text = text.replace(escape, literal)
-    return text
+    decoder = _labels()
+    if decoder is None:
+        # Reported as NOT APPLIED by `_composition_evidence_missing`, not raised here.
+        return raw
+    try:
+        return decoder._unescape(raw)
+    except (ValueError, OverflowError):
+        return raw
+
+
+@functools.lru_cache(maxsize=None)
+def _labels():
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "locale_labels.py")
+    if not os.path.exists(path):
+        return None
+    spec = importlib.util.spec_from_file_location("locale_labels_decoder", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def bare_literals(source: str) -> set:
@@ -218,7 +231,9 @@ def named_canonicals(source: str) -> dict:
     for match in re.finditer(r"static let (\w+)\s*=\s*LabelSet\(\s*canonical:\s*"
                              r'("(?:[^"\\]|\\.)*")', text):
         for value in _STRING.findall(match.group(2)):
-            value = value.replace("\\u{00A0}", "\u00a0").replace('\\"', '"')
+            # One decode for both readers: a LabelSet value spelled with `\\n` is the same string
+            # Apple's row holds, exactly as a bare literal is (#1602).
+            value = _resolve_escapes(value)
             if value.strip():
                 out[match.group(1)] = value
     return out
@@ -247,7 +262,9 @@ def canonical_literals(source: str) -> set:
     out = set()
     for match in _LABELSET.finditer(text):
         for value in _STRING.findall(match.group(1)):
-            value = value.replace("\\u{00A0}", "\u00a0").replace('\\"', '"')
+            # One decode for both readers: a LabelSet value spelled with `\\n` is the same string
+            # Apple's row holds, exactly as a bare literal is (#1602).
+            value = _resolve_escapes(value)
             if value.strip():
                 out.add(value)
     return out
