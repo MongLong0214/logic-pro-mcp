@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
-- No caller-facing changes have landed after the v3.20.3 source candidate.
+- An idle server with Logic Pro closed no longer spawns any process (#1683). Before, every background poll tick (about every 3 s) looked for Logic's PID by running `ps`, `pgrep` and an `osascript` query to System Events, and walked AX against the missing app; the reporter measured one leaked WindowServer port per `osascript` run on macOS 27.2.1, enough to make WindowServer hit its port limit and log the user out. Logic's PID is now read from the kernel process table in-process, the System Events query is gone, and the background poll skips its cycle while no Logic process exists. Measured on macOS 26.3 with 8 idle servers for 7 min: 3.20.2 spawned 207 `osascript`, 56 `ps` and 52 `pgrep` children seen by a 0.2 s sampler (a lower bound); this change spawned none. The WindowServer port leak itself did not reproduce on macOS 26.3: 300 back-to-back runs of the same `osascript` command left the port count unchanged. Tested on Logic 13.0 (7801), ko-KR; Logic 12.4 not run.
 
 ---
 
