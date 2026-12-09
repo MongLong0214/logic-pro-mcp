@@ -27,7 +27,7 @@ env:
   # same timings give the slowest of 2 / 3 / 4 / 5 shards as 1305 / 918 / 682 / 560 s. Four
   # leaves one of the five macOS jobs an account may run at once free; each shard also costs about
   # two minutes of checkout, artifact download and extraction that does not shrink with it.
-  TEST_SHARD_COUNT: '4'
+  TEST_SHARD_COUNT: '2'
 
 # Every macOS job below runs on `macos-15`, an arm64 image: the architecture the product ships
 # to and the native Logic host qualifies. The compile and the test run are architecture specific
@@ -405,9 +405,9 @@ jobs:
     timeout-minutes: 120
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 2
       matrix:
-        shard: [0, 1, 2, 3]
+        shard: [0, 1]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:

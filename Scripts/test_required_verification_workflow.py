@@ -1175,8 +1175,8 @@ echo REACHED_THE_END_OF_THE_TAIL
         for needle, replacement in (
             ('          test "$(lipo -archs .build/release/LogicProMCP)" = arm64\n', ""),
             ('          test "$(lipo -archs "$test_binary")" = arm64\n', ""),
-            ("      max-parallel: 4\n", ""),
-            ("        shard: [0, 1, 2, 3]\n", "        shard: [0, 1, 2]\n"),
+            ("      max-parallel: 2\n", ""),
+            ("        shard: [0, 1]\n", "        shard: [0]\n"),
             ("needs: [change-scope, release-build, test-build, test-shards]",
              "needs: [change-scope, release-build, test-build]"),
         ):
@@ -1188,20 +1188,20 @@ echo REACHED_THE_END_OF_THE_TAIL
     def test_shard_split_is_exact_and_merged_in_the_real_workflow(self):
         workflow = read(".github/workflows/ci.yml")
         self.assertEqual(shard_problems(workflow), [])
-        self.assertEqual(re.findall(r"^  TEST_SHARD_COUNT: '(\d+)'$", workflow, re.M), ["4"])
+        self.assertEqual(re.findall(r"^  TEST_SHARD_COUNT: '(\d+)'$", workflow, re.M), ["2"])
 
     def test_every_way_of_dropping_a_shard_from_the_union_or_the_merge_is_detected(self):
         workflow = read(".github/workflows/ci.yml")
         for name, needle, replacement in (
-            ("count raised without a matrix entry", "TEST_SHARD_COUNT: '4'", "TEST_SHARD_COUNT: '5'"),
-            ("matrix entry dropped", "shard: [0, 1, 2, 3]", "shard: [0, 1, 2]"),
-            ("matrix entry added", "shard: [0, 1, 2, 3]", "shard: [0, 1, 2, 3, 4]"),
-            ("matrix hand-written", "        shard: [0, 1, 2, 3]\n",
+            ("count raised without a matrix entry", "TEST_SHARD_COUNT: '2'", "TEST_SHARD_COUNT: '3'"),
+            ("matrix entry dropped", "shard: [0, 1]", "shard: [0]"),
+            ("matrix entry added", "shard: [0, 1]", "shard: [0, 1, 2]"),
+            ("matrix hand-written", "        shard: [0, 1]\n",
              "        include:\n          - shard: 0\n"),
-            ("throttled", "max-parallel: 4", "max-parallel: 2"),
-            ("inventory not dealt by count", '--shards "$TEST_SHARD_COUNT"', "--shards 2"),
-            ("selector back", "  TEST_SHARD_COUNT: '4'\n",
-             "  TEST_SHARD_COUNT: '4'\n  TEST_SHARD_SELECTOR: 'x'\n"),
+            ("throttled", "max-parallel: 2", "max-parallel: 1"),
+            ("inventory not dealt by count", '--shards "$TEST_SHARD_COUNT"', "--shards 3"),
+            ("selector back", "  TEST_SHARD_COUNT: '2'\n",
+             "  TEST_SHARD_COUNT: '2'\n  TEST_SHARD_SELECTOR: 'x'\n"),
             ("shard runs a different filter", '"$(cat "$runtime/shard-$SHARD.filter")"', '"x"'),
             ("shard skips by exclusion", '--filter "$(cat "$runtime/shard-$SHARD.filter")"',
              '--skip "$(cat "$runtime/shard-$SHARD.filter")"'),
