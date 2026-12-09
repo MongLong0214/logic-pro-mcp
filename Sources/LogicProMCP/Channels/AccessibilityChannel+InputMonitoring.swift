@@ -73,6 +73,14 @@ extension AccessibilityChannel {
         let checkbox: AXUIElement
         switch AXLogicProElements.inputMonitoringControl(in: target.header, ax: runtime.ax) {
         case .found(let element):
+            // The atlas read of this one checkbox (AXHelp, AXDescription, AXRoleDescription) stays:
+            // measured live on Logic 13.0 (ko), 2026-12-09, AXPress on this checkbox did not land
+            // when only its AXDescription had been read, and landed every time after the atlas read.
+            guard AXLogicProElements.trackToggleCandidates(
+                among: [element], labels: AXLocalePolicy.trackInputMonitoringButton.labels, runtime: runtime.ax
+            ).count == 1 else {
+                return refuse(.trackStateUnreadable, "Track \(index)'s Input Monitoring control could not be confirmed; nothing was pressed.")
+            }
             checkbox = element
         case .absent:
             return refuse(.unsupportedTrackType,
@@ -114,8 +122,16 @@ extension AccessibilityChannel {
             if attempt + 1 < pollAttempts { usleep(pollIntervalMicros) }
         }
 
-        let after = railReading(runtime: runtime)
-        let afterTarget = after?.first(where: { CFEqual($0.header, target.header) })
+        // Measured live on Logic 13.0 (ko), 2026-12-09: right after a landed press the rail can read
+        // incompletely for a moment, so the after-read is polled within a bound.
+        var after: [PeerReading]?
+        var afterTarget: PeerReading?
+        for attempt in 0..<max(1, pollAttempts / 3) {
+            after = railReading(runtime: runtime)
+            afterTarget = after?.first(where: { CFEqual($0.header, target.header) })
+            if afterTarget?.name.map({ $0.utf8.elementsEqual(expectedName.utf8) }) == true { break }
+            if attempt + 1 < pollAttempts / 3 { usleep(pollIntervalMicros * 2) }
+        }
         guard observed == desired else {
             return refuse(observed == nil ? .readbackUnavailable : .readbackMismatch,
                           "Track \(index)'s Input Monitoring did not read back as \(desired) after one press.",
@@ -196,6 +212,6 @@ extension AccessibilityChannel {
 
     /// Strict: 0 is off, 1 is on; mixed (2), malformed or unreadable is `nil`.
     private static func boolValue(of element: AXUIElement, runtime: AXHelpers.Runtime) -> Bool? {
-        (try? AXValueExtractors.extractButtonStateResult(element, runtime: runtime).get()) ?? nil
+        return (try? AXValueExtractors.extractButtonStateResult(element, runtime: runtime).get()) ?? nil
     }
 }
