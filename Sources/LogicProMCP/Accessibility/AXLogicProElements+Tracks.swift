@@ -1545,18 +1545,35 @@ extension AXLogicProElements {
         return trackArmControl(in: header, ax: runtime.ax)
     }
 
-    /// The Input Monitoring checkbox inside one track header (#1693), or `nil`.
+    /// What a header holds for Input Monitoring (#1693).
+    enum InputMonitoringControl {
+        case found(AXUIElement)
+        /// The header's checkboxes were all read and none is Input Monitoring.
+        case absent
+        /// More than one checkbox matched; nothing is pressed.
+        case ambiguous(Int)
+        /// The header could not be read completely.
+        case unreadable
+    }
+
+    /// The Input Monitoring checkbox inside one track header (#1693).
     ///
     /// Measured on Logic 13.0 (7801), ko-KR, 2026-12-08: every audio and software-instrument header
     /// carries an AXCheckBox described `입력 모니터링` with an EMPTY AXIdentifier, so the label set is
-    /// the only locale-independent-enough handle there is. Checkbox role only: there is no
-    /// single-letter legacy title to fall back on, and a title fallback could bind another button.
-    static func trackInputMonitoringControl(in header: AXUIElement, ax: AXHelpers.Runtime) -> AXUIElement? {
-        let checkboxes = AXHelpers.findAllDescendants(of: header, role: kAXCheckBoxRole, maxDepth: 4, runtime: ax)
+    /// the only handle there is. Checkbox role only, and the census must read the whole header:
+    /// an AX failure is `.unreadable`, never `.absent`.
+    static func inputMonitoringControl(in header: AXUIElement, ax: AXHelpers.Runtime) -> InputMonitoringControl {
+        guard case .success(let census) = AXHelpers.censusDescendantResult(
+            of: header, role: kAXCheckBoxRole as String, maxDepth: 4, runtime: ax, requiresCompleteTraversal: true
+        ) else { return .unreadable }
         let candidates = trackToggleCandidates(
-            among: checkboxes, labels: AXLocalePolicy.trackInputMonitoringButton.labels, runtime: ax
+            among: census.matches, labels: AXLocalePolicy.trackInputMonitoringButton.labels, runtime: ax
         )
-        return candidates.count == 1 ? candidates[0] : nil
+        switch candidates.count {
+        case 0: return .absent
+        case 1: return .found(candidates[0])
+        default: return .ambiguous(candidates.count)
+        }
     }
 
     /// #109: the arrange Horizontal-Zoom AXSlider (range 0...1, settable).

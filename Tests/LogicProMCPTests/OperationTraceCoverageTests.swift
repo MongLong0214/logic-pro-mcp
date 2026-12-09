@@ -1140,8 +1140,11 @@ private func operationTraceCoverageParams(
             "expected_order": .array(fixtures.sortExpectedOrder.map { .string($0) }),
             "confirmed": .bool(true),
         ]
-    case .tracksMute, .tracksSolo, .tracksArm, .tracksSetInputMonitoring:
+    case .tracksMute, .tracksSolo, .tracksArm:
         return ["index": .int(0), "enabled": .bool(true)]
+    case .tracksSetInputMonitoring:
+        return ["index": .int(0), "enabled": .bool(true),
+                OperationRegistry.corroborationParam: .string(operationTraceCoverageTrackName)]
     case .tracksRecordSequence:
         return ["notes": .string("60,0,100")]
     case .tracksSetAutomation:

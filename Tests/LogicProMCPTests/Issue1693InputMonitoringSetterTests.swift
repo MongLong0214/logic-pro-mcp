@@ -1,5 +1,6 @@
 @preconcurrency import ApplicationServices
 import Foundation
+import MCP
 import Testing
 @testable import LogicProMCP
 
@@ -7,170 +8,322 @@ import Testing
 ///
 /// The header shape is the one measured on Logic 13.0 (7801), ko-KR, 2026-12-08: each track's
 /// AXLayoutItem carries four AXCheckBoxes described `음소거`, `솔로`, `녹음 활성화`, `입력 모니터링`,
-/// all with an empty AXIdentifier. Audio, software instrument, Session Player and external MIDI
-/// headers all carried the Input Monitoring checkbox.
+/// all with an empty AXIdentifier. The scenarios marked IM-0n are the PR #1711 review's.
 @Suite("#1693 set a track's input monitoring")
 struct Issue1693InputMonitoringSetterTests {
-    private struct Fixture {
-        let builder: FakeAXRuntimeBuilder
+    private final class Fixture: @unchecked Sendable {
+        let builder = FakeAXRuntimeBuilder()
         let app: AXUIElement
-        let monitoring: [AXUIElement?]
-    }
-
-    private func makeFixture(withMonitoring: [Bool], monitoringValue: Int = 0) -> Fixture {
-        let b = FakeAXRuntimeBuilder()
-        let app = b.element(9000)
-        let window = b.element(9001)
-        let trackList = b.element(9002)
-        b.setAttribute(app, kAXMainWindowAttribute as String, window)
-        b.setChildren(window, [trackList])
-        b.setAttribute(trackList, kAXRoleAttribute as String, kAXListRole as String)
-        b.setAttribute(trackList, kAXIdentifierAttribute as String, "Track Headers")
-        b.setAttribute(app, kAXFocusedUIElementAttribute as String, trackList)
-        b.setAttribute(app, kAXWindowsAttribute as String, [AXUIElement]())
+        let trackList: AXUIElement
         var headers: [AXUIElement] = []
         var monitoring: [AXUIElement?] = []
-        for (i, has) in withMonitoring.enumerated() {
-            let base = 9100 + i * 10
-            let header = b.element(base)
-            b.setAttribute(header, kAXRoleAttribute as String, kAXLayoutItemRole as String)
-            b.setAttribute(header, kAXTitleAttribute as String, "Track \(i + 1)")
-            b.setAttribute(header, kAXSelectedAttribute as String, i == 0)
-            var controls: [(AXUIElement, String)] = [
-                (b.element(base + 1), "음소거"), (b.element(base + 2), "솔로"), (b.element(base + 3), "녹음 활성화"),
-            ]
-            let im = has ? b.element(base + 4) : nil
-            if let im { controls.append((im, "입력 모니터링")) }
-            for (control, desc) in controls {
-                b.setAttribute(control, kAXRoleAttribute as String, kAXCheckBoxRole as String)
-                b.setAttribute(control, kAXDescriptionAttribute as String, desc)
-                b.setAttribute(control, kAXIdentifierAttribute as String, "")
-                b.setAttribute(control, kAXValueAttribute as String, control == im ? monitoringValue : 0)
-            }
-            b.setChildren(header, controls.map(\.0))
-            headers.append(header)
-            monitoring.append(im)
-        }
-        b.setChildren(trackList, headers)
-        return Fixture(builder: b, app: app, monitoring: monitoring)
-    }
-
-    private final class Recorder: @unchecked Sendable {
-        var keys = 0
-        var mouse = 0
         var presses: [AXUIElement] = []
-        func runtime() -> AXMouseHelper.Runtime {
-            AXMouseHelper.Runtime(
-                postMouseEvent: { _, _, _ in self.mouse += 1; return true },
-                postKeyEvent: { _ in self.keys += 1; return true },
-                postUnicodeScalar: { _ in false },
-                sleepMicros: { _ in },
-                postFlaggedKeyEvent: { _, _ in self.keys += 1; return true }
+        /// Runs once, the first time the target checkbox's value is read.
+        var onFirstTargetRead: (() -> Void)?
+        /// Runs on every press, after the pressed checkbox flipped.
+        var onPress: ((AXUIElement) -> Void)?
+        var target: AXUIElement?
+        private var fired = false
+
+        init(_ rows: [(name: String, monitoring: Int?, hasMonitoring: Bool)]) {
+            let b = builder
+            app = b.element(9000)
+            let window = b.element(9001)
+            trackList = b.element(9002)
+            b.setAttribute(app, kAXMainWindowAttribute as String, window)
+            b.setAttribute(app, kAXFocusedWindowAttribute as String, window)
+            b.setChildren(window, [trackList])
+            b.setAttribute(window, kAXRoleAttribute as String, kAXWindowRole as String)
+            b.setAttribute(trackList, kAXRoleAttribute as String, kAXListRole as String)
+            b.setAttribute(trackList, kAXIdentifierAttribute as String, "Track Headers")
+            b.setAttribute(app, kAXFocusedUIElementAttribute as String, trackList)
+            b.setAttribute(app, kAXWindowsAttribute as String, [window])
+            for (i, row) in rows.enumerated() {
+                let base = 9100 + i * 10
+                let header = b.element(base)
+                b.setAttribute(header, kAXRoleAttribute as String, kAXLayoutItemRole as String)
+                b.setAttribute(header, kAXTitleAttribute as String, row.name)
+                var controls: [(AXUIElement, String, Int?)] = [
+                    (b.element(base + 1), "음소거", 0), (b.element(base + 2), "솔로", 0),
+                    (b.element(base + 3), "녹음 활성화", 0),
+                ]
+                let im = row.hasMonitoring ? b.element(base + 4) : nil
+                if let im { controls.append((im, "입력 모니터링", row.monitoring)) }
+                for (control, desc, value) in controls {
+                    b.setAttribute(control, kAXRoleAttribute as String, kAXCheckBoxRole as String)
+                    b.setAttribute(control, kAXDescriptionAttribute as String, desc)
+                    b.setAttribute(control, kAXIdentifierAttribute as String, "")
+                    if let value { b.setAttribute(control, kAXValueAttribute as String, value) }
+                }
+                b.setChildren(header, controls.map(\.0))
+                headerControls.append(controls.map(\.0))
+                headers.append(header)
+                monitoring.append(im)
+            }
+            b.setChildren(trackList, headers)
+        }
+
+        func value(_ element: AXUIElement?) -> Int? {
+            element.flatMap { (builder.attributeValue($0, kAXValueAttribute as String) as? NSNumber)?.intValue }
+        }
+
+        /// The builder keeps children outside its attribute table, so the fixture remembers them.
+        private(set) var headerControls: [[AXUIElement]] = []
+
+        func children(_ element: AXUIElement) -> [AXUIElement] {
+            headers.firstIndex { CFEqual($0, element) }.map { headerControls[$0] } ?? []
+        }
+
+        func channel(flips: Bool = true) -> AccessibilityChannel {
+            let logic = AXLogicProElements.Runtime(
+                logicProPID: { 4242 },
+                ax: builder.makeAXRuntime(
+                    appElement: app,
+                    attributeValueHandler: { element, attribute in
+                        if attribute == kAXValueAttribute as String, let t = self.target, CFEqual(element, t),
+                           !self.fired {
+                            self.fired = true
+                            self.onFirstTargetRead?()
+                        }
+                        return nil
+                    },
+                    setAttributeHandler: nil,
+                    performActionHandler: { element, action in
+                        guard action == kAXPressAction as String else { return true }
+                        self.presses.append(element)
+                        if flips, let now = self.value(element) {
+                            self.builder.setAttribute(element, kAXValueAttribute as String, now == 0 ? 1 : 0)
+                        }
+                        self.onPress?(element)
+                        return true
+                    }
+                )
             )
+            return AccessibilityChannel(runtime: .axBacked(
+                isTrusted: { true }, isLogicProRunning: { true }, logicRuntime: logic,
+                processRuntime: ProcessUtils.Runtime(
+                    logicProPID: { 4242 }, fallbackLogicProPID: { 4242 }, logicProRunning: { true },
+                    activateLogicPro: { true }, logicIsFrontmost: { true }, logicProBundleURL: { nil }
+                )
+            ))
+        }
+
+        func set(_ index: Int, _ enabled: Bool, expecting name: String, flips: Bool = true)
+            async -> (ChannelResult, [String: Any]) {
+            target = monitoring[index]
+            let result = await channel(flips: flips).execute(operation: "track.set_input_monitoring", params: [
+                "index": String(index), "enabled": String(enabled), "expected_name": name,
+            ])
+            let body = (try? JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any]) ?? [:]
+            return (result, body)
         }
     }
 
-    private func channel(_ f: Fixture, _ r: Recorder, flips: Bool, clears: AXUIElement? = nil) -> AccessibilityChannel {
-        let logic = AXLogicProElements.Runtime(
-            logicProPID: { 4242 },
-            ax: f.builder.makeAXRuntime(appElement: f.app, setAttributeHandler: nil, performActionHandler: { element, action in
-                guard action == kAXPressAction as String else { return true }
-                r.presses.append(element)
-                if flips, f.monitoring.contains(where: { $0 == element }) {
-                    let now = (f.builder.attributeValue(element, kAXValueAttribute as String) as? NSNumber)?.intValue ?? 0
-                    f.builder.setAttribute(element, kAXValueAttribute as String, now == 0 ? 1 : 0)
-                    if let clears { f.builder.setAttribute(clears, kAXValueAttribute as String, 0) }
-                }
-                return true
-            })
-        )
-        return AccessibilityChannel(runtime: .axBacked(
-            isTrusted: { true }, isLogicProRunning: { true }, logicRuntime: logic,
-            trackToggleKeyRuntime: r.runtime(),
-            processRuntime: ProcessUtils.Runtime(
-                logicProPID: { 4242 }, fallbackLogicProPID: { 4242 }, logicProRunning: { true },
-                activateLogicPro: { true }, logicIsFrontmost: { true }, logicProBundleURL: { nil }
-            )
-        ))
+    private static func rows(_ names: [String], on: Set<Int> = []) -> [(name: String, monitoring: Int?, hasMonitoring: Bool)] {
+        names.enumerated().map { ($1, on.contains($0) ? 1 : 0, true) }
     }
 
-    private func object(_ raw: String) -> [String: Any] {
-        (try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any]) ?? [:]
-    }
-
-    @Test("a press on the header checkbox lands and is read back from a fresh header lookup")
-    func pressLandsWithIndependentReadback() async throws {
-        let f = makeFixture(withMonitoring: [true, true])
-        let r = Recorder()
-        let result = await channel(f, r, flips: true)
-            .execute(operation: "track.set_input_monitoring", params: ["index": "1", "enabled": "true"])
-        let o = object(result.message)
+    @Test("a press lands on the named track and is read back from the same checkbox")
+    func pressLands() async throws {
+        let f = Fixture(Self.rows(["A", "B"]))
+        let box = try #require(f.monitoring[1])
+        let (result, o) = await f.set(1, true, expecting: "B")
         #expect(result.isSuccess)
         #expect(o["state"] as? String == "A")
-        #expect(o["button"] as? String == "Input Monitoring")
-        #expect(try #require(o["observed"] as? Bool))
-        #expect(o["verification_source"] as? String == "ax_value+header_reread")
-        #expect(r.presses.count == 1 && r.presses.first == f.monitoring[1])
-        #expect(r.keys == 0 && r.mouse == 0)
+        #expect(o["action"] as? String == "press")
+        #expect(o["verification_source"] as? String == "same_checkbox_reread")
+        #expect(f.presses.count == 1)
+        #expect(f.presses.contains { CFEqual($0, box) })
+        #expect(f.value(box) == 1)
     }
 
-    @Test("another track that Logic switched off is named in the reply")
-    func otherTrackChangeIsReported() async throws {
-        let f = makeFixture(withMonitoring: [true, true])
-        let first = try #require(f.monitoring[0])
-        f.builder.setAttribute(first, kAXValueAttribute as String, 1)
-        let r = Recorder()
-        let result = await channel(f, r, flips: true, clears: first)
-            .execute(operation: "track.set_input_monitoring", params: ["index": "1", "enabled": "true"])
-        let o = object(result.message)
-        #expect(o["state"] as? String == "A")
-        let changed = try #require(o["other_tracks_changed"] as? [[String: Any]])
-        #expect(changed.count == 1)
-        #expect(changed.first?["track"] as? Int == 0)
-        #expect(changed.first?["before"] as? String == "on")
-        #expect(changed.first?["after"] as? String == "off")
+    @Test("IM-01: another track moved into the row before lookup is refused, nothing pressed")
+    func shiftedBeforeLookup() async {
+        // A's reference resolved at row 0; B now sits there.
+        let f = Fixture(Self.rows(["B", "A"]))
+        let (result, o) = await f.set(0, true, expecting: "A")
+        #expect(!result.isSuccess)
+        #expect(o["error"] as? String == "target_identity_mismatch")
+        #expect(f.presses.isEmpty)
+    }
+
+    @Test("IM-01: a rail change after the checkbox was captured is refused before the press")
+    func shiftedAfterCapture() async {
+        let f = Fixture(Self.rows(["A", "B"]))
+        f.onFirstTargetRead = {
+            f.builder.setAttribute(f.headers[0], kAXTitleAttribute as String, "B2")
+        }
+        let (result, o) = await f.set(0, true, expecting: "A")
+        #expect(!result.isSuccess)
+        #expect(o["error"] as? String == "target_identity_mismatch")
+        #expect(f.presses.isEmpty)
+    }
+
+    @Test("IM-01: two tracks that carry the requested name are refused")
+    func duplicateNameRefused() async {
+        let f = Fixture(Self.rows(["A", "A"]))
+        let (result, o) = await f.set(0, true, expecting: "A")
+        #expect(!result.isSuccess)
+        #expect(o["error"] as? String == "ambiguous_target_name")
+        #expect(f.presses.isEmpty)
+    }
+
+    @Test("IM-02: an unreadable value is never pressed blind")
+    func unreadableValueNotPressed() async {
+        let f = Fixture([("A", nil, true)])
+        let (result, o) = await f.set(0, true, expecting: "A")
+        #expect(!result.isSuccess)
+        #expect(o["error"] as? String == "track_state_unreadable")
+        #expect(f.presses.isEmpty)
+    }
+
+    @Test("IM-02: an AXButton with the same description does not decide the reading")
+    func buttonDoesNotShadowCheckbox() async throws {
+        let f = Fixture(Self.rows(["A"]))
+        let box = try #require(f.monitoring[0])
+        let decoy = f.builder.element(9199)
+        f.builder.setAttribute(decoy, kAXRoleAttribute as String, kAXButtonRole as String)
+        f.builder.setAttribute(decoy, kAXDescriptionAttribute as String, "입력 모니터링")
+        f.builder.setAttribute(decoy, kAXValueAttribute as String, 1)
+        f.builder.setChildren(f.headers[0], [decoy] + f.children(f.headers[0]))
+        let (_, o) = await f.set(0, true, expecting: "A")
+        #expect(o["action"] as? String == "press")
+        #expect(f.presses.count == 1)
+        #expect(f.presses.contains { CFEqual($0, box) })
+        #expect(f.value(box) == 1)
+    }
+
+    @Test("IM-02: two matching checkboxes are ambiguous, not unsupported")
+    func ambiguousRefused() async {
+        let f = Fixture(Self.rows(["A"]))
+        let second = f.builder.element(9198)
+        f.builder.setAttribute(second, kAXRoleAttribute as String, kAXCheckBoxRole as String)
+        f.builder.setAttribute(second, kAXDescriptionAttribute as String, "입력 모니터링")
+        f.builder.setAttribute(second, kAXValueAttribute as String, 0)
+        f.builder.setChildren(f.headers[0], f.children(f.headers[0]) + [second])
+        let (result, o) = await f.set(0, true, expecting: "A")
+        #expect(!result.isSuccess)
+        #expect(o["reason"] as? String == "input_monitoring_control_ambiguous")
+        #expect(f.presses.isEmpty)
+    }
+
+    @Test("IM-02: a fully read header with no checkbox at all is unsupported_track_type")
+    func absentIsUnsupported() async {
+        let f = Fixture([("A", nil, false)])
+        f.builder.setChildren(f.headers[0], [])
+        let (result, o) = await f.set(0, true, expecting: "A")
+        #expect(!result.isSuccess)
+        #expect(o["error"] as? String == "unsupported_track_type")
+        #expect(f.presses.isEmpty)
     }
 
     @Test("already in the requested state is an observed no-op with no press")
     func alreadyOnIsNoOp() async {
-        let f = makeFixture(withMonitoring: [true], monitoringValue: 1)
-        let r = Recorder()
-        let result = await channel(f, r, flips: true)
-            .execute(operation: "track.set_input_monitoring", params: ["index": "0", "enabled": "true"])
-        let o = object(result.message)
+        let f = Fixture(Self.rows(["A"], on: [0]))
+        let (_, o) = await f.set(0, true, expecting: "A")
         #expect(o["state"] as? String == "A")
         #expect(o["action"] as? String == "no-op")
-        #expect(r.presses.isEmpty)
+        #expect(f.presses.isEmpty)
     }
 
-    @Test("a header without the checkbox is refused with a named reason")
-    func headerWithoutCheckboxIsRefused() async {
-        let f = makeFixture(withMonitoring: [false])
-        let r = Recorder()
-        let result = await channel(f, r, flips: true)
-            .execute(operation: "track.set_input_monitoring", params: ["index": "0", "enabled": "true"])
-        let o = object(result.message)
-        #expect(!result.isSuccess)
-        #expect(o["error"] as? String == "unsupported_track_type")
-        #expect(o["reason"] as? String == "input_monitoring_not_offered")
-        #expect(r.presses.isEmpty)
-    }
-
-    @Test("a press Logic ignores never becomes State A and posts no key")
+    @Test("a press Logic ignores never becomes State A")
     func ignoredPressFailsClosed() async {
-        let f = makeFixture(withMonitoring: [true])
-        let r = Recorder()
-        let result = await channel(f, r, flips: false)
-            .execute(operation: "track.set_input_monitoring", params: ["index": "0", "enabled": "true"])
+        let f = Fixture(Self.rows(["A"]))
+        let (result, o) = await f.set(0, true, expecting: "A", flips: false)
         #expect(!result.isSuccess)
-        #expect(object(result.message)["state"] as? String != "A")
-        #expect(r.keys == 0 && r.mouse == 0)
+        #expect(o["state"] as? String != "A")
     }
 
-    @Test("the public command is registered as a verified, stable-target mutation")
+    @Test("IM-03: a peer Logic switched off is named by identity")
+    func peerChangeReported() async throws {
+        let f = Fixture(Self.rows(["A", "B"], on: [0]))
+        let a = try #require(f.monitoring[0])
+        f.onPress = { _ in f.builder.setAttribute(a, kAXValueAttribute as String, 0) }
+        let (_, o) = await f.set(1, true, expecting: "B")
+        let changed = try #require(o["other_tracks_changed"] as? [[String: Any]])
+        #expect(changed.count == 1)
+        #expect(changed.first?["name"] as? String == "A")
+        #expect(changed.first?["after"] as? String == "off")
+        #expect(o["peer_census"] as? String == "complete")
+    }
+
+    @Test("IM-03: a peer unreadable before and after is unverified, not unchanged")
+    func peerUnreadableBothSides() async throws {
+        let f = Fixture([("A", nil, true), ("B", 0, true)])
+        let (_, o) = await f.set(1, true, expecting: "B")
+        let unverified = try #require(o["unverified_tracks"] as? [[String: Any]])
+        #expect(unverified.contains { $0["name"] as? String == "A" && $0["reason"] as? String == "unreadable_before" })
+        #expect(o["peer_census"] as? String == "incomplete")
+    }
+
+    @Test("IM-03: a peer unreadable only after the press is unverified, not changed")
+    func peerUnreadableAfter() async throws {
+        let f = Fixture(Self.rows(["A", "B"], on: [0]))
+        let a = try #require(f.monitoring[0])
+        f.onPress = { _ in f.builder.removeAttribute(a, kAXValueAttribute as String) }
+        let (_, o) = await f.set(1, true, expecting: "B")
+        let changed = try #require(o["other_tracks_changed"] as? [Any])
+        #expect(changed.isEmpty)
+        let unverified = try #require(o["unverified_tracks"] as? [[String: Any]])
+        #expect(unverified.first?["reason"] as? String == "unreadable_after")
+    }
+
+    @Test("IM-03: hidden and reordered peers are reported, and compared by identity")
+    func peerHiddenAndReordered() async throws {
+        let f = Fixture(Self.rows(["A", "B", "C", "D"], on: [1]))
+        let b = try #require(f.monitoring[1])
+        f.onPress = { _ in
+            // C moves above B and A is hidden; B is switched off.
+            f.builder.setChildren(f.trackList, [f.headers[2], f.headers[1], f.headers[3]])
+            f.builder.setAttribute(b, kAXValueAttribute as String, 0)
+        }
+        let (_, o) = await f.set(3, true, expecting: "D")
+        let unverified = try #require(o["unverified_tracks"] as? [[String: Any]])
+        #expect(unverified.contains { $0["name"] as? String == "A" && $0["reason"] as? String == "hidden_after" })
+        let reordered = try #require(o["peers_reordered"] as? Bool)
+        #expect(reordered)
+        let changed = try #require(o["other_tracks_changed"] as? [[String: Any]])
+        #expect(changed.count == 1)
+        #expect(changed.first?["name"] as? String == "B")
+    }
+
+    @Test("IM-04: omitting enabled never reaches the channel")
+    func enabledIsRequired() async throws {
+        let router = ChannelRouter()
+        let channel = MockChannel(id: .accessibility)
+        await router.register(channel)
+        let result = await TrackDispatcher.handle(
+            command: "set_input_monitoring",
+            params: ["index": .int(0), "expected_name": .string("A")],
+            router: router, cache: StateCache()
+        )
+        let refused = try #require(result.isError)
+        #expect(refused)
+        #expect(await channel.executedOps.isEmpty)
+        let contract = try #require(OperationRegistry.parameterContracts[.tracksSetInputMonitoring])
+        #expect(contract.required.contains(["enabled"]))
+    }
+
+    @Test("a bare index without expected_name is refused as uncorroborated")
+    func bareIndexRefused() async throws {
+        let router = ChannelRouter()
+        let channel = MockChannel(id: .accessibility)
+        await router.register(channel)
+        let result = await TrackDispatcher.handle(
+            command: "set_input_monitoring",
+            params: ["index": .int(0), "enabled": .bool(true)],
+            router: router, cache: StateCache()
+        )
+        let refused = try #require(result.isError)
+        #expect(refused)
+        #expect(await channel.executedOps.isEmpty)
+    }
+
+    @Test("the public command is registered as a corroborated, verified mutation")
     func registered() {
         let spec = OperationRegistry.spec(tool: ToolID.logicTracks.rawValue, command: "set_input_monitoring")
         #expect(spec?.id == .tracksSetInputMonitoring)
+        #expect(spec?.indexBinding == .corroborated)
         #expect(ChannelRouter.v2RoutingTable["track.set_input_monitoring"] == [.accessibility])
     }
 }

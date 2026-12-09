@@ -33,6 +33,7 @@ struct IndexBindingCensusTests {
             .tracksDuplicate,       // topology mutation; wrong target = phantom copy
             .tracksSetInstrument,   // replace-class; overwrites the wrong strip's patch
             .pluginsInsertVerified, // insert-class topology, trackIndex-keyed
+            .tracksSetInputMonitoring, // can switch another track off; wrong target is silent (#1693)
         ]
         #expect(OperationRegistry.corroboratedOperationIDs == expectedSeedSet)
         #expect(Self.ids { $0.indexBinding == .corroborated } == expectedSeedSet)
@@ -111,7 +112,6 @@ struct IndexBindingCensusTests {
             .tracksArm,                // reversible toggle
             .tracksArmOnly,            // reversible toggle
             .tracksSetAutomation,      // reversible mode switch
-            .tracksSetInputMonitoring, // reversible toggle (#1693)
         ]
         #expect(Self.ids { $0.indexBinding == .legacyIndexAllowed } == expectedLegacy)
 

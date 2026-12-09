@@ -162,7 +162,7 @@ Use explicit indices or names. Track mutation fails closed when the target canno
 
 Common commands: `select`, `create_audio`, `create_instrument`, `create_drummer`, `create_external_midi`, `delete`, `duplicate`, `rename`, `mute`, `solo`, `arm`, `arm_only`, `record_sequence`, `set_automation`, `set_instrument`, `set_input_monitoring`, `list_library`, `scan_library`, `resolve_path`, `scan_plugin_presets`.
 
-`set_input_monitoring {index|track|target_ref, enabled}` presses the track header's Input Monitoring checkbox and reports State A only after a fresh header lookup reads the requested value; when the value already matches it is an observed no-op. A header without that checkbox is refused with `unsupported_track_type`.
+`set_input_monitoring {index + expected_name, or target_ref; enabled (required)}` presses the named track header's Input Monitoring checkbox. It refuses before pressing when the name does not match or is not unique on a completely read rail, or when the current value cannot be read, and reports State A only after the pressed checkbox reads the requested value. An already-matching value is an observed no-op. Every other track is compared by header before and after: `other_tracks_changed` lists definite changes and `unverified_tracks` lists tracks that could not be compared (unreadable, hidden, newly shown). A header with no such checkbox is refused with `unsupported_track_type`.
 
 **`delete`, `duplicate`, and `set_instrument` no longer accept a bare index.** They are `corroborated` (see [Index binding](#index-binding)): pass `expected_name` (the track name you expect at that index) or `target_ref`. Without one, they fail closed with `index_binding_corroboration_required` and write nothing.
 

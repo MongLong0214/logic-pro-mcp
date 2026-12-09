@@ -2196,12 +2196,6 @@ extension AccessibilityChannel {
         }
     }
 
-    /// The `button` name the Input Monitoring setter (#1693) passes to `defaultSetTrackToggle`; it is
-    /// also the `extractTrackButtonState` key for the same checkbox. Apple's row for the control:
-    /// logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Input%20Monitoring%23acc#value
-    /// canonical: "Input Monitoring",
-    static let inputMonitoringButtonName = "Input Monitoring"
-
     static func defaultSetTrackToggle(
         params: [String: String],
         button buttonName: String,
@@ -2234,75 +2228,18 @@ extension AccessibilityChannel {
         case "Mute": { AXLogicProElements.findTrackMuteButton(trackIndex: $0, runtime: runtime) }
         case "Solo": { AXLogicProElements.findTrackSoloButton(trackIndex: $0, runtime: runtime) }
         case "Record": { AXLogicProElements.findTrackArmButton(trackIndex: $0, runtime: runtime) }
-        case inputMonitoringButtonName: {
-            AXLogicProElements.findTrackHeader(at: $0, runtime: runtime).flatMap {
-                AXLogicProElements.trackInputMonitoringControl(in: $0, ax: runtime.ax)
-            }
-        }
         default: { _ in nil }
         }
-        let desired: Bool = (params["enabled"] ?? "true") == "true"
         guard let button = finder(index) else {
-            // #1693: a header that is there but carries no Input Monitoring checkbox belongs to a
-            // track type Logic gives no input monitoring. That is a named refusal, not a lookup miss.
-            if buttonName == inputMonitoringButtonName,
-               let header = AXLogicProElements.findTrackHeader(at: index, runtime: runtime),
-               AXLogicProElements.findTrackToggleControl(
-                   in: header, labels: AXLocalePolicy.trackMuteButton.labels, legacyTitle: "M", runtime: runtime
-               ) != nil {
-                return .error(HonestContract.encodeStateC(
-                    error: .unsupportedTrackType,
-                    hint: "Track \(index) has no Input Monitoring control: Logic offers input monitoring "
-                        + "only on audio and software instrument tracks.",
-                    extras: ["track": index, "button": buttonName, "requested": desired,
-                             "reason": "input_monitoring_not_offered"]
-                ))
-            }
             return .error("Cannot find \(buttonName) button on track \(index)")
         }
+        let desired: Bool = (params["enabled"] ?? "true") == "true"
         let baseExtras: [String: Any] = [
             "track": index,
             "button": buttonName,
             "requested": desired,
-            "verification_source": buttonName == inputMonitoringButtonName
-                ? "ax_value+header_reread" : "ax_value"
+            "verification_source": "ax_value"
         ]
-        // #1693: before Input Monitoring reports State A, the header is looked up again and the
-        // checkbox read through the poller's own reader, not through the element that was pressed.
-        // Measured live 2026-12-08 (Logic 13.0, en/de/ko): turning Input Monitoring on for one audio
-        // track turned it off on another audio track of the same project, while an instrument track
-        // stayed on beside an audio one. The reply names every other header whose value moved.
-        func monitoringByHeader() -> [Int: String] {
-            guard buttonName == inputMonitoringButtonName else { return [:] }
-            var values: [Int: String] = [:]
-            for (i, header) in AXLogicProElements.allTrackHeaders(runtime: runtime).enumerated() where i != index {
-                let value = AXValueExtractors.extractTrackButtonState(
-                    from: header, prefix: inputMonitoringButtonName, runtime: runtime.ax)
-                values[i] = value.map { $0 ? "on" : "off" } ?? "unreadable"
-            }
-            return values
-        }
-        let othersBefore = monitoringByHeader()
-        func othersChangedExtras() -> [String: Any] {
-            guard buttonName == inputMonitoringButtonName else { return [:] }
-            let after = monitoringByHeader()
-            let changed = othersBefore.keys.sorted().filter { after[$0] != othersBefore[$0] }
-            return ["other_tracks_changed": changed.map { i -> [String: Any] in
-                ["track": i, "before": othersBefore[i] ?? "absent", "after": after[i] ?? "absent"]
-            }]
-        }
-        func independentReadbackRefusal() -> ChannelResult? {
-            guard buttonName == inputMonitoringButtonName else { return nil }
-            let reread = AXLogicProElements.findTrackHeader(at: index, runtime: runtime).flatMap {
-                AXValueExtractors.extractTrackButtonState(from: $0, prefix: inputMonitoringButtonName, runtime: runtime.ax)
-            }
-            guard reread != desired else { return nil }
-            return .error(HonestContract.encodeStateC(
-                error: reread == nil ? .readbackUnavailable : .readbackMismatch,
-                hint: "Track \(index)'s Input Monitoring was not read back as \(desired) from a fresh header lookup.",
-                extras: baseExtras.merging(["independent_readback": reread.map { $0 as Any } ?? NSNull()]) { _, new in new }
-            ))
-        }
 
         // Success is judged ONLY by re-reading this checkbox AXValue (the
         // observed effect), NEVER by an AX action's return code: on real Logic
@@ -2327,7 +2264,6 @@ extension AccessibilityChannel {
         // Toggle-from-read: already at the desired state → verified no-op. No
         // rung runs, so no keyboard/coordinate event is ever fired.
         if let current = readValue(), current == desired {
-            if let refusal = independentReadbackRefusal() { return refusal }
             return .success(HonestContract.encodeStateA(extras: baseExtras.merging([
                 "observed": desired,
                 "action": "no-op"
@@ -2502,13 +2438,11 @@ extension AccessibilityChannel {
                     ))
                 }
             }
-            if let refusal = independentReadbackRefusal() { return refusal }
             // IME-02: a landed toggle whose key left the input source changed says so.
             return .success(HonestContract.encodeStateA(extras: baseExtras.merging([
                 "observed": desired,
                 "action": action
-            ].merging(restoreFailedExtras(lastKeyPosting)) { _, new in new }) { _, new in new }
-                .merging(othersChangedExtras()) { _, new in new }))
+            ].merging(restoreFailedExtras(lastKeyPosting)) { _, new in new }) { _, new in new }))
 
         case .exhausted:
             // Even a FAILED arm may have started transport Record via a

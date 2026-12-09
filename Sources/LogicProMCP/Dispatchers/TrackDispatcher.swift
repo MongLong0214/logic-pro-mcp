@@ -629,19 +629,58 @@ struct TrackDispatcher: OperationTraceDispatching {
             return await finalizeTrace(result, traceID: traceID)
 
         case "set_input_monitoring":
-            let traceID = await startTraceIfEnabled(command: command)
-            let result = await handleToggle(
-                command: "set_input_monitoring",
+            let resolved: TargetRefResolver.Resolved
+            switch await TargetRefResolver.resolveMutationIndex(
+                params,
+                targetRegistry: targetRegistry,
+                cache: cache,
+                operation: "track.set_input_monitoring",
+                invalidIndexResult: toolInvalidParamsResult(
+                    "set_input_monitoring requires explicit 'index' (Int ≥ 0) or target_ref",
+                    extras: ["operation": "track.set_input_monitoring"]
+                ),
+                liveTrackName: liveTrackName,
+                liveTrackNames: liveTrackNames
+            ) {
+            case .success(let r): resolved = r
+            case .failure(let result): return result
+            }
+            if let bindingFailure = IndexBindingGuard.evaluate(
+                policy: indexBindingPolicy(for: "set_input_monitoring"),
                 operation: "track.set_input_monitoring",
                 params: params,
-                router: router,
-                cache: cache,
-                targetRegistry: targetRegistry,
-                liveTrackName: liveTrackName,
-                liveTrackNames: liveTrackNames,
-                traceID: traceID
-            )
-            return await finalizeTrace(result, traceID: traceID)
+                index: resolved.index,
+                liveTrackNames: liveTrackNames
+            ) {
+                return bindingFailure
+            }
+            // #1693: a desired-state setter, so the desired state is never defaulted.
+            guard params["enabled"] != nil, let enabled = boolParamOrNil(params, "enabled") else {
+                return toolInvalidParamsResult(
+                    "set_input_monitoring requires 'enabled' (true or false)",
+                    extras: ["operation": "track.set_input_monitoring", "write_attempted": false]
+                )
+            }
+            // The channel re-checks this name on a complete rail directly before and after the press.
+            guard let expectedName = resolved.binding?.descriptor.trackName
+                    ?? params[IndexBindingGuard.expectedNameParam]?.stringValue?
+                        .trimmingCharacters(in: .whitespacesAndNewlines),
+                  !expectedName.isEmpty else {
+                return toolInvalidParamsResult("set_input_monitoring requires target_ref or expected_name")
+            }
+            let traceID = await startTraceIfEnabled(command: command)
+            let result = await withWriteBoundaryArmed(traceID) {
+                await router.route(
+                    operation: "track.set_input_monitoring",
+                    params: ["index": String(resolved.index), "enabled": String(enabled), "expected_name": expectedName]
+                )
+            }
+            let reply = result.isSuccess && !trackToggleResultIsVerified(result)
+                ? toolTextResult(result.message, isError: true)
+                : TargetRefResolver.addEvidence(resolved.reference,
+                                                fingerprint: resolved.binding?.observedFingerprint,
+                                                to: toolTextResult(result))
+            return await finalizeTrace(reply, traceID: traceID)
 
         case "record_sequence":
             let traceID = await startTraceIfEnabled(command: command)

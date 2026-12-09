@@ -2165,13 +2165,14 @@ enum SemanticOracleTable {
     )
 
     // AccessibilityChannel+Tracks `defaultSetTrackToggle` (button "Input Monitoring", #1693): State A
-    // only after a fresh header lookup read the requested value, which `verification_source` names.
+    // only after the pressed checkbox itself read the requested value, its header still named as asked.
     static let tracksSetInputMonitoring = SafeMutationOracle.oracle(
         .tracksSetInputMonitoring,
         semantics: [
             .valueEquals(key: "button", expected: .string("Input Monitoring")),
-            .valueEquals(key: "verification_source", expected: .string("ax_value+header_reread")),
-            .enumMember(key: "action", allowed: trackToggleActions),
+            .valueEquals(key: "verification_source", expected: .string("same_checkbox_reread")),
+            // Press-only route: no key rung exists for this control.
+            .enumMember(key: "action", allowed: ["press", "no-op"]),
             .fieldsEqual(keyA: "requested", keyB: "observed"),
             .typedField(key: "track", type: .number),
         ]

@@ -497,7 +497,7 @@ enum OperationRegistry {
     /// first making it target-bearing. Tracked as the recorded, issue-linked
     /// waiver in #401 (ADR-002 done-bar) so the residual is a visible fact.
     static let corroboratedOperationIDs: Set<OperationID> = [
-        .tracksDelete, .tracksDuplicate, .tracksSetInstrument, .pluginsInsertVerified,
+        .tracksDelete, .tracksDuplicate, .tracksSetInstrument, .pluginsInsertVerified, .tracksSetInputMonitoring,
     ]
 
     /// The bounded input writer has always required an exact physical Mixer
@@ -1038,7 +1038,7 @@ enum OperationRegistry {
         (.tracksSortVerified, "sort_verified", Mutability.`mutating`, DeadlineClass.medium, VerificationPolicy.readbackRequired, TargetPolicy.none, ["confirmed", "criterion", "expected_order"]),
         (.tracksSetAutomation, "set_automation", Mutability.`mutating`, DeadlineClass.short, VerificationPolicy.readbackRequired, TargetPolicy.acceptsStableTarget, ["index", "mode", "track"]),
         (.tracksSetInstrument, "set_instrument", Mutability.`mutating`, DeadlineClass.medium, VerificationPolicy.readbackRequired, TargetPolicy.acceptsStableTarget, ["category", "index", "path", "preset"]),
-        (.tracksSetInputMonitoring, "set_input_monitoring", Mutability.`mutating`, DeadlineClass.short, VerificationPolicy.readbackRequired, TargetPolicy.acceptsStableTarget, ["enabled", "index", "track"]),
+        (.tracksSetInputMonitoring, "set_input_monitoring", Mutability.`mutating`, DeadlineClass.short, VerificationPolicy.readbackRequired, TargetPolicy.acceptsStableTarget, ["enabled", "expected_name", "index", "track"]),
         (.tracksListLibrary, "list_library", Mutability.readOnly, DeadlineClass.long, VerificationPolicy.none, TargetPolicy.none, []),
         (.tracksScanLibrary, "scan_library", Mutability.readOnly, DeadlineClass.long, VerificationPolicy.none, TargetPolicy.none, ["mode"]),
         (.tracksResolvePath, "resolve_path", Mutability.readOnly, DeadlineClass.short, VerificationPolicy.none, TargetPolicy.none, ["path"]),

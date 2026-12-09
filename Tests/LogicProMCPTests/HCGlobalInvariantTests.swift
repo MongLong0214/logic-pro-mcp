@@ -110,7 +110,7 @@ struct HCGlobalInvariantTests {
             RouteCase(tool: "logic_tracks", command: "mute", params: ["index": .int(0), "enabled": .bool(true)], operation: "track.set_mute", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_tracks", command: "solo", params: ["index": .int(0), "enabled": .bool(true)], operation: "track.set_solo", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_tracks", command: "arm", params: ["index": .int(0), "enabled": .bool(true)], operation: "track.set_arm", destinations: [], invariant: .minimumV1),
-            RouteCase(tool: "logic_tracks", command: "set_input_monitoring", params: ["index": .int(0), "enabled": .bool(true)], operation: "track.set_input_monitoring", destinations: [], invariant: .minimumV1),
+            RouteCase(tool: "logic_tracks", command: "set_input_monitoring", params: ["index": .int(2), "enabled": .bool(true), "expected_name": .string("Bass")], operation: "track.set_input_monitoring", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_tracks", command: "arm_only", params: ["index": .int(1)], operation: "track.arm_only", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_tracks", command: "set_automation", params: ["index": .int(0), "mode": .string("read")], operation: "track.set_automation", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_tracks", command: "set_instrument", params: ["index": .int(2), "path": .string("/Library/Application Support/Logic/Patches/Instrument/HC.patch"), "expected_name": .string("Bass")], operation: "track.set_instrument", destinations: [], invariant: .minimumV1),

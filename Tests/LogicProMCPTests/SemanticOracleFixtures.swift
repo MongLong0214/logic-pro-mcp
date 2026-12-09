@@ -1044,7 +1044,7 @@ enum SemanticOracleFixtures {
         .tracksSetInputMonitoring: SemanticOracleFixture(
             response: """
                 {"success":true,"verified":true,"state":"A","track":1,\
-                "button":"Input Monitoring","requested":true,"verification_source":"ax_value+header_reread",\
+                "button":"Input Monitoring","requested":true,"verification_source":"same_checkbox_reread",\
                 "observed":true,"action":"press","other_tracks_changed":[]}
                 """,
             readback: "{}"

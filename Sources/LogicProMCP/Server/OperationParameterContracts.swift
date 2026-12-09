@@ -376,6 +376,11 @@ extension OperationRegistry {
                 "index": index(), "track": index(), "target_ref": targetRef, "project_ref": projectRef,
                 "name": .enforced(.scalar, .string("Lead")),
             ], required: [indexGroup, ["name"]]),
+            "tracks.set_input_monitoring": .init(params: [
+                "index": index(), "track": index(), "target_ref": targetRef, "project_ref": projectRef,
+                "expected_name": expectedName,
+                "enabled": .enforced(.booleanLike, .bool(true)),
+            ], required: [indexGroup, ["enabled"], ["expected_name", "target_ref"]]),
             "tracks.set_automation": .init(params: [
                 "index": index(), "track": index(), "target_ref": targetRef, "project_ref": projectRef,
                 "mode": .enforced(.scalar, .string("read"), allowed: TrackDispatcher.automationModes),
@@ -589,7 +594,7 @@ extension OperationRegistry {
             contracts["project.\(op)"] = .init(params: params,
                                                required: [["projects", "project", "path"], ["output_root", "outputRoot"]])
         }
-        for (tool, ops) in [("tracks", ["mute", "solo", "arm", "set_input_monitoring"])] {
+        for (tool, ops) in [("tracks", ["mute", "solo", "arm"])] {
             for op in ops {
                 contracts["\(tool).\(op)"] = .init(params: [
                     "index": index(), "track": index(), "target_ref": targetRef, "project_ref": projectRef,
