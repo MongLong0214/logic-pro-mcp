@@ -4,9 +4,9 @@
  "date": "2026-12-09",
  "subject": "Post-write modal scan of transport.set_tempo on Logic 13 is intermittently incomplete",
  "question": "Does the modal scan taken right after a set_tempo slider write sometimes come back incomplete with no blocker present, and does a bounded rescan of an incomplete scan give State A on every call?",
- "verdict": "confirmed",
+ "verdict": "works",
  "issues": [],
- "surface": "transport.control_bar",
+ "surface": "arrange.transport",
  "host": {
   "app": "Logic Pro",
   "version": "13.0",
@@ -42,7 +42,7 @@
    "result": "16 State A via slider"
   }
  ],
- "conclusion": "Right after a set_tempo slider write, the modal scan intermittently fails to read one AX source while no blocker is present (3 of 48 calls on origin/main), and the single post-write scan turned those confirmed writes into readback_lost_after_write. Rescanning only an incomplete scan, up to 3 times 150 ms apart, gave 16 of 16 State A.",
+ "conclusion": "Right after a set_tempo slider write, the modal scan intermittently fails to read one AX source while no blocker is present (3 of 48 calls on origin/main), and the single post-write scan turned those confirmed writes into readback_lost_after_write. Rescanning only an incomplete scan, with a bounded number of short rescans, gave 16 of 16 State A.",
  "limits": [
   "One Logic 13.0 build 7801 host, ko-KR, one fixture. The failing AX source was not identified; the response now reports unreadable_reason so a later failure names it.",
   "16 calls on the fix cannot rule out a rarer failure that outlasts 450 ms; such a call still refuses with unreadable_modal_scan."
