@@ -2231,6 +2231,13 @@ extension AXLogicProElements {
         var modes: [String] = []
         var unresolved = false, unfamiliar = false
         for visit in walk {
+            // Same completeness rule as `completelyReadSliders`: an unseen deeper branch may hold a
+            // competing panner.
+            if visit.depth == 4 {
+                guard let below = childrenIfRead(visit.element, runtime: runtime), below.isEmpty else {
+                    return .init(state: .unreadable)
+                }
+            }
             guard case .value(let role?) = string(visit.element, kAXRoleAttribute as String) else {
                 return .init(state: .unreadable)
             }

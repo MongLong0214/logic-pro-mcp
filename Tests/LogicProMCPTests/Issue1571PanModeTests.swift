@@ -135,6 +135,24 @@ struct Issue1571PanModeTests {
         #expect(classify(b, s3, censusNoPan: true) == .init(state: .noControl))
     }
 
+    /// PAN-BOUNDARY: a readable Balance knob plus a Binaural area below the depth-4 walk boundary.
+    /// The walk is incomplete, so no definite mode may be published.
+    @Test("a visible panner beside a branch deeper than the walk is unreadable")
+    func competingPannerBelowWalkBoundary() {
+        let b = FakeAXRuntimeBuilder()
+        let pan = slider(b, 15861, description: "Balance", readout: "knob readout")
+        let deep = area(b, 15870, description: "pan")
+        var node = deep
+        for id in stride(from: 15869, through: 15866, by: -1) {
+            let g = b.element(id)
+            b.setAttribute(g, kAXRoleAttribute as String, kAXGroupRole as String)
+            b.setChildren(g, [node])
+            node = g
+        }
+        let s = strip(b, 15860, [pan, node])
+        #expect(classify(b, s) == .init(state: .unreadable))
+    }
+
     @Test("an unfamiliar graphic panner or readout is unrecognized, never no_control")
     func unfamiliarPanner() {
         let b = FakeAXRuntimeBuilder()
