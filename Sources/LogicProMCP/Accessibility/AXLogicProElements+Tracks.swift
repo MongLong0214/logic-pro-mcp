@@ -1572,7 +1572,7 @@ extension AXLogicProElements {
             switch AXHelpers.getAttributeResult(checkbox, kAXDescriptionAttribute as String, runtime: ax)
                 as Result<String?, AXHelpers.AXStatusError> {
             case .success(let description):
-                if AXLocalePolicy.trackInputMonitoringButton.matches(description, mode: .prefix) {
+                if AXLocalePolicy.trackInputMonitoringButton.matches(description, mode: .exact) {
                     candidates.append(checkbox)
                 }
             case .failure(let error) where error.isDefinitiveAbsence:
