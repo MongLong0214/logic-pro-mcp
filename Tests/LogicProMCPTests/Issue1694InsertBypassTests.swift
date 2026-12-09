@@ -229,6 +229,36 @@ extension Issue1694InsertBypassTests {
         #expect(refused == nil)
     }
 
+    /// BYP-02: an insert row whose bypass toggle is hidden is not skipped; it still carries the
+    /// slot's open control, so the reading is refused rather than renumbering later slots onto it.
+    @Test func byp02RowWithHiddenBypassRefusesTheWholeReading() async throws {
+        let fx = try Issue291InputAssignmentTests.Fixture()
+        let held = try await Self.physicalMixerReference(fx)
+        let binding = try #require(await held.registry.resolve(.init(rawValue: held.reference))?.physicalMixerStrip)
+        let row = fx.f.b.element(1_694_010), open = fx.f.b.element(1_694_011), list = fx.f.b.element(1_694_012)
+        fx.f.b.setAttribute(row, kAXRoleAttribute as String, kAXGroupRole as String)
+        fx.f.b.setAttribute(row, kAXDescriptionAttribute as String, "Compressor")
+        for (button, label) in [(open, "open"), (list, "list")] {
+            fx.f.b.setAttribute(button, kAXRoleAttribute as String, kAXButtonRole as String)
+            fx.f.b.setAttribute(button, kAXDescriptionAttribute as String, label)
+        }
+        fx.f.b.setChildren(row, [open, list])
+        let children = fx.f.b.makeAXRuntime().children(binding.strip)
+        fx.f.b.setChildren(binding.strip, [row] + children)
+        let refused = AXMixerStripBinding.$current.withValue(binding) {
+            AccessibilityChannel.readInsertBypass(slot: 0, runtime: fx.f.logic)
+        }
+        #expect(refused == nil)
+    }
+
+    /// BYP-R01: an unread peer bypass does not turn a verified no-op on the target into State C.
+    @Test func r01UnreadPeerKeepsTheVerifiedNoOp() async {
+        let strip = Strip(); strip.peerBypassUnread = true; strip.bypassed[2] = true
+        let body = await run(strip, bypassed: true)
+        #expect(state(body) == "A" && flag(body, "changed") == "false" && flag(body, "write_attempted") == "false")
+        #expect(strip.presses.isEmpty)
+    }
+
     /// BYP-03: a failed press is not credited with another writer's change.
     @Test func byp03FailedPressIsNotStateAEvenIfTheValueLands() async {
         let strip = Strip()

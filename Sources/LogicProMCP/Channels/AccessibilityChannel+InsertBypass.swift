@@ -51,9 +51,9 @@ extension AccessibilityChannel {
         let output = AXLogicProElements.outputSlotReading(in: physical.strip, runtime: runtime.ax)
         guard output != .unreadable else { return nil }
         let inserts = AXLogicProElements.audioPluginInsertSlots(children: children, runtime: runtime.ax)
-        // Every occupied slot needs its name and bypass, so peers are compared on evidence.
-        guard !inserts.contains(where: { $0.readStatus == .unclassified || $0.readStatus == .occupiedUnreadable
-                || ($0.occupied && $0.isBypassed == nil) }) else { return nil }
+        // Every occupied slot needs its name, so slots are compared on evidence. A peer whose bypass
+        // did not read stays nil here: the verified no-op needs only the target, and a write refuses it.
+        guard !inserts.contains(where: { $0.readStatus == .unclassified || $0.readStatus == .occupiedUnreadable }) else { return nil }
         var others: [String] = []
         for child in children where !inserts.contains(where: { CFEqual($0.element, child) }) {
             // A child that is not a slot must read completely. One whose children did not read, or a
@@ -63,6 +63,12 @@ extension AccessibilityChannel {
             let role = typedAttribute(child, kAXRoleAttribute as String, runtime: runtime.ax)
             if role == "s:" + (kAXGroupRole as String), walk.isEmpty { return nil }
             for (element, depth) in [(child, 0)] + walk.map({ ($0.element, $0.depth) }) {
+                // An insert row the enumerator did not recognise (e.g. its bypass toggle hidden) still
+                // carries the slot's open or bypass control; later slots would be renumbered onto it.
+                if depth == 1, let label = AXHelpers.getDescription(element, runtime: runtime.ax),
+                   AXLocalePolicy.pluginSlotOpenControl.matches(label) || AXLocalePolicy.pluginBypassControl.matches(label) {
+                    return nil
+                }
                 var row = ["\(depth)"]
                 for attribute in [kAXRoleAttribute, kAXDescriptionAttribute, kAXTitleAttribute, kAXValueAttribute] as [String] {
                     guard let value = typedAttribute(element, attribute, runtime: runtime.ax) else { return nil }
@@ -144,6 +150,10 @@ extension AccessibilityChannel {
         if current == desired {
             extras["changed"] = false; extras["verify_source"] = "ax_insert_slot_bypass_checkbox"
             return .success(HonestContract.encodeStateA(extras: extras))
+        }
+        // A write is judged against every peer, so each occupied peer's bypass must have read.
+        guard before.slots.allSatisfy({ $0.index == slot || $0.status == "empty" || $0.bypassed != nil }) else {
+            return refuse(.readbackUnavailable, "Another insert slot's bypass did not read; the strip cannot be compared.")
         }
         func stoppedOrRefusal() -> ChannelResult? {
             guard let stopped = transportStopped() else { return refuse(.transportStateUnknown, "Stopped transport must be observed.") }
