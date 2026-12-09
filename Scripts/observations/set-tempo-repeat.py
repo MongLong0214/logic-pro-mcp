@@ -41,11 +41,12 @@ def main():
             body = {"raw": text}
         calls.append({"tempo": tempo, "seconds": round(time.time() - start, 2), "response": body})
     proc.terminate()
-    state_a = sum(1 for c in calls if c["response"].get("state") == "A")
+    state_a = sum(1 for c in calls
+                  if c["response"].get("state") == "A" and c["response"].get("via") == "slider")
     json.dump({"binary": binary, "calls": calls, "state_a": state_a, "count": count},
               open(out, "w"), indent=1)
-    print(f"{state_a}/{count} State A")
-    return 0 if state_a == count else 1
+    print(f"{state_a}/{count} State A via slider")
+    return 0 if count > 0 and state_a == count else 1
 
 if __name__ == "__main__":
     sys.exit(main())

@@ -1079,6 +1079,9 @@ extension AccessibilityChannel {
                 continue
             case .success(.none):
                 if windowRoleReadsAsHelpTag(window, runtime: runtime.ax) { continue }
+                // A dialog already seen in an earlier window stays a blocker: a later
+                // unreadable window must not turn that sighting into "unknown".
+                if firstBlockingDialog != nil { return .blocking }
                 // `AXModal` is recommended rather than required. A successful
                 // nil is also what the typed helper produces for a malformed
                 // payload, so neither establishes that this window is non-modal.
@@ -1091,6 +1094,7 @@ extension AccessibilityChannel {
                 // non-modal and letting it certify State A. That still holds for
                 // every entry not identified above, including one whose role
                 // read failed or came back as a successful nil.
+                if firstBlockingDialog != nil { return .blocking }
                 return .unreadable(.topLevelWindowModalReadFailed(error))
             case .success(.some(true)):
                 if windowRoleReadsAsHelpTag(window, runtime: runtime.ax) { continue }

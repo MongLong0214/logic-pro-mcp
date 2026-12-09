@@ -382,6 +382,8 @@ extension AccessibilityChannel {
         let complete: Bool
         /// Wire name of the source that could not be read; nil on a complete scan.
         var unreadableReason: String? = nil
+        /// How many rescans `observeTempoModalAfterWrite` needed before this reading.
+        var rescans: Int = 0
 
         /// True only when a blocker was actually SEEN. An incomplete scan saw nothing, and
         /// reporting it as a blocker would put a sighting in the response that nobody made.
@@ -422,12 +424,15 @@ extension AccessibilityChannel {
         observe: () -> ModalObservation
     ) -> ModalObservation {
         var reading = observe()
-        var remaining = attempts
-        while !reading.complete && remaining > 0 {
-            remaining -= 1
+        var rescans = 0
+        // Any sighting, even in an incomplete scan, ends the retry: only "saw nothing, could not
+        // read everything" is worth asking again.
+        while !reading.complete && reading.kind == .none && rescans < attempts {
+            rescans += 1
             sleep(delayMicroseconds)
             reading = observe()
         }
+        reading.rescans = rescans
         return reading
     }
 
@@ -480,9 +485,24 @@ extension AccessibilityChannel {
         let modalBeforeWrite: ModalObservation = observeTempoModal(runtime: runtime)
 
         /// A complete, clean read is the only thing that licenses State A here.
-        func tempoSuccess(observed: Double, via: String) -> ChannelResult {
+        func tempoSuccess(
+            observed firstObserved: Double,
+            via: String,
+            reread: () -> Double?
+        ) -> ChannelResult {
             let after = observeTempoModalAfterWrite { observeTempoModal(runtime: runtime) }
-            if let refusal = after.refusalLabel {
+            var observed = firstObserved
+            var refusalLabel = after.refusalLabel
+            // The value was read before the scan. After a rescan wait it must be read again from
+            // the same control and still match, or the wait may have hidden a revert.
+            if refusalLabel == nil && after.rescans > 0 {
+                if let fresh = reread(), abs(fresh - tempoValue) < 1.0 {
+                    observed = fresh
+                } else {
+                    refusalLabel = "tempo_changed_during_modal_rescan"
+                }
+            }
+            if let refusal = refusalLabel {
                 // `readback_lost_after_write`, NOT `ax_write_failed`. A review put it exactly: the
                 // stronger code asserts the write itself did not succeed, and that is not what was
                 // observed. What was observed is that the write was attempted and the outcome
@@ -601,7 +621,7 @@ extension AccessibilityChannel {
                 return false
             }
             if landed, let finalValue = landedValue {
-                return tempoSuccess(observed: finalValue, via: "slider")
+                return tempoSuccess(observed: finalValue, via: "slider", reread: { AXHelpers.getValue(slider, runtime: runtime.ax) as? Double })
             }
 
             // OBSERVE BEFORE ESCAPE. The typed entry did not land, and one reason it does not land
@@ -639,7 +659,7 @@ extension AccessibilityChannel {
             }
             if let afterIncrement = AXHelpers.getValue(slider, runtime: runtime.ax) as? Double {
                 if abs(afterIncrement - tempoValue) < 1.0 {
-                    return tempoSuccess(observed: afterIncrement, via: "slider-increment")
+                    return tempoSuccess(observed: afterIncrement, via: "slider-increment", reread: { AXHelpers.getValue(slider, runtime: runtime.ax) as? Double })
                 }
 
                 // Logic treats a numeric AXValue write as a one-BPM nudge. The
@@ -657,7 +677,7 @@ extension AccessibilityChannel {
                     guard let next = AXHelpers.getValue(slider, runtime: runtime.ax) as? Double else { break }
                     observed = next
                     if abs(observed - tempoValue) < 1.0 {
-                        return tempoSuccess(observed: observed, via: "slider-value-nudge")
+                        return tempoSuccess(observed: observed, via: "slider-value-nudge", reread: { AXHelpers.getValue(slider, runtime: runtime.ax) as? Double })
                     }
                     if observed == previous { break }
                 }
