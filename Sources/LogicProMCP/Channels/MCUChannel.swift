@@ -402,6 +402,16 @@ actor MCUChannel: Channel {
             await self?.currentBank ?? 0
         }
 
+        // #1692: reset the connection BEFORE the receiver is installed and the Device Query goes
+        // out, so Logic's reply (260-275 ms later, or sooner) is never erased by a late reset.
+        await cache.updateMCUConnection { conn in
+            conn.isConnected = false
+            conn.registeredAsDevice = false
+            conn.lastFeedbackAt = nil
+            conn.portName = "LogicProMCP-MCU-Internal"
+        }
+        firstFeedbackWaitsMissed = 0
+
         let ingress = MCUFeedbackIngress()
         feedbackIngress = ingress
         feedbackTask = Task { [weak self] in
@@ -439,10 +449,6 @@ actor MCUChannel: Channel {
 
         let census = await transport.endpointCensus()
         await cache.updateMCUConnection { conn in
-            conn.isConnected = false
-            conn.registeredAsDevice = false
-            conn.lastFeedbackAt = nil
-            conn.portName = "LogicProMCP-MCU-Internal"
             conn.portCensus = census
         }
 
@@ -517,11 +523,16 @@ actor MCUChannel: Channel {
     /// foreign or unread endpoint census is not waited on.
     func awaitFirstFeedback(timeoutMs: Int = MCUChannel.firstFeedbackTimeoutMs) async -> Int? {
         if await cache.getMCUConnection().isConnected { return 0 }
+        guard feedbackIngress != nil else { return nil }   // not started, or stopped
         let census = await transport.endpointCensus()
-        guard census.isObserved, census.endpointCount != nil, census.hasForeignEndpoint != nil,
-              !census.hasForeignConflict else { return nil }
-        // The Device Query `start()` sent is the one Logic answers (260-275 ms, measured); nothing
-        // more is sent here, so a refusal still sends nothing.
+        guard census.isObserved, let count = census.endpointCount, count > 0,
+              census.hasForeignEndpoint != nil, !census.hasForeignConflict else { return nil }
+        // The first wait relies on the Device Query `start()` sent (Logic answered it in 260-275 ms,
+        // measured), so a first refusal still sends nothing. A wait after one that went unanswered
+        // asks again, rather than waiting out the bound on a question nobody will answer.
+        if firstFeedbackWaitsMissed > 0 {
+            await transport.send(MCUProtocol.encodeDeviceQuery())
+        }
         let start = DispatchTime.now().uptimeNanoseconds
         while true {
             let elapsedMs = Int((DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
@@ -529,8 +540,9 @@ actor MCUChannel: Channel {
                 Log.info("MCU first feedback after \(elapsedMs) ms", subsystem: "mcu")
                 return elapsedMs
             }
-            if elapsedMs >= timeoutMs || Task.isCancelled {
+            if elapsedMs >= timeoutMs || Task.isCancelled || feedbackIngress == nil {
                 Log.info("MCU no feedback within \(timeoutMs) ms", subsystem: "mcu")
+                firstFeedbackWaitsMissed += 1
                 return nil
             }
             try? await Task.sleep(nanoseconds: 20_000_000)
@@ -543,6 +555,8 @@ actor MCUChannel: Channel {
     /// refused. A prewarm at project open was rejected (r-4555ec3b4165): publishing the MCU port
     /// changes the viewport numbers Logic reports, for users who never call an MCU operation.
     static let firstFeedbackTimeoutMs = 3_000
+    /// Waits in this start attempt that ended without feedback; reset by `start()`.
+    private var firstFeedbackWaitsMissed = 0
 
     func healthCheck() async -> ChannelHealth {
         // Health is a read-time CoreMIDI observation. Do not republish the

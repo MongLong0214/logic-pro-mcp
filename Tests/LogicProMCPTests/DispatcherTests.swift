@@ -5129,3 +5129,75 @@ private actor TransportStateSequenceChannel: Channel {
         sleep: { _ in }, dialogPresent: { flag.up })
     #expect(!dispatcherText(after).contains("preflight_blocking_dialog"))
 }
+
+// MARK: - #1692 stop after a continuous wind
+
+/// A wind reads Play off, so only the MCU Stop press plus two still, stopped samples may verify it.
+@Test func testStopAfterAWindPressesMCUStopAndVerifiesStillness() async throws {
+    let router = ChannelRouter()
+    let ax = TransportStateSequenceChannel(id: .accessibility, states: [
+        liveTransportJSON(isPlaying: false, isRecording: false, position: "14.3.1.1"),
+        liveTransportJSON(isPlaying: false, isRecording: false, position: "14.3.1.1"),
+    ], mutationResults: [:])
+    let mcu = MockChannel(id: .mcu)
+    let cgEvent = MockChannel(id: .cgEvent)
+    await router.register(ax); await router.register(mcu); await router.register(cgEvent)
+    let wind = TransportWindState()
+    await wind.started()
+
+    let result = await TransportDispatcher.handle(command: "stop", params: [:], router: router, cache: StateCache(),
+                                                  sleep: { _ in }, windState: wind)
+    let json = try #require(try sharedParseJSON(dispatcherText(result)) as? [String: Any])
+    #expect(json["state"] as? String == "A")
+    let windWasActive = try #require(json["wind_was_active"] as? Bool)
+    #expect(windWasActive)
+    #expect(await mcu.executedOps.map(\.0) == ["transport.stop_wind"])
+    #expect(await cgEvent.executedOps.map(\.0) == ["transport.stop"])
+    #expect(!(await wind.isActive()))
+}
+
+/// A stop that did not hold leaves the wind pending, so the next stop writes again instead of
+/// answering "already stopped" from a Play-off read while the playhead still moves.
+@Test func testAFailedStopKeepsTheWindForTheNextStop() async throws {
+    let router = ChannelRouter()
+    let ax = TransportStateSequenceChannel(id: .accessibility, states: [
+        liveTransportJSON(isPlaying: false, isRecording: false, position: "15.4.1.1"),
+        liveTransportJSON(isPlaying: false, isRecording: false, position: "16.2.1.1"),
+    ], mutationResults: [:])
+    let mcu = MockChannel(id: .mcu)
+    let cgEvent = MockChannel(id: .cgEvent)
+    await router.register(ax); await router.register(mcu); await router.register(cgEvent)
+    let wind = TransportWindState()
+    await wind.started()
+
+    let first = await TransportDispatcher.handle(command: "stop", params: [:], router: router, cache: StateCache(),
+                                                 sleep: { _ in }, windState: wind)
+    let firstJSON = try #require(try sharedParseJSON(dispatcherText(first)) as? [String: Any])
+    #expect(firstJSON["state"] as? String == "B")
+    #expect(await wind.isActive())
+
+    let second = await TransportDispatcher.handle(command: "stop", params: [:], router: router, cache: StateCache(),
+                                                  sleep: { _ in }, windState: wind)
+    let secondJSON = try #require(try sharedParseJSON(dispatcherText(second)) as? [String: Any])
+    #expect(secondJSON["unchanged"] == nil)
+    #expect(await mcu.executedOps.map(\.0) == ["transport.stop_wind", "transport.stop_wind"])
+}
+
+/// A second sample with Play on is not a stop, even when the position strings agree.
+@Test func testStopAfterAWindRefusesASecondSampleThatPlays() async throws {
+    let router = ChannelRouter()
+    let ax = TransportStateSequenceChannel(id: .accessibility, states: [
+        liveTransportJSON(isPlaying: false, isRecording: false, position: "18.1.1.1"),
+        liveTransportJSON(isPlaying: true, isRecording: false, position: "18.1.1.1"),
+    ], mutationResults: [:])
+    let mcu = MockChannel(id: .mcu)
+    let cgEvent = MockChannel(id: .cgEvent)
+    await router.register(ax); await router.register(mcu); await router.register(cgEvent)
+    let wind = TransportWindState()
+    await wind.started()
+    let result = await TransportDispatcher.handle(command: "stop", params: [:], router: router, cache: StateCache(),
+                                                  sleep: { _ in }, windState: wind)
+    let json = try #require(try sharedParseJSON(dispatcherText(result)) as? [String: Any])
+    #expect(json["state"] as? String == "B")
+    #expect(await wind.isActive())
+}

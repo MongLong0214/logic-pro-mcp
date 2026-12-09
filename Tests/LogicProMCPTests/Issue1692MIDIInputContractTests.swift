@@ -130,6 +130,20 @@ private func text(_ result: CallTool.Result) -> String {
         ])
     }
 
+    @Test func aNoteOffThatFailsOnceIsSentAgain() async throws {
+        // Sends: on 60, on 64, on 67, off 60 (fails), off 64, off 67, then off 60 again.
+        let sink = MIDIWireSink()
+        let failOnce = FailOnce(at: 4)
+        let channel = CoreMIDIChannel(engine: MIDIEngine(runtime: failOnce.runtime(sink)))
+        try await channel.start()
+        let r = await channel.execute(operation: "midi.send_chord", params: ["notes": "60,64,67", "duration_ms": "0", "velocity": "100", "channel": "0"])
+        #expect(r.isSuccess, "\(r.message)")
+        #expect(sink.messages == [
+            [0x90, 60, 100], [0x90, 64, 100], [0x90, 67, 100],
+            [0x80, 64, 0], [0x80, 67, 0], [0x80, 60, 0],
+        ])
+    }
+
     @Test func cancelledChordTurnsOffEveryNoteOnItSent() async throws {
         let sink = MIDIWireSink()
         let engine = MIDIEngine(runtime: sink.runtime())
@@ -261,10 +275,21 @@ private final class FailOnce: @unchecked Sendable {
         let all = Obs(regionCount: 3, selectedCount: 3, complete: true)
         let allOK = AccessibilityChannel.duplicateVerdict(scope: .allRegions, before: before, pressedWith: all,
                                                           after: Obs(regionCount: 6, selectedCount: 3, complete: true))
-        #expect(!allOK.message.contains("readback_mismatch"))
+        #expect(allOK.message.contains("\"state\":\"A\""))
         let partial = AccessibilityChannel.duplicateVerdict(scope: .allRegions, before: before, pressedWith: all,
                                                             after: Obs(regionCount: 6, selectedCount: 3, complete: false))
         #expect(partial.message.contains("readback_unavailable"))
+    }
+
+    @Test func allRegionsRefusesAVisibleSubsetBeforeAnyPress() {
+        // Two regions in view, a third offscreen: the read is incomplete, so nothing is pressed.
+        let partial = Obs(regionCount: 2, selectedCount: 2, complete: false)
+        #expect(AccessibilityChannel.allRegionsGateFailure(before: partial, afterSelectAll: nil) == "coverage_incomplete_before_select_all")
+        let whole = Obs(regionCount: 3, selectedCount: 0, complete: true)
+        #expect(AccessibilityChannel.allRegionsGateFailure(before: whole, afterSelectAll: nil) == nil)
+        #expect(AccessibilityChannel.allRegionsGateFailure(before: whole, afterSelectAll: Obs(regionCount: 3, selectedCount: 2, complete: true)) == "select_all_left_regions_unselected")
+        #expect(AccessibilityChannel.allRegionsGateFailure(before: whole, afterSelectAll: Obs(regionCount: 2, selectedCount: 2, complete: false)) == "coverage_incomplete_after_select_all")
+        #expect(AccessibilityChannel.allRegionsGateFailure(before: whole, afterSelectAll: Obs(regionCount: 3, selectedCount: 3, complete: true)) == nil)
     }
 
     @Test func duplicateRefusesAnUnknownScopeBeforeRouting() async {
@@ -289,13 +314,12 @@ private final class FailOnce: @unchecked Sendable {
         let router = ChannelRouter()
         let mcu = MockChannel(id: .mcu)
         await router.register(mcu)
-        _ = await TransportWindState.shared.takeActive()
-        _ = await TransportDispatcher.handle(command: "fast_forward_continuous", params: [:], router: router, cache: StateCache())
-        _ = await TransportDispatcher.handle(command: "rewind_continuous", params: [:], router: router, cache: StateCache())
+        let wind = TransportWindState()
+        _ = await TransportDispatcher.handle(command: "fast_forward_continuous", params: [:], router: router, cache: StateCache(), windState: wind)
+        _ = await TransportDispatcher.handle(command: "rewind_continuous", params: [:], router: router, cache: StateCache(), windState: wind)
         #expect(await mcu.executedOps.map(\.0) == ["transport.fast_forward_continuous", "transport.rewind_continuous"])
-        // The wind is remembered for the next stop, which takes (and clears) it.
-        #expect(await TransportWindState.shared.takeActive())
-        #expect(!(await TransportWindState.shared.takeActive()))
+        // The wind is remembered for the next stop; only a verified stop clears it.
+        #expect(await wind.isActive())
     }
 }
 
@@ -315,15 +339,17 @@ private final class FailOnce: @unchecked Sendable {
 private actor AnsweringMCUSurface: MCUTransportProtocol {
     private var onReceive: (@Sendable (MIDIFeedback.Event) -> Void)?
     private let delayMs: Int?
+    private let endpoints: Int
     private(set) var queries = 0
-    init(answerAfterMs delayMs: Int?) { self.delayMs = delayMs }
+    init(answerAfterMs delayMs: Int?, endpoints: Int = 1) { self.delayMs = delayMs; self.endpoints = endpoints }
     func start(onReceive: @escaping @Sendable (MIDIFeedback.Event) -> Void) async throws { self.onReceive = onReceive }
-    func endpointCensus() -> VirtualMIDIEndpointCensus { .init(endpointCount: 1, hasForeignEndpoint: false) }
+    func endpointCensus() -> VirtualMIDIEndpointCensus { .init(endpointCount: endpoints, hasForeignEndpoint: false) }
     func stop() {}
     func send(_ bytes: [UInt8]) {
         guard bytes == MCUProtocol.encodeDeviceQuery() else { return }
         queries += 1
         guard let delayMs, let sink = onReceive else { return }
+        if delayMs == 0 { sink(.pitchBend(channel: 8, value: 0)); return }   // answers inside the send
         Task {
             try? await Task.sleep(nanoseconds: UInt64(delayMs) * 1_000_000)
             sink(.pitchBend(channel: 8, value: 0))
@@ -342,6 +368,30 @@ private actor AnsweringMCUSurface: MCUTransportProtocol {
         #expect(await mcu.healthCheck().available)
     }
 
+    @Test func aReplyThatArrivesDuringStartIsNotErased() async throws {
+        let mcu = MCUChannel(transport: AnsweringMCUSurface(answerAfterMs: 0), cache: StateCache())
+        try await mcu.start()
+        #expect(await mcu.awaitFirstFeedback(timeoutMs: 1_000) != nil)
+    }
+
+    @Test func zeroEndpointsAreRefusedWithoutWaiting() async throws {
+        let mcu = MCUChannel(transport: AnsweringMCUSurface(answerAfterMs: nil, endpoints: 0), cache: StateCache())
+        try await mcu.start()
+        let started = Date()
+        #expect(await mcu.awaitFirstFeedback(timeoutMs: 1_500) == nil)
+        #expect(Date().timeIntervalSince(started) < 1)
+    }
+
+    @Test func aWaitAfterAnUnansweredOneAsksAgain() async throws {
+        let surface = AnsweringMCUSurface(answerAfterMs: nil)
+        let mcu = MCUChannel(transport: surface, cache: StateCache())
+        try await mcu.start()
+        #expect(await mcu.awaitFirstFeedback(timeoutMs: 100) == nil)
+        #expect(await surface.queries == 1, "the first wait relies on the start query and sends nothing")
+        #expect(await mcu.awaitFirstFeedback(timeoutMs: 100) == nil)
+        #expect(await surface.queries == 2)
+    }
+
     @Test func silenceStillRefusesAfterTheBound() async throws {
         let surface = AnsweringMCUSurface(answerAfterMs: nil)
         let mcu = MCUChannel(transport: surface, cache: StateCache())
@@ -350,5 +400,44 @@ private actor AnsweringMCUSurface: MCUTransportProtocol {
         #expect(await mcu.awaitFirstFeedback(timeoutMs: 300) == nil)
         #expect(Date().timeIntervalSince(started) < 2)
         #expect(!(await mcu.healthCheck().available))
+    }
+}
+
+@Suite("Issue1692 KeyCmd chord cancellation") struct Issue1692KeyCmdChordCancellationTests {
+    @Test func aCancelledKeyCmdChordTurnsOffWhatItStartedAndSaysSo() async throws {
+        let transport = MockKeyCmdTransport()
+        let channel = MIDIKeyCommandsChannel(transport: transport)
+        try await channel.start()
+        let task = Task {
+            await channel.execute(operation: "midi.send_chord.keycmd",
+                                  params: ["notes": "60,64,67", "velocity": "100", "channel": "0", "duration_ms": "30000"])
+        }
+        let deadline = Date().addingTimeInterval(5)
+        while await transport.sentBytes.count < 3, Date() < deadline { try await Task.sleep(nanoseconds: 1_000_000) }
+        task.cancel()
+        let started = Date()
+        let result = await task.value
+        #expect(Date().timeIntervalSince(started) < 5, "cancel must cut the 30 s hold short")
+        #expect(!result.isSuccess)
+        #expect(result.message.contains("cancelled"))
+        let sent = await transport.sentBytes
+        #expect(sent.count == 6)
+        #expect(sent.prefix(3).allSatisfy { $0.first.map { $0 & 0xF0 } == 0x90 })
+        #expect(sent.suffix(3).allSatisfy { $0.first.map { $0 & 0xF0 } == 0x80 })
+    }
+}
+
+@Suite("Issue1692 rename byte boundary through the dispatcher") struct Issue1692RenameDispatcherTests {
+    @Test func a511ByteMixedNameIsRefusedBeforeAnyWrite() async {
+        let router = ChannelRouter()
+        let ax = MockChannel(id: .accessibility)
+        await router.register(ax)
+        let name = String(repeating: "가", count: 170) + "a"   // 171 characters, 511 UTF-8 bytes
+        #expect(name.utf8.count == 511)
+        let result = await TrackDispatcher.handle(command: "rename", params: ["index": .int(0), "name": .string(name)],
+                                                  router: router, cache: StateCache())
+        #expect(isErr(result))
+        #expect(text(result).contains("510 UTF-8 bytes"))
+        #expect(await ax.executedOps.isEmpty)
     }
 }

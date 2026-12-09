@@ -461,8 +461,12 @@ actor CoreMIDIChannel: Channel {
                     startedNotes.append(n)
                 }
             } catch {
-                await bestEffortCoreMIDINoteOffs(startedNotes, channel: ch)
-                throw error
+                let stillOn = await bestEffortCoreMIDINoteOffs(startedNotes, channel: ch)
+                return .error(Self.coreMIDISendFailure(operation: operation, error: error, extras: [
+                    "note_on_count_requested": notes.count,
+                    "note_on_count_sent": startedNotes.count,
+                    "cleanup_note_off_failed": stillOn.map(Int.init),
+                ]))
             }
             if durMs > 0, !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: durMs * 1_000_000)
@@ -828,26 +832,37 @@ actor CoreMIDIChannel: Channel {
         return CoreMIDINoteCleanup(attemptedCount: events.count, failureCount: failureCount)
     }
 
+    /// #1692: a note-off that failed is sent again (three passes over the notes still on), so a
+    /// transient send failure does not leave a note sounding; what is still on after that is thrown
+    /// by name.
     private func sendCoreMIDINoteOffs(_ notes: [UInt8], channel: UInt8) async throws {
-        var firstError: (any Error)?
-        for note in notes {
-            do {
-                try await engine.sendNoteOff(channel: channel, note: note, velocity: 0)
-            } catch {
-                if firstError == nil {
-                    firstError = error
-                }
-            }
-        }
-        if let firstError {
-            throw firstError
+        let stillOn = await bestEffortCoreMIDINoteOffs(notes, channel: channel)
+        if !stillOn.isEmpty {
+            throw CoreMIDINoteOffsFailed(notes: stillOn)
         }
     }
 
-    private func bestEffortCoreMIDINoteOffs(_ notes: [UInt8], channel: UInt8) async {
-        for note in notes {
-            try? await engine.sendNoteOff(channel: channel, note: note, velocity: 0)
+    struct CoreMIDINoteOffsFailed: Error, CustomStringConvertible {
+        let notes: [UInt8]
+        var description: String { "note-off still failing after 3 attempts for notes \(notes)" }
+    }
+
+    /// Returns the notes whose note-off never went out.
+    @discardableResult
+    private func bestEffortCoreMIDINoteOffs(_ notes: [UInt8], channel: UInt8) async -> [UInt8] {
+        var pending = notes
+        for _ in 0..<3 where !pending.isEmpty {
+            var failed: [UInt8] = []
+            for note in pending {
+                do {
+                    try await engine.sendNoteOff(channel: channel, note: note, velocity: 0)
+                } catch {
+                    failed.append(note)
+                }
+            }
+            pending = failed
         }
+        return pending
     }
 
     private func waitForCoreMIDINoteOffTasks(

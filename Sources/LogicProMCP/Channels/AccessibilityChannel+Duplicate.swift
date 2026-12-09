@@ -54,17 +54,30 @@ extension AccessibilityChannel {
         ))
     }
 
+    /// The all_regions gates, kept pure so they can be tested on measured numbers: before Select All
+    /// the arrangement must be completely read; after it, completely read again with every region
+    /// selected. Nil means proceed.
+    static func allRegionsGateFailure(before: DuplicateObservation, afterSelectAll: DuplicateObservation?) -> String? {
+        guard before.complete else { return "coverage_incomplete_before_select_all" }
+        guard let after = afterSelectAll else { return nil }
+        guard after.complete else { return "coverage_incomplete_after_select_all" }
+        guard after.selectedCount == after.regionCount else { return "select_all_left_regions_unselected" }
+        return nil
+    }
+
     static func defaultDuplicateRegions(
         scope: DuplicateScope,
         runtime: AXLogicProElements.Runtime = .production,
         settle: @Sendable () async -> Void = { try? await Task.sleep(nanoseconds: 300_000_000) }
     ) async -> ChannelResult {
+        // Total and selected come from ONE enumeration, so a count of two selected of two visible
+        // cannot be paired with a different read that saw three.
         func observe() -> DuplicateObservation? {
             guard case .success(let result) = enumerateRegionItems(runtime: runtime),
-                  let selected = selectedRegionInfos(runtime: runtime) else { return nil }
+                  let selection = selectedRegionObservation(from: result, runtime: runtime.ax) else { return nil }
             return DuplicateObservation(
                 regionCount: result.regions.count,
-                selectedCount: selected.count,
+                selectedCount: selection.selected.count,
                 complete: result.coversWholeArrangement
             )
         }
@@ -102,6 +115,14 @@ extension AccessibilityChannel {
 
         var pressedWith = before
         if scope == .allRegions {
+            // "All regions" is a claim about the whole arrangement. When the read cannot cover it
+            // (a header or region outside the window, a collapsed stack), nothing is pressed: the
+            // count that would verify the copies would be a visible subset.
+            guard allRegionsGateFailure(before: before, afterSelectAll: nil) == nil else {
+                return refuse(.readbackUnavailable,
+                              "edit.duplicate all_regions: the arrangement is not completely in view, so the full region count cannot be read; nothing was selected or repeated",
+                              ["regions_visible": before.regionCount, "coverage_complete": false])
+            }
             let opened = await openEditMenu() != nil
             let selectAll = opened ? AXLogicProElements.menuItem(
                 identifier: "selectAll:", inMenuBar: AXLocalePolicy.editMenuBar, runtime: runtime
@@ -115,7 +136,7 @@ extension AccessibilityChannel {
                 return refuse(.readbackUnavailable, "edit.duplicate could not read the selection after Select All",
                               ["write_attempted": true, "selection_changed": true])
             }
-            guard selected.selectedCount == selected.regionCount else {
+            guard allRegionsGateFailure(before: before, afterSelectAll: selected) == nil else {
                 return .error(HonestContract.encodeStateC(
                     error: .readbackMismatch,
                     hint: "Select All left \(selected.selectedCount) of \(selected.regionCount) regions selected; nothing was repeated",

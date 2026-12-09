@@ -1060,8 +1060,8 @@ struct OperationRegistryTests {
         deadline: DeadlineClass,
         verification: VerificationPolicy
     )] = [
-        ("midi.send_note", "send_note", .mutating, .short, .none),
-        ("midi.send_chord", "send_chord", .mutating, .short, .none),
+        ("midi.send_note", "send_note", .mutating, .medium, .none),
+        ("midi.send_chord", "send_chord", .mutating, .medium, .none),
         ("midi.send_cc", "send_cc", .mutating, .short, .none),
         ("midi.send_program_change", "send_program_change", .mutating, .short, .none),
         ("midi.send_pitch_bend", "send_pitch_bend", .mutating, .short, .none),

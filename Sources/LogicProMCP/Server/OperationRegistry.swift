@@ -980,8 +980,8 @@ enum OperationRegistry {
             dirtySections: projectDirtySections(for: entry.1)
         )
     } + ([
-        (.midiSendNote, "send_note", Mutability.`mutating`, DeadlineClass.short, VerificationPolicy.none, ["channel", "duration_ms", "note", "port", "velocity"]),
-        (.midiSendChord, "send_chord", Mutability.`mutating`, DeadlineClass.short, VerificationPolicy.none, ["channel", "duration_ms", "notes", "port", "velocity"]),
+        (.midiSendNote, "send_note", Mutability.`mutating`, DeadlineClass.medium, VerificationPolicy.none, ["channel", "duration_ms", "note", "port", "velocity"]),
+        (.midiSendChord, "send_chord", Mutability.`mutating`, DeadlineClass.medium, VerificationPolicy.none, ["channel", "duration_ms", "notes", "port", "velocity"]),
         (.midiSendCC, "send_cc", Mutability.`mutating`, DeadlineClass.short, VerificationPolicy.none, ["channel", "controller", "port", "value"]),
         (.midiSendProgramChange, "send_program_change", Mutability.`mutating`, DeadlineClass.short, VerificationPolicy.none, ["channel", "port", "program"]),
         (.midiSendPitchBend, "send_pitch_bend", Mutability.`mutating`, DeadlineClass.short, VerificationPolicy.none, ["channel", "port", "signed_value", "value"]),

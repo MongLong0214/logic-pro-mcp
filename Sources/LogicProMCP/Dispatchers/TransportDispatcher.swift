@@ -26,7 +26,7 @@ struct TransportDispatcher: OperationTraceDispatching {
 
     static let tool = Tool(
         name: "logic_transport",
-        description: "Control Logic Pro transport. Commands: play, stop, record, pause, rewind, fast_forward, rewind_continuous, fast_forward_continuous, toggle_cycle, toggle_metronome, set_tempo, goto_position, set_cycle_range, toggle_count_in, toggle_autopunch. Params: set_tempo -> { tempo: Float } (5.0-999.0); goto_position -> { bar: Int (1..9999) } or { position: String } where String is bar.beat.sub.tick (e.g. \"9.1.1.1\") or HH:MM:SS:FF SMPTE (e.g. \"00:00:08:12\"); set_cycle_range -> { start: Int, end: Int } (UNSUPPORTED/best-effort: Logic 12.x exposes no numeric cycle-locator fields, so this fails closed with State C not_implemented and CANNOT verify a write); rewind/fast_forward move the playhead one bar and stop; rewind_continuous/fast_forward_continuous start winding (MMC) that keeps going until stop; others -> {}.",
+        description: "Control Logic Pro transport. Commands: play, stop, record, pause, rewind, fast_forward, rewind_continuous, fast_forward_continuous, toggle_cycle, toggle_metronome, set_tempo, goto_position, set_cycle_range, toggle_count_in, toggle_autopunch. Params: set_tempo -> { tempo: Float } (5.0-999.0); goto_position -> { bar: Int (1..9999) } or { position: String } where String is bar.beat.sub.tick (e.g. \"9.1.1.1\") or HH:MM:SS:FF SMPTE (e.g. \"00:00:08:12\"); set_cycle_range -> { start: Int, end: Int } (UNSUPPORTED/best-effort: Logic 12.x exposes no numeric cycle-locator fields, so this fails closed with State C not_implemented and CANNOT verify a write); rewind/fast_forward move the playhead one bar and stop; rewind_continuous/fast_forward_continuous start winding (MCU Rewind/Forward buttons) that keeps going until stop; others -> {}.",
         inputSchema: commandParamsToolSchema(commandDescription: "Transport command to execute")
     )
 
@@ -36,7 +36,8 @@ struct TransportDispatcher: OperationTraceDispatching {
         router: ChannelRouter,
         cache: StateCache,
         sleep: @escaping (UInt64) async -> Void = { try? await Task.sleep(nanoseconds: $0) },
-        dialogPresent: @escaping @Sendable () -> Bool = { false }
+        dialogPresent: @escaping @Sendable () -> Bool = { false },
+        windState: TransportWindState = .shared
     ) async -> CallTool.Result {
         if let operation = modalGuardedTransportOperation(for: command), dialogPresent() {
             let traceID = await startTraceIfEnabled(command: command)
@@ -62,7 +63,8 @@ struct TransportDispatcher: OperationTraceDispatching {
                 router: router,
                 cache: cache,
                 sleep: sleep,
-                traceID: traceID
+                traceID: traceID,
+                windState: windState
             )
             return await finalizeTrace(result, traceID: traceID)
 
@@ -106,7 +108,7 @@ struct TransportDispatcher: OperationTraceDispatching {
                 await router.route(operation: "transport.\(command)")
             }
             // A press that went out may have started a wind, whatever the reply says about it.
-            if result.isSuccess { await TransportWindState.shared.started() }
+            if result.isSuccess { await windState.started() }
             return await finalizeTrace(toolTextResult(result), traceID: traceID)
 
         case "toggle_cycle":
@@ -293,11 +295,14 @@ struct TransportDispatcher: OperationTraceDispatching {
         router: ChannelRouter,
         cache: StateCache,
         sleep: @escaping (UInt64) async -> Void,
-        traceID: TraceID?
+        traceID: TraceID?,
+        windState: TransportWindState
     ) async -> CallTool.Result {
         // #1692: a wind this server started reads as stopped (Play off) while the playhead moves,
         // so it counts as moving here: stop writes instead of answering "already stopped".
-        let winding = await TransportWindState.shared.takeActive()
+        // The flag is only peeked here; it clears after a VERIFIED stop, so a stop that failed
+        // leaves the next stop still treating the wind as running.
+        let winding = await windState.isActive()
         if !winding,
            let beforeState = await readTransportState(router: router),
            beforeState.isPlaying == false,
@@ -319,11 +324,14 @@ struct TransportDispatcher: OperationTraceDispatching {
             )))
         }
 
+        // #1692: a wind the MCU buttons started is ended by that surface's Stop button first. Its
+        // answer is kept and reported; it is not proof of anything, the readback below is.
+        let mcuStop = WindStopResultBox()
         let writeResult = await withWriteBoundaryArmed(traceID) {
-            // #1692: a wind the MCU buttons started is ended by that surface's Stop button first.
-            if winding { _ = await router.route(operation: "transport.stop_wind") }
+            if winding { mcuStop.result = await router.route(operation: "transport.stop_wind") }
             return await router.route(operation: "transport.stop")
         }
+        let mcuStopResult = mcuStop.result
         guard writeResult.isSuccess else {
             return toolTextResult(writeResult)
         }
@@ -358,12 +366,20 @@ struct TransportDispatcher: OperationTraceDispatching {
                     var extras = observedExtras
                     extras["wind_was_active"] = true
                     extras["position_held"] = again?.positionReadback?.value
+                    if let mcuStopResult {
+                        extras["mcu_stop_result"] = jsonValue(from: mcuStopResult.message)
+                        extras["mcu_stop_sent"] = mcuStopResult.isSuccess
+                    }
+                    // Both samples must read stopped AND show the same playhead; a second sample
+                    // with Play or Record on is not a stop.
                     guard let first = liveState.positionReadback?.value,
-                          let second = again?.positionReadback?.value, first == second else {
+                          let again, again.isPlaying == false, again.isRecording == false,
+                          let second = again.positionReadback?.value, first == second else {
                         return toolTextResult(HonestContract.encodeStateB(
                             reason: .readbackMismatch, extras: extras
                         ), isError: true)
                     }
+                    await windState.clear()
                     return toolTextResult(HonestContract.encodeStateA(extras: extras))
                 }
                 return toolTextResult(HonestContract.encodeStateA(extras: observedExtras))
@@ -1267,14 +1283,17 @@ struct TransportDispatcher: OperationTraceDispatching {
 }
 
 /// #1692: whether a continuous wind this process started may still be running. Logic shows the wind
-/// with Play off, so the transport read cannot see it; stop takes this flag to decide to write.
+/// with Play off, so the transport read cannot see it; stop reads this flag to decide to write.
 actor TransportWindState {
     static let shared = TransportWindState()
     private var active = false
     func started() { active = true }
-    /// Reads and clears: the stop that takes it is the one that ends the wind.
-    func takeActive() -> Bool {
-        defer { active = false }
-        return active
-    }
+    func isActive() -> Bool { active }
+    /// Only a stop verified by two still, stopped readbacks clears it.
+    func clear() { active = false }
+}
+
+/// Carries the MCU Stop answer out of the write-boundary closure (one boundary for both presses).
+private final class WindStopResultBox: @unchecked Sendable {
+    var result: ChannelResult?
 }
