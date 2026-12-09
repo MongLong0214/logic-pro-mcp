@@ -210,6 +210,22 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
+      # #1690: the macOS server's listing, which the linux-listing job diffs its own against.
+      - name: Capture the macOS server listing
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/listing"
+          python3 Scripts/listing_snapshot.py .build/release/LogicProMCP > "$RUNNER_TEMP/listing/macos.json"
+
+      - name: Publish the macOS server listing
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: listing-macos-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/listing
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true
+
       # These offline guards and Python tests do not feed the Swift compile, so they run here, beside
       # the 34-minute `test-build`, after the release executable is published: a failed guard still
       # fails this job and so the required `build`, and it neither delays the coverage compile nor
@@ -252,6 +268,28 @@ jobs:
             wait "$pid" || failed=1
           done
           test "$failed" -eq 0
+
+  # #1690: the listing build must compile on Linux and serve exactly the macOS server's lists.
+  linux-listing:
+    name: linux-listing
+    needs: release-build
+    runs-on: ubuntu-latest
+    container: swift:6.2
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Build the listing build
+        run: swift build -c release --product LogicProMCPListing
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: listing-macos-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/listing
+      - name: Diff the listing against the macOS server's
+        run: |
+          set -euo pipefail
+          apt-get update -qq && apt-get install -y -qq python3 > /dev/null
+          python3 Scripts/listing_snapshot.py .build/release/LogicProMCPListing > "$RUNNER_TEMP/linux.json"
+          diff -u "$RUNNER_TEMP/listing/macos.json" "$RUNNER_TEMP/linux.json"
 
   test-build:
     name: test-build
