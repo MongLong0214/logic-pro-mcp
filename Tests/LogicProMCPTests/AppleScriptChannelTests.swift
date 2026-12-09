@@ -814,7 +814,7 @@ private func requireTerminalPathUnavailableReceipt(
 }
 
 @Test func testAppleScriptExecuteAppleScriptSurfacesCompileErrors() async {
-    let result = await AppleScriptChannel.executeAppleScript("this is not valid AppleScript")
+    let result = await AppleScriptChannel.executeAppleScript("this is not valid AppleScript", logicPresent: { true })
     #expect(!result.isSuccess)
     #expect(result.message.contains("AppleScript error"))
 }

@@ -687,17 +687,42 @@ struct TargetRefResolutionTests {
         }
     }
 
+    /// #1704: right before the first write, the row a target_ref resolved to must still carry the
+    /// bound track's name in the live read; otherwise nothing is written.
     @Test
-    func testTrackArmOnlyFlagOnResolvesTargetRef() async throws {
+    func testTrackArmOnlyRechecksTargetRefIdentityLive() async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let (registry, cache, reference) = await boundTrack(index: 2)
             let (router, channels) = await makeRouter()
+            let rows = (await cache.getTracks()).sorted { $0.id < $1.id }.map {
+                AXLogicProElements.LiveArmRow(name: $0.id == 2 ? "Replaced" : $0.name, isArmed: false)
+            }
             let result = await TrackDispatcher.handle(
                 command: "arm_only",
                 params: ["target_ref": .string(reference.rawValue)],
                 router: router,
                 cache: cache,
-                targetRegistry: registry
+                targetRegistry: registry,
+                liveTrackArms: { rows }
+            )
+            #expect(errorCode(result) == "stale_target_reference")
+            #expect(await allOps(channels).isEmpty)
+        }
+    }
+
+    @Test
+    func testTrackArmOnlyFlagOnResolvesTargetRef() async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(true) {
+            let (registry, cache, reference) = await boundTrack(index: 2)
+            let (router, channels) = await makeRouter()
+            let rows = (await cache.getTracks()).sorted { $0.id < $1.id }.map { AXLogicProElements.LiveArmRow(name: $0.name, isArmed: $0.isArmed) }
+            let result = await TrackDispatcher.handle(
+                command: "arm_only",
+                params: ["target_ref": .string(reference.rawValue)],
+                router: router,
+                cache: cache,
+                targetRegistry: registry,
+                liveTrackArms: { rows }
             )
             let v1 = try #require(result.isError)
             #expect(!v1)

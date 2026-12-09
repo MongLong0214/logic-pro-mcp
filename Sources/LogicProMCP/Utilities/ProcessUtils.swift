@@ -17,9 +17,11 @@ enum ProcessUtils {
                 ProcessUtils.logicProApp()?.processIdentifier
             },
             fallbackLogicProPID: {
+                // #1683: in-process checks only. The old last step ran `osascript` against
+                // System Events, which every caller hit whenever Logic was closed (the idle
+                // poll every 3 s) and which leaked a WindowServer port per run on macOS 27.2.
                 ProcessUtils.logicProPIDViaVisibleWindow()
                     ?? ProcessUtils.logicProPIDViaProcessList()
-                    ?? ProcessUtils.logicProPIDViaSystemEvents()
             },
             logicProRunning: {
                 ProcessUtils.logicProApp() != nil
@@ -122,7 +124,7 @@ enum ProcessUtils {
     /// is documented as thread-safe (it queries the launch services
     /// database; no runloop dependency). Calling it directly removes
     /// the false negative without losing safety.
-    private static func logicProApp() -> NSRunningApplication? {
+    static func logicProApp() -> NSRunningApplication? {
         LogicProTarget.runningApplication()
     }
 
@@ -413,24 +415,6 @@ enum ProcessUtils {
         return bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String
     }
 
-    private static func logicProPIDViaSystemEvents() -> pid_t? {
-        let script = """
-        tell application "System Events"
-            try
-                return unix id of first application process whose name is "\(AppleScriptSafety.escapeForScript(LogicProTarget.current.processName))"
-            on error
-                return ""
-            end try
-        end tell
-        """
-        guard let output = runAppleScript(script) else { return nil }
-        let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let rawPID = Int32(trimmed), rawPID > 0, isKnownLogicPID(rawPID) else {
-            return nil
-        }
-        return rawPID
-    }
-
     static func parseLogicProPID(fromProcessList output: String) -> pid_t? {
         var candidates: [pid_t] = []
         let mainExecutableSuffixes = LogicProVariantPolicy.records.map {
@@ -517,35 +501,88 @@ enum ProcessUtils {
         if let cached = pidProcessListCache, cached.expiresAt > now {
             let cachedValue = cached.value
             pidCacheLock.unlock()
+            // #1683: a pid cached just before Logic exited must not answer "present".
+            if let cachedValue, !pidIsAlive(cachedValue) { return nil }
             return cachedValue
         }
         pidCacheLock.unlock()
 
-        let psOutput = runProcessAndCaptureStdout(
-            executablePath: "/bin/ps",
-            arguments: ["-axo", "pid=,comm="],
-            timeout: subprocessTimeout
-        )
-        var pgrepOutput: String?
-        if psOutput.flatMap(parseLogicProPID(fromProcessList:)) == nil {
-            for processName in LogicProTarget.knownProcessNames {
-                pgrepOutput = runProcessAndCaptureStdout(
-                    executablePath: "/usr/bin/pgrep",
-                    arguments: ["-fl", processName],
-                    timeout: subprocessTimeout
-                )
-                if pgrepOutput.flatMap(parseLogicProPID(fromProcessList:)) != nil {
-                    break
-                }
-            }
-        }
-        let pid = psOutput.flatMap(parseLogicProPID(fromProcessList:))
-            ?? pgrepOutput.flatMap(parseLogicProPID(fromProcessList:))
+        // #1683: read the process table in-process (what `ps -axo pid=,comm=` printed) instead
+        // of spawning `ps`/`pgrep` on every lookup.
+        let pid = parseLogicProPID(fromProcessList: inProcessProcessList())
 
         pidCacheLock.lock()
         pidProcessListCache = TimedPIDCache(value: pid, expiresAt: now.addingTimeInterval(pidCacheTTL))
         pidCacheLock.unlock()
         return pid
+    }
+
+    /// Test seam: prime the process-list cache as a lookup just before Logic exited would.
+    static func primeProcessListCache(_ pid: pid_t?) {
+        pidCacheLock.lock()
+        pidProcessListCache = TimedPIDCache(value: pid, expiresAt: Date().addingTimeInterval(pidCacheTTL))
+        pidCacheLock.unlock()
+    }
+
+    /// #1683: whether any Logic Pro process is in the kernel process table. No subprocess, no
+    /// Apple Event, no WindowServer call; the idle poll asks this every tick.
+    static func logicProcessExistsInProcessTable() -> Bool {
+        logicProPIDViaProcessList() != nil
+    }
+
+    /// #1683: Logic is present by the process table or a registered bundle ID. No subprocess, no
+    /// Apple Event, no window list; safe to ask on every idle tick and before any read that
+    /// would otherwise ask Logic over Apple Events.
+    static func logicProcessPresent() -> Bool {
+        // A server that runs no run loop can keep a terminated Logic in NSRunningApplication's
+        // answer (measured: after quit the poll kept cycling and asking the document path), so
+        // the bundle-ID answer counts only while its pid is still in the kernel table.
+        // Every registration of every known bundle ID, not only the preferred one: a stale
+        // preferred registration can sit beside a live renamed copy.
+        for variant in LogicProTarget.knownVariants {
+            let apps = NSRunningApplication.runningApplications(withBundleIdentifier: variant.bundleID)
+            if apps.contains(where: { pid($0.processIdentifier, runsBundle: variant.bundleID) }) { return true }
+        }
+        return logicProcessExistsInProcessTable()
+    }
+
+    /// Whether `pid` is alive and its executable sits in a bundle with `bundleID`, read from the
+    /// kernel. A stale NSRunningApplication can name a pid that has exited and been reused by an
+    /// unrelated process (live: the poll kept asking a quit Logic for its document for ~50 s on a
+    /// machine with heavy process churn), so liveness alone is not identity.
+    static func pid(_ pid: pid_t, runsBundle bundleID: String) -> Bool {
+        guard pidIsAlive(pid) else { return false }
+        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
+        guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return false }
+        var url = URL(fileURLWithPath: String(cString: buffer))
+        while url.path != "/" {
+            if url.pathExtension == "app" { return Bundle(url: url)?.bundleIdentifier == bundleID }
+            url.deleteLastPathComponent()
+        }
+        return false
+    }
+
+    static func pidIsAlive(_ pid: pid_t) -> Bool {
+        pid > 0 && (kill(pid, 0) == 0 || errno == EPERM)
+    }
+
+    /// `pid executable-path` lines for every process this user can read, like `ps -axo pid=,comm=`.
+    static func inProcessProcessList() -> String {
+        let capacity = proc_listallpids(nil, 0)
+        guard capacity > 0 else { return "" }
+        var pids = [pid_t](repeating: 0, count: Int(capacity) + 64)
+        let count = pids.withUnsafeMutableBufferPointer {
+            proc_listallpids($0.baseAddress, Int32($0.count * MemoryLayout<pid_t>.stride))
+        }
+        guard count > 0 else { return "" }
+        var path = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
+        var lines: [String] = []
+        for pid in pids.prefix(Int(count)) where pid > 0 {
+            let length = proc_pidpath(pid, &path, UInt32(path.count))
+            guard length > 0 else { continue }
+            lines.append("\(pid) \(String(cString: path))")
+        }
+        return lines.joined(separator: "\n")
     }
 
     private static func runAppleScript(_ source: String) -> String? {

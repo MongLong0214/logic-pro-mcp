@@ -125,6 +125,7 @@ struct Issue1079PollYieldsToTextEditingTests {
         projectInfo: (@Sendable (Int) -> ChannelResult)? = nil,
         mixerState: (@Sendable () -> ChannelResult)? = nil,
         postPoll: @escaping StatePoller.PostPoll = { _, _ in true },
+        logicPresent: @escaping @Sendable () -> Bool = { true },
         sleep: @escaping @Sendable (UInt64) async throws -> Void = { _ in throw CancellationError() }
     ) -> StatePoller {
         var runtime = StatePoller.Runtime(
@@ -142,6 +143,7 @@ struct Issue1079PollYieldsToTextEditingTests {
             keyboardFocus: { log.bump(.focus); return focus() }
         )
         runtime.mutationInFlight = { mutationInFlight }
+        runtime.logicProcessExists = logicPresent
         return StatePoller(
             axChannel: countingChannel(log, headers: headers, projectInfo: projectInfo, mixerState: mixerState),
             cache: cache, runtime: runtime, postPoll: postPoll
@@ -159,13 +161,15 @@ struct Issue1079PollYieldsToTextEditingTests {
         projectInfo: (@Sendable (Int) -> ChannelResult)? = nil,
         mixerState: (@Sendable () -> ChannelResult)? = nil,
         postPoll: @escaping StatePoller.PostPoll = { _, _ in true },
+        logicPresent: @escaping @Sendable () -> Bool = { true },
         focus: @escaping @Sendable () -> AccessibilityChannel.LogicKeyboardFocus
     ) async -> ReadLog {
         let log = ReadLog()
         let (loopEnded, endLoop) = AsyncStream<Void>.makeStream()
         let poller = makePoller(
             log: log, headers: headers, focus: focus, mutationInFlight: mutationInFlight,
-            cache: cache, projectInfo: projectInfo, mixerState: mixerState, postPoll: postPoll
+            cache: cache, projectInfo: projectInfo, mixerState: mixerState, postPoll: postPoll,
+            logicPresent: logicPresent
         ) { _ in
             if log.nextSleep() >= ticks {
                 endLoop.finish()
@@ -488,6 +492,28 @@ struct Issue1079PollYieldsToTextEditingTests {
         let publishedKeys = batches.first ?? []
         #expect(publishedKeys.contains(.project), "tick 1's project write was not published")
         #expect(publishedKeys.contains(.tracks))
+    }
+
+    /// #1683 review R2: keys a yielded cycle held must not ride the close publish after Logic
+    /// quits, because publishing reads those resources back against an app that is gone. Tick 1
+    /// writes the project and yields (focus reading 4); tick 2 finds no Logic process.
+    @Test("the close publish after Logic quits carries only the document key")
+    func closePublishDropsHeldKeys() async {
+        let published = Published()
+        let readings = Counter()
+        let presence = Counter()
+        _ = await Self.runBackgroundLoop(
+            ticks: 2,
+            projectInfo: { _ in .success(Self.projectJSON) },
+            postPoll: { keys, _ in published.add(keys); return true },
+            logicPresent: { presence.next() == 1 }
+        ) {
+            readings.next() == 4 ? .textEditing(role: kAXTextFieldRole as String, byInsertionPoint: false) : .notTextEditing
+        }
+        let batches = published.all
+        #expect(batches.count == 1, "published \(batches.count) times, not once")
+        let keys = batches.first ?? []
+        #expect(keys == [.document], "the close publish carried \(keys)")
     }
 
     // MARK: - Review R3
