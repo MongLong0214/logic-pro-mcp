@@ -212,7 +212,7 @@ import Testing
     #expect(script.contains("LOGIC_PRO_MCP_RELEASE_VERSION"))
     #expect(script.contains("LOGIC_PRO_MCP_RELEASE_SOURCE_SHA"))
     #expect(script.contains(#""source_sha": source_sha"#))
-    #expect(script.contains(#""signing": "unsigned""#))
+    #expect(script.contains(#""signing": signing"#))
 }
 
 @Test func candidate_workflow_builds_with_command_line_tools_before_packaging() throws {
@@ -222,7 +222,9 @@ import Testing
     let package = try #require(workflow.range(of: "name: Package release candidate"))
     #expect(toolchain.lowerBound < build.lowerBound)
     #expect(build.lowerBound < package.lowerBound)
-    for forbidden in ["xcode-select", "Xcode_", "codesign", "notarytool", "spctl",
+    // Signing with the project certificate (Scripts/release-sign.sh) is allowed; an Apple
+    // notarization pipeline is not part of this project.
+    for forbidden in ["xcode-select", "Xcode_", "notarytool", "spctl",
                       "MACOS_CERT", "APPLE_NOTARY"] {
         #expect(!workflow.contains(forbidden), "release workflow contains \(forbidden)")
     }
