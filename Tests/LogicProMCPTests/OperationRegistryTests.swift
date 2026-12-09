@@ -1154,8 +1154,8 @@ struct OperationRegistryTests {
 
     @Test("MIDI deadlines preserve registry short medium and long tiers")
     func midiDeadlineParity() {
-        #expect(Self.midiCommands.filter { $0.deadline == .short }.count == 14)
-        #expect(Self.midiCommands.filter { $0.deadline == .medium }.map(\.command) == ["play_sequence", "read_selected_region_events"])
+        #expect(Self.midiCommands.filter { $0.deadline == .short }.count == 12)
+        #expect(Self.midiCommands.filter { $0.deadline == .medium }.map(\.command) == ["send_note", "send_chord", "play_sequence", "read_selected_region_events"])
         #expect(Self.midiCommands.filter { $0.deadline == .long }.map(\.command) == ["import_file", "export_track_midi", "read_track_notes"])
 
         for entry in Self.midiCommands {
