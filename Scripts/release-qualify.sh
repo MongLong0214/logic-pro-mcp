@@ -109,7 +109,7 @@ run_live_lane() {
         results="$(mktemp -d ".build/live-tests/$lane.XXXXXX")"
         filter="$(python3 "$HELPER" host-filter --not-run "$NOT_RUN" --class live --lane "$lane" --id "$id")"
         live_status=0
-        LOGIC_PRO_MCP_RUN_LIVE_QA=1 swift test $LPM_SWIFT_TEST_BUILD_FLAGS --no-parallel --xunit-output "$results/results.xml" \
+        LOGIC_PRO_MCP_RUN_LIVE_QA=1 swift test ${LPM_SWIFT_TEST_BUILD_FLAGS:-} --no-parallel --xunit-output "$results/results.xml" \
             --filter "$filter" || live_status=$?
         python3 "$HELPER" verify-host --not-run "$NOT_RUN" --class live --lane "$lane" --id "$id" \
             --xunit-directory "$results"
