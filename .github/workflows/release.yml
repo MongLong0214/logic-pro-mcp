@@ -403,7 +403,15 @@ jobs:
             -F owner=MongLong0214 -F name=logic-pro-mcp -F tag="$TAG" > release-query.json
           exists="$(python3 -c 'import json; print("yes" if json.load(open("release-query.json"))["data"]["repository"]["release"] else "no")')"
           if [ "$exists" = no ]; then
-            create_args=(--repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes)
+            # Users decide what to install from these notes (#1678, 2026-12-04): the CHANGELOG section of this
+            # version must say which Logic Pro version it was verified on and which it was not.
+            version="${TAG#v}"
+            awk -v v="$version" 'index($0, "## [" v "]") == 1 {on = 1; next} on && /^## \[/ {exit} on' CHANGELOG.md > release-notes.md
+            if ! grep -Eq '^Verified on: Logic Pro [0-9]+' release-notes.md || ! grep -q '^Not verified: ' release-notes.md; then
+              echo "::error::CHANGELOG.md [$version] must contain a line 'Verified on: Logic Pro <version> (build ...)' and a line 'Not verified: <versions>' (#1678)."
+              exit 1
+            fi
+            create_args=(--repo "$GITHUB_REPOSITORY" --verify-tag --notes-file release-notes.md --generate-notes)
             if [[ "$TAG" == *-* ]]; then create_args+=(--prerelease); fi
             gh release create "$TAG" "${create_args[@]}"
           fi
