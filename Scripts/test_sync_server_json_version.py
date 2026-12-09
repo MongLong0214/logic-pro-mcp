@@ -135,11 +135,35 @@ def main() -> int:
         check("nothing else in the document changed", after == real_copy,
               "the sync altered a field other than the two it names")
 
+    # The Claude Desktop bundle: with its sha256 the registry entry names exactly this release's .mcpb.
+    with tempfile.TemporaryDirectory() as root:
+        path = os.path.join(root, "server.json")
+        doc = document()
+        doc["repository"] = {"url": "https://github.com/MongLong0214/logic-pro-mcp", "source": "github"}
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(doc, handle)
+        problems = sync_mod.sync(path, "v3.21.0", "a" * 64)
+        with open(path, encoding="utf-8") as handle:
+            after = json.load(handle)
+        check("a bundle sha is accepted", problems == [], str(problems))
+        check("packages names this release's bundle", after.get("packages") == [{
+            "registryType": "mcpb",
+            "identifier": "https://github.com/MongLong0214/logic-pro-mcp/releases/download/v3.21.0/LogicProMCP.mcpb",
+            "fileSha256": "a" * 64, "transport": {"type": "stdio"}}], str(after.get("packages")))
+        problems = sync_mod.sync(path, "v3.21.1")
+        with open(path, encoding="utf-8") as handle:
+            after = json.load(handle)
+        check("a sync without a bundle sha drops the old release's package",
+              "packages" not in after, str(after.get("packages")))
+        for bad in ["A" * 64, "a" * 63, "../x"]:
+            problems = sync_mod.sync(path, "v3.21.2", bad)
+            check(f"bundle sha {bad[:8]!r} is refused", problems != [], "accepted a malformed sha256")
+
     if failures:
         for failure in failures:
             print(f"FAIL {failure}")
         return 1
-    print(f"{22} case(s) pass: the sync writes both fields or writes nothing")
+    print(f"{29} case(s) pass: the sync writes both fields or writes nothing")
     return 0
 
 

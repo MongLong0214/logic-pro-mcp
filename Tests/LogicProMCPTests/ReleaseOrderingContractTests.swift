@@ -111,11 +111,11 @@ struct ReleaseOrderingContractTests {
         #expect(!workflow.contains("uses: ./.github/workflows/publish-mcp.yml"))
     }
 
-    @Test("release uses Command Line Tools and no Apple signing pipeline")
+    @Test("release uses Command Line Tools and no Apple notarization pipeline")
     func releaseHasNoXcodeOrAppleSigningDependency() throws {
         let workflow = try releaseWorkflow()
         #expect(workflow.contains("DEVELOPER_DIR=/Library/Developer/CommandLineTools"))
-        for forbidden in ["/Applications/Xcode", "xcode-select", "codesign", "notarytool", "spctl",
+        for forbidden in ["/Applications/Xcode", "xcode-select", "notarytool", "spctl",
                           "MACOS_CERT", "APPLE_NOTARY"] {
             #expect(!workflow.localizedCaseInsensitiveContains(forbidden),
                     "forbidden release dependency: \(forbidden)")

@@ -127,7 +127,7 @@ Approvals are persisted in `~/Library/Application Support/LogicProMCP/operator-a
 
 ### Permission principal disclosure (#1596)
 
-Public permission output (`logic_system permissions`, `--check-permissions`, `doctor`, the support bundle) identifies the measured TCC principal only by fixed strings: `LogicProMCP` plus an install-kind category (`homebrew`, `source build`, `app bundle`, `other install`) when the executable's basename is exactly `LogicProMCP`; `another executable` or `another application` for anything else; and a bundle identifier only when it is on a short allow-list of known clients. No executable name, directory or bundle identifier from the machine is copied. The same rule applies to the `client` column of the TCC database that doctor's cross-context check reads when Full Disk Access allows it: each value becomes a fixed label, and a name that merely contains a word the relevance filter looks for is not copied. Doctor's `responsible_hint` is normalised to the launch-context categories and an unrecognised value (including a raw `TERM_PROGRAM`) becomes `unknown`. These reports only read state: they never prompt, request a permission, or answer a permission dialog.
+Public permission output (`logic_system permissions`, `--check-permissions`, `doctor`, the support bundle) identifies the measured TCC principal only by fixed strings: `LogicProMCP` plus an install-kind category (`homebrew`, `source build`, `app bundle`, `other install`) when the executable's basename is exactly `LogicProMCP`; `another executable` or `another application` for anything else; and a bundle identifier only when it is on a short allow-list of known clients. No executable name, directory or bundle identifier from the machine is copied. The same rule applies to the `client` column of the TCC database that doctor's cross-context check reads when Full Disk Access allows it: each value becomes a fixed label, and a name that merely contains a word the relevance filter looks for is not copied. Doctor's `responsible_hint` is normalised to the launch-context categories and an unrecognised value (including a raw `TERM_PROGRAM`) becomes `unknown`. These reports only read state: they never prompt, request a permission, or answer a permission dialog. Only `LogicProMCP --request-permissions`, which a person runs, shows the macOS prompts; it answers none of them.
 
 ### Graceful shutdown
 
@@ -146,8 +146,17 @@ The one `nonisolated(unsafe)` variable (`pidProcessListCache` in `ProcessUtils`)
 
 ## Deployment security
 
-Releases are built with Command Line Tools and published without an Apple signing or notarization
-step. The release workflow packages the exact release build, verifies the archive manifest, checks
+Releases are built with Command Line Tools. The release binary is signed with the project's own
+code-signing certificate (`Scripts/codesign-cert.pem`, a self-signed certificate; its private key
+exists only in the `LPM_CODESIGN_P12` repository secret and the maintainer's keychain) under the
+fixed identifier `com.monglong0214.logic-pro-mcp`, with the hardened runtime. Its designated
+requirement is therefore the same for every release, which keeps macOS privacy grants across
+upgrades as long as the binary stays at the same path (the Claude Desktop `.mcpb` install); macOS
+also records a command-line tool's grant with its path, so a Homebrew upgrade, which installs into a
+new versioned `Cellar` folder, needs a new grant. It is not an Apple Developer ID signature and releases are not notarized:
+Gatekeeper blocks a quarantined copy (one downloaded with a web browser), and Homebrew and the
+Claude Desktop `.mcpb` install leave none. `RELEASE-METADATA.json` records `signing` as read from
+the signature itself: `self-signed` or `adhoc` (a release built without the secret). The release workflow packages the exact release build, verifies the archive manifest, checks
 SHA256 again after artifact transfer, and installs the archive on supported macOS runners before
 publication.
 
