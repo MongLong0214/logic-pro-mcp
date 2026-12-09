@@ -62,7 +62,7 @@ python3 "$HELPER" verify-trusted --not-run "$NOT_RUN" --trusted "$TRUSTED_ROOT/$
 # The live tests are the file's `live` entries: no list of names lives in this script.
 python3 "$HELPER" list-ids --not-run "$NOT_RUN" --class live > /dev/null
 # Test-build flags shared by every swift test here, so none of them rebuilds the test target with
-# different ones. Default parallelism: the split #965 tests peak near 8.4 GB on this 48 GB Mac (measured
+# different ones. Default parallelism: the split #965 tests peak near 12 GB on this 48 GB Mac (measured
 # 2026-12-09), and the train starts native only with >= 50% memory free. -j 1 per-file builds were 11x slower.
 export LPM_SWIFT_TEST_BUILD_FLAGS=""
 test_inventory="$(swift test list $LPM_SWIFT_TEST_BUILD_FLAGS)"
