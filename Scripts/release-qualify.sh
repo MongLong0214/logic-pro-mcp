@@ -92,6 +92,9 @@ if ! pgrep -xq "Logic Pro"; then
     echo "Error: Logic Pro is not running. The live qualification tests in the suite need it (#985)." >&2
     exit 1
 fi
+# System Events quits itself when idle, and the Automation (System Events) check then reads NOT VERIFIABLE.
+# Start it (in the background, no prompt) right before the check; the check itself is unchanged.
+open -g -a "System Events" 2>/dev/null && sleep 2 || true
 if ! .build/release/LogicProMCP --check-permissions; then
     echo "Error: the release binary lacks a macOS permission the live qualification needs; the lines above name it (#985)." >&2
     exit 1
