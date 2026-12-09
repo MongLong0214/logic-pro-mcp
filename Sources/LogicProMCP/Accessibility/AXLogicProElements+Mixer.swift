@@ -2201,12 +2201,13 @@ extension AXLogicProElements {
     static let panKnobRange: (min: Double, max: Double) = (-64, 63)
 
     /// Finds the panner by its own invariant, independent of the scalar slider pick and of Help.
-    /// Walks the strip to depth 4. `no_control` needs the walk complete, every role and every
-    /// candidate description read, no panner shape and no unidentified `AXLayoutArea`, and the
-    /// scalar census agreeing there is no pan slider (`scalarCensusFoundNoPan`). A pan slider the
-    /// census found without a known readout is `unrecognized`; anything unresolved is `unreadable`.
+    /// Walks the strip to depth 4. Every readout-carrying slider must also carry the measured pan
+    /// range, so a send knob with a readout is never taken for the panner. `no_control` needs a
+    /// complete walk with no panner-like element at all and the scalar census proving no pan
+    /// slider; an unclassifiable panner-like element is `unrecognized`; anything unread is
+    /// `unreadable`.
     static func panModeObservation(
-        strip: AXUIElement, scalarCensusFoundNoPan: Bool, runtime: AXHelpers.Runtime
+        strip: AXUIElement, scalarPan: ChannelStripState.ScalarReadback?, runtime: AXHelpers.Runtime
     ) -> PanModeObservation {
         enum Read { case value(String?), failed }
         func string(_ element: AXUIElement, _ attribute: String) -> Read {
@@ -2221,52 +2222,59 @@ extension AXLogicProElements {
         func number(_ element: AXUIElement, _ attribute: String) -> Double? {
             guard case .success(.some(let value)) = AXHelpers.getAttributeResult(element, attribute, runtime: runtime)
                     as Result<AnyObject?, AXHelpers.AXStatusError>,
-                  let n = value as? NSNumber else { return nil }
+                  let n = value as? NSNumber, n.doubleValue.isFinite else { return nil }
             return n.doubleValue
         }
         guard let walk = preOrderDescendants(of: strip, maxDepth: 4, runtime: runtime) else {
             return .init(state: .unreadable)
         }
-        var candidates: [(element: AXUIElement, mode: String, slider: Bool)] = []
-        var unresolved = false
+        var modes: [String] = []
+        var unresolved = false, unfamiliar = false
         for visit in walk {
             guard case .value(let role?) = string(visit.element, kAXRoleAttribute as String) else {
                 return .init(state: .unreadable)
             }
             if role == kAXSliderRole as String {
                 guard let children = childrenIfRead(visit.element, runtime: runtime) else { unresolved = true; continue }
+                var readouts: [Read] = []
                 for child in children {
-                    guard case .value(let childRole) = string(child, kAXRoleAttribute as String) else { unresolved = true; continue }
-                    guard childRole == kAXStaticTextRole as String else { continue }
-                    switch string(child, kAXDescriptionAttribute as String) {
+                    guard case .value(let childRole) = string(child, kAXRoleAttribute as String) else {
+                        unresolved = true; continue
+                    }
+                    if childRole == kAXStaticTextRole as String {
+                        readouts.append(string(child, kAXDescriptionAttribute as String))
+                    }
+                }
+                guard !readouts.isEmpty else { continue }   // e.g. the volume fader
+                guard let low = number(visit.element, kAXMinValueAttribute as String),
+                      let high = number(visit.element, kAXMaxValueAttribute as String) else {
+                    unresolved = true; continue
+                }
+                guard low == panKnobRange.min, high == panKnobRange.max else { continue }   // send knob
+                for readout in readouts {
+                    switch readout {
                     case .failed: unresolved = true
-                    case .value(panBalanceReadoutDescription):
-                        candidates.append((visit.element, PanModeObservation.panBalance, true))
-                    case .value(stereoPanReadoutDescription):
-                        candidates.append((visit.element, PanModeObservation.stereoPan, true))
-                    case .value: break
+                    case .value(panBalanceReadoutDescription): modes.append(PanModeObservation.panBalance)
+                    case .value(stereoPanReadoutDescription): modes.append(PanModeObservation.stereoPan)
+                    case .value: unfamiliar = true
                     }
                 }
             } else if role == "AXLayoutArea" {
                 switch string(visit.element, kAXDescriptionAttribute as String) {
-                case .value(binauralPannerDescription?):
-                    candidates.append((visit.element, PanModeObservation.binaural, false))
-                case .value(let d?) where !d.isEmpty: break
-                default: unresolved = true   // an area whose identity did not read
+                case .value(binauralPannerDescription?): modes.append(PanModeObservation.binaural)
+                case .value(let d?) where !d.isEmpty: unfamiliar = true
+                default: unresolved = true
                 }
             }
         }
-        if candidates.count > 1 {
-            // e.g. a send knob that also carries a readout: keep the measured pan range.
-            candidates = candidates.filter { c in
-                !c.slider || (number(c.element, kAXMinValueAttribute as String) == panKnobRange.min
-                              && number(c.element, kAXMaxValueAttribute as String) == panKnobRange.max)
-            }
-        }
-        if candidates.count == 1 { return .init(state: .observed, mode: candidates[0].mode) }
-        if candidates.count > 1 { return .init(state: .unrecognized) }
         if unresolved { return .init(state: .unreadable) }
-        return scalarCensusFoundNoPan ? .init(state: .noControl) : .init(state: .unrecognized)
+        if modes.count == 1, !unfamiliar { return .init(state: .observed, mode: modes[0]) }
+        if !modes.isEmpty || unfamiliar { return .init(state: .unrecognized) }
+        switch scalarPan {
+        case .noControl?: return .init(state: .noControl)
+        case .observed?: return .init(state: .unrecognized)
+        case nil: return .init(state: .unreadable)
+        }
     }
 
     static func findPanControl(

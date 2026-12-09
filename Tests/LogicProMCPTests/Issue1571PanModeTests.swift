@@ -42,8 +42,11 @@ struct Issue1571PanModeTests {
     }
 
     private func classify(_ b: FakeAXRuntimeBuilder, _ s: AXUIElement, censusNoPan: Bool = false,
+                          scalar: ChannelStripState.ScalarReadback?? = nil,
                           runtime: AXHelpers.Runtime? = nil) -> PanModeObservation {
-        AXLogicProElements.panModeObservation(strip: s, scalarCensusFoundNoPan: censusNoPan,
+        let census: ChannelStripState.ScalarReadback? = scalar ?? (censusNoPan ? .noControl
+            : .observed(raw: 0, minimum: -64, maximum: 63))
+        return AXLogicProElements.panModeObservation(strip: s, scalarPan: census,
                                               runtime: runtime ?? b.makeAXRuntime())
     }
 
@@ -90,6 +93,7 @@ struct Issue1571PanModeTests {
         let s = strip(b, 15770, [vol])
         #expect(classify(b, s, censusNoPan: true) == .init(state: .noControl))
         #expect(classify(b, s, censusNoPan: false) == .init(state: .unrecognized))
+        #expect(classify(b, s, scalar: .some(nil)) == .init(state: .unreadable))
         let failing = b.makeAXRuntime(childrenResultHandler: { element in
             CFEqual(element, s) ? .failure(AXHelpers.AXStatusError(raw: AXError.cannotComplete.rawValue)) : nil
         }, setAttributeHandler: nil, performActionHandler: nil)
@@ -102,6 +106,43 @@ struct Issue1571PanModeTests {
         let send = slider(b, 15781, description: "Send-Regler", readout: "knob readout", range: (0, 127))
         let s = strip(b, 15780, [send, slider(b, 15790, description: "Stereobalance", readout: "panner readout")])
         #expect(classify(b, s) == .init(state: .observed, mode: "stereo_pan"))
+    }
+
+    /// PAN-04: the real stereo-pan readout fails to read; the send knob (knob readout, 0...127)
+    /// must not become pan_balance.
+    @Test("a failed pan readout with a send knob beside it is unreadable")
+    func failedReadoutBesideSendKnob() {
+        let b = FakeAXRuntimeBuilder()
+        let send = slider(b, 15821, description: "Send-Regler", readout: "knob readout", range: (0, 127))
+        let pan = slider(b, 15823, description: "Stereobalance", readout: "panner readout")
+        let readout = b.element(15824)
+        let s = strip(b, 15820, [send, pan])
+        let rt = b.makeAXRuntime(attributeValueResultHandler: { element, attribute in
+            attribute == kAXDescriptionAttribute as String && CFEqual(element, readout)
+                ? .failure(AXHelpers.AXStatusError(raw: AXError.cannotComplete.rawValue)) : nil
+        }, setAttributeHandler: nil, performActionHandler: nil)
+        #expect(classify(b, s, runtime: rt) == .init(state: .unreadable))
+        // A readout slider whose range cannot be read is unreadable, never a mode.
+        let unranged = slider(b, 15830, description: nil, readout: "knob readout")
+        let s2 = strip(b, 15829, [unranged])
+        let rt2 = b.makeAXRuntime(attributeValueResultHandler: { element, attribute in
+            attribute == kAXMinValueAttribute as String && CFEqual(element, unranged)
+                ? .failure(AXHelpers.AXStatusError(raw: AXError.cannotComplete.rawValue)) : nil
+        }, setAttributeHandler: nil, performActionHandler: nil)
+        #expect(classify(b, s2, runtime: rt2) == .init(state: .unreadable))
+        // Only a send knob: no panner-like element; the census decides.
+        let s3 = strip(b, 15831, [send])
+        #expect(classify(b, s3, censusNoPan: true) == .init(state: .noControl))
+    }
+
+    @Test("an unfamiliar graphic panner or readout is unrecognized, never no_control")
+    func unfamiliarPanner() {
+        let b = FakeAXRuntimeBuilder()
+        let vol = slider(b, 15841, description: "Volume", readout: nil, range: (0, 233))
+        let s1 = strip(b, 15840, [vol, area(b, 15842, description: "surround panner")])
+        #expect(classify(b, s1, censusNoPan: true) == .init(state: .unrecognized))
+        let s2 = strip(b, 15843, [vol, slider(b, 15844, description: nil, readout: "spatial readout")])
+        #expect(classify(b, s2, censusNoPan: true) == .init(state: .unrecognized))
     }
 
     /// PAN-01: the Help-less capture path, a German strip with an extra send slider and an AXValue

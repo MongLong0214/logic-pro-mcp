@@ -143,7 +143,7 @@ extension AccessibilityChannel {
                     // absent, which is why the mode is read from the strip and not from `pan`.
                     if window != nil, mixer != nil {
                         panMode = AXLogicProElements.panModeObservation(
-                            strip: strip, scalarCensusFoundNoPan: observedPan == .noControl, runtime: runtime.ax)
+                            strip: strip, scalarPan: observedPan, runtime: runtime.ax)
                     }
                     return (volume, pan, observedVolume, observedPan)
                 }

@@ -129,6 +129,11 @@ def choose(el, item):
     if not menus:
         sys.exit("no context menu opened")
     items = kids(menus[0])
+    # Locale-free shape check: a mono strip offers 2 modes (+ separator), a stereo strip 3.
+    options = [i for i in items if ax.value(i, "AXTitle")["value"]]
+    if len(options) != (2 if item == 1 else 3):
+        ax.perform(menus[0], "AXCancel")
+        sys.exit(f"unexpected pan menu on this strip: {[ax.value(i, 'AXTitle')['value'] for i in options]}")
     title = ax.value(items[item], "AXTitle")["value"]
     return title, ax.perform(items[item], "AXPress")
 
@@ -162,5 +167,5 @@ if __name__ == "__main__":
     pressed = [result["modes"][k][1] for k in ("binaural", "stereo")]
     modes = [(s.get("pan_mode") or {}).get("mode") for s in result["strips"]]
     expected = ["pan_balance", "binaural", "stereo_pan", "pan_balance", "pan_balance", None]
-    if pressed != [0, 0] or modes != expected:
+    if len(result["strips"]) != 6 or pressed != [0, 0] or modes != expected:
         sys.exit(f"mismatch: presses {pressed}, modes {modes}, expected {expected}")
