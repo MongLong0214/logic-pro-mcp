@@ -557,7 +557,9 @@ struct HCGlobalInvariantTests {
                 params: routeCase.params,
                 router: router,
                 cache: cache,
-                sleep: { _ in }
+                sleep: { _ in },
+                // a continuous wind case must not leave the process-wide wind flag set for later stop tests
+                windState: TransportWindState()
             )
         case "logic_tracks":
             var trackParams = routeCase.params
