@@ -62,9 +62,9 @@ python3 "$HELPER" verify-trusted --not-run "$NOT_RUN" --trusted "$TRUSTED_ROOT/$
 # The live tests are the file's `live` entries: no list of names lives in this script.
 python3 "$HELPER" list-ids --not-run "$NOT_RUN" --class live > /dev/null
 # Local test-build flags: batch mode and default parallelism push this Mac's compile tree past 8 GB;
-# per-file frontends one at a time peak near 3.3 GB. Every swift test here uses the same flags so none
+# per-file frontends two at a time (one at a time peaked near 3.3 GB but built 11x slower). Every swift test here uses the same flags so none
 # of them rebuilds the test target with different ones.
-export LPM_SWIFT_TEST_BUILD_FLAGS="-j 1 -Xswiftc -disable-batch-mode"
+export LPM_SWIFT_TEST_BUILD_FLAGS="-j 2 -Xswiftc -disable-batch-mode"
 test_inventory="$(swift test list $LPM_SWIFT_TEST_BUILD_FLAGS)"
 # Each listed ID must name exactly one listed test before any live test executes.
 printf '%s\n' "$test_inventory" | python3 "$HELPER" verify-inventory --inventory /dev/stdin --not-run "$NOT_RUN"
