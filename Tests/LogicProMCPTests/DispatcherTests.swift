@@ -5132,12 +5132,20 @@ private actor TransportStateSequenceChannel: Channel {
 
 // MARK: - #1692 stop after a continuous wind
 
+/// A live read as the AX channel reports it: the observed bar.beat readback, which is what the
+/// stop's stillness check compares (the `position` field alone keeps a display default).
+private func windTransportJSON(isPlaying: Bool, isRecording: Bool, bar: Int, beat: Int) -> String {
+    """
+    {"isPlaying":\(isPlaying),"isRecording":\(isRecording),"tempo":120.0,"position":"\(bar).\(beat)","positionReadback":{"value":"\(bar).\(beat)","observedComponents":["bar","beat"]},"timePosition":"00:00:00.000","sampleRate":44100,"isCycleEnabled":false,"isMetronomeEnabled":false,"lastUpdated":"2026-06-19T02:17:42.000Z"}
+    """
+}
+
 /// A wind reads Play off, so only the MCU Stop press plus two still, stopped samples may verify it.
 @Test func testStopAfterAWindPressesMCUStopAndVerifiesStillness() async throws {
     let router = ChannelRouter()
     let ax = TransportStateSequenceChannel(id: .accessibility, states: [
-        liveTransportJSON(isPlaying: false, isRecording: false, position: "14.3.1.1"),
-        liveTransportJSON(isPlaying: false, isRecording: false, position: "14.3.1.1"),
+        windTransportJSON(isPlaying: false, isRecording: false, bar: 14, beat: 3),
+        windTransportJSON(isPlaying: false, isRecording: false, bar: 14, beat: 3),
     ], mutationResults: [:])
     let mcu = MockChannel(id: .mcu)
     let cgEvent = MockChannel(id: .cgEvent)
@@ -5161,8 +5169,8 @@ private actor TransportStateSequenceChannel: Channel {
 @Test func testAFailedStopKeepsTheWindForTheNextStop() async throws {
     let router = ChannelRouter()
     let ax = TransportStateSequenceChannel(id: .accessibility, states: [
-        liveTransportJSON(isPlaying: false, isRecording: false, position: "15.4.1.1"),
-        liveTransportJSON(isPlaying: false, isRecording: false, position: "16.2.1.1"),
+        windTransportJSON(isPlaying: false, isRecording: false, bar: 15, beat: 4),
+        windTransportJSON(isPlaying: false, isRecording: false, bar: 16, beat: 2),
     ], mutationResults: [:])
     let mcu = MockChannel(id: .mcu)
     let cgEvent = MockChannel(id: .cgEvent)
@@ -5187,8 +5195,8 @@ private actor TransportStateSequenceChannel: Channel {
 @Test func testStopAfterAWindRefusesASecondSampleThatPlays() async throws {
     let router = ChannelRouter()
     let ax = TransportStateSequenceChannel(id: .accessibility, states: [
-        liveTransportJSON(isPlaying: false, isRecording: false, position: "18.1.1.1"),
-        liveTransportJSON(isPlaying: true, isRecording: false, position: "18.1.1.1"),
+        windTransportJSON(isPlaying: false, isRecording: false, bar: 18, beat: 1),
+        windTransportJSON(isPlaying: true, isRecording: false, bar: 18, beat: 1),
     ], mutationResults: [:])
     let mcu = MockChannel(id: .mcu)
     let cgEvent = MockChannel(id: .cgEvent)
