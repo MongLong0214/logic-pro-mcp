@@ -97,51 +97,66 @@ struct Issue1606HeaderWalkBatchTests {
     }
 }
 
-/// Logic 13.0 exposes its rail as an AXGroup with selectable AXLayoutItem rows (measured: lists=0,
-/// scroll areas=0, groups=1). The rows' own controls are not rail candidates and are not walked.
-@Suite("Issue1606RailGroupPrune")
-struct Issue1606RailGroupPruneTests {
-    @Test("the walk finds the Logic 13 rail group and does not descend into its rows")
-    func railGroupRowsAreNotWalked() {
-        final class Seen: @unchecked Sendable {
-            private let lock = NSLock(); private var hit = false
-            func mark() { lock.withLock { hit = true } }
-            var any: Bool { lock.withLock { hit } }
-        }
-        let builder = FakeAXRuntimeBuilder(), seen = Seen()
-        let window = builder.element(1_606_100), rail = builder.element(1_606_101)
-        let rows = (0..<2).map { builder.element(1_606_110 + $0) }
-        let sliders = (0..<2).map { builder.element(1_606_120 + $0) }
+/// Review TH-01/TH-02 (#1714): the batched walk must pick the same first row the scalar walk does.
+@Suite("Issue1606RailPrecedence")
+struct Issue1606RailPrecedenceTests {
+    /// window -> [group(selectable rail) -> [row0, intended list -> [r0]], later list -> [d0]]
+    private func firstRow(failListBatch: Bool) -> (AXUIElement?, AXUIElement, AXUIElement) {
+        let builder = FakeAXRuntimeBuilder()
+        let window = builder.element(1_606_200), group = builder.element(1_606_201)
+        let groupRow = builder.element(1_606_202), intended = builder.element(1_606_203)
+        let intendedRow = builder.element(1_606_204), later = builder.element(1_606_205)
+        let laterRow = builder.element(1_606_206)
         builder.setRole(window, kAXWindowRole as String)
-        builder.setChildren(window, [rail])
-        builder.setRole(rail, kAXGroupRole as String)
-        builder.setChildren(rail, rows)
-        builder.setAttribute(rail, kAXSelectedChildrenAttribute as String, [rows[0]] as CFArray)
-        for (row, slider) in zip(rows, sliders) {
+        builder.setChildren(window, [group, later])
+        builder.setRole(group, kAXGroupRole as String)
+        builder.setChildren(group, [groupRow, intended])
+        builder.setAttribute(group, kAXSelectedChildrenAttribute as String, [groupRow] as CFArray)
+        for list in [intended, later] {
+            builder.setRole(list, kAXListRole as String)
+            builder.setAttribute(list, kAXIdentifierAttribute as String, "Track Headers")
+        }
+        builder.setChildren(intended, [intendedRow])
+        builder.setChildren(later, [laterRow])
+        for row in [groupRow, intendedRow, laterRow] {
             builder.setRole(row, kAXLayoutItemRole as String)
-            builder.setChildren(row, [slider])
-            builder.setRole(slider, kAXSliderRole as String)
-            builder.setChildren(slider, [])
+            builder.setChildren(row, [])
         }
         let base = builder.makeAXRuntime()
-        @Sendable func tag(_ element: AXUIElement) { if sliders.contains(where: { CFEqual($0, element) }) { seen.mark() } }
-        let runtime = AXHelpers.Runtime(axApp: base.axApp, attributeValue: { element, attribute in
-            tag(element); return base.attributeValue(element, attribute)
-        }, setAttributeValue: base.setAttributeValue, children: { element in
-            tag(element); return base.children(element)
-        }, performAction: base.performAction, childCount: base.childCount,
-            childrenResult: { element in tag(element); return .success(base.children(element)) },
+        let batch: @Sendable (AXUIElement, [String]) -> Result<[AnyObject], AXHelpers.AXStatusError> = { element, attributes in
+            if failListBatch, CFEqual(element, intended) { return .failure(.init(raw: AXError.cannotComplete.rawValue)) }
+            return .success(attributes.map { attribute -> AnyObject in
+                if attribute == kAXChildrenAttribute as String { return base.children(element) as CFArray }
+                if let value = base.attributeValue(element, attribute) { return value }
+                var error = AXError.noValue
+                return AXValueCreate(.axError, &error)!
+            })
+        }
+        let runtime = AXHelpers.Runtime(axApp: base.axApp, attributeValue: base.attributeValue,
+            setAttributeValue: base.setAttributeValue, children: base.children,
+            performAction: base.performAction, childCount: base.childCount,
+            childrenResult: { .success(base.children($0)) },
             attributeValueResult: { element, attribute in
-                tag(element)
                 if attribute == kAXChildrenAttribute as String { return .success(base.children(element) as CFArray) }
                 guard let value = base.attributeValue(element, attribute) else {
                     return .failure(.init(raw: AXError.noValue.rawValue))
                 }
                 return .success(value)
-            }, attributeValuesResult: nil)
+            }, attributeValuesResult: batch)
         let result = AXLogicProElements.allTrackHeadersRead(in: window, runtime: .init(logicProPID: { 1 }, ax: runtime))
-        guard case .read(let headers) = result else { Issue.record("rail not read: \(result)"); return }
-        #expect(headers.count == 2)
-        #expect(!seen.any, "the walk read a control inside a rail row")
+        guard case .read(let headers) = result else { return (nil, intendedRow, laterRow) }
+        return (headers.first, intendedRow, laterRow)
+    }
+
+    @Test("a named list inside a selectable group still outranks the group and a later list")
+    func listUnderGroupWins() throws {
+        let (row, intended, _) = firstRow(failListBatch: false)
+        #expect(CFEqual(try #require(row), intended))
+    }
+
+    @Test("a failed batch on the named list recovers by scalar reads instead of yielding a later rail")
+    func failedBatchRecovers() throws {
+        let (row, intended, _) = firstRow(failListBatch: true)
+        #expect(CFEqual(try #require(row), intended))
     }
 }

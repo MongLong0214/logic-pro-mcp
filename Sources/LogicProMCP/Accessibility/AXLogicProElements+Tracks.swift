@@ -1148,7 +1148,9 @@ extension AXLogicProElements {
                 }
                 switch metadata[index] {
                 case .failure(let error) where trackStatusIsDefinitiveAbsence(error): return .success(nil)
-                case .failure(let error): return .failure(error)
+                // #1606: a failed batch falls back to a fresh scalar read, as before batching, so
+                // a transient batch fault cannot hide a higher-priority rail behind a fallback one.
+                case .failure: return trackStringAttribute(element, attribute, runtime: runtime)
                 case .success(let value): return .success(value as? String)
                 }
             }
@@ -1169,10 +1171,6 @@ extension AXLogicProElements {
                           candidates.groups.isEmpty || observingExposure != nil,
                           isTrackHeadersGroup(element, runtime: runtime) {
                     candidates.groups.append(element)
-                    // #1606: the rail's own rows (headers, buttons, sliders) are most of the walk
-                    // on Logic 13 and are not rail candidates; a list or scroll area that would
-                    // outrank this group sits beside it, not inside it.
-                    if observingExposure == nil { return }
                 } else if role == (kAXOutlineRole as String) || role == (kAXTableRole as String) {
                     candidates.outlinesAndTables.append(element)
                 }
@@ -1183,8 +1181,8 @@ extension AXLogicProElements {
 
             guard remainingDepth > 0 else { return }
             let childrenRead: Result<[AXUIElement], AXHelpers.AXStatusError>
-            if let metadata {
-                childrenRead = metadata[2].flatMap { AXHelpers.projectChildrenStatus(.success, $0) }
+            if let metadata, case .success(let value) = metadata[2] {
+                childrenRead = AXHelpers.projectChildrenStatus(.success, value)
             } else { childrenRead = AXHelpers.childrenResult(element, runtime: runtime) }
             guard case .success(let children) = childrenRead else {
                 return
@@ -1239,7 +1237,9 @@ extension AXLogicProElements {
                 }
                 switch metadata[index] {
                 case .failure(let error) where trackStatusIsDefinitiveAbsence(error): return .success(nil)
-                case .failure(let error): return .failure(error)
+                // #1606: a failed batch falls back to a fresh scalar read, as before batching, so
+                // a transient batch fault cannot hide a higher-priority rail behind a fallback one.
+                case .failure: return trackStringAttribute(element, attribute, runtime: runtime)
                 case .success(let value): return .success(value as? String)
                 }
             }
