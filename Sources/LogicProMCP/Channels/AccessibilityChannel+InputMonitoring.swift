@@ -87,7 +87,16 @@ extension AccessibilityChannel {
         }
 
         func readCheckbox() -> Bool? { boolValue(of: checkbox, runtime: runtime.ax) }
-        // Never press blind: an unreadable value could be the requested one already.
+
+        // Ownership, then the value, directly before the decision: the rail read above can be
+        // seconds old, and a no-op or a press decided on it could act on a renamed track or undo a
+        // change Logic or the user made meanwhile.
+        let currentName = try? AXValueExtractors.extractTrackNameResult(from: target.header, runtime: runtime.ax).get()
+        guard let currentName, currentName.utf8.elementsEqual(expectedName.utf8),
+              AXLogicProElements.isElement(checkbox, within: target.header, runtime: runtime) else {
+            return refuse(.targetIdentityMismatch, "Track \"\(expectedName)\" moved or changed before the press; nothing was pressed.")
+        }
+        // Never press blind: an unreadable or mixed value could be the requested one already.
         guard let current = readCheckbox() else {
             return refuse(.trackStateUnreadable, "Track \(index)'s Input Monitoring value could not be read; nothing was pressed.")
         }
@@ -95,14 +104,6 @@ extension AccessibilityChannel {
             return .success(HonestContract.encodeStateA(extras: base.merging([
                 "observed": desired, "action": "no-op",
             ]) { _, new in new }))
-        }
-
-        // The header must still be the one that was named, at the moment of the press.
-        guard let rail = railReading(runtime: runtime),
-              let position = rail.firstIndex(where: { CFEqual($0.header, target.header) }),
-              rail[position].name.map({ $0.utf8.elementsEqual(expectedName.utf8) }) == true,
-              AXLogicProElements.isElement(checkbox, within: target.header, runtime: runtime) else {
-            return refuse(.targetIdentityMismatch, "Track \"\(expectedName)\" moved or changed before the press; nothing was pressed.")
         }
 
         _ = AXHelpers.performAction(checkbox, kAXPressAction, runtime: runtime.ax)
@@ -137,11 +138,12 @@ extension AccessibilityChannel {
         else { return nil }
         return headers.enumerated().map { i, header in
             let name = try? AXValueExtractors.extractTrackNameResult(from: header, runtime: runtime.ax).get()
-            // Description-only reader, as the poller uses: the atlas locator also reads AXHelp, and
-            // measured live (Logic 13.0, ko, 2026-12-09) a press after AXHelp reads across the whole
-            // rail landed only after more than a second. The locator stays for the target header.
-            let value = AXValueExtractors.extractTrackButtonState(
-                from: header, prefix: inputMonitoringButtonName, runtime: runtime.ax)
+            let value: Bool?
+            if case .found(let box) = AXLogicProElements.inputMonitoringControl(in: header, ax: runtime.ax) {
+                value = boolValue(of: box, runtime: runtime.ax)
+            } else {
+                value = nil
+            }
             return PeerReading(header: header, index: i, name: name ?? nil, value: value)
         }
     }
@@ -192,11 +194,8 @@ extension AccessibilityChannel {
         ]
     }
 
+    /// Strict: 0 is off, 1 is on; mixed (2), malformed or unreadable is `nil`.
     private static func boolValue(of element: AXUIElement, runtime: AXHelpers.Runtime) -> Bool? {
-        guard let v = AXHelpers.getValue(element, runtime: runtime) else { return nil }
-        if let n = v as? NSNumber { return n.boolValue }
-        if let b = v as? Bool { return b }
-        if let s = v as? String { return s == "1" ? true : s == "0" ? false : nil }
-        return nil
+        (try? AXValueExtractors.extractButtonStateResult(element, runtime: runtime).get()) ?? nil
     }
 }

@@ -1556,19 +1556,31 @@ extension AXLogicProElements {
         case unreadable
     }
 
-    /// The Input Monitoring checkbox inside one track header (#1693).
+    /// The Input Monitoring checkbox inside one track header (#1693), for the target and every peer.
     ///
     /// Measured on Logic 13.0 (7801), ko-KR, 2026-12-08: every audio and software-instrument header
     /// carries an AXCheckBox described `입력 모니터링` with an EMPTY AXIdentifier, so the label set is
-    /// the only handle there is. Checkbox role only, and the census must read the whole header:
-    /// an AX failure is `.unreadable`, never `.absent`.
+    /// the only handle there is. Checkbox role only (a same-label AXButton never shadows it), and the
+    /// census must read the whole header and every checkbox description: an AX failure is
+    /// `.unreadable`, never `.absent`. AXDescription only.
     static func inputMonitoringControl(in header: AXUIElement, ax: AXHelpers.Runtime) -> InputMonitoringControl {
         guard case .success(let census) = AXHelpers.censusDescendantResult(
             of: header, role: kAXCheckBoxRole as String, maxDepth: 4, runtime: ax, requiresCompleteTraversal: true
         ) else { return .unreadable }
-        let candidates = trackToggleCandidates(
-            among: census.matches, labels: AXLocalePolicy.trackInputMonitoringButton.labels, runtime: ax
-        )
+        var candidates: [AXUIElement] = []
+        for checkbox in census.matches {
+            switch AXHelpers.getAttributeResult(checkbox, kAXDescriptionAttribute as String, runtime: ax)
+                as Result<String?, AXHelpers.AXStatusError> {
+            case .success(let description):
+                if AXLocalePolicy.trackInputMonitoringButton.matches(description, mode: .prefix) {
+                    candidates.append(checkbox)
+                }
+            case .failure(let error) where error.isDefinitiveAbsence:
+                continue
+            case .failure:
+                return .unreadable
+            }
+        }
         switch candidates.count {
         case 0: return .absent
         case 1: return .found(candidates[0])

@@ -20,10 +20,14 @@ struct Issue1693InputMonitoringSetterTests {
         var presses: [AXUIElement] = []
         /// Runs once, the first time the target checkbox's value is read.
         var onFirstTargetRead: (() -> Void)?
+        /// Runs on every read of the target checkbox's value, with its 1-based count.
+        var onTargetRead: ((Int) -> Void)?
+        /// A checkbox whose AXDescription read fails with a non-absence AX error.
+        var failingDescription: AXUIElement?
         /// Runs on every press, after the pressed checkbox flipped.
         var onPress: ((AXUIElement) -> Void)?
         var target: AXUIElement?
-        private var fired = false
+        private var targetReads = 0
 
         init(_ rows: [(name: String, monitoring: Int?, hasMonitoring: Bool)]) {
             let b = builder
@@ -80,12 +84,17 @@ struct Issue1693InputMonitoringSetterTests {
                 ax: builder.makeAXRuntime(
                     appElement: app,
                     attributeValueHandler: { element, attribute in
-                        if attribute == kAXValueAttribute as String, let t = self.target, CFEqual(element, t),
-                           !self.fired {
-                            self.fired = true
-                            self.onFirstTargetRead?()
+                        if attribute == kAXValueAttribute as String, let t = self.target, CFEqual(element, t) {
+                            self.targetReads += 1
+                            if self.targetReads == 1 { self.onFirstTargetRead?() }
+                            self.onTargetRead?(self.targetReads)
                         }
                         return nil
+                    },
+                    attributeValueResultHandler: { element, attribute in
+                        guard attribute == kAXDescriptionAttribute as String, let bad = self.failingDescription,
+                              CFEqual(element, bad) else { return nil }
+                        return .failure(AXHelpers.AXStatusError(raw: AXError.cannotComplete.rawValue))
                     },
                     setAttributeHandler: nil,
                     performActionHandler: { element, action in
@@ -285,6 +294,66 @@ struct Issue1693InputMonitoringSetterTests {
         let changed = try #require(o["other_tracks_changed"] as? [[String: Any]])
         #expect(changed.count == 1)
         #expect(changed.first?["name"] as? String == "B")
+    }
+
+    @Test("IM-PRESS: a value that changed after the rail scan decides the call, nothing pressed")
+    func lateValueChange() async throws {
+        let f = Fixture(Self.rows(["A", "B"]))
+        let box = try #require(f.monitoring[0])
+        // Read 1 is the rail scan; read 2 is the decision read. Logic turns it on in between.
+        f.onTargetRead = { n in if n == 2 { f.builder.setAttribute(box, kAXValueAttribute as String, 1) } }
+        let (result, o) = await f.set(0, true, expecting: "A")
+        #expect(result.isSuccess)
+        #expect(o["action"] as? String == "no-op")
+        #expect(f.presses.isEmpty)
+        #expect(f.value(box) == 1)
+    }
+
+    @Test("IM-PRESS: a rename after the name was sampled refuses even an already-matching no-op")
+    func lateIdentityChangeNoOp() async {
+        let f = Fixture(Self.rows(["A", "B"], on: [0]))
+        f.onFirstTargetRead = { f.builder.setAttribute(f.headers[0], kAXTitleAttribute as String, "B2") }
+        let (result, o) = await f.set(0, true, expecting: "A")
+        #expect(!result.isSuccess)
+        #expect(o["error"] as? String == "target_identity_mismatch")
+        #expect(f.presses.isEmpty)
+    }
+
+    @Test("IM-AX-READ: a mixed value (2) is neither on nor off, nothing pressed")
+    func mixedValueRefused() async throws {
+        let f = Fixture(Self.rows(["A"]))
+        let box = try #require(f.monitoring[0])
+        f.builder.setAttribute(box, kAXValueAttribute as String, 2)
+        let (result, o) = await f.set(0, true, expecting: "A")
+        #expect(!result.isSuccess)
+        #expect(o["error"] as? String == "track_state_unreadable")
+        #expect(f.presses.isEmpty)
+    }
+
+    @Test("IM-AX-READ: a checkbox whose description cannot be read is unreadable, not absent")
+    func failedDescriptionRead() async throws {
+        let f = Fixture(Self.rows(["A"]))
+        f.failingDescription = f.children(f.headers[0]).first
+        let (result, o) = await f.set(0, true, expecting: "A")
+        #expect(!result.isSuccess)
+        #expect(o["error"] as? String == "track_state_unreadable")
+        #expect(f.presses.isEmpty)
+    }
+
+    @Test("IM-AX-READ: a same-label button on a peer does not hide that peer's change")
+    func shadowedPeer() async throws {
+        let f = Fixture(Self.rows(["A", "B"], on: [0]))
+        let a = try #require(f.monitoring[0])
+        let decoy = f.builder.element(9197)
+        f.builder.setAttribute(decoy, kAXRoleAttribute as String, kAXButtonRole as String)
+        f.builder.setAttribute(decoy, kAXDescriptionAttribute as String, "입력 모니터링")
+        f.builder.setAttribute(decoy, kAXValueAttribute as String, 1)
+        f.builder.setChildren(f.headers[0], [decoy] + f.children(f.headers[0]))
+        f.onPress = { _ in f.builder.setAttribute(a, kAXValueAttribute as String, 0) }
+        let (_, o) = await f.set(1, true, expecting: "B")
+        let changed = try #require(o["other_tracks_changed"] as? [[String: Any]])
+        #expect(changed.count == 1)
+        #expect(changed.first?["name"] as? String == "A")
     }
 
     @Test("IM-04: omitting enabled never reaches the channel")
