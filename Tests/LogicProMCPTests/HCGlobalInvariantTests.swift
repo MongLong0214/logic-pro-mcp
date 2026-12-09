@@ -91,8 +91,6 @@ struct HCGlobalInvariantTests {
             RouteCase(tool: "logic_transport", command: "pause", params: [:], operation: "transport.pause", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_transport", command: "rewind", params: [:], operation: "transport.rewind", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_transport", command: "fast_forward", params: [:], operation: "transport.fast_forward", destinations: [], invariant: .minimumV1),
-            RouteCase(tool: "logic_transport", command: "rewind_continuous", params: [:], operation: "transport.rewind_continuous", destinations: [], invariant: .minimumV1),
-            RouteCase(tool: "logic_transport", command: "fast_forward_continuous", params: [:], operation: "transport.fast_forward_continuous", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_transport", command: "toggle_cycle", params: [:], operation: "transport.toggle_cycle", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_transport", command: "toggle_metronome", params: [:], operation: "transport.toggle_metronome", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_transport", command: "set_tempo", params: ["tempo": .double(120)], operation: "transport.set_tempo", destinations: [], invariant: .minimumV1),
@@ -557,9 +555,7 @@ struct HCGlobalInvariantTests {
                 params: routeCase.params,
                 router: router,
                 cache: cache,
-                sleep: { _ in },
-                // a continuous wind case must not leave the process-wide wind flag set for later stop tests
-                windState: TransportWindState()
+                sleep: { _ in }
             )
         case "logic_tracks":
             var trackParams = routeCase.params

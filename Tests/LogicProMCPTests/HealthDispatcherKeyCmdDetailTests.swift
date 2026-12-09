@@ -49,8 +49,7 @@ private func t7StartedChannel(tag: String) async throws -> ChannelHealth {
     // from this list because logic_navigate.set_zoom has an Accessibility path.
     #expect(health.detail.contains("Effectively keycmd-only"))
     #expect(health.detail.contains("transport.capture_recording"))
-    // #1692: duplicate runs through Edit > Repeat > Once on Accessibility, so it left this list.
-    #expect(!health.detail.contains("edit.duplicate"))
+    #expect(health.detail.contains("edit.duplicate"))
     #expect(health.detail.contains("edit.normalize"))
     #expect(!health.detail.contains("edit.toggle_step_input"))
     #expect(health.detail.contains("nav.goto_marker"))

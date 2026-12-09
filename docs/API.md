@@ -139,7 +139,6 @@ Track objects do **not** carry a sample rate. Sample rate is a project/transport
 | `play`, `record` | none | text / contract envelope | Accessibility -> MCU -> CoreMIDI -> CGEvent -> AppleScript |
 | `stop` | none | text / contract envelope | CGEvent -> Accessibility -> MCU -> CoreMIDI -> AppleScript |
 | `pause`, `rewind`, `fast_forward` | none | text / contract envelope | CGEvent alone. `rewind` and `fast_forward` move the playhead one bar and stop (Apple's Rewind and Forward keys); the MCU buttons and MMC wind on after the reply, so they are not routed (#1092) |
-| `rewind_continuous`, `fast_forward_continuous` | none | text / contract envelope | MCU Rewind / Forward buttons (MMC winding was measured to do nothing). Logic keeps winding after the reply until `stop`, which presses MCU Stop and verifies the playhead holds still (#1692). Send-only State B |
 | `toggle_cycle` | — | text | Accessibility → MIDIKeyCommands → CGEvent → MCU |
 | `toggle_count_in` | — | text / contract envelope | routed transport fallback chain |
 | `toggle_autopunch` | — | State A/B/C contract envelope | Accessibility |

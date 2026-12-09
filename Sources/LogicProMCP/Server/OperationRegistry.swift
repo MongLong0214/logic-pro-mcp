@@ -5,8 +5,6 @@ enum OperationID: String, CaseIterable, Codable, Sendable, Hashable {
     case transportPause = "transport.pause"
     case transportRewind = "transport.rewind"
     case transportFastForward = "transport.fast_forward"
-    case transportRewindContinuous = "transport.rewind_continuous"
-    case transportFastForwardContinuous = "transport.fast_forward_continuous"
     case transportToggleCycle = "transport.toggle_cycle"
     case transportToggleMetronome = "transport.toggle_metronome"
     case transportSetTempo = "transport.set_tempo"
@@ -321,7 +319,6 @@ enum OperationRegistry {
         ToolID.logicTransport.rawValue: [
             "transport.play", "transport.stop", "transport.record", "transport.pause",
             "transport.rewind", "transport.fast_forward", "transport.toggle_cycle",
-            "transport.rewind_continuous", "transport.fast_forward_continuous",
             "transport.toggle_metronome", "transport.set_tempo", "transport.goto_position",
             "transport.set_cycle_range", "transport.toggle_count_in", "transport.toggle_autopunch",
         ],
@@ -386,7 +383,6 @@ enum OperationRegistry {
     private static let allowedCommandsByTool: [String: Set<String>] = [
         ToolID.logicTransport.rawValue: [
             "play", "stop", "record", "pause", "rewind", "fast_forward", "toggle_cycle",
-            "rewind_continuous", "fast_forward_continuous",
             "toggle_metronome", "set_tempo", "goto_position", "set_cycle_range", "toggle_count_in",
             "toggle_autopunch",
         ],
@@ -559,8 +555,6 @@ enum OperationRegistry {
         (.transportPause, "pause", .readbackRequired, .defaultInstall, []),
         (.transportRewind, "rewind", .none, .defaultInstall, []),
         (.transportFastForward, "fast_forward", .none, .defaultInstall, []),
-        (.transportRewindContinuous, "rewind_continuous", .none, .defaultInstall, []),
-        (.transportFastForwardContinuous, "fast_forward_continuous", .none, .defaultInstall, []),
         (.transportToggleCycle, "toggle_cycle", .none, .defaultInstall, []),
         (.transportToggleMetronome, "toggle_metronome", .readbackRequired, .defaultInstall, []),
         (.transportSetTempo, "set_tempo", .none, .defaultInstall, ["bpm", "tempo"]),
@@ -870,7 +864,7 @@ enum OperationRegistry {
         (.editQuantize, "quantize", .defaultInstall, .none, ["grid", "value"]),
         (.editBounceInPlace, "bounce_in_place", .defaultInstall, .none, []),
         (.editNormalize, "normalize", .requiresKeyBinding, .none, []),
-        (.editDuplicate, "duplicate", .defaultInstall, .readbackRequired, ["scope"]),
+        (.editDuplicate, "duplicate", .requiresKeyBinding, .none, []),
         (.editToggleStepInput, "toggle_step_input", .requiresKeyBinding, .none, []),
         // #575: implemented since v3.1.3 and reachable from nothing until now. Verification is
         // required because the channel actually performs it — it re-reads the selected region and

@@ -84,7 +84,7 @@ struct Issue957ParameterContractCensusTests {
         let result: CallTool.Result
         switch spec.tool {
         case .logicTransport:
-            result = await TransportDispatcher.handle(command: command, params: params, router: router, cache: cache, sleep: { _ in }, windState: TransportWindState())
+            result = await TransportDispatcher.handle(command: command, params: params, router: router, cache: cache, sleep: { _ in })
         case .logicMixer:
             result = await MixerDispatcher.handle(command: command, params: params, router: router, cache: cache)
         case .logicNavigate:

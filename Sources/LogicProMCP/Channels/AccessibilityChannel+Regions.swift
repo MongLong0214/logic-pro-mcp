@@ -90,16 +90,6 @@ extension AccessibilityChannel {
         /// Computed from those same AX headers, never from cache counts or guessed metadata.
         let trackHeadersWithStackVisibilityGaps: Int
 
-        /// #1692: layout items whose AXHelp read FAILED (not absent). Such an item may be a region,
-        /// and it is dropped from `regions`, so a read with any of these is not a full population.
-        var layoutItemsWithUnreadableHelp: Int = 0
-
-        /// `coversWholeArrangement` and every layout item was classified: the evidence a claim
-        /// about every region (duplicate all_regions) needs before it writes.
-        var coversWholePopulation: Bool {
-            coversWholeArrangement && layoutItemsWithUnreadableHelp == 0
-        }
-
         /// Conditional coverage of the observed arrangement: every exposed header was in view,
         /// its stack visibility was readable/noncollapsed, and no found region was dropped.
         /// These local checks still do not establish hidden-track or virtualized-population coverage.
@@ -249,16 +239,8 @@ extension AccessibilityChannel {
         var regions: [(item: AXUIElement, info: RegionInfo)] = []
         var nonRegionCount = 0
         var regionItemsOutsideViewport = 0
-        var layoutItemsWithUnreadableHelp = 0
         for item in items {
-            let helpRead: Result<String?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
-                item, kAXHelpAttribute, runtime: runtime.ax
-            )
-            if case .failure(let error) = helpRead, !error.isDefinitiveAbsence {
-                layoutItemsWithUnreadableHelp += 1
-                continue
-            }
-            let help = (try? helpRead.get()) ?? ""
+            let help = AXHelpers.getHelp(item, runtime: runtime.ax) ?? ""
             let isRegion = AXLocalePolicy.regionHelpKeyword.containsAny(in: help)
             guard isRegion else { nonRegionCount += 1; continue }
             guard isVisibleArrangeRegion(item, within: window, runtime: runtime.ax) else {
@@ -300,8 +282,7 @@ extension AccessibilityChannel {
                 headerIsWithinViewport($0, within: window, runtime: runtime.ax)
             }.count,
             regionItemsOutsideViewport: regionItemsOutsideViewport,
-            trackHeadersWithStackVisibilityGaps: stackVisibilityGaps,
-            layoutItemsWithUnreadableHelp: layoutItemsWithUnreadableHelp
+            trackHeadersWithStackVisibilityGaps: stackVisibilityGaps
         ))
     }
 

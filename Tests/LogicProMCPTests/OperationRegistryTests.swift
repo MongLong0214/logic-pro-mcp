@@ -10,8 +10,6 @@ struct OperationRegistryTests {
         (.transportPause, "pause"),
         (.transportRewind, "rewind"),
         (.transportFastForward, "fast_forward"),
-        (.transportRewindContinuous, "rewind_continuous"),
-        (.transportFastForwardContinuous, "fast_forward_continuous"),
         (.transportToggleCycle, "toggle_cycle"),
         (.transportToggleMetronome, "toggle_metronome"),
         (.transportSetTempo, "set_tempo"),
@@ -78,8 +76,8 @@ struct OperationRegistryTests {
     @Test("transport registry is exact, unique, and valid")
     func completenessAndValidation() {
         let transportSpecs = OperationRegistry.specs.filter { $0.tool == .logicTransport }
-        #expect(transportSpecs.count == 15)
-        #expect(Set(transportSpecs.map(\.command)).count == 15)
+        #expect(transportSpecs.count == 13)
+        #expect(Set(transportSpecs.map(\.command)).count == 13)
         #expect(Set(OperationRegistry.specs.map(\.id)) == Set(OperationID.allCases))
         #expect(DeadlineClass.short.seconds == 25)
         #expect(DeadlineClass.medium.seconds == 90)
@@ -697,7 +695,7 @@ struct OperationRegistryTests {
         ("edit.quantize", "quantize", .defaultInstall, .none),
         ("edit.bounce_in_place", "bounce_in_place", .defaultInstall, .none),
         ("edit.normalize", "normalize", .requiresKeyBinding, .none),
-        ("edit.duplicate", "duplicate", .defaultInstall, .readbackRequired),
+        ("edit.duplicate", "duplicate", .requiresKeyBinding, .none),
         ("edit.toggle_step_input", "toggle_step_input", .requiresKeyBinding, .none),
         // #575: the one edit command that verifies. It re-reads the selected region and the
         // playhead after the menu click, so `.readbackRequired` here is a claim the channel has to

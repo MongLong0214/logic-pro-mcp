@@ -41,6 +41,7 @@ struct RoutingAuditInvariantTests {
         "edit.delete",                    // logic_edit.delete
         "view.toggle_inspector",          // logic_navigate.toggle_view view=inspector
         "view.toggle_step_editor",        // logic_navigate.toggle_view view=step_editor
+        "edit.duplicate",                 // logic_edit.duplicate
         "edit.normalize",                 // logic_edit.normalize
         "nav.goto_marker",                // logic_navigate.goto_marker (with index)
         // Channel-only router op — no public MCP tool command exposes it, but

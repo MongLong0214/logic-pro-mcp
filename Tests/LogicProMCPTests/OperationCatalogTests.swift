@@ -194,7 +194,6 @@ struct OperationCatalogTests {
             "insert", "mode", "plugin", "plugin_id", "plugin_name", "project_expected_path", "slot",
         ],
         .editQuantize: ["grid", "value"],
-        .editDuplicate: ["scope"],
         .projectOpen: ["confirmed", "path"],
         .projectSaveAs: ["confirmed", "path"],
         .projectClose: ["confirmed", "saving"],

@@ -491,13 +491,6 @@ actor MCUChannel: Channel {
             return await sendTransport(.record)
         case "transport.toggle_cycle":
             return await sendTransport(.cycle)
-        // #1692: the shuttle. Logic keeps winding after the press until a stop.
-        case "transport.rewind_continuous":
-            return await sendTransport(.rewind)
-        case "transport.fast_forward_continuous":
-            return await sendTransport(.fastForward)
-        case "transport.stop_wind":
-            return await sendTransport(.stop)
         case "track.set_mute":
             return await executeStripButton(.mute, operation: operation, params: params)
         case "track.set_solo":
@@ -517,7 +510,7 @@ actor MCUChannel: Channel {
 
     /// #1692: the first MCU use starts the channel and sends the Device Query in the same call, so
     /// the health check that follows always ran before Logic could answer, and the first
-    /// `fast_forward_continuous` of a session was refused with "MCU feedback not detected".
+    /// MCU call of a session was refused with "MCU feedback not detected".
     /// When no feedback has arrived yet and every endpoint with our name is ours, wait a bounded
     /// time for the first feedback. Returns how long it took, or nil if none came; a
     /// foreign or unread endpoint census is not waited on.
