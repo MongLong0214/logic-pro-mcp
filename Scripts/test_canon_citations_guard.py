@@ -888,6 +888,46 @@ class AValueCitationInABody(unittest.TestCase):
         self.assertFalse(self.guard._quotes_the_value("value:    Count In\n", ref, ""))
 
 
+    def test_a_two_line_row_is_quoted_on_two_consecutive_lines(self):
+        """#1602: Apple ships `System Overload\\n<body>` rows; one line can never hold them."""
+        ref = self.canon.CanonRef.parse(
+            "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2F"
+            "Localizable.strings/en/System%20Overload%0AThe%20audio%20engine%20was%20unable%20to%20"
+            "process%20all%20required%20data%20in%20time.#value")
+        committed = self.canon.resolve_offline(ref)
+        quoted = "System Overload\nThe audio engine was unable to process all required data in time.\n"
+        self.assertTrue(self.guard._quotes_the_value(quoted, ref, committed))
+        self.assertFalse(self.guard._quotes_the_value("System Overload\n", ref, committed))
+
+
+    HIDE_MIXER = ("logic-canon://strings/Contents%2FFrameworks%2FMAMobileGeneralUI.framework%2FVersions%2FA%2F"
+                  "Resources%2FLocalizable.strings/en/Hide%20Mixer#value")
+    POLICY = "Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift"
+
+    def test_only_a_declared_row_in_the_policy_file_is_exempt(self):
+        self.guard._DERIVED_FROM_SITE.clear()
+        self.assertTrue(self.guard._is_derived_from(self.POLICY, self.HIDE_MIXER))
+
+    def test_an_html_comment_cannot_grant_the_derived_from_exemption(self):
+        """#1602 review: a Markdown comment naming `alsoDerivedFrom` used to exempt its file."""
+        self.guard._DERIVED_FROM_SITE.clear()
+        self.assertFalse(self.guard._is_derived_from("docs/notes.md", self.HIDE_MIXER))
+
+    def test_a_second_undeclared_use_in_the_policy_file_is_not_exempt(self):
+        body = open(os.path.join(self.guard.REPO, self.POLICY), encoding="utf-8").read()
+        body += f"\n// <!-- alsoDerivedFrom: [\"{self.HIDE_MIXER}\"] -->\n"
+        self.guard._DERIVED_FROM_SITE.clear()
+        declared = {}
+        for _n, _m, refs, _o in self.guard._derived_guard().derivations(body):
+            for ref in refs:
+                declared[ref] = declared.get(ref, 0) + 1
+        self.guard._DERIVED_FROM_SITE[self.POLICY] = (body, declared)
+        try:
+            self.assertFalse(self.guard._is_derived_from(self.POLICY, self.HIDE_MIXER))
+        finally:
+            self.guard._DERIVED_FROM_SITE.clear()
+
+
 class ARecordMayDeclareTheAxisInapplicable(unittest.TestCase):
     """Rule 13, and the bound that keeps it from becoming a free pass.
 
