@@ -6394,7 +6394,8 @@ private final class TempoScanScript: @unchecked Sendable {
     var failures: Int { lock.lock(); defer { lock.unlock() }; return failed }
 }
 
-@Test func testSetTempoKeepsABlockerSeenBeforeALaterUnreadableWindow() async {
+@Test(arguments: [true, false])
+func testSetTempoKeepsABlockerSeenAlongsideAnUnreadableWindow(unreadableFirst: Bool) async {
     // TEMPO-01: the post-write scan sees an alert, then a later window's AXModal read fails. The
     // sighting must stand (State C, no Escape, no fallback write) even if the alert has gone by
     // the time a rescan would run.
@@ -6405,6 +6406,7 @@ private final class TempoScanScript: @unchecked Sendable {
     builder.setAttribute(unreadable, kAXRoleAttribute as String, kAXWindowRole as String)
     builder.setAttribute(fixture.app, kAXWindowsAttribute as String, [fixture.alert, window, unreadable])
     let script = TempoScanScript()
+    let fallbackWrites = TempoScanScript()
     let channel = makeAXBackedAccessibilityChannel(
         builder: builder,
         app: fixture.app,
@@ -6418,14 +6420,29 @@ private final class TempoScanScript: @unchecked Sendable {
                     script.noteFailure()
                     return AnyObject??.none
                 }
-                if element == fixture.app, attribute == (kAXWindowsAttribute as String),
-                   script.failures > 0 {
-                    return .some([window] as CFArray)
+                if element == fixture.app, attribute == (kAXWindowsAttribute as String) {
+                    if script.failures > 0 { return .some([window] as CFArray) }
+                    // The tempo lookup needs the alert-first order; the post-write scan sees
+                    // the unreadable window first when that is the case under test.
+                    if unreadableFirst, script.count > 0 {
+                        return .some([unreadable, fixture.alert, window] as CFArray)
+                    }
                 }
                 return AnyObject??.none
             },
-            setAttributeHandler: { _, _, _ in false },
-            performActionHandler: { _, _ in true }
+            setAttributeHandler: { element, attribute, _ in
+                if element == fixture.slider, attribute == (kAXValueAttribute as String) {
+                    fallbackWrites.noteFailure()
+                }
+                return false
+            },
+            performActionHandler: { element, action in
+                if element == fixture.slider,
+                   action == (kAXIncrementAction as String) || action == (kAXDecrementAction as String) {
+                    fallbackWrites.noteFailure()
+                }
+                return true
+            }
         ),
         controlBarMouseRuntime: AXMouseHelper.Runtime(
             postMouseEvent: { _, _, _ in true },
@@ -6446,6 +6463,7 @@ private final class TempoScanScript: @unchecked Sendable {
     #expect(obj["blocking_modal"] as? String != nil)
     #expect(obj["blocking_modal"] as? String != "unreadable_modal_scan")
     #expect(script.escapeCount == 0)
+    #expect(fallbackWrites.failures == 0)
 }
 
 @Test func testSetTempoRefusesWhenTheTempoRevertsDuringTheRescan() async {

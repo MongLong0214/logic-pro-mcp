@@ -43,7 +43,7 @@
    "result": "16 State A via slider"
   }
  ],
- "conclusion": "Right after a set_tempo slider write, the modal scan intermittently fails to read one AX source while no blocker is present (3 of 32 calls on origin/main), and the single post-write scan turned those confirmed writes into readback_lost_after_write. Rescanning only an incomplete scan, with a bounded number of short rescans, gave 16 of 16 State A.",
+ "conclusion": "On origin/main, 3 of 32 set_tempo calls were refused with readback_lost_after_write and blocking_modal unreadable_modal_scan, each with a complete pre-write scan that saw no blocker and an unreadable post-write scan. With rescans of an incomplete post-write scan, this branch returned State A via slider in 16 of 16 calls.",
  "limits": [
   "One Logic 13.0 build 7801 host, ko-KR, one fixture. The failing AX source was not identified; the response now reports unreadable_reason so a later failure names it.",
   "16 calls on the fix cannot rule out a rarer failure that outlasts 450 ms; such a call still refuses with unreadable_modal_scan."

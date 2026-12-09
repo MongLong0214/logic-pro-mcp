@@ -1065,6 +1065,9 @@ extension AccessibilityChannel {
         runtime: AXLogicProElements.Runtime
     ) -> TopLevelDialogRead {
         var firstBlockingDialog: (element: AXUIElement, subrole: String)?
+        // A window whose AXModal cannot be read does not end the scan: a blocker in a later
+        // window must still be seen. Unreadable is the answer only when nothing blocks.
+        var unreadableWindow: ModalReadFailure?
         for window in windows {
             // #1063: Logic lists the tooltip under a resting pointer among its
             // AXWindows (measured: AXModal -25205). A tooltip cannot hold input,
@@ -1079,13 +1082,13 @@ extension AccessibilityChannel {
                 continue
             case .success(.none):
                 if windowRoleReadsAsHelpTag(window, runtime: runtime.ax) { continue }
-                // A dialog already seen in an earlier window stays a blocker: a later
-                // unreadable window must not turn that sighting into "unknown".
-                if firstBlockingDialog != nil { return .blocking }
                 // `AXModal` is recommended rather than required. A successful
                 // nil is also what the typed helper produces for a malformed
                 // payload, so neither establishes that this window is non-modal.
-                return .unreadable(.topLevelWindowModalReadFailed(.malformedAttribute))
+                if unreadableWindow == nil {
+                    unreadableWindow = .topLevelWindowModalReadFailed(.malformedAttribute)
+                }
+                continue
             case .failure(let error):
                 if windowRoleReadsAsHelpTag(window, runtime: runtime.ax) { continue }
                 // Missing `AXModal` is likewise not an explicit false. Unlike
@@ -1094,8 +1097,10 @@ extension AccessibilityChannel {
                 // non-modal and letting it certify State A. That still holds for
                 // every entry not identified above, including one whose role
                 // read failed or came back as a successful nil.
-                if firstBlockingDialog != nil { return .blocking }
-                return .unreadable(.topLevelWindowModalReadFailed(error))
+                if unreadableWindow == nil {
+                    unreadableWindow = .topLevelWindowModalReadFailed(error)
+                }
+                continue
             case .success(.some(true)):
                 if windowRoleReadsAsHelpTag(window, runtime: runtime.ax) { continue }
             }
@@ -1153,7 +1158,13 @@ extension AccessibilityChannel {
                 return .blocking
             }
         }
-        guard let firstBlockingDialog else { return .none }
+        guard let firstBlockingDialog else {
+            if let unreadableWindow { return .unreadable(unreadableWindow) }
+            return .none
+        }
+        // A blocker seen in a scan that could not read every window is still a blocker, and it
+        // is not one this server may acknowledge.
+        if unreadableWindow != nil { return .blocking }
         guard firstBlockingDialog.subrole == (kAXDialogSubrole as String),
               let target = AXLogicProElements.blockingDialogTarget(
                 firstBlockingDialog.element,
