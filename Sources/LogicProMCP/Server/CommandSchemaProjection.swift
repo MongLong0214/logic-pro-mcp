@@ -52,6 +52,58 @@ enum CommandSchemaProjection {
         }
     }
 
+    // MARK: - Tool title and behaviour annotations (#1689)
+
+    /// The human-readable title each tool is listed with.
+    static let toolTitles: [String: String] = [
+        "logic_transport": "Logic Pro Transport",
+        "logic_tracks": "Logic Pro Tracks",
+        "logic_mixer": "Logic Pro Mixer",
+        "logic_midi": "Logic Pro MIDI",
+        "logic_edit": "Logic Pro Editing",
+        "logic_navigate": "Logic Pro Navigation and Markers",
+        "logic_project": "Logic Pro Project",
+        "logic_audio": "Audio File Analysis",
+        "logic_system": "Logic Pro MCP System",
+        "logic_plugins": "Logic Pro Plug-ins",
+    ]
+
+    /// A tool dispatches many commands, so each hint must hold for every command it accepts. The
+    /// hints are read from the registry entries, so a command added later moves them with it:
+    /// - `readOnlyHint`: no command is mutating.
+    /// - `destructiveHint`: some command is mutating. The registry has no axis that separates an
+    ///   additive write from a delete or overwrite, and every mutating command replaces some Logic
+    ///   state, so any mutating command counts.
+    /// - `idempotentHint`: every command's retry policy is `idempotent`.
+    /// - `openWorldHint`: false; every command acts on the local Logic Pro session or local files.
+    static func annotations(toolName: String, entries: [OperationCatalogEntry]) -> Tool.Annotations {
+        let toolEntries = entries.filter { $0.tool == toolName }
+        let anyMutating = toolEntries.contains { $0.mutability != "read_only" }
+        return Tool.Annotations(
+            title: toolTitles[toolName],
+            readOnlyHint: !toolEntries.isEmpty && !anyMutating,
+            destructiveHint: toolEntries.isEmpty || anyMutating,
+            idempotentHint: !toolEntries.isEmpty && toolEntries.allSatisfy { $0.retry == "idempotent" },
+            openWorldHint: false
+        )
+    }
+
+    /// `tool` with its title and annotations set from the registry.
+    static func annotated(
+        _ tool: Tool, entries: [OperationCatalogEntry] = OperationCatalog.snapshot().operations
+    ) -> Tool {
+        Tool(
+            name: tool.name,
+            title: toolTitles[tool.name],
+            description: tool.description,
+            inputSchema: tool.inputSchema,
+            annotations: annotations(toolName: tool.name, entries: entries),
+            outputSchema: tool.outputSchema,
+            icons: tool.icons,
+            _meta: tool._meta
+        )
+    }
+
     /// Whether the runtime refuses a parameter `entry` does not list. Mirrors
     /// `LogicProServer.strictValidationSpec`.
     static func closesParameters(_ entry: OperationCatalogEntry, strictParams: Bool) -> Bool {
