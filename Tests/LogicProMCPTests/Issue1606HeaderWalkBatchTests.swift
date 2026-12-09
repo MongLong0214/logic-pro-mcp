@@ -159,4 +159,46 @@ struct Issue1606RailPrecedenceTests {
         let (row, intended, _) = firstRow(failListBatch: true)
         #expect(CFEqual(try #require(row), intended))
     }
+
+    @Test("a mistyped batch value on the first of two equal named rails falls back to scalar reads")
+    func mistypedBatchProjectionRecovers() throws {
+        let builder = FakeAXRuntimeBuilder()
+        let window = builder.element(1_606_300)
+        let first = builder.element(1_606_301), second = builder.element(1_606_302)
+        let firstRow = builder.element(1_606_303), secondRow = builder.element(1_606_304)
+        builder.setRole(window, kAXWindowRole as String)
+        builder.setChildren(window, [first, second])
+        for (list, row) in [(first, firstRow), (second, secondRow)] {
+            builder.setRole(list, kAXListRole as String)
+            builder.setAttribute(list, kAXIdentifierAttribute as String, "Track Headers")
+            builder.setChildren(list, [row])
+            builder.setRole(row, kAXLayoutItemRole as String)
+            builder.setChildren(row, [])
+        }
+        let base = builder.makeAXRuntime()
+        let batch: @Sendable (AXUIElement, [String]) -> Result<[AnyObject], AXHelpers.AXStatusError> = { element, attributes in
+            .success(attributes.map { attribute -> AnyObject in
+                if CFEqual(element, first), attribute != kAXRoleAttribute as String { return NSNumber(value: 7) }
+                if attribute == kAXChildrenAttribute as String { return base.children(element) as CFArray }
+                if let value = base.attributeValue(element, attribute) { return value }
+                var error = AXError.noValue
+                return AXValueCreate(.axError, &error)!
+            })
+        }
+        let runtime = AXHelpers.Runtime(axApp: base.axApp, attributeValue: base.attributeValue,
+            setAttributeValue: base.setAttributeValue, children: base.children,
+            performAction: base.performAction, childCount: base.childCount,
+            childrenResult: { .success(base.children($0)) },
+            attributeValueResult: { element, attribute in
+                if attribute == kAXChildrenAttribute as String { return .success(base.children(element) as CFArray) }
+                guard let value = base.attributeValue(element, attribute) else {
+                    return .failure(.init(raw: AXError.noValue.rawValue))
+                }
+                return .success(value)
+            }, attributeValuesResult: batch)
+        let result = AXLogicProElements.allTrackHeadersRead(in: window, runtime: .init(logicProPID: { 1 }, ax: runtime))
+        guard case .read(let headers) = result else { Issue.record("rail not read: \(result)"); return }
+        #expect(headers.count == 1)
+        #expect(CFEqual(try #require(headers.first), firstRow))
+    }
 }

@@ -1148,10 +1148,11 @@ extension AXLogicProElements {
                 }
                 switch metadata[index] {
                 case .failure(let error) where trackStatusIsDefinitiveAbsence(error): return .success(nil)
-                // #1606: a failed batch falls back to a fresh scalar read, as before batching, so
-                // a transient batch fault cannot hide a higher-priority rail behind a fallback one.
-                case .failure: return trackStringAttribute(element, attribute, runtime: runtime)
-                case .success(let value): return .success(value as? String)
+                // #1606: a failed or mistyped batch value falls back to a fresh scalar read, as
+                // before batching, so a batch fault cannot hide a higher-priority rail.
+                case .success(.none): return .success(nil)
+                case .success(let value as String): return .success(value)
+                case .success, .failure: return trackStringAttribute(element, attribute, runtime: runtime)
                 }
             }
             switch string(kAXRoleAttribute as String) {
@@ -1181,8 +1182,9 @@ extension AXLogicProElements {
 
             guard remainingDepth > 0 else { return }
             let childrenRead: Result<[AXUIElement], AXHelpers.AXStatusError>
-            if let metadata, case .success(let value) = metadata[2] {
-                childrenRead = AXHelpers.projectChildrenStatus(.success, value)
+            if let metadata, case .success(let value) = metadata[2],
+               case .success(let projected) = AXHelpers.projectChildrenStatus(.success, value) {
+                childrenRead = .success(projected)
             } else { childrenRead = AXHelpers.childrenResult(element, runtime: runtime) }
             guard case .success(let children) = childrenRead else {
                 return
@@ -1237,9 +1239,7 @@ extension AXLogicProElements {
                 }
                 switch metadata[index] {
                 case .failure(let error) where trackStatusIsDefinitiveAbsence(error): return .success(nil)
-                // #1606: a failed batch falls back to a fresh scalar read, as before batching, so
-                // a transient batch fault cannot hide a higher-priority rail behind a fallback one.
-                case .failure: return trackStringAttribute(element, attribute, runtime: runtime)
+                case .failure(let error): return .failure(error)
                 case .success(let value): return .success(value as? String)
                 }
             }
