@@ -61,7 +61,11 @@ NOT_RUN=Tests/not-run-on-hosted.json
 python3 "$HELPER" verify-trusted --not-run "$NOT_RUN" --trusted "$TRUSTED_ROOT/$NOT_RUN"
 # The live tests are the file's `live` entries: no list of names lives in this script.
 python3 "$HELPER" list-ids --not-run "$NOT_RUN" --class live > /dev/null
-test_inventory="$(swift test list)"
+# Test-build flags shared by every swift test here, so none of them rebuilds the test target with
+# different ones. Default parallelism: the split #965 tests peak near 12 GB on this 48 GB Mac (measured
+# 2026-12-09), and the train starts native only with >= 50% memory free. -j 1 per-file builds were 11x slower.
+export LPM_SWIFT_TEST_BUILD_FLAGS=""
+test_inventory="$(swift test list $LPM_SWIFT_TEST_BUILD_FLAGS)"
 # Each listed ID must name exactly one listed test before any live test executes.
 printf '%s\n' "$test_inventory" | python3 "$HELPER" verify-inventory --inventory /dev/stdin --not-run "$NOT_RUN"
 
@@ -88,6 +92,11 @@ if ! pgrep -xq "Logic Pro"; then
     echo "Error: Logic Pro is not running. The live qualification tests in the suite need it (#985)." >&2
     exit 1
 fi
+# System Events quits itself when idle, and the Automation (System Events) check then reads NOT VERIFIABLE.
+# Start it (in the background, no prompt) right before the check; the check itself is unchanged.
+open -g -a "System Events" || echo "warning: could not start System Events; the permission check below will say NOT VERIFIABLE" >&2
+for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -xq "System Events" && break; sleep 1; done
+pgrep -xq "System Events" || echo "warning: System Events is not running after 10 s" >&2
 if ! .build/release/LogicProMCP --check-permissions; then
     echo "Error: the release binary lacks a macOS permission the live qualification needs; the lines above name it (#985)." >&2
     exit 1
@@ -105,7 +114,7 @@ run_live_lane() {
         results="$(mktemp -d ".build/live-tests/$lane.XXXXXX")"
         filter="$(python3 "$HELPER" host-filter --not-run "$NOT_RUN" --class live --lane "$lane" --id "$id")"
         live_status=0
-        LOGIC_PRO_MCP_RUN_LIVE_QA=1 swift test --no-parallel --xunit-output "$results/results.xml" \
+        LOGIC_PRO_MCP_RUN_LIVE_QA=1 swift test ${LPM_SWIFT_TEST_BUILD_FLAGS:-} --no-parallel --xunit-output "$results/results.xml" \
             --filter "$filter" || live_status=$?
         python3 "$HELPER" verify-host --not-run "$NOT_RUN" --class live --lane "$lane" --id "$id" \
             --xunit-directory "$results"
