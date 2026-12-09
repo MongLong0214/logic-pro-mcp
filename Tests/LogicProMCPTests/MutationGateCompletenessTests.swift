@@ -38,7 +38,7 @@ struct MutationGateCompletenessTests {
         "logic_midi": ["list_ports", "read_selected_region_events"],
         "logic_project": ["audit", "cleanup_plan", "export_plan", "get_regions", "inspect_session", "plan_session_repair", "is_running"],
         "logic_system": [
-            "clear_traces", "get_trace", "health", "help", "list_recent_traces", "permissions",
+            "clear_traces", "dialog_state", "get_trace", "health", "help", "list_recent_traces", "permissions",
             "refresh_cache", "saga_preflight", "saga_status",
         ],
         "logic_audio": ["analyze_file", "analyze_spectrum", "compare_spectra", "recommend_eq"],
