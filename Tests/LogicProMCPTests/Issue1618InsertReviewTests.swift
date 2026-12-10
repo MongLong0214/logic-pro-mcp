@@ -23,7 +23,7 @@ struct Issue1618InsertReviewTests {
         private var nextID = 5000
         private var lastSlot: AXUIElement?
 
-        init(rows: [Row], host: (String, String)? = (AXLocalePolicy.currentLogicVersion, AXLocalePolicy.currentLogicBuild), secondStripNamed: String? = nil) {
+        init(rows: [Row], host: (String, String)? = ("13.0", "7801"), secondStripNamed: String? = nil) {
             let app = b.element(900), window = b.element(901), mixer = b.element(902)
             strip = b.element(903)
             strip2 = b.element(904)
@@ -143,6 +143,14 @@ struct Issue1618InsertReviewTests {
         let s = await run(g, plugin: "ChromaVerb", pressing: threeAndFour)
         #expect(((s["hint"] as? String) ?? "").contains("no_free_slot"))
         #expect(g.b.actionCalls.isEmpty)
+    }
+
+    @Test func anUnmeasuredLogic13BuildIsRefusedVisiblyBeforeAnyPress() async {
+        let f = Fixture(rows: three + [.trailing(11)], host: ("13.0.1", "7900"))
+        let r = await run(f, plugin: "ChromaVerb", pressing: threeAndFour)
+        #expect(r["trailing_row_unmeasured_build"] as? String == "7900")
+        #expect(((r["hint"] as? String) ?? "").contains("unmeasured"))
+        #expect(f.b.actionCalls.isEmpty)
     }
 
     @Test func unreadableHostTakesTheOrdinaryPath() async {

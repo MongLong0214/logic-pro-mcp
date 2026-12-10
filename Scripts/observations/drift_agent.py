@@ -117,7 +117,8 @@ def plan(installed, repo=REPO, agent_pid=None):
     version, build = installed
     branch = branch_for(version, build)
     tree = os.path.join(WORKTREES, f"drift-{version}-{build}")
-    log_dir = os.path.join(tree, ".drift-logs")
+    # Beside the checkout, not in it: a campaign starts by refusing any `git status --porcelain` output.
+    log_dir = tree + ".logs"
     q = shlex.quote
     # Navigation is part of a campaign once the navigation census exists in the tree being driven.
     navigate = " --navigate" if os.path.exists(os.path.join(repo, "Scripts", "observations", "nav-census.py")) else ""
@@ -177,6 +178,9 @@ def agent(declared, installed_now, dry_run=False, repo=REPO, out=print, runner=N
         out(f"agent: HOLD -- another live run holds Logic ({held.get('owner')}, pid {held.get('pid')}); "
             f"nothing was touched, trying again at the next interval")
         return 10
+    if runner is None and already_pushed(work):
+        out(f"agent: {work['branch']} is already pushed; resuming at the pull request")
+        work = resume(work)
     try:
         results = (runner or run_plan)(work, out)
     finally:
@@ -184,7 +188,37 @@ def agent(declared, installed_now, dry_run=False, repo=REPO, out=print, runner=N
     logic = f"{installed_now[0]} ({installed_now[1]})"
     argv, env = buzz_command(f"Logic {logic} drift on {work['branch']}: {verdict(results, logic)}\n" + "\n".join(results))
     (poster or (lambda a, e: subprocess.run(a, env=dict(os.environ, **e))))(argv, env)
-    return 0
+    # Not published (push or pull request failed) is a failed run, whatever the RESULT lines say.
+    return 1 if work.get("unpublished") else 0
+
+
+def git_out(*argv):
+    return subprocess.run(["git", *argv], capture_output=True, text=True).stdout.strip()
+
+
+def already_pushed(work):
+    """The drift worktree exists and its HEAD is the branch origin already has: only the PR may be left."""
+    tree = work["worktree"]
+    if not os.path.isdir(tree):
+        return False
+    head = git_out("-C", tree, "rev-parse", "HEAD")
+    remote = git_out("-C", tree, "ls-remote", "origin", f"refs/heads/{work['branch']}").split("\t")[0]
+    return bool(head) and head == remote
+
+
+def resume(work):
+    """Only the pull request step, with the RESULT lines the campaigns left in their logs."""
+    logged = []
+    for step in work["steps"]:
+        if "gate" in step:
+            try:
+                with open(step["gate"]["log"], encoding="utf-8") as handle:
+                    lines = handle.read().strip().splitlines()
+            except OSError:
+                lines = []
+            logged.append(lines[-1] if lines and lines[-1].startswith("RESULT: ") else
+                          'RESULT: FAIL {"locale":"%s","reason":"the campaign left no RESULT line"}' % step["locale"])
+    return dict(work, steps=[s for s in work["steps"] if s["step"] == "pr"], logged=logged)
 
 
 def verdict(results, logic):
@@ -211,23 +245,40 @@ def pr_body(results, cited, branch):
              f"**{verdict(results, logic)}**", "", "## Campaign results", ""]
     lines += [f"- `{line}`" for line in results] or ["- no campaign left a RESULT line"]
     if cited:
-        lines += ["", f"The records this branch adds cite Logic's own bytes, for example {cited}."]
+        ref, value = cited
+        lines += ["", "The records this branch writes cite Logic's own bytes, for example:", "", ref, "", value]
     return "\n".join(lines) + "\n"
 
 
+def citations_in(doc):
+    """Every `(reference, value)` a record states together: `{"ref", "value"}` or `{"ref", "values": [...]}`."""
+    if isinstance(doc, dict):
+        ref = doc.get("ref")
+        if isinstance(ref, str) and ref.startswith("logic-canon://"):
+            values = doc.get("values") if isinstance(doc.get("values"), list) else [doc.get("value")]
+            for value in values:
+                if isinstance(value, str) and value.strip():
+                    yield ref, value
+        for child in doc.values():
+            yield from citations_in(child)
+    elif isinstance(doc, list):
+        for child in doc:
+            yield from citations_in(child)
+
+
 def first_citation(tree):
-    """A `logic-canon://` reference from an observation record the branch adds against origin/main."""
-    names = subprocess.run(["git", "-C", tree, "diff", "--name-only", "--diff-filter=A", "origin/main...HEAD", "--",
+    """A reference and its value from an observation record the branch adds or replaces against origin/main."""
+    names = subprocess.run(["git", "-C", tree, "diff", "--name-only", "--diff-filter=AMR", "origin/main...HEAD", "--",
                             "docs/observations"], capture_output=True, text=True).stdout.split()
     for rel in names:
         if rel.endswith(".json"):
             try:
                 with open(os.path.join(tree, rel), encoding="utf-8") as handle:
-                    found = re.findall(r"logic-canon://[^\s\"']+?#[A-Za-z0-9_]+", handle.read())
-            except OSError:
+                    found = next(citations_in(json.load(handle)), None)
+            except (OSError, ValueError):
                 continue
             if found:
-                return found[0]
+                return found
     return None
 
 
@@ -243,18 +294,25 @@ def open_pr(step, results):
     with open(changed, "w", encoding="utf-8") as handle:
         handle.write(subprocess.run(["git", "-C", tree, "diff", "--name-only", "origin/main...HEAD"],
                                     capture_output=True, text=True).stdout)
-    for argv in (["python3", "Scripts/check-canon-citations.py", "--text", step["body"], "--changed", changed],
-                 ["gh", "pr", "create", "--base", "main", "--head", branch, "--title", step["title"],
-                  "--body-file", step["body"]]):
-        done = subprocess.run(argv, cwd=tree, capture_output=True, text=True)
-        if done.returncode != 0:
-            return (done.stderr or done.stdout).strip()[:300]
+    try:
+        existing = subprocess.run(["gh", "pr", "list", "--head", branch, "--state", "open", "--json", "url", "-q", ".[0].url"],
+                                  cwd=tree, capture_output=True, text=True)
+        if existing.returncode == 0 and existing.stdout.strip():
+            return None
+        for argv in ([sys.executable, "Scripts/check-canon-citations.py", "--text", step["body"], "--changed", changed],
+                     ["gh", "pr", "create", "--base", "main", "--head", branch, "--title", step["title"],
+                      "--body-file", step["body"]]):
+            done = subprocess.run(argv, cwd=tree, capture_output=True, text=True)
+            if done.returncode != 0:
+                return (done.stderr or done.stdout).strip()[:300] or f"{argv[1]} exited {done.returncode}"
+    except OSError as exc:
+        return str(exc)
     return None
 
 
 def run_plan(work, out):
     """Execute the plan; return each campaign's RESULT line (a FAIL line stands in for one that left none)."""
-    results = []
+    results = list(work.get("logged") or [])
     for step in work["steps"]:
         out(f"agent: {step['step']}")
         if "gate" in step:
@@ -273,11 +331,13 @@ def run_plan(work, out):
         if step["step"] == "pr":
             why = open_pr(step, results)
             if why:
+                work["unpublished"] = True
                 results.append('RESULT: FAIL {"failed_step":"pr","reason":%s}' % json.dumps(why))
             continue
         done = subprocess.run(step["run"], shell=True, cwd=step.get("cwd"), capture_output=True, text=True)
         if done.returncode != 0:
             results.append('RESULT: FAIL {"failed_step":"%s","reason":%s}' % (step["step"], json.dumps(done.stderr.strip()[:300])))
             if step["step"] in ("fetch", "worktree", "bump", "canon", "declare", "push"):
+                work["unpublished"] = True
                 break
     return results

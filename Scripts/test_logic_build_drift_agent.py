@@ -6,6 +6,7 @@ arguments, and `install(load=False)` only writes a file. Each guard is shown wit
 line that enforces it neutralised, run through the same scenario, which must then go wrong.
 """
 import importlib.util
+import json
 import os
 import plistlib
 import subprocess
@@ -165,10 +166,129 @@ case("the plan opens the pull request right after the push", names[-2:] == ["pus
 pr_step = work["steps"][-1]
 case("the pull request body is a file CI's body check can read",
      "--body-file" in pr_step["run"] and pr_step["body"].endswith("pr-body.md"), pr_step["run"])
-cited = "logic-canon:" + "//strings/x/en/y#value"  # split so the tree scan does not take it for a citation
+cited = ("logic-canon:" + "//strings/x/en/y#value", "Some Value")  # split so the tree scan does not take it
 body = agent.pr_body(['RESULT: PASS {"locale":"en-US"}'], cited, work["branch"])
-case("the pull request body carries every RESULT line and a citation",
-     'RESULT: PASS {"locale":"en-US"}' in body and cited in body, body)
+case("the pull request body carries every RESULT line and a citation with its value",
+     'RESULT: PASS {"locale":"en-US"}' in body and cited[0] in body and "\nSome Value\n" in body, body)
+
+# ---- publication: the real body checker, a stubbed gh, exit status and resume ------------------------
+REPO_ROOT = HERE.parent
+RECORD = next(rel for rel in sorted(p.relative_to(REPO_ROOT).as_posix() for p in (REPO_ROOT / "docs" / "observations").glob("*.json"))
+              if next(agent.citations_in(json.loads((REPO_ROOT / rel).read_text(encoding="utf-8"))), None))
+
+
+class FakeRun:
+    """`subprocess.run` for open_pr: git answers from a script, gh is recorded, the checker runs for real."""
+
+    def __init__(self, gh_create=0, checker=None, existing="", head="abc", remote="abc"):
+        self.calls, self.gh_create, self.checker, self.existing = [], gh_create, checker, existing
+        self.head, self.remote = head, remote
+
+    def __call__(self, argv, **kw):
+        self.calls.append(argv)
+        done = lambda rc=0, out="", err="": subprocess.CompletedProcess(argv, rc, out, err)
+        if argv[0] == "git":
+            if "--abbrev-ref" in argv:
+                return done(out="drift/logic-13.0.1-7900\n")
+            if "diff" in argv:
+                return done(out=RECORD + "\n")
+            if "ls-remote" in argv:
+                return done(out=f"{self.remote}\trefs/heads/x\n")
+            if "rev-parse" in argv:
+                return done(out=self.head + "\n")
+        if argv[:3] == ["gh", "pr", "list"]:
+            return done(out=self.existing)
+        if argv[:3] == ["gh", "pr", "create"]:
+            if self.gh_create is None:
+                raise FileNotFoundError("gh")
+            return done(rc=self.gh_create, err="" if self.gh_create == 0 else "gh: boom")
+        if "check-canon-citations.py" in " ".join(argv) and self.checker is not None:
+            return done(rc=self.checker)
+        return real_run(argv, **kw)
+
+
+real_run = subprocess.run
+
+
+def publish(fake, logs=None):
+    with tempfile.TemporaryDirectory() as tmp:
+        step = {"step": "pr", "cwd": str(REPO_ROOT), "body": os.path.join(tmp, "pr-body.md"), "title": "t"}
+        work = {"steps": [step], "branch": "drift/logic-13.0.1-7900"}
+        agent.subprocess.run = fake
+        try:
+            results = agent.run_plan(work, lambda _l: None)
+        finally:
+            agent.subprocess.run = real_run
+        return work, results
+
+
+fake = FakeRun()
+work, results = publish(fake)
+created = [c for c in fake.calls if c[:3] == ["gh", "pr", "create"]]
+case("the generated body passes the real citation checker and the pull request is created",
+     not work.get("unpublished") and len(created) == 1, (results, fake.calls[-3:]))
+fake = FakeRun(checker=1)
+work, results = publish(fake)
+case("a checker failure with no output still fails publication and opens no pull request",
+     work.get("unpublished") and not any(c[:3] == ["gh", "pr", "create"] for c in fake.calls)
+     and "exited 1" in results[-1], results)
+work, results = publish(FakeRun(gh_create=1))
+case("a gh failure fails publication", work.get("unpublished") and "gh: boom" in results[-1], results)
+work, results = publish(FakeRun(gh_create=None))
+case("a missing gh fails publication instead of raising", work.get("unpublished"), results)
+fake = FakeRun(existing="https://github.com/o/r/pull/1\n")
+work, results = publish(fake)
+case("an open pull request for the branch is recognised, not opened twice",
+     not work.get("unpublished") and not any(c[:3] == ["gh", "pr", "create"] for c in fake.calls), fake.calls)
+
+
+class Unpublished(Spy):
+    def runner(self, work, out):
+        work["unpublished"] = True
+        return super().runner(work, out)
+
+
+rc = agent.agent(DECLARED, ("13.1", "7900"), out=lambda _l: None, runner=Unpublished().runner, poster=lambda a, e: None)
+case("an unpublished run exits non-zero", rc == 1, rc)
+
+# A retry after a successful push resumes at the pull request with the logged RESULT lines.
+with tempfile.TemporaryDirectory() as tmp:
+    saved = agent.WORKTREES
+    agent.WORKTREES = tmp
+    try:
+        work = agent.plan(("13.0.1", "7900"), str(REPO_ROOT))
+    finally:
+        agent.WORKTREES = saved
+    os.makedirs(work["worktree"])
+    gates = [s["gate"] for s in work["steps"] if "gate" in s]
+    os.makedirs(os.path.dirname(gates[0]["log"]))
+    Path(gates[0]["log"]).write_text('noise\nRESULT: PASS {"locale":"en-US"}\n', encoding="utf-8")
+    agent.subprocess.run = FakeRun()
+    try:
+        pushed = agent.already_pushed(work)
+        agent.subprocess.run = FakeRun(remote="other")
+        diverged = agent.already_pushed(work)
+    finally:
+        agent.subprocess.run = real_run
+    resumed = agent.resume(work)
+    case("a pushed branch is recognised, a diverged one is not", pushed and not diverged, (pushed, diverged))
+    case("the resume runs only the pull request step with the logged RESULT lines",
+         [s["step"] for s in resumed["steps"]] == ["pr"] and resumed["logged"][0] == 'RESULT: PASS {"locale":"en-US"}'
+         and len(resumed["logged"]) == 10, resumed["logged"][:2])
+
+    # The gate's logs sit outside the checkout, so a campaign's clean check passes on a fresh tree ...
+    case("every gate artefact is outside the drift worktree",
+         all(not os.path.abspath(g[k]).startswith(work["worktree"] + os.sep) for g in gates for k in ("log", "exit"))
+         and not work["steps"][-1]["body"].startswith(work["worktree"] + os.sep), gates[0])
+    tree = work["worktree"]
+    real_run(["git", "init", "-q", tree], check=True)
+    real_run(["git", "-C", tree, "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+    Path(gates[1]["log"]).write_text("log", encoding="utf-8")
+    Path(gates[1]["exit"]).write_text("0", encoding="utf-8")
+    status = lambda: real_run(["git", "status", "--porcelain"], cwd=tree, capture_output=True, text=True).stdout
+    case("with the gate's logs written, the campaign's clean check sees a clean tree", status() == "", status())
+    Path(tree, "unrelated.txt").write_text("x", encoding="utf-8")
+    case("an unrelated change in the tree is still refused by that check", status() != "", status())
 
 # "Verified" is said only with all ten locales measured and passing on the declared build.
 nine = ['RESULT: PASS {"locale":"%s"}' % loc for loc in agent.LOCALES[:9]]
