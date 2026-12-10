@@ -34,6 +34,8 @@ import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DECLARATION = os.path.join(REPO, "Sources", "LogicProMCP", "Accessibility", "AXLocalePolicy.swift")
+NOT_QUALIFIED = os.path.join(REPO, "docs", "qualification", "not-qualified-logic13.json")
+NOT_QUALIFIED_MD = os.path.join(REPO, "docs", "qualification", "NOT_QUALIFIED_ON_LOGIC13.md")
 LOGIC_PLIST = "/Applications/Logic Pro.app/Contents/Info.plist"
 OBS = os.path.join(REPO, "docs", "observations")
 LABELS = os.path.join(REPO, "docs", "locale", "ui-labels.json")
@@ -111,6 +113,15 @@ def main():
                 text = handle.read()
             with open(DECLARATION, "w", encoding="utf-8") as handle:
                 handle.write(agent.bump_declaration(text, version, build))
+            # The not-qualified list names the Logic it was judged on; it moves with the declaration
+            # (`QualificationLiveGateVerdictTests` holds the two equal).
+            with open(NOT_QUALIFIED, encoding="utf-8") as handle:
+                old = json.load(handle)["platform"]
+            for path in (NOT_QUALIFIED, NOT_QUALIFIED_MD):
+                with open(path, encoding="utf-8") as handle:
+                    doc = handle.read()
+                with open(path, "w", encoding="utf-8") as handle:
+                    handle.write(doc.replace(old, f"Logic Pro {version} ({build})"))
             print(f"declared Logic {version} ({build})")
             return 0
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

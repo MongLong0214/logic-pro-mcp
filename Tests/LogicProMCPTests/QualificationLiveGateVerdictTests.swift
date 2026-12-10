@@ -394,6 +394,12 @@ struct QualificationLiveGateVerdictTests {
 
     // MARK: release notes
 
+    @Test func theListNamesTheDeclaredLogic() throws {
+        let list = try QualificationNotQualifiedListFile.load()
+        #expect(list.platform == "Logic Pro \(AXLocalePolicy.currentLogicVersion) (\(AXLocalePolicy.currentLogicBuild))",
+                "`logic-build-drift.py --bump` moves the list's platform with the declaration")
+    }
+
     @Test func theReleaseNotesRenderingMatchesTheList() throws {
         let list = try QualificationNotQualifiedListFile.load()
         let committed = try String(contentsOf: QualificationNotQualifiedListFile.markdownURL, encoding: .utf8)

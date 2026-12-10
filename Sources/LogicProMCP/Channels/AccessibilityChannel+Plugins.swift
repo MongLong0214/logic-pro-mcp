@@ -173,9 +173,18 @@ extension AccessibilityChannel {
         var appendStub: AXLogicProElements.PluginInsertSlot?
         if requestedSlot.map({ $0 == slots.count }) ?? !slots.contains(where: { $0.isEmpty }),
            !slots.contains(where: { $0.readStatus == .unclassified }),
-           trailingRowHostQualified(runtime),
+           let host = trailingRowHost(runtime), host != .older,
            let children = AXLogicProElements.childrenIfRead(strip, runtime: runtime.ax),
            let stub = AXLogicProElements.trailingAppendStub(after: slots, children: children, runtime: runtime.ax) {
+            if case .unmeasured(let build) = host {
+                return .error(HonestContract.encodeStateC(
+                    error: .elementNotFound,
+                    hint: "refusing insert_plugin: the next slot is Logic 13's trailing row, measured only on "
+                        + "build \(trailingRowMeasuredBuild); this Logic is build \(build), where it is unmeasured.",
+                    extras: ["track": track, "slot": requestedSlot ?? NSNull(),
+                             "trailing_row_unmeasured_build": build, "write_attempted": false]
+                ))
+            }
             slots.append(stub)
             appendStub = stub
         }
@@ -469,15 +478,21 @@ extension AccessibilityChannel {
         return names[track] == name && names.filter { $0 == name }.count == 1
     }
 
-    /// The build the trailing row was measured on (Logic Pro 13.0, ko). Any other host, or one whose
-    /// version or build cannot be read, takes the ordinary path: older Logic's short button mounted
-    /// into a different slot.
+    /// The build the trailing row was measured on (Logic Pro 13.0, ko). It is a measured fact, not
+    /// the declaration: a Logic update re-measures it and moves this constant.
     static let trailingRowMeasuredBuild = "7801"
 
-    static func trailingRowHostQualified(_ runtime: AXLogicProElements.Runtime) -> Bool {
-        guard let pid = runtime.logicProPID(), let host = runtime.observeHost(pid) else { return false }
-        return host.logicVersion == AXLocalePolicy.currentLogicVersion
-            && host.logicBuild == trailingRowMeasuredBuild
+    enum TrailingRowHost: Equatable { case measured, unmeasured(String), older }
+
+    /// `measured`: the build the row was measured on. `unmeasured`: another Logic 13 build, where the
+    /// write is refused visibly. `older` (or unreadable): older Logic's short button mounted into a
+    /// different slot, so the ordinary path.
+    static func trailingRowHost(_ runtime: AXLogicProElements.Runtime) -> TrailingRowHost? {
+        guard let pid = runtime.logicProPID(), let host = runtime.observeHost(pid),
+              let version = host.logicVersion, let build = host.logicBuild,
+              let major = version.split(separator: ".").first.flatMap({ Int($0) }) else { return nil }
+        if major < 13 { return .older }
+        return version == "13.0" && build == trailingRowMeasuredBuild ? .measured : .unmeasured(build)
     }
 
     private static func pollPluginSlotName(
