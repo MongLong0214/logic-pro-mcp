@@ -393,7 +393,7 @@ struct Issue966RetainedPlanTests {
             let result = await plan(["snapshot_id": .string(snapshot), "policy": inputPolicy,
                 "names": .array([
                     .object(["target": .string("track"), "name": .string("Valid first name")]),
-                    .object(["target": .string("later"), "name": .string(" " + String(repeating: "x", count: 128))])])],
+                    .object(["target": .string("later"), "name": .string(" " + String(repeating: "x", count: 255))])])],
                 cache: cache, registry: registry)
             let isError = try #require(result.isError)
             #expect(isError)

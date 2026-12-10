@@ -558,6 +558,8 @@ struct OperationRegistryTests {
         ("logic_system", "system.setup_arm_key", "setup_arm_key", .mutating, .long, .readbackRequired),
         ("logic_system", "system.setup_midi_key_commands", "setup_midi_key_commands", .mutating, .long, .readbackRequired),
         ("logic_system", "system.setup_control_surface", "setup_control_surface", .mutating, .long, .readbackRequired),
+        ("logic_system", "system.dialog_state", "dialog_state", .readOnly, .short, .none),
+        ("logic_system", "system.dialog_respond", "dialog_respond", .mutating, .short, .readbackRequired),
         ("logic_plugins", "plugins.get_inventory", "get_inventory", .readOnly, .short, .none),
         ("logic_plugins", "plugins.get_host_parameter_manifest", "get_host_parameter_manifest", .readOnly, .medium, .none),
         ("logic_plugins", "plugins.get_param_verified", "get_param_verified", .readOnly, .medium, .readbackRequired),
@@ -566,6 +568,7 @@ struct OperationRegistryTests {
         ("logic_plugins", "plugins.set_param_verified", "set_param_verified", .mutating, .medium, .readbackRequired),
         ("logic_plugins", "plugins.set_eq_band_verified", "set_eq_band_verified", .mutating, .medium, .readbackRequired),
         ("logic_plugins", "plugins.insert_verified", "insert_verified", .mutating, .medium, .readbackRequired),
+        ("logic_plugins", "plugins.set_bypass_verified", "set_bypass_verified", .mutating, .medium, .readbackRequired),
     ]
 
     @Test("small-tool registries are exact, unique, and isolated")
@@ -607,7 +610,7 @@ struct OperationRegistryTests {
                 id == .pluginsGetHostParameterManifest || id == .pluginsGetParamVerified
                     || id == .pluginsGetChannelEQStateVerified || id == .pluginsPlanParameterChanges
                     || id == .pluginsSetParamVerified
-                    || id == .pluginsSetEQBandVerified || id == .pluginsInsertVerified
+                    || id == .pluginsSetEQBandVerified || id == .pluginsInsertVerified || id == .pluginsSetBypassVerified
                     ? .acceptsStableTarget
                     : .none
             ))
@@ -656,7 +659,7 @@ struct OperationRegistryTests {
 
     @Test("plugin medium deadlines match server decisions")
     func pluginMediumDeadlineFlagParity() {
-        let commands = ["set_param_verified", "set_eq_band_verified", "insert_verified"]
+        let commands = ["set_param_verified", "set_eq_band_verified", "insert_verified", "set_bypass_verified"]
 
         for command in commands {
             #expect(OperationRegistry.deadlineSeconds(tool: "logic_plugins", command: command) == 90)
@@ -1058,8 +1061,8 @@ struct OperationRegistryTests {
         deadline: DeadlineClass,
         verification: VerificationPolicy
     )] = [
-        ("midi.send_note", "send_note", .mutating, .short, .none),
-        ("midi.send_chord", "send_chord", .mutating, .short, .none),
+        ("midi.send_note", "send_note", .mutating, .medium, .none),
+        ("midi.send_chord", "send_chord", .mutating, .medium, .none),
         ("midi.send_cc", "send_cc", .mutating, .short, .none),
         ("midi.send_program_change", "send_program_change", .mutating, .short, .none),
         ("midi.send_pitch_bend", "send_pitch_bend", .mutating, .short, .none),
@@ -1152,8 +1155,8 @@ struct OperationRegistryTests {
 
     @Test("MIDI deadlines preserve registry short medium and long tiers")
     func midiDeadlineParity() {
-        #expect(Self.midiCommands.filter { $0.deadline == .short }.count == 14)
-        #expect(Self.midiCommands.filter { $0.deadline == .medium }.map(\.command) == ["play_sequence", "read_selected_region_events"])
+        #expect(Self.midiCommands.filter { $0.deadline == .short }.count == 12)
+        #expect(Self.midiCommands.filter { $0.deadline == .medium }.map(\.command) == ["send_note", "send_chord", "play_sequence", "read_selected_region_events"])
         #expect(Self.midiCommands.filter { $0.deadline == .long }.map(\.command) == ["import_file", "export_track_midi", "read_track_notes"])
 
         for entry in Self.midiCommands {

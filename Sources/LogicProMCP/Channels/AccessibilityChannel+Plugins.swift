@@ -643,10 +643,26 @@ extension AccessibilityChannel {
         // rather than falling back: the caller named a layout, and quietly giving them a different
         // one is the failure this whole path exists to avoid.
         if let requested, !requested.isEmpty {
-            return offered.contains(requested) ? requested : nil
+            if offered.contains(requested) { return requested }
+            // #1708 — the request names a configuration, not a label of one locale: `mono` on a
+            // Korean strip is the item titled `모노`. A value that names one of the four format
+            // LabelSets (its canonical, any case, or any localized label) is matched against
+            // what that LabelSet says Logic shows in every locale.
+            if let format = pluginFormat(named: requested) {
+                return offered.first { format.matches($0) }
+            }
+            return nil
         }
         if offered.contains(preferred) { return preferred }
         return offered.count == 1 ? offered[0] : nil
+    }
+
+    /// The format LabelSet a requested configuration names, or nil when it names none.
+    static func pluginFormat(named requested: String) -> AXLocalePolicy.LabelSet? {
+        let key = requested.lowercased()
+        return AXLocalePolicy.pluginFormatLeafPriority.first { format in
+            format.canonical.lowercased() == key || format.labels.contains(requested)
+        }
     }
 
     private static func pressMenuPath(

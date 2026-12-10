@@ -52,7 +52,7 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 | `send_cc` | `channel`: integer, `controller`: integer, `port`: string (keycmd, midi), `value`: integer | `controller`; `value` | closed | mutating | none | none | none | never_automatic | default_install |
 | `send_chord` | `channel`: integer, `duration_ms`: integer, `notes`: listOrString, `port`: string (keycmd, midi), `velocity`: integer | `notes` | closed | mutating | none | none | none | never_automatic | default_install |
 | `send_note` | `channel`: integer, `duration_ms`: integer, `note`: integer, `port`: string (keycmd, midi), `velocity`: integer | `note` | closed | mutating | none | none | none | never_automatic | default_install |
-| `send_pitch_bend` | `channel`: integer, `port`: string (keycmd, midi), `value`: integer | `value` | closed | mutating | none | none | none | never_automatic | default_install |
+| `send_pitch_bend` | `channel`: integer, `port`: string (keycmd, midi), `signed_value`, `value`: integer | `value` or `signed_value` | closed | mutating | none | none | none | never_automatic | default_install |
 | `send_program_change` | `channel`: integer, `port`: string (keycmd, midi), `program`: integer | `program` | closed | mutating | none | none | none | never_automatic | default_install |
 | `send_sysex` | `bytes`, `data` | `bytes` or `data` | closed | mutating | none | none | none | never_automatic | default_install |
 | `step_input` | `duration`: stringOrInteger, `note`: integer | `note`; `duration` | closed | mutating | none | none | none | never_automatic | default_install |
@@ -102,6 +102,7 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 | `get_param_verified` | `insert`: integer, `param`: string, `plugin`: string, `plugin_id`: string, `plugin_name`: string, `project_ref`, `target_ref`: string, `track`: integer, `unit`: string | `target_ref`; `param` | closed | read_only | none | accepts_stable_target | readback_required | never_automatic | default_install |
 | `insert_verified` | `expected_name`, `insert`, `mode`, `plugin`, `plugin_id`, `plugin_name`, `project_expected_path`, `project_ref`, `slot`, `target_ref`, `track` | `track` or `target_ref`; `insert` or `slot` or `target_ref`; `plugin` or `plugin_id` or `plugin_name`; `expected_name` or `target_ref`; `mode`; `project_expected_path` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
 | `plan_parameter_changes` | `changes`: array, `insert`: integer, `plugin`: string, `plugin_id`: string, `plugin_name`: string, `project_ref`, `target_ref`: string, `track`: integer | `target_ref`; `changes` | closed | read_only | none | accepts_stable_target | readback_required | never_automatic | default_install |
+| `set_bypass_verified` | `bypassed`: boolean, `project_ref`, `slot`: integer, `target_ref`: string | `target_ref`; `slot`; `bypassed` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
 | `set_eq_band_verified` | `band`, `insert`, `mode`, `parameter`, `project_expected_path`, `project_ref`, `target_ref`, `track`, `unit`, `value` | `track` or `target_ref`; `insert` or `target_ref`; `band`; `parameter`; `value`; `unit`; `mode`; `project_expected_path` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
 | `set_param_verified` | `insert`, `mode`, `param`, `plugin`, `plugin_id`, `plugin_name`, `project_expected_path`, `project_ref`, `target_ref`, `track`, `unit`, `value` | `track` or `target_ref`; `insert` or `target_ref`; `plugin` or `plugin_id` or `plugin_name`; `param`; `value`; `mode`; `project_expected_path` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
 
@@ -134,6 +135,8 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 | Command | Parameters | Required | Unknown parameters | Mutability | Confirmation | Target | Verification | Retry | Availability |
 |---|---|---|---|---|---|---|---|---|---|
 | `clear_traces` | `confirmed`: boolean | `confirmed` | closed | read_only | l2 | none | none | never_automatic | default_install |
+| `dialog_respond` | `button`: string, `confirm`: boolean, `dialog_ref`: string, `label`: string | `dialog_ref`; `button` or `label` | closed | mutating | none | none | readback_required | never_automatic | default_install |
+| `dialog_state` | none | none | closed | read_only | none | none | none | never_automatic | default_install |
 | `export_support_bundle` | `dir`: string | none | closed | mutating | none | none | readback_required | never_automatic | default_install |
 | `get_trace` | `trace_id`: string | `trace_id` | closed | read_only | none | none | none | never_automatic | default_install |
 | `health` | none | none | closed | read_only | none | none | none | never_automatic | default_install |

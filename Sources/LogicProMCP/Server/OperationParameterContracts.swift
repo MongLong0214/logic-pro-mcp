@@ -325,8 +325,14 @@ extension OperationRegistry {
                                   required: [["controller"], ["value"]]),
             "midi.send_program_change": .init(params: ["program": index(1), "channel": channel, "port": port],
                                               required: [["program"]]),
-            "midi.send_pitch_bend": .init(params: ["value": index(8192), "channel": channel, "port": port],
-                                          required: [["value"]]),
+            // #1692: `value` is unsigned (centre 8192), `signed_value` signed (centre 0); exactly one.
+            "midi.send_pitch_bend": .init(params: [
+                "value": index(8192),
+                "signed_value": .unconstrained(
+                    "an integer -8192..8191 the dispatcher checks itself; refused beside value, so the census cannot send it with the others",
+                    sample: .int(0)),
+                "channel": channel, "port": port,
+            ], required: [["value", "signed_value"]]),
             "midi.send_aftertouch": .init(params: ["value": index(64), "channel": channel, "port": port],
                                           required: [["value"]]),
             "midi.send_sysex": .init(params: [
@@ -416,6 +422,12 @@ extension OperationRegistry {
             "system.get_trace": .init(params: ["trace_id": .enforced(.string, .string("lpmcp_00000000-0000-0000-0000-000000000957"))],
                                       required: [["trace_id"]]),
             "system.clear_traces": .init(params: ["confirmed": .enforced(.boolean, .bool(true))], required: [["confirmed"]]),
+            "system.dialog_respond": .init(params: [
+                "dialog_ref": .enforced(.string, .string("dlg_00000000-0000-0000-0000-000000001696")),
+                "button": .enforced(.string, .string("cancel")),
+                "label": .enforced(.string, .string("cancel")),
+                "confirm": .enforced(.boolean, .bool(false)),
+            ], required: [["dialog_ref"], ["button", "label"]]),
             "system.export_support_bundle": .init(params: ["dir": .enforced(.string, .string("lpm-957-bundle"))], required: []),
             "system.setup_arm_key": .init(params: [
                 "consent": .unconstrained("only the string \"true\" consents; any other value, a JSON true included, reads as no consent"),
@@ -508,6 +520,10 @@ extension OperationRegistry {
                 "plugin_name": .enforced(.string, .string("Compressor")),
                 "track": .enforced(.integer, .int(0)), "insert": .enforced(.integer, .int(6)),
             ], required: [["target_ref"], ["changes"]]),
+            "plugins.set_bypass_verified": .init(params: [
+                "target_ref": .enforced(.string, .string("mix_lpm_contract_291")), "project_ref": projectRef,
+                "slot": index(2), "bypassed": .enforced(.boolean, .bool(true)),
+            ], required: [["target_ref"], ["slot"], ["bypassed"]]),
             "plugins.insert_verified": .init(params: pluginWriteRules(["insert", "slot", "plugin", "plugin_id", "plugin_name", "mode", "project_expected_path", "track"])
                 .merging([
                     "expected_name": .unconstrained("corroborates a bare track index, which is refused without it "

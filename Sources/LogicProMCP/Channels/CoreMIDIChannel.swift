@@ -70,7 +70,8 @@ actor CoreMIDIChannel: Channel {
 
     private static func durationMs(_ s: String?, default defaultValue: UInt64) -> UInt64? {
         guard let s else { return defaultValue }
-        guard let value = UInt64(s), (1...30_000).contains(value) else { return nil }
+        // #1692: 0 ms is defined: note-off follows note-on with no wait.
+        guard let value = UInt64(s), (0...30_000).contains(value) else { return nil }
         return value
     }
 
@@ -79,7 +80,7 @@ actor CoreMIDIChannel: Channel {
         let tokens = s
             .split(separator: ",", omittingEmptySubsequences: false)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-        guard (1...24).contains(tokens.count) else { return nil }
+        guard (1...128).contains(tokens.count) else { return nil }
         var values: [UInt8] = []
         for token in tokens {
             guard let value = Int(token), (0...127).contains(value) else { return nil }
@@ -227,11 +228,23 @@ actor CoreMIDIChannel: Channel {
             case .failure(let failure): return .error(failure.message)
             }
             guard let durationMs = Self.durationMs(params["duration_ms"], default: 500) else {
-                return .error("send_note 'duration_ms' must be in 1-30000")
+                return .error("send_note 'duration_ms' must be in 0-30000")
+            }
+            // #1692: like send_chord, a cancelled request starts no note, and a cancel during the
+            // hold ends it early with its Note Off and says so.
+            if Task.isCancelled {
+                return .error(HonestContract.encodeStateC(
+                    error: .cancelled,
+                    hint: "send_note cancelled before its note-on; nothing was sent",
+                    extras: ["operation": operation, "channel": "CoreMIDI", "cancelled": true,
+                             "write_attempted": false, "note_on_count": 0, "note_off_count": 0]
+                ))
             }
             try await engine.sendNoteOn(channel: channel, note: note, velocity: velocity)
             do {
-                try? await Task.sleep(nanoseconds: durationMs * 1_000_000)
+                if durationMs > 0 {
+                    try? await Task.sleep(nanoseconds: durationMs * 1_000_000)
+                }
                 try await engine.sendNoteOff(channel: channel, note: note, velocity: 0)
             } catch {
                 // The throwing-MIDIEngine conversion newly exposes a stuck-note
@@ -241,6 +254,14 @@ actor CoreMIDIChannel: Channel {
                 // truthful via the top-level catch).
                 await bestEffortCoreMIDINoteOffs([note], channel: channel)
                 throw error
+            }
+            if Task.isCancelled {
+                return .error(HonestContract.encodeStateC(
+                    error: .cancelled,
+                    hint: "send_note cancelled during its hold; the note-on got its note-off",
+                    extras: ["operation": operation, "channel": "CoreMIDI", "cancelled": true,
+                             "note_on_count": 1, "note_off_count": 1]
+                ))
             }
             return Self.sendOnlySuccess(
                 operation: operation,
@@ -432,7 +453,7 @@ actor CoreMIDIChannel: Channel {
         case "midi.send_chord":
             // Chord = multiple note-ons. Parse and validate.
             guard let notes = Self.midiData7CSV(params["notes"]) else {
-                return .error("send_chord 'notes' must contain 1..24 MIDI notes, each integer 0..127")
+                return .error("send_chord 'notes' must contain 1..128 MIDI notes, each integer 0..127")
             }
             let vel: UInt8
             switch Self.parseVelocity(params["velocity"], label: "send_chord", default: 80) {
@@ -445,20 +466,43 @@ actor CoreMIDIChannel: Channel {
             case .failure(let failure): return .error(failure.message)
             }
             guard let durMs = Self.durationMs(params["duration_ms"], default: 500) else {
-                return .error("send_chord 'duration_ms' must be in 1-30000")
+                return .error("send_chord 'duration_ms' must be in 0-30000")
             }
+            // #1692: every note-on that went out gets its note-off, whether the chord ends
+            // normally, a later note-on fails, or the call is cancelled. A cancel stops further
+            // note-ons and cuts the hold short; it never leaves a started note sounding.
             var startedNotes: [UInt8] = []
             do {
                 for n in notes {
+                    if Task.isCancelled { break }
                     try await engine.sendNoteOn(channel: ch, note: n, velocity: vel)
                     startedNotes.append(n)
                 }
             } catch {
-                await bestEffortCoreMIDINoteOffs(startedNotes, channel: ch)
-                throw error
+                let stillOn = await bestEffortCoreMIDINoteOffs(startedNotes, channel: ch)
+                return .error(Self.coreMIDISendFailure(operation: operation, error: error, extras: [
+                    "note_on_count_requested": notes.count,
+                    "note_on_count_sent": startedNotes.count,
+                    "cleanup_note_off_failed": stillOn.map(Int.init),
+                ]))
             }
-            try? await Task.sleep(nanoseconds: durMs * 1_000_000)
-            try await sendCoreMIDINoteOffs(notes, channel: ch)
+            if durMs > 0, !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: durMs * 1_000_000)
+            }
+            try await sendCoreMIDINoteOffs(startedNotes, channel: ch)
+            if Task.isCancelled {
+                return .error(HonestContract.encodeStateC(
+                    error: .axWriteFailed,
+                    hint: "send_chord cancelled after \(startedNotes.count) of \(notes.count) note-ons; each sent note-on got its note-off",
+                    extras: [
+                        "operation": operation,
+                        "channel": "CoreMIDI",
+                        "cancelled": true,
+                        "note_on_count": startedNotes.count,
+                        "note_off_count": startedNotes.count,
+                    ]
+                ))
+            }
             return Self.sendOnlySuccess(
                 operation: operation,
                 legacyMessage: "Chord sent: \(notes.count) notes",
@@ -806,26 +850,37 @@ actor CoreMIDIChannel: Channel {
         return CoreMIDINoteCleanup(attemptedCount: events.count, failureCount: failureCount)
     }
 
+    /// #1692: a note-off that failed is sent again (three passes over the notes still on), so a
+    /// transient send failure does not leave a note sounding; what is still on after that is thrown
+    /// by name.
     private func sendCoreMIDINoteOffs(_ notes: [UInt8], channel: UInt8) async throws {
-        var firstError: (any Error)?
-        for note in notes {
-            do {
-                try await engine.sendNoteOff(channel: channel, note: note, velocity: 0)
-            } catch {
-                if firstError == nil {
-                    firstError = error
-                }
-            }
-        }
-        if let firstError {
-            throw firstError
+        let stillOn = await bestEffortCoreMIDINoteOffs(notes, channel: channel)
+        if !stillOn.isEmpty {
+            throw CoreMIDINoteOffsFailed(notes: stillOn)
         }
     }
 
-    private func bestEffortCoreMIDINoteOffs(_ notes: [UInt8], channel: UInt8) async {
-        for note in notes {
-            try? await engine.sendNoteOff(channel: channel, note: note, velocity: 0)
+    struct CoreMIDINoteOffsFailed: Error, CustomStringConvertible {
+        let notes: [UInt8]
+        var description: String { "note-off still failing after 3 attempts for notes \(notes)" }
+    }
+
+    /// Returns the notes whose note-off never went out.
+    @discardableResult
+    private func bestEffortCoreMIDINoteOffs(_ notes: [UInt8], channel: UInt8) async -> [UInt8] {
+        var pending = notes
+        for _ in 0..<3 where !pending.isEmpty {
+            var failed: [UInt8] = []
+            for note in pending {
+                do {
+                    try await engine.sendNoteOff(channel: channel, note: note, velocity: 0)
+                } catch {
+                    failed.append(note)
+                }
+            }
+            pending = failed
         }
+        return pending
     }
 
     private func waitForCoreMIDINoteOffTasks(

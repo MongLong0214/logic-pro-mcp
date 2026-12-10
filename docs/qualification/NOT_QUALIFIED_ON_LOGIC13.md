@@ -7,7 +7,7 @@ An operation is listed here when the live gate does not EXERCISE it: the real ha
 an independent readback was compared, and (for a write) the restore was read back.
 Nothing listed here is reported as qualified.
 
-Listed operations: 121
+Listed operations: 124
 
 ## By reason
 
@@ -21,8 +21,8 @@ Listed operations: 121
 | `recipe_disabled` | 3 |
 | `recipe_refused` | 9 |
 | `restore_not_verified` | 1 |
-| `semantic_validator_unavailable` | 8 |
-| `unknown_param_probe_only` | 69 |
+| `semantic_validator_unavailable` | 9 |
+| `unknown_param_probe_only` | 71 |
 | `unsupported_by_contract` | 2 |
 
 ## Operations
@@ -79,6 +79,7 @@ Listed operations: 121
 | `plugins.get_host_parameter_manifest` | `semantic_validator_unavailable` | the oracle declares an independent-readback deferral (best status is protocolSmoke); the manifest rows and identity come from one AX acquisition; needs an occupied catalog insert |
 | `plugins.get_param_verified` | `semantic_validator_unavailable` | the oracle declares an independent-readback deferral (best status is protocolSmoke); needs a readable parameter on a fixture insert; the value must equal the stock default; its track-selection step is the select ladder (selectTrackViaAX, analysis-select/REPORT.md sibling table), which cannot move the selection on Logic 13 (R5/M4-railwrite-S1), so it is blocked with tracks.select |
 | `plugins.plan_parameter_changes` | `semantic_validator_unavailable` | the oracle declares an independent-readback deferral (best status is protocolSmoke); needs a plannable parameter on a fixture insert |
+| `system.dialog_state` | `semantic_validator_unavailable` | the oracle declares an independent-readback deferral (best status is protocolSmoke): the dialog is read once from AX and no logic:// resource publishes the open dialog independently (#1696) |
 | `edit.bounce_in_place` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a fixture region + recipe; writes an audio file and opens a Bounce-in-Place dialog (modal) |
 | `edit.copy` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a selected fixture region and a later paste as the only observable of the clipboard (recipe, DESIGN 6a) |
 | `edit.cut` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a selected fixture region and a region census before/after (recipe, DESIGN 6a) |
@@ -124,6 +125,7 @@ Listed operations: 121
 | `navigate.toggle_view` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; blind toggle for every view but the Mixer; needs verified Event List / Library modes (needs product P2, P3) |
 | `navigate.zoom_to_fit` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; send-only (State B): no verified readback of the zoom (recipe, DESIGN 6a) |
 | `plugins.insert_verified` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; opens a plug-in editor and Logic leaves key focus on a strip (needs product P7); needs editor-open variant (P4); its track-selection step is the select ladder (selectTrackViaAX, analysis-select/REPORT.md sibling table), which cannot move the selection on Logic 13 (R5/M4-railwrite-S1), so it is blocked with tracks.select |
+| `plugins.set_bypass_verified` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a fixture insert + bypass recipe with independent readback and restore (#1694) |
 | `plugins.set_eq_band_verified` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; opens a plug-in editor and Logic leaves key focus on a strip (needs product P7); needs editor-open variant (P4) |
 | `plugins.set_param_verified` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; opens a plug-in editor and Logic leaves key focus on a strip (needs product P7); needs editor-open variant (P4); its track-selection step is the select ladder (selectTrackViaAX, analysis-select/REPORT.md sibling table), which cannot move the selection on Logic 13 (R5/M4-railwrite-S1), so it is blocked with tracks.select |
 | `project.apply_session_repair` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a saved fixture project, a retained inspection and a repair plan to apply (DESIGN 6a) |
@@ -137,6 +139,7 @@ Listed operations: 121
 | `project.quit` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs Logic quit, which the standing rules forbid during the gate (owner decision, DESIGN 9) |
 | `project.save` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a saved fixture project and a host mtime readback (DESIGN 6a) |
 | `project.save_as` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs the fixture builder (DESIGN 3 F2) and a host filesystem readback |
+| `system.dialog_respond` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; it answers whatever dialog is open, so a recipe needs a dialog the drive itself raises (#1696) |
 | `system.saga_cancel` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a running saga and its journal as the readback (DESIGN 6a) |
 | `system.saga_execute` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; the only 'probe' is the invalid_params refusal for missing params that also seeds the trace store; no saga step ever runs (DESIGN 6a) |
 | `tracks.arm_only` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs fixture tracks and logic://tracks plus host headers as the readback (DESIGN 6a) |

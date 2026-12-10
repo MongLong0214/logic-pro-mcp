@@ -494,8 +494,9 @@ struct MIDIDispatcher: OperationTraceDispatching {
         requiredBy command: String
     ) -> Result<Int, ValidationFailure> {
         guard params[key] != nil else { return .success(defaultValue) }
-        guard let value = strictInt(params[key]), (1...30_000).contains(value) else {
-            return .failure(ValidationFailure("\(command) '\(key)' must be an integer in 1..30000"))
+        // #1692: 0 is defined, not an off-by-one: note-on then note-off with no wait between.
+        guard let value = strictInt(params[key]), (0...30_000).contains(value) else {
+            return .failure(ValidationFailure("\(command) '\(key)' must be an integer in 0..30000 (0 = note-off immediately after note-on)"))
         }
         return .success(value)
     }
@@ -534,9 +535,9 @@ struct MIDIDispatcher: OperationTraceDispatching {
             values = nil
         }
 
-        guard let values, (1...24).contains(values.count),
+        guard let values, (1...128).contains(values.count),
               values.allSatisfy({ (0...127).contains($0) }) else {
-            return .failure(ValidationFailure("\(command) '\(key)' must contain 1..24 MIDI notes, each integer 0..127"))
+            return .failure(ValidationFailure("\(command) '\(key)' must contain 1..128 MIDI notes, each integer 0..127"))
         }
         return .success(values.map(String.init).joined(separator: ","))
     }
@@ -546,14 +547,29 @@ struct MIDIDispatcher: OperationTraceDispatching {
         _ key: String,
         requiredBy command: String
     ) -> Result<Int, ValidationFailure> {
-        guard params[key] != nil else {
-            return .failure(ValidationFailure("\(command) requires explicit '\(key)'"))
+        // #1692: two spellings, never one number read two ways. `value` keeps its meaning (unsigned
+        // 0..16383, centre 8192); `signed_value` is the signed form (-8192..8191, centre 0). Exactly
+        // one must be given, so a signed number can never go through `value` and land 8192 steps
+        // away from what the caller meant.
+        let signedKey = "signed_value"
+        switch (params[key] != nil, params[signedKey] != nil) {
+        case (false, false):
+            return .failure(ValidationFailure("\(command) requires explicit '\(key)' (0..16383, center=8192) or '\(signedKey)' (-8192..8191, center=0)"))
+        case (true, true):
+            return .failure(ValidationFailure("\(command) takes '\(key)' or '\(signedKey)', not both"))
+        case (false, true):
+            guard let signed = strictInt(params[signedKey]),
+                  (-8_192...8_191).contains(signed) else {
+                return .failure(ValidationFailure("\(command) '\(signedKey)' must be an integer in -8192..8191 (center=0)"))
+            }
+            return .success(signed + 8_192)
+        case (true, false):
+            guard let value = strictInt(params[key]),
+                  (0...16_383).contains(value) else {
+                return .failure(ValidationFailure("\(command) '\(key)' must be an integer in 0..16383 (center=8192)"))
+            }
+            return .success(value)
         }
-        guard let value = strictInt(params[key]),
-              (0...16_383).contains(value) else {
-            return .failure(ValidationFailure("\(command) '\(key)' must be an integer in 0..16383 (center=8192)"))
-        }
-        return .success(value)
     }
 
     private static func sysexDataParam(
