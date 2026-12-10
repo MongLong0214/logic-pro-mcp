@@ -197,6 +197,7 @@ class FakeRun:
             if "rev-parse" in argv:
                 return done(out=self.head + "\n")
         if argv[:3] == ["gh", "pr", "list"]:
+            self.listed = argv
             return done(out=self.existing)
         if argv[:3] == ["gh", "pr", "create"]:
             if self.gh_create is None:
@@ -212,7 +213,8 @@ real_run = subprocess.run
 
 def publish(fake, logs=None):
     with tempfile.TemporaryDirectory() as tmp:
-        step = {"step": "pr", "cwd": str(REPO_ROOT), "body": os.path.join(tmp, "pr-body.md"), "title": "t"}
+        step = {"step": "pr", "cwd": str(REPO_ROOT), "body": os.path.join(tmp, "pr-body.md"), "title": "t",
+                "branch": "drift/logic-13.0.1-7900"}
         work = {"steps": [step], "branch": "drift/logic-13.0.1-7900"}
         agent.subprocess.run = fake
         try:
@@ -240,6 +242,9 @@ fake = FakeRun(existing="https://github.com/o/r/pull/1\n")
 work, results = publish(fake)
 case("an open pull request for the branch is recognised, not opened twice",
      not work.get("unpublished") and not any(c[:3] == ["gh", "pr", "create"] for c in fake.calls), fake.calls)
+case("the PR lookup is constrained to the planned head, base main and the pushed commit",
+     fake.listed[fake.listed.index("--head") + 1] == "drift/logic-13.0.1-7900"
+     and fake.listed[fake.listed.index("--base") + 1] == "main" and 'headRefOid == "abc"' in fake.listed[-1], fake.listed)
 
 
 class Unpublished(Spy):
@@ -251,7 +256,7 @@ class Unpublished(Spy):
 rc = agent.agent(DECLARED, ("13.1", "7900"), out=lambda _l: None, runner=Unpublished().runner, poster=lambda a, e: None)
 case("an unpublished run exits non-zero", rc == 1, rc)
 
-# A retry after a successful push resumes at the pull request with the logged RESULT lines.
+# Resume: a real worktree on the planned branch, a real "origin", and logged campaign results.
 with tempfile.TemporaryDirectory() as tmp:
     saved = agent.WORKTREES
     agent.WORKTREES = tmp
@@ -259,26 +264,57 @@ with tempfile.TemporaryDirectory() as tmp:
         work = agent.plan(("13.0.1", "7900"), str(REPO_ROOT))
     finally:
         agent.WORKTREES = saved
-    os.makedirs(work["worktree"])
-    gates = [s["gate"] for s in work["steps"] if "gate" in s]
+    tree, origin = work["worktree"], os.path.join(tmp, "origin.git")
+    g = lambda *a: real_run(["git", "-C", tree, "-c", "user.email=a@b", "-c", "user.name=a", *a],
+                            capture_output=True, text=True, check=True).stdout.strip()
+    real_run(["git", "init", "-q", "--bare", origin], check=True)
+    real_run(["git", "init", "-q", "-b", work["branch"], tree], check=True)
+    g("remote", "add", "origin", origin)
+    g("commit", "-q", "--allow-empty", "-m", "declare")
+    on_branch = g("rev-parse", "HEAD")
+    gates = [s_["gate"] for s_ in work["steps"] if "gate" in s_]
     os.makedirs(os.path.dirname(gates[0]["log"]))
-    Path(gates[0]["log"]).write_text('noise\nRESULT: PASS {"locale":"en-US"}\n', encoding="utf-8")
-    agent.subprocess.run = FakeRun()
+    for i, gate in enumerate(gates):
+        commit = on_branch if i < 9 else "0" * 40
+        Path(gate["log"]).write_text('noise\nRESULT: PASS {"locale":"%s","commit":"%s"}\n' % (agent.LOCALES[i], commit),
+                                     encoding="utf-8")
+    case("every campaign logged, the push not landed: the next run resumes the push", agent.pending(work) == "unpushed")
+    resumed = agent.resume(work, "unpushed")
+    case("an unpushed resume runs the push and then the pull request",
+         [s_["step"] for s_ in resumed["steps"]] == ["push", "pr"], resumed["steps"])
+    case("a saved PASS whose commit is not on the branch is not verified",
+         "NOT fully verified: 9/10" in agent.verdict(resumed["logged"], "13.0.1 (7900)")
+         and resumed["logged"][0].startswith("RESULT: PASS"), resumed["logged"][-1])
+    g("push", "-q", "origin", work["branch"])
+    case("a pushed branch resumes at the pull request", agent.pending(work) == "pushed"
+         and [s_["step"] for s_ in agent.resume(work)["steps"]] == ["pr"])
+    g("checkout", "-q", "-b", "elsewhere")
+    case("another branch checked out in the worktree is not resumed", agent.pending(work) is None)
+    g("checkout", "-q", work["branch"])
+
+    # No citable evidence: nothing is pushed, the run fails, and the tree is dropped so a retry starts over.
+    fresh = dict(work, steps=[s_ for s_ in work["steps"] if s_["step"] == "push"], repo=tree)
+    saved_first = agent.first_citation
+    agent.first_citation = lambda _tree: None
     try:
-        pushed = agent.already_pushed(work)
-        agent.subprocess.run = FakeRun(remote="other")
-        diverged = agent.already_pushed(work)
+        out = agent.run_plan(fresh, lambda _l: None)
     finally:
-        agent.subprocess.run = real_run
-    resumed = agent.resume(work)
-    case("a pushed branch is recognised, a diverged one is not", pushed and not diverged, (pushed, diverged))
-    case("the resume runs only the pull request step with the logged RESULT lines",
-         [s["step"] for s in resumed["steps"]] == ["pr"] and resumed["logged"][0] == 'RESULT: PASS {"locale":"en-US"}'
-         and len(resumed["logged"]) == 10, resumed["logged"][:2])
+        agent.first_citation = saved_first
+    case("no citable evidence: nothing is pushed and the run is unpublished",
+         fresh.get("unpublished") and "nothing was pushed" in out[-1], out)
 
     # The gate's logs sit outside the checkout, so a campaign's clean check passes on a fresh tree ...
+with tempfile.TemporaryDirectory() as tmp:
+    saved = agent.WORKTREES
+    agent.WORKTREES = tmp
+    try:
+        work = agent.plan(("13.0.1", "7900"), str(REPO_ROOT))
+    finally:
+        agent.WORKTREES = saved
+    gates = [s_["gate"] for s_ in work["steps"] if "gate" in s_]
+    os.makedirs(os.path.dirname(gates[0]["log"]))
     case("every gate artefact is outside the drift worktree",
-         all(not os.path.abspath(g[k]).startswith(work["worktree"] + os.sep) for g in gates for k in ("log", "exit"))
+         all(not os.path.abspath(g_[k]).startswith(work["worktree"] + os.sep) for g_ in gates for k in ("log", "exit"))
          and not work["steps"][-1]["body"].startswith(work["worktree"] + os.sep), gates[0])
     tree = work["worktree"]
     real_run(["git", "init", "-q", tree], check=True)

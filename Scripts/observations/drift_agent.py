@@ -139,8 +139,8 @@ def plan(installed, repo=REPO, agent_pid=None):
     body = os.path.join(log_dir, "pr-body.md")
     title = f"feat(locale): declare Logic {version} ({build}) and re-ingest the canon"
     steps.append({"step": "pr", "cwd": tree, "body": body, "title": title,
-                  "run": f"gh pr create --base main --head {q(branch)} --title {q(title)} --body-file {q(body)}"})
-    return {"branch": branch, "worktree": tree, "steps": steps}
+                  "branch": branch, "run": f"gh pr create --base main --head {q(branch)} --title {q(title)} --body-file {q(body)}"})
+    return {"branch": branch, "worktree": tree, "steps": steps, "repo": repo}
 
 
 def buzz_command(text):
@@ -178,9 +178,11 @@ def agent(declared, installed_now, dry_run=False, repo=REPO, out=print, runner=N
         out(f"agent: HOLD -- another live run holds Logic ({held.get('owner')}, pid {held.get('pid')}); "
             f"nothing was touched, trying again at the next interval")
         return 10
-    if runner is None and already_pushed(work):
-        out(f"agent: {work['branch']} is already pushed; resuming at the pull request")
-        work = resume(work)
+    if runner is None:
+        state = pending(work)
+        if state:
+            out(f"agent: {work['branch']} was {state}; resuming at the " + ("pull request" if state == "pushed" else "push"))
+            work = resume(work, state)
     try:
         results = (runner or run_plan)(work, out)
     finally:
@@ -196,29 +198,59 @@ def git_out(*argv):
     return subprocess.run(["git", *argv], capture_output=True, text=True).stdout.strip()
 
 
-def already_pushed(work):
-    """The drift worktree exists and its HEAD is the branch origin already has: only the PR may be left."""
+def logged_result(step):
+    try:
+        with open(step["gate"]["log"], encoding="utf-8") as handle:
+            lines = handle.read().strip().splitlines()
+    except OSError:
+        lines = []
+    return lines[-1] if lines and lines[-1].startswith("RESULT: ") else None
+
+
+def pending(work):
+    """`pushed` (only the PR is left), `unpushed` (every campaign ran, the push did not land), or None.
+
+    Only the planned branch checked out in the planned worktree counts; anything else starts over.
+    """
     tree = work["worktree"]
-    if not os.path.isdir(tree):
-        return False
+    if not os.path.isdir(tree) or git_out("-C", tree, "rev-parse", "--abbrev-ref", "HEAD") != work["branch"]:
+        return None
     head = git_out("-C", tree, "rev-parse", "HEAD")
     remote = git_out("-C", tree, "ls-remote", "origin", f"refs/heads/{work['branch']}").split("\t")[0]
-    return bool(head) and head == remote
+    if head and head == remote:
+        return "pushed"
+    if head and all(logged_result(s) for s in work["steps"] if "gate" in s):
+        return "unpushed"
+    return None
 
 
-def resume(work):
-    """Only the pull request step, with the RESULT lines the campaigns left in their logs."""
-    logged = []
+def resume(work, state="pushed"):
+    """The publication steps left, with the RESULT lines the campaigns logged.
+
+    A saved PASS counts only if the commit it records is in the branch being published; otherwise the
+    locale is reported as not verified, so a stale log can never make the verdict say "fully verified".
+    """
+    tree, logged = work["worktree"], []
     for step in work["steps"]:
-        if "gate" in step:
+        if "gate" not in step:
+            continue
+        line = logged_result(step)
+        if line and line.startswith("RESULT: PASS "):
             try:
-                with open(step["gate"]["log"], encoding="utf-8") as handle:
-                    lines = handle.read().strip().splitlines()
-            except OSError:
-                lines = []
-            logged.append(lines[-1] if lines and lines[-1].startswith("RESULT: ") else
-                          'RESULT: FAIL {"locale":"%s","reason":"the campaign left no RESULT line"}' % step["locale"])
-    return dict(work, steps=[s for s in work["steps"] if s["step"] == "pr"], logged=logged)
+                commit = json.loads(line[len("RESULT: PASS "):]).get("commit")
+            except ValueError:
+                commit = None
+            on_branch = bool(commit) and subprocess.run(
+                ["git", "-C", tree, "merge-base", "--is-ancestor", str(commit), "HEAD"],
+                capture_output=True, text=True).returncode == 0
+            if not on_branch:
+                line = None
+                logged.append('RESULT: FAIL {"locale":"%s","reason":"the saved PASS names no commit on this branch"}'
+                              % step["locale"])
+                continue
+        logged.append(line or 'RESULT: FAIL {"locale":"%s","reason":"the campaign left no RESULT line"}' % step["locale"])
+    keep = ("pr",) if state == "pushed" else ("push", "pr")
+    return dict(work, steps=[s for s in work["steps"] if s["step"] in keep], logged=logged)
 
 
 def verdict(results, logic):
@@ -284,9 +316,7 @@ def first_citation(tree):
 
 def open_pr(step, results):
     """Write the body, run CI's body check on it, and open the pull request. None, or why it was not opened."""
-    tree = step["cwd"]
-    branch = subprocess.run(["git", "-C", tree, "rev-parse", "--abbrev-ref", "HEAD"],
-                            capture_output=True, text=True).stdout.strip()
+    tree, branch = step["cwd"], step["branch"]
     os.makedirs(os.path.dirname(step["body"]), exist_ok=True)
     with open(step["body"], "w", encoding="utf-8") as handle:
         handle.write(pr_body(results, first_citation(tree), branch))
@@ -295,7 +325,10 @@ def open_pr(step, results):
         handle.write(subprocess.run(["git", "-C", tree, "diff", "--name-only", "origin/main...HEAD"],
                                     capture_output=True, text=True).stdout)
     try:
-        existing = subprocess.run(["gh", "pr", "list", "--head", branch, "--state", "open", "--json", "url", "-q", ".[0].url"],
+        head = subprocess.run(["git", "-C", tree, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        # Only an open PR from this branch into main, at this very commit, is the one this run would open.
+        existing = subprocess.run(["gh", "pr", "list", "--head", branch, "--base", "main", "--state", "open",
+                                   "--json", "url,headRefOid", "-q", f'.[] | select(.headRefOid == "{head}") | .url'],
                                   cwd=tree, capture_output=True, text=True)
         if existing.returncode == 0 and existing.stdout.strip():
             return None
@@ -328,6 +361,14 @@ def run_plan(work, out):
             results.append(lines[-1] if lines and lines[-1].startswith("RESULT: ") else
                            'RESULT: FAIL {"locale":"%s","reason":"the campaign left no RESULT line"}' % step["locale"])
             continue
+        if step["step"] == "push" and not first_citation(step["cwd"]):
+            # Nothing citable means no campaign produced evidence: publish nothing, and drop the tree so
+            # the next run starts over instead of resuming a branch with only a declaration on it.
+            work["unpublished"] = True
+            results.append('RESULT: FAIL {"failed_step":"push","reason":"no campaign produced citable evidence; nothing was pushed"}')
+            subprocess.run(["git", "-C", work.get("repo", REPO), "worktree", "remove", "--force", step["cwd"]],
+                           capture_output=True, text=True)
+            break
         if step["step"] == "pr":
             why = open_pr(step, results)
             if why:
