@@ -7,7 +7,7 @@ An operation is listed here when the live gate does not EXERCISE it: the real ha
 an independent readback was compared, and (for a write) the restore was read back.
 Nothing listed here is reported as qualified.
 
-Listed operations: 123
+Listed operations: 124
 
 ## By reason
 
@@ -22,7 +22,7 @@ Listed operations: 123
 | `recipe_refused` | 9 |
 | `restore_not_verified` | 1 |
 | `semantic_validator_unavailable` | 9 |
-| `unknown_param_probe_only` | 70 |
+| `unknown_param_probe_only` | 71 |
 | `unsupported_by_contract` | 2 |
 
 ## Operations
@@ -125,6 +125,7 @@ Listed operations: 123
 | `navigate.toggle_view` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; blind toggle for every view but the Mixer; needs verified Event List / Library modes (needs product P2, P3) |
 | `navigate.zoom_to_fit` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; send-only (State B): no verified readback of the zoom (recipe, DESIGN 6a) |
 | `plugins.insert_verified` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; opens a plug-in editor and Logic leaves key focus on a strip (needs product P7); needs editor-open variant (P4); its track-selection step is the select ladder (selectTrackViaAX, analysis-select/REPORT.md sibling table), which cannot move the selection on Logic 13 (R5/M4-railwrite-S1), so it is blocked with tracks.select |
+| `plugins.set_bypass_verified` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a fixture insert + bypass recipe with independent readback and restore (#1694) |
 | `plugins.set_eq_band_verified` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; opens a plug-in editor and Logic leaves key focus on a strip (needs product P7); needs editor-open variant (P4) |
 | `plugins.set_param_verified` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; opens a plug-in editor and Logic leaves key focus on a strip (needs product P7); needs editor-open variant (P4); its track-selection step is the select ladder (selectTrackViaAX, analysis-select/REPORT.md sibling table), which cannot move the selection on Logic 13 (R5/M4-railwrite-S1), so it is blocked with tracks.select |
 | `project.apply_session_repair` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a saved fixture project, a retained inspection and a repair plan to apply (DESIGN 6a) |

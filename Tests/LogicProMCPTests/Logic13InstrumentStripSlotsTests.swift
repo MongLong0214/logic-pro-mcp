@@ -79,3 +79,13 @@ private struct Logic13InstrumentStrip {
     #expect(first.isEmpty)
     #expect(b.actionCalls.isEmpty)
 }
+
+/// #1694 IBV-01: the instrument slot the enumerator sets aside is a positively identified non-insert,
+/// so `plugins.set_bypass_verified` does not refuse a normal software-instrument strip.
+@Test func logic13InstrumentSlotIsNotAnUnresolvedInsertRow() {
+    let b = FakeAXRuntimeBuilder()
+    let strip = Logic13InstrumentStrip(b)
+    let runtime = b.makeAXRuntime()
+    let inserts = AXLogicProElements.audioPluginInsertSlots(children: strip.children, runtime: runtime)
+    #expect(!AccessibilityChannel.hasUnresolvedInsertRow(children: strip.children, inserts: inserts, sendGroups: [], runtime: runtime))
+}

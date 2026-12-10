@@ -514,6 +514,10 @@ extension OperationRegistry {
                 "plugin_name": .enforced(.string, .string("Compressor")),
                 "track": .enforced(.integer, .int(0)), "insert": .enforced(.integer, .int(6)),
             ], required: [["target_ref"], ["changes"]]),
+            "plugins.set_bypass_verified": .init(params: [
+                "target_ref": .enforced(.string, .string("mix_lpm_contract_291")), "project_ref": projectRef,
+                "slot": index(2), "bypassed": .enforced(.boolean, .bool(true)),
+            ], required: [["target_ref"], ["slot"], ["bypassed"]]),
             "plugins.insert_verified": .init(params: pluginWriteRules(["insert", "slot", "plugin", "plugin_id", "plugin_name", "mode", "project_expected_path", "track"])
                 .merging([
                     "expected_name": .unconstrained("corroborates a bare track index, which is refused without it "

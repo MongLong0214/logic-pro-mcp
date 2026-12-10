@@ -80,6 +80,7 @@ struct OperationRegistryCoverageTests {
             .pluginsSetParamVerified,
             .pluginsSetEQBandVerified,
             .pluginsInsertVerified,
+            .pluginsSetBypassVerified,
             .tracksSelect,
             .tracksDelete,
             .tracksDuplicate,

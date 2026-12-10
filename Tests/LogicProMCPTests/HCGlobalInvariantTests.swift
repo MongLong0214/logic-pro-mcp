@@ -373,6 +373,9 @@ struct HCGlobalInvariantTests {
 
             RouteCase(tool: "logic_plugins", command: "set_param_verified", params: ["track": .int(0), "insert": .int(0), "plugin": .string("logic.stock.gain"), "param": .string("gain_db"), "value": .double(0), "unit": .string("dB"), "mode": .string("duplicate_applyback"), "project_expected_path": .string(fixtures.existingProjectPath)], operation: "plugin.set_param_verified", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_plugins", command: "set_eq_band_verified", params: ["track": .int(0), "insert": .int(0), "band": .string("Peak 1"), "parameter": .string("Frequency"), "value": .double(250), "unit": .string("raw_ax_value"), "mode": .string("duplicate_applyback"), "project_expected_path": .string(fixtures.existingProjectPath)], operation: "plugin.set_eq_band_verified", destinations: [], invariant: .minimumV1),
+            RouteCase(tool: "logic_plugins", command: "set_bypass_verified", params: [
+                "target_ref": .string("mix_hc_fixture"), "slot": .int(0), "bypassed": .bool(true)],
+                operation: "plugin.set_bypass_verified", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_plugins", command: "insert_verified", params: ["track": .int(2), "insert": .int(0), "plugin": .string("Gain"), "mode": .string("duplicate_applyback"), "project_expected_path": .string(fixtures.existingProjectPath), "expected_name": .string("Bass")], operation: "plugin.insert_verified", destinations: [], invariant: .minimumV1),
         ]
     }
@@ -661,6 +664,15 @@ struct HCGlobalInvariantTests {
                 }
             )
         case "logic_plugins":
+            if routeCase.command == "set_bypass_verified" {
+                let held = try await Issue1694InsertBypassTests.physicalMixerReference()
+                var params = routeCase.params
+                params["target_ref"] = .string(held.reference)
+                return await FeatureFlags.withAdr002TargetRefForTests(true) {
+                    await PluginsDispatcher.handle(verifiedGate: VerifiedOpGate(), command: routeCase.command,
+                        params: params, router: router, cache: held.cache, targetRegistry: held.registry)
+                }
+            }
             return await PluginsDispatcher.handle(verifiedGate: VerifiedOpGate(), command: routeCase.command, params: routeCase.params, router: router, cache: cache, liveTrackNames: hcLiveTrackHeaders)
         default:
             Issue.record("Unhandled HC invariant tool \(routeCase.tool)")
