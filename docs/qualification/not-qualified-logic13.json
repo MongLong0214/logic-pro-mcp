@@ -588,6 +588,11 @@
       "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a Mackie Control surface (owner decision, DESIGN 9)"
     },
     {
+      "operation": "tracks.set_input_monitoring",
+      "reason": "unknown_param_probe_only",
+      "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; no qualification recipe writes and restores the target and the peer tracks Logic switches off (#1693)"
+    },
+    {
       "operation": "tracks.set_instrument",
       "reason": "unknown_param_probe_only",
       "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs the Library panel open (needs product P3) and a fixture SI track; its track-selection step is the select ladder (selectTrackViaAX, analysis-select/REPORT.md sibling table), which cannot move the selection on Logic 13 (R5/M4-railwrite-S1), so it is blocked with tracks.select"

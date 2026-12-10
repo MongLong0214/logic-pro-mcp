@@ -110,7 +110,7 @@ enum SemanticOracleTable {
     static let phaseB1MutatingOperationIDs: Set<OperationID> = [
         .mixerSetVolume, .mixerSetPan, .mixerSetMasterVolume,
         .tracksSelect, .tracksRename, .tracksMute, .tracksSolo, .tracksArm,
-        .tracksArmOnly, .tracksSetAutomation, .tracksSetInstrument,
+        .tracksArmOnly, .tracksSetAutomation, .tracksSetInstrument, .tracksSetInputMonitoring,
         .pluginsSetParamVerified,
     ]
 
@@ -579,6 +579,7 @@ enum SemanticOracleTable {
         tracksArmOnly,
         tracksSetAutomation,
         tracksSetInstrument,
+        tracksSetInputMonitoring,
         pluginsSetParamVerified,
         // #373 Phase B2 — transport + navigate safe-mutation oracles (State A).
         transportPlay,
@@ -2181,6 +2182,20 @@ enum SemanticOracleTable {
             .valueEquals(key: "verification_source", expected: .string("ax_value")),
             .enumMember(key: "action", allowed: trackToggleActions),
             // Echo-integrity (same-source desired), not a write-verification claim.
+            .fieldsEqual(keyA: "requested", keyB: "observed"),
+            .typedField(key: "track", type: .number),
+        ]
+    )
+
+    // AccessibilityChannel+Tracks `defaultSetTrackToggle` (button "Input Monitoring", #1693): State A
+    // only after the pressed checkbox itself read the requested value, its header still named as asked.
+    static let tracksSetInputMonitoring = SafeMutationOracle.oracle(
+        .tracksSetInputMonitoring,
+        semantics: [
+            .valueEquals(key: "button", expected: .string("Input Monitoring")),
+            .valueEquals(key: "verification_source", expected: .string("same_checkbox_reread")),
+            // Press-only route: no key rung exists for this control.
+            .enumMember(key: "action", allowed: ["press", "no-op"]),
             .fieldsEqual(keyA: "requested", keyB: "observed"),
             .typedField(key: "track", type: .number),
         ]

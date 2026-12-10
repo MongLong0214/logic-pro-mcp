@@ -235,6 +235,7 @@ struct OperationCatalogTests {
         .tracksMute: ["enabled"],
         .tracksSolo: ["enabled"],
         .tracksArm: ["enabled"],
+        .tracksSetInputMonitoring: ["enabled", "expected_name"],
         .tracksRecordSequence: ["bar", "notes", "target_expected_name", "target_track", "tempo"],
         .tracksSortVerified: ["confirmed", "criterion", "expected_order"],
         .tracksSetAutomation: ["mode"],
@@ -304,6 +305,9 @@ struct OperationCatalogTests {
             params["name"] = .string("Selector Probe")
         case .tracksMute, .tracksSolo, .tracksArm:
             params["enabled"] = .bool(true)
+        case .tracksSetInputMonitoring:
+            params["enabled"] = .bool(true)
+            params[OperationRegistry.corroborationParam] = .string("Track \(value)")
         case .tracksSetAutomation:
             params["mode"] = .string("read")
         case .tracksSetInstrument:

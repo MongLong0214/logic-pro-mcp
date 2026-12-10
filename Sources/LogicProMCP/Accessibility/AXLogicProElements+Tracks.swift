@@ -1476,6 +1476,8 @@ extension AXLogicProElements {
             id = .trackHeaderSoloToggle
         } else if labels == AXLocalePolicy.trackRecordEnableCheckbox.labels {
             id = .trackHeaderArmToggle
+        } else if labels == AXLocalePolicy.trackInputMonitoringButton.labels {
+            id = .trackHeaderInputMonitoringToggle
         } else {
             id = .trackHeaderMuteToggle
         }
@@ -1595,6 +1597,49 @@ extension AXLogicProElements {
     static func findTrackArmButton(trackIndex: Int, runtime: Runtime = .production) -> AXUIElement? {
         guard let header = findTrackHeader(at: trackIndex, runtime: runtime) else { return nil }
         return trackArmControl(in: header, ax: runtime.ax)
+    }
+
+    /// What a header holds for Input Monitoring (#1693).
+    enum InputMonitoringControl {
+        case found(AXUIElement)
+        /// The header's checkboxes were all read and none is Input Monitoring.
+        case absent
+        /// More than one checkbox matched; nothing is pressed.
+        case ambiguous(Int)
+        /// The header could not be read completely.
+        case unreadable
+    }
+
+    /// The Input Monitoring checkbox inside one track header (#1693), for the target and every peer.
+    ///
+    /// Measured on Logic 13.0 (7801), ko-KR, 2026-12-08: every audio and software-instrument header
+    /// carries an AXCheckBox described `입력 모니터링` with an EMPTY AXIdentifier, so the label set is
+    /// the only handle there is. Checkbox role only (a same-label AXButton never shadows it), and the
+    /// census must read the whole header and every checkbox description: an AX failure is
+    /// `.unreadable`, never `.absent`. AXDescription only.
+    static func inputMonitoringControl(in header: AXUIElement, ax: AXHelpers.Runtime) -> InputMonitoringControl {
+        guard case .success(let census) = AXHelpers.censusDescendantResult(
+            of: header, role: kAXCheckBoxRole as String, maxDepth: 4, runtime: ax, requiresCompleteTraversal: true
+        ) else { return .unreadable }
+        var candidates: [AXUIElement] = []
+        for checkbox in census.matches {
+            switch AXHelpers.getAttributeResult(checkbox, kAXDescriptionAttribute as String, runtime: ax)
+                as Result<String?, AXHelpers.AXStatusError> {
+            case .success(let description):
+                if AXLocalePolicy.trackInputMonitoringButton.matches(description, mode: .exact) {
+                    candidates.append(checkbox)
+                }
+            case .failure(let error) where error.isDefinitiveAbsence:
+                continue
+            case .failure:
+                return .unreadable
+            }
+        }
+        switch candidates.count {
+        case 0: return .absent
+        case 1: return .found(candidates[0])
+        default: return .ambiguous(candidates.count)
+        }
     }
 
     /// #109: the arrange Horizontal-Zoom AXSlider (range 0...1, settable).

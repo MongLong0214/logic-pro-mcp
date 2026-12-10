@@ -11,7 +11,7 @@ struct Issue290AtlasEvidenceTests {
     private func pairs() throws -> [AtlasQualification.Pair] {
         let directory = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent("Fixtures/AX")
-        return try ["logic-12.x-desktop-ko-track-headers.json", "logic-12.x-desktop-ko-control-bar.json"].map {
+        return try ["logic-13.0-desktop-ko-track-headers.json", "logic-12.x-desktop-ko-control-bar.json"].map {
             let document = try JSONDecoder().decode(AXSnapshot.Document.self,
                 from: Data(contentsOf: directory.appendingPathComponent($0)))
             return AtlasQualification.Pair(scope: document.scope, baseline: document, current: document)
@@ -88,7 +88,7 @@ struct Issue290AtlasEvidenceTests {
         let documents = try ["track-headers", "control-bar"].map {
             try JSONDecoder().decode(AXSnapshot.Document.self,
                 from: Data(contentsOf: directory.appendingPathComponent(
-                    "logic-12.x-desktop-\(language)-\($0).json")))
+                    "logic-\($0 == "track-headers" ? "13.0" : "12.x")-desktop-\(language)-\($0).json")))
         }
         let axis = QualificationAxis(variant: .desktop, locale: locale,
             profile: .core, cache: .cold, fixture: .empty)
@@ -149,7 +149,7 @@ struct Issue290AtlasEvidenceTests {
         let documents = try ["track-headers", "control-bar"].map {
             try JSONDecoder().decode(AXSnapshot.Document.self,
                 from: Data(contentsOf: directory.appendingPathComponent(
-                    "logic-12.x-desktop-\(language)-\($0).json")))
+                    "logic-\($0 == "track-headers" ? "13.0" : "12.x")-desktop-\(language)-\($0).json")))
         }
         let axis = QualificationAxis(variant: .desktop, locale: locale,
             profile: .core, cache: .cold, fixture: .empty)

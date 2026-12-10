@@ -1,0 +1,412 @@
+{
+  "capturedFrom" : "ax",
+  "locale" : "en",
+  "logicVersion" : "13.0",
+  "root" : {
+    "children" : [
+      {
+        "children" : [
+          {
+            "children" : [
+
+            ],
+            "description" : "s | len:9 latin+space",
+            "help" : "track header controls choose record volume click track mute solo pan rec ch e g l m s | len:210 latin+punct+space",
+            "role" : "AXRadioButton",
+            "valueRange" : "0...1"
+          },
+          {
+            "children" : [
+
+            ],
+            "description" : "individual track zoom l m | len:21 latin+space",
+            "help" : "individual default tracks click track zoom all tic e g l m s | len:218 latin+punct+space",
+            "role" : "AXSplitter",
+            "valueRange" : "-50...50"
+          },
+          {
+            "children" : [
+
+            ],
+            "description" : "Mute",
+            "help" : "mixer track mute play ch e g l m s | len:193 latin+punct+space",
+            "role" : "AXCheckBox",
+            "valueRange" : "0...1"
+          },
+          {
+            "children" : [
+
+            ],
+            "description" : "Solo",
+            "help" : "output channel output tracks track solo aux ch e g l m s | len:155 latin+punct+space",
+            "role" : "AXCheckBox",
+            "valueRange" : "0...1"
+          },
+          {
+            "children" : [
+
+            ],
+            "description" : "Record Enable",
+            "help" : "record enable record track read rec ch e g l s | len:193 latin+punct+space",
+            "role" : "AXCheckBox",
+            "valueRange" : "0...1"
+          },
+          {
+            "children" : [
+
+            ],
+            "description" : "Input Monitoring",
+            "help" : "input monitoring record enable instrument software monitor setting record tracks audio input instr track inst rec tic e g l m s | len:187 latin+punct+space",
+            "role" : "AXCheckBox",
+            "valueRange" : "0...1"
+          },
+          {
+            "children" : [
+              {
+                "children" : [
+
+                ],
+                "description" : "len:5 digit+latin+space",
+                "role" : "AXValueIndicator"
+              }
+            ],
+            "help" : "position stereo track all pan tic no e g l s | len:84 latin+punct+space",
+            "role" : "AXSlider",
+            "valueRange" : "0...127"
+          },
+          {
+            "children" : [
+              {
+                "children" : [
+
+                ],
+                "description" : "len:6 latin",
+                "role" : "AXValueIndicator"
+              }
+            ],
+            "description" : "Volume",
+            "help" : "output channel output volume fader track play all aux ch e l m s | len:195 latin+punct+space",
+            "role" : "AXSlider",
+            "valueRange" : "0...233"
+          },
+          {
+            "children" : [
+
+            ],
+            "description" : "len:5 digit+non-latin+space",
+            "help" : "len:46 latin+punct+space",
+            "role" : "AXTextField",
+            "valueRange" : "0...1"
+          }
+        ],
+        "description" : "len:15 digit+latin+non-latin+punct+space",
+        "help" : "len:210 latin+punct+space",
+        "role" : "AXLayoutItem",
+        "valueRange" : "0...1"
+      },
+      {
+        "children" : [
+          {
+            "children" : [
+
+            ],
+            "description" : "s | len:9 latin+space",
+            "help" : "track header controls choose record volume click track mute solo pan rec ch e g l m s | len:210 latin+punct+space",
+            "role" : "AXRadioButton",
+            "valueRange" : "0...1"
+          },
+          {
+            "children" : [
+
+            ],
+            "description" : "individual track zoom l m | len:21 latin+space",
+            "help" : "individual default tracks click track zoom all tic e g l m s | len:218 latin+punct+space",
+            "role" : "AXSplitter",
+            "valueRange" : "-50...50"
+          },
+          {
+            "children" : [
+
+            ],
+            "description" : "Mute",
+            "help" : "mixer track mute play ch e g l m s | len:193 latin+punct+space",
+            "role" : "AXCheckBox",
+            "valueRange" : "0...1"
+          },
+          {
+            "children" : [
+
+            ],
+            "description" : "Solo",
+            "help" : "output channel output tracks track solo aux ch e g l m s | len:155 latin+punct+space",
+            "role" : "AXCheckBox",
+            "valueRange" : "0...1"
+          },
+          {
+            "children" : [
+
+            ],
+            "description" : "Record Enable",
+            "help" : "record enable record track read rec ch e g l s | len:193 latin+punct+space",
+            "role" : "AXCheckBox",
+            "valueRange" : "0...1"
+          },
+          {
+            "children" : [
+
+            ],
+            "description" : "Input Monitoring",
+            "help" : "input monitoring record enable instrument software monitor setting record tracks audio input instr track inst rec tic e g l m s | len:187 latin+punct+space",
+            "role" : "AXCheckBox",
+            "valueRange" : "0...1"
+          },
+          {
+            "children" : [
+              {
+                "children" : [
+
+                ],
+                "description" : "len:5 digit+latin+space",
+                "role" : "AXValueIndicator"
+              }
+            ],
+            "help" : "position stereo track all pan tic no e g l s | len:84 latin+punct+space",
+            "role" : "AXSlider",
+            "valueRange" : "0...127"
+          },
+          {
+            "children" : [
+              {
+                "children" : [
+
+                ],
+                "description" : "len:6 latin",
+                "role" : "AXValueIndicator"
+              }
+            ],
+            "description" : "Volume",
+            "help" : "output channel output volume fader track play all aux ch e l m s | len:195 latin+punct+space",
+            "role" : "AXSlider",
+            "valueRange" : "0...233"
+          },
+          {
+            "children" : [
+
+            ],
+            "description" : "len:5 digit+non-latin+space",
+            "help" : "len:46 latin+punct+space",
+            "role" : "AXTextField",
+            "valueRange" : "0...1"
+          }
+        ],
+        "description" : "len:15 digit+latin+non-latin+punct+space",
+        "help" : "len:210 latin+punct+space",
+        "role" : "AXLayoutItem",
+        "valueRange" : "0...1"
+      },
+      {
+        "children" : [
+          {
+            "children" : [
+
+            ],
+            "description" : "s | len:9 latin+space",
+            "help" : "track header controls choose record volume click track mute solo pan rec ch e g l m s | len:210 latin+punct+space",
+            "role" : "AXRadioButton",
+            "valueRange" : "0...1"
+          },
+          {
+            "children" : [
+
+            ],
+            "description" : "individual track zoom l m | len:21 latin+space",
+            "help" : "individual default tracks click track zoom all tic e g l m s | len:218 latin+punct+space",
+            "role" : "AXSplitter",
+            "valueRange" : "-50...50"
+          },
+          {
+            "children" : [
+
+            ],
+            "description" : "Mute",
+            "help" : "mixer track mute play ch e g l m s | len:193 latin+punct+space",
+            "role" : "AXCheckBox",
+            "valueRange" : "0...1"
+          },
+          {
+            "children" : [
+
+            ],
+            "description" : "Solo",
+            "help" : "output channel output tracks track solo aux ch e g l m s | len:155 latin+punct+space",
+            "role" : "AXCheckBox",
+            "valueRange" : "0...1"
+          },
+          {
+            "children" : [
+
+            ],
+            "description" : "Record Enable",
+            "help" : "record enable record track read rec ch e g l s | len:193 latin+punct+space",
+            "role" : "AXCheckBox",
+            "valueRange" : "0...1"
+          },
+          {
+            "children" : [
+
+            ],
+            "description" : "Input Monitoring",
+            "help" : "input monitoring record enable instrument software monitor setting record tracks audio input instr track inst rec tic e g l m s | len:187 latin+punct+space",
+            "role" : "AXCheckBox",
+            "valueRange" : "0...1"
+          },
+          {
+            "children" : [
+              {
+                "children" : [
+
+                ],
+                "description" : "len:5 digit+latin+space",
+                "role" : "AXValueIndicator"
+              }
+            ],
+            "help" : "position stereo track all pan tic no e g l s | len:84 latin+punct+space",
+            "role" : "AXSlider",
+            "valueRange" : "0...127"
+          },
+          {
+            "children" : [
+              {
+                "children" : [
+
+                ],
+                "description" : "len:6 latin",
+                "role" : "AXValueIndicator"
+              }
+            ],
+            "description" : "Volume",
+            "help" : "output channel output volume fader track play all aux ch e l m s | len:195 latin+punct+space",
+            "role" : "AXSlider",
+            "valueRange" : "0...233"
+          },
+          {
+            "children" : [
+
+            ],
+            "description" : "len:14 latin+space",
+            "help" : "len:46 latin+punct+space",
+            "role" : "AXTextField",
+            "valueRange" : "0...1"
+          }
+        ],
+        "description" : "len:24 digit+latin+punct+space",
+        "help" : "len:210 latin+punct+space",
+        "role" : "AXLayoutItem",
+        "valueRange" : "0...1"
+      },
+      {
+        "children" : [
+          {
+            "children" : [
+
+            ],
+            "description" : "s | len:9 latin+space",
+            "help" : "track header controls choose record volume click track mute solo pan rec ch e g l m s | len:210 latin+punct+space",
+            "role" : "AXRadioButton",
+            "valueRange" : "0...1"
+          },
+          {
+            "children" : [
+
+            ],
+            "description" : "individual track zoom l m | len:21 latin+space",
+            "help" : "individual default tracks click track zoom all tic e g l m s | len:218 latin+punct+space",
+            "role" : "AXSplitter",
+            "valueRange" : "-50...50"
+          },
+          {
+            "children" : [
+
+            ],
+            "description" : "Mute",
+            "help" : "mixer track mute play ch e g l m s | len:193 latin+punct+space",
+            "role" : "AXCheckBox",
+            "valueRange" : "0...1"
+          },
+          {
+            "children" : [
+
+            ],
+            "description" : "Solo",
+            "help" : "output channel output tracks track solo aux ch e g l m s | len:155 latin+punct+space",
+            "role" : "AXCheckBox",
+            "valueRange" : "0...1"
+          },
+          {
+            "children" : [
+
+            ],
+            "description" : "Record Enable",
+            "help" : "record enable record track read rec ch e g l s | len:193 latin+punct+space",
+            "role" : "AXCheckBox",
+            "valueRange" : "0...1"
+          },
+          {
+            "children" : [
+
+            ],
+            "description" : "Input Monitoring",
+            "help" : "input monitoring record enable instrument software monitor setting record tracks audio input instr track inst rec tic e g l m s | len:187 latin+punct+space",
+            "role" : "AXCheckBox",
+            "valueRange" : "0...1"
+          },
+          {
+            "children" : [
+              {
+                "children" : [
+
+                ],
+                "description" : "len:5 digit+latin+space",
+                "role" : "AXValueIndicator"
+              }
+            ],
+            "help" : "position stereo track all pan tic no e g l s | len:84 latin+punct+space",
+            "role" : "AXSlider",
+            "valueRange" : "0...127"
+          },
+          {
+            "children" : [
+              {
+                "children" : [
+
+                ],
+                "description" : "len:6 latin",
+                "role" : "AXValueIndicator"
+              }
+            ],
+            "description" : "Volume",
+            "help" : "output channel output volume fader track play all aux ch e l m s | len:195 latin+punct+space",
+            "role" : "AXSlider",
+            "valueRange" : "0...233"
+          },
+          {
+            "children" : [
+
+            ],
+            "description" : "len:12 latin+space",
+            "help" : "len:46 latin+punct+space",
+            "role" : "AXTextField",
+            "valueRange" : "0...1"
+          }
+        ],
+        "description" : "len:22 digit+latin+punct+space",
+        "help" : "len:210 latin+punct+space",
+        "role" : "AXLayoutItem",
+        "valueRange" : "0...1"
+      }
+    ],
+    "description" : "len:13 latin+space",
+    "role" : "AXGroup"
+  },
+  "scope" : "Tracks header"
+}

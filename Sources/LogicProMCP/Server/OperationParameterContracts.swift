@@ -382,6 +382,11 @@ extension OperationRegistry {
                 "index": index(), "track": index(), "target_ref": targetRef, "project_ref": projectRef,
                 "name": .enforced(.scalar, .string("Lead")),
             ], required: [indexGroup, ["name"]]),
+            "tracks.set_input_monitoring": .init(params: [
+                "index": index(), "track": index(), "target_ref": targetRef, "project_ref": projectRef,
+                "expected_name": expectedName,
+                "enabled": .enforced(.booleanLike, .bool(true)),
+            ], required: [indexGroup, ["enabled"], ["expected_name", "target_ref"]]),
             "tracks.set_automation": .init(params: [
                 "index": index(), "track": index(), "target_ref": targetRef, "project_ref": projectRef,
                 "mode": .enforced(.scalar, .string("read"), allowed: TrackDispatcher.automationModes),
