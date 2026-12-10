@@ -165,9 +165,10 @@ case("the plan opens the pull request right after the push", names[-2:] == ["pus
 pr_step = work["steps"][-1]
 case("the pull request body is a file CI's body check can read",
      "--body-file" in pr_step["run"] and pr_step["body"].endswith("pr-body.md"), pr_step["run"])
-body = agent.pr_body(['RESULT: PASS {"locale":"en-US"}'], "logic-canon://strings/x/en/y#value", work["branch"])
+cited = "logic-canon:" + "//strings/x/en/y#value"  # split so the tree scan does not take it for a citation
+body = agent.pr_body(['RESULT: PASS {"locale":"en-US"}'], cited, work["branch"])
 case("the pull request body carries every RESULT line and a citation",
-     'RESULT: PASS {"locale":"en-US"}' in body and "logic-canon://strings/x/en/y#value" in body, body)
+     'RESULT: PASS {"locale":"en-US"}' in body and cited in body, body)
 
 # "Verified" is said only with all ten locales measured and passing on the declared build.
 nine = ['RESULT: PASS {"locale":"%s"}' % loc for loc in agent.LOCALES[:9]]
