@@ -2449,6 +2449,8 @@ actor AccessibilityChannel: Channel {
             return await AccessibilityChannel.defaultSetEQBandVerified(params: params, runtime: runtime.logicRuntime)
         case "plugin.insert_verified":
             return await AccessibilityChannel.defaultInsertVerified(params: params, runtime: runtime.logicRuntime)
+        case "plugin.set_bypass_verified":
+            return await AccessibilityChannel.insertBypassVerified(params: params, runtime: runtime.logicRuntime)
 
         // MARK: - Automation
         // #592: `automation.set_mode` routes `[.mcu, .midiKeyCommands, .cgEvent]` — accessibility is

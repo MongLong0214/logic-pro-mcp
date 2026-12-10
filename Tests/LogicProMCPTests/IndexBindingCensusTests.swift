@@ -72,7 +72,7 @@ struct IndexBindingCensusTests {
         // Send ordinals address the source census, not a legacy track/index
         // fallback. No legacy operation is promoted or loses compatibility.
         let expected: Set<OperationID> = [
-            .mixerSetInputBusVerified, .mixerSetSendOutputVerified, .mixerSetSendBypassVerified, .mixerSetSendLevelVerified, .mixerSetSendModeVerified,
+            .mixerSetInputBusVerified, .mixerSetSendOutputVerified, .mixerSetSendBypassVerified, .pluginsSetBypassVerified, .mixerSetSendLevelVerified, .mixerSetSendModeVerified,
             .midiExportTrackMIDI, .midiReadTrackNotes,
         ]
         #expect(OperationRegistry.refRequiredOperationIDs == expected)
