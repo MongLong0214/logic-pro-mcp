@@ -267,6 +267,9 @@ struct OperationCatalogTests {
     private static let selectorProbeLiveTrackNames: @Sendable () -> [Int: String]? = {
         Dictionary(uniqueKeysWithValues: (0...8).map { ($0, "Track \($0)") })
     }
+    private static let selectorProbeLiveTrackArms: @Sendable () -> [AXLogicProElements.LiveArmRow]? = {
+        (0...8).map { AXLogicProElements.LiveArmRow(name: "Track \($0)", isArmed: false) }
+    }
 
     private static func validSelectorParams(
         operationID: OperationID,
@@ -344,7 +347,8 @@ struct OperationCatalogTests {
             ),
             dialogPresent: { false },
             supportBundleExporter: nil,
-            liveTrackNames: Self.selectorProbeLiveTrackNames
+            liveTrackNames: Self.selectorProbeLiveTrackNames,
+            liveTrackArms: Self.selectorProbeLiveTrackArms
         )
         let handler = try #require(OperationHandlerRegistry.handler(for: spec.id))
         _ = await handler(dependencies, params)

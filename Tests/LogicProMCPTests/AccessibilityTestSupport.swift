@@ -37,7 +37,10 @@ func addPluginTrackAssociation(
 
 final class FakeAXRuntimeBuilder: @unchecked Sendable {
     private var elements: [Int: AXUIElement] = [:]
-    private var attributes: [Int: [String: Any]] = [:]
+    // Fixtures write attributes from detached tasks (late UI landings) while the
+    // code under test reads them, so every access goes through this lock.
+    private let attributesLock = NSLock()
+    private var attributeStorage: [Int: [String: Any]] = [:]
     private var settableAttributes: [Int: Set<String>] = [:]
     private var children: [Int: [AXUIElement]] = [:]
     private var actionNames: [Int: [String]] = [:]
@@ -55,7 +58,8 @@ final class FakeAXRuntimeBuilder: @unchecked Sendable {
     }
 
     func setAttribute(_ element: AXUIElement, _ attribute: String, _ value: Any) {
-        attributes[key(for: element), default: [:]][attribute] = value
+        let elementKey = key(for: element)
+        attributesLock.withLock { attributeStorage[elementKey, default: [:]][attribute] = value }
     }
 
     func setAttributeSettable(_ element: AXUIElement, _ attribute: String, _ isSettable: Bool) {
@@ -82,11 +86,17 @@ final class FakeAXRuntimeBuilder: @unchecked Sendable {
     }
 
     func attributeValue(_ element: AXUIElement, _ attribute: String) -> Any? {
-        attributes[key(for: element)]?[attribute]
+        storedAttribute(element, attribute)
+    }
+
+    private func storedAttribute(_ element: AXUIElement, _ attribute: String) -> Any? {
+        let elementKey = key(for: element)
+        return attributesLock.withLock { attributeStorage[elementKey]?[attribute] }
     }
 
     func removeAttribute(_ element: AXUIElement, _ attribute: String) {
-        attributes[key(for: element)]?.removeValue(forKey: attribute)
+        let elementKey = key(for: element)
+        _ = attributesLock.withLock { attributeStorage[elementKey]?.removeValue(forKey: attribute) }
     }
 
     func elementID(_ element: AXUIElement) -> Int {
@@ -122,10 +132,10 @@ final class FakeAXRuntimeBuilder: @unchecked Sendable {
                     return handled
                 }
                 if attribute == kAXWindowsAttribute as String,
-                   attributes[key(for: element)]?[attribute] == nil {
+                   storedAttribute(element, attribute) == nil {
                     return NSArray()
                 }
-                return bridge(attributes[key(for: element)]?[attribute])
+                return bridge(storedAttribute(element, attribute))
             },
             attributeIsSettable: { [self] element, attribute in
                 settableAttributes[key(for: element)]?.contains(attribute) ?? false
@@ -135,7 +145,8 @@ final class FakeAXRuntimeBuilder: @unchecked Sendable {
                     return setAttributeHandler(element, attribute, value)
                 }
                 setCalls.append((key(for: element), attribute))
-                attributes[key(for: element), default: [:]][attribute] = value
+                let elementKey = key(for: element)
+                attributesLock.withLock { attributeStorage[elementKey, default: [:]][attribute] = value }
                 return true
             },
             children: { [self] element in
@@ -177,10 +188,10 @@ final class FakeAXRuntimeBuilder: @unchecked Sendable {
                     return .success(handled)
                 }
                 if attribute == kAXWindowsAttribute as String,
-                   attributes[key(for: element)]?[attribute] == nil {
+                   storedAttribute(element, attribute) == nil {
                     return .success(NSArray())
                 }
-                return .success(bridge(attributes[key(for: element)]?[attribute]))
+                return .success(bridge(storedAttribute(element, attribute)))
             },
             performActionResult: performActionResultHandler,
             elementAtPosition: elementAtPosition
