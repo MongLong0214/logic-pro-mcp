@@ -1,0 +1,872 @@
+{
+ "fixture": "fixture-copy:F1417-ba-ko.logicx",
+ "setup": {
+  "create_audio": {
+   "dialog_confirmation_attempted": false,
+   "menu_clicked": "새로운 오디오 트랙",
+   "observed_delta": 1,
+   "observed_track_index": 3,
+   "observed_track_name": "오디오 3",
+   "observed_track_type": "audio",
+   "requested_delta": 1,
+   "requested_track_type": "audio",
+   "state": "A",
+   "success": true,
+   "trace_id": "lpmcp_A3DA82D2-FABD-40D9-ADB2-30F52002F1E1",
+   "track_count_after": 5,
+   "track_count_before": 4,
+   "track_type_verification_source": "inspector_channel_strip",
+   "verification_source": "track_count_delta",
+   "verified": true
+  },
+  "Gain inventory": {
+   "complete": true,
+   "hc_schema": 2,
+   "mixer_reveal_attempted": false,
+   "mixer_reveal_strategies": [],
+   "mixer_strip_index": 3,
+   "operation": "logic_plugins.get_inventory",
+   "plugins": [
+    {
+     "bypassed": null,
+     "insert": 0,
+     "name": null,
+     "occupied": false,
+     "plugin_id": null,
+     "plugin_insert_ref": "ins_F9B88C89-9623-4810-8499-33AE014EDEF5",
+     "read_status": "empty"
+    },
+    {
+     "bypassed": null,
+     "insert": 1,
+     "name": null,
+     "occupied": false,
+     "plugin_id": null,
+     "plugin_insert_ref": "ins_E9E043ED-8D68-4769-BDFC-C4B04C5754E9",
+     "read_status": "empty"
+    },
+    {
+     "bypassed": null,
+     "insert": 2,
+     "name": null,
+     "occupied": false,
+     "plugin_id": null,
+     "plugin_insert_ref": "ins_CF68A933-04DA-4DD9-B927-98AD57268999",
+     "read_status": "empty"
+    }
+   ],
+   "plugins_fetched_at": "2026-12-08T15:37:29.903Z",
+   "plugins_source": "ax",
+   "plugins_unknown_reason": null,
+   "project_file_path": "fixture-copy:F1417-ba-ko.logicx",
+   "project_name": "F1417-ba-ko",
+   "project_ref": "prj_BC4009AB-4506-4C91-A76E-565E3AFD3291",
+   "state": "A",
+   "success": true,
+   "track": 3,
+   "track_name": "오디오 3",
+   "verified": true
+  },
+  "Gain": {
+   "menu_leaf_chosen": "모노",
+   "observed_plugin_name": "Gain",
+   "plugin_name": "Gain",
+   "post_insert_editor_cleanup_observed": true,
+   "post_insert_editor_close_attempts": 1,
+   "post_insert_editor_windows_closed": true,
+   "post_insert_editor_windows_opened": 1,
+   "post_insert_editor_windows_owned": 1,
+   "post_insert_focus_baseline_read": true,
+   "post_insert_focus_restore_attempted": false,
+   "post_insert_focus_restored": true,
+   "post_insert_main_window_focused": true,
+   "post_insert_unowned_windows_left_open": 0,
+   "preexisting_slots_unchanged": true,
+   "slot": 0,
+   "slots_after": [
+    "Gain",
+    null,
+    null
+   ],
+   "slots_before": [
+    null,
+    null,
+    null
+   ],
+   "state": "A",
+   "success": true,
+   "trace_id": "lpmcp_DB4E20DD-6524-4C83-BFF7-7C86453C5571",
+   "track": 3,
+   "verified": true,
+   "verify_source": "ax_plugin_slot"
+  },
+  "Gain windows": "F1417-ba-ko - 트랙",
+  "Sample Delay inventory": {
+   "complete": true,
+   "hc_schema": 2,
+   "mixer_reveal_attempted": false,
+   "mixer_reveal_strategies": [],
+   "mixer_strip_index": 3,
+   "operation": "logic_plugins.get_inventory",
+   "plugins": [
+    {
+     "bypassed": false,
+     "insert": 0,
+     "name": "Gain",
+     "occupied": true,
+     "plugin_id": "logic.stock.effect.gain",
+     "plugin_insert_ref": "ins_4DC0EB7D-C1D9-4AE0-A942-1DE0C4EE0175",
+     "read_status": "ok"
+    },
+    {
+     "bypassed": null,
+     "insert": 1,
+     "name": null,
+     "occupied": false,
+     "plugin_id": null,
+     "plugin_insert_ref": "ins_AAE71E91-4160-413E-9C55-C4F82163B147",
+     "read_status": "empty"
+    },
+    {
+     "bypassed": null,
+     "insert": 2,
+     "name": null,
+     "occupied": false,
+     "plugin_id": null,
+     "plugin_insert_ref": "ins_82C3AB98-BB79-4373-95C3-90ED44CDD139",
+     "read_status": "empty"
+    }
+   ],
+   "plugins_fetched_at": "2026-12-08T15:37:35.290Z",
+   "plugins_source": "ax",
+   "plugins_unknown_reason": null,
+   "project_file_path": "fixture-copy:F1417-ba-ko.logicx",
+   "project_name": "F1417-ba-ko",
+   "project_ref": "prj_0F36DE68-1D9E-4778-A998-DBF552A9D0CC",
+   "state": "A",
+   "success": true,
+   "track": 3,
+   "track_name": "오디오 3",
+   "verified": true
+  },
+  "Sample Delay": {
+   "menu_leaf_chosen": "모노",
+   "observed_plugin_name": "SmpleDly",
+   "plugin_name": "Sample Delay",
+   "post_insert_editor_cleanup_observed": true,
+   "post_insert_editor_close_attempts": 1,
+   "post_insert_editor_windows_closed": true,
+   "post_insert_editor_windows_opened": 1,
+   "post_insert_editor_windows_owned": 1,
+   "post_insert_focus_baseline_read": true,
+   "post_insert_focus_restore_attempted": false,
+   "post_insert_focus_restored": true,
+   "post_insert_main_window_focused": true,
+   "post_insert_unowned_windows_left_open": 0,
+   "preexisting_slots_unchanged": true,
+   "slot": 1,
+   "slots_after": [
+    "Gain",
+    "SmpleDly",
+    null
+   ],
+   "slots_before": [
+    "Gain",
+    null,
+    null
+   ],
+   "state": "A",
+   "success": true,
+   "trace_id": "lpmcp_69B5BE38-715E-40C1-985D-3DF973C10222",
+   "track": 3,
+   "verified": true,
+   "verify_source": "ax_plugin_slot"
+  },
+  "Sample Delay windows": "F1417-ba-ko - 트랙",
+  "Compressor inventory": {
+   "complete": true,
+   "hc_schema": 2,
+   "mixer_reveal_attempted": false,
+   "mixer_reveal_strategies": [],
+   "mixer_strip_index": 3,
+   "operation": "logic_plugins.get_inventory",
+   "plugins": [
+    {
+     "bypassed": false,
+     "insert": 0,
+     "name": "Gain",
+     "occupied": true,
+     "plugin_id": "logic.stock.effect.gain",
+     "plugin_insert_ref": "ins_3995B3AB-5469-467D-8168-A4C60592934E",
+     "read_status": "ok"
+    },
+    {
+     "bypassed": false,
+     "insert": 1,
+     "name": "SmpleDly",
+     "occupied": true,
+     "plugin_id": "logic.stock.effect.sample_delay",
+     "plugin_insert_ref": "ins_53690106-00C3-42D5-AC66-55E1D200517D",
+     "read_status": "ok"
+    },
+    {
+     "bypassed": null,
+     "insert": 2,
+     "name": null,
+     "occupied": false,
+     "plugin_id": null,
+     "plugin_insert_ref": "ins_69222258-2A63-4BC1-85EB-136D2994B5A8",
+     "read_status": "empty"
+    }
+   ],
+   "plugins_fetched_at": "2026-12-08T15:37:40.619Z",
+   "plugins_source": "ax",
+   "plugins_unknown_reason": null,
+   "project_file_path": "fixture-copy:F1417-ba-ko.logicx",
+   "project_name": "F1417-ba-ko",
+   "project_ref": "prj_BC75E2D5-43C4-4BF2-9198-D054545ADB0C",
+   "state": "A",
+   "success": true,
+   "track": 3,
+   "track_name": "오디오 3",
+   "verified": true
+  },
+  "Compressor": {
+   "menu_leaf_chosen": "모노",
+   "observed_plugin_name": "Compressor",
+   "plugin_name": "Compressor",
+   "post_insert_editor_cleanup_observed": true,
+   "post_insert_editor_close_attempts": 1,
+   "post_insert_editor_windows_closed": true,
+   "post_insert_editor_windows_opened": 1,
+   "post_insert_editor_windows_owned": 1,
+   "post_insert_focus_baseline_read": true,
+   "post_insert_focus_restore_attempted": false,
+   "post_insert_focus_restored": true,
+   "post_insert_main_window_focused": true,
+   "post_insert_unowned_windows_left_open": 0,
+   "preexisting_slots_unchanged": true,
+   "slot": 2,
+   "slots_after": [
+    "Gain",
+    "SmpleDly",
+    "Compressor"
+   ],
+   "slots_before": [
+    "Gain",
+    "SmpleDly",
+    null
+   ],
+   "state": "A",
+   "success": true,
+   "trace_id": "lpmcp_51DC6433-7021-48BA-AB52-ADD589EC66C9",
+   "track": 3,
+   "verified": true,
+   "verify_source": "ax_plugin_slot"
+  },
+  "Compressor windows": "F1417-ba-ko - 트랙",
+  "stop": {
+   "pid": 67588,
+   "steps": [
+    {
+     "step": "close_stdin",
+     "exited": true,
+     "returncode": 0
+    }
+   ],
+   "returncode": 0,
+   "pid_gone": true,
+   "reader_finished": true
+  }
+ },
+ "reads": [
+  {
+   "binary": "v3.20.3-release-binary",
+   "plugin": "logic.stock.effect.gain",
+   "param": "phase_invert",
+   "inventory_row": [
+    {
+     "bypassed": false,
+     "insert": 0,
+     "name": "Gain",
+     "occupied": true,
+     "plugin_id": "logic.stock.effect.gain",
+     "plugin_insert_ref": "ins_C688B692-DF51-4234-9C68-57FB11A374ED",
+     "read_status": "ok"
+    }
+   ],
+   "reply": {
+    "display_read_status": "read",
+    "editor_close_attempted": true,
+    "editor_close_observed": true,
+    "hc_schema": 2,
+    "observation_scope": "current_insert_parameter",
+    "observed_display": "Norm",
+    "observed_raw": false,
+    "opener_action_attempted": true,
+    "operation": "logic_plugins.get_param_verified",
+    "param": "phase_invert",
+    "parameter_read_status": "read",
+    "plugin_view_restore_attempted": true,
+    "plugin_view_restore_observed": true,
+    "raw_unit": "boolean",
+    "state": "A",
+    "success": true,
+    "target_fingerprint": "3:11:오디오 3|insert=0|plugin=logic.stock.effect.gain",
+    "target_identity": {
+     "insert": 0,
+     "plugin_id": "logic.stock.effect.gain",
+     "track_index": 3
+    },
+    "target_ref": "ins_C688B692-DF51-4234-9C68-57FB11A374ED",
+    "verified": true,
+    "verify_source": "ax_plugin_window",
+    "write_attempted": false
+   },
+   "windows_after": "F1417-ba-ko - 트랙",
+   "stop": {
+    "pid": 70592,
+    "steps": [
+     {
+      "step": "close_stdin",
+      "exited": true,
+      "returncode": 0
+     }
+    ],
+    "returncode": 0,
+    "pid_gone": true,
+    "reader_finished": true
+   }
+  },
+  {
+   "binary": "v3.20.3-release-binary",
+   "plugin": "logic.stock.effect.gain",
+   "param": "gain",
+   "inventory_row": [
+    {
+     "bypassed": false,
+     "insert": 0,
+     "name": "Gain",
+     "occupied": true,
+     "plugin_id": "logic.stock.effect.gain",
+     "plugin_insert_ref": "ins_B1489976-C292-4E46-8268-7A1CAEB7BEE4",
+     "read_status": "ok"
+    }
+   ],
+   "reply": {
+    "display_read_status": "read",
+    "editor_close_attempted": true,
+    "editor_close_observed": true,
+    "hc_schema": 2,
+    "observation_scope": "current_insert_parameter",
+    "observed_display": "0.0 dB",
+    "observed_raw": 960,
+    "opener_action_attempted": true,
+    "operation": "logic_plugins.get_param_verified",
+    "param": "gain",
+    "parameter_read_status": "read",
+    "plugin_view_restore_attempted": true,
+    "plugin_view_restore_observed": true,
+    "raw_unit": "raw_ax_value",
+    "state": "A",
+    "success": true,
+    "target_fingerprint": "3:11:오디오 3|insert=0|plugin=logic.stock.effect.gain",
+    "target_identity": {
+     "insert": 0,
+     "plugin_id": "logic.stock.effect.gain",
+     "track_index": 3
+    },
+    "target_ref": "ins_B1489976-C292-4E46-8268-7A1CAEB7BEE4",
+    "verified": true,
+    "verify_source": "ax_plugin_window",
+    "write_attempted": false
+   },
+   "windows_after": "F1417-ba-ko - 트랙",
+   "stop": {
+    "pid": 71030,
+    "steps": [
+     {
+      "step": "close_stdin",
+      "exited": true,
+      "returncode": 0
+     }
+    ],
+    "returncode": 0,
+    "pid_gone": true,
+    "reader_finished": true
+   }
+  },
+  {
+   "binary": "v3.20.3-release-binary",
+   "plugin": "logic.stock.effect.sample_delay",
+   "param": "delay",
+   "inventory_row": [
+    {
+     "bypassed": false,
+     "insert": 1,
+     "name": "SmpleDly",
+     "occupied": true,
+     "plugin_id": "logic.stock.effect.sample_delay",
+     "plugin_insert_ref": "ins_4944357C-97F9-43A7-9174-91E54F9EC2CC",
+     "read_status": "ok"
+    }
+   ],
+   "reply": {
+    "display_read_status": "read",
+    "editor_close_attempted": true,
+    "editor_close_observed": true,
+    "hc_schema": 2,
+    "observation_scope": "current_insert_parameter",
+    "observed_display": "0 samples",
+    "observed_raw": 0,
+    "opener_action_attempted": true,
+    "operation": "logic_plugins.get_param_verified",
+    "param": "delay",
+    "parameter_read_status": "read",
+    "plugin_view_restore_attempted": true,
+    "plugin_view_restore_observed": true,
+    "raw_unit": "samples",
+    "state": "A",
+    "success": true,
+    "target_fingerprint": "3:11:오디오 3|insert=1|plugin=logic.stock.effect.sample_delay",
+    "target_identity": {
+     "insert": 1,
+     "plugin_id": "logic.stock.effect.sample_delay",
+     "track_index": 3
+    },
+    "target_ref": "ins_4944357C-97F9-43A7-9174-91E54F9EC2CC",
+    "verified": true,
+    "verify_source": "ax_plugin_window",
+    "write_attempted": false
+   },
+   "windows_after": "F1417-ba-ko - 트랙",
+   "stop": {
+    "pid": 71131,
+    "steps": [
+     {
+      "step": "close_stdin",
+      "exited": true,
+      "returncode": 0
+     }
+    ],
+    "returncode": 0,
+    "pid_gone": true,
+    "reader_finished": true
+   }
+  },
+  {
+   "binary": "v3.20.3-release-binary",
+   "plugin": "logic.stock.effect.gain",
+   "param": "phase_invert_left",
+   "inventory_row": [
+    {
+     "bypassed": false,
+     "insert": 0,
+     "name": "Gain",
+     "occupied": true,
+     "plugin_id": "logic.stock.effect.gain",
+     "plugin_insert_ref": "ins_86899750-6B4E-4A18-B6DB-BA6D298D6418",
+     "read_status": "ok"
+    }
+   ],
+   "reply": {
+    "editor_close_attempted": true,
+    "editor_close_observed": true,
+    "hc_schema": 2,
+    "observation_scope": "current_insert_parameter",
+    "opener_action_attempted": true,
+    "operation": "logic_plugins.get_param_verified",
+    "param": "phase_invert_left",
+    "parameter_read_status": "rowLabelNotFound",
+    "plugin_view_restore_attempted": true,
+    "plugin_view_restore_observed": true,
+    "raw_unit": "boolean",
+    "reason": "readback_unavailable",
+    "state": "B",
+    "success": true,
+    "target_identity": {
+     "insert": 0,
+     "plugin_id": "logic.stock.effect.gain",
+     "track_index": 3
+    },
+    "verified": false,
+    "verify_source": "ax_plugin_window",
+    "write_attempted": false
+   },
+   "windows_after": "F1417-ba-ko - 트랙",
+   "stop": {
+    "pid": 71695,
+    "steps": [
+     {
+      "step": "close_stdin",
+      "exited": true,
+      "returncode": 0
+     }
+    ],
+    "returncode": 0,
+    "pid_gone": true,
+    "reader_finished": true
+   }
+  },
+  {
+   "binary": "v3.20.3-release-binary",
+   "plugin": "logic.stock.effect.compressor",
+   "param": "threshold",
+   "inventory_row": [
+    {
+     "bypassed": false,
+     "insert": 2,
+     "name": "Compressor",
+     "occupied": true,
+     "plugin_id": "logic.stock.effect.compressor",
+     "plugin_insert_ref": "ins_B554D8E7-E54D-4BF9-B49B-BC283C673FBA",
+     "read_status": "ok"
+    }
+   ],
+   "reply": {
+    "display_read_status": "read",
+    "editor_close_attempted": true,
+    "editor_close_observed": true,
+    "hc_schema": 2,
+    "observation_scope": "current_insert_parameter",
+    "observed_display": "60 %",
+    "observed_raw": 60,
+    "opener_action_attempted": true,
+    "operation": "logic_plugins.get_param_verified",
+    "param": "threshold",
+    "parameter_read_status": "read",
+    "plugin_view_restore_attempted": false,
+    "plugin_view_restore_observed": true,
+    "raw_unit": "normalized",
+    "state": "A",
+    "success": true,
+    "target_fingerprint": "3:11:오디오 3|insert=2|plugin=logic.stock.effect.compressor",
+    "target_identity": {
+     "insert": 2,
+     "plugin_id": "logic.stock.effect.compressor",
+     "track_index": 3
+    },
+    "target_ref": "ins_B554D8E7-E54D-4BF9-B49B-BC283C673FBA",
+    "verified": true,
+    "verify_source": "ax_plugin_window",
+    "write_attempted": false
+   },
+   "windows_after": "F1417-ba-ko - 트랙",
+   "stop": {
+    "pid": 71950,
+    "steps": [
+     {
+      "step": "close_stdin",
+      "exited": true,
+      "returncode": 0
+     }
+    ],
+    "returncode": 0,
+    "pid_gone": true,
+    "reader_finished": true
+   }
+  },
+  {
+   "binary": "fix-1417-release-binary",
+   "plugin": "logic.stock.effect.gain",
+   "param": "phase_invert",
+   "inventory_row": [
+    {
+     "bypassed": false,
+     "insert": 0,
+     "name": "Gain",
+     "occupied": true,
+     "plugin_id": "logic.stock.effect.gain",
+     "plugin_insert_ref": "ins_D11A3A72-E06B-4071-89BD-2A6F12BA5A75",
+     "read_status": "ok"
+    }
+   ],
+   "reply": {
+    "display_read_status": "read",
+    "editor_close_attempted": true,
+    "editor_close_observed": true,
+    "hc_schema": 2,
+    "observation_scope": "current_insert_parameter",
+    "observed_display": "Norm",
+    "observed_raw": false,
+    "opener_action_attempted": true,
+    "operation": "logic_plugins.get_param_verified",
+    "param": "phase_invert",
+    "parameter_read_status": "read",
+    "plugin_view_restore_attempted": true,
+    "plugin_view_restore_observed": true,
+    "raw_unit": "boolean",
+    "state": "A",
+    "success": true,
+    "target_fingerprint": "3:11:오디오 3|insert=0|plugin=logic.stock.effect.gain",
+    "target_identity": {
+     "insert": 0,
+     "plugin_id": "logic.stock.effect.gain",
+     "track_index": 3
+    },
+    "target_ref": "ins_D11A3A72-E06B-4071-89BD-2A6F12BA5A75",
+    "verified": true,
+    "verify_source": "ax_plugin_window",
+    "write_attempted": false
+   },
+   "windows_after": "F1417-ba-ko - 트랙",
+   "stop": {
+    "pid": 72085,
+    "steps": [
+     {
+      "step": "close_stdin",
+      "exited": true,
+      "returncode": 0
+     }
+    ],
+    "returncode": 0,
+    "pid_gone": true,
+    "reader_finished": true
+   }
+  },
+  {
+   "binary": "fix-1417-release-binary",
+   "plugin": "logic.stock.effect.gain",
+   "param": "gain",
+   "inventory_row": [
+    {
+     "bypassed": false,
+     "insert": 0,
+     "name": "Gain",
+     "occupied": true,
+     "plugin_id": "logic.stock.effect.gain",
+     "plugin_insert_ref": "ins_6CC987D7-308C-4D46-A05B-3430DC238AE8",
+     "read_status": "ok"
+    }
+   ],
+   "reply": {
+    "display_read_status": "read",
+    "editor_close_attempted": true,
+    "editor_close_observed": true,
+    "hc_schema": 2,
+    "observation_scope": "current_insert_parameter",
+    "observed_display": "0.0 dB",
+    "observed_raw": 960,
+    "opener_action_attempted": true,
+    "operation": "logic_plugins.get_param_verified",
+    "param": "gain",
+    "parameter_read_status": "read",
+    "plugin_view_restore_attempted": true,
+    "plugin_view_restore_observed": true,
+    "raw_unit": "raw_ax_value",
+    "state": "A",
+    "success": true,
+    "target_fingerprint": "3:11:오디오 3|insert=0|plugin=logic.stock.effect.gain",
+    "target_identity": {
+     "insert": 0,
+     "plugin_id": "logic.stock.effect.gain",
+     "track_index": 3
+    },
+    "target_ref": "ins_6CC987D7-308C-4D46-A05B-3430DC238AE8",
+    "verified": true,
+    "verify_source": "ax_plugin_window",
+    "write_attempted": false
+   },
+   "windows_after": "F1417-ba-ko - 트랙",
+   "stop": {
+    "pid": 72325,
+    "steps": [
+     {
+      "step": "close_stdin",
+      "exited": true,
+      "returncode": 0
+     }
+    ],
+    "returncode": 0,
+    "pid_gone": true,
+    "reader_finished": true
+   }
+  },
+  {
+   "binary": "fix-1417-release-binary",
+   "plugin": "logic.stock.effect.sample_delay",
+   "param": "delay",
+   "inventory_row": [
+    {
+     "bypassed": false,
+     "insert": 1,
+     "name": "SmpleDly",
+     "occupied": true,
+     "plugin_id": "logic.stock.effect.sample_delay",
+     "plugin_insert_ref": "ins_2C5D967E-770B-4981-987C-70C9E7F61AE7",
+     "read_status": "ok"
+    }
+   ],
+   "reply": {
+    "display_read_status": "read",
+    "editor_close_attempted": true,
+    "editor_close_observed": true,
+    "hc_schema": 2,
+    "observation_scope": "current_insert_parameter",
+    "observed_display": "0 samples",
+    "observed_raw": 0,
+    "opener_action_attempted": true,
+    "operation": "logic_plugins.get_param_verified",
+    "param": "delay",
+    "parameter_read_status": "read",
+    "plugin_view_restore_attempted": true,
+    "plugin_view_restore_observed": true,
+    "raw_unit": "samples",
+    "state": "A",
+    "success": true,
+    "target_fingerprint": "3:11:오디오 3|insert=1|plugin=logic.stock.effect.sample_delay",
+    "target_identity": {
+     "insert": 1,
+     "plugin_id": "logic.stock.effect.sample_delay",
+     "track_index": 3
+    },
+    "target_ref": "ins_2C5D967E-770B-4981-987C-70C9E7F61AE7",
+    "verified": true,
+    "verify_source": "ax_plugin_window",
+    "write_attempted": false
+   },
+   "windows_after": "F1417-ba-ko - 트랙",
+   "stop": {
+    "pid": 72492,
+    "steps": [
+     {
+      "step": "close_stdin",
+      "exited": true,
+      "returncode": 0
+     }
+    ],
+    "returncode": 0,
+    "pid_gone": true,
+    "reader_finished": true
+   }
+  },
+  {
+   "binary": "fix-1417-release-binary",
+   "plugin": "logic.stock.effect.gain",
+   "param": "phase_invert_left",
+   "inventory_row": [
+    {
+     "bypassed": false,
+     "insert": 0,
+     "name": "Gain",
+     "occupied": true,
+     "plugin_id": "logic.stock.effect.gain",
+     "plugin_insert_ref": "ins_52DC1821-328B-4575-A2C8-C98364B05C4E",
+     "read_status": "ok"
+    }
+   ],
+   "reply": {
+    "editor_close_attempted": true,
+    "editor_close_observed": true,
+    "hc_schema": 2,
+    "observation_scope": "current_insert_parameter",
+    "opener_action_attempted": true,
+    "operation": "logic_plugins.get_param_verified",
+    "param": "phase_invert_left",
+    "parameter_read_status": "rowLabelNotFound",
+    "plugin_view_restore_attempted": true,
+    "plugin_view_restore_observed": true,
+    "raw_unit": "boolean",
+    "reason": "readback_unavailable",
+    "state": "B",
+    "success": true,
+    "target_identity": {
+     "insert": 0,
+     "plugin_id": "logic.stock.effect.gain",
+     "track_index": 3
+    },
+    "verified": false,
+    "verify_source": "ax_plugin_window",
+    "write_attempted": false
+   },
+   "windows_after": "F1417-ba-ko - 트랙",
+   "stop": {
+    "pid": 72697,
+    "steps": [
+     {
+      "step": "close_stdin",
+      "exited": true,
+      "returncode": 0
+     }
+    ],
+    "returncode": 0,
+    "pid_gone": true,
+    "reader_finished": true
+   }
+  },
+  {
+   "binary": "fix-1417-release-binary",
+   "plugin": "logic.stock.effect.compressor",
+   "param": "threshold",
+   "inventory_row": [
+    {
+     "bypassed": false,
+     "insert": 2,
+     "name": "Compressor",
+     "occupied": true,
+     "plugin_id": "logic.stock.effect.compressor",
+     "plugin_insert_ref": "ins_03431389-87DC-4C35-9401-F285C635C3D1",
+     "read_status": "ok"
+    }
+   ],
+   "reply": {
+    "display_read_status": "read",
+    "editor_close_attempted": true,
+    "editor_close_observed": true,
+    "hc_schema": 2,
+    "observation_scope": "current_insert_parameter",
+    "observed_display": "60 %",
+    "observed_raw": 60,
+    "opener_action_attempted": true,
+    "operation": "logic_plugins.get_param_verified",
+    "param": "threshold",
+    "parameter_read_status": "read",
+    "plugin_view_restore_attempted": false,
+    "plugin_view_restore_observed": true,
+    "raw_unit": "normalized",
+    "state": "A",
+    "success": true,
+    "target_fingerprint": "3:11:오디오 3|insert=2|plugin=logic.stock.effect.compressor",
+    "target_identity": {
+     "insert": 2,
+     "plugin_id": "logic.stock.effect.compressor",
+     "track_index": 3
+    },
+    "target_ref": "ins_03431389-87DC-4C35-9401-F285C635C3D1",
+    "verified": true,
+    "verify_source": "ax_plugin_window",
+    "write_attempted": false
+   },
+   "windows_after": "F1417-ba-ko - 트랙",
+   "stop": {
+    "pid": 72915,
+    "steps": [
+     {
+      "step": "close_stdin",
+      "exited": true,
+      "returncode": 0
+     }
+    ],
+    "returncode": 0,
+    "pid_gone": true,
+    "reader_finished": true
+   }
+  }
+ ],
+ "project_path": "fixture-copy:F1417-ba-ko.logicx",
+ "track": {
+  "automationMode": "off",
+  "id": 3,
+  "is_stack_header": false,
+  "isArmed": false,
+  "isInputMonitoring": false,
+  "isMuted": false,
+  "isSelected": true,
+  "isSoloed": false,
+  "name": "오디오 3",
+  "pan": 0.007874015748031496,
+  "track_ref": "trk_09F919D3-6DB6-4A18-8CE8-57075345EE00",
+  "type": "unknown",
+  "volume": 0.7578947368421053
+ }
+}

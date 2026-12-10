@@ -37,6 +37,8 @@ extension AccessibilityChannel {
     /// description. A plug-in not listed here is read back under its full name.
     static let slotDisplayNames: [String: [String]] = [
         "Pitch Correction": ["PitchCor"],
+        // #1417 — measured on Logic 13.0 (ko-KR): a Sample Delay slot reads back "SmpleDly".
+        "Sample Delay": ["SmpleDly"],
     ]
 
     /// A stock Audio FX name to its menu paths, built from measured data (PluginInsertMenuCanon).
