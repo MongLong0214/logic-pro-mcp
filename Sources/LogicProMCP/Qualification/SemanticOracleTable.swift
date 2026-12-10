@@ -303,6 +303,9 @@ enum SemanticOracleTable {
     /// mutating spec, is DISJOINT from the covered set, and carries a reason —
     /// so the uncovered complement is never fully implicit.
     static let structurallyUnverifiedMutatingOperationIDs: [OperationID: String] = [
+        .systemDialogRespond:
+            "#1696: answers whichever dialog is open, so a fixture-free drive has no dialog to answer; "
+            + "its readback is the dialog read again after the press, not an independent logic:// resource",
         .systemSetupMIDIKeyCommands:
             "the public surface is check-only and drives Logic's Key Commands UI, but its exact-row "
             + "inspection is the operation's own evidence; no independent logic:// resource publishes "
@@ -524,6 +527,7 @@ enum SemanticOracleTable {
     ]
 
     static let all: [OperationOracle] = [
+        systemDialogState,
         systemPermissions,
         systemRefreshCache,
         systemHelp,
@@ -777,6 +781,21 @@ enum SemanticOracleTable {
         return text.contains("Categories: transport, tracks, mixer, midi, edit, "
             + "navigate, project, audio, plugins, system")
     }
+
+    // SystemDispatcher `case "dialog_state"` (#1696) → {"operation","open",...}; `open` is the
+    // one field present whether or not a dialog is showing.
+    static let systemDialogState = OperationOracle(
+        .systemDialogState,
+        strength: .shapeAndDomain,
+        constraints: [
+            .typedField(key: "open", type: .bool),
+            .enumMember(key: "operation", allowed: ["system.dialog_state"]),
+        ],
+        independentReadbackDeferral: QualificationDeferral(
+            code: .semanticValidatorUnavailable,
+            detail: "The dialog is read once from AX; no logic:// resource publishes the open dialog independently"
+        )
+    )
 
     // SystemDispatcher `case "list_recent_traces"` →
     // {"traces":[{trace_id, operation_id, phase_count, readback_state?}]}.

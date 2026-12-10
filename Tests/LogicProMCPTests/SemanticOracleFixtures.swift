@@ -388,6 +388,10 @@ enum SemanticOracleFixtures {
                 )),
             ]
         ),
+        .systemDialogState: SemanticOracleFixture(
+            response: #"{"operation":"system.dialog_state","open":false,"success":true,"state":"A","write_attempted":false}"#,
+            readback: operationsCatalog
+        ),
         .systemListRecentTraces: SemanticOracleFixture(
             response: """
                 {"traces":[{"trace_id":"\(seededTraceID)",\

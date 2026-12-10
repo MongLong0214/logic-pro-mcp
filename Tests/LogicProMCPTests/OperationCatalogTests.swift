@@ -176,6 +176,7 @@ struct OperationCatalogTests {
         .systemSetupArmKey: ["consent"],
         .systemSetupMIDIKeyCommands: ["consent", "mode"],
         .systemSetupControlSurface: ["consent"],
+        .systemDialogRespond: ["dialog_ref", "button", "label", "confirm"],
         .pluginsGetInventory: ["track_index", "reveal_mixer"],
         .pluginsGetHostParameterManifest: [
             "expected_build_fingerprint", "insert", "plugin", "plugin_id", "plugin_name",
