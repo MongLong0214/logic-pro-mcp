@@ -1131,22 +1131,45 @@ extension AXLogicProElements {
         var candidates = TrackHeaderCandidates()
 
         func visit(_ element: AXUIElement, remainingDepth: Int) {
-            switch trackStringAttribute(element, kAXRoleAttribute as String, runtime: runtime) {
+            // #1606: the only reader of this walk takes the FIRST "Track Headers" list in tree
+            // order when there is one and ignores every other candidate, so the nodes after it
+            // cannot change the answer. Stop there unless an exposure observer needs the whole tree.
+            if observingExposure == nil, !candidates.lists.isEmpty { return }
+            // #1606: one native message per visited node for role, identifier and children, as the
+            // verified walk below does (r-291railbatch). This walk runs on every set_volume/set_pan
+            // and its ~590-node walk was ~38 ms of an ~80 ms write on Logic 13.0, at separate reads per node. Each value keeps
+            // its own status; nothing is cached between nodes or calls.
+            let attributes = [kAXRoleAttribute, kAXIdentifierAttribute, kAXChildrenAttribute] as [String]
+            let metadata = runtime.attributeValuesResult == nil ? nil
+                : AXHelpers.getNonHelpAttributes(element, attributes, runtime: runtime)
+            func string(_ attribute: String) -> Result<String?, AXHelpers.AXStatusError> {
+                guard let metadata, let index = attributes.firstIndex(of: attribute) else {
+                    return trackStringAttribute(element, attribute, runtime: runtime)
+                }
+                switch metadata[index] {
+                case .failure(let error) where trackStatusIsDefinitiveAbsence(error): return .success(nil)
+                // #1606: a failed or mistyped batch value falls back to a fresh scalar read, as
+                // before batching, so a batch fault cannot hide a higher-priority rail.
+                case .success(.none): return .success(nil)
+                case .success(let value as String): return .success(value)
+                case .success, .failure: return trackStringAttribute(element, attribute, runtime: runtime)
+                }
+            }
+            switch string(kAXRoleAttribute as String) {
             case .success(.some(let role)):
                 observingExposure?.observeRole(element: element, role: role)
                 if role == (kAXListRole as String),
-                   case .success(let identifier) = trackStringAttribute(
-                        element, kAXIdentifierAttribute as String, runtime: runtime
-                   ),
+                   case .success(let identifier) = string(kAXIdentifierAttribute as String),
                    identifier == "Track Headers" {
                     candidates.lists.append(element)
                 } else if role == (kAXScrollAreaRole as String),
-                          case .success(let identifier) = trackStringAttribute(
-                            element, kAXIdentifierAttribute as String, runtime: runtime
-                          ),
+                          case .success(let identifier) = string(kAXIdentifierAttribute as String),
                           identifier == "Tracks" {
                     candidates.scrollAreas.append(element)
                 } else if role == (kAXGroupRole as String),
+                          // #1606: only the first rail group is ever read, so a later group needs
+                          // no test unless an exposure observer wants every candidate.
+                          candidates.groups.isEmpty || observingExposure != nil,
                           isTrackHeadersGroup(element, runtime: runtime) {
                     candidates.groups.append(element)
                 } else if role == (kAXOutlineRole as String) || role == (kAXTableRole as String) {
@@ -1158,7 +1181,12 @@ extension AXLogicProElements {
             }
 
             guard remainingDepth > 0 else { return }
-            guard case .success(let children) = AXHelpers.childrenResult(element, runtime: runtime) else {
+            let childrenRead: Result<[AXUIElement], AXHelpers.AXStatusError>
+            if let metadata, case .success(let value) = metadata[2],
+               case .success(let projected) = AXHelpers.projectChildrenStatus(.success, value) {
+                childrenRead = .success(projected)
+            } else { childrenRead = AXHelpers.childrenResult(element, runtime: runtime) }
+            guard case .success(let children) = childrenRead else {
                 return
             }
             observingExposure?.observeChildren(element: element, children: children)
@@ -1502,6 +1530,32 @@ extension AXLogicProElements {
         return AXHelpers.findDescendant(of: header, role: kAXButtonRole, title: legacyTitle, runtime: ax,
             observingRole: { observingExposure?.observeRole(element: $0, role: $1) },
             observingChildren: { observingExposure?.observeChildren(element: $0, children: $1) })
+    }
+
+    /// One Arrange row as `tracks.arm_only` reads it right before its first write (#1704): the
+    /// name and arm state, each nil when that read failed.
+    struct LiveArmRow: Equatable, Sendable {
+        let name: String?
+        let isArmed: Bool?
+    }
+
+    /// Every Arrange row's name and arm state, read live through the status-preserving header
+    /// reader. Nil when the rail itself could not be read completely: a row whose role failed to
+    /// read is not dropped from the list, the whole read is refused.
+    static func liveArmInventory(runtime: Runtime = .production) -> [LiveArmRow]? {
+        guard let window = mainWindow(runtime: runtime),
+              case .read(let headers) = allTrackHeadersVerifiedRead(in: window, runtime: runtime)
+        else { return nil }
+        return headers.map { header in
+            var name: String?
+            if case .success(.some(let read)) = AXValueExtractors.extractTrackNameResult(
+                from: header, runtime: runtime.ax) {
+                name = read
+            }
+            let armed = trackArmControl(in: header, ax: runtime.ax)
+                .flatMap { AXValueExtractors.extractButtonState($0, runtime: runtime.ax) }
+            return LiveArmRow(name: name, isArmed: armed)
+        }
     }
 
     /// The record-enable control inside one track header.

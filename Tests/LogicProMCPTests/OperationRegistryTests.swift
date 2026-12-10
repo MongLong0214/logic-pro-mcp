@@ -558,6 +558,8 @@ struct OperationRegistryTests {
         ("logic_system", "system.setup_arm_key", "setup_arm_key", .mutating, .long, .readbackRequired),
         ("logic_system", "system.setup_midi_key_commands", "setup_midi_key_commands", .mutating, .long, .readbackRequired),
         ("logic_system", "system.setup_control_surface", "setup_control_surface", .mutating, .long, .readbackRequired),
+        ("logic_system", "system.dialog_state", "dialog_state", .readOnly, .short, .none),
+        ("logic_system", "system.dialog_respond", "dialog_respond", .mutating, .short, .readbackRequired),
         ("logic_plugins", "plugins.get_inventory", "get_inventory", .readOnly, .short, .none),
         ("logic_plugins", "plugins.get_host_parameter_manifest", "get_host_parameter_manifest", .readOnly, .medium, .none),
         ("logic_plugins", "plugins.get_param_verified", "get_param_verified", .readOnly, .medium, .readbackRequired),
@@ -566,6 +568,7 @@ struct OperationRegistryTests {
         ("logic_plugins", "plugins.set_param_verified", "set_param_verified", .mutating, .medium, .readbackRequired),
         ("logic_plugins", "plugins.set_eq_band_verified", "set_eq_band_verified", .mutating, .medium, .readbackRequired),
         ("logic_plugins", "plugins.insert_verified", "insert_verified", .mutating, .medium, .readbackRequired),
+        ("logic_plugins", "plugins.set_bypass_verified", "set_bypass_verified", .mutating, .medium, .readbackRequired),
     ]
 
     @Test("small-tool registries are exact, unique, and isolated")
@@ -607,7 +610,7 @@ struct OperationRegistryTests {
                 id == .pluginsGetHostParameterManifest || id == .pluginsGetParamVerified
                     || id == .pluginsGetChannelEQStateVerified || id == .pluginsPlanParameterChanges
                     || id == .pluginsSetParamVerified
-                    || id == .pluginsSetEQBandVerified || id == .pluginsInsertVerified
+                    || id == .pluginsSetEQBandVerified || id == .pluginsInsertVerified || id == .pluginsSetBypassVerified
                     ? .acceptsStableTarget
                     : .none
             ))
@@ -656,7 +659,7 @@ struct OperationRegistryTests {
 
     @Test("plugin medium deadlines match server decisions")
     func pluginMediumDeadlineFlagParity() {
-        let commands = ["set_param_verified", "set_eq_band_verified", "insert_verified"]
+        let commands = ["set_param_verified", "set_eq_band_verified", "insert_verified", "set_bypass_verified"]
 
         for command in commands {
             #expect(OperationRegistry.deadlineSeconds(tool: "logic_plugins", command: command) == 90)

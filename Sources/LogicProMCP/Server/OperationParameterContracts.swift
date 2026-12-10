@@ -422,6 +422,12 @@ extension OperationRegistry {
             "system.get_trace": .init(params: ["trace_id": .enforced(.string, .string("lpmcp_00000000-0000-0000-0000-000000000957"))],
                                       required: [["trace_id"]]),
             "system.clear_traces": .init(params: ["confirmed": .enforced(.boolean, .bool(true))], required: [["confirmed"]]),
+            "system.dialog_respond": .init(params: [
+                "dialog_ref": .enforced(.string, .string("dlg_00000000-0000-0000-0000-000000001696")),
+                "button": .enforced(.string, .string("cancel")),
+                "label": .enforced(.string, .string("cancel")),
+                "confirm": .enforced(.boolean, .bool(false)),
+            ], required: [["dialog_ref"], ["button", "label"]]),
             "system.export_support_bundle": .init(params: ["dir": .enforced(.string, .string("lpm-957-bundle"))], required: []),
             "system.setup_arm_key": .init(params: [
                 "consent": .unconstrained("only the string \"true\" consents; any other value, a JSON true included, reads as no consent"),
@@ -514,6 +520,10 @@ extension OperationRegistry {
                 "plugin_name": .enforced(.string, .string("Compressor")),
                 "track": .enforced(.integer, .int(0)), "insert": .enforced(.integer, .int(6)),
             ], required: [["target_ref"], ["changes"]]),
+            "plugins.set_bypass_verified": .init(params: [
+                "target_ref": .enforced(.string, .string("mix_lpm_contract_291")), "project_ref": projectRef,
+                "slot": index(2), "bypassed": .enforced(.boolean, .bool(true)),
+            ], required: [["target_ref"], ["slot"], ["bypassed"]]),
             "plugins.insert_verified": .init(params: pluginWriteRules(["insert", "slot", "plugin", "plugin_id", "plugin_name", "mode", "project_expected_path", "track"])
                 .merging([
                     "expected_name": .unconstrained("corroborates a bare track index, which is refused without it "

@@ -38,10 +38,11 @@ struct TransportDispatcher: OperationTraceDispatching {
         sleep: @escaping (UInt64) async -> Void = { try? await Task.sleep(nanoseconds: $0) },
         dialogPresent: @escaping @Sendable () -> Bool = { false }
     ) async -> CallTool.Result {
-        if let operation = modalGuardedTransportOperation(for: command), dialogPresent() {
+        let gate = DialogGate(dialogPresent)
+        if let operation = modalGuardedTransportOperation(for: command), gate.blocked() {
             let traceID = await startTraceIfEnabled(command: command)
             return await finalizeTrace(
-                blockingLogicDialogResult(operation: operation),
+                gate.refusal(operation: operation),
                 traceID: traceID
             )
         }

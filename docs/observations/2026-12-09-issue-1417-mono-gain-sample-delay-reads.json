@@ -1,0 +1,68 @@
+{
+  "schema": 3,
+  "id": "2026-12-09-issue-1417-mono-gain-sample-delay-reads",
+  "date": "2026-12-09",
+  "subject": "Mono Gain and Sample Delay on Logic 13: the Sample Delay insert and cold parameter reads",
+  "question": "On a mono audio track in Logic 13, does insert_plugin mount Sample Delay, and do cold get_param_verified reads of the mono Gain and Sample Delay parameters (and Compressor threshold) return State A and close the editor?",
+  "verdict": "works",
+  "issues": [
+    1417
+  ],
+  "surface": "plugin.window",
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "ko-KR",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "reverify": {
+    "kind": "harness",
+    "command": "python3 Scripts/livekit/live_1417_mono_sample_delay_insert_and_reads.py <worktree> <head-sha>",
+    "expected": "1417/mono-sample-delay-inserts passes (Sample Delay answers State A on the Mono row, at the slot the inventory shows) and 1417/mono-reads-close-their-editors passes; the harness exits 1 otherwise. With the SmpleDly entry removed the first check fails with the v3.20.3 reading.",
+    "cost": "A release build and an open disposable project; about 2 minutes; adds one audio track, no save."
+  },
+  "depends": [
+    "Sources/LogicProMCP/Channels/AccessibilityChannel+Plugins.swift:AccessibilityChannel.slotDisplayNames"
+  ],
+  "evidence": [
+    "evidence/2026-12-09-issue-1417-mono-gain-sample-delay-reads.probe-before-ko.json",
+    "evidence/2026-12-09-issue-1417-mono-gain-sample-delay-reads.probe-ba-ko.json",
+    "evidence/2026-12-09-issue-1417-mono-gain-sample-delay-reads.probe-en.json",
+    "evidence/2026-12-09-issue-1417-mono-gain-sample-delay-reads.probe-de.json"
+  ],
+  "method": "Ran the v3.20.3 release binary and this branch's release build as stdio MCP clients against a copy of the R11 fixture, in ko, en and de. One setup server created a mono audio track and inserted the three plug-ins. Then each binary read five parameters, one fresh server per read. System Events listed Logic's windows after every reply. Before: published v3.20.3 binary, sha256 ac3cb9409fdd14e4fbb78733ac4532fe625aa9d011a45c62f257af3d4e4ac5e3. After: release build of branch fix/fix-1417 at ab0845e7, sha256 7b269c6ec3ee9dbaf0bb08460e24bba02f7edf3258e3300f1f91a8bb96a6dabb. probe-before-ko is the v3.20.3-only run (setup and reads); probe-ba-ko, probe-en and probe-de used the branch build for setup and both binaries for the reads. Each evidence file is the probe's raw output: every setup reply and every read reply with the window list taken after it.",
+  "observations": [
+    {
+      "what": "v3.20.3 insert_plugin Sample Delay, ko",
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed_plugin_name": "SmpleDly",
+      "rollback_succeeded": true
+    },
+    {
+      "what": "branch insert_plugin Sample Delay, ko en de",
+      "state": "A"
+    },
+    {
+      "what": "cold reads, both binaries, ko en de (30 reads)",
+      "phase_invert": "A Norm",
+      "gain": "A 0.0 dB",
+      "delay": "A 0 samples",
+      "phase_invert_left": "B",
+      "threshold": "A 60 %",
+      "editor_close_observed": "true on every read",
+      "windows_after": "main window only"
+    }
+  ],
+  "canon_not_applicable": {
+    "reason": "This record measures insert readback, read states and editor cleanup. The slot readback name it records is not a string in the pinned corpus (logic_canon.py locate found it nowhere), so it carries no Apple label citation."
+  },
+  "conclusion": "The mono parameter keys read correctly and the editors close, in ko, en and de, from a fresh server for every read. insert_plugin rejected the Sample Delay slot name and rolled the insert back; with the measured slot name accepted it answers State A.",
+  "limits": [
+    "Logic 13.0 build 7801 on one host; the reporter's Logic 12.4 en-US intermittent first-read cleanup failure was not reproduced.",
+    "Setup passed the localized Mono leaf as configuration; the harness requests mono and depends on #1708 for non-English Logic.",
+    "Local paths in the committed probe outputs are replaced by identifiers: the binary names map to the two sha256 values in the method, and fixture-copy names a disposable copy of QualFixtureR11."
+  ],
+  "supersedes": null
+}
