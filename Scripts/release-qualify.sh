@@ -61,10 +61,10 @@ NOT_RUN=Tests/not-run-on-hosted.json
 python3 "$HELPER" verify-trusted --not-run "$NOT_RUN" --trusted "$TRUSTED_ROOT/$NOT_RUN"
 # The live tests are the file's `live` entries: no list of names lives in this script.
 python3 "$HELPER" list-ids --not-run "$NOT_RUN" --class live > /dev/null
-# Local test-build flags: batch mode and default parallelism push this Mac's compile tree past 8 GB;
-# per-file frontends one at a time peak near 3.3 GB. Every swift test here uses the same flags so none
-# of them rebuilds the test target with different ones.
-export LPM_SWIFT_TEST_BUILD_FLAGS="-j 1 -Xswiftc -disable-batch-mode"
+# Test-build flags shared by every swift test here, so none of them rebuilds the test target with
+# different ones. Default parallelism: the split #965 tests peak near 12 GB on this 48 GB Mac (measured
+# 2026-12-09), and the train starts native only with >= 50% memory free. -j 1 per-file builds were 11x slower.
+export LPM_SWIFT_TEST_BUILD_FLAGS=""
 test_inventory="$(swift test list $LPM_SWIFT_TEST_BUILD_FLAGS)"
 # Each listed ID must name exactly one listed test before any live test executes.
 printf '%s\n' "$test_inventory" | python3 "$HELPER" verify-inventory --inventory /dev/stdin --not-run "$NOT_RUN"
@@ -92,6 +92,11 @@ if ! pgrep -xq "Logic Pro"; then
     echo "Error: Logic Pro is not running. The live qualification tests in the suite need it (#985)." >&2
     exit 1
 fi
+# System Events quits itself when idle, and the Automation (System Events) check then reads NOT VERIFIABLE.
+# Start it (in the background, no prompt) right before the check; the check itself is unchanged.
+open -g -a "System Events" || echo "warning: could not start System Events; the permission check below will say NOT VERIFIABLE" >&2
+for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -xq "System Events" && break; sleep 1; done
+pgrep -xq "System Events" || echo "warning: System Events is not running after 10 s" >&2
 if ! .build/release/LogicProMCP --check-permissions; then
     echo "Error: the release binary lacks a macOS permission the live qualification needs; the lines above name it (#985)." >&2
     exit 1

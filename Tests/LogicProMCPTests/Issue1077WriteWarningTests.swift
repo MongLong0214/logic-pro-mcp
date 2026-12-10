@@ -526,8 +526,9 @@ struct Issue1077WriteWarningTests {
         #expect(run.body["reconciled_modal_kind"] == nil)
     }
 
-    /// A window whose AXModal does not read withholds the whole dialog read: the two-button dialog
-    /// behind it is not classified, nothing in it is pressed, and the reply is not State A.
+    /// A window whose AXModal does not read does not hide the two-button dialog beside it: the scan
+    /// keeps reading the other windows and retains the dialog it sees, so the reply names the open
+    /// modal. Nothing in the dialog is pressed and the reply is not State A.
     @Test func aDialogBesideAnUnreadableWindowIsNotPressedAndNotCertified() async throws {
         let warning = WriteWarning(shape: .twoButtons)
         let run = await setAutomation("write", warning: warning, arrangeModalUnreadable: true)
@@ -537,8 +538,8 @@ struct Issue1077WriteWarningTests {
         #expect(warning.isUp)
         #expect(run.body["observed_mode"] as? String == "write")
         #expect(run.body["state"] as? String == "B")
-        #expect(run.body["reason"] as? String == "readback_unavailable")
-        #expect(run.body["modal_after_press"] as? String == "unreadable")
+        #expect(run.body["reason"] as? String == "modal_left_open")
+        #expect(run.body["modal_after_press"] as? String == "open")
     }
 
     /// Touch raises no warning in this fixture; the watch runs for every mode press all the same.

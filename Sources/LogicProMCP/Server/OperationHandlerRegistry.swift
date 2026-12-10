@@ -22,6 +22,9 @@ struct HandlerDependencies: Sendable {
     /// real handler would be live AX, and their index path would silently drop
     /// out of the deterministic census.
     let liveTrackNames: (@Sendable () -> [Int: String]?)?
+    /// #1704: the live per-row name and arm read `tracks.arm_only` decides from. `nil` =
+    /// production `AXLogicProElements.liveArmInventory()`; tests inject a fixed surface.
+    let liveTrackArms: (@Sendable () -> [AXLogicProElements.LiveArmRow]?)?
     /// #965: the project-file reader handed to `ProjectDispatcher` commands that
     /// read `MetaData.plist` for an expected track count (`inspect_session`,
     /// `cleanup_apply`). `.production` asks AppleScript for the current document
@@ -50,6 +53,7 @@ struct HandlerDependencies: Sendable {
         mutationGate: LogicMutationGate? = nil,
         projectLifecycleExecute: (@Sendable (String) async -> ProjectDispatcher.LifecycleExecution)? = nil,
         liveTrackNames: (@Sendable () -> [Int: String]?)? = nil,
+        liveTrackArms: (@Sendable () -> [AXLogicProElements.LiveArmRow]?)? = nil,
         projectFileReader: LogicProjectFileReader.Runtime = .production,
         selectedRegionEventRead: (@Sendable () throws -> SelectedRegionEventListReader.PartialRead)? = nil,
         sagaLifecycleDeadline: ContinuousClock.Instant? = nil
@@ -64,6 +68,7 @@ struct HandlerDependencies: Sendable {
         self.mutationGate = mutationGate
         self.projectLifecycleExecute = projectLifecycleExecute
         self.liveTrackNames = liveTrackNames
+        self.liveTrackArms = liveTrackArms
         self.projectFileReader = projectFileReader
         self.selectedRegionEventRead = selectedRegionEventRead
         self.sagaLifecycleDeadline = sagaLifecycleDeadline
@@ -73,6 +78,11 @@ struct HandlerDependencies: Sendable {
     /// test supplies one, else the production AX scan.
     var liveTrackNamesReader: @Sendable () -> [Int: String]? {
         liveTrackNames ?? { AXLogicProElements.trackNames() }
+    }
+
+    /// The live per-row arm reader for `arm_only`: the injected seam, else the production AX read.
+    var liveTrackArmsReader: @Sendable () -> [AXLogicProElements.LiveArmRow]? {
+        liveTrackArms ?? { AXLogicProElements.liveArmInventory() }
     }
 
     /// #412: a per-call copy carrying the shared saga lifecycle deadline. The
@@ -90,6 +100,7 @@ struct HandlerDependencies: Sendable {
             mutationGate: mutationGate,
             projectLifecycleExecute: projectLifecycleExecute,
             liveTrackNames: liveTrackNames,
+            liveTrackArms: liveTrackArms,
             projectFileReader: projectFileReader,
             selectedRegionEventRead: selectedRegionEventRead,
             sagaLifecycleDeadline: deadline
@@ -418,7 +429,8 @@ enum OperationHandlerRegistry {
                     // track-header reader so the target_ref mutation boundary
                     // fails closed on an out-of-band reorder.
                     liveTrackName: { AXLogicProElements.trackName(at: $0) },
-                    liveTrackNames: dependencies.liveTrackNamesReader
+                    liveTrackNames: dependencies.liveTrackNamesReader,
+                    liveTrackArms: dependencies.liveTrackArmsReader
                 )
             }
         }

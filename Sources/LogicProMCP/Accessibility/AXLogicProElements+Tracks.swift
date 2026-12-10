@@ -1532,6 +1532,32 @@ extension AXLogicProElements {
             observingChildren: { observingExposure?.observeChildren(element: $0, children: $1) })
     }
 
+    /// One Arrange row as `tracks.arm_only` reads it right before its first write (#1704): the
+    /// name and arm state, each nil when that read failed.
+    struct LiveArmRow: Equatable, Sendable {
+        let name: String?
+        let isArmed: Bool?
+    }
+
+    /// Every Arrange row's name and arm state, read live through the status-preserving header
+    /// reader. Nil when the rail itself could not be read completely: a row whose role failed to
+    /// read is not dropped from the list, the whole read is refused.
+    static func liveArmInventory(runtime: Runtime = .production) -> [LiveArmRow]? {
+        guard let window = mainWindow(runtime: runtime),
+              case .read(let headers) = allTrackHeadersVerifiedRead(in: window, runtime: runtime)
+        else { return nil }
+        return headers.map { header in
+            var name: String?
+            if case .success(.some(let read)) = AXValueExtractors.extractTrackNameResult(
+                from: header, runtime: runtime.ax) {
+                name = read
+            }
+            let armed = trackArmControl(in: header, ax: runtime.ax)
+                .flatMap { AXValueExtractors.extractButtonState($0, runtime: runtime.ax) }
+            return LiveArmRow(name: name, isArmed: armed)
+        }
+    }
+
     /// The record-enable control inside one track header.
     ///
     /// The arm write reads its result back here and the poller reads `isArmed` here, so the two
