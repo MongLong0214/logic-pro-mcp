@@ -43,6 +43,8 @@ enum OperationID: String, CaseIterable, Codable, Sendable, Hashable {
     case audioCompareSpectra = "audio.compare_spectra"
     case systemHealth = "system.health"
     case systemPermissions = "system.permissions"
+    case systemDialogState = "system.dialog_state"
+    case systemDialogRespond = "system.dialog_respond"
     case systemRefreshCache = "system.refresh_cache"
     case systemListRecentTraces = "system.list_recent_traces"
     case systemGetTrace = "system.get_trace"
@@ -346,6 +348,7 @@ enum OperationRegistry {
             "system.export_support_bundle", "system.help", "system.saga_preflight",
             "system.saga_execute", "system.saga_status", "system.saga_cancel",
             "system.setup_arm_key", "system.setup_midi_key_commands", "system.setup_control_surface",
+            "system.dialog_state", "system.dialog_respond",
         ],
         ToolID.logicPlugins.rawValue: [
             "plugins.get_inventory", "plugins.get_host_parameter_manifest", "plugins.get_param_verified", "plugins.get_channel_eq_state_verified", "plugins.plan_parameter_changes", "plugins.set_param_verified", "plugins.set_eq_band_verified", "plugins.insert_verified", "plugins.set_bypass_verified",
@@ -407,6 +410,7 @@ enum OperationRegistry {
             "list_recent_traces", "get_trace", "clear_traces",
             "saga_preflight", "saga_execute", "saga_status", "saga_cancel",
             "setup_arm_key", "setup_midi_key_commands", "setup_control_surface",
+            "dialog_state", "dialog_respond",
         ],
         ToolID.logicPlugins.rawValue: [
             "get_inventory", "get_host_parameter_manifest", "get_param_verified", "get_channel_eq_state_verified", "plan_parameter_changes", "set_param_verified", "set_eq_band_verified", "insert_verified", "set_bypass_verified",
@@ -733,6 +737,10 @@ enum OperationRegistry {
         (.systemSetupMIDIKeyCommands, "setup_midi_key_commands", Mutability.`mutating`, DeadlineClass.long, VerificationPolicy.readbackRequired, ["consent", "mode"]),
         // WHY: a consent-gated one-time control-surface install + port binding (#884); mutating with a long budget (drives the Setup window, the Install picker and two port popups, then waits for MCU feedback newer than the drive), consent is the only required param.
         (.systemSetupControlSurface, "setup_control_surface", Mutability.`mutating`, DeadlineClass.long, VerificationPolicy.readbackRequired, ["consent"]),
+        // WHY: #1696 reads the open modal and issues a single-use dialog_ref bound to that AX element.
+        (.systemDialogState, "dialog_state", Mutability.readOnly, DeadlineClass.short, VerificationPolicy.none, []),
+        // WHY: #1696 presses one button of the dialog a dialog_ref names; refuses a stale ref and any unconfirmed button but the AX cancel button.
+        (.systemDialogRespond, "dialog_respond", Mutability.`mutating`, DeadlineClass.short, VerificationPolicy.readbackRequired, ["dialog_ref", "button", "label", "confirm"]),
     ] as [(OperationID, String, Mutability, DeadlineClass, VerificationPolicy, Set<String>)]).map { entry in
         OperationSpec(
             id: entry.0,

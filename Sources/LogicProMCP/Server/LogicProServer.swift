@@ -826,6 +826,8 @@ actor LogicProServer {
         "\(ToolID.logicSystem.rawValue).export_support_bundle",
         // Its consent check lives in the dispatcher and must answer before any refusal here (#1667 review).
         "\(ToolID.logicSystem.rawValue).setup_control_surface",
+        // #1696: answering the open dialog is the point; it checks that dialog itself.
+        "\(ToolID.logicSystem.rawValue).dialog_respond",
     ]
 
     /// Whether a registered operation is a Logic write that needs the shared pre-write check here.
