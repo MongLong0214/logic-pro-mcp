@@ -102,7 +102,7 @@ struct QualificationLiveGateVerdictTests {
         }
         let verdicts = QualificationLiveGateVerdict.verdicts(
             results: results, requested: OperationRegistry.specs, fixture: nil)
-        #expect(OperationRegistry.specs.count == 141)
+        #expect(OperationRegistry.specs.count == 142)
         #expect(verdicts.count == OperationRegistry.specs.count)
         #expect(Set(verdicts.map(\.operationID)).count == verdicts.count)
         #expect(Set(verdicts.map(\.operationID)) == Set(OperationRegistry.specs.map(\.id.rawValue)))

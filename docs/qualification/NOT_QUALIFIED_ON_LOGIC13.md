@@ -7,7 +7,7 @@ An operation is listed here when the live gate does not EXERCISE it: the real ha
 an independent readback was compared, and (for a write) the restore was read back.
 Nothing listed here is reported as qualified.
 
-Listed operations: 124
+Listed operations: 125
 
 ## By reason
 
@@ -22,7 +22,7 @@ Listed operations: 124
 | `recipe_refused` | 9 |
 | `restore_not_verified` | 1 |
 | `semantic_validator_unavailable` | 9 |
-| `unknown_param_probe_only` | 71 |
+| `unknown_param_probe_only` | 72 |
 | `unsupported_by_contract` | 2 |
 
 ## Operations
