@@ -52,7 +52,7 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 | `send_cc` | `channel`: integer, `controller`: integer, `port`: string (keycmd, midi), `value`: integer | `controller`; `value` | closed | mutating | none | none | none | never_automatic | default_install |
 | `send_chord` | `channel`: integer, `duration_ms`: integer, `notes`: listOrString, `port`: string (keycmd, midi), `velocity`: integer | `notes` | closed | mutating | none | none | none | never_automatic | default_install |
 | `send_note` | `channel`: integer, `duration_ms`: integer, `note`: integer, `port`: string (keycmd, midi), `velocity`: integer | `note` | closed | mutating | none | none | none | never_automatic | default_install |
-| `send_pitch_bend` | `channel`: integer, `port`: string (keycmd, midi), `value`: integer | `value` | closed | mutating | none | none | none | never_automatic | default_install |
+| `send_pitch_bend` | `channel`: integer, `port`: string (keycmd, midi), `signed_value`, `value`: integer | `value` or `signed_value` | closed | mutating | none | none | none | never_automatic | default_install |
 | `send_program_change` | `channel`: integer, `port`: string (keycmd, midi), `program`: integer | `program` | closed | mutating | none | none | none | never_automatic | default_install |
 | `send_sysex` | `bytes`, `data` | `bytes` or `data` | closed | mutating | none | none | none | never_automatic | default_install |
 | `step_input` | `duration`: stringOrInteger, `note`: integer | `note`; `duration` | closed | mutating | none | none | none | never_automatic | default_install |

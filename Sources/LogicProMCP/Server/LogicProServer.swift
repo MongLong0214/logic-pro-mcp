@@ -2,18 +2,24 @@ import CoreMIDI
 import Foundation
 import MCP
 
-private func emitMIDIPacket(to source: MIDIEndpointRef, bytes: [UInt8]) {
+/// Returns `MIDIReceived`'s status, so a send that CoreMIDI refused is not reported as sent (#1692).
+@discardableResult
+private func emitMIDIPacket(to source: MIDIEndpointRef, bytes: [UInt8]) -> OSStatus {
     let bufferSize = max(MemoryLayout<MIDIPacketList>.size, MemoryLayout<MIDIPacketList>.size + bytes.count)
     var buffer = [UInt8](repeating: 0, count: bufferSize)
-    buffer.withUnsafeMutableBytes { rawBuf in
+    return buffer.withUnsafeMutableBytes { rawBuf in
         let packetList = rawBuf.baseAddress!.assumingMemoryBound(to: MIDIPacketList.self)
         var pkt = MIDIPacketListInit(packetList)
         bytes.withUnsafeBufferPointer { dataBuf in
             guard let base = dataBuf.baseAddress else { return }
             pkt = MIDIPacketListAdd(packetList, bufferSize, pkt, 0, bytes.count, base)
         }
-        MIDIReceived(source, packetList)
+        return MIDIReceived(source, packetList)
     }
+}
+
+private func emitMIDIPacketIgnoringStatus(to source: MIDIEndpointRef, bytes: [UInt8]) {
+    emitMIDIPacket(to: source, bytes: bytes)
 }
 
 struct ServerCompositionSnapshot: Sendable, Equatable {
@@ -1073,6 +1079,10 @@ actor LogicProServer {
             || selectedRegionEventRead
             || (tool == "logic_mixer" && ["get_output_verified", "get_input_bus_verified",
                 "get_send_destination_verified", "get_send_bypass_verified"].contains(command))
+        // #1692: a held note or chord is cancelled with its request, so its cleanup sends the
+        // note-offs now instead of after the hold or at the deadline.
+        let forwardsCallerCancellation = ownedObservationRead
+            || (tool == "logic_midi" && ["send_note", "send_chord"].contains(command))
         if ownedObservationRead && Task.isCancelled {
             return toolStateCResult(.cancelled,
                 extras: ["write_attempted": false, "navigation_performed": false])
@@ -1133,7 +1143,7 @@ actor LogicProServer {
                 let cpuArrival = cpuObserver?.arrive()
                 let workTask = Task.detached(priority: .userInitiated) {
                     defer { if cpuArrival != nil { cpuObserver?.complete() } }
-                    if ownedObservationRead && callerCancellation.isCancelled {
+                    if forwardsCallerCancellation && callerCancellation.isCancelled {
                         withUnsafeCurrentTask { $0?.cancel() }
                     }
                     let result = await OperationTraceContext.$current.withValue(traceContext) {
@@ -1146,7 +1156,7 @@ actor LogicProServer {
                         timeoutHandle.cancel()
                     }
                 }
-                if ownedObservationRead { callerCancellation.set(workTask) }
+                if forwardsCallerCancellation { callerCancellation.set(workTask) }
                 let timeoutTask = DispatchWorkItem {
                     let timeout = race.claimTimeout()
                     guard timeout.didWin else { return }
@@ -1183,7 +1193,7 @@ actor LogicProServer {
             }
         } onCancel: {
             // Other commands retain their existing mutation/deadline semantics.
-            if ownedObservationRead { callerCancellation.cancel() }
+            if forwardsCallerCancellation { callerCancellation.cancel() }
         }
     }
 
@@ -1986,7 +1996,7 @@ actor ProductionMCUTransport: MCUTransportProtocol {
 
     init(
         portManager: any VirtualPortManaging,
-        packetSink: @escaping @Sendable (MIDIEndpointRef, [UInt8]) -> Void = emitMIDIPacket
+        packetSink: @escaping @Sendable (MIDIEndpointRef, [UInt8]) -> Void = emitMIDIPacketIgnoringStatus
     ) {
         self.portManager = portManager
         self.packetSink = packetSink
@@ -2136,14 +2146,14 @@ actor ProductionMCUTransport: MCUTransportProtocol {
 actor ProductionKeyCmdTransport: KeyCmdTransportProtocol {
     private let portManager: any VirtualPortManaging
     private let portName: String
-    private let packetSink: @Sendable (MIDIEndpointRef, [UInt8]) -> Void
+    private let packetSink: @Sendable (MIDIEndpointRef, [UInt8]) -> OSStatus
     private var port: MIDIPortManager.MIDIPortPair?
     private var startupError: String?
 
     init(
         portManager: any VirtualPortManaging,
         portName: String = "LogicProMCP-KeyCmd-Internal",
-        packetSink: @escaping @Sendable (MIDIEndpointRef, [UInt8]) -> Void = emitMIDIPacket
+        packetSink: @escaping @Sendable (MIDIEndpointRef, [UInt8]) -> OSStatus = emitMIDIPacket
     ) {
         self.portManager = portManager
         self.portName = portName
@@ -2169,7 +2179,12 @@ actor ProductionKeyCmdTransport: KeyCmdTransportProtocol {
                 NSLocalizedDescriptionKey: "Virtual MIDI port '\(portName)' is unavailable"
             ])
         }
-        packetSink(source, bytes)
+        let status = packetSink(source, bytes)
+        guard status == noErr else {
+            throw NSError(domain: "LogicProMCP.ProductionKeyCmdTransport", code: Int(status), userInfo: [
+                NSLocalizedDescriptionKey: "MIDIReceived failed with status \(status) on '\(portName)'"
+            ])
+        }
     }
 
     func readiness() async -> KeyCmdTransportReadiness {

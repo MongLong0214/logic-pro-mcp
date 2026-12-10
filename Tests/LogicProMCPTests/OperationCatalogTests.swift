@@ -220,7 +220,7 @@ struct OperationCatalogTests {
         .midiSendChord: ["channel", "duration_ms", "notes", "port", "velocity"],
         .midiSendCC: ["channel", "controller", "port", "value"],
         .midiSendProgramChange: ["channel", "port", "program"],
-        .midiSendPitchBend: ["channel", "port", "value"],
+        .midiSendPitchBend: ["channel", "port", "signed_value", "value"],
         .midiSendAftertouch: ["channel", "port", "value"],
         .midiSendSysEx: ["bytes", "data"],
         .midiPlaySequence: ["notes", "port"],

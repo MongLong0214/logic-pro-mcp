@@ -12,7 +12,12 @@ struct TrackDispatcher: OperationTraceDispatching {
     // The legacy direct alias stays explicit but is never exposed through MCP fallback.
     static let directOnlyCommands: Set<String> = ["library"]
 
-    private static let maxTrackNameLength = 128
+    /// #1692: the longest track name accepted. Measured on Logic 13.0 (7801), ko, 2026-12-08: Logic
+    /// stored a 255-character Latin name whole, and cut 255 Hangul, 255 Han and a 255-character mixed
+    /// name to 170, 170 and 238 characters, each exactly 510 UTF-8 bytes. So Logic's own cap is 510
+    /// UTF-8 bytes, and a name is accepted only when it fits both bounds, never to be cut silently.
+    static let maxTrackNameLength = 255
+    static let maxTrackNameUTF8Bytes = 510
 
     static let tool = Tool(
         name: "logic_tracks",
@@ -40,6 +45,16 @@ struct TrackDispatcher: OperationTraceDispatching {
                     "operation": "track.rename",
                     "max_length": maxTrackNameLength,
                     "actual_length": name.count,
+                ]
+            )
+        }
+        guard name.utf8.count <= maxTrackNameUTF8Bytes else {
+            return toolInvalidParamsResult(
+                "rename 'name' must be \(maxTrackNameUTF8Bytes) UTF-8 bytes or fewer (Logic cuts a longer name; 170 Hangul or Han characters fit)",
+                extras: [
+                    "operation": "track.rename",
+                    "max_utf8_bytes": maxTrackNameUTF8Bytes,
+                    "actual_utf8_bytes": name.utf8.count,
                 ]
             )
         }
