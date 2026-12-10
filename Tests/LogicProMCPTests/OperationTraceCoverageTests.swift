@@ -234,7 +234,7 @@ private let operationTraceCensusReadRoutes: Set<String> = [
 private let operationTraceCensusInternalWriteRoutes: Set<String> = [
     "mmc.play", "mmc.record_strobe", "mmc.stop",
     "nav.capture_markers", "nav.delete_marker", "nav.open_marker_list", "nav.rename_marker", "nav.zoom_to_fit",
-    "plugin.insert", "plugin.insert_verified", "plugin.set_eq_band_verified", "plugin.set_param_verified",
+    "plugin.insert", "plugin.insert_verified", "plugin.set_bypass_verified", "plugin.set_eq_band_verified", "plugin.set_param_verified",
     "region.move_to_playhead",
     "track.create_audio", "track.create_drummer", "track.create_external_midi", "track.create_instrument",
     "track.rename", "track.select", "track.set_arm", "track.set_automation", "track.set_input_monitoring", "track.set_instrument",
@@ -932,6 +932,20 @@ private func dispatchOperationTraceCoverageSpec(
             }
         )
     case .logicPlugins:
+        if spec.id == .pluginsSetBypassVerified {
+            do {
+                let held = try await Issue1694InsertBypassTests.physicalMixerReference()
+                var physicalParams = params
+                physicalParams["target_ref"] = .string(held.reference)
+                return await FeatureFlags.withAdr002TargetRefForTests(true) {
+                    await PluginsDispatcher.handle(verifiedGate: VerifiedOpGate(), command: spec.command,
+                        params: physicalParams, router: router, cache: held.cache, targetRegistry: held.registry)
+                }
+            } catch {
+                Issue.record("Physical insert-bypass trace fixture failed: \(error)")
+                return toolInvalidParamsResult("Physical insert-bypass trace fixture unavailable")
+            }
+        }
         return await PluginsDispatcher.handle(verifiedGate: VerifiedOpGate(),
             command: spec.command,
             params: params,
@@ -1016,6 +1030,8 @@ private func operationTraceCoverageParams(
         return ["ordinal": .int(1),
             "destination": .object(["kind": .string("physical"), "ports": .array([.int(3), .int(4)])]),
             "expected_current": .object(["kind": .string("stereo_output")]), "replace_existing": .bool(true)]
+    case .pluginsSetBypassVerified:
+        return ["slot": .int(2), "bypassed": .bool(true)]
     case .mixerSetSendBypassVerified:
         return ["ordinal": .int(1), "bypassed": .bool(true), "expected_current": .bool(false)]
     case .mixerSetSendLevelVerified:

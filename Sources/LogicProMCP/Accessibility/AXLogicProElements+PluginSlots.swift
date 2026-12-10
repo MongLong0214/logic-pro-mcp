@@ -397,15 +397,23 @@ extension AXLogicProElements {
         _ element: AXUIElement,
         runtime: AXHelpers.Runtime
     ) -> Bool? {
+        pluginSlotBypassControl(element, runtime: runtime)
+            .flatMap { AXValueExtractors.extractButtonState($0, runtime: runtime) }
+    }
+
+    /// An occupied insert slot's own bypass toggle: the child labelled `pluginBypassControl`, or
+    /// else the slot's child `AXCheckBox` (the language-neutral shape). `plugins.set_bypass_verified`
+    /// presses this same element, so the read and the write locate one control the same way.
+    static func pluginSlotBypassControl(
+        _ element: AXUIElement,
+        runtime: AXHelpers.Runtime
+    ) -> AXUIElement? {
         let children = AXHelpers.getChildren(element, runtime: runtime)
-        guard let bypass = children.first(where: { child in
+        return children.first(where: { child in
             elementMatchesPluginControl(child, labels: AXLocalePolicy.pluginBypassControl, runtime: runtime)
         }) ?? children.first(where: { child in
             (AXHelpers.getRole(child, runtime: runtime) ?? "") == (kAXCheckBoxRole as String)
-        }) else {
-            return nil
-        }
-        return AXValueExtractors.extractButtonState(bypass, runtime: runtime)
+        })
     }
 
     private static func isLanguageNeutralOccupiedPluginSlotElement(

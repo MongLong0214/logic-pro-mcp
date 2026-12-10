@@ -156,6 +156,7 @@ extension ChannelRouter {
         "plugin.set_param_verified":  [.accessibility],
         "plugin.set_eq_band_verified": [.accessibility],
         "plugin.insert_verified":     [.accessibility],
+        "plugin.set_bypass_verified": [.accessibility],
 
         // MIDI — CoreMIDI only
         "midi.send_note":             [.coreMIDI],
