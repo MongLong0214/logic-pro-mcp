@@ -6377,3 +6377,138 @@ private struct Issue1097Rail {
     let renamed = rail.name(0) == "Lead"
     #expect(renamed, "\(String(describing: rail.name(0)))")
 }
+
+// MARK: - post-write modal rescan (#1721 review)
+
+private final class TempoScanScript: @unchecked Sendable {
+    private let lock = NSLock()
+    private var calls = 0
+    private(set) var escapes = 0
+    /// Returns the 1-based count of this read.
+    func next() -> Int { lock.lock(); defer { lock.unlock() }; calls += 1; return calls }
+    func noteEscape() { lock.lock(); escapes += 1; lock.unlock() }
+    var escapeCount: Int { lock.lock(); defer { lock.unlock() }; return escapes }
+    var count: Int { lock.lock(); defer { lock.unlock() }; return calls }
+    private var failed = 0
+    func noteFailure() { lock.lock(); failed += 1; lock.unlock() }
+    var failures: Int { lock.lock(); defer { lock.unlock() }; return failed }
+}
+
+@Test(arguments: [true, false])
+func testSetTempoKeepsABlockerSeenAlongsideAnUnreadableWindow(unreadableFirst: Bool) async {
+    // TEMPO-01: the post-write scan sees an alert, then a later window's AXModal read fails. The
+    // sighting must stand (State C, no Escape, no fallback write) even if the alert has gone by
+    // the time a rescan would run.
+    let builder = FakeAXRuntimeBuilder()
+    let fixture = makeTempoFixtureWithAlert(builder: builder, tempoValue: 120.0, alertPresent: true)
+    let window = builder.element(7101)
+    let unreadable = builder.element(7196)
+    builder.setAttribute(unreadable, kAXRoleAttribute as String, kAXWindowRole as String)
+    builder.setAttribute(fixture.app, kAXWindowsAttribute as String, [fixture.alert, window, unreadable])
+    let script = TempoScanScript()
+    let fallbackWrites = TempoScanScript()
+    let channel = makeAXBackedAccessibilityChannel(
+        builder: builder,
+        app: fixture.app,
+        logicRuntime: builder.makeLogicRuntime(
+            appElement: fixture.app,
+            attributeValueHandler: { element, attribute in
+                // Before the typed write: readable. After it: this window fails AXModal, and once
+                // it has failed the alert is gone.
+                if element == unreadable, attribute == (kAXModalAttribute as String) {
+                    if script.count == 0 { return .some(kCFBooleanFalse) }
+                    script.noteFailure()
+                    return AnyObject??.none
+                }
+                if element == fixture.app, attribute == (kAXWindowsAttribute as String) {
+                    if script.failures > 0 { return .some([window] as CFArray) }
+                    // The tempo lookup needs the alert-first order; the post-write scan sees
+                    // the unreadable window first when that is the case under test.
+                    if unreadableFirst, script.count > 0 {
+                        return .some([unreadable, fixture.alert, window] as CFArray)
+                    }
+                }
+                return AnyObject??.none
+            },
+            setAttributeHandler: { element, attribute, _ in
+                if element == fixture.slider, attribute == (kAXValueAttribute as String) {
+                    fallbackWrites.noteFailure()
+                }
+                return false
+            },
+            performActionHandler: { element, action in
+                if element == fixture.slider,
+                   action == (kAXIncrementAction as String) || action == (kAXDecrementAction as String) {
+                    fallbackWrites.noteFailure()
+                }
+                return true
+            }
+        ),
+        controlBarMouseRuntime: AXMouseHelper.Runtime(
+            postMouseEvent: { _, _, _ in true },
+            postKeyEvent: { code in
+                if code == 53 { script.noteEscape() } else { _ = script.next() }
+                return true
+            },
+            postUnicodeScalar: { _ in _ = script.next(); return true },
+            sleepMicros: { _ in }
+        )
+    )
+
+    let result = await channel.execute(operation: "transport.set_tempo", params: ["tempo": "144"])
+
+    let obj = decodeAccessibilityJSON(result.message)
+    #expect(!result.isSuccess)
+    #expect(obj["state"] as? String == "C")
+    #expect(obj["blocking_modal"] as? String != nil)
+    #expect(obj["blocking_modal"] as? String != "unreadable_modal_scan")
+    #expect(script.escapeCount == 0)
+    #expect(fallbackWrites.failures == 0)
+}
+
+@Test func testSetTempoRefusesWhenTheTempoRevertsDuringTheRescan() async {
+    // TEMPO-02: the slider reads the target, the first post-write scan is incomplete, and the
+    // slider reverts before the clean rescan. The earlier read must not certify State A.
+    let builder = FakeAXRuntimeBuilder()
+    let fixture = makeTempoFixtureWithAlert(builder: builder, tempoValue: 120.0, alertPresent: false)
+    let window = builder.element(7101)
+    let flaky = builder.element(7197)
+    builder.setAttribute(flaky, kAXRoleAttribute as String, kAXWindowRole as String)
+    builder.setAttribute(fixture.app, kAXWindowsAttribute as String, [window, flaky])
+    let script = TempoScanScript()
+    let channel = makeAXBackedAccessibilityChannel(
+        builder: builder,
+        app: fixture.app,
+        logicRuntime: builder.makeLogicRuntime(
+            appElement: fixture.app,
+            attributeValueHandler: { element, attribute in
+                guard element == flaky, attribute == (kAXModalAttribute as String) else {
+                    return AnyObject??.none
+                }
+                // After the increment lands, the first AXModal read fails and Logic reverts to 120.
+                if script.count > 0, script.failures == 0 {
+                    script.noteFailure()
+                    builder.setAttribute(fixture.slider, kAXValueAttribute as String, NSNumber(value: 120.0))
+                    return AnyObject??.none
+                }
+                return .some(kCFBooleanFalse)
+            },
+            setAttributeHandler: { _, _, _ in false },
+            performActionHandler: { element, action in
+                if element == fixture.slider, action == (kAXIncrementAction as String) {
+                    _ = script.next()
+                    let value = (builder.attributeValue(element, kAXValueAttribute as String) as? Double) ?? 0
+                    builder.setAttribute(element, kAXValueAttribute as String, NSNumber(value: value + 10))
+                }
+                return true
+            }
+        )
+    )
+
+    let result = await channel.execute(operation: "transport.set_tempo", params: ["tempo": "130"])
+
+    let obj = decodeAccessibilityJSON(result.message)
+    #expect(!result.isSuccess)
+    #expect(obj["state"] as? String == "C")
+    #expect(obj["blocking_modal"] as? String == "tempo_changed_during_modal_rescan")
+}

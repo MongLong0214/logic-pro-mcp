@@ -5,7 +5,7 @@ import Foundation
 // Until this existed `realReleaseBinaryExecutesEveryOperationWithIndependentReadback` accepted
 // "the recipe ran and refused", "the readback was fetched and never compared", "only the
 // unknown-parameter probe answered" and "protocolSmoke" as green. 112 of 138 operations could pass
-// without being exercised. Every one of the 138 now gets EXACTLY ONE verdict:
+// without being exercised. Every registry operation now gets EXACTLY ONE verdict:
 //
 //   EXERCISED      the real handler ran, an independent readback was actually compared, and for a
 //                  write a mutation-restore was read back.

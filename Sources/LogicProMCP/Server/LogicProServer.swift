@@ -826,6 +826,8 @@ actor LogicProServer {
         "\(ToolID.logicSystem.rawValue).export_support_bundle",
         // Its consent check lives in the dispatcher and must answer before any refusal here (#1667 review).
         "\(ToolID.logicSystem.rawValue).setup_control_surface",
+        // #1696: answering the open dialog is the point; it checks that dialog itself.
+        "\(ToolID.logicSystem.rawValue).dialog_respond",
     ]
 
     /// Whether a registered operation is a Logic write that needs the shared pre-write check here.
@@ -843,10 +845,12 @@ actor LogicProServer {
         command: String,
         dialogPresent: @Sendable () -> Bool
     ) -> CallTool.Result? {
-        guard needsSharedPreWriteDialogCheck(tool: tool, command: command), dialogPresent() else { return nil }
+        guard needsSharedPreWriteDialogCheck(tool: tool, command: command) else { return nil }
+        let (blocked, census) = DialogGate.run(dialogPresent)
+        guard blocked else { return nil }
         let operation = OperationRegistry.spec(tool: tool, command: command)?.id.rawValue
             ?? operationName(tool: tool, command: command)
-        return blockingLogicDialogResult(operation: operation)
+        return DialogGate.refusal(operation: operation, census: census)
     }
 
     /// Per-command server-side deadline in seconds. Set far above each

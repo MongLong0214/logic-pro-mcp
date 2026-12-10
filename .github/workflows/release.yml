@@ -88,6 +88,20 @@ jobs:
           git diff --exit-code Package.resolved
           test "$(./LogicProMCP --version)" = "${RELEASE_VERSION#v}"
           ./LogicProMCP --help >/dev/null
+      - name: Sign release binary
+        # With the LPM_CODESIGN_P12 secrets the binary is signed with the project certificate, so
+        # macOS privacy grants survive upgrades; without them it is ad-hoc and RELEASE-METADATA.json
+        # says "adhoc" (release-package.sh reads the mode from the signature itself).
+        env:
+          LPM_CODESIGN_P12: ${{ secrets.LPM_CODESIGN_P12 }}
+          LPM_CODESIGN_P12_PASSWORD: ${{ secrets.LPM_CODESIGN_P12_PASSWORD }}
+          RELEASE_VERSION: ${{ inputs.release_version }}
+        run: |
+          set -euo pipefail
+          mode="$(bash Scripts/release-sign.sh LogicProMCP)"
+          codesign -d -r- LogicProMCP
+          test "$(./LogicProMCP --version)" = "${RELEASE_VERSION#v}"
+          echo "::notice::release binary signing: $mode"
       - name: Package release candidate
         env:
           LOGIC_PRO_MCP_PACKAGE_BINARY: LogicProMCP
@@ -105,11 +119,12 @@ jobs:
             LogicProMCP \
             LogicProMCP-macOS-universal.tar.gz \
             LogicProMCP-macOS-arm64.tar.gz \
+            LogicProMCP.mcpb \
             RELEASE-METADATA.json \
             SHA256SUMS.txt > release-artifacts.sha256
           mkdir candidate-package
           cp LogicProMCP LogicProMCP-macOS-universal.tar.gz \
-            LogicProMCP-macOS-arm64.tar.gz RELEASE-METADATA.json \
+            LogicProMCP-macOS-arm64.tar.gz LogicProMCP.mcpb RELEASE-METADATA.json \
             SHA256SUMS.txt release-artifacts.sha256 candidate-package/
           python3 Scripts/release-verify-candidate.py package \
             --directory candidate-package --version "$RELEASE_VERSION" --source-sha "$SOURCE_SHA"
@@ -126,6 +141,7 @@ jobs:
             candidate-package/LogicProMCP
             candidate-package/LogicProMCP-macOS-universal.tar.gz
             candidate-package/LogicProMCP-macOS-arm64.tar.gz
+            candidate-package/LogicProMCP.mcpb
             candidate-package/RELEASE-METADATA.json
             candidate-package/SHA256SUMS.txt
             candidate-package/release-artifacts.sha256
@@ -395,7 +411,7 @@ jobs:
             --directory candidate --version "$TAG" --source-sha "$SOURCE_SHA" \
             --expected-manifest-sha "$MANIFEST_SHA"
           mkdir expected existing
-          assets=(LogicProMCP LogicProMCP-macOS-universal.tar.gz LogicProMCP-macOS-arm64.tar.gz RELEASE-METADATA.json SHA256SUMS.txt)
+          assets=(LogicProMCP LogicProMCP-macOS-universal.tar.gz LogicProMCP-macOS-arm64.tar.gz LogicProMCP.mcpb RELEASE-METADATA.json SHA256SUMS.txt)
           for asset in "${assets[@]}"; do cp "candidate/$asset" "expected/$asset"; done
           # GraphQL variables must reach gh literally.
           # shellcheck disable=SC2016
@@ -403,7 +419,15 @@ jobs:
             -F owner=MongLong0214 -F name=logic-pro-mcp -F tag="$TAG" > release-query.json
           exists="$(python3 -c 'import json; print("yes" if json.load(open("release-query.json"))["data"]["repository"]["release"] else "no")')"
           if [ "$exists" = no ]; then
-            create_args=(--repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes)
+            # Users decide what to install from these notes (#1678, 2026-12-04): the CHANGELOG section of this
+            # version must say which Logic Pro version it was verified on and which it was not.
+            version="${TAG#v}"
+            awk -v v="$version" 'index($0, "## [" v "]") == 1 {on = 1; next} on && /^## \[/ {exit} on' CHANGELOG.md > release-notes.md
+            if ! grep -Eq '^Verified on: Logic Pro [0-9]+' release-notes.md || ! grep -q '^Not verified: ' release-notes.md; then
+              echo "::error::CHANGELOG.md [$version] must contain a line 'Verified on: Logic Pro <version> (build ...)' and a line 'Not verified: <versions>' (#1678)."
+              exit 1
+            fi
+            create_args=(--repo "$GITHUB_REPOSITORY" --verify-tag --notes-file release-notes.md --generate-notes)
             if [[ "$TAG" == *-* ]]; then create_args+=(--prerelease); fi
             gh release create "$TAG" "${create_args[@]}"
           fi
@@ -453,7 +477,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir verified published
-          assets=(LogicProMCP LogicProMCP-macOS-universal.tar.gz LogicProMCP-macOS-arm64.tar.gz RELEASE-METADATA.json SHA256SUMS.txt)
+          assets=(LogicProMCP LogicProMCP-macOS-universal.tar.gz LogicProMCP-macOS-arm64.tar.gz LogicProMCP.mcpb RELEASE-METADATA.json SHA256SUMS.txt)
           for asset in "${assets[@]}"; do
             cp "candidate/$asset" "verified/$asset"
             curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors \

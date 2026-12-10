@@ -1,0 +1,231 @@
+{
+ "binary": "LogicProMCP (this branch, sha256 863ef164ed322ff87fe95ba24d940ce20df38fc7e93dce5d76f49f3356d78741)",
+ "calls": [
+  {
+   "tempo": "97",
+   "seconds": 0.52,
+   "response": {
+    "focus_restored": false,
+    "observed": 97,
+    "requested": 97,
+    "state": "A",
+    "success": true,
+    "trace_id": "lpmcp_E6762B22-EA15-49C9-B587-DA7B60426E41",
+    "verified": true,
+    "via": "slider"
+   }
+  },
+  {
+   "tempo": "120",
+   "seconds": 0.47,
+   "response": {
+    "focus_restored": true,
+    "observed": 120,
+    "requested": 120,
+    "state": "A",
+    "success": true,
+    "trace_id": "lpmcp_77EDBACC-9253-4314-ABE7-E724A11B116F",
+    "verified": true,
+    "via": "slider"
+   }
+  },
+  {
+   "tempo": "97",
+   "seconds": 0.65,
+   "response": {
+    "focus_restored": true,
+    "observed": 97,
+    "requested": 97,
+    "state": "A",
+    "success": true,
+    "trace_id": "lpmcp_EA0C6422-0E0D-4130-9303-07B52B48306D",
+    "verified": true,
+    "via": "slider"
+   }
+  },
+  {
+   "tempo": "120",
+   "seconds": 0.77,
+   "response": {
+    "focus_restored": true,
+    "observed": 120,
+    "requested": 120,
+    "state": "A",
+    "success": true,
+    "trace_id": "lpmcp_9F86C965-BE42-4BF7-925A-E1060430041E",
+    "verified": true,
+    "via": "slider"
+   }
+  },
+  {
+   "tempo": "97",
+   "seconds": 1.17,
+   "response": {
+    "focus_restored": true,
+    "observed": 97,
+    "requested": 97,
+    "state": "A",
+    "success": true,
+    "trace_id": "lpmcp_1756C6B1-74ED-4F97-81B9-6C3E566AD1C7",
+    "verified": true,
+    "via": "slider"
+   }
+  },
+  {
+   "tempo": "120",
+   "seconds": 0.56,
+   "response": {
+    "focus_restored": true,
+    "observed": 120,
+    "requested": 120,
+    "state": "A",
+    "success": true,
+    "trace_id": "lpmcp_B3DEEEA0-E114-4E4D-90E9-0C834196B66F",
+    "verified": true,
+    "via": "slider"
+   }
+  },
+  {
+   "tempo": "97",
+   "seconds": 0.48,
+   "response": {
+    "focus_restored": true,
+    "observed": 97,
+    "requested": 97,
+    "state": "A",
+    "success": true,
+    "trace_id": "lpmcp_A1B40B4B-3E0E-45C3-8383-BFA490361E9F",
+    "verified": true,
+    "via": "slider"
+   }
+  },
+  {
+   "tempo": "120",
+   "seconds": 0.5,
+   "response": {
+    "focus_restored": true,
+    "observed": 120,
+    "requested": 120,
+    "state": "A",
+    "success": true,
+    "trace_id": "lpmcp_42F03018-18E2-46FA-BA72-7C9306A51063",
+    "verified": true,
+    "via": "slider"
+   }
+  },
+  {
+   "tempo": "97",
+   "seconds": 0.47,
+   "response": {
+    "focus_restored": true,
+    "observed": 97,
+    "requested": 97,
+    "state": "A",
+    "success": true,
+    "trace_id": "lpmcp_3F18ACDE-51E4-4CDB-980E-00AF504808D3",
+    "verified": true,
+    "via": "slider"
+   }
+  },
+  {
+   "tempo": "120",
+   "seconds": 0.49,
+   "response": {
+    "focus_restored": true,
+    "observed": 120,
+    "requested": 120,
+    "state": "A",
+    "success": true,
+    "trace_id": "lpmcp_201A2402-6875-404F-9D04-2DB16198976C",
+    "verified": true,
+    "via": "slider"
+   }
+  },
+  {
+   "tempo": "97",
+   "seconds": 0.49,
+   "response": {
+    "focus_restored": true,
+    "observed": 97,
+    "requested": 97,
+    "state": "A",
+    "success": true,
+    "trace_id": "lpmcp_057BE28C-5851-4893-A98B-CDC82F389D0A",
+    "verified": true,
+    "via": "slider"
+   }
+  },
+  {
+   "tempo": "120",
+   "seconds": 0.5,
+   "response": {
+    "focus_restored": true,
+    "observed": 120,
+    "requested": 120,
+    "state": "A",
+    "success": true,
+    "trace_id": "lpmcp_BF29D8DE-C483-4361-AE1F-ACE16EB64433",
+    "verified": true,
+    "via": "slider"
+   }
+  },
+  {
+   "tempo": "97",
+   "seconds": 0.5,
+   "response": {
+    "focus_restored": true,
+    "observed": 97,
+    "requested": 97,
+    "state": "A",
+    "success": true,
+    "trace_id": "lpmcp_D3C3354B-12BD-461E-971C-72F907DBC31D",
+    "verified": true,
+    "via": "slider"
+   }
+  },
+  {
+   "tempo": "120",
+   "seconds": 0.5,
+   "response": {
+    "focus_restored": true,
+    "observed": 120,
+    "requested": 120,
+    "state": "A",
+    "success": true,
+    "trace_id": "lpmcp_B2C68DC2-D2FE-4B25-9D13-30C6294F5CBC",
+    "verified": true,
+    "via": "slider"
+   }
+  },
+  {
+   "tempo": "97",
+   "seconds": 0.69,
+   "response": {
+    "focus_restored": true,
+    "observed": 97,
+    "requested": 97,
+    "state": "A",
+    "success": true,
+    "trace_id": "lpmcp_9EBE23D3-18F1-45B4-AA22-9706422851F6",
+    "verified": true,
+    "via": "slider"
+   }
+  },
+  {
+   "tempo": "120",
+   "seconds": 0.5,
+   "response": {
+    "focus_restored": true,
+    "observed": 120,
+    "requested": 120,
+    "state": "A",
+    "success": true,
+    "trace_id": "lpmcp_344A5D47-BCBE-4332-8BC7-AA28F8CFE398",
+    "verified": true,
+    "via": "slider"
+   }
+  }
+ ],
+ "state_a": 16,
+ "count": 16
+}

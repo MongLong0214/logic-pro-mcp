@@ -54,6 +54,9 @@ struct HCGlobalInvariantTests {
         // reached the drive it exists to perform. That is a check that cannot fail, and this file
         // would then report full coverage of a route it had never entered.
         "logic_system.setup_control_surface",
+        // #1696: answers whatever dialog is on screen; a RouteCase would need a live modal. Its
+        // refusal and press paths are covered against a fake AX tree in Issue1696ClientDialogTests.
+        "logic_system.dialog_respond",
         // Consent-gated live Key Commands inspection (#1516): the public route opens Logic's real
         // Key Commands window. A no-consent RouteCase would only prove the refusal envelope and
         // falsely credit the live inspection as HC-checked. Focused tests inject the inspection
@@ -65,7 +68,7 @@ struct HCGlobalInvariantTests {
     // HC-checkable. Raised 8 -> 9 on 2026-11-08 for `logic_system.setup_midi_key_commands` — a NEW
     // live-only route rather than an old one lingering, and the reason it cannot be checked
     // headlessly is written beside it above.
-    private static let hcInvariantAllowlistMaxCount = 9
+    private static let hcInvariantAllowlistMaxCount = 10
 
     private static func makeLogicProjectPath(name: String = UUID().uuidString, create: Bool) throws -> String {
         let path = FileManager.default.temporaryDirectory
@@ -488,6 +491,7 @@ struct HCGlobalInvariantTests {
             "logic_system.setup_arm_key",
             "logic_system.setup_control_surface",
             "logic_system.setup_midi_key_commands",
+            "logic_system.dialog_respond",
         ]))
     }
 
@@ -583,7 +587,8 @@ struct HCGlobalInvariantTests {
                 router: router,
                 cache: cache,
                 targetRegistry: targetRegistry,
-                liveTrackNames: hcLiveTrackHeaders
+                liveTrackNames: hcLiveTrackHeaders,
+                liveTrackArms: hcLiveTrackArms
             )
         case "logic_mixer":
             if routeCase.command == "set_send_mode_verified" {
@@ -668,6 +673,12 @@ struct HCGlobalInvariantTests {
     /// "Kick" — the seed-set routes corroborate against this, not the cache.
     private static let hcLiveTrackHeaders: @Sendable () -> [Int: String]? = {
         [0: "Kick", 1: "Kick", 2: "Bass"]
+    }
+
+    /// #1704: the live per-row arm read `arm_only` decides from, mirroring `seedCache`.
+    private static let hcLiveTrackArms: @Sendable () -> [AXLogicProElements.LiveArmRow]? = {
+        [.init(name: "Kick", isArmed: true), .init(name: "Kick", isArmed: false),
+         .init(name: "Bass", isArmed: false)]
     }
 
     private static func seedCache(_ cache: StateCache) async {
