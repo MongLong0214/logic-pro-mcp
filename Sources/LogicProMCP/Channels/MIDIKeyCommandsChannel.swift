@@ -418,6 +418,16 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
         }
         // duration_ms is capped at 30s to match CoreMIDIChannel send_note.
         let durationMs = min(params["duration_ms"].flatMap(UInt64.init) ?? 250, 30_000)
+        // #1692: like send_chord, a cancelled request starts no note, and a cancel during the
+        // hold ends it early with its Note Off and says so.
+        if Task.isCancelled {
+            return .error(HonestContract.encodeStateC(
+                error: .cancelled,
+                hint: "send_note.keycmd cancelled before its note-on; nothing was sent",
+                extras: ["operation": "midi.send_note.keycmd", "cancelled": true, "write_attempted": false,
+                         "note_on_count": 0, "note_off_count": 0]
+            ))
+        }
         if let failure = await runValidated(operation: "midi.send_note.keycmd", {
             try await transport.send(buildNoteOnBytes(channel: channel, note: note, velocity: velocity))
         }) {
@@ -446,6 +456,14 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
                 )
             ))
         }
+        if Task.isCancelled {
+            return .error(HonestContract.encodeStateC(
+                error: .cancelled,
+                hint: "send_note.keycmd cancelled during its hold; the note-on got its note-off",
+                extras: ["operation": "midi.send_note.keycmd", "cancelled": true,
+                         "note_on_count": 1, "note_off_count": 1]
+            ))
+        }
         return .success(HonestContract.encodeStateB(reason: .sendOnlyNoReadback, extras: [
             "operation": "midi.send_note.keycmd",
             "via": "midi-keycmd-direct-send",
@@ -461,10 +479,10 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
         let parsed = notesStr
             .split(separator: ",")
             .compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
-        guard !parsed.isEmpty, parsed.count <= 24, parsed.allSatisfy({ (0...127).contains($0) }) else {
+        guard !parsed.isEmpty, parsed.count <= 128, parsed.allSatisfy({ (0...127).contains($0) }) else {
             return .error(HonestContract.encodeStateC(
                 error: .invalidParams,
-                hint: "send_chord.keycmd 'notes' must be 1..24 ints in 0..127 (CSV)",
+                hint: "send_chord.keycmd 'notes' must be 1..128 ints in 0..127 (CSV)",
                 extras: ["operation": "midi.send_chord.keycmd"]
             ))
         }
@@ -480,6 +498,8 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
         let notes = parsed.map { UInt8($0) }
         var startedNotes: [UInt8] = []
         for note in notes {
+            // #1692: a cancelled request starts no further notes; the ones already on get offs below.
+            if Task.isCancelled { break }
             do {
                 try await transport.send(buildNoteOnBytes(channel: channel, note: note, velocity: velocity))
                 startedNotes.append(note)
@@ -498,12 +518,14 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
                 ))
             }
         }
-        try? await Task.sleep(nanoseconds: durationMs * 1_000_000)
-        if let failure = await sendKeyCmdNoteOffs(notes, channel: channel) {
+        if durationMs > 0, !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: durationMs * 1_000_000)
+        }
+        if let failure = await sendKeyCmdNoteOffs(startedNotes, channel: channel) {
             // Best-effort re-send of every note-off before surfacing the failure
             // so a transient transport error still attempts to silence the chord
             // (mirrors the CoreMIDI send_chord path). State C stays truthful.
-            let cleanup = await attemptKeyCmdNoteCleanup(notes, channel: channel)
+            let cleanup = await attemptKeyCmdNoteCleanup(startedNotes, channel: channel)
             return .error(HonestContract.encodeStateC(
                 error: .axWriteFailed,
                 hint: "KeyCmd transport note-off send failed after chord note-ons: \(failure.firstError)",
@@ -511,12 +533,20 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
                     "operation": "midi.send_chord.keycmd",
                     "note_off_failed": true,
                     "failed_note_off_count": failure.count,
-                    "note_on_count": notes.count,
+                    "note_on_count": startedNotes.count,
                 ],
-                    noteOnCountSent: notes.count,
+                    noteOnCountSent: startedNotes.count,
                     cleanup: cleanup,
                     priorCleanupSendFailures: failure.count
                 )
+            ))
+        }
+        if Task.isCancelled {
+            return .error(HonestContract.encodeStateC(
+                error: .axWriteFailed,
+                hint: "send_chord.keycmd cancelled after \(startedNotes.count) of \(notes.count) note-ons; each sent note-on got its note-off",
+                extras: ["operation": "midi.send_chord.keycmd", "cancelled": true,
+                         "note_on_count": startedNotes.count, "note_off_count": startedNotes.count]
             ))
         }
         return .success(HonestContract.encodeStateB(reason: .sendOnlyNoReadback, extras: [

@@ -1,0 +1,62 @@
+{
+  "schema": 3,
+  "id": "2026-12-09-issue-1692-rename-cap-and-goto-past-end",
+  "date": "2026-12-09",
+  "subject": "Track name length Logic stores, and where goto_position lands past the project end, on Logic 13",
+  "question": "How long a track name does Logic 13 store whole when renamed through logic_tracks rename, and where does the playhead land when goto_position asks for a bar past the project end?",
+  "verdict": "works",
+  "issues": [
+    1692
+  ],
+  "surface": "arrange.transport",
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "ko-KR",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "reverify": {
+    "kind": "harness",
+    "command": "python3 Scripts/observations/rename-length-and-goto-past-end.py <LogicProMCP> out.json",
+    "expected": "With a disposable QualFixtureR11 copy (128 bars) in front: latin255, hangul170 and mixed238 each return State A and are stored whole (255, 170 and 238 characters; 255, 510 and 510 UTF-8 bytes); goto bar 129 returns State A at 129.1, bars 130 and 9999 return State B readback_mismatch observed 129.1, and bar 99999 is refused invalid_params before any write.",
+    "cost": "under a minute; renames track 1 and restores its name, moves the playhead and returns it to bar 1"
+  },
+  "depends": [
+    "Sources/LogicProMCP/Dispatchers/TrackDispatcher.swift:TrackDispatcher.renameNameFailure",
+    "Sources/LogicProMCP/Dispatchers/TransportDispatcher.swift:TransportDispatcher.maxGotoBar",
+    "Sources/LogicProMCP/Channels/AccessibilityChannel+Transport.swift"
+  ],
+  "evidence": [
+    "evidence/2026-12-09-issue-1692-rename-cap-and-goto-past-end.runs.json"
+  ],
+  "method": "QualFixtureR11 copied with ditto and opened with open -a inside the Aqua tmux under logic-run.sh; Scripts/observations/rename-length-and-goto-past-end.py drove this branch's release binary (sha256 da27a3072f51c36c2ee3ced219b5b3dcc1edbf6dac972a0954246838b526e75e) as an MCP client over stdio, reading each rename's observed name and each goto's observed playhead from the server's readback. The 255-character Hangul, Han and mixed renames that Logic cut were driven on 2026-12-08 in ko with an earlier build of this branch that wrote them (its binary was not retained); the goto rows for en and de come from the same day; both are carried in the evidence file.",
+  "observations": [
+    {
+      "what": "rename, 2026-12-09, ko",
+      "result": "latin255 stored whole (255 chars, 255 bytes); hangul170 stored whole (170 chars, 510 bytes); mixed238 stored whole (238 chars, 510 bytes); all State A"
+    },
+    {
+      "what": "rename, 2026-12-08, ko, earlier build",
+      "result": "255 Hangul, 255 Han and a 255-character mixed name were stored as their 170-, 170- and 238-character prefixes, each 510 UTF-8 bytes (State B readback_mismatch); 255 Latin stored whole"
+    },
+    {
+      "what": "goto in a 128-bar project, 2026-12-09, ko",
+      "result": "bar 129 landed at 129.1 (State A); bars 130 and 9999 landed at 129.1 (State B readback_mismatch); bar 99999 refused before writing"
+    },
+    {
+      "what": "goto in a 128-bar project, 2026-12-08, en and de",
+      "result": "every request from bar 130 to 99999 landed at 129.1"
+    }
+  ],
+  "conclusion": "Logic stores a track name of up to 510 UTF-8 bytes whole and cuts a longer one to its longest prefix within 510 bytes; 255 Latin characters fit. It never moves the playhead past the project end: in a 128-bar project every goto past bar 129 landed at 129.1. The rename cap of 255 characters and 510 bytes and the goto bound of 9999 with State B for an unreachable bar rest on these readings.",
+  "limits": [
+    "One Logic 13.0 build 7801 host and one fixture. Rename measured in ko only; en and de renames were refused by the selection_not_exclusive guard before writing.",
+    "The cut rows come from an earlier build whose binary was not retained; the current build refuses those names before writing, so the harness reverifies only the accepted side.",
+    "Only a 128-bar project was re-run on 2026-12-09; the 9991-bar extension reading is not repeated here."
+  ],
+  "supersedes": null,
+  "canon_not_applicable": {
+    "reason": "This record measures how long a stored track name is and where the playhead lands. It adds no Apple label vocabulary and claims no string-corpus value."
+  }
+}

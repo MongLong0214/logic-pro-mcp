@@ -145,6 +145,14 @@ struct Issue1618InsertReviewTests {
         #expect(g.b.actionCalls.isEmpty)
     }
 
+    @Test func anUnmeasuredLogic13BuildIsRefusedVisiblyBeforeAnyPress() async {
+        let f = Fixture(rows: three + [.trailing(11)], host: ("13.0.1", "7900"))
+        let r = await run(f, plugin: "ChromaVerb", pressing: threeAndFour)
+        #expect(r["trailing_row_unmeasured_build"] as? String == "7900")
+        #expect(((r["hint"] as? String) ?? "").contains("unmeasured"))
+        #expect(f.b.actionCalls.isEmpty)
+    }
+
     @Test func unreadableHostTakesTheOrdinaryPath() async {
         let f = Fixture(rows: three + [.trailing(11)], host: nil)
         let r = await run(f, plugin: "ChromaVerb", pressing: threeAndFour)

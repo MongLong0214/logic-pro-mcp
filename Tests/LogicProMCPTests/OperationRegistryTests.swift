@@ -1061,8 +1061,8 @@ struct OperationRegistryTests {
         deadline: DeadlineClass,
         verification: VerificationPolicy
     )] = [
-        ("midi.send_note", "send_note", .mutating, .short, .none),
-        ("midi.send_chord", "send_chord", .mutating, .short, .none),
+        ("midi.send_note", "send_note", .mutating, .medium, .none),
+        ("midi.send_chord", "send_chord", .mutating, .medium, .none),
         ("midi.send_cc", "send_cc", .mutating, .short, .none),
         ("midi.send_program_change", "send_program_change", .mutating, .short, .none),
         ("midi.send_pitch_bend", "send_pitch_bend", .mutating, .short, .none),
@@ -1155,8 +1155,8 @@ struct OperationRegistryTests {
 
     @Test("MIDI deadlines preserve registry short medium and long tiers")
     func midiDeadlineParity() {
-        #expect(Self.midiCommands.filter { $0.deadline == .short }.count == 14)
-        #expect(Self.midiCommands.filter { $0.deadline == .medium }.map(\.command) == ["play_sequence", "read_selected_region_events"])
+        #expect(Self.midiCommands.filter { $0.deadline == .short }.count == 12)
+        #expect(Self.midiCommands.filter { $0.deadline == .medium }.map(\.command) == ["send_note", "send_chord", "play_sequence", "read_selected_region_events"])
         #expect(Self.midiCommands.filter { $0.deadline == .long }.map(\.command) == ["import_file", "export_track_midi", "read_track_notes"])
 
         for entry in Self.midiCommands {

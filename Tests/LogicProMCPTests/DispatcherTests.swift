@@ -2586,13 +2586,13 @@ actor VerifiedSelectMockChannel: Channel {
 
     let result = await TrackDispatcher.handle(
         command: "rename",
-        params: ["index": .int(0), "name": .string(String(repeating: "A", count: 129))],
+        params: ["index": .int(0), "name": .string(String(repeating: "A", count: TrackDispatcher.maxTrackNameLength + 1))],
         router: router,
         cache: StateCache()
     )
 
     #expect(result.isError!)
-    #expect(dispatcherText(result).contains("128 characters or fewer"))
+    #expect(dispatcherText(result).contains("\(TrackDispatcher.maxTrackNameLength) characters or fewer"))
     #expect(await ax.executedOps.isEmpty)
 }
 
