@@ -23,7 +23,7 @@ struct Issue1618InsertReviewTests {
         private var nextID = 5000
         private var lastSlot: AXUIElement?
 
-        init(rows: [Row], host: (String, String)? = ("13.0", "7801"), secondStripNamed: String? = nil) {
+        init(rows: [Row], host: (String, String)? = (AXLocalePolicy.currentLogicVersion, AXLocalePolicy.currentLogicBuild), secondStripNamed: String? = nil) {
             let app = b.element(900), window = b.element(901), mixer = b.element(902)
             strip = b.element(903)
             strip2 = b.element(904)

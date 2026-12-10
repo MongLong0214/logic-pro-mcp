@@ -469,15 +469,14 @@ extension AccessibilityChannel {
         return names[track] == name && names.filter { $0 == name }.count == 1
     }
 
-    /// The build the trailing row was measured on (Logic Pro 13.0, ko). Any other host, or one whose
-    /// version or build cannot be read, takes the ordinary path: older Logic's short button mounted
-    /// into a different slot.
-    static let trailingRowMeasuredBuild = "7801"
-
+    /// The trailing row is Logic 13's (measured on 13.0 7801, ko); older Logic's short button mounted
+    /// into a different slot. Only the declared Logic is supported, so the row is taken on the declared
+    /// version and build; any other host, or one whose version or build cannot be read, takes the
+    /// ordinary path. A version bump re-qualifies it natively with the rest of the declared surface.
     static func trailingRowHostQualified(_ runtime: AXLogicProElements.Runtime) -> Bool {
         guard let pid = runtime.logicProPID(), let host = runtime.observeHost(pid) else { return false }
         return host.logicVersion == AXLocalePolicy.currentLogicVersion
-            && host.logicBuild == trailingRowMeasuredBuild
+            && host.logicBuild == AXLocalePolicy.currentLogicBuild
     }
 
     private static func pollPluginSlotName(

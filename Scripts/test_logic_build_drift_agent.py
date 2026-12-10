@@ -158,6 +158,27 @@ case("logic-build-drift.py --agent --dry-run --fake-installed shows the plan", d
 inherited = (OBS / "locale_campaign.py").read_text(encoding="utf-8")
 case("a campaign accepts the lock its parent agent holds", "LPM_LIVE_LOCK_INHERITED" in inherited)
 
+# The drift branch is only answered once its pull request exists: the step after the push opens it.
+work = agent.plan(("13.0.1", "7900"), str(HERE.parent))
+names = [step["step"] for step in work["steps"]]
+case("the plan opens the pull request right after the push", names[-2:] == ["push", "pr"], names[-2:])
+pr_step = work["steps"][-1]
+case("the pull request body is a file CI's body check can read",
+     "--body-file" in pr_step["run"] and pr_step["body"].endswith("pr-body.md"), pr_step["run"])
+body = agent.pr_body(['RESULT: PASS {"locale":"en-US"}'], "logic-canon://strings/x/en/y#value", work["branch"])
+case("the pull request body carries every RESULT line and a citation",
+     'RESULT: PASS {"locale":"en-US"}' in body and "logic-canon://strings/x/en/y#value" in body, body)
+
+# "Verified" is said only with all ten locales measured and passing on the declared build.
+nine = ['RESULT: PASS {"locale":"%s"}' % loc for loc in agent.LOCALES[:9]]
+case("nine of ten locales is not full verification", "NOT fully verified: 9/10" in agent.verdict(nine, "13.0.1 (7900)")
+     and agent.LOCALES[9] in agent.verdict(nine, "13.0.1 (7900)"), agent.verdict(nine, "13.0.1 (7900)"))
+held = nine + ['RESULT: HOLD {"locale":"%s"}' % agent.LOCALES[9]]
+case("a HOLD is not a pass", "NOT fully verified" in agent.verdict(held, "13.0.1 (7900)"))
+ten = nine + ['RESULT: PASS {"locale":"%s"}' % agent.LOCALES[9]]
+case("all ten PASS is full verification", agent.verdict(ten, "13.0.1 (7900)").startswith("Logic 13.0.1 (7900) fully verified"))
+case("the pull request body carries the verdict", "NOT fully verified: 9/10" in agent.pr_body(nine, None, "drift/logic-13.0.1-7900"))
+
 if failures:
     for line in failures:
         print(f"FAIL {line}")
