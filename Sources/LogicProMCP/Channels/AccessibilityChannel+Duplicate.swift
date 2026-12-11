@@ -39,6 +39,8 @@ extension AccessibilityChannel {
         let selected: [DuplicateRegionKey]
         /// Full-population evidence: the whole arrangement in view and every layout item read.
         let complete: Bool
+        /// The hidden-track view is read and on: no track is out of the arrangement's view.
+        var hiddenTracksShown: Bool = true
         var regionCount: Int { regions.count }
         var selectedCount: Int { selected.count }
 
@@ -46,8 +48,9 @@ extension AccessibilityChannel {
             self.regions = regions; self.selected = selected; self.complete = complete
         }
 
-        init(from result: RegionEnumerationResult, selected: [SelectedRegionEventListReader.RegionIdentity],
-             runtime: AXHelpers.Runtime) {
+        /// `selectedIndices` are positions in `result.regions`: the selected flag stays on the element
+        /// that carried it, never re-attached by name and span to the first matching row.
+        init(from result: RegionEnumerationResult, selectedIndices: [Int], runtime: AXHelpers.Runtime) {
             let regions = result.regions.map { entry -> DuplicateRegionKey in
                 let position = AXHelpers.getPosition(entry.item, runtime: runtime)
                 let size = AXHelpers.getSize(entry.item, runtime: runtime)
@@ -55,27 +58,31 @@ extension AccessibilityChannel {
                                           endBar: entry.info.endBar,
                                           x: position.map { Double($0.x) } ?? -1, width: size.map { Double($0.width) } ?? -1)
             }
-            // The selection reader walks the same regions in the same order; pair each selected
-            // identity with the next region that matches it, so a selected key carries its frame.
-            var keys: [DuplicateRegionKey] = []
-            var cursor = 0
-            for identity in selected {
-                while cursor < result.regions.count {
-                    let info = result.regions[cursor].info
-                    defer { cursor += 1 }
-                    if info.name == identity.name, info.trackIndex == identity.trackIndex,
-                       info.startBar == identity.startBar, info.endBar == identity.endBar {
-                        keys.append(regions[cursor]); break
-                    }
-                }
-            }
+            let keys = selectedIndices.filter { regions.indices.contains($0) }.map { regions[$0] }
             self.init(
                 regions: regions,
                 selected: keys,
                 // An unread track (-1), span (-1, -1) or frame is not an identity to compare copies by.
-                complete: result.coversWholePopulation && keys.count == selected.count
+                complete: result.coversWholePopulation && keys.count == selectedIndices.count
                     && (regions + keys).allSatisfy(\.isRead)
             )
+            hiddenTracksShown = result.hiddenTracksShown
+        }
+
+        /// Which of `result.regions` are selected, by index. Nil when a selected flag could not be read.
+        static func selectedIndices(in result: RegionEnumerationResult, runtime: AXHelpers.Runtime) -> [Int]? {
+            var indices: [Int] = []
+            for (index, entry) in result.regions.enumerated() {
+                let read: Result<NSNumber?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
+                    entry.item, kAXSelectedAttribute, runtime: runtime)
+                switch read {
+                case .success(.some(let flag)) where flag.boolValue: indices.append(index)
+                case .success: continue
+                case .failure(let error) where error.isDefinitiveAbsence: continue
+                case .failure: return nil
+                }
+            }
+            return indices
         }
     }
 
@@ -143,6 +150,9 @@ extension AccessibilityChannel {
     /// selected. Nil means proceed.
     static func allRegionsGateFailure(before: DuplicateObservation, afterSelectAll: DuplicateObservation?) -> String? {
         guard before.complete else { return "coverage_incomplete_before_select_all" }
+        // All regions means every track's: with hidden tracks not shown, a hidden track's regions are
+        // outside both the count and Select All (#1728 round 2).
+        guard before.hiddenTracksShown else { return "hidden_tracks_not_shown" }
         guard let after = afterSelectAll else { return nil }
         guard after.complete else { return "coverage_incomplete_after_select_all" }
         // Select All changes the selection only: the same regions must be read on both sides of it,
@@ -162,10 +172,13 @@ extension AccessibilityChannel {
     /// The native press, gated on the request still being live at the moment of the press: the
     /// server's deadline cancels this task, and a menu open that swallowed the cancellation must
     /// not be followed by a press (#1728 review, DUP-LATE-PRESS).
-    static func pressIfStillAuthorized(_ item: AXUIElement?, runtime: AXHelpers.Runtime) -> Bool {
+    static func pressIfStillAuthorized(_ item: AXUIElement?, stage: String = "edit_duplicate_press", runtime: AXHelpers.Runtime) -> Bool {
         guard let item, !Task.isCancelled else { return false }
         let enabled: Bool? = AXHelpers.getAttribute(item, kAXEnabledAttribute as String, runtime: runtime)
-        guard enabled == true, !Task.isCancelled else { return false }
+        // The server's deadline and this press choose one winner under the same lock; the task's
+        // cancellation flag alone can still read false after the timeout reply (#1728 round 2).
+        guard enabled == true, !Task.isCancelled,
+              OperationTraceContext.claimDeadlineEffect(stage, rejectTaskCancellationWithoutContext: true) else { return false }
         return AXHelpers.performAction(item, kAXPressAction, runtime: runtime)
     }
 
@@ -178,8 +191,8 @@ extension AccessibilityChannel {
         // cannot be paired with a different read that saw three.
         func observe() -> DuplicateObservation? {
             guard case .success(let result) = enumerateRegionItems(runtime: runtime, requiringCompleteTraversal: true),
-                  let selection = selectedRegionObservation(from: result, runtime: runtime.ax) else { return nil }
-            return DuplicateObservation(from: result, selected: selection.selected, runtime: runtime.ax)
+                  let selected = DuplicateObservation.selectedIndices(in: result, runtime: runtime.ax) else { return nil }
+            return DuplicateObservation(from: result, selectedIndices: selected, runtime: runtime.ax)
         }
         func refuse(_ error: HonestContract.FailureError, _ hint: String, _ more: [String: Any] = [:]) -> ChannelResult {
             .error(HonestContract.encodeStateC(
@@ -198,7 +211,7 @@ extension AccessibilityChannel {
                   await openMenuAndConfirm(edit, runtime: runtime) else { return nil }
             return edit
         }
-        func pressEnabled(_ item: AXUIElement?) -> Bool { pressIfStillAuthorized(item, runtime: runtime.ax) }
+        func pressEnabled(_ item: AXUIElement?, _ stage: String) -> Bool { pressIfStillAuthorized(item, stage: stage, runtime: runtime.ax) }
 
         _ = ProcessUtils.Runtime.production.activateLogicPro()
         guard let before = observe() else {
@@ -213,10 +226,12 @@ extension AccessibilityChannel {
             // "All regions" is a claim about the whole arrangement. When the read cannot cover it
             // (a header or region outside the window, a collapsed stack), nothing is pressed: the
             // count that would verify the copies would be a visible subset.
-            guard allRegionsGateFailure(before: before, afterSelectAll: nil) == nil else {
+            if let gate = allRegionsGateFailure(before: before, afterSelectAll: nil) {
                 return refuse(.readbackUnavailable,
-                              "edit.duplicate all_regions: the arrangement is not completely in view, so the full region count cannot be read; nothing was selected or repeated",
-                              ["regions_visible": before.regionCount, "coverage_complete": false])
+                              gate == "hidden_tracks_not_shown"
+                                  ? "edit.duplicate all_regions: hidden tracks are not shown, so their regions cannot be counted; show hidden tracks (H in the track header legend) and retry; nothing was selected or repeated"
+                                  : "edit.duplicate all_regions: the arrangement is not completely in view, so the full region count cannot be read; nothing was selected or repeated",
+                              ["regions_visible": before.regionCount, "coverage_complete": false, "gate": gate])
             }
             // The request may have expired while it read (the server's deadline cancels this task).
             guard !Task.isCancelled else {
@@ -226,7 +241,7 @@ extension AccessibilityChannel {
             let selectAll = opened ? AXLogicProElements.menuItem(
                 identifier: "selectAll:", inMenuBar: AXLocalePolicy.editMenuBar, runtime: runtime
             ) : nil
-            guard pressEnabled(selectAll) else {
+            guard pressEnabled(selectAll, "edit_duplicate_select_all") else {
                 AXMouseHelper.pressEscape()
                 return refuse(.elementNotFound, "edit.duplicate: Edit > Select > All was not found or not enabled")
             }
@@ -262,7 +277,7 @@ extension AccessibilityChannel {
            await openMenuAndConfirm(repeatItem, runtime: runtime) {
             once = AXLocalePolicy.findMenuItem(under: repeatItem, matching: AXLocalePolicy.editRepeatOnceMenuItem, maxDepth: 2, runtime: runtime.ax)
         }
-        guard pressEnabled(once) else {
+        guard pressEnabled(once, "edit_duplicate_repeat_once") else {
             AXMouseHelper.pressEscape()
             AXMouseHelper.pressEscape()
             let more: [String: Any] = ["repeat_once_item": once == nil ? "absent" : "disabled_or_press_refused",

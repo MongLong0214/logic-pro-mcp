@@ -102,6 +102,11 @@ extension AccessibilityChannel {
         /// `coversWholeArrangement`, the layout-item walk read every child list and role, and every
         /// layout item was classified: the evidence a claim about every region (duplicate
         /// all_regions) needs before it writes.
+        /// #1728 round 2: the Arrange's hidden-track view is read and on, so a hidden track's
+        /// regions are in the population rather than silently out of it. Only a complete-walk read
+        /// sets it.
+        var hiddenTracksShown: Bool = false
+
         var coversWholePopulation: Bool {
             coversWholeArrangement && !layoutTraversalIncomplete && layoutItemsWithUnreadableHelp == 0
         }
@@ -293,6 +298,15 @@ extension AccessibilityChannel {
                 layoutItemsWithUnreadableHelp += 1
                 continue
             }
+            // A population claim cannot classify a layout item with no AXHelp: it may be a region.
+            if requiringCompleteTraversal, case .success(let text) = helpRead, (text ?? "").isEmpty {
+                layoutItemsWithUnreadableHelp += 1
+                continue
+            }
+            if requiringCompleteTraversal, case .failure = helpRead {
+                layoutItemsWithUnreadableHelp += 1
+                continue
+            }
             let help = (try? helpRead.get()) ?? ""
             let isRegion = AXLocalePolicy.regionHelpKeyword.containsAny(in: help)
             guard isRegion else { nonRegionCount += 1; continue }
@@ -337,7 +351,9 @@ extension AccessibilityChannel {
             regionItemsOutsideViewport: regionItemsOutsideViewport,
             trackHeadersWithStackVisibilityGaps: stackVisibilityGaps,
             layoutItemsWithUnreadableHelp: layoutItemsWithUnreadableHelp,
-            layoutTraversalIncomplete: layoutTraversalIncomplete
+            layoutTraversalIncomplete: layoutTraversalIncomplete,
+            hiddenTracksShown: requiringCompleteTraversal && !railIncomplete
+                && AXLogicProElements.hiddenTrackViewRead(headers: headers, in: window, runtime: runtime)?.shown == true
         ))
     }
 

@@ -364,8 +364,7 @@ private final class FailOnce: @unchecked Sendable {
         }
         #expect(result.regions.count == 1)
         #expect(result.coversWholeArrangement, "the viewport rule alone would call this complete")
-        let selection = try #require(AccessibilityChannel.selectedRegionObservation(from: result, runtime: runtime.ax))
-        let observed = Obs(from: result, selected: selection.selected, runtime: runtime.ax)
+        let observed = Obs(from: result, selectedIndices: try #require(Obs.selectedIndices(in: result, runtime: runtime.ax)), runtime: runtime.ax)
         #expect(observed.selectedCount == 1 && observed.regionCount == 1)
         #expect(!observed.complete)
         #expect(AccessibilityChannel.allRegionsGateFailure(before: observed, afterSelectAll: nil) == "coverage_incomplete_before_select_all")
@@ -864,8 +863,7 @@ extension AccessibilityChannel.DuplicateRegionKey {
             Issue.record("enumeration failed"); return
         }
         #expect(!strict.coversWholePopulation)
-        let selection = try #require(AccessibilityChannel.selectedRegionObservation(from: strict, runtime: runtime.ax))
-        let observed = Obs(from: strict, selected: selection.selected, runtime: runtime.ax)
+        let observed = Obs(from: strict, selectedIndices: try #require(Obs.selectedIndices(in: strict, runtime: runtime.ax)), runtime: runtime.ax)
         #expect(AccessibilityChannel.allRegionsGateFailure(before: observed, afterSelectAll: nil) == "coverage_incomplete_before_select_all")
     }
 
@@ -890,6 +888,118 @@ extension AccessibilityChannel.DuplicateRegionKey {
         #expect(!(await task.value))
         #expect(presses.count == 0)
         #expect(AccessibilityChannel.pressIfStillAuthorized(item, runtime: runtime.ax))
+        #expect(presses.count == 1)
+    }
+}
+
+
+@Suite("Issue1692 #1728 round 2 duplicate witnesses") struct Issue1728Round2DuplicateTests {
+    private typealias Obs = AccessibilityChannel.DuplicateObservation
+    private typealias Key = AccessibilityChannel.DuplicateRegionKey
+    private func state(_ r: ChannelResult) -> String? {
+        (try? JSONSerialization.jsonObject(with: Data(r.message.utf8)) as? [String: Any])?["state"] as? String
+    }
+
+    /// One track, one header, and the given layout items in the content group.
+    private func arrange(_ items: [(x: CGFloat, width: CGFloat, help: String?, selected: Bool)])
+        -> (FakeAXRuntimeBuilder, AXUIElement, [AXUIElement]) {
+        let builder = FakeAXRuntimeBuilder()
+        let app = builder.element(5900), window = builder.element(5901), rail = builder.element(5902)
+        let header = builder.element(5903), content = builder.element(5904)
+        builder.setAttribute(app, kAXMainWindowAttribute as String, window)
+        builder.setChildren(window, [rail, content])
+        builder.setAttribute(window, kAXPositionAttribute as String, axPoint(0, 0))
+        builder.setAttribute(window, kAXSizeAttribute as String, axSize(1_200, 400))
+        builder.setAttribute(rail, kAXRoleAttribute as String, kAXGroupRole as String)
+        builder.setAttribute(rail, kAXDescriptionAttribute as String, "Tracks header")
+        builder.setChildren(rail, [header])
+        builder.setAttribute(header, kAXRoleAttribute as String, kAXLayoutItemRole as String)
+        builder.setAttribute(header, kAXPositionAttribute as String, axPoint(0, 100))
+        builder.setAttribute(header, kAXSizeAttribute as String, axSize(200, 40))
+        builder.setAttribute(content, kAXRoleAttribute as String, kAXGroupRole as String)
+        builder.setAttribute(content, kAXDescriptionAttribute as String, "Tracks contents")
+        var elements: [AXUIElement] = []
+        for (i, item) in items.enumerated() {
+            let r = builder.element(5910 + i)
+            builder.setAttribute(r, kAXRoleAttribute as String, kAXLayoutItemRole as String)
+            builder.setAttribute(r, kAXDescriptionAttribute as String, "Piano")
+            if let help = item.help { builder.setAttribute(r, kAXHelpAttribute as String, help) }
+            builder.setAttribute(r, kAXPositionAttribute as String, axPoint(item.x, 108))
+            builder.setAttribute(r, kAXSizeAttribute as String, axSize(item.width, 24))
+            builder.setAttribute(r, kAXSelectedAttribute as String, item.selected)
+            elements.append(r)
+        }
+        builder.setChildren(content, elements)
+        return (builder, app, elements)
+    }
+
+    /// Two Piano regions on one track, both bars 1-1. The second (x 160, width 15) is selected.
+    /// The selected key must carry the second's frame, so its copy is expected at x 175.
+    @Test func theSelectedSourceIsTheElementThatWasSelected() throws {
+        let help = "Region starts at 1 bars and ends at 1 bars, MIDI region."
+        let (builder, app, _) = arrange([(325, 20, help, false), (360, 15, help, true)])
+        let runtime = builder.makeLogicRuntime(appElement: app, attributeValueResultHandler: nil,
+                                               setAttributeHandler: nil, performActionHandler: nil)
+        guard case .success(let result) = AccessibilityChannel.enumerateRegionItems(runtime: runtime, requiringCompleteTraversal: true) else {
+            Issue.record("enumeration failed"); return
+        }
+        let indices = try #require(Obs.selectedIndices(in: result, runtime: runtime.ax))
+        #expect(indices == [1])
+        let observed = Obs(from: result, selectedIndices: indices, runtime: runtime.ax)
+        #expect(observed.selected.map(\.x) == [360])
+        #expect(observed.selected.map(\.width) == [15])
+        let landed = Key(trackIndex: observed.selected[0].trackIndex, startBar: 1, endBar: 1, x: 375, width: 15)
+        let pressed = Obs(regions: observed.regions, selected: observed.selected, complete: true)
+        let verdict = AccessibilityChannel.duplicateVerdict(scope: .selection, before: pressed, pressedWith: pressed,
+            after: Obs(regions: observed.regions + [landed], selected: [], complete: true))
+        #expect(state(verdict) == "A")
+    }
+
+    /// A layout item with no AXHelp cannot be classified, so it may be a region: a population read
+    /// with one is not complete.
+    @Test func aLayoutItemWithNoHelpInvalidatesThePopulation() {
+        let (builder, app, _) = arrange([(240, 100, "Region starts at 1 bars and ends at 2 bars, MIDI region.", true),
+                                         (400, 100, nil, false)])
+        let runtime = builder.makeLogicRuntime(appElement: app, attributeValueResultHandler: nil,
+                                               setAttributeHandler: nil, performActionHandler: nil)
+        guard case .success(let strict) = AccessibilityChannel.enumerateRegionItems(runtime: runtime, requiringCompleteTraversal: true) else {
+            Issue.record("enumeration failed"); return
+        }
+        #expect(strict.layoutItemsWithUnreadableHelp == 1)
+        #expect(!strict.coversWholePopulation)
+    }
+
+    /// With the hidden-track view not shown, all_regions refuses before Select All.
+    @Test func hiddenTracksNotShownRefusesAllRegions() {
+        let r = Key(trackIndex: 0, startBar: 1, endBar: 2, x: 0, width: 100)
+        var before = Obs(regions: [r], selected: [], complete: true)
+        before.hiddenTracksShown = false
+        #expect(AccessibilityChannel.allRegionsGateFailure(before: before, afterSelectAll: nil) == "hidden_tracks_not_shown")
+        before.hiddenTracksShown = true
+        #expect(AccessibilityChannel.allRegionsGateFailure(before: before, afterSelectAll: nil) == nil)
+    }
+
+    /// The deadline wins the race while the worker's cancellation flag is still false: the press
+    /// claims the deadline effect and loses, so nothing is pressed.
+    @Test func aDeadlineThatWonBeforeThePressStopsIt() {
+        final class Presses: @unchecked Sendable { var count = 0 }
+        let presses = Presses()
+        let builder = FakeAXRuntimeBuilder()
+        let item = builder.element(6900)
+        builder.setAttribute(item, kAXEnabledAttribute as String, true)
+        let runtime = builder.makeLogicRuntime(appElement: item, attributeValueResultHandler: nil, setAttributeHandler: nil,
+                                               performActionHandler: { _, _ in presses.count += 1; return true })
+        let lost = OperationTraceContext(claimDeadlineEffect: { _ in false })
+        let pressed = OperationTraceContext.$current.withValue(lost) {
+            AccessibilityChannel.pressIfStillAuthorized(item, stage: "edit_duplicate_select_all", runtime: runtime.ax)
+        }
+        #expect(!Task.isCancelled)
+        #expect(!pressed)
+        #expect(presses.count == 0)
+        let won = OperationTraceContext(claimDeadlineEffect: { _ in true })
+        #expect(OperationTraceContext.$current.withValue(won) {
+            AccessibilityChannel.pressIfStillAuthorized(item, stage: "edit_duplicate_repeat_once", runtime: runtime.ax)
+        })
         #expect(presses.count == 1)
     }
 }
