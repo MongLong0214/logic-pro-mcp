@@ -50,6 +50,10 @@
     {
       "what": "record_sequence at bar 999999, 120 bpm, ko",
       "result": "the SMF delta past 28 bits came back as a region from bar 1 to bar 2, not bar 1000000"
+    },
+    {
+      "what": "both caps as project time, 4/4",
+      "result": "21600 bars at 120 bpm and 43200 bars at 240 bpm are each 43200 seconds, 12 hours"
     }
   ],
   "conclusion": "The playhead stops at the project end, and the project end stops at 12 hours of project time whatever the regions say: bar 21601 at 120 bpm and bar 43201 at 240 bpm in 4/4. The bound 43201 is the highest bar observed reached; a request Logic clamps answers State B with the observed bar. record_sequence refuses an SMF tick past 28 bits instead of writing a file Logic misreads.",
