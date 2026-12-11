@@ -21,9 +21,12 @@ let processInspectionUnavailableInSandbox: ConditionTrait = .disabled(
     "This sandbox traps LaunchServices process inspection; the behaviour remains live qualification."
 )
 /// Real-CoreMIDI tests take the machine-wide virtual MIDI ownership locks, which a running
-/// server needs, so they run only when `LPM_REAL_COREMIDI=1` is set.
+/// server needs, so they run only when `LPM_REAL_COREMIDI=1` is set or in release-qualify's live
+/// release lane (`LOGIC_PRO_MCP_RUN_LIVE_QA=1`), which lists them in Tests/not-run-on-hosted.json.
 let coreMIDIUnavailableInSandbox: ConditionTrait = .enabled(
-    if: !restrictedSandboxActive && ProcessInfo.processInfo.environment["LPM_REAL_COREMIDI"] == "1",
+    if: !restrictedSandboxActive
+        && (ProcessInfo.processInfo.environment["LPM_REAL_COREMIDI"] == "1"
+            || ProcessInfo.processInfo.environment["LOGIC_PRO_MCP_RUN_LIVE_QA"] == "1"),
     "Real CoreMIDI runs only with LPM_REAL_COREMIDI=1 outside a CoreMIDI-denying sandbox."
 )
 
