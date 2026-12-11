@@ -100,7 +100,7 @@
     "index/nib.tsv": "cfa538478c6a0197d838e2629612e14ec1706fd42e09252351619754c7b2d59c",
     "index/nib.values.tsv": "81c2945e23ef803ec6c80a4b3b1dab6f4d4d7f16554dc07956accb89e667190f",
     "index/niblabels.tsv": "251168083f649fd298772378849247cf221a639aec6401e20978049c1cef2748",
-    "index/niblabels.values.tsv": "4b7d6e8b72c5e87435fd04b258ea7fbc5614ea55e08164bdd6a6ad7bec9cdbe5",
+    "index/niblabels.values.tsv": "6f01474a64c1308b42b6c08f10d82a4de34b7e585410ed20e8152a54f97c162c",
     "index/nibstrings.tsv": "df904b8e1c3af6a214b56855087b56178d9ad8f93957c0243ac290dc042a3719",
     "index/nibstrings.values.tsv": "9503f7bbc1361064fd5a312e8534feb0d63295adfcbbdfbc9459abc756054e20",
     "index/plugin_names.tsv": "f6d22385cbe42b4e2736a1dbb2637ad10ee67b8bce79578969a473ccc3b6ec93",
@@ -110,11 +110,11 @@
     "index/quickhelp.tsv": "c7137fa138879937177d7a89744a05e3de1156887d4e51a931cafa9744e23782",
     "index/quickhelp.values.tsv": "18da060c54573058ee84930f8ab38360416a74863f07ba27ce73aa6b2ad3cd79",
     "index/strings.tsv": "ea7e5b0d6e91a9b8063e5111a0f82a7ffb1281eb0350e1e93bc0e9a8e8f1854f",
-    "index/strings.values.tsv": "8bf99cda8ddbc6100b66412548ea9450ab7837fcaf8d69d54ba74f74c107edb1",
+    "index/strings.values.tsv": "da478e35bb83ae140d33d4a50ecfe37995a5e179cc787ebfb2c8f9e863c111c3",
     "index/stringsdict.tsv": "538081502dfdd84fb916e331a08b1682b64807cdbc2adbfe6faf9c70a983a511",
     "index/stringsdict.values.tsv": "81c2945e23ef803ec6c80a4b3b1dab6f4d4d7f16554dc07956accb89e667190f",
     "ledger/casefold.tsv": "e8894a1bff460957ff086118993372c23eeca8119e1d06a6e7445ddde112439e",
-    "ledger/presence.tsv": "93fc17fff14707459e1a1d8b4114875aca32f908301b9547505cee04391abd48"
+    "ledger/presence.tsv": "69f85c05f3f0c660ade8e8020b70d9c03a68479fc76e5e9f61a0b5d74d39c01a"
   },
   "extractor_version": 3,
   "ledger_casefold_entries": {
@@ -168,12 +168,12 @@
       "-": 94,
       "de": 75,
       "en": 82,
-      "es": 75,
-      "fr": 84,
-      "it": 81,
+      "es": 79,
+      "fr": 85,
+      "it": 82,
       "ja": 103,
       "ko": 105,
-      "pt": 77,
+      "pt": 79,
       "zh_CN": 94,
       "zh_TW": 89
     },
@@ -189,8 +189,8 @@
     "quickhelp": {
       "de": 313,
       "en": 328,
-      "es": 312,
-      "fr": 260,
+      "es": 317,
+      "fr": 261,
       "it": 328,
       "ja": 366,
       "ko": 372,
@@ -202,12 +202,12 @@
       "-": 3,
       "de": 851,
       "en": 829,
-      "es": 824,
-      "fr": 820,
-      "it": 831,
+      "es": 835,
+      "fr": 822,
+      "it": 832,
       "ja": 818,
       "ko": 844,
-      "pt": 843,
+      "pt": 847,
       "zh_CN": 788,
       "zh_TW": 795
     }
@@ -299,7 +299,7 @@
         "zh_TW": 9.9884e-08
       },
       "cited_rows": 39,
-      "cited_values": 465,
+      "cited_values": 468,
       "corpus_digest": "402519289fbb19a58559bbda67650fbebd24b33b2dc9b67901feb85dac0e7d01",
       "english_equal_rows_in_translated_units": {
         "de": 174,
@@ -846,7 +846,7 @@
         "zh_TW": 1.1653407e-05
       },
       "cited_rows": 7806,
-      "cited_values": 4975,
+      "cited_values": 4985,
       "corpus_digest": "be163333a326c4ef3d9e1b4923e399cc1fcf01fd04652a26f3b849a6d8a7c641",
       "english_equal_rows_in_translated_units": {
         "de": 4748,
