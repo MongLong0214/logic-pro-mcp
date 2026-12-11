@@ -20,7 +20,9 @@ enum SessionOrganizePlanner {
     }
 
     /// Group color as a semantic name. Not a Logic palette index: no track color can be written
-    /// or read back on Logic 13 (#1686).
+    /// or read back on Logic 13 (#1686). Logic's own color command, which this plan does not drive:
+    /// logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Assign%20Track%20Color%E2%80%A6#value
+    /// canonical: "Assign Track Color…"
     static let groupColor: [Group: String] = [
         .vocals: "red", .drums: "yellow", .bass: "purple", .guitars: "orange",
         .keys: "green", .orchestral: "brown", .synths: "blue", .fx: "gray",
