@@ -382,6 +382,12 @@ enum SemanticOracleTable {
         .transportFastForward:
             "send-only — routes to [.cgEvent] alone exactly like rewind (#1092); the "
             + "Forward keystroke is echo-less, so no State A exists",
+        .transportRewindContinuous:
+            "send-only — the MCU Rewind button (#1692); Logic keeps winding until a stop, so "
+            + "the press has no end position to read back and no State A to verify",
+        .transportFastForwardContinuous:
+            "send-only — the MCU Forward button (#1692); winding continues until a stop, "
+            + "so like rewind_continuous no State A exists",
         .navigateZoomToFit:
             "send-only — routes to [.midiKeyCommands, .cgEvent]; both fire a blind key "
             + "command (CC 46 / key Z) with no arrange-zoom read-back, so the op is honestly "

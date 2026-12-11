@@ -3305,7 +3305,8 @@ private func liveRows(_ rows: [(String?, Bool?)]) -> @Sendable () -> [AXLogicPro
         ("join", "edit.join"),
         ("bounce_in_place", "edit.bounce_in_place"),
         ("normalize", "edit.normalize"),
-        ("duplicate", "edit.duplicate"),
+        // #1692: duplicate routes to Accessibility (Edit > Repeat > Once) with a named scope; see
+        // Issue1692EditTransportContractTests.
     ]
 
     for testCase in cases {
@@ -3324,7 +3325,7 @@ private func liveRows(_ rows: [(String?, Bool?)]) -> @Sendable () -> [AXLogicPro
         #expect(!result.isError!, "Expected \(testCase.command) to succeed")
         let ops = await keyCmd.executedOps
         #expect(ops.count == 1)
-        #expect(ops[0].0 == testCase.operation)
+        #expect(ops.first?.0 == testCase.operation)
     }
 }
 
@@ -5316,4 +5317,250 @@ private actor TransportStateSequenceChannel: Channel {
         command: "play", params: [:], router: router, cache: cache,
         sleep: { _ in }, dialogPresent: { flag.up })
     #expect(!dispatcherText(after).contains("preflight_blocking_dialog"))
+}
+
+// MARK: - #1692 stop after a continuous wind
+
+/// A live read as the AX channel reports it. `tick` nil gives a bar.beat-only readback, which
+/// cannot prove the playhead held still.
+private func windTransportJSON(isPlaying: Bool, isRecording: Bool, bar: Int, beat: Int, tick: Int? = 1,
+                               tempo: Double = 120) -> String {
+    let value = tick.map { "\(bar).\(beat).1.\($0)" } ?? "\(bar).\(beat)"
+    let components = tick == nil ? #"["bar","beat"]"# : #"["bar","beat","subdivision","tick"]"#
+    return """
+    {"isPlaying":\(isPlaying),"isRecording":\(isRecording),"tempo":\(tempo),"position":"\(value)","positionReadback":{"value":"\(value)","observedComponents":\(components)},"timePosition":"00:00:00.000","sampleRate":44100,"isCycleEnabled":false,"isMetronomeEnabled":false,"lastUpdated":"2026-06-19T02:17:42.000Z"}
+    """
+}
+
+/// The MCU Stop stops the wind at bar 14. The ordinary Stop (keypad 0) would jump a stopped
+/// playhead to bar 1, so during a wind stop it is never pressed. The receipt lists the presses sent.
+@Test func testStopAfterAWindPressesOnlyTheMCUStop() async throws {
+    let router = ChannelRouter()
+    let ax = TransportStateSequenceChannel(id: .accessibility, states: [
+        windTransportJSON(isPlaying: false, isRecording: false, bar: 14, beat: 2),
+        windTransportJSON(isPlaying: false, isRecording: false, bar: 14, beat: 3),
+        windTransportJSON(isPlaying: false, isRecording: false, bar: 14, beat: 3),
+    ], mutationResults: [:])
+    let mcu = MockChannel(id: .mcu, successEnvelope: #"{"state":"B","success":true,"mcu_press_sent":true,"mcu_release_sent":true}"#)
+    let cgEvent = MockChannel(id: .cgEvent)
+    await router.register(ax); await router.register(mcu); await router.register(cgEvent)
+    let wind = TransportWindState()
+    await wind.started()
+
+    let result = await TransportDispatcher.handle(command: "stop", params: [:], router: router, cache: StateCache(),
+                                                  sleep: { _ in }, windState: wind)
+    let json = try #require(try sharedParseJSON(dispatcherText(result)) as? [String: Any])
+    #expect(json["state"] as? String == "A")
+    #expect(json["position_held"] as? String == "14.3.1.1")
+    #expect(try #require(json["mcu_press_sent"] as? Bool))
+    #expect(try #require(json["mcu_release_sent"] as? Bool))
+    #expect(!(try #require(json["ordinary_stop_sent"] as? Bool)))
+    #expect(json["mcu_stop_sent"] == nil && json["transport_stop_sent"] == nil)
+    #expect(await mcu.executedOps.map(\.0) == ["transport.stop_wind"])
+    #expect(await cgEvent.executedOps.isEmpty)
+    #expect(!(await wind.isActive()))
+}
+
+/// The playhead still moves after the MCU Stop: State B, the wind stays pending, and no ordinary
+/// Stop is pressed.
+@Test func testAWindStillMovingAfterTheMCUStopPressesNothingMore() async throws {
+    let router = ChannelRouter()
+    let ax = TransportStateSequenceChannel(id: .accessibility, states: [
+        windTransportJSON(isPlaying: false, isRecording: false, bar: 14, beat: 3),
+        windTransportJSON(isPlaying: false, isRecording: false, bar: 15, beat: 2),
+        windTransportJSON(isPlaying: false, isRecording: false, bar: 15, beat: 4),
+    ], mutationResults: [:])
+    let mcu = MockChannel(id: .mcu, successEnvelope: #"{"state":"B","success":true,"mcu_press_sent":true,"mcu_release_sent":true}"#)
+    let cgEvent = MockChannel(id: .cgEvent)
+    await router.register(ax); await router.register(mcu); await router.register(cgEvent)
+    let wind = TransportWindState()
+    await wind.started()
+
+    let result = await TransportDispatcher.handle(command: "stop", params: [:], router: router, cache: StateCache(),
+                                                  sleep: { _ in }, windState: wind)
+    let json = try #require(try sharedParseJSON(dispatcherText(result)) as? [String: Any])
+    #expect(json["state"] as? String == "B")
+    #expect(json["stillness"] as? String == "moving")
+    #expect(!(try #require(json["ordinary_stop_sent"] as? Bool)))
+    #expect(await mcu.executedOps.map(\.0) == ["transport.stop_wind"])
+    #expect(await cgEvent.executedOps.isEmpty)
+    #expect(await wind.isActive())
+}
+
+/// #1728 review WIND-SECOND-STOP: the MCU Stop settles during the sample pair (14.3 then parked at
+/// 14.4). No second press follows, so the playhead is not jumped to bar 1; the stop stays
+/// unverified (State B) with the wind pending.
+@Test func testAnMCUStopThatSettlesDuringTheSamplesPressesNothingMore() async throws {
+    let router = ChannelRouter()
+    let ax = TransportStateSequenceChannel(id: .accessibility, states: [
+        windTransportJSON(isPlaying: false, isRecording: false, bar: 14, beat: 1),
+        windTransportJSON(isPlaying: false, isRecording: false, bar: 14, beat: 3),
+        windTransportJSON(isPlaying: false, isRecording: false, bar: 14, beat: 4),
+    ], mutationResults: [:])
+    let mcu = MockChannel(id: .mcu, successEnvelope: #"{"state":"B","success":true,"mcu_press_sent":true,"mcu_release_sent":true}"#)
+    let cgEvent = MockChannel(id: .cgEvent)
+    await router.register(ax); await router.register(mcu); await router.register(cgEvent)
+    let wind = TransportWindState()
+    await wind.started()
+    let result = await TransportDispatcher.handle(command: "stop", params: [:], router: router, cache: StateCache(),
+                                                  sleep: { _ in }, windState: wind)
+    let json = try #require(try sharedParseJSON(dispatcherText(result)) as? [String: Any])
+    #expect(json["state"] as? String == "B")
+    #expect(json["position_held"] as? String == "14.4.1.1")
+    #expect(!(try #require(json["ordinary_stop_sent"] as? Bool)))
+    #expect(await mcu.executedOps.map(\.0) == ["transport.stop_wind"])
+    #expect(await cgEvent.executedOps.isEmpty)
+    #expect(await wind.isActive())
+}
+
+/// #1728 review WIND-STALE-STATE: a wind flag left pending, then normal playback freshly observed.
+/// Stop takes the ordinary route (no MCU wind stop), and its verified stop clears the flag.
+@Test func testAStaleWindFlagDoesNotBlockAnOrdinaryPlaybackStop() async throws {
+    let router = ChannelRouter()
+    let ax = TransportStateSequenceChannel(id: .accessibility, states: [
+        windTransportJSON(isPlaying: true, isRecording: false, bar: 3, beat: 1),
+        windTransportJSON(isPlaying: false, isRecording: false, bar: 3, beat: 2),
+    ], mutationResults: [:])
+    let mcu = MockChannel(id: .mcu, successEnvelope: #"{"state":"B","success":true,"mcu_press_sent":true,"mcu_release_sent":true}"#)
+    let cgEvent = MockChannel(id: .cgEvent)
+    await router.register(ax); await router.register(mcu); await router.register(cgEvent)
+    let wind = TransportWindState()
+    await wind.started()
+    let result = await TransportDispatcher.handle(command: "stop", params: [:], router: router, cache: StateCache(),
+                                                  sleep: { _ in }, windState: wind)
+    let json = try #require(try sharedParseJSON(dispatcherText(result)) as? [String: Any])
+    #expect(json["state"] as? String == "A")
+    #expect(json["wind_was_active"] == nil)
+    #expect(await cgEvent.executedOps.map(\.0) == ["transport.stop"])
+    #expect(await mcu.executedOps.isEmpty)
+    #expect(!(await wind.isActive()))
+}
+
+/// Logic's default display reads bar.beat only. Over a gap longer than one beat at the tempo read
+/// on its own, equal bar.beat proves stillness (a moving transport advances a beat per beat), and
+/// the gap must actually pass.
+@Test func testABarBeatReadbackProvesStillnessOverMoreThanOneBeat() async throws {
+    let router = ChannelRouter()
+    let ax = TransportStateSequenceChannel(id: .accessibility, states: [
+        windTransportJSON(isPlaying: false, isRecording: false, bar: 14, beat: 3, tick: nil),
+    ], mutationResults: ["transport.get_tempo": .success(#"{"tempo":120}"#)])
+    let mcu = MockChannel(id: .mcu, successEnvelope: #"{"state":"B","success":true,"mcu_press_sent":true}"#)
+    let cgEvent = MockChannel(id: .cgEvent)
+    await router.register(ax); await router.register(mcu); await router.register(cgEvent)
+    let wind = TransportWindState()
+    await wind.started()
+    final class Slept: @unchecked Sendable { var ns: [UInt64] = [] }
+    let slept = Slept()
+    let result = await TransportDispatcher.handle(command: "stop", params: [:], router: router, cache: StateCache(),
+                                                  sleep: { slept.ns.append($0); try? await Task.sleep(nanoseconds: $0) },
+                                                  windState: wind)
+    let json = try #require(try sharedParseJSON(dispatcherText(result)) as? [String: Any])
+    #expect(json["state"] as? String == "A")
+    #expect(slept.ns.contains { $0 > 500_000_000 }, "the gap must exceed one 500 ms beat at 120 BPM")
+    #expect(await cgEvent.executedOps.isEmpty)
+    #expect(!(await wind.isActive()))
+}
+
+/// #1728 review: 20 BPM with the default bar.beat display. A beat lasts 3 s; the gap (3.75 s)
+/// resolves it, so a stop that holds is verified instead of staying pending.
+@Test func testAWindStopAt20BPMIsVerifiedOnBarBeat() async throws {
+    let router = ChannelRouter()
+    let ax = TransportStateSequenceChannel(id: .accessibility, states: [
+        windTransportJSON(isPlaying: false, isRecording: false, bar: 3, beat: 2, tick: nil, tempo: 20),
+    ], mutationResults: ["transport.get_tempo": .success(#"{"tempo":20}"#)])
+    let cgEvent = MockChannel(id: .cgEvent)
+    await router.register(ax); await router.register(MockChannel(id: .mcu, successEnvelope: #"{"state":"B","success":true,"mcu_press_sent":true}"#)); await router.register(cgEvent)
+    let wind = TransportWindState()
+    await wind.started()
+    let result = await TransportDispatcher.handle(command: "stop", params: [:], router: router, cache: StateCache(),
+                                                  sleep: { try? await Task.sleep(nanoseconds: $0) }, windState: wind)
+    let json = try #require(try sharedParseJSON(dispatcherText(result)) as? [String: Any])
+    #expect(json["state"] as? String == "A")
+    #expect(await cgEvent.executedOps.isEmpty)
+    #expect(!(await wind.isActive()))
+}
+
+/// #1715 review: the state's own tempo (120 here) is the model default when the tempo read fails.
+/// With no tempo read on its own, equal bar.beat readings prove nothing: the wind stays pending.
+@Test func testAnUnreadTempoKeepsACoarseWindStopPending() async throws {
+    let router = ChannelRouter()
+    let ax = TransportStateSequenceChannel(id: .accessibility, states: [
+        windTransportJSON(isPlaying: false, isRecording: false, bar: 14, beat: 3, tick: nil, tempo: 120),
+    ], mutationResults: ["transport.get_tempo": .error("tempo not shown")])
+    let mcu = MockChannel(id: .mcu, successEnvelope: #"{"state":"B","success":true,"mcu_press_sent":true}"#)
+    let cgEvent = MockChannel(id: .cgEvent)
+    await router.register(ax); await router.register(mcu); await router.register(cgEvent)
+    let wind = TransportWindState()
+    await wind.started()
+    let result = await TransportDispatcher.handle(command: "stop", params: [:], router: router, cache: StateCache(),
+                                                  sleep: { _ in }, windState: wind)
+    let json = try #require(try sharedParseJSON(dispatcherText(result)) as? [String: Any])
+    #expect(json["state"] as? String == "B")
+    #expect(json["stillness"] as? String == "unproven")
+    #expect(await wind.isActive())
+}
+
+/// A tempo that was read, but a sleep that returned at once (a cancelled task), is not a beat.
+@Test func testACoarseStillnessNeedsTheGapToHaveActuallyPassed() async throws {
+    let router = ChannelRouter()
+    let ax = TransportStateSequenceChannel(id: .accessibility, states: [
+        windTransportJSON(isPlaying: false, isRecording: false, bar: 14, beat: 3, tick: nil),
+    ], mutationResults: ["transport.get_tempo": .success(#"{"tempo":120}"#)])
+    await router.register(ax); await router.register(MockChannel(id: .mcu, successEnvelope: #"{"state":"B","success":true,"mcu_press_sent":true}"#)); await router.register(MockChannel(id: .cgEvent))
+    let wind = TransportWindState()
+    await wind.started()
+    let result = await TransportDispatcher.handle(command: "stop", params: [:], router: router, cache: StateCache(),
+                                                  sleep: { _ in }, windState: wind)
+    let json = try #require(try sharedParseJSON(dispatcherText(result)) as? [String: Any])
+    #expect(json["state"] as? String == "B")
+    #expect(await wind.isActive())
+}
+
+/// Equal bar.beat readings over a gap shorter than a beat (10 BPM: 6 s) do not prove the playhead
+/// held: no second press, the wind stays pending, and the next stop writes again instead of
+/// answering "already stopped".
+@Test func testAStopWithoutTickResolutionKeepsTheWindForTheNextStop() async throws {
+    let router = ChannelRouter()
+    let ax = TransportStateSequenceChannel(id: .accessibility, states: [
+        windTransportJSON(isPlaying: false, isRecording: false, bar: 16, beat: 2, tick: nil, tempo: 10),
+    ], mutationResults: ["transport.get_tempo": .success(#"{"tempo":10}"#)])
+    let mcu = MockChannel(id: .mcu, successEnvelope: #"{"state":"B","success":true,"mcu_press_sent":true}"#)
+    let cgEvent = MockChannel(id: .cgEvent)
+    await router.register(ax); await router.register(mcu); await router.register(cgEvent)
+    let wind = TransportWindState()
+    await wind.started()
+
+    let first = await TransportDispatcher.handle(command: "stop", params: [:], router: router, cache: StateCache(),
+                                                 sleep: { try? await Task.sleep(nanoseconds: $0) }, windState: wind)
+    let firstJSON = try #require(try sharedParseJSON(dispatcherText(first)) as? [String: Any])
+    #expect(firstJSON["state"] as? String == "B")
+    #expect(firstJSON["stillness"] as? String == "unproven")
+    #expect(await wind.isActive())
+    #expect(await cgEvent.executedOps.isEmpty)
+
+    let second = await TransportDispatcher.handle(command: "stop", params: [:], router: router, cache: StateCache(),
+                                                  sleep: { _ in }, windState: wind)
+    let secondJSON = try #require(try sharedParseJSON(dispatcherText(second)) as? [String: Any])
+    #expect(secondJSON["unchanged"] == nil)
+    #expect(await mcu.executedOps.map(\.0) == ["transport.stop_wind", "transport.stop_wind"])
+}
+
+/// A second sample with Play on is not a stop, even when the position strings agree.
+@Test func testStopAfterAWindRefusesASecondSampleThatPlays() async throws {
+    let router = ChannelRouter()
+    let ax = TransportStateSequenceChannel(id: .accessibility, states: [
+        windTransportJSON(isPlaying: false, isRecording: false, bar: 18, beat: 1),
+        windTransportJSON(isPlaying: false, isRecording: false, bar: 18, beat: 1),
+        windTransportJSON(isPlaying: true, isRecording: false, bar: 18, beat: 1),
+    ], mutationResults: [:])
+    let mcu = MockChannel(id: .mcu, successEnvelope: #"{"state":"B","success":true,"mcu_press_sent":true}"#)
+    let cgEvent = MockChannel(id: .cgEvent)
+    await router.register(ax); await router.register(mcu); await router.register(cgEvent)
+    let wind = TransportWindState()
+    await wind.started()
+    let result = await TransportDispatcher.handle(command: "stop", params: [:], router: router, cache: StateCache(),
+                                                  sleep: { _ in }, windState: wind)
+    let json = try #require(try sharedParseJSON(dispatcherText(result)) as? [String: Any])
+    #expect(json["state"] as? String == "B")
+    #expect(await wind.isActive())
 }
