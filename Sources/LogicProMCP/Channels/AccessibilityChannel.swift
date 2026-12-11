@@ -2011,6 +2011,15 @@ actor AccessibilityChannel: Channel {
         case "edit.quantize":
             return await AccessibilityChannel.quantizeSelectedRegions(params: params, runtime: runtime.logicRuntime)
 
+        case "edit.duplicate":
+            guard let scope = AccessibilityChannel.DuplicateScope(rawValue: params["scope"] ?? "selection") else {
+                return .error(HonestContract.encodeStateC(
+                    error: .invalidParams,
+                    hint: "edit.duplicate 'scope' must be selection"
+                ))
+            }
+            return await AccessibilityChannel.defaultDuplicateRegions(scope: scope, runtime: runtime.logicRuntime)
+
         case "edit.undo":
             return await AccessibilityChannel.defaultUndoOrRedo(redo: false)
         case "edit.redo":

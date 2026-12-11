@@ -22,7 +22,6 @@ struct EditDispatcher: OperationTraceDispatching {
         "join": .regular("edit.join"),
         "bounce_in_place": .regular("edit.bounce_in_place"),
         "normalize": .regular("edit.normalize"),
-        "duplicate": .regular("edit.duplicate"),
         "toggle_step_input": .regular("edit.toggle_step_input"),
         // #575: the only region verb this tool carries. It is a SELECTION-relative edit, exactly
         // like cut/split/join above — the caller does not name a region, Logic's selection does —
@@ -45,6 +44,9 @@ struct EditDispatcher: OperationTraceDispatching {
             move_to_playhead, rename_region. \
             Params by command: \
             quantize -> { value: String } ("1/4", "1/8", "1/16", etc.); \
+            duplicate -> { scope?: "selection" } (default selection) repeats the selected \
+            regions once with Edit > Repeat > Once. State A \
+            only when the fully visible arrangement grew by exactly the number repeated; \
             move_to_playhead -> {} moves the SELECTED region to the playhead and verifies it: \
             State A only when the same region (same name, same track) is selected after the move \
             and its start bar landed on the playhead within one bar; State B when the readback is \
@@ -81,13 +83,28 @@ struct EditDispatcher: OperationTraceDispatching {
     ) async -> CallTool.Result {
         switch command {
         case "undo", "redo", "cut", "copy", "paste", "delete", "select_all", "split", "join",
-             "bounce_in_place", "normalize", "duplicate", "toggle_step_input", "move_to_playhead":
+             "bounce_in_place", "normalize", "toggle_step_input", "move_to_playhead":
             guard let route = routedCommands[command] else {
                 return toolTextResult("Internal edit route missing for \(command)", isError: true)
             }
             let traceID = await startTraceIfEnabled(command: command)
             let result = await routeEditCommand(route, router: router, traceID: traceID)
             return await finalizeTrace(result, traceID: traceID)
+
+        case "duplicate":
+            // #1692: the scope is named. Omitted means the selection, which is what duplicate did.
+            var scope = AccessibilityChannel.DuplicateScope.selection.rawValue
+            if let supplied = params["scope"] {
+                guard case .string(let raw) = supplied, AccessibilityChannel.DuplicateScope(rawValue: raw) != nil else {
+                    return toolInvalidParamsResult("duplicate 'scope' must be \"selection\"")
+                }
+                scope = raw
+            }
+            let traceID = await startTraceIfEnabled(command: command)
+            let result = await withWriteBoundaryArmed(traceID) {
+                await router.route(operation: "edit.duplicate", params: ["scope": scope])
+            }
+            return await finalizeTrace(toolTextResultTreatingUnverifiedAsError(result), traceID: traceID)
 
         case "quantize":
             var requestedGrid: String?

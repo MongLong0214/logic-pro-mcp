@@ -891,7 +891,7 @@ enum OperationRegistry {
         (.editQuantize, "quantize", .defaultInstall, .none, ["grid", "value"]),
         (.editBounceInPlace, "bounce_in_place", .defaultInstall, .none, []),
         (.editNormalize, "normalize", .requiresKeyBinding, .none, []),
-        (.editDuplicate, "duplicate", .requiresKeyBinding, .none, []),
+        (.editDuplicate, "duplicate", .defaultInstall, .readbackRequired, ["scope"]),
         (.editToggleStepInput, "toggle_step_input", .requiresKeyBinding, .none, []),
         // #575: implemented since v3.1.3 and reachable from nothing until now. Verification is
         // required because the channel actually performs it — it re-reads the selected region and

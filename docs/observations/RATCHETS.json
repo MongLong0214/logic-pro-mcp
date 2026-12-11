@@ -26,6 +26,8 @@
         "cycleRangeEnd",
         "cycleRangeStart",
         "deleteTracksPrimaryButton",
+        "editRepeatMenuItem",
+        "editRepeatOnceMenuItem",
         "eventListColumnChannel",
         "eventListColumnL",
         "eventListColumnLength",
@@ -140,6 +142,8 @@
         "cycleRangeEnd",
         "cycleRangeStart",
         "deleteTracksPrimaryButton",
+        "editRepeatMenuItem",
+        "editRepeatOnceMenuItem",
         "eventListColumnChannel",
         "eventListColumnL",
         "eventListColumnLength",
@@ -256,6 +260,8 @@
         "cycleRangeEnd",
         "cycleRangeStart",
         "deleteTracksPrimaryButton",
+        "editRepeatMenuItem",
+        "editRepeatOnceMenuItem",
         "eventListColumnChannel",
         "eventListColumnL",
         "eventListColumnLength",
@@ -364,6 +370,8 @@
         "cycleRangeEnd",
         "cycleRangeStart",
         "deleteTracksPrimaryButton",
+        "editRepeatMenuItem",
+        "editRepeatOnceMenuItem",
         "eventListColumnChannel",
         "eventListColumnL",
         "eventListColumnLength",
@@ -481,6 +489,8 @@
         "cycleRangeLabel",
         "cycleRangeStart",
         "deleteTracksPrimaryButton",
+        "editRepeatMenuItem",
+        "editRepeatOnceMenuItem",
         "eventListColumnChannel",
         "eventListColumnL",
         "eventListColumnLength",
@@ -594,6 +604,8 @@
         "cycleRangeEnd",
         "cycleRangeStart",
         "deleteTracksPrimaryButton",
+        "editRepeatMenuItem",
+        "editRepeatOnceMenuItem",
         "eventListColumnChannel",
         "eventListColumnL",
         "eventListColumnLength",
@@ -699,6 +711,8 @@
         "cycleRangeEnd",
         "cycleRangeStart",
         "deleteTracksPrimaryButton",
+        "editRepeatMenuItem",
+        "editRepeatOnceMenuItem",
         "eventListColumnChannel",
         "eventListColumnL",
         "eventListColumnLength",
@@ -793,6 +807,8 @@
         "cycleRangeEnd",
         "cycleRangeStart",
         "deleteTracksPrimaryButton",
+        "editRepeatMenuItem",
+        "editRepeatOnceMenuItem",
         "eventListColumnChannel",
         "eventListColumnL",
         "eventListColumnLength",
@@ -932,6 +948,8 @@
         "cycleRangeEnd",
         "cycleRangeStart",
         "deleteTracksPrimaryButton",
+        "editRepeatMenuItem",
+        "editRepeatOnceMenuItem",
         "eventListColumnChannel",
         "eventListColumnL",
         "eventListColumnLength",
@@ -1035,6 +1053,8 @@
         "cycleRangeEnd",
         "cycleRangeStart",
         "deleteTracksPrimaryButton",
+        "editRepeatMenuItem",
+        "editRepeatOnceMenuItem",
         "eventListColumnChannel",
         "eventListColumnL",
         "eventListColumnLength",
@@ -1956,6 +1976,8 @@
       "reason": "#1687: the track stack labels (Create Track Stack…, Flatten Stack, the sheet's Folder/Summing Stack radios, the Mixer Track Stack switch) are derived from Apple's rows for all ten locales; live use was read on Logic 13.0 (7801) in ko-KR, en and de-DE on 2026-12-11 (German menu draws U+0020 before the ellipsis), while the locale campaign that writes measured cells has not run for them.",
       "members": [
         "createTrackStackMenuItem",
+        "editRepeatMenuItem",
+        "editRepeatOnceMenuItem",
         "flattenStackMenuItem",
         "folderStackRadio",
         "mixerTrackStackSwitch",
@@ -1967,6 +1989,8 @@
       "reason": "#1687: the track stack labels (Create Track Stack…, Flatten Stack, the sheet's Folder/Summing Stack radios, the Mixer Track Stack switch) are derived from Apple's rows for all ten locales; live use was read on Logic 13.0 (7801) in ko-KR, en and de-DE on 2026-12-11 (German menu draws U+0020 before the ellipsis), while the locale campaign that writes measured cells has not run for them.",
       "members": [
         "createTrackStackMenuItem",
+        "editRepeatMenuItem",
+        "editRepeatOnceMenuItem",
         "flattenStackMenuItem",
         "folderStackRadio",
         "mixerTrackStackSwitch",
@@ -1978,6 +2002,8 @@
       "reason": "#1687: the track stack labels (Create Track Stack…, Flatten Stack, the sheet's Folder/Summing Stack radios, the Mixer Track Stack switch) are derived from Apple's rows for all ten locales; live use was read on Logic 13.0 (7801) in ko-KR, en and de-DE on 2026-12-11 (German menu draws U+0020 before the ellipsis), while the locale campaign that writes measured cells has not run for them.",
       "members": [
         "createTrackStackMenuItem",
+        "editRepeatMenuItem",
+        "editRepeatOnceMenuItem",
         "flattenStackMenuItem",
         "folderStackRadio",
         "mixerTrackStackSwitch",
@@ -1989,6 +2015,8 @@
       "reason": "#1687: the track stack labels (Create Track Stack…, Flatten Stack, the sheet's Folder/Summing Stack radios, the Mixer Track Stack switch) are derived from Apple's rows for all ten locales; live use was read on Logic 13.0 (7801) in ko-KR, en and de-DE on 2026-12-11 (German menu draws U+0020 before the ellipsis), while the locale campaign that writes measured cells has not run for them.",
       "members": [
         "createTrackStackMenuItem",
+        "editRepeatMenuItem",
+        "editRepeatOnceMenuItem",
         "flattenStackMenuItem",
         "folderStackRadio",
         "mixerTrackStackSwitch",
@@ -2000,6 +2028,8 @@
       "reason": "#1687: the track stack labels (Create Track Stack…, Flatten Stack, the sheet's Folder/Summing Stack radios, the Mixer Track Stack switch) are derived from Apple's rows for all ten locales; live use was read on Logic 13.0 (7801) in ko-KR, en and de-DE on 2026-12-11 (German menu draws U+0020 before the ellipsis), while the locale campaign that writes measured cells has not run for them.",
       "members": [
         "createTrackStackMenuItem",
+        "editRepeatMenuItem",
+        "editRepeatOnceMenuItem",
         "flattenStackMenuItem",
         "folderStackRadio",
         "mixerTrackStackSwitch",
@@ -2011,6 +2041,8 @@
       "reason": "#1687: the track stack labels (Create Track Stack…, Flatten Stack, the sheet's Folder/Summing Stack radios, the Mixer Track Stack switch) are derived from Apple's rows for all ten locales; live use was read on Logic 13.0 (7801) in ko-KR, en and de-DE on 2026-12-11 (German menu draws U+0020 before the ellipsis), while the locale campaign that writes measured cells has not run for them.",
       "members": [
         "createTrackStackMenuItem",
+        "editRepeatMenuItem",
+        "editRepeatOnceMenuItem",
         "flattenStackMenuItem",
         "folderStackRadio",
         "mixerTrackStackSwitch",
@@ -2022,6 +2054,8 @@
       "reason": "#1687: the track stack labels (Create Track Stack…, Flatten Stack, the sheet's Folder/Summing Stack radios, the Mixer Track Stack switch) are derived from Apple's rows for all ten locales; live use was read on Logic 13.0 (7801) in ko-KR, en and de-DE on 2026-12-11 (German menu draws U+0020 before the ellipsis), while the locale campaign that writes measured cells has not run for them.",
       "members": [
         "createTrackStackMenuItem",
+        "editRepeatMenuItem",
+        "editRepeatOnceMenuItem",
         "flattenStackMenuItem",
         "folderStackRadio",
         "mixerTrackStackSwitch",
@@ -2033,6 +2067,8 @@
       "reason": "#1687: the track stack labels (Create Track Stack…, Flatten Stack, the sheet's Folder/Summing Stack radios, the Mixer Track Stack switch) are derived from Apple's rows for all ten locales; live use was read on Logic 13.0 (7801) in ko-KR, en and de-DE on 2026-12-11 (German menu draws U+0020 before the ellipsis), while the locale campaign that writes measured cells has not run for them.",
       "members": [
         "createTrackStackMenuItem",
+        "editRepeatMenuItem",
+        "editRepeatOnceMenuItem",
         "flattenStackMenuItem",
         "folderStackRadio",
         "mixerTrackStackSwitch",
@@ -2044,6 +2080,8 @@
       "reason": "#1687: the track stack labels (Create Track Stack…, Flatten Stack, the sheet's Folder/Summing Stack radios, the Mixer Track Stack switch) are derived from Apple's rows for all ten locales; live use was read on Logic 13.0 (7801) in ko-KR, en and de-DE on 2026-12-11 (German menu draws U+0020 before the ellipsis), while the locale campaign that writes measured cells has not run for them.",
       "members": [
         "createTrackStackMenuItem",
+        "editRepeatMenuItem",
+        "editRepeatOnceMenuItem",
         "flattenStackMenuItem",
         "folderStackRadio",
         "mixerTrackStackSwitch",
@@ -2055,6 +2093,8 @@
       "reason": "#1687: the track stack labels (Create Track Stack…, Flatten Stack, the sheet's Folder/Summing Stack radios, the Mixer Track Stack switch) are derived from Apple's rows for all ten locales; live use was read on Logic 13.0 (7801) in ko-KR, en and de-DE on 2026-12-11 (German menu draws U+0020 before the ellipsis), while the locale campaign that writes measured cells has not run for them.",
       "members": [
         "createTrackStackMenuItem",
+        "editRepeatMenuItem",
+        "editRepeatOnceMenuItem",
         "flattenStackMenuItem",
         "folderStackRadio",
         "mixerTrackStackSwitch",
@@ -2573,87 +2613,52 @@
     "unmeasured_coverage.de-DE": {
       "date": "2026-09-25",
       "members": [
-        "createTrackStackMenuItem",
-        "flattenStackMenuItem",
-        "folderStackRadio",
-        "mixerTrackStackSwitch",
-        "stemExportProgressWindowTitle",
-        "summingStackRadio"
+        "stemExportProgressWindowTitle"
       ],
       "reason": "#981: the ledger now credits a LabelSet member in a locale only when Apple ships it there up to case and nothing else. `stemExportProgressWindowTitle` (`Logic\\u00a0Pro`) was derived in the base through `normalize`, which turns a no-break space into a space, and the de-DE corpus of Logic 12.3 (6674) ships only that no-break spelling. Foundation's `caseInsensitiveCompare` does not equate U+00A0 with U+0020, trimmed or not (measured 2026-09-25 on this Mac), so the member as written does not match that string; the cell is unmeasured until a live reading shows what the running Logic displays."
     },
     "unmeasured_coverage.es-ES": {
       "date": "2026-09-25",
       "members": [
-        "createTrackStackMenuItem",
-        "flattenStackMenuItem",
-        "folderStackRadio",
-        "mixerTrackStackSwitch",
         "pluginMenuAudioUnits",
-        "stemExportProgressWindowTitle",
-        "summingStackRadio"
+        "stemExportProgressWindowTitle"
       ],
       "reason": "#981: the ledger now credits a LabelSet member in a locale only when Apple ships it there up to case and nothing else. `pluginMenuAudioUnits` (`Audio\\u00a0Units`), `stemExportProgressWindowTitle` (`Logic\\u00a0Pro`) were derived in the base through `normalize`, which turns a no-break space into a space, and the es-ES corpus of Logic 12.3 (6674) ships only those no-break spellings. Foundation's `caseInsensitiveCompare` does not equate U+00A0 with U+0020, trimmed or not (measured 2026-09-25 on this Mac), so the members as written do not match those strings; the cells are unmeasured until a live reading shows what the running Logic displays."
     },
     "unmeasured_coverage.fr-FR": {
       "date": "2026-09-27",
       "members": [
-        "createTrackStackMenuItem",
-        "flattenStackMenuItem",
-        "folderStackRadio",
-        "mixerTrackStackSwitch",
         "sendLevelKnobHelpKeyword",
-        "sendSlotHelpKeyword",
-        "summingStackRadio"
+        "sendSlotHelpKeyword"
       ],
       "reason": "#291 R1: the four fr-FR QuickHelp titles these sets derive from -- INS_010_SendSlot, INS_011_SendLevelKnob, INS_012_InputSlot, INS_014_OutputSlot -- ship with a TRAILING U+00A0 (`Slot d’envoi\\u00a0`, `Slot de sortie\\u00a0`; read 2026-09-27 with Scripts/logic_canon.py's extract_quickhelp over Logic 12.3 (6674)), and the members drop it. `presence` compares after `normalize`, which trims the ends, and says each ships; the casefold ledger compares the raw value, as #981 decided, and does not. The four sets match by CONTAINMENT on the help string, whose composed form the corpus itself shows without the no-break space (`Slot de sortie. cliquez…`), so the member is the substring the product would look for -- but what a French Logic's AXHelp carries has not been read, and the ko-KR `Logic\\u00a0Pro` case shows Foundation does not equate U+00A0 with U+0020. The cells stay unmeasured until a French Logic is read (#291 R1 t3), rather than credited by a member nobody has matched."
     },
     "unmeasured_coverage.it-IT": {
       "date": "2026-09-27",
       "members": [
-        "createTrackStackMenuItem",
-        "flattenStackMenuItem",
-        "folderStackRadio",
-        "mixerTrackStackSwitch",
         "sendLevelKnobHelpKeyword",
-        "sendSlotHelpKeyword",
-        "summingStackRadio"
+        "sendSlotHelpKeyword"
       ],
       "reason": "#291 R1, merged over #1028 (ADR-027 D6, audit B D1): it.lproj/QuickHelp.plist is the English file byte for byte, so the canon records it `not_localized` and neither the casefold ledger nor a derived LabelSet credits the English QuickHelp titles these two sets derive from (INS_010_SendSlot, INS_011_SendLevelKnob) as it-IT. On this branch alone the cells were `derived` from that English; they were never credited as measured. The #291 live run in it-IT (docs/observations/2026-09-27-it-IT-endpoints-and-send-slots.json, raw evidence docs/observations/evidence/2026-09-27-it-IT-endpoints-and-send-slots.json) found the send slots with these sets -- 19 before and 40 after one assignment, with one Send Level knob where the product and the independent walk both put the occupied slot, 11 checks passed -- but it records counts and the members it matched WITH (evidence tag 291e/label-sets), not the AXHelp string it read, so no row there can back a `measured` cell and the cells stay unmeasured until a reading that stores the string. The #1034 raise of the same date for this key named its own members; those are in the base now and remain in history."
     },
     "unmeasured_coverage.ko-KR": {
       "date": "2026-09-25",
       "members": [
-        "createTrackStackMenuItem",
-        "flattenStackMenuItem",
-        "folderStackRadio",
-        "mixerTrackStackSwitch",
-        "stemExportProgressWindowTitle",
-        "summingStackRadio"
+        "stemExportProgressWindowTitle"
       ],
       "reason": "#981: the ledger now credits a LabelSet member in a locale only when Apple ships it there up to case and nothing else. `stemExportProgressWindowTitle` (`Logic\\u00a0Pro`) was derived in the base through `normalize`, which turns a no-break space into a space, and the ko-KR corpus of Logic 12.3 (6674) ships only that no-break spelling. Foundation's `caseInsensitiveCompare` does not equate U+00A0 with U+0020, trimmed or not (measured 2026-09-25 on this Mac), so the member as written does not match that string; the cell is unmeasured until a live reading shows what the running Logic displays."
     },
     "unmeasured_coverage.pt-BR": {
       "date": "2026-09-27",
       "members": [
-        "createTrackStackMenuItem",
-        "flattenStackMenuItem",
-        "folderStackRadio",
-        "mixerTrackStackSwitch",
         "sendLevelKnobHelpKeyword",
-        "sendSlotHelpKeyword",
-        "summingStackRadio"
+        "sendSlotHelpKeyword"
       ],
       "reason": "#291 R1, merged over #1028 (ADR-027 D6, audit B D1): pt.lproj/QuickHelp.plist is the English file byte for byte, so the canon records it `not_localized` and neither the casefold ledger nor a derived LabelSet credits the English QuickHelp titles these two sets derive from (INS_010_SendSlot, INS_011_SendLevelKnob) as pt-BR. On this branch alone the cells were `derived` from that English; they were never credited as measured. The #291 live run in pt-BR (docs/observations/2026-09-27-pt-BR-endpoints-and-send-slots.json, raw evidence docs/observations/evidence/2026-09-27-pt-BR-endpoints-and-send-slots.json) found the send slots with these sets -- 19 before and 40 after one assignment, with one Send Level knob where the product and the independent walk both put the occupied slot, 11 checks passed -- but it records counts and the members it matched WITH (evidence tag 291e/label-sets), not the AXHelp string it read, so no row there can back a `measured` cell and the cells stay unmeasured until a reading that stores the string. The #1034 raise of the same date for this key named its own members; those are in the base now and remain in history."
     },
     "unmeasured_coverage.zh-CN": {
       "date": "2026-09-27",
       "members": [
-        "createTrackStackMenuItem",
-        "flattenStackMenuItem",
-        "folderStackRadio",
-        "mixerTrackStackSwitch",
-        "summingStackRadio",
         "transportContainerControlKeywords"
       ],
       "reason": "#1028 (ADR-027 D6, audit B D1): the only zh_CN credit for this label's `play` came from a .strings unit Apple ships as the English file row for row, which the canon now records `not_localized`. It was `derived`, never measured. Nothing in the product changed."
@@ -2661,13 +2666,8 @@
     "unmeasured_coverage.zh-TW": {
       "date": "2026-09-27",
       "members": [
-        "createTrackStackMenuItem",
-        "flattenStackMenuItem",
-        "folderStackRadio",
-        "mixerTrackStackSwitch",
         "sendLevelKnobHelpKeyword",
-        "sendSlotHelpKeyword",
-        "summingStackRadio"
+        "sendSlotHelpKeyword"
       ],
       "reason": "#291 R1, merged over #1028 (ADR-027 D6, audit B D1): zh_TW.lproj/QuickHelp.plist is the English file byte for byte, so the canon records it `not_localized` and neither the casefold ledger nor a derived LabelSet credits the English QuickHelp titles these two sets derive from (INS_010_SendSlot, INS_011_SendLevelKnob) as zh-TW. On this branch alone the cells were `derived` from that English; they were never credited as measured. The #291 live run in zh-TW (docs/observations/2026-09-27-zh-TW-endpoints-and-send-slots.json, raw evidence docs/observations/evidence/2026-09-27-zh-TW-endpoints-and-send-slots.json) found the send slots with these sets -- 19 before and 40 after one assignment, with one Send Level knob where the product and the independent walk both put the occupied slot, 11 checks passed -- but it records counts and the members it matched WITH (evidence tag 291e/label-sets), not the AXHelp string it read, so no row there can back a `measured` cell and the cells stay unmeasured until a reading that stores the string. The #1034 raise of the same date for this key named its own members; those are in the base now and remain in history."
     }
