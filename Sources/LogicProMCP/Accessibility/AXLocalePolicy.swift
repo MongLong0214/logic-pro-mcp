@@ -740,6 +740,22 @@ enum AXLocalePolicy {
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/All%20Tracks%20as%20Audio%20Files%E2%80%A6#value"
     )
 
+    /// #1692: Edit > Repeat, the submenu that holds the region duplicate (Repeat > Once).
+    static let editRepeatMenuItem = LabelSet(
+        canonical: "Repeat",
+        variants: ["반복", "Wiederholen", "Repetir", "Répéter", "Ripeti", "リピート", "重复", "重複"],
+        rationale: "Edit menu submenu holding Once and Multiple…. Read off the Edit menu in the Logic 13.0 (7801) navigation-free censuses of 2026-11-18 (en-US, ko-KR) and 2026-11-20 (the other eight); in each it is the one top-level Edit item with that title. German Wiederholen is also the stem of the Redo row, which reads Wiederholen nicht möglich or Wiederholen: …, so the match is exact, never contains.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Repeat#value"
+    )
+
+    /// #1692: Edit > Repeat > Once. Repeats the selected regions once, right after themselves.
+    static let editRepeatOnceMenuItem = LabelSet(
+        canonical: "Once",
+        variants: ["한 번", "Einmal", "Una vez", "Une fois", "Una volta", "1回", "Uma Vez", "一次", "1 次"],
+        rationale: "Leaf of Edit > Repeat that duplicates the region selection once. Read off the Edit menu in the Logic 13.0 (7801) navigation-free censuses of 2026-11-18 (en-US, ko-KR) and 2026-11-20 (the other eight); its identifier is the shared localMenuItemAction:, so the title is the only thing that tells it from Multiple….",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Once#value"
+    )
+
     static let allMIDITracksAsMIDIFileMenuItem = LabelSet(
         canonical: "All MIDI Tracks as MIDI File…",
         variants: ["모든 MIDI 트랙을 MIDI 파일로…", "すべてのMIDIトラックをMIDIファイルとして…", "Alle MIDI-Spuren als MIDI-Datei\u{00A0}…", "Todas las pistas MIDI como archivo MIDI…", "Toutes les pistes MIDI en fichiers MIDI…", "Tutte le tracce MIDI come file MIDI…", "Todas as Pistas de MIDI como Arquivo de MIDI…", "所有 MIDI 轨道为 MIDI 文件…", "將所有 MIDI 音軌轉換為 MIDI 檔案⋯"],
@@ -3777,6 +3793,8 @@ enum AXLocalePolicy {
         exportMenuItem,
         allTracksAsAudioFilesMenuItem,
         allMIDITracksAsMIDIFileMenuItem,
+        editRepeatMenuItem,
+        editRepeatOnceMenuItem,
         oneFilePerTrackPopupValue,
         stemExportCommitButton,
         stemExportDismissButton,

@@ -518,9 +518,9 @@ enum SemanticOracleTable {
             + "key command / keystroke; availability .requiresKeyBinding is a SETUP axis, not the "
             + "reason it lacks State A); the normalize is echo-less (State B), so no State A exists",
         .editDuplicate:
-            "send-only VerificationPolicy.none — routes [.midiKeyCommands, .cgEvent] (blind CC "
-            + "key command / keystroke; availability .requiresKeyBinding is a SETUP axis, not the "
-            + "reason it lacks State A); the duplicate is echo-less (State B), so no State A exists",
+            "AX route [.accessibility] (#1692: Edit > Repeat > Once, scope selection); "
+            + "it can answer State A from its own region readback, but no independent semantic "
+            + "oracle checks that readback yet, so independent qualification is pending",
     ]
 
     /// Mutating ops that never enter the oracle surface at all because the
