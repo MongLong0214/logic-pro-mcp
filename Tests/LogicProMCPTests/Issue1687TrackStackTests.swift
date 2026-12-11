@@ -31,6 +31,10 @@ import Testing
         var failToggleOnRestore = false
         var createButtonWorks = true
         var mixerSelects = true
+        var unknownHeader: String?       // this row's stack-header status does not read
+        var unreadMute: String?          // this row's mute does not read
+        var refuseToggleOf: String?      // the Mixer switch of this stack is not found
+        var cancelAfterSelect = false    // the request is cancelled once the selection moved
         var log: [String] = []
 
         init(_ names: [String]) {
@@ -53,14 +57,14 @@ import Testing
         func rows() -> [TrackStackRow]? {
             visible.map { n in
                 let controls = n.kind == .folder ? Issue1687TrackStackTests.folderControls : Issue1687TrackStackTests.ordinary
-                return TrackStackRow(name: n.name, isStackHeader: n.kind != nil, collapsed: n.kind == nil ? nil : n.collapsed,
+                return TrackStackRow(name: n.name, isStackHeader: n.name == unknownHeader ? nil : n.kind != nil, collapsed: n.kind == nil ? nil : n.collapsed,
                                      checkBoxes: controls.0, sliders: controls.1,
-                                     selected: selected.contains(ObjectIdentifier(n)), muted: n.muted)
+                                     selected: selected.contains(ObjectIdentifier(n)), muted: n.name == unreadMute ? nil : n.muted)
             }
         }
         func toggleDisclosure(row: Int) -> Bool {
             let v = visible
-            guard v.indices.contains(row), v[row].kind != nil else { return false }
+            guard v.indices.contains(row), v[row].kind != nil, v[row].name != refuseToggleOf else { return false }
             toggles += 1
             if failToggleOnRestore, toggles % 2 == 0 { return true }   // acknowledged, no effect
             v[row].collapsed.toggle(); return true
@@ -71,6 +75,7 @@ import Testing
             selected = Set(rows.map { ObjectIdentifier(v[$0]) }); return true
         }
         func pressCreateTrackStack() -> Bool {
+            if cancelAfterSelect { return false }   // stands in for the surface's Task.isCancelled guard
             guard !selected.isEmpty else { return false }
             sheet = .some(nil); log.append("create-menu"); return true
         }
@@ -233,14 +238,12 @@ import Testing
         #expect(try #require(logic.rows()![1].muted))
     }
 
-    @Test("flatten and member changes on a summing stack are refused before any change")
+    @Test("flatten on a summing stack is refused before any change")
     func summingRefused() throws {
         let logic = FakeLogic(["A", "B", "C"])
         _ = TrackStackEngine.create(logic, kind: .summing, indices: [0, 1])
         logic.log.removeAll()
-        for result in [TrackStackEngine.flatten(logic, index: 0),
-                       TrackStackEngine.changeMembers(logic, stackIndex: 0, trackIndex: 3, adding: true),
-                       TrackStackEngine.changeMembers(logic, stackIndex: 0, trackIndex: 1, adding: false)] {
+        for result in [TrackStackEngine.flatten(logic, index: 0)] {
             let body = Self.json(result)
             #expect(body["reason"] as? String == "summing_stack_preservation_unprovable")
             #expect(!(try #require(body["write_attempted"] as? Bool)))
@@ -249,56 +252,61 @@ import Testing
         #expect(logic.rows()!.map(\.name) == ["Sum 1", "A", "B", "C"])
     }
 
-    // MARK: Members
+    // MARK: Review #1734 blockers
 
-    @Test("add and remove a folder member: exact member set, new main track reported")
-    func addRemove() throws {
+    @Test("STACK-1: create and flatten refuse names that occur twice, before any change")
+    func ambiguousNamesRefused() throws {
+        let logic = FakeLogic(["X", "B", "X"])
+        let body = Self.json(TrackStackEngine.create(logic, kind: .folder, indices: [2, 1]))
+        #expect(body["reason"] as? String == "ambiguous_track_names")
+        #expect(!(try #require(body["write_attempted"] as? Bool)))
+        let other = FakeLogic(["A", "B", "C"])
+        _ = TrackStackEngine.create(other, kind: .folder, indices: [0, 1])   // Sub 1 > A, B ; C
+        other.node("C")!.name = "A"                                          // now A occurs twice
+        other.log.removeAll()
+        let flat = Self.json(TrackStackEngine.flatten(other, index: 0))
+        #expect(flat["reason"] as? String == "ambiguous_track_names")
+        #expect(other.log.isEmpty)
+        #expect(logic.log.isEmpty)
+    }
+
+    @Test("STACK-2: an unread header status fails the read; an unread member attribute blocks flatten")
+    func unreadEvidenceRefused() throws {
         let logic = FakeLogic(["A", "B", "C"])
-        _ = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])    // Sub 1 (collapsed) > A, B ; C
-        let added = Self.json(TrackStackEngine.changeMembers(logic, stackIndex: 0, trackIndex: 1, adding: true))
-        #expect(added["state"] as? String == "A")
-        #expect(try #require(added["stack_recreated"] as? Bool))
-        let stack = try #require(added["stack"] as? [String: Any])
-        #expect(stack["members"] as? [String] == ["A", "B", "C"])
-        #expect(stack["header"] as? String == "Sub 2")
-        #expect((added["previous_stack"] as? [String: Any])?["header"] as? String == "Sub 1")
-        // Sub 2 is collapsed: rows are Sub 2 only. Expand through read, then remove B (visible after expand).
-        _ = logic.toggleDisclosure(row: 0)
-        let removed = Self.json(TrackStackEngine.changeMembers(logic, stackIndex: 0, trackIndex: 2, adding: false))
-        #expect(removed["state"] as? String == "A")
-        #expect((removed["stack"] as? [String: Any])?["members"] as? [String] == ["A", "C"])
+        _ = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        logic.unknownHeader = "Sub 1"
+        let read = Self.json(TrackStackEngine.read(logic))
+        #expect(read["reason"] as? String == "track_rail_unreadable")
+        logic.unknownHeader = nil
+        logic.unreadMute = "B"
+        logic.log.removeAll()
+        let flat = Self.json(TrackStackEngine.flatten(logic, index: 0))
+        #expect(flat["reason"] as? String == "member_attributes_unreadable")
+        #expect(!logic.log.contains { $0.hasPrefix("flattened") })
+        #expect(logic.rows()!.map(\.name) == ["Sub 1", "C"])
     }
 
-    @Test("removing the last member dissolves the stack")
-    func removeLast() throws {
+    @Test("STACK-3: a failed nested read closes the outer stack it opened")
+    func nestedReadFailureUnwinds() throws {
+        let logic = FakeLogic(["A"])
+        let outer = FakeLogic.Node("Sub 1", kind: .folder); outer.collapsed = true
+        let inner = FakeLogic.Node("Sub 2", kind: .folder); inner.collapsed = true
+        logic.add(outer, to: logic.root); logic.add(inner, to: outer); logic.add(FakeLogic.Node("M"), to: inner)
+        logic.refuseToggleOf = "Sub 2"
+        let body = Self.json(TrackStackEngine.read(logic))
+        #expect(body["reason"] as? String == "stack_disclosure_unavailable")
+        #expect(outer.collapsed)
+        #expect(logic.rows()!.map(\.name) == ["A", "Sub 1"])
+    }
+
+    @Test("STACK-5: a request cancelled after the selection moved sends no stack command")
+    func cancelledCreateSendsNothing() throws {
         let logic = FakeLogic(["A", "B"])
-        _ = TrackStackEngine.create(logic, kind: .summing, indices: [0])
-        let logic2 = FakeLogic(["A", "B"])
-        _ = TrackStackEngine.create(logic2, kind: .folder, indices: [0])
-        _ = logic2.toggleDisclosure(row: 0)
-        let body = Self.json(TrackStackEngine.changeMembers(logic2, stackIndex: 0, trackIndex: 1, adding: false))
-        #expect(body["state"] as? String == "A")
-        #expect(try #require(body["stack_dissolved"] as? Bool))
-        #expect(logic2.rows()!.map(\.name) == ["A", "B"])
-    }
-
-    @Test("a member of another stack cannot be added; a failure after flatten reports the flattened state")
-    func addFromOtherStackAndPartway() throws {
-        let logic = FakeLogic(["A", "B", "C", "D"])
-        _ = TrackStackEngine.create(logic, kind: .folder, indices: [2, 3])   // A, B, Sub 1 > C, D
-        _ = logic.toggleDisclosure(row: 2)
-        _ = TrackStackEngine.create(logic, kind: .folder, indices: [0])      // Sub 2 > A ; B ; Sub 1 > C, D
-        _ = logic.toggleDisclosure(row: 0)
-        // rows: Sub 2, A, B, Sub 1, C, D -- C belongs to Sub 1
-        let other = Self.json(TrackStackEngine.changeMembers(logic, stackIndex: 0, trackIndex: 4, adding: true))
-        #expect(other["reason"] as? String == "track_in_another_stack")
-        #expect(!(try #require(other["write_attempted"] as? Bool)))
-        logic.createButtonWorks = false
-        let partway = Self.json(TrackStackEngine.changeMembers(logic, stackIndex: 0, trackIndex: 2, adding: true))
-        #expect(try #require(partway["stack_flattened"] as? Bool))
-        #expect(!(try #require(partway["stack_recreated"] as? Bool)))
-        #expect(partway["residual_state"] != nil)
-        #expect(logic.rows()!.map(\.name).prefix(2) == ["A", "B"])
+        logic.cancelAfterSelect = true
+        let body = Self.json(TrackStackEngine.create(logic, kind: .folder, indices: [0, 1]))
+        #expect(body["reason"] as? String == "create_sheet_not_shown")
+        #expect(!logic.log.contains { $0.hasPrefix("created") })
+        #expect(logic.rows()!.map(\.name) == ["A", "B"])
     }
 
     /// de-DE Logic 13.0 (7801), read live 2026-12-11 (bugs/1687 m5): the Track menu draws

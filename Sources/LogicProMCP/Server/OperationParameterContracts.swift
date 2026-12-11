@@ -424,12 +424,10 @@ extension OperationRegistry {
                 "confirmed": .unconstrained("read only after expected_order resolves to live tracks"),
             ], required: [["criterion"], ["expected_order"]]),
             "tracks.stack": .init(params: [
-                "action": .enforced(.string, .string("read"), allowed: ["read", "create", "flatten", "add_member", "remove_member"]),
+                "action": .enforced(.string, .string("read"), allowed: ["read", "create", "flatten"]),
                 "kind": .enforced(.string, .string("folder"), allowed: ["folder", "summing"]),
                 "indices": .enforced(.array, .array([.int(0), .int(1)])),
                 "stack_index": index(0),
-                "member_index": index(1),
-                "member_position": index(2),
             ], required: [["action"]]),
 
             // logic_system

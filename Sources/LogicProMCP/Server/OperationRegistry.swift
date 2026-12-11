@@ -1064,8 +1064,8 @@ enum OperationRegistry {
         // structural rather than target-indexed, so it needs explicit L2
         // confirmation but accepts no track target reference.
         (.tracksSortVerified, "sort_verified", Mutability.`mutating`, DeadlineClass.medium, VerificationPolicy.readbackRequired, TargetPolicy.none, ["confirmed", "criterion", "expected_order"]),
-        // #1687: one command, five actions; `read` toggles a stack's disclosure and restores it.
-        (.tracksStack, "stack", Mutability.`mutating`, DeadlineClass.medium, VerificationPolicy.readbackRequired, TargetPolicy.none, ["action", "indices", "kind", "member_index", "member_position", "stack_index"]),
+        // #1687: one command, three actions; `read` toggles a stack's disclosure and restores it.
+        (.tracksStack, "stack", Mutability.`mutating`, DeadlineClass.medium, VerificationPolicy.readbackRequired, TargetPolicy.none, ["action", "indices", "kind", "stack_index"]),
         (.tracksSetAutomation, "set_automation", Mutability.`mutating`, DeadlineClass.short, VerificationPolicy.readbackRequired, TargetPolicy.acceptsStableTarget, ["index", "mode", "track"]),
         (.tracksSetInstrument, "set_instrument", Mutability.`mutating`, DeadlineClass.medium, VerificationPolicy.readbackRequired, TargetPolicy.acceptsStableTarget, ["category", "index", "path", "preset"]),
         (.tracksSetInputMonitoring, "set_input_monitoring", Mutability.`mutating`, DeadlineClass.short, VerificationPolicy.readbackRequired, TargetPolicy.acceptsStableTarget, ["enabled", "expected_name", "index", "track"]),

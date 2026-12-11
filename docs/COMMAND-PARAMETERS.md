@@ -178,7 +178,7 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 | `set_instrument` | `category`, `expected_name`, `index`: integer, `path`, `preset`, `project_ref`, `target_ref` | `index` or `target_ref`; `path` or `category` and `preset`; `expected_name` or `target_ref` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
 | `solo` | `enabled`: booleanLike, `index`: integer, `project_ref`, `target_ref`, `track`: integer | `index` or `track` or `target_ref` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
 | `sort_verified` | `confirmed`, `criterion`: scalar (midi_channel, audio_channel, output_channel, instrument_name, track_name, used, creation_date), `expected_order`: array | `criterion`; `expected_order` | closed | mutating | l2 | none | readback_required | never_automatic | default_install |
-| `stack` | `action`: string (read, create, flatten, add_member, remove_member), `indices`: array, `kind`: string (folder, summing), `member_index`: integer, `member_position`: integer, `stack_index`: integer | `action` | closed | mutating | none | none | readback_required | never_automatic | default_install |
+| `stack` | `action`: string (read, create, flatten), `indices`: array, `kind`: string (folder, summing), `stack_index`: integer | `action` | closed | mutating | none | none | readback_required | never_automatic | default_install |
 
 ## `logic_transport`
 

@@ -2,7 +2,7 @@ import ApplicationServices
 import Foundation
 
 // Track stacks (#1687): read the kind and membership of every stack, create folder and summing
-// stacks, flatten a folder stack, and add or remove a folder stack's members.
+// stacks, and flatten a folder stack.
 //
 // What Logic 13.0 (7801) exposes, measured ko-KR 2026-12-08 (evidence: bugs/1687 m1..m4):
 // - A stack's main track is the header carrying an AXDisclosureTriangle. Members are NOT marked:
@@ -25,8 +25,8 @@ import Foundation
 //   members' bus outputs behind, so a flatten or rebuild cannot be shown to preserve the summing
 //   channel; those writes are refused before any change.
 // - There is no menu command that adds or removes one member; Logic does that by drag only. A
-//   folder member change is therefore flatten + create over the new member set, which gives the
-//   stack a new main track; the new identity is reported.
+//   flatten + create rebuild was tried and dropped (#1734 review): it is two writes whose middle
+//   state loses track identity, so adding and removing members is not offered.
 
 enum TrackStackKind: String, Sendable {
     case folder, summing
@@ -58,6 +58,8 @@ struct TrackStackRow: Equatable, Sendable {
         ["name": name, "muted": muted ?? NSNull(), "soloed": soloed ?? NSNull(),
          "volume": volume ?? NSNull(), "pan": pan ?? NSNull()]
     }
+
+    var attributesObserved: Bool { muted != nil && soloed != nil && volume != nil && pan != nil }
 
     func sameAttributes(_ other: TrackStackRow) -> Bool {
         name == other.name && muted == other.muted && soloed == other.soloed
@@ -211,7 +213,8 @@ enum TrackStackEngine {
             let position = entries.count
             entries.append(.init(row: row, visibleIndex: visible ? i : nil, parent: parent, depth: depth, kind: nil))
             if let index = parent { stacksAppendMember(&stacks, header: index, member: position) }
-            guard row.isStackHeader == true else { i += 1; continue }
+            guard let isHeader = row.isStackHeader else { throw Failure.railUnreadable }
+            guard isHeader else { i += 1; continue }
             stacks.append(.init(header: row.name, kind: nil, collapsed: row.collapsed, position: position, members: []))
             if row.collapsed == true {
                 // Expand, read what appeared (recursively), collapse back.
@@ -226,8 +229,14 @@ enum TrackStackEngine {
                     throw Failure.disclosureNoEffect(row: i)
                 }
                 let count = open.count - rail.count
-                try walk(surface, rail: open, range: (i + 1)..<(i + 1 + count), visible: false,
-                         parent: position, depth: depth + 1, entries: &entries, stacks: &stacks)
+                do {
+                    try walk(surface, rail: open, range: (i + 1)..<(i + 1 + count), visible: false,
+                             parent: position, depth: depth + 1, entries: &entries, stacks: &stacks)
+                } catch {
+                    // Close what this level opened before reporting the inner failure (#1687 STACK-3).
+                    try restore(surface, row: i, to: rail)
+                    throw error
+                }
                 try restore(surface, row: i, to: rail)
                 i += 1
             } else {
@@ -293,7 +302,9 @@ enum TrackStackEngine {
             (reason, hint) = ("stack_disclosure_not_restored",
                               "The disclosure of the stack at track \(row) could not be returned to how it was; the residual track list is reported.")
         }
-        return stateC(.readbackUnavailable, reason: reason, hint: hint, action: action, written: written,
+        var changed = written
+        if case .disclosureNotRestored = failure { changed = true }
+        return stateC(.readbackUnavailable, reason: reason, hint: hint, action: action, written: changed,
                       residual: residualRows(surface))
     }
 
@@ -344,6 +355,7 @@ enum TrackStackEngine {
                           action: action, written: false)
         }
         let names = positions.map { before.entries[$0].row.name }
+        if let refusal = refuseAmbiguousNames(names, in: before, action: action) { return refusal }
         let writes = performCreate(surface, kind: kind, rows: targets, action: action)
         if let failure = writes { return failure }
         return verifyCreated(surface, kind: kind, memberNames: names, firstPosition: positions[0],
@@ -425,7 +437,21 @@ enum TrackStackEngine {
                           action: action, written: false)
         }
         if let refusal = refuseUnprovable(node, action: action) { return refusal }
+        let names = [node.header] + before.entries.indices
+            .filter { isDescendant($0, of: node.position, in: before) }.map { before.entries[$0].row.name }
+        if let refusal = refuseAmbiguousNames(names, in: before, action: action) { return refusal }
         return flattenFolder(surface, node: node, index: index, before: before, action: action)
+    }
+
+    /// Readback compares tracks by name, so a name that occurs more than once anywhere in the
+    /// project cannot prove which track moved; refuse before any change (#1687 STACK-1).
+    static func refuseAmbiguousNames(_ names: [String], in structure: TrackStackStructure, action: String) -> ChannelResult? {
+        let all = structure.entries.map(\.row.name)
+        let duplicated = Set(names.filter { name in all.filter { $0 == name }.count > 1 })
+        guard !duplicated.isEmpty else { return nil }
+        return stateC(.invalidParams, reason: "ambiguous_track_names",
+                      hint: "Track names \(duplicated.sorted()) occur more than once, so the readback could not tell them apart; rename them and retry. Nothing was changed.",
+                      action: action, written: false)
     }
 
     /// Summing (and unreadable-kind) stacks are refused before any change: Logic's flatten leaves
@@ -464,6 +490,12 @@ enum TrackStackEngine {
                           action: action, written: expandedByUs, residual: residualRows(surface))
         }
         let members = Array(rail[(index + 1)..<min(rail.count, index + 1 + visibleDescendantCount(node, in: before))])
+        guard members.allSatisfy(\.attributesObserved) else {
+            if expandedByUs { _ = surface.toggleDisclosure(row: index) }
+            return stateC(.readbackUnavailable, reason: "member_attributes_unreadable",
+                          hint: "A member's mute, solo, volume or pan did not read, so preservation could not be shown; Flatten Stack was not sent.",
+                          action: action, written: expandedByUs, residual: residualRows(surface))
+        }
         guard surface.select(rows: [index]) else {
             if expandedByUs { _ = surface.toggleDisclosure(row: index) }
             return stateC(.trackSelectionFailed, reason: "selection_not_exact",
@@ -486,7 +518,7 @@ enum TrackStackEngine {
         expected.remove(at: index)
         let landed = now.count == expected.count
             && zip(now, expected).allSatisfy { $0.name == $1.name }
-            && zip(now[index...], members).allSatisfy { $0.sameAttributes($1) }
+            && zip(now[index...], members).allSatisfy { $0.attributesObserved && $0.sameAttributes($1) }
         var body: [String: Any] = [
             "operation": "track.stack", "action": action, "stack": before.nodeJSON(node),
             "members_before": members.map(\.preserved),
@@ -523,120 +555,6 @@ enum TrackStackEngine {
         }
         return false
     }
-
-    // MARK: Members
-
-    /// `trackIndex` is a visible index; `trackPosition` (from `read`'s `position`) also reaches a
-    /// member hidden inside a collapsed stack, and wins when both are given.
-    static func changeMembers(_ surface: TrackStackSurface, stackIndex: Int, trackIndex: Int?, trackPosition: Int? = nil,
-                              adding: Bool) -> ChannelResult {
-        let action = adding ? "add_member" : "remove_member"
-        let before: TrackStackStructure
-        switch readStructure(surface) {
-        case .failure(let failure): return failureResult(failure, action: action, written: false, surface: surface)
-        case .success(let s): before = s
-        }
-        guard let node = before.stack(atVisible: stackIndex) else {
-            return stateC(.invalidParams, reason: "not_a_stack_header", hint: "Track \(stackIndex) is not a stack's main track.",
-                          action: action, written: false)
-        }
-        if let refusal = refuseUnprovable(node, action: action) { return refusal }
-        let resolved = trackPosition.flatMap { before.entries.indices.contains($0) ? $0 : nil }
-            ?? trackIndex.flatMap(before.position(ofVisible:))
-        guard let trackPosition = resolved else {
-            return stateC(.elementNotFound, reason: "track_not_found",
-                          hint: "The track is not a visible track. Name a member hidden in a collapsed stack by member_position from action read.",
-                          action: action, written: false)
-        }
-        let trackIndex = trackPosition
-        var memberPositions = node.members
-        if adding {
-            guard !memberPositions.contains(trackPosition), trackPosition != node.position else {
-                return stateC(.invalidParams, reason: "already_a_member", hint: "Track \(trackIndex) is already a member of this stack.",
-                              action: action, written: false)
-            }
-            // Only a track at the stack's own level can join it: a member of another stack must
-            // leave that stack first, and the stack cannot contain itself.
-            guard before.entries[trackPosition].parent == before.entries[node.position].parent,
-                  !isDescendant(node.position, of: trackPosition, in: before) else {
-                return stateC(.invalidParams, reason: "track_in_another_stack",
-                              hint: "Track \(trackIndex) is not at this stack's nesting level (it belongs to another stack); nothing was changed.",
-                              action: action, written: false)
-            }
-            memberPositions.append(trackPosition)
-        } else {
-            guard memberPositions.contains(trackPosition) else {
-                return stateC(.invalidParams, reason: "not_a_member", hint: "Track \(trackIndex) is not a direct member of this stack.",
-                              action: action, written: false)
-            }
-            memberPositions.removeAll { $0 == trackPosition }
-        }
-        let wantedNames = memberPositions.sorted().map { before.entries[$0].row.name }
-        let previous = before.nodeJSON(node)
-
-        // Step 1: flatten. Its own result carries the before/after member readback.
-        let flattened = flatten(surface, index: stackIndex)
-        guard flattened.isSuccess else { return flattened }
-        if wantedNames.isEmpty {
-            return .success(HonestContract.encodeStateA(extras: [
-                "operation": "track.stack", "action": action, "previous_stack": previous,
-                "stack_dissolved": true, "members": [String](), "tracks": residualRows(surface),
-            ]))
-        }
-        // Step 2: create a folder stack over the new member set, at their current rows.
-        guard let rail = surface.rows() else {
-            return stateC(.readbackUnavailable, reason: "track_rail_unreadable",
-                          hint: "The stack was flattened and the track list then did not read; it was not recreated.",
-                          action: action, written: true, extras: ["previous_stack": previous, "stack_flattened": true])
-        }
-        let rows = rowsFor(names: wantedNames, in: rail, near: stackIndex)
-        guard rows.count == wantedNames.count else {
-            return stateC(.readbackMismatch, reason: "members_not_found_after_flatten",
-                          hint: "The stack was flattened but its members could not be found again by name; it was not recreated.",
-                          action: action, written: true, residual: residualRows(surface),
-                          extras: ["previous_stack": previous, "stack_flattened": true])
-        }
-        let mid: TrackStackStructure
-        switch readStructure(surface) {
-        case .failure(let failure): return failureResult(failure, action: action, written: true, surface: surface)
-        case .success(let s): mid = s
-        }
-        if let failure = performCreate(surface, kind: .folder, rows: rows, action: action) {
-            // Partway: the stack is flattened and was not recreated. Report that state; no Undo.
-            return addResidualNote(failure, previous: previous)
-        }
-        guard let firstPosition = mid.position(ofVisible: rows[0]) else {
-            return stateC(.readbackUnavailable, reason: "track_rail_unreadable", hint: "The first member did not read.",
-                          action: action, written: true)
-        }
-        return verifyCreated(surface, kind: .folder, memberNames: wantedNames, firstPosition: firstPosition,
-                             before: mid, action: action,
-                             extras: ["previous_stack": previous, "stack_recreated": true])
-    }
-
-    /// Visible rows holding `names`, choosing the occurrence nearest `near` for duplicates.
-    static func rowsFor(names: [String], in rail: [TrackStackRow], near: Int) -> [Int] {
-        var used = Set<Int>()
-        var out: [Int] = []
-        for name in names {
-            let candidates = rail.indices.filter { rail[$0].name == name && !used.contains($0) }
-            guard let pick = candidates.min(by: { abs($0 - near) < abs($1 - near) }) else { continue }
-            used.insert(pick); out.append(pick)
-        }
-        return out.sorted()
-    }
-
-    private static func addResidualNote(_ failure: ChannelResult, previous: [String: Any]) -> ChannelResult {
-        guard case .error(let text) = failure,
-              var object = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else { return failure }
-        object["previous_stack"] = previous
-        object["stack_flattened"] = true
-        object["stack_recreated"] = false
-        object["hint"] = "The stack was flattened and recreating it failed; its former members are now unstacked tracks. " + ((object["hint"] as? String) ?? "")
-        guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
-              let string = String(data: data, encoding: .utf8) else { return failure }
-        return .error(string)
-    }
 }
 
 /// The live Logic surface: track headers from the arrange rail, actuation through the main Mixer
@@ -665,6 +583,7 @@ struct AXTrackStackSurface: TrackStackSurface {
             var boxes = 0, sliders = 0
             for child in children {
                 switch AXHelpers.getRole(child, runtime: ax) {
+                case nil: return nil   // an unread role could hide a channel control (#1687 STACK-2)
                 case kAXCheckBoxRole as String: boxes += 1
                 case kAXSliderRole as String: sliders += 1
                 default: break
@@ -695,6 +614,7 @@ struct AXTrackStackSurface: TrackStackSurface {
     }
 
     func toggleDisclosure(row: Int) -> Bool {
+        if Task.isCancelled { return false }   // the request timed out: start no new write (#1687 STACK-5)
         guard let rows = rows(), rows.indices.contains(row), let mixer = mixerStrips(matching: rows),
               case .success(let children) = AXHelpers.childrenResult(mixer.strips[row], runtime: ax) else { return false }
         let switches = children.filter {
@@ -706,6 +626,7 @@ struct AXTrackStackSurface: TrackStackSurface {
     }
 
     func select(rows wanted: [Int]) -> Bool {
+        if Task.isCancelled { return false }   // the request timed out: start no new write (#1687 STACK-5)
         guard let rows = rows(), wanted.allSatisfy(rows.indices.contains), let mixer = mixerStrips(matching: rows),
               AXHelpers.isAttributeSettable(mixer.mixer, kAXSelectedChildrenAttribute, runtime: ax) == true else { return false }
         let target = Set(wanted)
@@ -719,6 +640,7 @@ struct AXTrackStackSurface: TrackStackSurface {
     }
 
     private func pressMenu(_ item: AXLocalePolicy.LabelSet) -> Bool {
+        if Task.isCancelled { return false }   // the request timed out: start no new write (#1687 STACK-5)
         guard let element = AXLogicProElements.menuItem(labelPath: [AXLocalePolicy.trackMenuBar, item], runtime: runtime),
               AXHelpers.getAttribute(element, kAXEnabledAttribute as String, runtime: ax) as Bool? == true else { return false }
         return AXHelpers.performAction(element, kAXPressAction, runtime: ax)
@@ -752,11 +674,13 @@ struct AXTrackStackSurface: TrackStackSurface {
         func value(_ element: AXUIElement) -> Int? {
             (AXHelpers.getAttribute(element, kAXValueAttribute as String, runtime: ax) as NSNumber?)?.intValue
         }
+        if Task.isCancelled { return false }
         if value(radio) != 1 { _ = AXHelpers.performAction(radio, kAXPressAction, runtime: ax) }
         return wait(1) { value(radio) == 1 && value(otherRadio) == 0 }
     }
 
     func pressSheetCreate() -> Bool {
+        if Task.isCancelled { return false }   // the request timed out: start no new write (#1687 STACK-5)
         guard let button = sheetChild(role: kAXButtonRole as String, AXLocalePolicy.createButton) else { return false }
         return AXHelpers.performAction(button, kAXPressAction, runtime: ax)
     }
@@ -772,8 +696,8 @@ struct AXTrackStackSurface: TrackStackSurface {
 }
 
 extension AccessibilityChannel {
-    /// `track.stack`: params `action` (read | create | flatten | add_member | remove_member), `kind`,
-    /// `indices` (comma-separated), `stack_index`, `member_index`, `member_position`.
+    /// `track.stack`: params `action` (read | create | flatten), `kind`, `indices` (comma-separated),
+    /// `stack_index`.
     static func trackStack(params: [String: String], runtime: AXLogicProElements.Runtime) async -> ChannelResult {
         let surface = AXTrackStackSurface(runtime: runtime)
         let action = params["action"] ?? ""
@@ -795,16 +719,9 @@ extension AccessibilityChannel {
                 return TrackStackEngine.stateC(.invalidParams, reason: "index_invalid", hint: "flatten requires stack_index.", action: action, written: false)
             }
             return TrackStackEngine.flatten(surface, index: index)
-        case "add_member", "remove_member":
-            guard let index = int("stack_index"), int("member_index") != nil || int("member_position") != nil else {
-                return TrackStackEngine.stateC(.invalidParams, reason: "index_invalid",
-                    hint: "\(action) requires stack_index (the stack's main track) and member_index or member_position.", action: action, written: false)
-            }
-            return TrackStackEngine.changeMembers(surface, stackIndex: index, trackIndex: int("member_index"),
-                                                  trackPosition: int("member_position"), adding: action == "add_member")
         default:
             return TrackStackEngine.stateC(.invalidParams, reason: "action_invalid",
-                hint: "action must be read, create, flatten, add_member or remove_member.", action: action, written: false)
+                hint: "action must be read, create or flatten.", action: action, written: false)
         }
     }
 }
@@ -818,6 +735,7 @@ extension TrackStackEngine {
         for (state, header) in zip(states, headers) {
             guard case .success(let children) = AXHelpers.childrenResult(header, runtime: runtime) else { return }
             let roles = children.map { AXHelpers.getRole($0, runtime: runtime) }
+            guard !roles.contains(nil) else { return }
             rows.append(TrackStackRow(name: state.name, isStackHeader: state.isStackHeader,
                                       checkBoxes: roles.filter { $0 == (kAXCheckBoxRole as String) }.count,
                                       sliders: roles.filter { $0 == (kAXSliderRole as String) }.count))
