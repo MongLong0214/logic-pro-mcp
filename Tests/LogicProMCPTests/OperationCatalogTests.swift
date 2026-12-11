@@ -240,6 +240,7 @@ struct OperationCatalogTests {
         .tracksSetInputMonitoring: ["enabled", "expected_name"],
         .tracksRecordSequence: ["bar", "notes", "target_expected_name", "target_track", "tempo"],
         .tracksSortVerified: ["confirmed", "criterion", "expected_order"],
+        .tracksStack: ["action", "indices", "kind", "stack_index"],
         .tracksSetAutomation: ["mode"],
         .tracksSetInstrument: ["category", "path", "preset"],
         .tracksScanLibrary: ["mode"],

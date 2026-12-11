@@ -2299,6 +2299,9 @@ actor AccessibilityChannel: Channel {
                 runtime: runtime.logicRuntime
             )
 
+        case "track.stack":
+            return await AccessibilityChannel.trackStack(params: params, runtime: runtime.logicRuntime)
+
         case "track.delete":
             return await AccessibilityChannel.defaultDeleteTrack(
                 runtime: runtime.logicRuntime
