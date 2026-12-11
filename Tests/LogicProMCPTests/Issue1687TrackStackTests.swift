@@ -113,7 +113,7 @@ import Testing
     // MARK: Kind
 
     @Test("kind: summing carries channel controls, folder does not, and with no reference it is unreadable")
-    func kindRule() {
+    func kindRule() throws {
         let ordinary = TrackStackRow(name: "A", isStackHeader: false)
         let summing = TrackStackRow(name: "S", isStackHeader: true, checkBoxes: 4, sliders: 2)
         let folder = TrackStackRow(name: "F", isStackHeader: true, checkBoxes: 2, sliders: 1)
@@ -145,22 +145,27 @@ import Testing
         #expect(structure.entries.map(\.depth) == [0, 0, 1, 2, 2, 0])
         #expect(structure.entries.map(\.visibleIndex) == [0, 1, 2, nil, nil, 3])
         let outerNode = try #require(structure.stack(atVisible: 1))
-        #expect(outerNode.kind == .folder && outerNode.members.map { structure.entries[$0].row.name } == ["Sum 9"])
+        #expect(outerNode.kind == .folder)
+        #expect(outerNode.members.map { structure.entries[$0].row.name } == ["Sum 9"])
         let innerNode = try #require(structure.stack(atVisible: 2))
-        #expect(innerNode.kind == .summing && innerNode.collapsed == true)
+        #expect(innerNode.kind == .summing)
+        #expect(try #require(innerNode.collapsed))
         #expect(innerNode.members.map { structure.entries[$0].row.name } == ["B", "C"])
-        #expect(logic.rows()!.map(\.name) == before && inner.collapsed && !outer.collapsed)
+        #expect(logic.rows()!.map(\.name) == before)
+        #expect(inner.collapsed)
+        #expect(!outer.collapsed)
     }
 
     @Test("read: a disclosure that does not come back fails the read and reports the residual rail")
-    func readRestoreFailure() {
+    func readRestoreFailure() throws {
         let logic = FakeLogic(["A"])
         let s = FakeLogic.Node("Sub 1", kind: .folder)
         logic.add(s, to: logic.root); logic.add(FakeLogic.Node("M"), to: s)
         logic.failToggleOnRestore = true
         let result = TrackStackEngine.read(logic)
         let body = Self.json(result)
-        #expect(!result.isSuccess && body["reason"] as? String == "stack_disclosure_not_restored")
+        #expect(!result.isSuccess)
+        #expect(body["reason"] as? String == "stack_disclosure_not_restored")
         #expect(body["residual_state"] != nil)
     }
 
@@ -172,55 +177,64 @@ import Testing
         let summing = Self.json(TrackStackEngine.create(logic, kind: .summing, indices: [3, 2]))
         #expect(summing["state"] as? String == "A")
         let s = try #require(summing["stack"] as? [String: Any])
-        #expect(s["kind"] as? String == "summing" && s["members"] as? [String] == ["C", "D"] && s["header"] as? String == "Sum 1")
+        #expect(s["kind"] as? String == "summing")
+        #expect(s["members"] as? [String] == ["C", "D"])
+        #expect(s["header"] as? String == "Sum 1")
         let folder = Self.json(TrackStackEngine.create(logic, kind: .folder, indices: [0, 1]))
         #expect(folder["state"] as? String == "A")
         let f = try #require(folder["stack"] as? [String: Any])
-        #expect(f["kind"] as? String == "folder" && f["members"] as? [String] == ["A", "B"] && f["collapsed"] as? Bool == true)
+        #expect(f["kind"] as? String == "folder")
+        #expect(f["members"] as? [String] == ["A", "B"])
+        #expect(try #require(f["collapsed"] as? Bool))
     }
 
     @Test("create refuses tracks of different nesting levels before any change")
-    func createDifferentLevels() {
+    func createDifferentLevels() throws {
         let logic = FakeLogic(["A", "B", "C"])
         _ = TrackStackEngine.create(logic, kind: .summing, indices: [1, 2])   // Sum 1 > B, C (expanded)
         logic.log.removeAll()
         let body = Self.json(TrackStackEngine.create(logic, kind: .folder, indices: [0, 2]))   // A and member B
-        #expect(body["reason"] as? String == "different_nesting_levels" && body["write_attempted"] as? Bool == false)
+        #expect(body["reason"] as? String == "different_nesting_levels")
+        #expect(!(try #require(body["write_attempted"] as? Bool)))
         #expect(logic.log.isEmpty)
     }
 
     @Test("create failing in the sheet cancels it and reports the residual state, without Undo")
-    func createSheetFailure() {
+    func createSheetFailure() throws {
         let logic = FakeLogic(["A", "B"])
         logic.createButtonWorks = false
         let body = Self.json(TrackStackEngine.create(logic, kind: .folder, indices: [0, 1]))
         #expect(body["reason"] as? String == "create_sheet_choice_failed")
-        #expect(logic.log == ["create-menu", "cancel"] && !logic.sheetIsOpen())
-        #expect(logic.rows()!.map(\.name) == ["A", "B"] && body["residual_state"] != nil)
+        #expect(logic.log == ["create-menu", "cancel"])
+        #expect(!logic.sheetIsOpen())
+        #expect(logic.rows()!.map(\.name) == ["A", "B"])
+        #expect(body["residual_state"] != nil)
     }
 
     @Test("create with a selection the Mixer will not take sends no stack command")
-    func createSelectionFailure() {
+    func createSelectionFailure() throws {
         let logic = FakeLogic(["A", "B"])
         logic.mixerSelects = false
         let body = Self.json(TrackStackEngine.create(logic, kind: .folder, indices: [0, 1]))
-        #expect(body["reason"] as? String == "selection_not_exact" && logic.log.isEmpty)
+        #expect(body["reason"] as? String == "selection_not_exact")
+        #expect(logic.log.isEmpty)
     }
 
     // MARK: Flatten
 
     @Test("flatten a collapsed folder stack: every member and attribute is still there, header gone")
-    func flattenFolder() {
+    func flattenFolder() throws {
         let logic = FakeLogic(["A", "B", "C"])
         _ = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
         logic.node("B")!.muted = true
         let body = Self.json(TrackStackEngine.flatten(logic, index: 0))
         #expect(body["state"] as? String == "A")
-        #expect(logic.rows()!.map(\.name) == ["A", "B", "C"] && logic.rows()![1].muted == true)
+        #expect(logic.rows()!.map(\.name) == ["A", "B", "C"])
+        #expect(try #require(logic.rows()![1].muted))
     }
 
     @Test("flatten and member changes on a summing stack are refused before any change")
-    func summingRefused() {
+    func summingRefused() throws {
         let logic = FakeLogic(["A", "B", "C"])
         _ = TrackStackEngine.create(logic, kind: .summing, indices: [0, 1])
         logic.log.removeAll()
@@ -229,9 +243,10 @@ import Testing
                        TrackStackEngine.changeMembers(logic, stackIndex: 0, trackIndex: 1, adding: false)] {
             let body = Self.json(result)
             #expect(body["reason"] as? String == "summing_stack_preservation_unprovable")
-            #expect(body["write_attempted"] as? Bool == false)
+            #expect(!(try #require(body["write_attempted"] as? Bool)))
         }
-        #expect(logic.log.isEmpty && logic.rows()!.map(\.name) == ["Sum 1", "A", "B", "C"])
+        #expect(logic.log.isEmpty)
+        #expect(logic.rows()!.map(\.name) == ["Sum 1", "A", "B", "C"])
     }
 
     // MARK: Members
@@ -241,9 +256,11 @@ import Testing
         let logic = FakeLogic(["A", "B", "C"])
         _ = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])    // Sub 1 (collapsed) > A, B ; C
         let added = Self.json(TrackStackEngine.changeMembers(logic, stackIndex: 0, trackIndex: 1, adding: true))
-        #expect(added["state"] as? String == "A" && added["stack_recreated"] as? Bool == true)
+        #expect(added["state"] as? String == "A")
+        #expect(try #require(added["stack_recreated"] as? Bool))
         let stack = try #require(added["stack"] as? [String: Any])
-        #expect(stack["members"] as? [String] == ["A", "B", "C"] && stack["header"] as? String == "Sub 2")
+        #expect(stack["members"] as? [String] == ["A", "B", "C"])
+        #expect(stack["header"] as? String == "Sub 2")
         #expect((added["previous_stack"] as? [String: Any])?["header"] as? String == "Sub 1")
         // Sub 2 is collapsed: rows are Sub 2 only. Expand through read, then remove B (visible after expand).
         _ = logic.toggleDisclosure(row: 0)
@@ -253,19 +270,20 @@ import Testing
     }
 
     @Test("removing the last member dissolves the stack")
-    func removeLast() {
+    func removeLast() throws {
         let logic = FakeLogic(["A", "B"])
         _ = TrackStackEngine.create(logic, kind: .summing, indices: [0])
         let logic2 = FakeLogic(["A", "B"])
         _ = TrackStackEngine.create(logic2, kind: .folder, indices: [0])
         _ = logic2.toggleDisclosure(row: 0)
         let body = Self.json(TrackStackEngine.changeMembers(logic2, stackIndex: 0, trackIndex: 1, adding: false))
-        #expect(body["state"] as? String == "A" && body["stack_dissolved"] as? Bool == true)
+        #expect(body["state"] as? String == "A")
+        #expect(try #require(body["stack_dissolved"] as? Bool))
         #expect(logic2.rows()!.map(\.name) == ["A", "B"])
     }
 
     @Test("a member of another stack cannot be added; a failure after flatten reports the flattened state")
-    func addFromOtherStackAndPartway() {
+    func addFromOtherStackAndPartway() throws {
         let logic = FakeLogic(["A", "B", "C", "D"])
         _ = TrackStackEngine.create(logic, kind: .folder, indices: [2, 3])   // A, B, Sub 1 > C, D
         _ = logic.toggleDisclosure(row: 2)
@@ -273,11 +291,20 @@ import Testing
         _ = logic.toggleDisclosure(row: 0)
         // rows: Sub 2, A, B, Sub 1, C, D -- C belongs to Sub 1
         let other = Self.json(TrackStackEngine.changeMembers(logic, stackIndex: 0, trackIndex: 4, adding: true))
-        #expect(other["reason"] as? String == "track_in_another_stack" && other["write_attempted"] as? Bool == false)
+        #expect(other["reason"] as? String == "track_in_another_stack")
+        #expect(!(try #require(other["write_attempted"] as? Bool)))
         logic.createButtonWorks = false
         let partway = Self.json(TrackStackEngine.changeMembers(logic, stackIndex: 0, trackIndex: 2, adding: true))
-        #expect(partway["stack_flattened"] as? Bool == true && partway["stack_recreated"] as? Bool == false)
+        #expect(try #require(partway["stack_flattened"] as? Bool))
+        #expect(!(try #require(partway["stack_recreated"] as? Bool)))
         #expect(partway["residual_state"] != nil)
         #expect(logic.rows()!.map(\.name).prefix(2) == ["A", "B"])
+    }
+
+    /// de-DE Logic 13.0 (7801), read live 2026-12-11 (bugs/1687 m5): the Track menu draws
+    /// `Spurstapel erzeugen …` with U+0020, while Apple's row has U+00A0. Both must match.
+    @Test func germanCreateTrackStackMatchesTheDrawnTitle() {
+        #expect(AXLocalePolicy.createTrackStackMenuItem.matches("Spurstapel erzeugen \u{2026}"))
+        #expect(AXLocalePolicy.createTrackStackMenuItem.matches("Spurstapel erzeugen\u{00A0}\u{2026}"))
     }
 }

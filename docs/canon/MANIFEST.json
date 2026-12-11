@@ -114,7 +114,7 @@
     "index/stringsdict.tsv": "538081502dfdd84fb916e331a08b1682b64807cdbc2adbfe6faf9c70a983a511",
     "index/stringsdict.values.tsv": "81c2945e23ef803ec6c80a4b3b1dab6f4d4d7f16554dc07956accb89e667190f",
     "ledger/casefold.tsv": "73fdd18acc8a540aba9c5e170038d1b659ce390b82a8b90a081de0311736672f",
-    "ledger/presence.tsv": "804c2536435bed68a9b932999b813f1a92baf9a0c6c1421c811eec4e8260c15b"
+    "ledger/presence.tsv": "08a8e3f1c27d7db5456c08ab63de76e458bba54cfc22578037f0885475024052"
   },
   "extractor_version": 3,
   "ledger_casefold_entries": {
@@ -178,7 +178,7 @@
       "zh_TW": 85
     },
     "nibstrings": {
-      "en": 265
+      "en": 267
     },
     "plugin_names": {
       "-": 9
@@ -200,16 +200,16 @@
     },
     "strings": {
       "-": 3,
-      "de": 825,
-      "en": 788,
-      "es": 815,
-      "fr": 808,
-      "it": 819,
-      "ja": 797,
-      "ko": 804,
-      "pt": 831,
-      "zh_CN": 780,
-      "zh_TW": 786
+      "de": 826,
+      "en": 789,
+      "es": 816,
+      "fr": 809,
+      "it": 820,
+      "ja": 799,
+      "ko": 805,
+      "pt": 834,
+      "zh_CN": 781,
+      "zh_TW": 787
     }
   },
   "logic": {

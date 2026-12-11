@@ -1355,10 +1355,11 @@ enum AXLocalePolicy {
 
     /// Track > Create Track Stack…, in every language Logic ships (#1687). Opens the sheet that
     /// chooses a folder or summing stack. Read live on Logic 13.0 (7801) ko-KR 2026-12-08 as
-    /// `Track Stack 생성…`; German carries a no-break space before the ellipsis, as Apple ships it.
+    /// `Track Stack 생성…`. Apple's German row has U+00A0 before the ellipsis, but the Track menu
+    /// draws U+0020 (`Spurstapel erzeugen …`, read live de-DE 2026-12-11); both are carried.
     static let createTrackStackMenuItem = LabelSet(
         canonical: "Create Track Stack…",
-        variants: ["Track Stack 생성…", "Track Stackを作成…", "Spurstapel erzeugen\u{00A0}…", "Crear Track Stack…",
+        variants: ["Track Stack 생성…", "Track Stackを作成…", "Spurstapel erzeugen\u{00A0}…", "Spurstapel erzeugen …", "Crear Track Stack…",
                    "Créer une Track Stack…", "Crea pila di tracce…", "Criar Track Stack…", "创建 Track Stack…", "製作音軌堆疊⋯"],
         rationale: "Track-menu leaf, derived from the row Apple keys it under so every language "
             + "Logic ships is covered. Checked offline by Scripts/check-labelsets-are-derived.py.",
