@@ -14,6 +14,9 @@ import Foundation
 ///   The same path restored the original name.
 ///
 /// No localized label is involved beyond the region-help keyword the enumeration already uses.
+/// In Korean that keyword is "리전", Apple's `Region` row:
+/// logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/ko/Region#value
+/// ko: "리전"
 extension AccessibilityChannel {
     static func defaultRenameRegion(
         params: [String: String],
