@@ -555,12 +555,42 @@ private actor HealthyMCUFront: Channel {
         await router.windState.started()
         let result = await TransportDispatcher.handle(command: "stop", params: [:], router: router, cache: StateCache(), sleep: { _ in })
         let outer = object(result)
-        #expect(!(try #require(outer["mcu_stop_sent"] as? Bool)))
+        #expect(!(try #require(outer["mcu_press_sent"] as? Bool)))
+        #expect(!(try #require(outer["mcu_release_sent"] as? Bool)))
+        #expect(!(try #require(outer["ordinary_stop_sent"] as? Bool)))
         // The outer answer: nothing was sent, so no write was attempted and nothing succeeded.
         #expect(try #require(result.isError))
         #expect(outer["state"] as? String == "C")
         #expect(!(try #require(outer["success"] as? Bool)))
         #expect(!(try #require(outer["write_attempted"] as? Bool)))
+        #expect(await router.windState.isActive())
+    }
+
+    /// #1728 review: the MCU Stop press went out but its release was refused. No further Stop is
+    /// sent (exactly one press packet), the receipt says so, and the wind stays pending.
+    @Test func aRefusedMCUStopReleaseSendsNoFurtherStop() async throws {
+        let stop = MCUProtocol.transportButton(.stop)
+        let pressBytes = MCUProtocol.encodeButton(stop, strip: 0, on: true)
+        final class Sent: @unchecked Sendable { var packets: [[UInt8]] = []; let lock = NSLock() }
+        let sent = Sent()
+        let transport = ProductionMCUTransport(portManager: WindPortManager(), packetSink: { _, bytes in
+            sent.lock.lock(); sent.packets.append(bytes); sent.lock.unlock()
+            return bytes == MCUProtocol.encodeButton(stop, strip: 0, on: false) ? OSStatus(-50) : noErr
+        })
+        let mcu = MCUChannel(transport: transport, cache: StateCache())
+        try await mcu.start()
+        let router = ChannelRouter()
+        await router.register(HealthyMCUFront(mcu))
+        await router.windState.started()
+        sent.lock.lock(); sent.packets.removeAll(); sent.lock.unlock()
+        let result = await TransportDispatcher.handle(command: "stop", params: [:], router: router, cache: StateCache(), sleep: { _ in })
+        let outer = object(result)
+        #expect(try #require(result.isError))
+        #expect(outer["state"] as? String == "B")
+        #expect(try #require(outer["mcu_press_sent"] as? Bool))
+        #expect(!(try #require(outer["mcu_release_sent"] as? Bool)))
+        #expect(!(try #require(outer["ordinary_stop_sent"] as? Bool)))
+        #expect(sent.packets.filter { $0 == pressBytes }.count == 1)
         #expect(await router.windState.isActive())
     }
 

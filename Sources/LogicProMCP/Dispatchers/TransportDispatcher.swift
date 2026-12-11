@@ -303,14 +303,17 @@ struct TransportDispatcher: OperationTraceDispatching {
         windState: TransportWindState
     ) async -> CallTool.Result {
         // #1692: a wind this server started reads as stopped (Play off) while the playhead moves,
-        // so it counts as moving here: stop writes instead of answering "already stopped".
-        // The flag is only peeked here; it clears after a VERIFIED stop, so a stop that failed
-        // leaves the next stop still treating the wind as running.
+        // so a pending wind stops through the MCU Stop alone instead of answering "already
+        // stopped". Play or Record freshly observed ON takes the ordinary Stop route even with a
+        // wind pending (a stale flag must not block a normal playback stop).
         let winding = await windState.isActive()
-        if !winding,
-           let beforeState = await readTransportState(router: router),
-           beforeState.isPlaying == false,
-           beforeState.isRecording == false {
+        let beforeState = await readTransportState(router: router)
+        let playbackObserved = beforeState.map { $0.isPlaying || $0.isRecording } ?? false
+        if winding && !playbackObserved {
+            return await verifiedWindStopResult(router: router, cache: cache, sleep: sleep,
+                                                traceID: traceID, windState: windState)
+        }
+        if !winding, let beforeState, !playbackObserved {
             // verify_source distinguishes the two verified-stop paths for
             // downstream consumers: `transport_state` = already-stopped, proven by
             // a pure pre-read with no write attempted (this branch);
@@ -326,11 +329,6 @@ struct TransportDispatcher: OperationTraceDispatching {
                     "observed_after": transportStateSummary(beforeState)
                 ]
             )))
-        }
-
-        if winding {
-            return await verifiedWindStopResult(router: router, cache: cache, sleep: sleep,
-                                                traceID: traceID, windState: windState)
         }
 
         let writeResult = await withWriteBoundaryArmed(traceID) {
@@ -362,6 +360,8 @@ struct TransportDispatcher: OperationTraceDispatching {
             )
 
             if liveState.isPlaying == false, liveState.isRecording == false {
+                // The verified ordinary Stop also ends any wind this server started.
+                if winding { await windState.clear() }
                 return toolTextResult(HonestContract.encodeStateA(extras: observedExtras))
             }
 
@@ -411,10 +411,9 @@ struct TransportDispatcher: OperationTraceDispatching {
 
     /// #1692 stop after a wind this server started. A wind reads Play off while the playhead
     /// moves, and Logic's ordinary Stop on an already-stopped transport jumps the playhead to the
-    /// project start or cycle locator. So the MCU Stop goes first and is verified on its own; the
-    /// ordinary Stop is pressed only when two samples prove the playhead is still moving. A pair
-    /// that cannot prove stillness (no tick-resolution readback) keeps the wind pending and
-    /// presses nothing more.
+    /// project start or cycle locator. So only the MCU Stop is pressed, once: two settled reads that
+    /// prove stillness give State A and clear the wind; anything else is State B with the wind kept
+    /// pending and nothing more pressed. The receipt lists exactly the presses that went out.
     private static func verifiedWindStopResult(
         router: ChannelRouter,
         cache: StateCache,
@@ -425,46 +424,31 @@ struct TransportDispatcher: OperationTraceDispatching {
         let mcuStopResult = await withWriteBoundaryArmed(traceID) {
             await router.route(operation: "transport.stop_wind")
         }
+        let mcuPayload = jsonValue(from: mcuStopResult.message)
+        let pressSent = mcuPressSent(mcuStopResult)
+        let releaseSent = (mcuPayload as? [String: Any])?["mcu_release_sent"] as? Bool == true
         var extras: [String: Any] = [
             "operation": "transport.stop",
             "requested_state": "stopped",
             "verify_source": "ax_transport_state",
-            "write_attempted": true,
+            "write_attempted": pressSent,
             "wind_was_active": true,
-            "mcu_stop_result": jsonValue(from: mcuStopResult.message),
-            "mcu_stop_sent": mcuPressSent(mcuStopResult),
+            "mcu_stop_result": mcuPayload,
+            "mcu_press_sent": pressSent,
+            "mcu_release_sent": releaseSent,
+            "ordinary_stop_sent": false,
         ]
         // A refused MCU Stop press sent nothing: no write was attempted, and the wind may still run.
-        guard mcuPressSent(mcuStopResult) else {
+        guard pressSent else {
+            extras["safe_to_retry"] = true
             return toolTextResult(HonestContract.encodeStateC(
                 error: .axWriteFailed,
                 hint: "The MCU Stop press was refused, so nothing was sent and the wind may still be running. Send stop again.",
-                extras: ["operation": "transport.stop", "write_attempted": false, "wind_was_active": true,
-                         "mcu_stop_sent": false, "safe_to_retry": true,
-                         "mcu_stop_result": jsonValue(from: mcuStopResult.message)]
+                extras: extras
             ), isError: true)
         }
-        // Let the MCU Stop take effect before the first read, then require motion on a FRESH pair
-        // before pressing the ordinary Stop: a pair that straddles the moment the MCU Stop landed
-        // (14.3 then a parked 14.4) is not motion, and keypad 0 on a stopped transport jumps the
-        // playhead to the start (#1728 review, WIND-STOP-SETTLE).
         await sleep(windStopSettleNanoseconds)
-        var motion = await sampleWindMotion(router: router, cache: cache, sleep: sleep, extras: &extras)
-        if motion == .moving {
-            extras["first_pair"] = "moving"
-            motion = await sampleWindMotion(router: router, cache: cache, sleep: sleep, extras: &extras)
-        }
-        if motion == .moving {
-            let stopResult = await withWriteBoundaryArmed(traceID) {
-                await router.route(operation: "transport.stop")
-            }
-            extras["transport_stop_sent"] = stopResult.isSuccess
-            extras["write_result"] = jsonValue(from: stopResult.message)
-            guard stopResult.isSuccess else { return toolTextResult(stopResult) }
-            motion = await sampleWindMotion(router: router, cache: cache, sleep: sleep, extras: &extras)
-        } else {
-            extras["transport_stop_sent"] = false
-        }
+        let motion = await sampleWindMotion(router: router, cache: cache, sleep: sleep, extras: &extras)
         guard motion == .still else {
             extras["stillness"] = motion == .moving ? "moving" : "unproven"
             return toolTextResult(HonestContract.encodeStateB(
