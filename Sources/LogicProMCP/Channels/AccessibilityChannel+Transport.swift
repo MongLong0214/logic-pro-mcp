@@ -1592,7 +1592,7 @@ extension AccessibilityChannel {
     /// cross-process. A test that reaches the lock passes its own path instead, because any holder of
     /// this file -- another checkout's test run, or a running server -- refuses the test's call.
     static var goToPositionDialogExecutionLockPath: String {
-        FileManager.default.temporaryDirectory
+        MachineLockDirectory.url
             .appendingPathComponent("logic-pro-mcp-goto-position-dialog.lock").path
     }
 

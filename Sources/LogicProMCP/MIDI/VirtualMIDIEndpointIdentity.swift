@@ -343,7 +343,7 @@ final class VirtualMIDIEndpointOwnershipLock: @unchecked Sendable {
     }
 
     private static func acquireFile(named name: String) -> Acquisition {
-        let path = FileManager.default.temporaryDirectory
+        let path = MachineLockDirectory.url
             .appendingPathComponent(name)
             .path
         let descriptor = open(path, O_CREAT | O_RDWR | O_CLOEXEC, S_IRUSR | S_IWUSR)
