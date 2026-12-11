@@ -706,6 +706,7 @@ struct OperationRegistryTests {
         // playhead after the menu click, so `.readbackRequired` here is a claim the channel has to
         // keep — the rest of this family cannot read back what they did.
         ("edit.move_to_playhead", "move_to_playhead", .defaultInstall, .readbackRequired),
+        ("edit.rename_region", "rename_region", .defaultInstall, .readbackRequired),
     ]
 
     @Test("edit registry is exact, unique, and isolated")
