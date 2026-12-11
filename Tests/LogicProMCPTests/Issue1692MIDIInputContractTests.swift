@@ -571,10 +571,15 @@ private actor HealthyMCUFront: Channel {
     @Test func aRefusedMCUStopReleaseSendsNoFurtherStop() async throws {
         let stop = MCUProtocol.transportButton(.stop)
         let pressBytes = MCUProtocol.encodeButton(stop, strip: 0, on: true)
-        final class Sent: @unchecked Sendable { var packets: [[UInt8]] = []; let lock = NSLock() }
+        final class Sent: @unchecked Sendable {
+            private var stored: [[UInt8]] = []; private let lock = NSLock()
+            func add(_ b: [UInt8]) { lock.withLock { stored.append(b) } }
+            func reset() { lock.withLock { stored.removeAll() } }
+            var packets: [[UInt8]] { lock.withLock { stored } }
+        }
         let sent = Sent()
         let transport = ProductionMCUTransport(portManager: WindPortManager(), packetSink: { _, bytes in
-            sent.lock.lock(); sent.packets.append(bytes); sent.lock.unlock()
+            sent.add(bytes)
             return bytes == MCUProtocol.encodeButton(stop, strip: 0, on: false) ? OSStatus(-50) : noErr
         })
         let mcu = MCUChannel(transport: transport, cache: StateCache())
@@ -582,7 +587,7 @@ private actor HealthyMCUFront: Channel {
         let router = ChannelRouter()
         await router.register(HealthyMCUFront(mcu))
         await router.windState.started()
-        sent.lock.lock(); sent.packets.removeAll(); sent.lock.unlock()
+        sent.reset()
         let result = await TransportDispatcher.handle(command: "stop", params: [:], router: router, cache: StateCache(), sleep: { _ in })
         let outer = object(result)
         #expect(try #require(result.isError))
