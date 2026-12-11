@@ -90,6 +90,22 @@ extension AccessibilityChannel {
         /// Computed from those same AX headers, never from cache counts or guessed metadata.
         let trackHeadersWithStackVisibilityGaps: Int
 
+        /// #1692: layout items whose AXHelp read FAILED (not absent). Such an item may be a region,
+        /// and it is dropped from `regions`, so a read with any of these is not a full population.
+        var layoutItemsWithUnreadableHelp: Int = 0
+
+        /// #1692: the layout-item walk stopped on an AX read that failed (a child list or a role),
+        /// so a region below it may be missing. Only a caller that asks for a complete walk sees
+        /// this; the default best-effort walk cannot tell.
+        var layoutTraversalIncomplete: Bool = false
+
+        /// `coversWholeArrangement`, the layout-item walk read every child list and role, and every
+        /// layout item was classified: the evidence a claim about every region (duplicate
+        /// all_regions) needs before it writes.
+        var coversWholePopulation: Bool {
+            coversWholeArrangement && !layoutTraversalIncomplete && layoutItemsWithUnreadableHelp == 0
+        }
+
         /// Conditional coverage of the observed arrangement: every exposed header was in view,
         /// its stack visibility was readable/noncollapsed, and no found region was dropped.
         /// These local checks still do not establish hidden-track or virtualized-population coverage.
@@ -186,7 +202,8 @@ extension AccessibilityChannel {
     /// element handle. Shared across `defaultGetRegions`,
     /// `selectedRegionInfo`, and `lastRegionInfo`.
     static func enumerateRegionItems(
-        runtime: AXLogicProElements.Runtime = .production
+        runtime: AXLogicProElements.Runtime = .production,
+        requiringCompleteTraversal: Bool = false
     ) -> Result<RegionEnumerationResult, RegionEnumerationError> {
         guard let window = AXLogicProElements.mainWindow(runtime: runtime) else {
             return .failure(RegionEnumerationError("Cannot locate Logic Pro main window"))
@@ -233,14 +250,36 @@ extension AccessibilityChannel {
             return (pair.offset, p.y + s.height / 2)
         }
 
-        let items = AXHelpers.findAllDescendants(
-            of: content, role: "AXLayoutItem", maxDepth: 10, runtime: runtime.ax
-        )
+        // #1692: a population claim walks with every child-list and role read checked. A failed
+        // read is not an absent subtree, so the walk then counts as incomplete.
+        var layoutTraversalIncomplete = false
+        let items: [AXUIElement]
+        if requiringCompleteTraversal {
+            switch AXHelpers.censusDescendantResult(
+                of: content, role: "AXLayoutItem", maxDepth: 24, runtime: runtime.ax,
+                requiresCompleteTraversal: true
+            ) {
+            case .success(let census): items = census.matches
+            case .failure:
+                layoutTraversalIncomplete = true
+                items = AXHelpers.findAllDescendants(of: content, role: "AXLayoutItem", maxDepth: 10, runtime: runtime.ax)
+            }
+        } else {
+            items = AXHelpers.findAllDescendants(of: content, role: "AXLayoutItem", maxDepth: 10, runtime: runtime.ax)
+        }
         var regions: [(item: AXUIElement, info: RegionInfo)] = []
         var nonRegionCount = 0
         var regionItemsOutsideViewport = 0
+        var layoutItemsWithUnreadableHelp = 0
         for item in items {
-            let help = AXHelpers.getHelp(item, runtime: runtime.ax) ?? ""
+            let helpRead: Result<String?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
+                item, kAXHelpAttribute, runtime: runtime.ax
+            )
+            if case .failure(let error) = helpRead, !error.isDefinitiveAbsence {
+                layoutItemsWithUnreadableHelp += 1
+                continue
+            }
+            let help = (try? helpRead.get()) ?? ""
             let isRegion = AXLocalePolicy.regionHelpKeyword.containsAny(in: help)
             guard isRegion else { nonRegionCount += 1; continue }
             guard isVisibleArrangeRegion(item, within: window, runtime: runtime.ax) else {
@@ -282,7 +321,9 @@ extension AccessibilityChannel {
                 headerIsWithinViewport($0, within: window, runtime: runtime.ax)
             }.count,
             regionItemsOutsideViewport: regionItemsOutsideViewport,
-            trackHeadersWithStackVisibilityGaps: stackVisibilityGaps
+            trackHeadersWithStackVisibilityGaps: stackVisibilityGaps,
+            layoutItemsWithUnreadableHelp: layoutItemsWithUnreadableHelp,
+            layoutTraversalIncomplete: layoutTraversalIncomplete
         ))
     }
 

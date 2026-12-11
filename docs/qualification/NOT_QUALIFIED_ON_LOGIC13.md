@@ -7,7 +7,7 @@ An operation is listed here when the live gate does not EXERCISE it: the real ha
 an independent readback was compared, and (for a write) the restore was read back.
 Nothing listed here is reported as qualified.
 
-Listed operations: 125
+Listed operations: 127
 
 ## By reason
 
@@ -22,7 +22,7 @@ Listed operations: 125
 | `recipe_refused` | 9 |
 | `restore_not_verified` | 1 |
 | `semantic_validator_unavailable` | 9 |
-| `unknown_param_probe_only` | 72 |
+| `unknown_param_probe_only` | 74 |
 | `unsupported_by_contract` | 2 |
 
 ## Operations
@@ -151,6 +151,8 @@ Listed operations: 125
 | `tracks.set_input_monitoring` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; no qualification recipe writes and restores the target and the peer tracks Logic switches off (#1693) |
 | `tracks.set_instrument` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs the Library panel open (needs product P3) and a fixture SI track; its track-selection step is the select ladder (selectTrackViaAX, analysis-select/REPORT.md sibling table), which cannot move the selection on Logic 13 (R5/M4-railwrite-S1), so it is blocked with tracks.select |
 | `tracks.sort_verified` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs fixture tracks in a known order and logic://tracks plus host headers as the readback (DESIGN 6a) |
+| `transport.fast_forward_continuous` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a recipe that stops the wind and reads the position (#1692) |
 | `transport.record` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; records into the project; deliberately not run on the operator project (DESIGN 6a) |
+| `transport.rewind_continuous` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a recipe that stops the wind and reads the position (#1692) |
 | `project.bounce` | `unsupported_by_contract` | registry availability .unsupported: the production contract answers a typed unsupported refusal; probing it with valid params is a later milestone (DESIGN 6a) |
 | `transport.set_cycle_range` | `unsupported_by_contract` | registry availability .unsupported: the production contract answers a typed unsupported refusal; probing it with valid params is a later milestone (DESIGN 6a) |

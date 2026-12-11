@@ -240,6 +240,8 @@ private let operationTraceCensusInternalWriteRoutes: Set<String> = [
     "track.rename", "track.select", "track.set_arm", "track.set_automation", "track.set_input_monitoring", "track.set_instrument",
     "track.set_mute", "track.set_solo", "track.sort_verified",
     "transport.resume",
+    // #1692: the MCU Stop a stop after a continuous wind presses first.
+    "transport.stop_wind",
     "view.toggle_mixer",
 ]
 

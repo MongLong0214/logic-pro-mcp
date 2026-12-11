@@ -508,6 +508,7 @@ enum WorkflowSkillCatalog {
     static let publicCommands: [String: Set<String>] = [
         "logic_transport": [
             "play", "stop", "record", "pause", "rewind", "fast_forward",
+            "rewind_continuous", "fast_forward_continuous",
             "toggle_cycle", "toggle_metronome", "toggle_count_in", "toggle_autopunch",
             "set_tempo", "goto_position", "set_cycle_range",
         ],

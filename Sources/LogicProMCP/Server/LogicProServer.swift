@@ -18,9 +18,6 @@ private func emitMIDIPacket(to source: MIDIEndpointRef, bytes: [UInt8]) -> OSSta
     }
 }
 
-private func emitMIDIPacketIgnoringStatus(to source: MIDIEndpointRef, bytes: [UInt8]) {
-    emitMIDIPacket(to: source, bytes: bytes)
-}
 
 struct ServerCompositionSnapshot: Sendable, Equatable {
     let channelIDs: [ChannelID]
@@ -1990,25 +1987,31 @@ actor ProductionMCUTransport: MCUTransportProtocol {
     }
 
     private let portManager: any VirtualPortManaging
-    private let packetSink: @Sendable (MIDIEndpointRef, [UInt8]) -> Void
+    private let packetSink: @Sendable (MIDIEndpointRef, [UInt8]) -> OSStatus
     private let feedbackSink = FeedbackSink()
     private var port: MIDIPortManager.MIDIPortPair?
 
     init(
         portManager: any VirtualPortManaging,
-        packetSink: @escaping @Sendable (MIDIEndpointRef, [UInt8]) -> Void = emitMIDIPacketIgnoringStatus
+        packetSink: @escaping @Sendable (MIDIEndpointRef, [UInt8]) -> OSStatus = emitMIDIPacket
     ) {
         self.portManager = portManager
         self.packetSink = packetSink
     }
 
     func send(_ bytes: [UInt8]) async {
+        _ = await sendReportingStatus(bytes)
+    }
+
+    func sendReportingStatus(_ bytes: [UInt8]) async -> Bool {
         guard let source = port?.source else {
             Log.warn("MCU port not started — dropping \(bytes.count) bytes", subsystem: "mcu")
-            return
+            return false
         }
-        packetSink(source, bytes)
+        let status = packetSink(source, bytes)
         MCUTrace.emit(.tx, bytes)
+        if status != noErr { Log.warn("MCU MIDIReceived failed with status \(status)", subsystem: "mcu") }
+        return status == noErr
     }
 
     func endpointCensus() async -> VirtualMIDIEndpointCensus {

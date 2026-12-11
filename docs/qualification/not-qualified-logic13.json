@@ -608,6 +608,11 @@
       "detail": "the recipe needs a fresh full stopped position; Logic 13 shows only bar and beat in the control bar, so the pre-state read is unavailable (phase_b.pre_state: fresh stopped full position unavailable)"
     },
     {
+      "operation": "transport.fast_forward_continuous",
+      "reason": "unknown_param_probe_only",
+      "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a recipe that stops the wind and reads the position (#1692)"
+    },
+    {
       "operation": "transport.record",
       "reason": "unknown_param_probe_only",
       "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; records into the project; deliberately not run on the operator project (DESIGN 6a)"
@@ -616,6 +621,11 @@
       "operation": "transport.rewind",
       "reason": "recipe_refused",
       "detail": "the recipe needs a fresh full stopped position; Logic 13 shows only bar and beat in the control bar, so the pre-state read is unavailable (phase_b.pre_state: fresh stopped full position unavailable)"
+    },
+    {
+      "operation": "transport.rewind_continuous",
+      "reason": "unknown_param_probe_only",
+      "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a recipe that stops the wind and reads the position (#1692)"
     },
     {
       "operation": "transport.set_cycle_range",
