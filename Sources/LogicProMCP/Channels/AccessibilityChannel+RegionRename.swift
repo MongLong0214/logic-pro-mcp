@@ -62,6 +62,24 @@ extension AccessibilityChannel {
                         + "the target is ambiguous and nothing was renamed.",
                 ["observed_names": occupants.map(\.info.name)])
         }
+        // The enumeration assigns a track by the NEAREST header midpoint, which can name a
+        // neighbour when a header's geometry is missing. Bind the region to the track by
+        // containment instead: its vertical midpoint must lie inside header `track` and no other.
+        func rect(_ el: AXUIElement) -> CGRect? {
+            guard let p = AXHelpers.getPosition(el, runtime: runtime.ax),
+                  let z = AXHelpers.getSize(el, runtime: runtime.ax) else { return nil }
+            return CGRect(origin: p, size: z)
+        }
+        let headerRects = AXLogicProElements.allTrackHeaders(runtime: runtime).map(rect)
+        guard let targetFrame = rect(target.item), track < headerRects.count,
+              !headerRects.contains(where: { $0 == nil }),
+              headerRects.indices.filter({ i in
+                  let h = headerRects[i]!
+                  return targetFrame.midY >= h.minY && targetFrame.midY < h.maxY
+              }) == [track] else {
+            return refused(.unsupportedState,
+                "The region could not be bound to track \(track) by header geometry; nothing was renamed.")
+        }
         guard target.info.name.utf8.elementsEqual(expected.utf8) else {
             return refused(.readbackMismatch,
                 "The region at bar \(startBar) on track \(track) is named '\(target.info.name)', not "
@@ -84,6 +102,9 @@ extension AccessibilityChannel {
            AXHelpers.getRole(prior, runtime: runtime.ax) == kAXTextFieldRole {
             return refused(.unsupportedState, "A text field is already being edited in Logic; nothing was renamed.")
         }
+        if Task.isCancelled {
+            return refused(.cancelled, "Cancelled before the name editor was opened; nothing was renamed.")
+        }
         guard AXHelpers.performAction(field, kAXPressAction, runtime: runtime.ax) else {
             return refused(.axWriteFailed, "Logic refused to open the region's name editor; nothing was renamed.")
         }
@@ -94,9 +115,18 @@ extension AccessibilityChannel {
               (AXHelpers.getValue(editor, runtime: runtime.ax) as? String).map({ $0.utf8.elementsEqual(expected.utf8) }) == true,
               AXHelpers.isAttributeSettable(editor, kAXValueAttribute, runtime: runtime.ax) == true else {
             return refused(.axWriteFailed,
-                "Logic did not open an editable name field holding '\(expected)'; nothing was renamed.")
+                "Logic did not open an editable name field holding '\(expected)'; nothing was renamed.",
+                ["editor_closed": await closeEditor(app, runtime: runtime)])
+        }
+        if Task.isCancelled {
+            return refused(.cancelled, "Cancelled before the name was written; nothing was renamed.",
+                ["editor_closed": await closeEditor(app, runtime: runtime)])
         }
         _ = AXHelpers.setAttribute(editor, kAXValueAttribute, name as CFString, runtime: runtime.ax)
+        if Task.isCancelled {
+            return refused(.cancelled, "Cancelled before the name was committed; nothing was renamed.",
+                ["editor_closed": await closeEditor(app, runtime: runtime)])
+        }
         _ = AXHelpers.performAction(editor, kAXConfirmAction, runtime: runtime.ax)
         await settle()
 
@@ -107,8 +137,12 @@ extension AccessibilityChannel {
                 extras: base.merging(["via": "ax_inline_editor", "write_attempted": true]) { _, new in new }
             ))
         }
+        // Read back the SAME element that was edited (AX identity), and require it to still be
+        // the only region in the slot.
         let landed = slot(after)
-        let observed = landed.count == 1 ? landed.first?.info.name : nil
+        let same = after.regions.first { CFEqual($0.item, target.item) }
+        let observed = (landed.count == 1 && same.map({ CFEqual($0.item, landed[0].item) }) == true)
+            ? same?.info.name : nil
         if let observed, observed.utf8.elementsEqual(name.utf8) {
             return .success(HonestContract.encodeStateA(
                 extras: base.merging(["observed": observed, "via": "ax_inline_editor", "write_attempted": true]) { _, new in new }
@@ -119,8 +153,20 @@ extension AccessibilityChannel {
             extras: base.merging([
                 "observed": observed as Any? ?? NSNull(),
                 "observed_names": landed.map(\.info.name),
+                "same_element_found": same != nil,
                 "via": "ax_inline_editor", "write_attempted": true,
             ]) { _, new in new }
         ))
+    }
+
+    /// Cancel an inline editor this request opened (AXCancel = Escape on that field) and report
+    /// whether focus left the text field.
+    private static func closeEditor(_ app: AXUIElement, runtime: AXLogicProElements.Runtime) async -> Bool {
+        guard let focused: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute, runtime: runtime.ax),
+              AXHelpers.getRole(focused, runtime: runtime.ax) == kAXTextFieldRole else { return true }
+        _ = AXHelpers.performAction(focused, kAXCancelAction, runtime: runtime.ax)
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        guard let after: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute, runtime: runtime.ax) else { return true }
+        return AXHelpers.getRole(after, runtime: runtime.ax) != kAXTextFieldRole
     }
 }

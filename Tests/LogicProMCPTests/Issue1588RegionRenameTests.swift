@@ -32,6 +32,11 @@ private final class RenameFake: @unchecked Sendable {
     var opensEditor = true
     /// What Logic does on AXConfirm: commit the editor's value to the region (or not).
     var commits = true
+    /// Value the editor shows when it opens; nil = the region's current name.
+    var editorValue: String?
+    /// On AXConfirm, replace the edited element with a DIFFERENT element carrying the new name.
+    var swapOnConfirm = false
+    var content: AXUIElement!
     private var editing: AXUIElement?
 
     init(regions specs: [(name: String, help: String, y: CGFloat)]) {
@@ -68,6 +73,7 @@ private final class RenameFake: @unchecked Sendable {
             fields.append(field)
         }
         builder.setChildren(content, regions)
+        self.content = content
         builder.setChildren(window, [rail, content])
         builder.setAttribute(editor, kAXRoleAttribute as String, kAXTextFieldRole as String)
         builder.setAttributeSettable(editor, kAXValueAttribute as String, true)
@@ -86,12 +92,22 @@ private final class RenameFake: @unchecked Sendable {
                 if action == kAXPressAction as String, opensEditor,
                    let idx = fields.firstIndex(where: { CFEqual($0, element) }) {
                     let current = builder.attributeValue(regions[idx], kAXDescriptionAttribute as String) as? String ?? ""
-                    builder.setAttribute(editor, kAXValueAttribute as String, current)
+                    builder.setAttribute(editor, kAXValueAttribute as String, editorValue ?? current)
                     builder.setAttribute(app, kAXFocusedUIElementAttribute as String, editor)
                     editing = regions[idx]
+                } else if action == kAXConfirmAction as String, CFEqual(element, editor), swapOnConfirm, let editing {
+                    let value = builder.attributeValue(editor, kAXValueAttribute as String) as? String ?? ""
+                    let other = builder.element(5_000)
+                    for key in [kAXRoleAttribute, kAXHelpAttribute, kAXPositionAttribute, kAXSizeAttribute] as [CFString] {
+                        if let v = builder.attributeValue(editing, key as String) { builder.setAttribute(other, key as String, v) }
+                    }
+                    builder.setAttribute(other, kAXDescriptionAttribute as String, value)
+                    builder.setChildren(content, [other])
                 } else if action == kAXConfirmAction as String, CFEqual(element, editor), commits, let editing {
                     let value = builder.attributeValue(editor, kAXValueAttribute as String) as? String ?? ""
                     builder.setAttribute(editing, kAXDescriptionAttribute as String, value)
+                } else if action == kAXCancelAction as String, CFEqual(element, editor) {
+                    builder.removeAttribute(app, kAXFocusedUIElementAttribute as String)
                 }
                 return true
             }
@@ -163,6 +179,49 @@ struct Issue1588RegionRenameTests {
         #expect(!result.isSuccess)
         #expect(fake.actions.isEmpty)
         #expect(fake.sets.isEmpty)
+    }
+
+    @Test("a region whose midpoint lies in no header is not bound to a track and is refused")
+    func unboundRegionRefused() async {
+        // Mid y 212 is below both headers (100-140, 140-180); the nearest-header rule calls it track 1.
+        let fake = RenameFake(regions: [(measuredName, measuredHelp, 200)])
+        let result = await AccessibilityChannel.defaultRenameRegion(params: params(track: 1), runtime: fake.runtime(), settle: {})
+        #expect(!result.isSuccess)
+        #expect(fake.actions.isEmpty)
+    }
+
+    @Test("a different element carrying the new name in the slot is not State A")
+    func differentElementIsNotStateA() async {
+        let fake = RenameFake(regions: [(measuredName, measuredHelp, 108)])
+        fake.swapOnConfirm = true
+        let result = await AccessibilityChannel.defaultRenameRegion(params: params(), runtime: fake.runtime(), settle: {})
+        let body = decode(result.message)
+        #expect(body["state"] as? String == "B")
+    }
+
+    @Test("an editor opened on the wrong name is cancelled and verified closed")
+    func wrongEditorIsCancelled() async throws {
+        let fake = RenameFake(regions: [(measuredName, measuredHelp, 108)])
+        fake.editorValue = "Other"
+        let result = await AccessibilityChannel.defaultRenameRegion(params: params(), runtime: fake.runtime(), settle: {})
+        #expect(!result.isSuccess)
+        #expect(fake.actions == [kAXPressAction as String, kAXCancelAction as String])
+        #expect(try #require(decode(result.message)["editor_closed"] as? Bool))
+        #expect(fake.sets.isEmpty)
+    }
+
+    @Test("a cancelled request does not press")
+    func cancelledDoesNotPress() async {
+        let fake = RenameFake(regions: [(measuredName, measuredHelp, 108)])
+        let runtime = fake.runtime()
+        let task = Task { () -> ChannelResult in
+            while !Task.isCancelled { await Task.yield() }
+            return await AccessibilityChannel.defaultRenameRegion(params: params(), runtime: runtime, settle: {})
+        }
+        task.cancel()
+        let result = await task.value
+        #expect(decode(result.message)["error"] as? String == "cancelled")
+        #expect(fake.actions.isEmpty)
     }
 
     @Test("a commit Logic did not apply is State B readback_mismatch")
