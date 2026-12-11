@@ -565,6 +565,14 @@ enum SemanticOracleFixtures {
                 """,
             readback: "{}"
         ),
+        // #1688: mock dry-run organize plan shape; not an observation.
+        .projectOrganizePlan: SemanticOracleFixture(
+            response: """
+                {"schema":"logic_pro_mcp_organize_plan.v1","execution_mode":"dry_run_only",
+                "write_attempted":false,"unclassified_count":0,"steps":[]}
+                """,
+            readback: "{}"
+        ),
         .projectInspectSession: SemanticOracleFixture(
             response: """
                 {"schema":"logic_pro_mcp_session_population.v1","read_only":true,\

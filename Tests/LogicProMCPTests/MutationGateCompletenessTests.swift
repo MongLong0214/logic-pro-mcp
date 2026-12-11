@@ -36,7 +36,7 @@ struct MutationGateCompletenessTests {
         "logic_mixer": ["get_output_verified", "get_input_bus_verified", "get_send_destination_verified", "get_send_bypass_verified"],
         "logic_tracks": ["list_library", "resolve_path", "scan_library", "scan_plugin_presets"],
         "logic_midi": ["list_ports", "read_selected_region_events"],
-        "logic_project": ["audit", "cleanup_plan", "export_plan", "get_regions", "inspect_session", "plan_session_repair", "is_running"],
+        "logic_project": ["audit", "cleanup_plan", "export_plan", "get_regions", "inspect_session", "plan_session_repair", "organize_plan", "is_running"],
         "logic_system": [
             "clear_traces", "dialog_state", "get_trace", "health", "help", "list_recent_traces", "permissions",
             "refresh_cache", "saga_preflight", "saga_status",

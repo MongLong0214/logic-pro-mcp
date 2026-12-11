@@ -126,6 +126,7 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 | `launch` | none | none | closed | mutating | l1 | none | readback_required | never_automatic | default_install |
 | `new` | none | none | closed | mutating | l1 | none | readback_required | never_automatic | default_install |
 | `open` | `confirmed`: boolean, `path`: scalar | `path` | closed | mutating | l2 | none | readback_required | never_automatic | default_install |
+| `organize_plan` | `overrides`, `snapshot_id`: string | `snapshot_id` | closed | read_only | none | none | none | never_automatic | default_install |
 | `plan_session_repair` | `allow_create_aux`, `allow_replace_send`, `allow_stack_membership_change`, `digest`, `names`, `on_ambiguity`, `plan_id`, `policy`, `snapshot_id` | `plan_id` or `snapshot_id` and `policy` | closed | read_only | none | none | none | never_automatic | default_install |
 | `quit` | `confirmed`: boolean | none | closed | mutating | l3 | none | readback_required | never_automatic | default_install |
 | `save` | none | none | closed | mutating | l1 | none | readback_required | never_automatic | default_install |

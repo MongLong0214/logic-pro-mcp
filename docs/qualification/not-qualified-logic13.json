@@ -423,6 +423,11 @@
       "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a fixture project file and a host window census (DESIGN 6a)"
     },
     {
+      "operation": "project.organize_plan",
+      "reason": "unknown_param_probe_only",
+      "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a retained inspect_session snapshot of a fixture with named tracks to compare the plan against (#1688)"
+    },
+    {
       "operation": "project.plan_session_repair",
       "reason": "readback_not_compared",
       "detail": "the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared"

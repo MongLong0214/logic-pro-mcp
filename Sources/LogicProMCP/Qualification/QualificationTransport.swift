@@ -899,7 +899,8 @@ struct QualificationOperationResult: Equatable, Sendable {
         guard isError == true else { return nil }
         // #966: the planner reads a retained inspection, and an unsaved project's inspections are
         // never retained. The dispatcher names that cause apart from unknown or expired handles.
-        if OperationID(rawValue: operationID) == .projectPlanSessionRepair {
+        if OperationID(rawValue: operationID) == .projectPlanSessionRepair
+            || OperationID(rawValue: operationID) == .projectOrganizePlan {
             guard error == "stale_snapshot",
                   hint == ProjectDispatcher.planSessionRepairUnboundProjectHint else { return nil }
             return "requires a project saved to a file, so its session inspection is retained"
@@ -2180,7 +2181,7 @@ struct QualificationTransport: Sendable {
                             }
                         }
                         var seededSessionSnapshotID: String?
-                        if spec.id == .projectPlanSessionRepair {
+                        if spec.id == .projectPlanSessionRepair || spec.id == .projectOrganizePlan {
                             let seedID = nextID
                             // Reserve the optional fresh-read retry's ID even when the first
                             // seed succeeds. No retry may collide with the planner probe.
@@ -7387,6 +7388,10 @@ struct QualificationTransport: Sendable {
                 "project": "/__qualification_probe__/absent.logicx",
                 "output_root": "/tmp",
             ]
+        case .projectOrganizePlan:
+            // #1688: plans over the handle this subprocess's own inspect_session returned.
+            guard let sessionSnapshotID else { return [:] }
+            return ["snapshot_id": sessionSnapshotID]
         case .projectPlanSessionRepair:
             // #966. The planner reads a RETAINED inspection, so `{}` could only ever be refused.
             // `sessionSnapshotID` is the handle this subprocess's own `inspect_session` returned

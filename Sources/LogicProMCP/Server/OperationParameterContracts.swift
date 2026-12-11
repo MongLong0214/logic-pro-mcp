@@ -572,6 +572,10 @@ extension OperationRegistry {
                 "new_name": .unconstrained("read as text when names is absent"),
                 "names": .unconstrained("an array of strings or comma-separated text; checked against the plan step"),
             ], required: [["step_id", "stepId"], ["confirmed"]]),
+            "project.organize_plan": .init(params: [
+                "snapshot_id": .enforced(.string, .string("snap_probe")),
+                "overrides": .unconstrained("checked by SessionOrganizePlanner.parseOverrides"),
+            ], required: [["snapshot_id"]]),
             "project.inspect_session": .init(params: [
                 "snapshot_id": .unconstrained("a value that is not a string is read as no snapshot"),
                 "allow_ui_navigation": .enforced(.boolean, .bool(false)),
