@@ -659,6 +659,15 @@ extension AccessibilityChannel {
             return nil
         }
 
+        /// The settle poll, with the read already taken right after the write as its first sample.
+        func startingWith(_ first: Double?) -> () -> Double? {
+            var pending: Double?? = .some(first)
+            return {
+                if let taken = pending { pending = nil; return taken }
+                return readSlider()
+            }
+        }
+
         let startRaw = readSlider()
         var current = startRaw
         var steps = 0
@@ -670,7 +679,15 @@ extension AccessibilityChannel {
             guard controlIsCurrent() else { break }
             _ = AXHelpers.performAction(slider, goingUp ? kAXIncrementAction : kAXDecrementAction, runtime: runtime.ax)
             steps += 1
-            guard var next = MixerSettle.read(after: cur, read: readSlider) else { break }
+            // #1606: Logic applies AXIncrement before the action returns; on Logic 13.0 the read right
+            // after it had moved in 368 of 368 steps. A step that moved toward the target without
+            // reaching it only decides that another step is needed, so it takes that read as is. A
+            // step that reached or crossed the target or did not move still waits
+            // for a confirming read before the landing is chosen. The final verification below is
+            // unchanged and decides the result on its own settled samples.
+            let immediate = readSlider()
+            let movedShort = immediate.map { goingUp ? ($0 > cur && $0 < targetRaw) : ($0 < cur && $0 > targetRaw) } ?? false
+            guard var next = movedShort ? immediate : MixerSettle.read(after: cur, read: startingWith(immediate)) else { break }
             if next == cur {
                 usleep(150_000)
                 next = readSlider() ?? next
@@ -705,7 +722,13 @@ extension AccessibilityChannel {
             ) else { break }
             fineSteps += 1
             lastFineWriteFrom = cur
-            var next = MixerSettle.read(after: cur, read: readSlider)
+            // #1606: as in the detent loop, a write that moved toward the target without reaching
+            // it is taken from the read right after it; the loop reads the slider again before the
+            // next write. Reaching the target or no movement still settles first,
+            // with that read as its first sample.
+            let immediate = readSlider()
+            let movedShort = immediate.map { abs($0 - targetRaw) < abs(cur - targetRaw) && $0.rounded() != targetRaw.rounded() } ?? false
+            var next = movedShort ? immediate : MixerSettle.read(after: cur, read: startingWith(immediate))
             if next == cur {
                 usleep(150_000)
                 next = readSlider()
