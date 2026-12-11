@@ -556,9 +556,16 @@ def click_bounce_settings_confirm(
     labels: tuple[str, ...] = BOUNCE_CONFIRM_BUTTONS,
     run_osa: RunOsa = osa,
     run_jxa_fn: RunJxa = run_jxa,
+    sleep_fn: Callable[[float], None] = time.sleep,
 ) -> bool:
-    if not bounce_settings_present(run_jxa_fn=run_jxa_fn):
-        return False
+    # #1695: right after the last popup choice the settings sheet can read as absent for a moment
+    # (en-US, first two calls). Poll for a bounded 3 s before calling the button missing.
+    for attempt in range(12):
+        if bounce_settings_present(run_jxa_fn=run_jxa_fn):
+            break
+        if attempt == 11:
+            return False
+        sleep_fn(0.25)
     for container in ("sheet 1 of front window", "front window"):
         for label in labels:
             if not bounce_settings_present(run_jxa_fn=run_jxa_fn):
