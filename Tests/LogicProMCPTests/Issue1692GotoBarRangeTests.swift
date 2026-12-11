@@ -55,3 +55,30 @@ import Testing
         _ = try SMFWriter.generate(events: [note], bar: 999_999, tempo: 120, timeSignature: (4, 4))
     }
 }
+
+@Test func issue1692MMCLocateBarSharesTheGotoBound() async throws {
+    let router = ChannelRouter()
+    let ax = MockChannel(id: .accessibility)
+    await router.register(ax)
+    _ = await MIDIDispatcher.handle(
+        command: "mmc_locate", params: ["bar": .int(43_201)], router: router, cache: StateCache()
+    )
+    let routed = await ax.executedOps
+    #expect(routed.contains { $0.0 == "transport.goto_position" && $0.1["position"] == "43201.1.1.1" })
+
+    let router2 = ChannelRouter()
+    let ax2 = MockChannel(id: .accessibility)
+    await router2.register(ax2)
+    let refused = await MIDIDispatcher.handle(
+        command: "mmc_locate", params: ["bar": .int(43_202)], router: router2, cache: StateCache()
+    )
+    let isError = try #require(refused.isError)
+    #expect(isError)
+    #expect(await ax2.executedOps.isEmpty)
+}
+
+@Test func issue1692SMFWriterChecksDeltasNotAbsoluteTicks() throws {
+    // A note-on at exactly 0x0FFFFFFF has legal deltas (0x0FFFFFFF, 1); only a single delta past 28 bits is refused.
+    let note = SMFWriter.NoteEvent(pitch: 60, offsetTicks: 0x0FFF_FFFF, durationTicks: 1, velocity: 100, channel: 0)
+    _ = try SMFWriter.generate(events: [note], bar: 1, tempo: 120, timeSignature: (4, 4))
+}

@@ -75,10 +75,15 @@ result = {"extend": [], "goto": []}
 m = MCP(BIN)
 try:
     m.call("logic_transport", "stop")
-    result["tempo"] = str(m.call("logic_transport", "set_tempo", {"tempo": 240.0}))[:300]
+    tempo = m.call("logic_transport", "set_tempo", {"tempo": 240.0})
+    result["tempo"] = str(tempo)[:300]
+    if tempo.get("state") != "A" or tempo.get("observed") != 240:
+        raise SystemExit("setup failed: tempo 240 not reached: %s" % result["tempo"])
     for eb in [int(x) for x in EXTEND.split(",")]:
         body = m.call("logic_tracks", "record_sequence", {"bar": eb, "notes": "60,0,200"})
         result["extend"].append({"bar": eb, "state": body.get("state"), "reason": body.get("reason") or body.get("error") or body.get("hint"), "raw": str(body)[:600]})
+        if body.get("success") is not True or body.get("end_bar") != eb + 1:
+            raise SystemExit("setup failed: record_sequence bar %d did not import: %s" % (eb, str(body)[:300]))
         for b in PROBES:
             body = m.call("logic_transport", "goto_position", {"bar": b})
             time.sleep(0.3)

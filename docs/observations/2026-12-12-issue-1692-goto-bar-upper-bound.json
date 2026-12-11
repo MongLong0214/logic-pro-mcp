@@ -18,8 +18,8 @@
   },
   "reverify": {
     "kind": "harness",
-    "command": "python3 Scripts/observations/goto-bar-upper-bound.py <LogicProMCP> out.json",
-    "expected": "With a disposable QualFixtureR11 copy in front: set_tempo 240 State A; record_sequence at bar 50000 succeeds with end_bar 50001; goto bars 21601, 21602, 43200 and 43201 land State A at that bar; 43202 and 99999 answer State B observed 43201.1. A binary with the 43201 bound refuses 43202 and 99999 before writing.",
+    "command": "python3 Scripts/observations/goto-bar-upper-bound.py <LogicProMCP built with maxGotoBar widened to 999999> out.json",
+    "expected": "With a disposable QualFixtureR11 copy in front: set_tempo 240 State A; record_sequence at bar 50000 succeeds with end_bar 50001; goto bars 21601, 21602, 43200 and 43201 land State A at that bar; 43202 and 99999 answer State B observed 43201.1. A binary with the 43201 bound refuses 43202 and 99999 before writing. The harness exits non-zero if tempo 240 or the bar-50000 import is not reached.",
     "cost": "about two minutes; changes tempo, adds one track with one region, moves the playhead and returns it to bar 1"
   },
   "depends": [
@@ -59,7 +59,8 @@
   "conclusion": "The playhead stops at the project end, and the project end stops at 12 hours of project time whatever the regions say: bar 21601 at 120 bpm and bar 43201 at 240 bpm in 4/4. The bound 43201 is the highest bar observed reached; a request Logic clamps answers State B with the observed bar. record_sequence refuses an SMF tick past 28 bits instead of writing a file Logic misreads.",
   "limits": [
     "One Logic 13.0 build 7801 host, ko only, 4/4 only. Tempos above 240 bpm, which would reach higher bars, were not run, so the bound stops at 43201.",
-    "The 120 bpm runs used earlier variants of the probe; only the 240 bpm run matches the committed harness."
+    "The 120 bpm runs used earlier variants of the probe; only the 240 bpm run matches the committed harness.",
+    "The goto requests past 43201 and the record_sequence at bars 50000 to 999999 were driven by a probe binary with the bound widened to 999999; the shipped binary refuses them before writing, so the harness needs that widened build to replay the setup."
   ],
   "supersedes": null,
   "canon_not_applicable": {
