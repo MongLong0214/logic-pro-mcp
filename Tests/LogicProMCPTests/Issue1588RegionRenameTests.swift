@@ -155,6 +155,16 @@ struct Issue1588RegionRenameTests {
         #expect(fake.sets.isEmpty)
     }
 
+    @Test("an editor already open before the press is refused without pressing")
+    func priorEditorRefused() async throws {
+        let fake = RenameFake(regions: [(measuredName, measuredHelp, 108)])
+        fake.builder.setAttribute(fake.app, kAXFocusedUIElementAttribute as String, fake.editor)
+        let result = await AccessibilityChannel.defaultRenameRegion(params: params(), runtime: fake.runtime(), settle: {})
+        #expect(!result.isSuccess)
+        #expect(fake.actions.isEmpty)
+        #expect(fake.sets.isEmpty)
+    }
+
     @Test("a commit Logic did not apply is State B readback_mismatch")
     func uncommittedIsStateB() async {
         let fake = RenameFake(regions: [(measuredName, measuredHelp, 108)])

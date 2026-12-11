@@ -76,7 +76,14 @@ extension AccessibilityChannel {
               let app = AXLogicProElements.appRoot(runtime: runtime) else {
             return refused(.elementNotFound, "The region's name field was not found; nothing was renamed.")
         }
-        _ = AXHelpers.performAction(field, kAXPressAction, runtime: runtime.ax)
+        // An editor already open before the press could be another region's; refuse rather than type into it.
+        if let prior: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute, runtime: runtime.ax),
+           AXHelpers.getRole(prior, runtime: runtime.ax) == kAXTextFieldRole {
+            return refused(.unsupportedState, "A text field is already being edited in Logic; nothing was renamed.")
+        }
+        guard AXHelpers.performAction(field, kAXPressAction, runtime: runtime.ax) else {
+            return refused(.axWriteFailed, "Logic refused to open the region's name editor; nothing was renamed.")
+        }
         await settle()
         // The editor must be open on THIS region's name before anything is typed into it.
         guard let editor: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute, runtime: runtime.ax),
