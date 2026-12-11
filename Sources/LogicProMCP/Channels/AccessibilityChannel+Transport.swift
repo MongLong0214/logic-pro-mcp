@@ -1599,7 +1599,7 @@ extension AccessibilityChannel {
     /// Cross-process ownership for the absence → leaf → appearance transition. The advisory POSIX
     /// lock cannot be re-entered by a second MCP server process and the kernel releases it if the
     /// owner exits, so a dead server cannot leave a stale dialog-ownership claim behind.
-    private final class GoToPositionDialogExecutionLock {
+    final class GoToPositionDialogExecutionLock {
         private let fileDescriptor: Int32
 
         private init(fileDescriptor: Int32) {
