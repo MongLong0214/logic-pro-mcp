@@ -43,6 +43,8 @@ enum OperationID: String, CaseIterable, Codable, Sendable, Hashable {
     case audioCompareSpectra = "audio.compare_spectra"
     case systemHealth = "system.health"
     case systemPermissions = "system.permissions"
+    case systemDialogState = "system.dialog_state"
+    case systemDialogRespond = "system.dialog_respond"
     case systemRefreshCache = "system.refresh_cache"
     case systemListRecentTraces = "system.list_recent_traces"
     case systemGetTrace = "system.get_trace"
@@ -64,6 +66,7 @@ enum OperationID: String, CaseIterable, Codable, Sendable, Hashable {
     case pluginsSetParamVerified = "plugins.set_param_verified"
     case pluginsSetEQBandVerified = "plugins.set_eq_band_verified"
     case pluginsInsertVerified = "plugins.insert_verified"
+    case pluginsSetBypassVerified = "plugins.set_bypass_verified"
     case editUndo = "edit.undo"
     case editRedo = "edit.redo"
     case editCut = "edit.cut"
@@ -134,6 +137,7 @@ enum OperationID: String, CaseIterable, Codable, Sendable, Hashable {
     case tracksStack = "tracks.stack"
     case tracksSetAutomation = "tracks.set_automation"
     case tracksSetInstrument = "tracks.set_instrument"
+    case tracksSetInputMonitoring = "tracks.set_input_monitoring"
     case tracksListLibrary = "tracks.list_library"
     case tracksScanLibrary = "tracks.scan_library"
     case tracksResolvePath = "tracks.resolve_path"
@@ -346,9 +350,10 @@ enum OperationRegistry {
             "system.export_support_bundle", "system.help", "system.saga_preflight",
             "system.saga_execute", "system.saga_status", "system.saga_cancel",
             "system.setup_arm_key", "system.setup_midi_key_commands", "system.setup_control_surface",
+            "system.dialog_state", "system.dialog_respond",
         ],
         ToolID.logicPlugins.rawValue: [
-            "plugins.get_inventory", "plugins.get_host_parameter_manifest", "plugins.get_param_verified", "plugins.get_channel_eq_state_verified", "plugins.plan_parameter_changes", "plugins.set_param_verified", "plugins.set_eq_band_verified", "plugins.insert_verified",
+            "plugins.get_inventory", "plugins.get_host_parameter_manifest", "plugins.get_param_verified", "plugins.get_channel_eq_state_verified", "plugins.plan_parameter_changes", "plugins.set_param_verified", "plugins.set_eq_band_verified", "plugins.insert_verified", "plugins.set_bypass_verified",
         ],
         ToolID.logicEdit.rawValue: [
             "edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.delete",
@@ -377,7 +382,7 @@ enum OperationRegistry {
             "tracks.duplicate", "tracks.rename", "tracks.mute", "tracks.solo", "tracks.arm",
             "tracks.arm_only", "tracks.record_sequence", "tracks.sort_verified", "tracks.stack", "tracks.set_automation",
             "tracks.set_instrument", "tracks.list_library", "tracks.scan_library",
-            "tracks.resolve_path", "tracks.scan_plugin_presets",
+            "tracks.resolve_path", "tracks.scan_plugin_presets", "tracks.set_input_monitoring",
         ],
     ]
 
@@ -407,9 +412,10 @@ enum OperationRegistry {
             "list_recent_traces", "get_trace", "clear_traces",
             "saga_preflight", "saga_execute", "saga_status", "saga_cancel",
             "setup_arm_key", "setup_midi_key_commands", "setup_control_surface",
+            "dialog_state", "dialog_respond",
         ],
         ToolID.logicPlugins.rawValue: [
-            "get_inventory", "get_host_parameter_manifest", "get_param_verified", "get_channel_eq_state_verified", "plan_parameter_changes", "set_param_verified", "set_eq_band_verified", "insert_verified",
+            "get_inventory", "get_host_parameter_manifest", "get_param_verified", "get_channel_eq_state_verified", "plan_parameter_changes", "set_param_verified", "set_eq_band_verified", "insert_verified", "set_bypass_verified",
         ],
         ToolID.logicEdit.rawValue: [
             "undo", "redo", "cut", "copy", "paste", "delete", "select_all", "split", "join",
@@ -431,7 +437,7 @@ enum OperationRegistry {
         ToolID.logicTracks.rawValue: [
             "select", "create_audio", "create_instrument", "create_drummer",
             "create_external_midi", "delete", "duplicate", "rename", "mute", "solo", "arm",
-            "arm_only", "record_sequence", "sort_verified", "stack", "set_automation", "set_instrument", "list_library",
+            "arm_only", "record_sequence", "sort_verified", "stack", "set_automation", "set_instrument", "set_input_monitoring", "list_library",
             "scan_library", "resolve_path", "scan_plugin_presets",
         ],
     ]
@@ -497,7 +503,7 @@ enum OperationRegistry {
     /// first making it target-bearing. Tracked as the recorded, issue-linked
     /// waiver in #401 (ADR-002 done-bar) so the residual is a visible fact.
     static let corroboratedOperationIDs: Set<OperationID> = [
-        .tracksDelete, .tracksDuplicate, .tracksSetInstrument, .pluginsInsertVerified,
+        .tracksDelete, .tracksDuplicate, .tracksSetInstrument, .pluginsInsertVerified, .tracksSetInputMonitoring,
     ]
 
     /// The bounded input writer has always required an exact physical Mixer
@@ -505,7 +511,7 @@ enum OperationRegistry {
     /// contract instead of inheriting misleading legacy-index metadata. Existing
     /// legacy/corroborated commands are unchanged; the target-ref kill switch
     /// continues to refuse this physical-only command rather than invent a fallback.
-    static let refRequiredOperationIDs: Set<OperationID> = [.mixerSetInputBusVerified, .mixerSetSendOutputVerified, .mixerSetSendBypassVerified, .mixerSetSendLevelVerified, .mixerSetSendModeVerified, .midiExportTrackMIDI, .midiReadTrackNotes]
+    static let refRequiredOperationIDs: Set<OperationID> = [.mixerSetInputBusVerified, .mixerSetSendOutputVerified, .mixerSetSendBypassVerified, .pluginsSetBypassVerified, .mixerSetSendLevelVerified, .mixerSetSendModeVerified, .midiExportTrackMIDI, .midiReadTrackNotes]
 
     /// The corroboration parameter. NOT `name`: several target-bearing ops
     /// already spend `name` on an operand (`tracks.rename`'s NEW name,
@@ -733,6 +739,10 @@ enum OperationRegistry {
         (.systemSetupMIDIKeyCommands, "setup_midi_key_commands", Mutability.`mutating`, DeadlineClass.long, VerificationPolicy.readbackRequired, ["consent", "mode"]),
         // WHY: a consent-gated one-time control-surface install + port binding (#884); mutating with a long budget (drives the Setup window, the Install picker and two port popups, then waits for MCU feedback newer than the drive), consent is the only required param.
         (.systemSetupControlSurface, "setup_control_surface", Mutability.`mutating`, DeadlineClass.long, VerificationPolicy.readbackRequired, ["consent"]),
+        // WHY: #1696 reads the open modal and issues a single-use dialog_ref bound to that AX element.
+        (.systemDialogState, "dialog_state", Mutability.readOnly, DeadlineClass.short, VerificationPolicy.none, []),
+        // WHY: #1696 presses one button of the dialog a dialog_ref names; refuses a stale ref and any unconfirmed button but the AX cancel button.
+        (.systemDialogRespond, "dialog_respond", Mutability.`mutating`, DeadlineClass.short, VerificationPolicy.readbackRequired, ["dialog_ref", "button", "label", "confirm"]),
     ] as [(OperationID, String, Mutability, DeadlineClass, VerificationPolicy, Set<String>)]).map { entry in
         OperationSpec(
             id: entry.0,
@@ -831,6 +841,15 @@ enum OperationRegistry {
                 "insert", "mode", "plugin", "plugin_id", "plugin_name", "project_expected_path",
                 "slot", "track",
             ]
+        ),
+        (
+            .pluginsSetBypassVerified,
+            "set_bypass_verified",
+            Mutability.`mutating`,
+            DeadlineClass.medium,
+            VerificationPolicy.readbackRequired,
+            TargetPolicy.acceptsStableTarget,
+            ["slot", "bypassed"]
         ),
     ] as [(OperationID, String, Mutability, DeadlineClass, VerificationPolicy, TargetPolicy, Set<String>)]).map { entry in
         OperationSpec(
@@ -975,11 +994,11 @@ enum OperationRegistry {
             dirtySections: projectDirtySections(for: entry.1)
         )
     } + ([
-        (.midiSendNote, "send_note", Mutability.`mutating`, DeadlineClass.short, VerificationPolicy.none, ["channel", "duration_ms", "note", "port", "velocity"]),
-        (.midiSendChord, "send_chord", Mutability.`mutating`, DeadlineClass.short, VerificationPolicy.none, ["channel", "duration_ms", "notes", "port", "velocity"]),
+        (.midiSendNote, "send_note", Mutability.`mutating`, DeadlineClass.medium, VerificationPolicy.none, ["channel", "duration_ms", "note", "port", "velocity"]),
+        (.midiSendChord, "send_chord", Mutability.`mutating`, DeadlineClass.medium, VerificationPolicy.none, ["channel", "duration_ms", "notes", "port", "velocity"]),
         (.midiSendCC, "send_cc", Mutability.`mutating`, DeadlineClass.short, VerificationPolicy.none, ["channel", "controller", "port", "value"]),
         (.midiSendProgramChange, "send_program_change", Mutability.`mutating`, DeadlineClass.short, VerificationPolicy.none, ["channel", "port", "program"]),
-        (.midiSendPitchBend, "send_pitch_bend", Mutability.`mutating`, DeadlineClass.short, VerificationPolicy.none, ["channel", "port", "value"]),
+        (.midiSendPitchBend, "send_pitch_bend", Mutability.`mutating`, DeadlineClass.short, VerificationPolicy.none, ["channel", "port", "signed_value", "value"]),
         (.midiSendAftertouch, "send_aftertouch", Mutability.`mutating`, DeadlineClass.short, VerificationPolicy.none, ["channel", "port", "value"]),
         (.midiSendSysEx, "send_sysex", Mutability.`mutating`, DeadlineClass.short, VerificationPolicy.none, ["bytes", "data"]),
         (.midiPlaySequence, "play_sequence", Mutability.`mutating`, DeadlineClass.medium, VerificationPolicy.none, ["notes", "port"]),
@@ -1040,6 +1059,7 @@ enum OperationRegistry {
         (.tracksStack, "stack", Mutability.`mutating`, DeadlineClass.medium, VerificationPolicy.readbackRequired, TargetPolicy.none, ["action", "indices", "kind", "member_index", "member_position", "stack_index"]),
         (.tracksSetAutomation, "set_automation", Mutability.`mutating`, DeadlineClass.short, VerificationPolicy.readbackRequired, TargetPolicy.acceptsStableTarget, ["index", "mode", "track"]),
         (.tracksSetInstrument, "set_instrument", Mutability.`mutating`, DeadlineClass.medium, VerificationPolicy.readbackRequired, TargetPolicy.acceptsStableTarget, ["category", "index", "path", "preset"]),
+        (.tracksSetInputMonitoring, "set_input_monitoring", Mutability.`mutating`, DeadlineClass.short, VerificationPolicy.readbackRequired, TargetPolicy.acceptsStableTarget, ["enabled", "expected_name", "index", "track"]),
         (.tracksListLibrary, "list_library", Mutability.readOnly, DeadlineClass.long, VerificationPolicy.none, TargetPolicy.none, []),
         (.tracksScanLibrary, "scan_library", Mutability.readOnly, DeadlineClass.long, VerificationPolicy.none, TargetPolicy.none, ["mode"]),
         (.tracksResolvePath, "resolve_path", Mutability.readOnly, DeadlineClass.short, VerificationPolicy.none, TargetPolicy.none, ["path"]),

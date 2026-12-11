@@ -515,7 +515,7 @@ enum WorkflowSkillCatalog {
             "select", "create_audio", "create_instrument", "create_drummer",
             "create_external_midi", "delete", "duplicate", "rename",
             "mute", "solo", "arm", "arm_only", "record_sequence", "sort_verified", "stack",
-            "set_automation", "set_instrument",
+            "set_automation", "set_instrument", "set_input_monitoring",
             "resolve_path", "list_library", "scan_library", "scan_plugin_presets",
         ],
         "logic_mixer": [
@@ -523,7 +523,7 @@ enum WorkflowSkillCatalog {
             "insert_plugin", "set_plugin_param", "bank", "set_output_verified", "get_output_verified", "get_input_bus_verified", "set_input_bus_verified", "get_send_destination_verified", "set_send_output_verified", "get_send_bypass_verified", "set_send_bypass_verified", "set_send_level_verified", "set_send_mode_verified",
         ],
         "logic_plugins": [
-            "get_inventory", "get_host_parameter_manifest", "get_param_verified", "get_channel_eq_state_verified", "plan_parameter_changes", "set_param_verified", "set_eq_band_verified", "insert_verified",
+            "get_inventory", "get_host_parameter_manifest", "get_param_verified", "get_channel_eq_state_verified", "plan_parameter_changes", "set_param_verified", "set_eq_band_verified", "insert_verified", "set_bypass_verified",
         ],
         "logic_midi": [
             "send_note", "send_chord", "play_sequence", "send_cc",
@@ -550,7 +550,7 @@ enum WorkflowSkillCatalog {
         "logic_system": [
             "health", "permissions", "refresh_cache", "export_support_bundle", "help",
             "list_recent_traces", "get_trace", "clear_traces", "setup_arm_key",
-            "setup_midi_key_commands", "setup_control_surface",
+            "setup_midi_key_commands", "setup_control_surface", "dialog_state", "dialog_respond",
             "saga_preflight", "saga_execute", "saga_status", "saga_cancel",
         ],
         "logic_audio": [

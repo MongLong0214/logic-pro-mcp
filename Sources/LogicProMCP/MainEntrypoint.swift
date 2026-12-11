@@ -634,6 +634,8 @@ enum MainEntrypoint {
                      AXLocalePolicy.trackSoloButton.labels),
                     ("AXLogicProElements.findTrackArmButton",
                      AXLocalePolicy.trackRecordEnableCheckbox.labels),
+                    ("AXLogicProElements.inputMonitoringControl",
+                     AXLocalePolicy.trackInputMonitoringButton.labels),
                 ] {
                     // Still the product's own predicate — `trackToggleCandidates` resolves through
                     // the selector atlas now, and this calls it rather than a copy, which is the
@@ -741,6 +743,10 @@ enum MainEntrypoint {
             return 0
         }
 
+        if arguments.contains("--request-permissions") {
+            return Int(PermissionRequester.run(write: writeStderr))
+        }
+
         if arguments.contains("--check-permissions") {
             let status = permissionCheck()
             writeStderr(status.summary + "\n")
@@ -830,6 +836,8 @@ enum MainEntrypoint {
           LogicProMCP <install|update|uninstall> --dry-run [--json]
                                                Print a read-only lifecycle plan and exit
           LogicProMCP --check-permissions      Print macOS permission status and exit (non-zero if not ready)
+          LogicProMCP --request-permissions    Show the macOS permission prompts as LogicProMCP itself (the way a
+                                               desktop client that disclaims responsibility launches it), then print the result
           LogicProMCP --qualify --out <attestation.json> [--require-atlas] [--mutate-open-project] [--cases <cases.json>] [--waivers <waivers.json>] [--release-version <version>] [--variant <desktop|creator>] [--locale <en|ko>] [--profile <core|full>] [--cache <cold|warm>]
                                                Drive the packaged binary over stdio and write a live qualification attestation.
                                                Exits non-zero if any case FAILED (a declared deferral is not a failure).

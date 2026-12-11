@@ -95,6 +95,8 @@ extension ChannelRouter {
         "track.set_mute":             [.accessibility, .mcu, .cgEvent],
         "track.set_solo":             [.accessibility, .mcu, .cgEvent],
         "track.set_arm":              [.accessibility, .mcu, .cgEvent],
+        // #1693: header checkbox via AX press, read back by a fresh header lookup. No MCU or key route.
+        "track.set_input_monitoring": [.accessibility],
         "track.duplicate":            [.midiKeyCommands, .cgEvent],
         "track.set_color":            [.accessibility],
         "track.set_automation":       [.mcu],  // §4.3.1 new command
@@ -156,6 +158,7 @@ extension ChannelRouter {
         "plugin.set_param_verified":  [.accessibility],
         "plugin.set_eq_band_verified": [.accessibility],
         "plugin.insert_verified":     [.accessibility],
+        "plugin.set_bypass_verified": [.accessibility],
 
         // MIDI — CoreMIDI only
         "midi.send_note":             [.coreMIDI],

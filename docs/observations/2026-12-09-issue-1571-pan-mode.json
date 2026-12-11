@@ -1,0 +1,76 @@
+{
+  "schema": 3,
+  "id": "2026-12-09-issue-1571-pan-mode",
+  "date": "2026-12-09",
+  "subject": "Which locale-invariant AX shape identifies a Mixer strip's pan mode (balance-mode, stereo-pan mode, binaural mode) on Logic 13.0, and what logic://mixer reports before and after this change",
+  "question": "Does a Mixer pan control expose a locale-invariant identity for its mode, and any attribute carrying the stereo-pan-mode spread?",
+  "verdict": "works",
+  "issues": [
+    1571
+  ],
+  "surface": "mixer.channel_strips",
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "ko-KR",
+    "os": "macOS 26.3"
+  },
+  "reverify": {
+    "kind": "script",
+    "command": "python3 Scripts/observations/probe_1571_pan_mode.py .build/release/LogicProMCP",
+    "expected": "strips strip 1 pan_mode binaural, strip 2 stereo_pan with spread null and spread_reason spread_not_exposed_by_accessibility, strip 0, strip 3 and strip 4 pan_balance; with the v3.20.3 binary no strip carries pan_mode.",
+    "cost": "Logic 13 with a disposable copy of the R11 fixture frontmost and the Mixer shown; changes two strips' pan mode, about 1 minute per binary; close the project without saving."
+  },
+  "depends": [
+    "Sources/LogicProMCP/Accessibility/AXLogicProElements+Mixer.swift:AXLogicProElements.panModeObservation",
+    "Sources/LogicProMCP/Channels/AccessibilityChannel+Mixer.swift",
+    "Sources/LogicProMCP/State/StateModels.swift:PanModeObservation",
+    "Scripts/observations/probe_1571_pan_mode.py"
+  ],
+  "evidence": [
+    "evidence/2026-12-09-issue-1571-pan-mode.runs.json"
+  ],
+  "method": "A copy of the R11 qualification fixture (6 Mixer strips). Per locale (switched with Scripts/verify/live/locale.switch_to inside the shared Logic lock): pan mode set through the knob's own context menu (a right-click; AXShowMenu answers -25200), AX attributes of each strip read, then one logic://mixer read with the v3.20.3 release binary and one with this branch's release build. Logic rests in ko-KR; en-US and de-DE were switched to and back within the run.",
+  "observations": [
+    {
+      "what": "balance-mode knob",
+      "shape": "AXSlider with one AXStaticText child described 'knob readout' in ko, en and de; the same child appears in all ten 2026-11 mixer censuses"
+    },
+    {
+      "what": "stereo-pan-mode knob",
+      "shape": "AXSlider with one AXStaticText child described 'panner readout' in ko, en and de; AXValue/AXValueDescription hold only the position, range -64..63"
+    },
+    {
+      "what": "binaural-mode panner",
+      "shape": "No pan AXSlider; an AXLayoutArea described 'pan' whose AXValueDescription gives size and angle"
+    },
+    {
+      "what": "stereo-pan-mode spread",
+      "shape": "No attribute or child of the knob carries spread or handle positions"
+    },
+    {
+      "what": "logic://mixer pan_mode",
+      "v3.20.3": {
+        "en": "strip 0 no pan_mode key; strip 1 no pan_mode key; strip 2 no pan_mode key; strip 3 no pan_mode key; strip 4 no pan_mode key; strip 5 no pan_mode key",
+        "de": "strip 0 no pan_mode key; strip 1 no pan_mode key; strip 2 no pan_mode key; strip 3 no pan_mode key; strip 4 no pan_mode key; strip 5 no pan_mode key",
+        "ko": "strip 0 no pan_mode key; strip 1 no pan_mode key; strip 2 no pan_mode key; strip 3 no pan_mode key; strip 4 no pan_mode key; strip 5 no pan_mode key"
+      },
+      "this branch": {
+        "en": "strip 0 state observed mode pan_balance; strip 1 state observed mode binaural; strip 2 state observed mode stereo_pan spread null reason spread_not_exposed_by_accessibility; strip 3 state observed mode pan_balance; strip 4 state observed mode pan_balance; strip 5 state no_control",
+        "de": "strip 0 state observed mode pan_balance; strip 1 state observed mode binaural; strip 2 state observed mode stereo_pan spread null reason spread_not_exposed_by_accessibility; strip 3 state observed mode pan_balance; strip 4 state observed mode pan_balance; strip 5 state unreadable",
+        "ko": "strip 0 state observed mode pan_balance; strip 1 state observed mode binaural; strip 2 state observed mode stereo_pan spread null reason spread_not_exposed_by_accessibility; strip 3 state observed mode pan_balance; strip 4 state observed mode pan_balance; strip 5 state no_control"
+      }
+    }
+  ],
+  "conclusion": "The readout child's description identifies balance-mode versus stereo-pan mode and the AXLayoutArea identifies binaural mode in all three locales measured; the slider's own description and help are localized and not needed. Spread is not exposed, so it is reported as null with a reason.",
+  "limits": [
+    "One host, one fixture. Surround-mode panners were not measured and report unrecognized or unreadable.",
+    "The binaural mode and stereo-pan mode shapes were read in ko, en and de only; the balance-mode readout is in all ten censuses.",
+    "strip 5 read unreadable once in de, where that read's slider census was incomplete; it read no_control in en and ko."
+  ],
+  "canon_not_applicable": {
+    "reason": "The identifiers used are Logic's unlocalized AX descriptions of the readout and binaural area, read live; this record adds no Apple label vocabulary and claims no string-corpus value."
+  },
+  "supersedes": null
+}

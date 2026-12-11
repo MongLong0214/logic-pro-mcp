@@ -26,7 +26,7 @@ below comes from the linked issues and from `docs/qualification/not-qualified-lo
 45 open issues · 2 open pull requests (#1684, #1685) · published stable v3.20.3 (2026-12-08) · source 3.20.3
 ```
 
-**Qualification on Logic 13.0 (7801):** 17 of 138 operations qualified live; 121 are listed in
+**Qualification on Logic 13.0 (7801):** 17 of 140 operations qualified live; 123 are listed in
 `docs/qualification/not-qualified-logic13.json` with their reason (#1697).
 
 ## Shipped in 3.20.2 and 3.20.3

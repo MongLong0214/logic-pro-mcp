@@ -12,6 +12,7 @@ enum SelectorID: String, CaseIterable, Sendable {
     case trackHeaderMuteToggle
     case trackHeaderSoloToggle
     case trackHeaderArmToggle
+    case trackHeaderInputMonitoringToggle
     case controlBar
 
     case transportPlayButton

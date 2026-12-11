@@ -47,6 +47,7 @@ private let operationsBySelector: [SelectorID: [OperationID]] = [
     .trackHeaderMuteToggle: [.tracksMute],
     .trackHeaderSoloToggle: [.tracksSolo],
     .trackHeaderArmToggle: [.tracksArm, .tracksArmOnly],
+    .trackHeaderInputMonitoringToggle: [.tracksSetInputMonitoring],
     .controlBar: [.transportPlay, .transportStop],
     .transportPlayButton: [.transportPlay, .transportStop],
     .trackHeaderNameField: [.tracksSelect, .tracksRename],

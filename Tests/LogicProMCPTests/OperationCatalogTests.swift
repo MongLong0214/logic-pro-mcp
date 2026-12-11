@@ -118,6 +118,7 @@ struct OperationCatalogTests {
         .mixerGetSendDestinationVerified: ["ordinal"],
         .mixerGetSendBypassVerified: ["ordinal"],
         .mixerSetSendBypassVerified: ["ordinal", "bypassed", "expected_current"],
+        .pluginsSetBypassVerified: ["slot", "bypassed"],
         .mixerSetSendLevelVerified: ["ordinal", "level_db", "expected_current"],
         .mixerSetSendModeVerified: ["ordinal", "mode", "expected_current"],
         .mixerSetMasterVolume: ["value", "volume"],
@@ -176,6 +177,7 @@ struct OperationCatalogTests {
         .systemSetupArmKey: ["consent"],
         .systemSetupMIDIKeyCommands: ["consent", "mode"],
         .systemSetupControlSurface: ["consent"],
+        .systemDialogRespond: ["dialog_ref", "button", "label", "confirm"],
         .pluginsGetInventory: ["track_index", "reveal_mixer"],
         .pluginsGetHostParameterManifest: [
             "expected_build_fingerprint", "insert", "plugin", "plugin_id", "plugin_name",
@@ -218,7 +220,7 @@ struct OperationCatalogTests {
         .midiSendChord: ["channel", "duration_ms", "notes", "port", "velocity"],
         .midiSendCC: ["channel", "controller", "port", "value"],
         .midiSendProgramChange: ["channel", "port", "program"],
-        .midiSendPitchBend: ["channel", "port", "value"],
+        .midiSendPitchBend: ["channel", "port", "signed_value", "value"],
         .midiSendAftertouch: ["channel", "port", "value"],
         .midiSendSysEx: ["bytes", "data"],
         .midiPlaySequence: ["notes", "port"],
@@ -233,6 +235,7 @@ struct OperationCatalogTests {
         .tracksMute: ["enabled"],
         .tracksSolo: ["enabled"],
         .tracksArm: ["enabled"],
+        .tracksSetInputMonitoring: ["enabled", "expected_name"],
         .tracksRecordSequence: ["bar", "notes", "target_expected_name", "target_track", "tempo"],
         .tracksSortVerified: ["confirmed", "criterion", "expected_order"],
         .tracksStack: ["action", "indices", "kind", "member_index", "member_position", "stack_index"],
@@ -267,6 +270,9 @@ struct OperationCatalogTests {
     private static let selectorProbeLiveTrackNames: @Sendable () -> [Int: String]? = {
         Dictionary(uniqueKeysWithValues: (0...8).map { ($0, "Track \($0)") })
     }
+    private static let selectorProbeLiveTrackArms: @Sendable () -> [AXLogicProElements.LiveArmRow]? = {
+        (0...8).map { AXLogicProElements.LiveArmRow(name: "Track \($0)", isArmed: false) }
+    }
 
     private static func validSelectorParams(
         operationID: OperationID,
@@ -300,6 +306,9 @@ struct OperationCatalogTests {
             params["name"] = .string("Selector Probe")
         case .tracksMute, .tracksSolo, .tracksArm:
             params["enabled"] = .bool(true)
+        case .tracksSetInputMonitoring:
+            params["enabled"] = .bool(true)
+            params[OperationRegistry.corroborationParam] = .string("Track \(value)")
         case .tracksSetAutomation:
             params["mode"] = .string("read")
         case .tracksSetInstrument:
@@ -344,7 +353,8 @@ struct OperationCatalogTests {
             ),
             dialogPresent: { false },
             supportBundleExporter: nil,
-            liveTrackNames: Self.selectorProbeLiveTrackNames
+            liveTrackNames: Self.selectorProbeLiveTrackNames,
+            liveTrackArms: Self.selectorProbeLiveTrackArms
         )
         let handler = try #require(OperationHandlerRegistry.handler(for: spec.id))
         _ = await handler(dependencies, params)

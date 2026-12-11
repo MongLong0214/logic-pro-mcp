@@ -80,6 +80,7 @@ struct OperationRegistryCoverageTests {
             .pluginsSetParamVerified,
             .pluginsSetEQBandVerified,
             .pluginsInsertVerified,
+            .pluginsSetBypassVerified,
             .tracksSelect,
             .tracksDelete,
             .tracksDuplicate,
@@ -90,6 +91,7 @@ struct OperationRegistryCoverageTests {
             .tracksArmOnly,
             .tracksSetAutomation,
             .tracksSetInstrument,
+            .tracksSetInputMonitoring,
             .midiExportTrackMIDI,
             .midiReadTrackNotes,
         ]

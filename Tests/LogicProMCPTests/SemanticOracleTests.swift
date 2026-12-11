@@ -624,7 +624,7 @@ struct SemanticOracleCensusTests {
         let mutatingOracles = Set(SemanticOracleTable.byOperationID.keys)
             .intersection(SemanticOracleTable.mutatingSpecIDs)
         #expect(mutatingOracles == SemanticOracleTable.coveredMutatingOperationIDs)
-        #expect(SemanticOracleTable.phaseB1MutatingOperationIDs.count == 12)
+        #expect(SemanticOracleTable.phaseB1MutatingOperationIDs.count == 13)  // #1693 tracks.set_input_monitoring
         #expect(SemanticOracleTable.phaseB2MutatingOperationIDs.count == 16)
         #expect(SemanticOracleTable.phaseB3MutatingOperationIDs.count == 14)
         #expect(SemanticOracleTable.phaseB4MutatingOperationIDs.count == 6)
@@ -1805,7 +1805,7 @@ struct SemanticOracleMutationTests {
             .filter { $0.independentReadbackDeferral != nil }.map(\.operationID))
         #expect(marked == Set<OperationID>([.midiListPorts, .tracksListLibrary, .midiReadSelectedRegionEvents, .mixerGetOutputVerified, .mixerGetSendDestinationVerified,
             .mixerGetInputBusVerified, .mixerGetSendBypassVerified, .pluginsPlanParameterChanges,
-            .pluginsGetHostParameterManifest, .pluginsGetParamVerified, .pluginsGetChannelEQStateVerified]))
+            .pluginsGetHostParameterManifest, .pluginsGetParamVerified, .pluginsGetChannelEQStateVerified, .systemDialogState]))
         let fixture = try #require(SemanticOracleFixtures.byOperationID[operationID])
         let routed = QualificationSemanticReadbackValidator.validate(
             operationID: operationID.rawValue,

@@ -102,7 +102,7 @@ struct QualificationLiveGateVerdictTests {
         }
         let verdicts = QualificationLiveGateVerdict.verdicts(
             results: results, requested: OperationRegistry.specs, fixture: nil)
-        #expect(OperationRegistry.specs.count == 139)
+        #expect(OperationRegistry.specs.count == 143)
         #expect(verdicts.count == OperationRegistry.specs.count)
         #expect(Set(verdicts.map(\.operationID)).count == verdicts.count)
         #expect(Set(verdicts.map(\.operationID)) == Set(OperationRegistry.specs.map(\.id.rawValue)))
@@ -393,6 +393,12 @@ struct QualificationLiveGateVerdictTests {
     }
 
     // MARK: release notes
+
+    @Test func theListNamesTheDeclaredLogic() throws {
+        let list = try QualificationNotQualifiedListFile.load()
+        #expect(list.platform == "Logic Pro \(AXLocalePolicy.currentLogicVersion) (\(AXLocalePolicy.currentLogicBuild))",
+                "`logic-build-drift.py --bump` moves the list's platform with the declaration")
+    }
 
     @Test func theReleaseNotesRenderingMatchesTheList() throws {
         let list = try QualificationNotQualifiedListFile.load()

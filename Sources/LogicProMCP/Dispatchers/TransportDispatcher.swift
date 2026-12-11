@@ -15,6 +15,13 @@ struct TransportDispatcher: OperationTraceDispatching {
         10_000_000, 20_000_000, 40_000_000, 80_000_000, 130_000_000, 130_000_000,
         130_000_000, 130_000_000, 130_000_000, 130_000_000, 170_000_000, 100_000_000,
     ]
+    /// #1692: the highest bar goto_position accepts. Measured on Logic 13.0 (7801) in en and de on
+    /// 2026-12-08: Logic never moves the playhead past the project end. A 128-bar project landed every
+    /// request from 130 to 99999 at 129.1; with a region ending at bar 9991, 9990 landed at 9990.1 and
+    /// 9999..99999 at 9991.1. The readback answers those State B with the observed bar. A bar past
+    /// 9999 cannot be reached here because no supported operation extends a project beyond it
+    /// (record_sequence takes bar 1..9999), so the bound stays 9999.
+    static let maxGotoBar = 9_999
     static let supportedTempoRange: ClosedRange<Double> = 5.0...999.0
 
     static let tool = Tool(
@@ -31,10 +38,11 @@ struct TransportDispatcher: OperationTraceDispatching {
         sleep: @escaping (UInt64) async -> Void = { try? await Task.sleep(nanoseconds: $0) },
         dialogPresent: @escaping @Sendable () -> Bool = { false }
     ) async -> CallTool.Result {
-        if let operation = modalGuardedTransportOperation(for: command), dialogPresent() {
+        let gate = DialogGate(dialogPresent)
+        if let operation = modalGuardedTransportOperation(for: command), gate.blocked() {
             let traceID = await startTraceIfEnabled(command: command)
             return await finalizeTrace(
-                blockingLogicDialogResult(operation: operation),
+                gate.refusal(operation: operation),
                 traceID: traceID
             )
         }
@@ -179,12 +187,12 @@ struct TransportDispatcher: OperationTraceDispatching {
             if params["bar"] != nil {
                 guard let bar = intParamOrNil(params, "bar") else {
                     return toolInvalidParamsResult(
-                        "goto_position 'bar' must be an integer in 1..9999"
+                        "goto_position 'bar' must be an integer in 1..\(maxGotoBar)"
                     )
                 }
-                guard (1...9999).contains(bar) else {
+                guard (1...maxGotoBar).contains(bar) else {
                     return toolInvalidParamsResult(
-                        "goto_position 'bar' must be in 1..9999 (got \(bar))"
+                        "goto_position 'bar' must be in 1..\(maxGotoBar) (got \(bar))"
                     )
                 }
                 let traceID = await startTraceIfEnabled(command: command)

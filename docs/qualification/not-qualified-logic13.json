@@ -328,6 +328,11 @@
       "detail": "the oracle declares an independent-readback deferral (best status is protocolSmoke); needs a plannable parameter on a fixture insert"
     },
     {
+      "operation": "plugins.set_bypass_verified",
+      "reason": "unknown_param_probe_only",
+      "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a fixture insert + bypass recipe with independent readback and restore (#1694)"
+    },
+    {
       "operation": "plugins.set_eq_band_verified",
       "reason": "unknown_param_probe_only",
       "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; opens a plug-in editor and Logic leaves key focus on a strip (needs product P7); needs editor-open variant (P4)"
@@ -436,6 +441,16 @@
       "operation": "system.clear_traces",
       "reason": "readback_not_compared",
       "detail": "the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared"
+    },
+    {
+      "operation": "system.dialog_respond",
+      "reason": "unknown_param_probe_only",
+      "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; it answers whatever dialog is open, so a recipe needs a dialog the drive itself raises (#1696)"
+    },
+    {
+      "operation": "system.dialog_state",
+      "reason": "semantic_validator_unavailable",
+      "detail": "the oracle declares an independent-readback deferral (best status is protocolSmoke): the dialog is read once from AX and no logic:// resource publishes the open dialog independently (#1696)"
     },
     {
       "operation": "system.get_trace",
@@ -571,6 +586,11 @@
       "operation": "tracks.set_automation",
       "reason": "unknown_param_probe_only",
       "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a Mackie Control surface (owner decision, DESIGN 9)"
+    },
+    {
+      "operation": "tracks.set_input_monitoring",
+      "reason": "unknown_param_probe_only",
+      "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; no qualification recipe writes and restores the target and the peer tracks Logic switches off (#1693)"
     },
     {
       "operation": "tracks.set_instrument",

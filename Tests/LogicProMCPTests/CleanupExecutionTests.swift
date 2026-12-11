@@ -244,7 +244,7 @@ func scalarRenamePreservesPrintableAndJoinerNameBytes(name: String) async throws
         command: "cleanup_apply",
         params: [
             "step_id": .string(stepID), "confirmed": .bool(true),
-            "names": .array([.string("Kick L"), .string(String(repeating: "x", count: 129))]),
+            "names": .array([.string("Kick L"), .string(String(repeating: "x", count: 256))]),
         ],
         router: router, cache: cache,
         cleanupAuditFileReader: headlessCleanupAuditFileReader

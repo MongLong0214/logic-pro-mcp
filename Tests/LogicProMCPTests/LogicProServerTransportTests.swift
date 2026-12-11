@@ -262,6 +262,7 @@ private func waitForFeedbackEvents(
         portName: "Send-Test",
         packetSink: { endpoint, bytes in
             recorder.record(endpoint: endpoint, bytes: bytes)
+            return noErr
         }
     )
 
