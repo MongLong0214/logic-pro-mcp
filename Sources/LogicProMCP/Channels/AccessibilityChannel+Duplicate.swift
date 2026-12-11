@@ -33,11 +33,13 @@ extension AccessibilityChannel {
     /// Frames from one read agree within this many points.
     static let duplicateFrameTolerance = 2.0
 
-    struct DuplicateObservation: Equatable, Sendable {
+    struct DuplicateObservation: Sendable {
         let regions: [DuplicateRegionKey]
         let selected: [DuplicateRegionKey]
         /// Full-population evidence: the whole arrangement in view and every layout item read.
         let complete: Bool
+        /// The window's visible x range; nil when unread (then nothing counts as wholly in view).
+        var visibleX: ClosedRange<Double>? = nil
         var regionCount: Int { regions.count }
         var selectedCount: Int { selected.count }
 
@@ -63,6 +65,25 @@ extension AccessibilityChannel {
                 complete: result.coversWholePopulation && keys.count == selectedIndices.count
                     && (regions + keys).allSatisfy(\.isRead)
             )
+            // An unread frame is a range nothing fits in, so the wholly-in-view check fails closed.
+            if let f = result.visibleFrame, !f.isEmpty { visibleX = Double(f.minX)...Double(f.maxX) } else { visibleX = -1 ... -1 }
+        }
+
+        /// The same regions and the same selection, as multisets: AX enumeration order is not
+        /// identity (#1733 review, DUP-ORDER-REFUSAL).
+        func sameScene(as other: DuplicateObservation) -> Bool {
+            func sorted(_ keys: [DuplicateRegionKey]) -> [[Double]] {
+                keys.map { [Double($0.trackIndex), Double($0.startBar), Double($0.endBar), $0.x, $0.width] }
+                    .sorted { $0.lexicographicallyPrecedes($1) }
+            }
+            return complete == other.complete && sorted(regions) == sorted(other.regions)
+                && sorted(selected) == sorted(other.selected)
+        }
+
+        /// Whether `key` lies wholly inside the window's visible x range.
+        func whollyInView(_ key: DuplicateRegionKey) -> Bool {
+            guard let visibleX else { return false }
+            return visibleX.contains(key.x) && visibleX.contains(key.x + key.width)
         }
 
         /// Which of `result.regions` are selected, by index. Nil when a selected flag could not be read.
@@ -147,6 +168,19 @@ extension AccessibilityChannel {
                 extras: extras.merging(["note": "the arrangement was not completely read, so the regions cannot prove the duplicate"]) { a, _ in a }
             ))
         }
+        // #1733 review, DUP-COVERAGE: State A needs every selected source and every copy positively
+        // observed, wholly inside the window, before and after.
+        if pressedWith.visibleX != nil || after.visibleX != nil {
+            let left = pressedWith.selected.map(\.x).min() ?? 0
+            let right = pressedWith.selected.map { $0.x + $0.width }.max() ?? 0
+            let copies = pressedWith.selected.map { DuplicateRegionKey(trackIndex: $0.trackIndex, startBar: $0.startBar, endBar: $0.endBar, x: $0.x + right - left, width: $0.width) }
+            guard pressedWith.selected.allSatisfy(pressedWith.whollyInView), copies.allSatisfy(after.whollyInView) else {
+                return .success(HonestContract.encodeStateB(
+                    reason: .readbackUnavailable,
+                    extras: extras.merging(["note": "a selected region or its copy is not wholly in view, so it cannot be observed"]) { a, _ in a }
+                ))
+            }
+        }
         if let mismatch = duplicateCopyMismatch(pressedWith: pressedWith, after: after) {
             extras["mismatch"] = mismatch
             extras["expected_regions_after"] = pressedWith.regionCount + pressedWith.selectedCount
@@ -164,10 +198,13 @@ extension AccessibilityChannel {
 
     /// The native press, gated on the request still owning the moment: the server's deadline and
     /// this press choose one winner under the same lock (#1728 round 2).
-    static func pressIfStillAuthorized(_ item: AXUIElement?, stage: String = "edit_duplicate_press", runtime: AXHelpers.Runtime) -> DuplicatePress {
+    static func pressIfStillAuthorized(_ item: AXUIElement?, stage: String = "edit_duplicate_press", runtime: AXHelpers.Runtime,
+                                       boundary: () -> Bool = { true }) -> DuplicatePress {
         guard let item, !Task.isCancelled else { return DuplicatePress(status: item == nil ? "absent" : "cancelled") }
         let enabled: Bool? = AXHelpers.getAttribute(item, kAXEnabledAttribute as String, runtime: runtime)
         guard enabled == true else { return DuplicatePress(status: "disabled") }
+        // The last reads before the action: what the press would act on is still what was verified.
+        guard boundary() else { return DuplicatePress(status: "scope_changed") }
         guard !Task.isCancelled,
               OperationTraceContext.claimDeadlineEffect(stage, rejectTaskCancellationWithoutContext: true) else {
             return DuplicatePress(status: "deadline_passed")
@@ -203,6 +240,12 @@ extension AccessibilityChannel {
         // Bind to the focused Arrange window: every read and the press below go to this one.
         guard let window = AXLogicProElements.mainWindow(runtime: runtime), isFocusedWindow(window, runtime: runtime) else {
             return refuse(.elementNotFound, "edit.duplicate: the Arrange window is not Logic's focused window")
+        }
+        // The window title names the project; a different title is a different project.
+        let projectTitle = AXHelpers.getTitle(window, runtime: runtime.ax)
+        func stillBound() -> Bool {
+            isFocusedWindow(window, runtime: runtime) && projectTitle != nil
+                && AXHelpers.getTitle(window, runtime: runtime.ax) == projectTitle
         }
         // Total and selected come from ONE enumeration, so a count of two selected of two visible
         // cannot be paired with a different read that saw three.
@@ -247,7 +290,10 @@ extension AccessibilityChannel {
         // Close only a menu this request opened, and only while Logic holds the keyboard: Escape is
         // posted system-wide and would otherwise reach another application.
         func closeOwnedMenu() {
-            guard let editItem, let pid = runtime.logicProPID(), ProcessUtils.focusedApplicationPID() == pid,
+            // Cleanup is an action too: none once the request's authorization has expired.
+            guard !Task.isCancelled,
+                  OperationTraceContext.claimDeadlineEffect("edit_duplicate_cleanup", rejectTaskCancellationWithoutContext: true),
+                  let editItem, let pid = runtime.logicProPID(), ProcessUtils.focusedApplicationPID() == pid,
                   AXHelpers.getChildren(editItem, runtime: runtime.ax).contains(where: {
                       (AXHelpers.getRole($0, runtime: runtime.ax) ?? "") == (kAXMenuRole as String)
                   }) else { return }
@@ -261,14 +307,22 @@ extension AccessibilityChannel {
         }
         // The menu open took time: read the window and the selection again right before the press
         // (#1733 review, DUP-SCOPE). Any change means the press would act on something unverified.
-        guard isFocusedWindow(window, runtime: runtime), let pressedWith = observe(), pressedWith == before else {
+        guard let pressedWith = observe(), pressedWith.sameScene(as: before), stillBound() else {
             closeOwnedMenu()
-            return refuse(.readbackMismatch, "edit.duplicate: the Arrange window or its selection changed before Repeat > Once; nothing was repeated",
+            return refuse(.readbackMismatch, "edit.duplicate: the project, the Arrange window or its selection changed before Repeat > Once; nothing was repeated",
                           ["selected_when_repeated": before.selectedCount])
         }
-        let press = pressIfStillAuthorized(once, stage: "edit_duplicate_repeat_once", runtime: runtime.ax)
+        // DUP-SCOPE: the project, focus and selected identities are checked again after the last
+        // read, at the press itself.
+        let press = pressIfStillAuthorized(once, stage: "edit_duplicate_repeat_once", runtime: runtime.ax, boundary: {
+            stillBound() && (observe().map { $0.sameScene(as: before) } ?? false) && stillBound()
+        })
         guard press.attempted else {
-            if press.status != "deadline_passed" { closeOwnedMenu() }
+            if press.status != "deadline_passed" && press.status != "cancelled" { closeOwnedMenu() }
+            if press.status == "scope_changed" {
+                return refuse(.readbackMismatch, "edit.duplicate: the project, the Arrange window or its selection changed at Repeat > Once; nothing was repeated",
+                              ["selected_when_repeated": before.selectedCount])
+            }
             return refuse(press.status == "deadline_passed" ? .cancelled : .elementNotFound,
                           "edit.duplicate: Edit > Repeat > Once was not pressed (\(press.status))",
                           ["repeat_once_item": press.status, "selected_when_repeated": pressedWith.selectedCount])

@@ -148,14 +148,16 @@ extension AccessibilityChannel {
     static func openMenuAndConfirm(
         _ barItem: AXUIElement,
         runtime: AXLogicProElements.Runtime,
-        stillAuthorized: @Sendable () -> Bool = { true }
+        stillAuthorized: @Sendable () -> Bool = {
+            !Task.isCancelled && OperationTraceContext.claimDeadlineEffect("menu_open", rejectTaskCancellationWithoutContext: true)
+        }
     ) async -> Bool {
         for attempt in 0..<2 {
-            // #1733 review: a retry after a cancelled sleep must not press for an expired request.
-            guard stillAuthorized() else { return false }
             if !AXHelpers.getChildren(barItem, runtime: runtime.ax).contains(where: {
                 (AXHelpers.getRole($0, runtime: runtime.ax) ?? "") == (kAXMenuRole as String)
             }) {
+                // #1733 review: authorized after the preparatory read, right before the action.
+                guard stillAuthorized() else { return false }
                 _ = AXHelpers.performAction(barItem, kAXPressAction, runtime: runtime.ax)
             }
             try? await Task.sleep(for: .milliseconds(attempt == 0 ? 200 : 450))

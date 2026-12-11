@@ -99,6 +99,9 @@ extension AccessibilityChannel {
         /// this; the default best-effort walk cannot tell.
         var layoutTraversalIncomplete: Bool = false
 
+        /// #1733: the window's visible frame, so a caller can require a region to be wholly in view.
+        var visibleFrame: CGRect? = nil
+
         /// `coversWholeArrangement`, the layout-item walk read every child list and role, and every
         /// layout item was classified: the evidence duplicate's readback needs.
         var coversWholePopulation: Bool {
@@ -346,7 +349,8 @@ extension AccessibilityChannel {
             regionItemsOutsideViewport: regionItemsOutsideViewport,
             trackHeadersWithStackVisibilityGaps: stackVisibilityGaps,
             layoutItemsWithUnreadableHelp: layoutItemsWithUnreadableHelp,
-            layoutTraversalIncomplete: layoutTraversalIncomplete
+            layoutTraversalIncomplete: layoutTraversalIncomplete,
+            visibleFrame: frame(of: window, runtime: runtime.ax)
         ))
     }
 

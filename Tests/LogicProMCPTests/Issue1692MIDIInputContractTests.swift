@@ -1076,4 +1076,26 @@ extension AccessibilityChannel.DuplicateRegionKey {
         let disabled = AccessibilityChannel.pressIfStillAuthorized(item, runtime: runtime.ax)
         #expect(!disabled.attempted && disabled.status == "disabled")
     }
+
+    /// DUP-ORDER-REFUSAL: the same regions and selection read in another order are the same scene.
+    @Test func theSceneDoesNotDependOnReadOrder() {
+        let a = Key.bars(0, 1, 2), b = Key.bars(1, 1, 2)
+        let first = Obs(regions: [a, b], selected: [a], complete: true)
+        #expect(first.sameScene(as: Obs(regions: [b, a], selected: [a], complete: true)))
+        #expect(!first.sameScene(as: Obs(regions: [b, a], selected: [b], complete: true)))
+        #expect(!first.sameScene(as: Obs(regions: [a, a, b], selected: [a], complete: true)))
+    }
+
+    /// DUP-COVERAGE: a copy that lands past the window's visible edge is not observed, so State B.
+    @Test func aCopyOutsideTheViewIsNotStateA() {
+        let a = Key.bars(0, 1, 2)
+        var before = Obs(regions: [a], selected: [a], complete: true)
+        before.visibleX = 0...150
+        var after = Obs(regions: [a, a.shifted(by: 1)], selected: [], complete: true)
+        after.visibleX = 0...150
+        #expect(state(AccessibilityChannel.duplicateVerdict(scope: .selection, before: before, pressedWith: before, after: after)) == "B")
+        after.visibleX = 0...400
+        before.visibleX = 0...400
+        #expect(state(AccessibilityChannel.duplicateVerdict(scope: .selection, before: before, pressedWith: before, after: after)) == "A")
+    }
 }
