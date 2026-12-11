@@ -1,6 +1,6 @@
 {
-  "id": "2026-11-20-ja-JP-mixer-channel_strips-census",
-  "date": "2026-11-20",
+  "id": "2026-12-12-ja-JP-mixer-channel_strips-census",
+  "date": "2026-12-12",
   "schema": 3,
   "subject": "Every string the mixer.channel_strips surface exposes to AX in ja-JP",
   "question": "What labels does Logic show on mixer.channel_strips in ja-JP, and on which elements?",
@@ -10,7 +10,7 @@
   "host": {"app": "Logic Pro", "build": "7801", "locale": "ja-JP", "os": "macOS 26.3 (25D125)", "version": "13.0"},
   "reverify": {"kind": "script", "command": "Scripts/observations/locale-census.sh ja-JP", "expected": "a census in ja-JP whose mixer.channel_strips rows carry the same 97 distinct strings; a differing set means Logic's labels moved and every provenance citing this record wants re-reading", "cost": "~1 min with Logic open on the fixture project in that locale"},
   "depends": ["Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift"],
-  "evidence": ["evidence/2026-11-20-ja-JP-navigation-free.census.jsonl"],
+  "evidence": ["evidence/2026-12-12-ja-JP-navigation-free.census.jsonl"],
   "method": "Read, never actuated. The menu bar and every menu were walked without opening them; the main window was walked to depth 8. Each element with any string became one row of the evidence file; rows were assigned to this surface by what their path or help text passes through, and rows no rule could place are counted in limits rather than filed.",
   "observations": [
     {"what": "rows on mixer.channel_strips", "rows": 233, "distinct_strings": 97, "distinct_identifiers": 0},

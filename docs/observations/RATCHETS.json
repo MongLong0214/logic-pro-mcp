@@ -572,16 +572,10 @@
         "automationModeTrim",
         "automationModeWrite",
         "beatsDisplayModeItem",
-        "bounceAddToProjectSetting",
-        "bounceBitDepthLabel",
-        "bounceFileTypeAiff",
         "bounceFileTypeCaf",
-        "bounceFileTypeLabel",
-        "bounceFileTypeWave",
         "bounceNormalizeSetting",
         "bounceOfflineSetting",
         "bounceRealtimeSetting",
-        "bounceSampleRateLabel",
         "bounceUncompressedDestination",
         "busOutputLabelPrefix",
         "controlSurfaceAddButton",
@@ -646,7 +640,6 @@
         "quantizeModePopupValue",
         "recordArmKeyCommandName",
         "regionBarsSentence",
-        "regionHelpKeyword",
         "sendLevelKnobHelpKeyword",
         "sendOrIOControlLabel",
         "setLocatorsMenuItem",
@@ -740,6 +733,7 @@
         "quantizeModePopupValue",
         "recordArmKeyCommandName",
         "regionBarsSentence",
+        "regionHelpKeyword",
         "regionKindAudio",
         "sendLevelKnobHelpKeyword",
         "setLocatorsMenuItem",
@@ -1961,7 +1955,7 @@
         "bounceSampleRateLabel",
         "bounceUncompressedDestination"
       ],
-      "reason": "ko-KR re-read on the declared Logic: readings measured or held by locale_campaign.py"
+      "reason": "ja-JP re-read on the declared Logic: readings measured or held by locale_campaign.py"
     },
     "cells_not_measured_on_current_version.en-US": {
       "date": "2026-12-12",
@@ -1970,7 +1964,7 @@
         "bounceUncompressedDestination",
         "mixerStripNameField"
       ],
-      "reason": "ko-KR re-read on the declared Logic: readings measured or held by locale_campaign.py"
+      "reason": "ja-JP re-read on the declared Logic: readings measured or held by locale_campaign.py"
     },
     "cells_not_measured_on_current_version.es-ES": {
       "date": "2026-12-12",
@@ -1984,7 +1978,7 @@
         "bounceSampleRateLabel",
         "bounceUncompressedDestination"
       ],
-      "reason": "ko-KR re-read on the declared Logic: readings measured or held by locale_campaign.py"
+      "reason": "ja-JP re-read on the declared Logic: readings measured or held by locale_campaign.py"
     },
     "cells_not_measured_on_current_version.fr-FR": {
       "date": "2026-12-12",
@@ -1998,7 +1992,7 @@
         "bounceSampleRateLabel",
         "bounceUncompressedDestination"
       ],
-      "reason": "ko-KR re-read on the declared Logic: readings measured or held by locale_campaign.py"
+      "reason": "ja-JP re-read on the declared Logic: readings measured or held by locale_campaign.py"
     },
     "cells_not_measured_on_current_version.it-IT": {
       "date": "2026-12-12",
@@ -2012,21 +2006,15 @@
         "bounceSampleRateLabel",
         "bounceUncompressedDestination"
       ],
-      "reason": "ko-KR re-read on the declared Logic: readings measured or held by locale_campaign.py"
+      "reason": "ja-JP re-read on the declared Logic: readings measured or held by locale_campaign.py"
     },
     "cells_not_measured_on_current_version.ja-JP": {
       "date": "2026-12-12",
       "members": [
-        "bounceAddToProjectSetting",
-        "bounceBitDepthLabel",
-        "bounceFileTypeAiff",
         "bounceFileTypeCaf",
-        "bounceFileTypeLabel",
-        "bounceFileTypeWave",
-        "bounceSampleRateLabel",
         "bounceUncompressedDestination"
       ],
-      "reason": "ko-KR re-read on the declared Logic: readings measured or held by locale_campaign.py"
+      "reason": "ja-JP re-read on the declared Logic: readings measured or held by locale_campaign.py"
     },
     "cells_not_measured_on_current_version.ko-KR": {
       "date": "2026-12-12",
@@ -2039,7 +2027,7 @@
         "showMixerMenuItem",
         "stepInputKeyboardWindowTitle"
       ],
-      "reason": "ko-KR re-read on the declared Logic: readings measured or held by locale_campaign.py"
+      "reason": "ja-JP re-read on the declared Logic: readings measured or held by locale_campaign.py"
     },
     "cells_not_measured_on_current_version.pt-BR": {
       "date": "2026-12-12",
@@ -2053,7 +2041,7 @@
         "bounceSampleRateLabel",
         "bounceUncompressedDestination"
       ],
-      "reason": "ko-KR re-read on the declared Logic: readings measured or held by locale_campaign.py"
+      "reason": "ja-JP re-read on the declared Logic: readings measured or held by locale_campaign.py"
     },
     "cells_not_measured_on_current_version.zh-CN": {
       "date": "2026-12-12",
@@ -2067,7 +2055,7 @@
         "bounceSampleRateLabel",
         "bounceUncompressedDestination"
       ],
-      "reason": "ko-KR re-read on the declared Logic: readings measured or held by locale_campaign.py"
+      "reason": "ja-JP re-read on the declared Logic: readings measured or held by locale_campaign.py"
     },
     "cells_not_measured_on_current_version.zh-TW": {
       "date": "2026-12-12",
@@ -2081,7 +2069,7 @@
         "bounceSampleRateLabel",
         "bounceUncompressedDestination"
       ],
-      "reason": "ko-KR re-read on the declared Logic: readings measured or held by locale_campaign.py"
+      "reason": "ja-JP re-read on the declared Logic: readings measured or held by locale_campaign.py"
     },
     "label_readings_from_a_superseded_build": {
       "date": "2026-11-17",
@@ -2575,7 +2563,7 @@
       "members": [
         "ko-KR→editor.step"
       ],
-      "reason": "ko-KR re-read on the declared Logic: readings measured or held by locale_campaign.py"
+      "reason": "ja-JP re-read on the declared Logic: readings measured or held by locale_campaign.py"
     },
     "undocumented_variants": {
       "date": "2026-11-17",
