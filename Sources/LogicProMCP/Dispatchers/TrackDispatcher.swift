@@ -10,7 +10,9 @@ struct TrackDispatcher: OperationTraceDispatching {
     static let handledCommands: Set<String> = OperationRegistry.commands(for: .logicTracks)
     static let notExposedCommands: Set<String> = ["set_color"]
     /// #1686, measured on Logic 13.0 (7801), ko, 2026-12-11 on a disposable fixture copy. The Color
-    /// window (Track > Assign Track Color… or View > Show Colors) holds 96 swatches that carry only a
+    /// window (Track > Assign Track Color…, Apple's row
+    /// logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Assign%20Track%20Color%E2%80%A6#value
+    /// canonical: "Assign Track Color…", or View > Show Colors) holds 96 swatches that carry only a
     /// frame and an AXPress action: no role, identifier, title or value, and the swatch group's
     /// AXSelectedChildren stayed empty before and after a press and across track changes. AXPress on a
     /// swatch returned success yet changed nothing: the Undo title did not move, and ProjectData
