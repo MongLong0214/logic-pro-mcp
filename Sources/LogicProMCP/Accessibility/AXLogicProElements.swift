@@ -1187,11 +1187,9 @@ enum AXLogicProElements {
         _ group: AXUIElement,
         runtime: AXHelpers.Runtime
     ) -> Bool {
-        let layoutChildren = AXHelpers.getChildren(group, runtime: runtime).filter {
-            AXHelpers.getRole($0, runtime: runtime) == (kAXLayoutItemRole as String)
-        }
-        guard !layoutChildren.isEmpty,
-              let selectedChildren: [AXUIElement] = AXHelpers.getAttribute(
+        // #1606: the selection is read first. Most groups in the window have none, and for them
+        // this is one read instead of one per child. The answer is the same: both must hold.
+        guard let selectedChildren: [AXUIElement] = AXHelpers.getAttribute(
                 group,
                 kAXSelectedChildrenAttribute,
                 runtime: runtime
@@ -1199,6 +1197,9 @@ enum AXLogicProElements {
               !selectedChildren.isEmpty
         else {
             return false
+        }
+        let layoutChildren = AXHelpers.getChildren(group, runtime: runtime).filter {
+            AXHelpers.getRole($0, runtime: runtime) == (kAXLayoutItemRole as String)
         }
         return selectedChildren.contains { selected in
             layoutChildren.contains { $0 == selected }
