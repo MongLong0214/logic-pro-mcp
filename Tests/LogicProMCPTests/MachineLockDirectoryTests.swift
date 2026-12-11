@@ -10,6 +10,17 @@ struct MachineLockDirectoryTests {
         #expect(URL(fileURLWithPath: goto).standardizedFileURL.path != shared)
     }
 
+    @Test func testProcessNeverUsesTheSharedVirtualMIDILocks() {
+        let shared = FileManager.default.temporaryDirectory.standardizedFileURL
+        for (path, name) in [
+            (VirtualMIDIEndpointOwnershipLock.groupLockPath, "logic-pro-mcp-virtual-midi-group-ownership.lock"),
+            (VirtualMIDIEndpointOwnershipLock.creationLockPath, "logic-pro-mcp-virtual-midi-ownership.lock"),
+        ] {
+            let production = shared.appendingPathComponent(name).path
+            #expect(URL(fileURLWithPath: path).standardizedFileURL.path != production)
+        }
+    }
+
     @Test func serverProcessUsesTheSharedDirectory() {
         let shared = FileManager.default.temporaryDirectory.standardizedFileURL.path
         #expect(MachineLockDirectory.resolve(isTestProcess: false, processID: 1).standardizedFileURL.path == shared)
