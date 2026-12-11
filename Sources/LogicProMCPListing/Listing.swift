@@ -408,7 +408,7 @@ let listingJSON = #"""
     "readOnlyHint": false,
     "title": "Logic Pro Transport"
    },
-   "description": "Control Logic Pro transport. Commands: play, stop, record, pause, rewind, fast_forward, toggle_cycle, toggle_metronome, set_tempo, goto_position, set_cycle_range, toggle_count_in, toggle_autopunch. Params: set_tempo -> { tempo: Float } (5.0-999.0); goto_position -> { bar: Int (1..9999) } or { position: String } where String is bar.beat.sub.tick (e.g. \"9.1.1.1\") or HH:MM:SS:FF SMPTE (e.g. \"00:00:08:12\"); set_cycle_range -> { start: Int, end: Int } (UNSUPPORTED/best-effort: Logic 12.x exposes no numeric cycle-locator fields, so this fails closed with State C not_implemented and CANNOT verify a write); others -> {}.",
+   "description": "Control Logic Pro transport. Commands: play, stop, record, pause, rewind, fast_forward, rewind_continuous, fast_forward_continuous, toggle_cycle, toggle_metronome, set_tempo, goto_position, set_cycle_range, toggle_count_in, toggle_autopunch. Params: set_tempo -> { tempo: Float } (5.0-999.0); goto_position -> { bar: Int (1..9999) } or { position: String } where String is bar.beat.sub.tick (e.g. \"9.1.1.1\") or HH:MM:SS:FF SMPTE (e.g. \"00:00:08:12\"); set_cycle_range -> { start: Int, end: Int } (UNSUPPORTED/best-effort: Logic 12.x exposes no numeric cycle-locator fields, so this fails closed with State C not_implemented and CANNOT verify a write); rewind/fast_forward move the playhead one bar and stop; rewind_continuous/fast_forward_continuous start winding (MCU Rewind/Forward buttons) that keeps going until stop; others -> {}.",
    "inputSchema": {
     "properties": {
      "command": {
@@ -584,7 +584,7 @@ let listingJSON = #"""
     "readOnlyHint": false,
     "title": "Logic Pro Editing"
    },
-   "description": "Editing actions in Logic Pro. Commands: undo, redo, cut, copy, paste, delete, select_all, split, join, quantize, bounce_in_place, normalize, duplicate, toggle_step_input, move_to_playhead. Params by command: quantize -> { value: String } (\"1/4\", \"1/8\", \"1/16\", etc.); move_to_playhead -> {} moves the SELECTED region to the playhead and verifies it: State A only when the same region (same name, same track) is selected after the move and its start bar landed on the playhead within one bar; State B when the readback is unavailable, when the region did not move, or when the selection changed underneath the operation; Most others -> {} (operate on current selection)",
+   "description": "Editing actions in Logic Pro. Commands: undo, redo, cut, copy, paste, delete, select_all, split, join, quantize, bounce_in_place, normalize, duplicate, toggle_step_input, move_to_playhead. Params by command: quantize -> { value: String } (\"1/4\", \"1/8\", \"1/16\", etc.); duplicate -> { scope?: \"selection\" | \"all_regions\" } (default selection) repeats the regions once with Edit > Repeat > Once; all_regions selects every region first. State A only when the fully visible arrangement grew by exactly the number repeated; move_to_playhead -> {} moves the SELECTED region to the playhead and verifies it: State A only when the same region (same name, same track) is selected after the move and its start bar landed on the playhead within one bar; State B when the readback is unavailable, when the region did not move, or when the selection changed underneath the operation; Most others -> {} (operate on current selection)",
    "inputSchema": {
     "properties": {
      "command": {
