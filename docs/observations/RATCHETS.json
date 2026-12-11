@@ -1976,8 +1976,6 @@
       "reason": "#1687: the track stack labels (Create Track Stack…, Flatten Stack, the sheet's Folder/Summing Stack radios, the Mixer Track Stack switch) are derived from Apple's rows for all ten locales; live use was read on Logic 13.0 (7801) in ko-KR, en and de-DE on 2026-12-11 (German menu draws U+0020 before the ellipsis), while the locale campaign that writes measured cells has not run for them.",
       "members": [
         "createTrackStackMenuItem",
-        "editRepeatMenuItem",
-        "editRepeatOnceMenuItem",
         "flattenStackMenuItem",
         "folderStackRadio",
         "mixerTrackStackSwitch",
@@ -1989,8 +1987,6 @@
       "reason": "#1687: the track stack labels (Create Track Stack…, Flatten Stack, the sheet's Folder/Summing Stack radios, the Mixer Track Stack switch) are derived from Apple's rows for all ten locales; live use was read on Logic 13.0 (7801) in ko-KR, en and de-DE on 2026-12-11 (German menu draws U+0020 before the ellipsis), while the locale campaign that writes measured cells has not run for them.",
       "members": [
         "createTrackStackMenuItem",
-        "editRepeatMenuItem",
-        "editRepeatOnceMenuItem",
         "flattenStackMenuItem",
         "folderStackRadio",
         "mixerTrackStackSwitch",
@@ -2002,8 +1998,6 @@
       "reason": "#1687: the track stack labels (Create Track Stack…, Flatten Stack, the sheet's Folder/Summing Stack radios, the Mixer Track Stack switch) are derived from Apple's rows for all ten locales; live use was read on Logic 13.0 (7801) in ko-KR, en and de-DE on 2026-12-11 (German menu draws U+0020 before the ellipsis), while the locale campaign that writes measured cells has not run for them.",
       "members": [
         "createTrackStackMenuItem",
-        "editRepeatMenuItem",
-        "editRepeatOnceMenuItem",
         "flattenStackMenuItem",
         "folderStackRadio",
         "mixerTrackStackSwitch",
@@ -2015,8 +2009,6 @@
       "reason": "#1687: the track stack labels (Create Track Stack…, Flatten Stack, the sheet's Folder/Summing Stack radios, the Mixer Track Stack switch) are derived from Apple's rows for all ten locales; live use was read on Logic 13.0 (7801) in ko-KR, en and de-DE on 2026-12-11 (German menu draws U+0020 before the ellipsis), while the locale campaign that writes measured cells has not run for them.",
       "members": [
         "createTrackStackMenuItem",
-        "editRepeatMenuItem",
-        "editRepeatOnceMenuItem",
         "flattenStackMenuItem",
         "folderStackRadio",
         "mixerTrackStackSwitch",
@@ -2028,8 +2020,6 @@
       "reason": "#1687: the track stack labels (Create Track Stack…, Flatten Stack, the sheet's Folder/Summing Stack radios, the Mixer Track Stack switch) are derived from Apple's rows for all ten locales; live use was read on Logic 13.0 (7801) in ko-KR, en and de-DE on 2026-12-11 (German menu draws U+0020 before the ellipsis), while the locale campaign that writes measured cells has not run for them.",
       "members": [
         "createTrackStackMenuItem",
-        "editRepeatMenuItem",
-        "editRepeatOnceMenuItem",
         "flattenStackMenuItem",
         "folderStackRadio",
         "mixerTrackStackSwitch",
@@ -2041,8 +2031,6 @@
       "reason": "#1687: the track stack labels (Create Track Stack…, Flatten Stack, the sheet's Folder/Summing Stack radios, the Mixer Track Stack switch) are derived from Apple's rows for all ten locales; live use was read on Logic 13.0 (7801) in ko-KR, en and de-DE on 2026-12-11 (German menu draws U+0020 before the ellipsis), while the locale campaign that writes measured cells has not run for them.",
       "members": [
         "createTrackStackMenuItem",
-        "editRepeatMenuItem",
-        "editRepeatOnceMenuItem",
         "flattenStackMenuItem",
         "folderStackRadio",
         "mixerTrackStackSwitch",
@@ -2054,8 +2042,6 @@
       "reason": "#1687: the track stack labels (Create Track Stack…, Flatten Stack, the sheet's Folder/Summing Stack radios, the Mixer Track Stack switch) are derived from Apple's rows for all ten locales; live use was read on Logic 13.0 (7801) in ko-KR, en and de-DE on 2026-12-11 (German menu draws U+0020 before the ellipsis), while the locale campaign that writes measured cells has not run for them.",
       "members": [
         "createTrackStackMenuItem",
-        "editRepeatMenuItem",
-        "editRepeatOnceMenuItem",
         "flattenStackMenuItem",
         "folderStackRadio",
         "mixerTrackStackSwitch",
@@ -2067,8 +2053,6 @@
       "reason": "#1687: the track stack labels (Create Track Stack…, Flatten Stack, the sheet's Folder/Summing Stack radios, the Mixer Track Stack switch) are derived from Apple's rows for all ten locales; live use was read on Logic 13.0 (7801) in ko-KR, en and de-DE on 2026-12-11 (German menu draws U+0020 before the ellipsis), while the locale campaign that writes measured cells has not run for them.",
       "members": [
         "createTrackStackMenuItem",
-        "editRepeatMenuItem",
-        "editRepeatOnceMenuItem",
         "flattenStackMenuItem",
         "folderStackRadio",
         "mixerTrackStackSwitch",
@@ -2080,8 +2064,6 @@
       "reason": "#1687: the track stack labels (Create Track Stack…, Flatten Stack, the sheet's Folder/Summing Stack radios, the Mixer Track Stack switch) are derived from Apple's rows for all ten locales; live use was read on Logic 13.0 (7801) in ko-KR, en and de-DE on 2026-12-11 (German menu draws U+0020 before the ellipsis), while the locale campaign that writes measured cells has not run for them.",
       "members": [
         "createTrackStackMenuItem",
-        "editRepeatMenuItem",
-        "editRepeatOnceMenuItem",
         "flattenStackMenuItem",
         "folderStackRadio",
         "mixerTrackStackSwitch",
@@ -2093,8 +2075,6 @@
       "reason": "#1687: the track stack labels (Create Track Stack…, Flatten Stack, the sheet's Folder/Summing Stack radios, the Mixer Track Stack switch) are derived from Apple's rows for all ten locales; live use was read on Logic 13.0 (7801) in ko-KR, en and de-DE on 2026-12-11 (German menu draws U+0020 before the ellipsis), while the locale campaign that writes measured cells has not run for them.",
       "members": [
         "createTrackStackMenuItem",
-        "editRepeatMenuItem",
-        "editRepeatOnceMenuItem",
         "flattenStackMenuItem",
         "folderStackRadio",
         "mixerTrackStackSwitch",
