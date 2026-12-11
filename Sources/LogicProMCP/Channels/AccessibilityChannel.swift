@@ -2117,16 +2117,14 @@ actor AccessibilityChannel: Channel {
         case "track.sort_verified":
             return runtime.sortTracks(params)
         case "track.set_color":
-            // v3.1.2 P2-1 — explicit State C `not_implemented` so callers
-            // (and the router's terminal-error gate) can distinguish a
-            // structural "this surface does not exist" from a transient AX
-            // write failure. Logic Pro 12.0.1 does not expose track-color
-            // mutation through the Accessibility API — the color swatch in
-            // the inspector is a custom-drawn AppKit control with no AX
-            // children or settable attributes.
+            // Explicit State C `not_implemented` so the router's terminal-error gate does not fall
+            // back. Measured on Logic 13.0 (7801), 2026-12-11 (#1686): AXPress on a Color-window
+            // swatch is accepted and changes nothing (no Undo entry, saved project unchanged), and no
+            // element exposes a track colour to read back. See TrackDispatcher.setColorNotExposedReason.
             return .error(HonestContract.encodeStateC(
                 error: .notImplemented,
-                hint: "Track color is not exposed via AX in Logic Pro 12.0.1. Use Logic Pro UI directly."
+                hint: "Track color has no verified AX write or readback on Logic Pro 13.0: "
+                    + TrackDispatcher.setColorNotExposedReason + ". Use Logic Pro UI directly."
             ))
 
         // MARK: - Library (instrument patch) operations
