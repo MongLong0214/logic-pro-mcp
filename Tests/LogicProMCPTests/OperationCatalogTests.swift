@@ -196,6 +196,7 @@ struct OperationCatalogTests {
             "insert", "mode", "plugin", "plugin_id", "plugin_name", "project_expected_path", "slot",
         ],
         .editQuantize: ["grid", "value"],
+        .editRenameRegion: ["current_name", "name", "start_bar", "track"],
         .projectOpen: ["confirmed", "path"],
         .projectSaveAs: ["confirmed", "path"],
         .projectClose: ["confirmed", "saving"],
@@ -302,6 +303,10 @@ struct OperationCatalogTests {
             // PRD-007 `.corroborated`: prove the target before the selector can
             // be forwarded. Matches `selectorProbeLiveTrackNames`.
             params[OperationRegistry.corroborationParam] = .string("Track \(value)")
+        case .editRenameRegion:
+            params["start_bar"] = .int(1)
+            params["current_name"] = .string("Selector Probe Region")
+            params["name"] = .string("Selector Probe")
         case .navigateRenameMarker, .tracksRename:
             params["name"] = .string("Selector Probe")
         case .tracksMute, .tracksSolo, .tracksArm:

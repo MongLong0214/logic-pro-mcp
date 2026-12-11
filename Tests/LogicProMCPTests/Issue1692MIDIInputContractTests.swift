@@ -472,3 +472,171 @@ private final class AuthorityFlag: @unchecked Sendable {
         #expect(await ax.executedOps.isEmpty)
     }
 }
+
+@Suite("Issue1692 continuous winding route") struct Issue1692WindRouteTests {
+    @Test func continuousWindingIsAnMCURouteAndTheBarStepIsUnchanged() async {
+        #expect(ChannelRouter.v2RoutingTable["transport.rewind"] == [.cgEvent])
+        #expect(ChannelRouter.v2RoutingTable["transport.fast_forward"] == [.cgEvent])
+        #expect(ChannelRouter.v2RoutingTable["transport.rewind_continuous"] == [.mcu])
+        #expect(ChannelRouter.v2RoutingTable["transport.fast_forward_continuous"] == [.mcu])
+
+        let router = ChannelRouter()
+        let mcu = MockChannel(id: .mcu, successEnvelope: #"{"state":"B","mcu_press_sent":true}"#)
+        await router.register(mcu)
+        let wind = TransportWindState()
+        _ = await TransportDispatcher.handle(command: "fast_forward_continuous", params: [:], router: router, cache: StateCache(), windState: wind)
+        _ = await TransportDispatcher.handle(command: "rewind_continuous", params: [:], router: router, cache: StateCache(), windState: wind)
+        #expect(await mcu.executedOps.map(\.0) == ["transport.fast_forward_continuous", "transport.rewind_continuous"])
+        // The wind is remembered for the next stop; only a verified stop clears it.
+        #expect(await wind.isActive())
+    }
+}
+
+/// A port manager for `ProductionMCUTransport`: the port is "created", the bytes go to the sink.
+private actor WindPortManager: VirtualPortManaging {
+    func createSendOnlyPort(name: String) throws -> MIDIPortManager.MIDIPortPair { .init(name: name, source: 301, destination: nil) }
+    func createBidirectionalPort(
+        name: String,
+        onReceive: @escaping @Sendable (UnsafePointer<MIDIEventList>, UnsafeMutableRawPointer?) -> Void
+    ) throws -> MIDIPortManager.MIDIPortPair { .init(name: name, source: 401, destination: 402) }
+}
+
+/// The production MCU channel behind a healthy face, so the router sends to it.
+private actor HealthyMCUFront: Channel {
+    nonisolated let id: ChannelID = .mcu
+    let inner: MCUChannel
+    init(_ inner: MCUChannel) { self.inner = inner }
+    func start() async throws {}
+    func stop() async {}
+    func execute(operation: String, params: [String: String]) async -> ChannelResult {
+        await inner.execute(operation: operation, params: params)
+    }
+    func healthCheck() async -> ChannelHealth { .healthy(detail: "test front") }
+}
+
+@Suite("Issue1692 wind send outcome and scope") struct Issue1692WindSendTests {
+    /// The production transport with a sink that refuses the given button bytes (MIDIReceived != noErr).
+    private func router(refusing refused: [UInt8]) async throws -> ChannelRouter {
+        let transport = ProductionMCUTransport(portManager: WindPortManager(), packetSink: { _, bytes in
+            bytes == refused ? OSStatus(-50) : noErr
+        })
+        let mcu = MCUChannel(transport: transport, cache: StateCache())
+        try await mcu.start()
+        let router = ChannelRouter()
+        await router.register(HealthyMCUFront(mcu))
+        return router
+    }
+
+    private func object(_ result: CallTool.Result) -> [String: Any] {
+        let text = result.content.compactMap { if case .text(let t, _, _) = $0 { return t } else { return nil } }.joined()
+        return (try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]) ?? [:]
+    }
+
+    @Test func aRefusedPressStartsNoWindAndSaysNothingWasSent() async throws {
+        let ff = MCUProtocol.transportButton(.fastForward)
+        let router = try await router(refusing: MCUProtocol.encodeButton(ff, strip: 0, on: true))
+        let result = await TransportDispatcher.handle(command: "fast_forward_continuous", params: [:], router: router, cache: StateCache())
+        #expect(try #require(result.isError))
+        #expect(result.content.description.contains("mcu_press_sent"))
+        #expect(!(await router.windState.isActive()))
+    }
+
+    @Test func aRefusedReleaseAfterASentPressKeepsTheWindPending() async throws {
+        let rw = MCUProtocol.transportButton(.rewind)
+        let router = try await router(refusing: MCUProtocol.encodeButton(rw, strip: 0, on: false))
+        let result = await TransportDispatcher.handle(command: "rewind_continuous", params: [:], router: router, cache: StateCache())
+        #expect(try #require(result.isError))
+        #expect(await router.windState.isActive(), "the press went out, so the wind may be running")
+    }
+
+    @Test func aRefusedMCUStopIsNotReportedSent() async throws {
+        let stop = MCUProtocol.transportButton(.stop)
+        let router = try await router(refusing: MCUProtocol.encodeButton(stop, strip: 0, on: true))
+        await router.windState.started()
+        let result = await TransportDispatcher.handle(command: "stop", params: [:], router: router, cache: StateCache(), sleep: { _ in })
+        let outer = object(result)
+        #expect(!(try #require(outer["mcu_press_sent"] as? Bool)))
+        #expect(!(try #require(outer["mcu_release_sent"] as? Bool)))
+        #expect(!(try #require(outer["ordinary_stop_sent"] as? Bool)))
+        // The outer answer: nothing was sent, so no write was attempted and nothing succeeded.
+        #expect(try #require(result.isError))
+        #expect(outer["state"] as? String == "C")
+        #expect(!(try #require(outer["success"] as? Bool)))
+        #expect(!(try #require(outer["write_attempted"] as? Bool)))
+        #expect(await router.windState.isActive())
+    }
+
+    /// #1728 review: the MCU Stop press went out but its release was refused. No further Stop is
+    /// sent (exactly one press packet), the receipt says so, and the wind stays pending.
+    @Test func aRefusedMCUStopReleaseSendsNoFurtherStop() async throws {
+        let stop = MCUProtocol.transportButton(.stop)
+        let pressBytes = MCUProtocol.encodeButton(stop, strip: 0, on: true)
+        final class Sent: @unchecked Sendable {
+            private var stored: [[UInt8]] = []; private let lock = NSLock()
+            func add(_ b: [UInt8]) { lock.withLock { stored.append(b) } }
+            func reset() { lock.withLock { stored.removeAll() } }
+            var packets: [[UInt8]] { lock.withLock { stored } }
+        }
+        let sent = Sent()
+        let transport = ProductionMCUTransport(portManager: WindPortManager(), packetSink: { _, bytes in
+            sent.add(bytes)
+            return bytes == MCUProtocol.encodeButton(stop, strip: 0, on: false) ? OSStatus(-50) : noErr
+        })
+        let mcu = MCUChannel(transport: transport, cache: StateCache())
+        try await mcu.start()
+        let router = ChannelRouter()
+        await router.register(HealthyMCUFront(mcu))
+        await router.windState.started()
+        sent.reset()
+        let result = await TransportDispatcher.handle(command: "stop", params: [:], router: router, cache: StateCache(), sleep: { _ in })
+        let outer = object(result)
+        #expect(try #require(result.isError))
+        #expect(outer["state"] as? String == "B")
+        #expect(try #require(outer["mcu_press_sent"] as? Bool))
+        #expect(!(try #require(outer["mcu_release_sent"] as? Bool)))
+        #expect(!(try #require(outer["ordinary_stop_sent"] as? Bool)))
+        #expect(sent.packets.filter { $0 == pressBytes }.count == 1)
+        #expect(await router.windState.isActive())
+    }
+
+    /// A refused MCU press on play is a confirmed no-send, so the next rung (CoreMIDI) still runs.
+    @Test func aRefusedPlayPressFallsThroughToTheNextRung() async throws {
+        let play = MCUProtocol.transportButton(.play)
+        let router = try await router(refusing: MCUProtocol.encodeButton(play, strip: 0, on: true))
+        let coreMIDI = MockChannel(id: .coreMIDI)
+        await router.register(coreMIDI)
+        let result = await router.route(operation: "transport.play")
+        #expect(result.isSuccess)
+        #expect(await coreMIDI.executedOps.map(\.0) == ["transport.play"])
+    }
+
+    /// A refused release after a sent press may have acted: no second rung presses again.
+    @Test func aRefusedPlayReleaseDoesNotFallThrough() async throws {
+        let play = MCUProtocol.transportButton(.play)
+        let router = try await router(refusing: MCUProtocol.encodeButton(play, strip: 0, on: false))
+        let coreMIDI = MockChannel(id: .coreMIDI)
+        await router.register(coreMIDI)
+        let result = await router.route(operation: "transport.play")
+        #expect(!result.isSuccess)
+        #expect(result.message.contains("mcu_press_sent"))
+        #expect(await coreMIDI.executedOps.isEmpty)
+    }
+
+    /// The wind belongs to the router that started it: a fresh router's Stop is the ordinary one.
+    @Test func aFreshRouterTakesTheOrdinaryStopPath() async throws {
+        let winding = ChannelRouter()
+        await winding.register(MockChannel(id: .mcu, successEnvelope: #"{"state":"B","mcu_press_sent":true}"#))
+        _ = await TransportDispatcher.handle(command: "fast_forward_continuous", params: [:], router: winding, cache: StateCache())
+        #expect(await winding.windState.isActive())
+
+        let fresh = ChannelRouter()
+        let mcu = MockChannel(id: .mcu)
+        let cgEvent = MockChannel(id: .cgEvent)
+        await fresh.register(mcu); await fresh.register(cgEvent)
+        #expect(!(await fresh.windState.isActive()))
+        _ = await TransportDispatcher.handle(command: "stop", params: [:], router: fresh, cache: StateCache(), sleep: { _ in })
+        #expect(!(await mcu.executedOps.map(\.0).contains("transport.stop_wind")))
+        #expect(await cgEvent.executedOps.map(\.0).contains("transport.stop"))
+    }
+}
+

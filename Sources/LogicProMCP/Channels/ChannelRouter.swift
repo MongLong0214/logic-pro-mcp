@@ -68,6 +68,9 @@ actor ChannelRouter {
     }
 
     private var channels: [ChannelID: any Channel] = [:]
+    /// #1692: a continuous wind this router's MCU started. Per router (one per server), so a wind
+    /// on one server never changes how another one's Stop runs.
+    nonisolated let windState = TransportWindState()
     private var channelStartOrder: [ChannelID] = []
     private var mcuDeferred = false
     private var mcuStarted = false

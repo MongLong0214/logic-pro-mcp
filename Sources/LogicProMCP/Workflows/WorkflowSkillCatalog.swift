@@ -508,6 +508,7 @@ enum WorkflowSkillCatalog {
     static let publicCommands: [String: Set<String>] = [
         "logic_transport": [
             "play", "stop", "record", "pause", "rewind", "fast_forward",
+            "rewind_continuous", "fast_forward_continuous",
             "toggle_cycle", "toggle_metronome", "toggle_count_in", "toggle_autopunch",
             "set_tempo", "goto_position", "set_cycle_range",
         ],
@@ -535,7 +536,7 @@ enum WorkflowSkillCatalog {
         "logic_edit": [
             "undo", "redo", "cut", "copy", "paste", "delete", "select_all",
             "split", "join", "quantize", "bounce_in_place", "normalize",
-            "duplicate", "toggle_step_input", "move_to_playhead",
+            "duplicate", "toggle_step_input", "move_to_playhead", "rename_region",
         ],
         "logic_navigate": [
             "goto_bar", "goto_marker", "capture_markers", "create_marker", "delete_marker",

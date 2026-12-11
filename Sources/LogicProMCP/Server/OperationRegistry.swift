@@ -5,6 +5,8 @@ enum OperationID: String, CaseIterable, Codable, Sendable, Hashable {
     case transportPause = "transport.pause"
     case transportRewind = "transport.rewind"
     case transportFastForward = "transport.fast_forward"
+    case transportRewindContinuous = "transport.rewind_continuous"
+    case transportFastForwardContinuous = "transport.fast_forward_continuous"
     case transportToggleCycle = "transport.toggle_cycle"
     case transportToggleMetronome = "transport.toggle_metronome"
     case transportSetTempo = "transport.set_tempo"
@@ -82,6 +84,7 @@ enum OperationID: String, CaseIterable, Codable, Sendable, Hashable {
     case editDuplicate = "edit.duplicate"
     case editToggleStepInput = "edit.toggle_step_input"
     case editMoveToPlayhead = "edit.move_to_playhead"
+    case editRenameRegion = "edit.rename_region"
     case projectNew = "project.new"
     case projectOpen = "project.open"
     case projectSave = "project.save"
@@ -324,6 +327,7 @@ enum OperationRegistry {
         ToolID.logicTransport.rawValue: [
             "transport.play", "transport.stop", "transport.record", "transport.pause",
             "transport.rewind", "transport.fast_forward", "transport.toggle_cycle",
+            "transport.rewind_continuous", "transport.fast_forward_continuous",
             "transport.toggle_metronome", "transport.set_tempo", "transport.goto_position",
             "transport.set_cycle_range", "transport.toggle_count_in", "transport.toggle_autopunch",
         ],
@@ -359,7 +363,7 @@ enum OperationRegistry {
             "edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.delete",
             "edit.select_all", "edit.split", "edit.join", "edit.quantize",
             "edit.bounce_in_place", "edit.normalize", "edit.duplicate", "edit.toggle_step_input",
-            "edit.move_to_playhead",
+            "edit.move_to_playhead", "edit.rename_region",
         ],
         ToolID.logicProject.rawValue: [
             "project.new", "project.open", "project.save", "project.save_as", "project.close",
@@ -389,6 +393,7 @@ enum OperationRegistry {
     private static let allowedCommandsByTool: [String: Set<String>] = [
         ToolID.logicTransport.rawValue: [
             "play", "stop", "record", "pause", "rewind", "fast_forward", "toggle_cycle",
+            "rewind_continuous", "fast_forward_continuous",
             "toggle_metronome", "set_tempo", "goto_position", "set_cycle_range", "toggle_count_in",
             "toggle_autopunch",
         ],
@@ -420,7 +425,7 @@ enum OperationRegistry {
         ToolID.logicEdit.rawValue: [
             "undo", "redo", "cut", "copy", "paste", "delete", "select_all", "split", "join",
             "quantize", "bounce_in_place", "normalize", "duplicate", "toggle_step_input",
-            "move_to_playhead",
+            "move_to_playhead", "rename_region",
         ],
         ToolID.logicProject.rawValue: [
             "new", "open", "save", "save_as", "close", "bounce", "is_running", "launch",
@@ -562,6 +567,8 @@ enum OperationRegistry {
         (.transportPause, "pause", .readbackRequired, .defaultInstall, []),
         (.transportRewind, "rewind", .none, .defaultInstall, []),
         (.transportFastForward, "fast_forward", .none, .defaultInstall, []),
+        (.transportRewindContinuous, "rewind_continuous", .none, .defaultInstall, []),
+        (.transportFastForwardContinuous, "fast_forward_continuous", .none, .defaultInstall, []),
         (.transportToggleCycle, "toggle_cycle", .none, .defaultInstall, []),
         (.transportToggleMetronome, "toggle_metronome", .readbackRequired, .defaultInstall, []),
         (.transportSetTempo, "set_tempo", .none, .defaultInstall, ["bpm", "tempo"]),
@@ -891,6 +898,8 @@ enum OperationRegistry {
         // the playhead after the menu click and refuses State A unless the SAME region landed
         // there.
         (.editMoveToPlayhead, "move_to_playhead", .defaultInstall, .readbackRequired, []),
+        // #1588: names the region by (track, start_bar, current_name) and reads the new name back.
+        (.editRenameRegion, "rename_region", .defaultInstall, .readbackRequired, ["track", "start_bar", "current_name", "name"]),
     ] as [(OperationID, String, AvailabilityPolicy, VerificationPolicy, Set<String>)]).map { entry in
         OperationSpec(
             id: entry.0,

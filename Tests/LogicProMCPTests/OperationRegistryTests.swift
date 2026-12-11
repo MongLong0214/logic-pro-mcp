@@ -10,6 +10,8 @@ struct OperationRegistryTests {
         (.transportPause, "pause"),
         (.transportRewind, "rewind"),
         (.transportFastForward, "fast_forward"),
+        (.transportRewindContinuous, "rewind_continuous"),
+        (.transportFastForwardContinuous, "fast_forward_continuous"),
         (.transportToggleCycle, "toggle_cycle"),
         (.transportToggleMetronome, "toggle_metronome"),
         (.transportSetTempo, "set_tempo"),
@@ -76,8 +78,8 @@ struct OperationRegistryTests {
     @Test("transport registry is exact, unique, and valid")
     func completenessAndValidation() {
         let transportSpecs = OperationRegistry.specs.filter { $0.tool == .logicTransport }
-        #expect(transportSpecs.count == 13)
-        #expect(Set(transportSpecs.map(\.command)).count == 13)
+        #expect(transportSpecs.count == 15)
+        #expect(Set(transportSpecs.map(\.command)).count == 15)
         #expect(Set(OperationRegistry.specs.map(\.id)) == Set(OperationID.allCases))
         #expect(DeadlineClass.short.seconds == 25)
         #expect(DeadlineClass.medium.seconds == 90)
@@ -704,6 +706,7 @@ struct OperationRegistryTests {
         // playhead after the menu click, so `.readbackRequired` here is a claim the channel has to
         // keep — the rest of this family cannot read back what they did.
         ("edit.move_to_playhead", "move_to_playhead", .defaultInstall, .readbackRequired),
+        ("edit.rename_region", "rename_region", .defaultInstall, .readbackRequired),
     ]
 
     @Test("edit registry is exact, unique, and isolated")

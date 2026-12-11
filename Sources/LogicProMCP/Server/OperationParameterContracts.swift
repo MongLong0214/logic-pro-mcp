@@ -312,6 +312,11 @@ extension OperationRegistry {
                 "value": .enforced(.string, .string("1/16"), allowed: EditDispatcher.validQuantizeGrids),
                 "grid": .enforced(.string, .string("1/16"), allowed: EditDispatcher.validQuantizeGrids),
             ], required: [["value", "grid"]]),
+            "edit.rename_region": .init(params: [
+                "track": .enforced(.integer, .int(0)), "start_bar": .enforced(.integer, .int(1)),
+                "current_name": .enforced(.string, .string("MIDI Region")),
+                "name": .enforced(.string, .string("Verse")),
+            ], required: [["track"], ["start_bar"], ["current_name"], ["name"]]),
 
             // logic_midi
             "midi.send_note": .init(params: [

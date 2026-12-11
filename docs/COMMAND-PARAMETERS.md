@@ -28,6 +28,7 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 | `paste` | none | none | closed | mutating | none | none | none | never_automatic | default_install |
 | `quantize` | `grid`: string (1/1, 1/2, 1/4, 1/8, 1/16, 1/32, 1/64, 1/4T, 1/8T, 1/16T), `value`: string (1/1, 1/2, 1/4, 1/8, 1/16, 1/32, 1/64, 1/4T, 1/8T, 1/16T) | `value` or `grid` | closed | mutating | none | none | none | never_automatic | default_install |
 | `redo` | none | none | closed | mutating | none | none | none | never_automatic | default_install |
+| `rename_region` | `current_name`: string, `name`: string, `start_bar`: integer, `track`: integer | `track`; `start_bar`; `current_name`; `name` | closed | mutating | none | none | readback_required | never_automatic | default_install |
 | `select_all` | none | none | closed | mutating | none | none | none | never_automatic | default_install |
 | `split` | none | none | closed | mutating | none | none | none | never_automatic | default_install |
 | `toggle_step_input` | none | none | closed | mutating | none | none | none | never_automatic | requires_key_binding |
@@ -184,11 +185,13 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 | Command | Parameters | Required | Unknown parameters | Mutability | Confirmation | Target | Verification | Retry | Availability |
 |---|---|---|---|---|---|---|---|---|---|
 | `fast_forward` | none | none | closed | mutating | none | none | none | never_automatic | default_install |
+| `fast_forward_continuous` | none | none | closed | mutating | none | none | none | never_automatic | default_install |
 | `goto_position` | `bar`: integer, `position` | `bar` or `position` | closed | mutating | none | none | readback_required | never_automatic | default_install |
 | `pause` | none | none | closed | mutating | none | none | readback_required | never_automatic | default_install |
 | `play` | none | none | closed | mutating | none | none | readback_required | never_automatic | default_install |
 | `record` | none | none | closed | mutating | none | none | readback_required | never_automatic | default_install |
 | `rewind` | none | none | closed | mutating | none | none | none | never_automatic | default_install |
+| `rewind_continuous` | none | none | closed | mutating | none | none | none | never_automatic | default_install |
 | `set_cycle_range` | `end`: integer, `start`: integer | `start`; `end` | closed | mutating | none | none | none | never_automatic | unsupported |
 | `set_tempo` | `bpm`: number, `tempo`: number | `bpm` or `tempo` | closed | mutating | none | none | none | never_automatic | default_install |
 | `stop` | none | none | closed | mutating | none | none | readback_required | never_automatic | default_install |

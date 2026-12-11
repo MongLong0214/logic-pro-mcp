@@ -351,6 +351,10 @@ enum SemanticOracleTable {
         .mixerSetSendModeVerified:
             "semantic oracle pending — occupied-send mode requires its own audited write-and-restore "
             + "recipe and independent readback oracle; a same-host checked-menu receipt is not independent qualification evidence",
+        .editRenameRegion:
+            "semantic oracle pending — a bounded native rename-and-restore round trip exists "
+            + "(#1588), but no audited qualification write-and-restore recipe or independent "
+            + "readback oracle exists",
         .pluginsSetBypassVerified:
             "semantic oracle pending — a bounded native insert-slot bypass round trip exists, "
             + "but no audited qualification write-and-restore recipe or independent readback "
@@ -384,6 +388,12 @@ enum SemanticOracleTable {
         .transportFastForward:
             "send-only — routes to [.cgEvent] alone exactly like rewind (#1092); the "
             + "Forward keystroke is echo-less, so no State A exists",
+        .transportRewindContinuous:
+            "send-only — the MCU Rewind button (#1692); Logic keeps winding until a stop, so "
+            + "the press has no end position to read back and no State A to verify",
+        .transportFastForwardContinuous:
+            "send-only — the MCU Forward button (#1692); winding continues until a stop, "
+            + "so like rewind_continuous no State A exists",
         .navigateZoomToFit:
             "send-only — routes to [.midiKeyCommands, .cgEvent]; both fire a blind key "
             + "command (CC 46 / key Z) with no arrange-zoom read-back, so the op is honestly "

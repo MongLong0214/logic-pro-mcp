@@ -9,6 +9,20 @@ struct TrackDispatcher: OperationTraceDispatching {
     // Keeps dispatcher cases auditable against the registry so fallback cannot bypass strict validation.
     static let handledCommands: Set<String> = OperationRegistry.commands(for: .logicTracks)
     static let notExposedCommands: Set<String> = ["set_color"]
+    /// #1686, measured on Logic 13.0 (7801), ko, 2026-12-11 on a disposable fixture copy. The Color
+    /// window (Track > Assign Track Color…, Apple's row
+    /// logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Assign%20Track%20Color%E2%80%A6#value
+    /// canonical: "Assign Track Color…",
+    /// or View > Show Colors) holds 96 swatches that carry only a
+    /// frame and an AXPress action: no role, identifier, title or value, and the swatch group's
+    /// AXSelectedChildren stayed empty before and after a press and across track changes. AXPress on a
+    /// swatch returned success yet changed nothing: the Undo title did not move, and ProjectData
+    /// saved after the press was identical, except for one byte that also varies between unchanged saves, to ProjectData saved with
+    /// the window merely open. So there is neither an AX input that colours a track (coordinate clicks are
+    /// out of bounds) nor an independent readback, and the command stays refused rather than reporting a write.
+    static let setColorNotExposedReason = "On Logic 13.0, AXPress on a Color-window swatch applied no colour "
+        + "(no Undo entry, saved project unchanged) and no inspected element exposes a "
+        + "track colour to read back"
     // The legacy direct alias stays explicit but is never exposed through MCP fallback.
     static let directOnlyCommands: Set<String> = ["library"]
 
@@ -906,7 +920,7 @@ struct TrackDispatcher: OperationTraceDispatching {
             )
 
         case "set_color":
-            return notExposedCommandResult(operation: "track.set_color")
+            return notExposedCommandResult(operation: "track.set_color", reason: Self.setColorNotExposedReason)
 
         case "stack":
             // #1687. Indices are the visible logic://tracks indices; the channel reads the stack

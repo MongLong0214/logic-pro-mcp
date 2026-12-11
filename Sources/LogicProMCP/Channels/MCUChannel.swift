@@ -3,6 +3,9 @@ import Foundation
 /// Protocol for MCU MIDI transport — abstracted for testing.
 protocol MCUTransportProtocol: Actor {
     func send(_ bytes: [UInt8]) async
+    /// Sends and reports whether CoreMIDI accepted the packet (#1692). Defaults to `send` + true
+    /// for transports with no CoreMIDI status.
+    func sendReportingStatus(_ bytes: [UInt8]) async -> Bool
     func start(onReceive: @escaping @Sendable (MIDIFeedback.Event) -> Void) async throws
     func start(
         onReceive: @escaping @Sendable (MIDIFeedback.Event) -> Void,
@@ -18,6 +21,11 @@ protocol MCUTransportProtocol: Actor {
 }
 
 extension MCUTransportProtocol {
+    func sendReportingStatus(_ bytes: [UInt8]) async -> Bool {
+        await send(bytes)
+        return true
+    }
+
     /// Test and non-CoreMIDI transports do not need a packet-structure budget;
     /// they retain the original receive-only contract. Production overrides this
     /// to report a CoreMIDI callback budget violation without awaiting an actor.
@@ -491,6 +499,13 @@ actor MCUChannel: Channel {
             return await sendTransport(.record)
         case "transport.toggle_cycle":
             return await sendTransport(.cycle)
+        // #1692: the shuttle. Logic keeps winding after the press until a stop.
+        case "transport.rewind_continuous":
+            return await sendTransport(.rewind)
+        case "transport.fast_forward_continuous":
+            return await sendTransport(.fastForward)
+        case "transport.stop_wind":
+            return await sendTransport(.stop)
         case "track.set_mute":
             return await executeStripButton(.mute, operation: operation, params: params)
         case "track.set_solo":
@@ -510,7 +525,7 @@ actor MCUChannel: Channel {
 
     /// #1692: the first MCU use starts the channel and sends the Device Query in the same call, so
     /// the health check that follows always ran before Logic could answer, and the first
-    /// MCU call of a session was refused with "MCU feedback not detected".
+    /// `fast_forward_continuous` of a session was refused with "MCU feedback not detected".
     /// When no feedback has arrived yet and every endpoint with our name is ours, wait a bounded
     /// time for the first feedback. Returns how long it took, or nil if none came; a
     /// foreign or unread endpoint census is not waited on.
@@ -855,17 +870,37 @@ actor MCUChannel: Channel {
     }
 
     private func sendTransport(_ command: MCUProtocol.TransportCommand) async -> ChannelResult {
-        await pressButton(MCUProtocol.transportButton(command))
+        // #1692: the press and release outcomes are carried through. A refused press sent nothing;
+        // a refused release after a sent press may leave the button's action (a wind) running.
+        let button = MCUProtocol.transportButton(command)
+        let pressSent = await transport.sendReportingStatus(MCUProtocol.encodeButton(button, strip: 0, on: true))
+        // A refused press sent nothing to release.
+        let releaseSent = pressSent
+            ? await transport.sendReportingStatus(MCUProtocol.encodeButton(button, strip: 0, on: false))
+            : false
+        let extras: [String: Any] = ["function": "transport", "command": "\(command)",
+                                     "mcu_press_sent": pressSent, "mcu_release_sent": releaseSent]
+        // A refused press is a confirmed no-send: not terminal, write_attempted false, so a route
+        // with a later rung (play, stop, record) still tries it. A refused release after a sent
+        // press may already have acted, so it forbids fallback: a second rung would press again.
+        guard pressSent else {
+            return .error(HonestContract.encodeStateC(
+                error: .axWriteFailed,
+                hint: "CoreMIDI refused the MCU button press; nothing was sent",
+                extras: extras.merging(["write_attempted": false]) { _, b in b }
+            ))
+        }
+        guard releaseSent else {
+            return .error(HonestContract.encodeStateC(
+                error: .portUnavailable,
+                hint: "CoreMIDI refused the MCU button release after the press went out; the pressed action may be running",
+                extras: extras.merging(["write_attempted": true, "fallback_unsafe": true]) { _, b in b }
+            ))
+        }
         // v3.1.2 (P0-1) — MCU transport buttons are press-only triggers; Logic
         // does not echo a transport state back over the same MIDI surface, so
-        // every send is honestly `readback_unavailable`. Wrap in HC envelope
-        // so downstream agents stop seeing free-form `"Transport: ..."`
-        // strings (the last raw-string responder identified in the v3.1.1
-        // post-release audit alongside `track.select` and `track.set_automation`).
-        return .success(HonestContract.encodeStateB(
-            reason: .readbackUnavailable,
-            extras: ["function": "transport", "command": "\(command)"]
-        ))
+        // every send is honestly `readback_unavailable`.
+        return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras))
     }
 
     private func executeStripButton(
