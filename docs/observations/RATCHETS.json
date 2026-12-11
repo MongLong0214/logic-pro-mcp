@@ -193,6 +193,7 @@
         "quantizeModePopupValue",
         "recordArmKeyCommandName",
         "regionBarsSentence",
+        "regionHelpKeyword",
         "sendLevelKnobHelpKeyword",
         "setLocatorsMenuItem",
         "settingPopupValue",
@@ -680,16 +681,10 @@
         "automationModeTouch",
         "automationModeTrim",
         "automationModeWrite",
-        "bounceAddToProjectSetting",
-        "bounceBitDepthLabel",
-        "bounceFileTypeAiff",
         "bounceFileTypeCaf",
-        "bounceFileTypeLabel",
-        "bounceFileTypeWave",
         "bounceNormalizeSetting",
         "bounceOfflineSetting",
         "bounceRealtimeSetting",
-        "bounceSampleRateLabel",
         "bounceUncompressedDestination",
         "controlSurfaceAddButton",
         "controlSurfaceInputPortLabel",
@@ -712,7 +707,6 @@
         "eventListColumnTrack",
         "eventListColumnValue",
         "eventPositionAsTimeMenuItem",
-        "hideAllPluginWindowsMenuItem",
         "keyCommandsControlSurfaceColumnTitle",
         "keyCommandsWindowTitle",
         "learnByKeyLabelCheckbox",
@@ -724,6 +718,7 @@
         "midiImportDeclineTempoButton",
         "mixerAppendTracksForSelectedStrips",
         "mixerCreateAuxiliaryChannelStrip",
+        "mixerMenuHideDirection",
         "mixerMenuShowDirection",
         "mixerScrollToMenuItem",
         "mixerScrollToOutputsMenuItem",
@@ -742,17 +737,18 @@
         "projectChooserEmptyProjectLabel",
         "projectChooserWindowTitle",
         "projectPickerWindow",
+        "quantizeModePopupValue",
         "recordArmKeyCommandName",
         "regionBarsSentence",
-        "regionHelpKeyword",
         "regionKindAudio",
-        "regionKindDrummer",
         "sendLevelKnobHelpKeyword",
         "setLocatorsMenuItem",
+        "settingPopupValue",
         "showLibraryMenuItem",
-        "showStepInputKeyboardMenuItem",
+        "showMixerMenuItem",
         "sliderSendHint",
         "stemExportProgressWindowTitle",
+        "stepInputKeyboardWindowTitle",
         "stereoOutputLabel",
         "systemOverloadAlertText",
         "trackContentGeneric",
@@ -1149,12 +1145,10 @@
       "controlSurfaceInstallMenuItem→安裝⋯",
       "controlSurfaceInstallMenuItem→설치…",
       "controlSurfaceInstallWindowTitle→설치",
-      "hideAllPluginWindowsMenuItem→모든 플러그인 윈도우",
       "pluginMenuAudioUnits→音频单元",
       "projectChooserCommitButton→선택",
       "projectChooserEmptyProjectLabel→비어 있는 프로젝트",
       "projectChooserWindowTitle→프로젝트 선택",
-      "showStepInputKeyboardMenuItem→스텝 입력 키보드",
       "stemExportProgressWindowTitle→Logic Pro"
     ],
     "manual_reverify": [
@@ -1810,6 +1804,7 @@
       "ja-JP→system.accessibility",
       "ja-JP→system.bundle",
       "ja-JP→system.preferences",
+      "ko-KR→editor.step",
       "ko-KR→server.stdio_lifecycle",
       "pt-BR→editor.audio_track",
       "pt-BR→editor.piano_roll",
@@ -1966,7 +1961,7 @@
         "bounceSampleRateLabel",
         "bounceUncompressedDestination"
       ],
-      "reason": "en-US re-read on the declared Logic: readings measured or held by locale_campaign.py"
+      "reason": "ko-KR re-read on the declared Logic: readings measured or held by locale_campaign.py"
     },
     "cells_not_measured_on_current_version.en-US": {
       "date": "2026-12-12",
@@ -1975,7 +1970,7 @@
         "bounceUncompressedDestination",
         "mixerStripNameField"
       ],
-      "reason": "en-US re-read on the declared Logic: readings measured or held by locale_campaign.py"
+      "reason": "ko-KR re-read on the declared Logic: readings measured or held by locale_campaign.py"
     },
     "cells_not_measured_on_current_version.es-ES": {
       "date": "2026-12-12",
@@ -1989,7 +1984,7 @@
         "bounceSampleRateLabel",
         "bounceUncompressedDestination"
       ],
-      "reason": "en-US re-read on the declared Logic: readings measured or held by locale_campaign.py"
+      "reason": "ko-KR re-read on the declared Logic: readings measured or held by locale_campaign.py"
     },
     "cells_not_measured_on_current_version.fr-FR": {
       "date": "2026-12-12",
@@ -2003,7 +1998,7 @@
         "bounceSampleRateLabel",
         "bounceUncompressedDestination"
       ],
-      "reason": "en-US re-read on the declared Logic: readings measured or held by locale_campaign.py"
+      "reason": "ko-KR re-read on the declared Logic: readings measured or held by locale_campaign.py"
     },
     "cells_not_measured_on_current_version.it-IT": {
       "date": "2026-12-12",
@@ -2017,7 +2012,7 @@
         "bounceSampleRateLabel",
         "bounceUncompressedDestination"
       ],
-      "reason": "en-US re-read on the declared Logic: readings measured or held by locale_campaign.py"
+      "reason": "ko-KR re-read on the declared Logic: readings measured or held by locale_campaign.py"
     },
     "cells_not_measured_on_current_version.ja-JP": {
       "date": "2026-12-12",
@@ -2031,21 +2026,20 @@
         "bounceSampleRateLabel",
         "bounceUncompressedDestination"
       ],
-      "reason": "en-US re-read on the declared Logic: readings measured or held by locale_campaign.py"
+      "reason": "ko-KR re-read on the declared Logic: readings measured or held by locale_campaign.py"
     },
     "cells_not_measured_on_current_version.ko-KR": {
       "date": "2026-12-12",
       "members": [
-        "bounceAddToProjectSetting",
-        "bounceBitDepthLabel",
-        "bounceFileTypeAiff",
         "bounceFileTypeCaf",
-        "bounceFileTypeLabel",
-        "bounceFileTypeWave",
-        "bounceSampleRateLabel",
-        "bounceUncompressedDestination"
+        "bounceUncompressedDestination",
+        "mixerMenuHideDirection",
+        "quantizeModePopupValue",
+        "settingPopupValue",
+        "showMixerMenuItem",
+        "stepInputKeyboardWindowTitle"
       ],
-      "reason": "en-US re-read on the declared Logic: readings measured or held by locale_campaign.py"
+      "reason": "ko-KR re-read on the declared Logic: readings measured or held by locale_campaign.py"
     },
     "cells_not_measured_on_current_version.pt-BR": {
       "date": "2026-12-12",
@@ -2059,7 +2053,7 @@
         "bounceSampleRateLabel",
         "bounceUncompressedDestination"
       ],
-      "reason": "en-US re-read on the declared Logic: readings measured or held by locale_campaign.py"
+      "reason": "ko-KR re-read on the declared Logic: readings measured or held by locale_campaign.py"
     },
     "cells_not_measured_on_current_version.zh-CN": {
       "date": "2026-12-12",
@@ -2073,7 +2067,7 @@
         "bounceSampleRateLabel",
         "bounceUncompressedDestination"
       ],
-      "reason": "en-US re-read on the declared Logic: readings measured or held by locale_campaign.py"
+      "reason": "ko-KR re-read on the declared Logic: readings measured or held by locale_campaign.py"
     },
     "cells_not_measured_on_current_version.zh-TW": {
       "date": "2026-12-12",
@@ -2087,7 +2081,7 @@
         "bounceSampleRateLabel",
         "bounceUncompressedDestination"
       ],
-      "reason": "en-US re-read on the declared Logic: readings measured or held by locale_campaign.py"
+      "reason": "ko-KR re-read on the declared Logic: readings measured or held by locale_campaign.py"
     },
     "label_readings_from_a_superseded_build": {
       "date": "2026-11-17",
@@ -2577,19 +2571,11 @@
       "reason": "#1553: admit exactly the named Logic 13.0 build 7801 / ko-KR observation (the export panel's sidebar replacing its row elements when the volume row is selected in List view) as a manual-reverification gap. Its evidence files stay in the author's cache; replay needs a live Logic 13 and a disposable project copy. No other build, locale or browser view is claimed."
     },
     "surfaces_without_records": {
-      "date": "2026-12-07",
+      "date": "2026-12-12",
       "members": [
-        "de-DE→server.stdio_lifecycle",
-        "es-ES→server.stdio_lifecycle",
-        "fr-FR→server.stdio_lifecycle",
-        "it-IT→server.stdio_lifecycle",
-        "ja-JP→server.stdio_lifecycle",
-        "ko-KR→server.stdio_lifecycle",
-        "pt-BR→server.stdio_lifecycle",
-        "zh-CN→server.stdio_lifecycle",
-        "zh-TW→server.stdio_lifecycle"
+        "ko-KR→editor.step"
       ],
-      "reason": "#1565 adds server.stdio_lifecycle, the server's own process lifetime; it is not a Logic surface and its one record is not about any locale, so every locale reads as unmeasured for it"
+      "reason": "ko-KR re-read on the declared Logic: readings measured or held by locale_campaign.py"
     },
     "undocumented_variants": {
       "date": "2026-11-17",
