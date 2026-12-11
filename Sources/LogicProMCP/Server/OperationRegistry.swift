@@ -82,6 +82,7 @@ enum OperationID: String, CaseIterable, Codable, Sendable, Hashable {
     case editDuplicate = "edit.duplicate"
     case editToggleStepInput = "edit.toggle_step_input"
     case editMoveToPlayhead = "edit.move_to_playhead"
+    case editRenameRegion = "edit.rename_region"
     case projectNew = "project.new"
     case projectOpen = "project.open"
     case projectSave = "project.save"
@@ -358,7 +359,7 @@ enum OperationRegistry {
             "edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.delete",
             "edit.select_all", "edit.split", "edit.join", "edit.quantize",
             "edit.bounce_in_place", "edit.normalize", "edit.duplicate", "edit.toggle_step_input",
-            "edit.move_to_playhead",
+            "edit.move_to_playhead", "edit.rename_region",
         ],
         ToolID.logicProject.rawValue: [
             "project.new", "project.open", "project.save", "project.save_as", "project.close",
@@ -419,7 +420,7 @@ enum OperationRegistry {
         ToolID.logicEdit.rawValue: [
             "undo", "redo", "cut", "copy", "paste", "delete", "select_all", "split", "join",
             "quantize", "bounce_in_place", "normalize", "duplicate", "toggle_step_input",
-            "move_to_playhead",
+            "move_to_playhead", "rename_region",
         ],
         ToolID.logicProject.rawValue: [
             "new", "open", "save", "save_as", "close", "bounce", "is_running", "launch",
@@ -890,6 +891,8 @@ enum OperationRegistry {
         // the playhead after the menu click and refuses State A unless the SAME region landed
         // there.
         (.editMoveToPlayhead, "move_to_playhead", .defaultInstall, .readbackRequired, []),
+        // #1588: names the region by (track, start_bar, current_name) and reads the new name back.
+        (.editRenameRegion, "rename_region", .defaultInstall, .readbackRequired, ["track", "start_bar", "current_name", "name"]),
     ] as [(OperationID, String, AvailabilityPolicy, VerificationPolicy, Set<String>)]).map { entry in
         OperationSpec(
             id: entry.0,
