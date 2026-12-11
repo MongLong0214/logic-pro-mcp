@@ -376,7 +376,7 @@ func testSetCycleRangeTransportWithoutLocatorFieldsIsTerminal(
     #expect(!((obj["success"] as? Bool)!))
     #expect(obj["error"] as? String == "not_implemented")
     let hint = obj["hint"] as? String ?? ""
-    #expect(hint.contains("Track color"), "expected hint to mention Track color, got: \(hint)")
+    #expect(hint.contains("Track color") && hint.contains("no Undo entry"), "expected hint to mention Track color, got: \(hint)")
 
     // The router uses isTerminalStateC to suppress fallback when the
     // primary channel reports an error no other channel can improve on.
@@ -385,6 +385,24 @@ func testSetCycleRangeTransportWithoutLocatorFieldsIsTerminal(
         HonestContract.isTerminalStateC(result.message),
         "set_color State C must be classified as terminal so router skips fallback"
     )
+}
+
+/// #1686: the public refusal names what was measured on Logic 13.0 (7801): a swatch AXPress that
+/// changes nothing and no track colour to read back. A bare "not exposed" told the caller nothing.
+@Test func testTrackSetColorRefusalNamesTheMeasuredLogic13Reason() async throws {
+    let result = await TrackDispatcher.handle(
+        command: "set_color",
+        params: ["index": .int(0), "color": .int(1)],
+        router: ChannelRouter(),
+        cache: StateCache()
+    )
+    #expect(try #require(result.isError))
+    let text = result.content.compactMap { if case let .text(t, _, _) = $0 { return t } else { return nil } }.joined()
+    let obj = decodeJSON(text)
+    #expect(obj["error"] as? String == "command_not_exposed")
+    let hint = obj["hint"] as? String ?? ""
+    #expect(hint.contains(TrackDispatcher.setColorNotExposedReason))
+    #expect(hint.contains("Color-window swatch") && hint.contains("no Undo entry") && hint.contains("saved project unchanged"))
 }
 
 // MARK: - v3.1.3 backlog #3 — region.move_to_playhead / region.select_last
