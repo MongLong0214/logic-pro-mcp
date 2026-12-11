@@ -7,7 +7,7 @@ An operation is listed here when the live gate does not EXERCISE it: the real ha
 an independent readback was compared, and (for a write) the restore was read back.
 Nothing listed here is reported as qualified.
 
-Listed operations: 128
+Listed operations: 129
 
 ## By reason
 
@@ -22,7 +22,7 @@ Listed operations: 128
 | `recipe_refused` | 9 |
 | `restore_not_verified` | 1 |
 | `semantic_validator_unavailable` | 9 |
-| `unknown_param_probe_only` | 75 |
+| `unknown_param_probe_only` | 76 |
 | `unsupported_by_contract` | 2 |
 
 ## Operations
@@ -113,6 +113,7 @@ Listed operations: 128
 | `midi.step_input` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs the Step Input window and a selected MIDI track (recipe, DESIGN 6a) |
 | `mixer.bank` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a Mackie Control surface: system.setup_control_surface changes persistent Logic preferences (owner decision, DESIGN 9) |
 | `mixer.insert_plugin` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; legacy insert path has NO editor cleanup (needs product P6) and needs the editor-open variant (P4) |
+| `mixer.remove_plugin` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a fixture insert + remove recipe with independent chain readback (#1618) |
 | `mixer.set_input_bus_verified` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs the fixture Aux (needs product P1) and a stopped transport; logic13_strip_parent_unreadable: under strip focus the passive Mixer witness cannot be built because the focused strip's AXParent reads -25212 (R4/L32-strip-pm); no new witness shape in v3.19.0 (CTO decision); with track-group focus it refuses 'no exact held selection scope', whose failing checkpoint is not yet named (D1 not built), although the Mixer route it needs does move the selection (R5/M4-write-S1-1..3) |
 | `mixer.set_master_volume` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a Mackie Control surface: system.setup_control_surface changes persistent Logic preferences (owner decision, DESIGN 9) |
 | `mixer.set_output_verified` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a fixture strip with a classified output and the inspect census as readback (recipe, DESIGN 6a) |

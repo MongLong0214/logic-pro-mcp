@@ -19,6 +19,7 @@ enum OperationID: String, CaseIterable, Codable, Sendable, Hashable {
     case mixerSetMasterVolume = "mixer.set_master_volume"
     case mixerSetPluginParam = "mixer.set_plugin_param"
     case mixerInsertPlugin = "mixer.insert_plugin"
+    case mixerRemovePlugin = "mixer.remove_plugin"
     case mixerBank = "mixer.bank"
     case mixerSetOutputVerified = "mixer.set_output_verified"
     case mixerGetOutputVerified = "mixer.get_output_verified"
@@ -332,7 +333,7 @@ enum OperationRegistry {
         ],
         ToolID.logicMixer.rawValue: [
             "mixer.set_volume", "mixer.set_pan", "mixer.set_master_volume",
-            "mixer.set_plugin_param", "mixer.insert_plugin", "mixer.bank",
+            "mixer.set_plugin_param", "mixer.insert_plugin", "mixer.remove_plugin", "mixer.bank",
             "mixer.set_output_verified", "mixer.get_output_verified", "mixer.get_input_bus_verified", "mixer.set_input_bus_verified", "mixer.get_send_destination_verified", "mixer.set_send_output_verified", "mixer.get_send_bypass_verified", "mixer.set_send_bypass_verified", "mixer.set_send_level_verified", "mixer.set_send_mode_verified",
         ],
         ToolID.logicNavigate.rawValue: [
@@ -398,7 +399,7 @@ enum OperationRegistry {
         ],
         ToolID.logicMixer.rawValue: [
             "set_volume", "set_pan", "set_master_volume", "set_plugin_param", "insert_plugin",
-            "bank", "set_output_verified", "get_output_verified", "get_input_bus_verified", "set_input_bus_verified", "get_send_destination_verified", "set_send_output_verified", "get_send_bypass_verified", "set_send_bypass_verified", "set_send_level_verified", "set_send_mode_verified",
+            "remove_plugin", "bank", "set_output_verified", "get_output_verified", "get_input_bus_verified", "set_input_bus_verified", "get_send_destination_verified", "set_send_output_verified", "get_send_bypass_verified", "set_send_bypass_verified", "set_send_level_verified", "set_send_mode_verified",
         ],
         ToolID.logicNavigate.rawValue: [
             "goto_bar", "goto_marker", "create_marker", "delete_marker", "rename_marker",
@@ -617,6 +618,9 @@ enum OperationRegistry {
                 "plugin", "plugin_name", "slot", "track", "track_index",
             ]
         ),
+        // #1618: insert_plugin's inverse. The slot is named by track, slot and the plug-in
+        // expected there; the whole chain is read back.
+        (.mixerRemovePlugin, "remove_plugin", .l2, .none, ["confirmed", "plugin_name", "slot", "track"]),
         // #862: relative banking on the Mackie Control surface. `direction` and `count` only --
         // no track target, because the operation moves the eight-strip window, not a strip.
         (.mixerBank, "bank", .none, .none, ["count", "direction"]),

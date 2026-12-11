@@ -9,16 +9,16 @@
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 145, "superseded": 12, "unknown_version": 0, "unverified": 0, "derived": 98, "unmeasured": 1, "retired": 1, "not_measured_on_current": 111},
-  "ko-KR": {"current": 172, "superseded": 9, "unknown_version": 0, "unverified": 0, "derived": 74, "unmeasured": 1, "retired": 1, "not_measured_on_current": 84},
-  "ja-JP": {"current": 157, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 94, "unmeasured": 3, "retired": 1, "not_measured_on_current": 99},
-  "de-DE": {"current": 151, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 99, "unmeasured": 3, "retired": 1, "not_measured_on_current": 105},
-  "es-ES": {"current": 155, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 95, "unmeasured": 4, "retired": 1, "not_measured_on_current": 101},
-  "fr-FR": {"current": 148, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 103, "unmeasured": 4, "retired": 1, "not_measured_on_current": 108},
-  "it-IT": {"current": 146, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 98, "unmeasured": 11, "retired": 1, "not_measured_on_current": 110},
-  "pt-BR": {"current": 123, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 122, "unmeasured": 11, "retired": 1, "not_measured_on_current": 133},
-  "zh-CN": {"current": 160, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 89, "unmeasured": 5, "retired": 1, "not_measured_on_current": 96},
-  "zh-TW": {"current": 144, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 95, "unmeasured": 15, "retired": 1, "not_measured_on_current": 112}
+  "en-US": {"current": 145, "superseded": 12, "unknown_version": 0, "unverified": 0, "derived": 99, "unmeasured": 1, "retired": 1, "not_measured_on_current": 112},
+  "ko-KR": {"current": 172, "superseded": 9, "unknown_version": 0, "unverified": 0, "derived": 75, "unmeasured": 1, "retired": 1, "not_measured_on_current": 85},
+  "ja-JP": {"current": 157, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 95, "unmeasured": 3, "retired": 1, "not_measured_on_current": 100},
+  "de-DE": {"current": 151, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 100, "unmeasured": 3, "retired": 1, "not_measured_on_current": 106},
+  "es-ES": {"current": 155, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 96, "unmeasured": 4, "retired": 1, "not_measured_on_current": 102},
+  "fr-FR": {"current": 148, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 104, "unmeasured": 4, "retired": 1, "not_measured_on_current": 109},
+  "it-IT": {"current": 146, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 99, "unmeasured": 11, "retired": 1, "not_measured_on_current": 111},
+  "pt-BR": {"current": 123, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 123, "unmeasured": 11, "retired": 1, "not_measured_on_current": 134},
+  "zh-CN": {"current": 160, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 90, "unmeasured": 5, "retired": 1, "not_measured_on_current": 97},
+  "zh-TW": {"current": 144, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 96, "unmeasured": 15, "retired": 1, "not_measured_on_current": 113}
  },
  "labels": {
   "allMIDITracksAsMIDIFileMenuItem": {
@@ -2884,6 +2884,14 @@
    "coverage_record_sha256": {"en-US": "d6d630253a4ec3a380a2b489aaa35335e217d1f6e036a62c43d7e11e6190c342", "pt-BR": "efa9a3a951f40fb5803c53c9f7f726f1899b4f72ecbda99ce84a1530ec1545b3"},
    "coverage_derived": {"zh-TW": "strings:zh_TW:ships_up_to_case:列表"},
    "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current"}
+  },
+  "pluginSlotNoPluginMenuItem": {
+   "canonical": "No Plug-in",
+   "variants": ["플러그인 없음", "プラグインなし", "Kein Plug-in", "Ningún módulo", "Aucun module", "Nessun plugin", "Nenhum Plug-in", "没有插件", "沒有外掛模組"],
+   "rationale": "Empties an occupied insert slot from its own plug-in menu (remove_plugin, #1618). ",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:No Plug-in", "ko-KR": "strings:ko:ships_up_to_case:플러그인 없음", "ja-JP": "strings:ja:ships_up_to_case:プラグインなし", "de-DE": "strings:de:ships_up_to_case:Kein Plug-in", "es-ES": "strings:es:ships_up_to_case:Ningún módulo", "fr-FR": "strings:fr:ships_up_to_case:Aucun module", "it-IT": "strings:it:ships_up_to_case:Nessun plugin", "pt-BR": "strings:pt:ships_up_to_case:Nenhum Plug-in", "zh-CN": "strings:zh_CN:ships_up_to_case:没有插件", "zh-TW": "strings:zh_TW:ships_up_to_case:沒有外掛模組"}
   },
   "pluginSlotOpenControl": {
    "canonical": "open",

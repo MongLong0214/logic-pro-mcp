@@ -97,10 +97,14 @@ struct Issue1618InsertReviewTests {
         }
 
         private func occupiedGroup(_ slot: AXUIElement, name: String?) {
-            let bypass = b.element(nextID + 1), open = b.element(nextID + 2)
+            let bypass = b.element(nextID + 1), open = b.element(nextID + 2), list = b.element(nextID + 3)
             b.setAttribute(slot, kAXRoleAttribute as String, kAXGroupRole as String)
             if let name { b.setAttribute(slot, kAXDescriptionAttribute as String, name) }
-            b.setChildren(slot, [bypass, open])
+            b.setChildren(slot, [bypass, open, list])
+            // The slot's plug-in menu control: the only child that offers AXShowMenu.
+            b.setAttribute(list, kAXRoleAttribute as String, kAXButtonRole as String)
+            b.setAttribute(list, kAXDescriptionAttribute as String, "List")
+            b.setActionNames(list, [kAXPressAction as String, kAXShowMenuAction as String])
             b.setAttribute(bypass, kAXRoleAttribute as String, kAXCheckBoxRole as String)
             b.setAttribute(bypass, kAXDescriptionAttribute as String, "Bypass")
             b.setAttribute(bypass, kAXValueAttribute as String, 0)
@@ -283,5 +287,101 @@ struct Issue1618InsertReviewTests {
         let r = await run(f, plugin: "Gain", pressing: [.occupied("Channel EQ"), .empty])
         #expect(r["state"] as? String == "B")
         #expect(try !flag(r, "rollback_attempted"))
+    }
+
+    // MARK: remove_plugin, the inverse of insert_plugin
+
+    private func remove(
+        _ f: Fixture, slot: Int, expected: String, pressing after: [Row]?, menuOpens: Bool = true
+    ) async -> [String: Any] {
+        let result = await AccessibilityChannel.defaultRemovePlugin(
+            params: ["track": "0", "slot": String(slot), "plugin_name": expected], runtime: f.runtime,
+            openMenu: { _, _ in menuOpens },
+            pressNoPlugin: { _, _ in
+                guard let after else { return false }
+                f.set(after); return true
+            },
+            readbackTimeoutMs: 50)
+        return (try? JSONSerialization.jsonObject(with: Data(result.message.utf8))) as? [String: Any] ?? [:]
+    }
+
+    @Test func removeEmptiesTheNamedSlotAndPublishesTheInsertAsItsInverse() async throws {
+        let f = Fixture(rows: three + [.empty])
+        let r = await remove(f, slot: 1, expected: "DeEsser 2",
+                             pressing: [.occupied("Channel EQ"), .empty, .occupied("Compressor"), .empty])
+        #expect(r["state"] as? String == "A")
+        #expect(r["removed_plugin_name"] as? String == "DeEsser 2")
+        let inverse = try #require(r["inverse"] as? [String: Any])
+        #expect(inverse["command"] as? String == "insert_plugin")
+        let params = try #require(inverse["params"] as? [String: Any])
+        #expect(params["slot"] as? Int == 1)
+        #expect(params["plugin_name"] as? String == "DeEsser 2")
+    }
+
+    @Test func removeMatchesAStockPluginByItsMeasuredSlotName() async {
+        let f = Fixture(rows: [.occupied("PitchCor"), .empty])
+        let r = await remove(f, slot: 0, expected: "Pitch Correction", pressing: [.empty])
+        #expect(r["state"] as? String == "A")
+    }
+
+    @Test func removeRefusesAnotherPluginAnEmptySlotAndAnUnreadableOneBeforeAnyPress() async throws {
+        for (rows, slot, expected) in [
+            (three, 1, "Compressor"), (three + [.empty], 3, "Gain"),
+            ([Row.occupied("Channel EQ"), .unreadable], 1, "Gain"),
+        ] as [([Row], Int, String)] {
+            let f = Fixture(rows: rows)
+            let r = await remove(f, slot: slot, expected: expected, pressing: [.empty])
+            #expect(r["state"] as? String == "C")
+            let attempted = try #require(r["write_attempted"] as? Bool)
+            #expect(!attempted)
+            #expect(f.b.actionCalls.isEmpty)
+        }
+    }
+
+    @Test func aChainThatMovedUpIsNotAVerifiedRemove() async {
+        let f = Fixture(rows: three + [.empty])
+        let r = await remove(f, slot: 0, expected: "Channel EQ",
+                             pressing: [.occupied("DeEsser 2"), .occupied("Compressor"), .empty])
+        #expect(r["state"] as? String == "B")
+        #expect(r["chain_change_reason"] as? String == "unexpected_chain_change")
+    }
+
+    @Test func aShowMenuThatReportsFailureStillReachesTheOpenMenu() async {
+        // Measured live, Logic 13.0 (7801) ko: AXShowMenu reported failure with the menu open.
+        let f = Fixture(rows: three + [.empty])
+        let r = await remove(f, slot: 2, expected: "Compressor",
+                             pressing: [.occupied("Channel EQ"), .occupied("DeEsser 2"), .empty, .empty],
+                             menuOpens: false)
+        #expect(r["state"] as? String == "A")
+    }
+
+    @Test func aMenuWithoutNoPluginIsRefused() async {
+        let f = Fixture(rows: three)
+        let r = await remove(f, slot: 0, expected: "Channel EQ", pressing: nil)
+        #expect(r["state"] as? String == "C")
+        #expect(r["menu_failure"] as? String == "no_plugin_item_not_found")
+    }
+
+    @Test func theNoPluginItemIsMatchedInEveryShippedLanguage() throws {
+        let b = FakeAXRuntimeBuilder()
+        let runtime = b.makeAXRuntime()
+        for title in ["No Plug-in", "플러그인 없음", "Kein Plug-in", "沒有外掛模組"] {
+            let menu = b.element(7000), noPlugin = b.element(7001), other = b.element(7002)
+            b.setChildren(menu, [noPlugin, other])
+            for (item, text) in [(noPlugin, title), (other, "Channel EQ")] {
+                b.setAttribute(item, kAXRoleAttribute as String, kAXMenuItemRole as String)
+                b.setAttribute(item, kAXTitleAttribute as String, text)
+            }
+            let found = try #require(AccessibilityChannel.noPluginMenuItem(in: menu, runtime: runtime))
+            #expect(CFEqual(found, noPlugin))
+        }
+    }
+
+    @Test func aVerifiedInsertPublishesRemoveAsItsInverse() async throws {
+        let f = Fixture(rows: three + [.trailing(11)])
+        let r = await run(f, plugin: "ChromaVerb", pressing: threeAndFour)
+        let inverse = try #require(r["inverse"] as? [String: Any])
+        #expect(inverse["command"] as? String == "remove_plugin")
+        #expect((inverse["params"] as? [String: Any])?["slot"] as? Int == 3)
     }
 }

@@ -349,6 +349,12 @@ extension AccessibilityChannel {
                 extras["post_insert_editor_cleanup_observed"] = false
                 extras["post_insert_editor_cleanup_reason"] = "target_not_stable"
             }
+            // #1618 — the call that undoes this insert.
+            extras["inverse"] = [
+                "tool": "logic_mixer", "command": "remove_plugin",
+                "params": ["track": track, "slot": slotIndex, "plugin_name": spec.canonicalName,
+                           "confirmed": true] as [String: Any],
+            ] as [String: Any]
             return .success(HonestContract.encodeStateA(extras: extras))
         }
         extras["requested_plugin_name"] = spec.canonicalName
@@ -455,7 +461,7 @@ extension AccessibilityChannel {
 
     /// Every audio insert row on one strip with its read status; nil when the strip did not read or
     /// any row could not be classified.
-    private static func pluginSlotSnapshot(
+    static func pluginSlotSnapshot(
         track: Int, runtime: AXLogicProElements.Runtime
     ) -> [InsertSlotSnapshot]? {
         guard let mixer = AXLogicProElements.getMixerArea(runtime: runtime),
@@ -709,7 +715,7 @@ extension AccessibilityChannel {
             : .pressRefused(leaf: wanted)
     }
 
-    private static func menuItem(
+    static func menuItem(
         named title: String,
         in menu: AXUIElement,
         runtime: AXHelpers.Runtime
@@ -744,7 +750,7 @@ extension AccessibilityChannel {
             && hasStockCategory
     }
 
-    private static func findAudioPluginRootMenu(
+    static func findAudioPluginRootMenu(
         in element: AXUIElement,
         runtime: AXHelpers.Runtime,
         depth: Int = 0

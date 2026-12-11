@@ -2428,6 +2428,8 @@ actor AccessibilityChannel: Channel {
         // MARK: - Plugins
         case "plugin.insert":
             return await AccessibilityChannel.defaultInsertPlugin(params: params, runtime: runtime.logicRuntime)
+        case "plugin.remove":
+            return await AccessibilityChannel.defaultRemovePlugin(params: params, runtime: runtime.logicRuntime)
         // plugin.bypass / plugin.remove are still intentionally absent from
         // the public contract; no verified AX readback path exists for them.
 

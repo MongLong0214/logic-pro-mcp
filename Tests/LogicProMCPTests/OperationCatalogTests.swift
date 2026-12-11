@@ -124,6 +124,7 @@ struct OperationCatalogTests {
         .mixerSetMasterVolume: ["value", "volume"],
         .mixerBank: ["count", "direction"],
         .mixerSetPluginParam: ["insert", "param", "value"],
+        .mixerRemovePlugin: ["confirmed", "plugin_name", "slot"],
         .mixerInsertPlugin: [
             // #871 `configuration` (and its alias) name the CHANNEL CONFIGURATION, used only when
             // the strip offers several and none is the spec's preference.
@@ -291,6 +292,10 @@ struct OperationCatalogTests {
             params["insert"] = .int(0)
             params["param"] = .int(0)
             params["value"] = .double(0.3)
+        case .mixerRemovePlugin:
+            params["slot"] = .int(0)
+            params["plugin_name"] = .string("Gain")
+            params["confirmed"] = .bool(true)
         case .mixerInsertPlugin:
             params["slot"] = .int(0)
             params["plugin_name"] = .string("Gain")

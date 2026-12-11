@@ -70,6 +70,7 @@
         "pluginMenuAudioUnits",
         "pluginMenuAudioUnitsManufacturerItem",
         "pluginMenuUtility",
+        "pluginSlotNoPluginMenuItem",
         "pluginWindowControlsViewMenuItem",
         "pluginWindowEditorViewMenuItem",
         "projectChooserCommitButton",
@@ -183,6 +184,7 @@
         "pluginMenuAudioUnits",
         "pluginMenuAudioUnitsManufacturerItem",
         "pluginMenuUtility",
+        "pluginSlotNoPluginMenuItem",
         "pluginWindowControlsViewMenuItem",
         "pluginWindowEditorViewMenuItem",
         "projectChooserCommitButton",
@@ -289,6 +291,7 @@
         "pluginMenuAudioUnits",
         "pluginMenuAudioUnitsManufacturerItem",
         "pluginMenuUtility",
+        "pluginSlotNoPluginMenuItem",
         "pluginWindowControlsViewMenuItem",
         "pluginWindowEditorViewMenuItem",
         "projectChooserCommitButton",
@@ -394,6 +397,7 @@
         "pluginMenuAudioUnits",
         "pluginMenuAudioUnitsManufacturerItem",
         "pluginMenuUtility",
+        "pluginSlotNoPluginMenuItem",
         "pluginWindowControlsViewMenuItem",
         "pluginWindowEditorViewMenuItem",
         "pluginWindowViewSwitcher",
@@ -509,6 +513,7 @@
         "pluginMenuAudioUnits",
         "pluginMenuAudioUnitsManufacturerItem",
         "pluginMenuUtility",
+        "pluginSlotNoPluginMenuItem",
         "pluginWindowControlsViewMenuItem",
         "pluginWindowEditorViewMenuItem",
         "pluginWindowSmartControlsControl",
@@ -612,6 +617,7 @@
         "pluginMenuAudioUnits",
         "pluginMenuAudioUnitsManufacturerItem",
         "pluginMenuUtility",
+        "pluginSlotNoPluginMenuItem",
         "pluginWindowControlsViewMenuItem",
         "pluginWindowEditorViewMenuItem",
         "projectChooserCommitButton",
@@ -704,6 +710,7 @@
         "pluginMenuAudioUnits",
         "pluginMenuAudioUnitsManufacturerItem",
         "pluginMenuUtility",
+        "pluginSlotNoPluginMenuItem",
         "pluginWindowControlsViewMenuItem",
         "pluginWindowEditorViewMenuItem",
         "projectChooserCommitButton",
@@ -820,6 +827,7 @@
         "pluginMenuAudioUnits",
         "pluginMenuAudioUnitsManufacturerItem",
         "pluginMenuUtility",
+        "pluginSlotNoPluginMenuItem",
         "pluginSlotOpenControl",
         "pluginWindowControlsViewMenuItem",
         "pluginWindowEditorViewMenuItem",
@@ -930,6 +938,7 @@
         "pluginMenuAudioUnits",
         "pluginMenuAudioUnitsManufacturerItem",
         "pluginMenuUtility",
+        "pluginSlotNoPluginMenuItem",
         "pluginWindowControlsViewMenuItem",
         "pluginWindowEditorViewMenuItem",
         "projectChooserCommitButton",
@@ -1040,6 +1049,7 @@
         "pluginMenuAudioUnitsManufacturerItem",
         "pluginMenuUtility",
         "pluginSlotListControl",
+        "pluginSlotNoPluginMenuItem",
         "pluginWindowControlsViewMenuItem",
         "pluginWindowEditorViewMenuItem",
         "projectChooserCommitButton",
@@ -1901,74 +1911,74 @@
   "note": "What the ledger does not know, as SETS of identities. A member may leave; a new member fails CI. Sets rather than counts because a count is defeated by a swap — add one undocumented variant, document a different one, and the total is unchanged while the ledger knows strictly less about a new string. The guard also compares against the MERGE BASE, so raising the file in the same commit as the regression does not help. Raising requires a dated reason under `raised`. ADR-019 D8. Live: observations-status.py --unproven",
   "raised": {
     "cells_not_measured_on_current_version.de-DE": {
-      "date": "2026-12-09",
+      "date": "2026-12-12",
       "members": [
-        "systemOverloadAlertText"
+        "pluginSlotNoPluginMenuItem"
       ],
-      "reason": "#1602: systemOverloadAlertText is derived from Apple's Localizable.strings rows; the System Overload alert could not be raised live, so no locale has a measured cell on 13.0 (7801)"
+      "reason": "#1618: pluginSlotNoPluginMenuItem (No Plug-in) is derived from Apple's Logic.framework Localizable.strings row in every locale; remove_plugin pressed it live in ko and en (evidence in the PR) but no observation record carries a measured cell"
     },
     "cells_not_measured_on_current_version.en-US": {
-      "date": "2026-12-09",
+      "date": "2026-12-12",
       "members": [
-        "systemOverloadAlertText"
+        "pluginSlotNoPluginMenuItem"
       ],
-      "reason": "#1602: systemOverloadAlertText is derived from Apple's Localizable.strings rows; the System Overload alert could not be raised live, so no locale has a measured cell on 13.0 (7801)"
+      "reason": "#1618: pluginSlotNoPluginMenuItem (No Plug-in) is derived from Apple's Logic.framework Localizable.strings row in every locale; remove_plugin pressed it live in ko and en (evidence in the PR) but no observation record carries a measured cell"
     },
     "cells_not_measured_on_current_version.es-ES": {
-      "date": "2026-12-09",
+      "date": "2026-12-12",
       "members": [
-        "systemOverloadAlertText"
+        "pluginSlotNoPluginMenuItem"
       ],
-      "reason": "#1602: systemOverloadAlertText is derived from Apple's Localizable.strings rows; the System Overload alert could not be raised live, so no locale has a measured cell on 13.0 (7801)"
+      "reason": "#1618: pluginSlotNoPluginMenuItem (No Plug-in) is derived from Apple's Logic.framework Localizable.strings row in every locale; remove_plugin pressed it live in ko and en (evidence in the PR) but no observation record carries a measured cell"
     },
     "cells_not_measured_on_current_version.fr-FR": {
-      "date": "2026-12-09",
+      "date": "2026-12-12",
       "members": [
-        "systemOverloadAlertText"
+        "pluginSlotNoPluginMenuItem"
       ],
-      "reason": "#1602: systemOverloadAlertText is derived from Apple's Localizable.strings rows; the System Overload alert could not be raised live, so no locale has a measured cell on 13.0 (7801)"
+      "reason": "#1618: pluginSlotNoPluginMenuItem (No Plug-in) is derived from Apple's Logic.framework Localizable.strings row in every locale; remove_plugin pressed it live in ko and en (evidence in the PR) but no observation record carries a measured cell"
     },
     "cells_not_measured_on_current_version.it-IT": {
-      "date": "2026-12-09",
+      "date": "2026-12-12",
       "members": [
-        "systemOverloadAlertText"
+        "pluginSlotNoPluginMenuItem"
       ],
-      "reason": "#1602: systemOverloadAlertText is derived from Apple's Localizable.strings rows; the System Overload alert could not be raised live, so no locale has a measured cell on 13.0 (7801)"
+      "reason": "#1618: pluginSlotNoPluginMenuItem (No Plug-in) is derived from Apple's Logic.framework Localizable.strings row in every locale; remove_plugin pressed it live in ko and en (evidence in the PR) but no observation record carries a measured cell"
     },
     "cells_not_measured_on_current_version.ja-JP": {
-      "date": "2026-12-09",
+      "date": "2026-12-12",
       "members": [
-        "systemOverloadAlertText"
+        "pluginSlotNoPluginMenuItem"
       ],
-      "reason": "#1602: systemOverloadAlertText is derived from Apple's Localizable.strings rows; the System Overload alert could not be raised live, so no locale has a measured cell on 13.0 (7801)"
+      "reason": "#1618: pluginSlotNoPluginMenuItem (No Plug-in) is derived from Apple's Logic.framework Localizable.strings row in every locale; remove_plugin pressed it live in ko and en (evidence in the PR) but no observation record carries a measured cell"
     },
     "cells_not_measured_on_current_version.ko-KR": {
-      "date": "2026-12-09",
+      "date": "2026-12-12",
       "members": [
-        "systemOverloadAlertText"
+        "pluginSlotNoPluginMenuItem"
       ],
-      "reason": "#1602: systemOverloadAlertText is derived from Apple's Localizable.strings rows; the System Overload alert could not be raised live, so no locale has a measured cell on 13.0 (7801)"
+      "reason": "#1618: pluginSlotNoPluginMenuItem (No Plug-in) is derived from Apple's Logic.framework Localizable.strings row in every locale; remove_plugin pressed it live in ko and en (evidence in the PR) but no observation record carries a measured cell"
     },
     "cells_not_measured_on_current_version.pt-BR": {
-      "date": "2026-12-09",
+      "date": "2026-12-12",
       "members": [
-        "systemOverloadAlertText"
+        "pluginSlotNoPluginMenuItem"
       ],
-      "reason": "#1602: systemOverloadAlertText is derived from Apple's Localizable.strings rows; the System Overload alert could not be raised live, so no locale has a measured cell on 13.0 (7801)"
+      "reason": "#1618: pluginSlotNoPluginMenuItem (No Plug-in) is derived from Apple's Logic.framework Localizable.strings row in every locale; remove_plugin pressed it live in ko and en (evidence in the PR) but no observation record carries a measured cell"
     },
     "cells_not_measured_on_current_version.zh-CN": {
-      "date": "2026-12-09",
+      "date": "2026-12-12",
       "members": [
-        "systemOverloadAlertText"
+        "pluginSlotNoPluginMenuItem"
       ],
-      "reason": "#1602: systemOverloadAlertText is derived from Apple's Localizable.strings rows; the System Overload alert could not be raised live, so no locale has a measured cell on 13.0 (7801)"
+      "reason": "#1618: pluginSlotNoPluginMenuItem (No Plug-in) is derived from Apple's Logic.framework Localizable.strings row in every locale; remove_plugin pressed it live in ko and en (evidence in the PR) but no observation record carries a measured cell"
     },
     "cells_not_measured_on_current_version.zh-TW": {
-      "date": "2026-12-09",
+      "date": "2026-12-12",
       "members": [
-        "systemOverloadAlertText"
+        "pluginSlotNoPluginMenuItem"
       ],
-      "reason": "#1602: systemOverloadAlertText is derived from Apple's Localizable.strings rows; the System Overload alert could not be raised live, so no locale has a measured cell on 13.0 (7801)"
+      "reason": "#1618: pluginSlotNoPluginMenuItem (No Plug-in) is derived from Apple's Logic.framework Localizable.strings row in every locale; remove_plugin pressed it live in ko and en (evidence in the PR) but no observation record carries a measured cell"
     },
     "label_readings_from_a_superseded_build": {
       "date": "2026-11-17",
