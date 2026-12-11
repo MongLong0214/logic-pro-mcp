@@ -372,7 +372,10 @@ if let t = target {
 }
 closedBy = (spec.keep ?? false) ? ["kept open"] : closeNew(baseline: before)
 sleepFor(0.8)
-let after = windowSet()
+// A Save sheet can still be closing here when Logic is busy (ko-KR save_as, 2026-12-12: the Python side
+// read the restored set seconds later). Wait, bounded to 5 s, for the set to come back; equality is unchanged.
+var after = windowSet()
+for _ in 0..<10 where after != before { sleepFor(0.5); after = windowSet() }
 let restored = (after == before)
 let result = Result(opened: opened, restored: restored, error: error, before: before, after: after,
                     appeared: appeared, closed_by: closedBy, census: rows)
