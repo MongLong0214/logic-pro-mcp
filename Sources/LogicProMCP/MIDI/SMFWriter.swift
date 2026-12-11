@@ -4,6 +4,7 @@ enum SMFWriterError: Error {
     case emptyEvents
     case invalidPitch(UInt8)
     case invalidVelocity(UInt8)
+    case tickOutOfRange(Int)
 }
 
 struct SMFWriter {
@@ -61,6 +62,11 @@ struct SMFWriter {
         }
 
         let midiEvents = buildMIDIEvents(events: events, barOffset: barOffsetTicks)
+        // #1692: an SMF delta is at most 28 bits. A longer one was read back by Logic as a region
+        // ending at bar 2 (record_sequence bar 999999, 2026-12-12), so refuse instead of writing it.
+        if let last = midiEvents.last, last.tick > 0x0FFF_FFFF {
+            throw SMFWriterError.tickOutOfRange(last.tick)
+        }
         var lastTick = 0
         for event in midiEvents {
             let delta = max(0, event.tick - lastTick)

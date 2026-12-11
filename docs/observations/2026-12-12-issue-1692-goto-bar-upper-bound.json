@@ -1,0 +1,64 @@
+{
+  "schema": 3,
+  "id": "2026-12-12-issue-1692-goto-bar-upper-bound",
+  "date": "2026-12-12",
+  "subject": "The highest bar goto_position reaches on Logic 13",
+  "question": "What is the largest bar Logic 13 moves the playhead to, and does it depend on the project length?",
+  "verdict": "works",
+  "issues": [
+    1692
+  ],
+  "surface": "arrange.transport",
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "ko-KR",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "reverify": {
+    "kind": "harness",
+    "command": "python3 Scripts/observations/goto-bar-upper-bound.py <LogicProMCP> out.json",
+    "expected": "With a disposable QualFixtureR11 copy in front: set_tempo 240 State A; record_sequence at bar 50000 succeeds with end_bar 50001; goto bars 21601, 21602, 43200 and 43201 land State A at that bar; 43202 and 99999 answer State B observed 43201.1. A binary with the 43201 bound refuses 43202 and 99999 before writing.",
+    "cost": "about two minutes; changes tempo, adds one track with one region, moves the playhead and returns it to bar 1"
+  },
+  "depends": [
+    "Sources/LogicProMCP/Dispatchers/TransportDispatcher.swift:TransportDispatcher.maxGotoBar",
+    "Sources/LogicProMCP/MIDI/SMFWriter.swift"
+  ],
+  "evidence": [
+    "evidence/2026-12-12-issue-1692-goto-bar-upper-bound.runs.json"
+  ],
+  "method": "QualFixtureR11 copied with ditto and opened with open -a inside the Aqua tmux under logic-run.sh; a probe drove this branch's release binary built with the bound lifted to 999999 (sha256 099286a37bd382630ce85adc9c2664215db90bee6776e1d9bf2b80830410d033) as an MCP client over stdio, extending the project with record_sequence and reading each goto's observed playhead from the server's readback. Three runs, each on a fresh copy.",
+  "observations": [
+    {
+      "what": "128-bar project, 120 bpm, ko",
+      "result": "bars 10000, 20000, 40000 and 99999 landed at 129.1 (State B)"
+    },
+    {
+      "what": "region to bar 20001, 120 bpm, ko",
+      "result": "9999, 10000, 16383 and 16384 landed exactly (State A); 32767 to 999999 landed at 20001.1 (State B)"
+    },
+    {
+      "what": "regions to bars 32767..100001, 120 bpm, ko",
+      "result": "every request from 32766 to 99999 landed at 21601.1 (State B) although regions reached bar 100001"
+    },
+    {
+      "what": "region to bar 50001, 240 bpm, ko",
+      "result": "21601, 21602, 43200 and 43201 landed exactly (State A); 43202 and 99999 landed at 43201.1 (State B)"
+    },
+    {
+      "what": "record_sequence at bar 999999, 120 bpm, ko",
+      "result": "the SMF delta past 28 bits came back as a region from bar 1 to bar 2, not bar 1000000"
+    }
+  ],
+  "conclusion": "The playhead stops at the project end, and the project end stops at 12 hours of project time whatever the regions say: bar 21601 at 120 bpm and bar 43201 at 240 bpm in 4/4. The bound 43201 is the highest bar observed reached; a request Logic clamps answers State B with the observed bar. record_sequence refuses an SMF tick past 28 bits instead of writing a file Logic misreads.",
+  "limits": [
+    "One Logic 13.0 build 7801 host, ko only, 4/4 only. Tempos above 240 bpm, which would reach higher bars, were not run, so the bound stops at 43201.",
+    "The 120 bpm runs used earlier variants of the probe; only the 240 bpm run matches the committed harness."
+  ],
+  "supersedes": null,
+  "canon_not_applicable": {
+    "reason": "This record measures where the playhead lands. It adds no Apple label vocabulary and claims no string-corpus value."
+  }
+}

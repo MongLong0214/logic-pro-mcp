@@ -36,12 +36,12 @@ struct NavigateDispatcher: OperationTraceDispatching {
             }
             guard let bar = intParamOrNil(params, "bar") else {
                 return toolInvalidParamsResult(
-                    "goto_bar 'bar' must be an integer in 1..9999"
+                    "goto_bar 'bar' must be an integer in 1..\(TransportDispatcher.maxGotoBar)"
                 )
             }
-            guard (1...9999).contains(bar) else {
+            guard (1...TransportDispatcher.maxGotoBar).contains(bar) else {
                 return toolInvalidParamsResult(
-                    "goto_bar 'bar' must be in 1..9999 (got \(bar))"
+                    "goto_bar 'bar' must be in 1..\(TransportDispatcher.maxGotoBar) (got \(bar))"
                 )
             }
             let traceID = await startTraceIfEnabled(command: command)
