@@ -19,12 +19,15 @@ struct Issue1618InsertReviewTests {
         let b = FakeAXRuntimeBuilder()
         let strip: AXUIElement
         let strip2: AXUIElement
+        let mixer: AXUIElement
         let runtime: AXLogicProElements.Runtime
         private var nextID = 5000
         private var lastSlot: AXUIElement?
+        private var rowElements: [AXUIElement] = []
 
         init(rows: [Row], host: (String, String)? = ("13.0", "7801"), secondStripNamed: String? = nil) {
-            let app = b.element(900), window = b.element(901), mixer = b.element(902)
+            let app = b.element(900), window = b.element(901)
+            mixer = b.element(902)
             strip = b.element(903)
             strip2 = b.element(904)
             b.setAttribute(app, kAXMainWindowAttribute as String, window)
@@ -75,6 +78,14 @@ struct Issue1618InsertReviewTests {
                 lastSlot = slot
             }
             b.setChildren(strip, children)
+            rowElements = children
+        }
+
+        /// Another element with the same name and the same rows takes ordinal 0; the strip list changes.
+        func replaceTargetWithSecondStrip() {
+            b.setAttribute(strip2, kAXDescriptionAttribute as String, "Audio 1")
+            b.setChildren(strip2, rowElements)
+            b.setChildren(mixer, [strip2])
         }
 
         /// The same rows with a distant gap before the last one.
@@ -145,6 +156,14 @@ struct Issue1618InsertReviewTests {
         #expect(g.b.actionCalls.isEmpty)
     }
 
+    @Test func anUnmeasuredLogic13BuildIsRefusedVisiblyBeforeAnyPress() async {
+        let f = Fixture(rows: three + [.trailing(11)], host: ("13.0.1", "7900"))
+        let r = await run(f, plugin: "ChromaVerb", pressing: threeAndFour)
+        #expect(r["trailing_row_unmeasured_build"] as? String == "7900")
+        #expect(((r["hint"] as? String) ?? "").contains("unmeasured"))
+        #expect(f.b.actionCalls.isEmpty)
+    }
+
     @Test func unreadableHostTakesTheOrdinaryPath() async {
         let f = Fixture(rows: three + [.trailing(11)], host: nil)
         let r = await run(f, plugin: "ChromaVerb", pressing: threeAndFour)
@@ -177,9 +196,27 @@ struct Issue1618InsertReviewTests {
         #expect(r["post_insert_editor_windows_opened"] == nil)
     }
 
-    @Test func aSecondStripWithTheSameNameLeavesTheEditorOpen() async throws {
+    // #1713 — measured on Logic 13.0 (7801) ko: a new instrument track takes its patch's name, and
+    // the fixture already held one, so the Mixer read ["오디오 1", "오디오 2", "Deluxe Classic",
+    // "Deluxe Classic", "Studio Grand", "Stereo Out", "Master"]. A same-named strip elsewhere does
+    // not make the pressed strip a different one.
+    @Test func aSecondStripWithTheSameNameStillClosesTheEditor() async throws {
         let f = Fixture(rows: [.occupied("Channel EQ"), .empty], secondStripNamed: "Audio 1")
         let r = await run(f, plugin: "Gain", pressing: [.occupied("Channel EQ"), .occupied("Gain")])
+        #expect(r["state"] as? String == "A")
+        // The cleanup ran (the fake has no window list, so it reports what it read, not a refusal).
+        #expect(r["post_insert_editor_cleanup_reason"] == nil)
+        #expect(r["post_insert_editor_cleanup_observed"] is Bool)
+    }
+
+    @Test func aDifferentStripWithTheSameNameAtTheOrdinalLeavesTheEditorOpen() async throws {
+        let f = Fixture(rows: [.occupied("Channel EQ"), .empty], secondStripNamed: "Audio 1")
+        let after: [Row] = [.occupied("Channel EQ"), .occupied("Gain")]
+        let result = await AccessibilityChannel.defaultInsertPlugin(
+            params: ["track": "0", "plugin_name": "Gain"], runtime: f.runtime,
+            selectPlugin: { _, _, _, _ in f.set(after); f.replaceTargetWithSecondStrip(); return .selected(.pressed(leaf: "Mono")) },
+            rollback: { true }, readbackTimeoutMs: 50, beforePress: {})
+        let r = (try? JSONSerialization.jsonObject(with: Data(result.message.utf8))) as? [String: Any] ?? [:]
         #expect(r["state"] as? String == "A")
         #expect(r["post_insert_editor_cleanup_reason"] as? String == "target_not_stable")
         #expect(try !flag(r, "post_insert_editor_cleanup_observed"))

@@ -33,6 +33,7 @@ struct IndexBindingCensusTests {
             .tracksDuplicate,       // topology mutation; wrong target = phantom copy
             .tracksSetInstrument,   // replace-class; overwrites the wrong strip's patch
             .pluginsInsertVerified, // insert-class topology, trackIndex-keyed
+            .tracksSetInputMonitoring, // can switch another track off; wrong target is silent (#1693)
         ]
         #expect(OperationRegistry.corroboratedOperationIDs == expectedSeedSet)
         #expect(Self.ids { $0.indexBinding == .corroborated } == expectedSeedSet)
@@ -71,7 +72,7 @@ struct IndexBindingCensusTests {
         // Send ordinals address the source census, not a legacy track/index
         // fallback. No legacy operation is promoted or loses compatibility.
         let expected: Set<OperationID> = [
-            .mixerSetInputBusVerified, .mixerSetSendOutputVerified, .mixerSetSendBypassVerified, .mixerSetSendLevelVerified, .mixerSetSendModeVerified,
+            .mixerSetInputBusVerified, .mixerSetSendOutputVerified, .mixerSetSendBypassVerified, .pluginsSetBypassVerified, .mixerSetSendLevelVerified, .mixerSetSendModeVerified,
             .midiExportTrackMIDI, .midiReadTrackNotes,
         ]
         #expect(OperationRegistry.refRequiredOperationIDs == expected)
@@ -165,7 +166,10 @@ struct IndexBindingCensusTests {
         //                              but it still must become target-bearing to leave this set).
         // Existing members may only shrink; a new reversible target-bearing
         // operation requires an explicit census update with its registry row.
-        #expect(hazards == [.mixerInsertPlugin, .mixerSetPluginParam])
+        //   • edit.rename_region (#1588) → its `track` is the lane of a REGION slot, and the
+        //                              write is refused unless exactly one region at
+        //                              (track, start_bar) is currently named `current_name`.
+        #expect(hazards == [.mixerInsertPlugin, .mixerSetPluginParam, .editRenameRegion])
 
         // The distinguishing property is real, not incidental: none of these can
         // accept the escape hatch their would-be corroboration refusal names.

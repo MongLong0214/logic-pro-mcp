@@ -2,19 +2,22 @@ import CoreMIDI
 import Foundation
 import MCP
 
-private func emitMIDIPacket(to source: MIDIEndpointRef, bytes: [UInt8]) {
+/// Returns `MIDIReceived`'s status, so a send that CoreMIDI refused is not reported as sent (#1692).
+@discardableResult
+private func emitMIDIPacket(to source: MIDIEndpointRef, bytes: [UInt8]) -> OSStatus {
     let bufferSize = max(MemoryLayout<MIDIPacketList>.size, MemoryLayout<MIDIPacketList>.size + bytes.count)
     var buffer = [UInt8](repeating: 0, count: bufferSize)
-    buffer.withUnsafeMutableBytes { rawBuf in
+    return buffer.withUnsafeMutableBytes { rawBuf in
         let packetList = rawBuf.baseAddress!.assumingMemoryBound(to: MIDIPacketList.self)
         var pkt = MIDIPacketListInit(packetList)
         bytes.withUnsafeBufferPointer { dataBuf in
             guard let base = dataBuf.baseAddress else { return }
             pkt = MIDIPacketListAdd(packetList, bufferSize, pkt, 0, bytes.count, base)
         }
-        MIDIReceived(source, packetList)
+        return MIDIReceived(source, packetList)
     }
 }
+
 
 struct ServerCompositionSnapshot: Sendable, Equatable {
     let channelIDs: [ChannelID]
@@ -36,7 +39,7 @@ enum ServerCatalog {
         toolWithOutputSchema(AudioDispatcher.tool, outputSchema: genericObjectOutputSchema()),
         toolWithOutputSchema(SystemDispatcher.tool, outputSchema: genericObjectOutputSchema()),
         toolWithOutputSchema(PluginsDispatcher.tool, outputSchema: honestContractOutputSchema()),
-    ]
+    ].map { CommandSchemaProjection.annotated($0) }
 
     /// O(1) membership set for the registered tool names — used by the
     /// protocol-boundary validation to reject an unknown `tools/call` name.
@@ -826,6 +829,8 @@ actor LogicProServer {
         "\(ToolID.logicSystem.rawValue).export_support_bundle",
         // Its consent check lives in the dispatcher and must answer before any refusal here (#1667 review).
         "\(ToolID.logicSystem.rawValue).setup_control_surface",
+        // #1696: answering the open dialog is the point; it checks that dialog itself.
+        "\(ToolID.logicSystem.rawValue).dialog_respond",
     ]
 
     /// Whether a registered operation is a Logic write that needs the shared pre-write check here.
@@ -843,10 +848,12 @@ actor LogicProServer {
         command: String,
         dialogPresent: @Sendable () -> Bool
     ) -> CallTool.Result? {
-        guard needsSharedPreWriteDialogCheck(tool: tool, command: command), dialogPresent() else { return nil }
+        guard needsSharedPreWriteDialogCheck(tool: tool, command: command) else { return nil }
+        let (blocked, census) = DialogGate.run(dialogPresent)
+        guard blocked else { return nil }
         let operation = OperationRegistry.spec(tool: tool, command: command)?.id.rawValue
             ?? operationName(tool: tool, command: command)
-        return blockingLogicDialogResult(operation: operation)
+        return DialogGate.refusal(operation: operation, census: census)
     }
 
     /// Per-command server-side deadline in seconds. Set far above each
@@ -1069,6 +1076,10 @@ actor LogicProServer {
             || selectedRegionEventRead
             || (tool == "logic_mixer" && ["get_output_verified", "get_input_bus_verified",
                 "get_send_destination_verified", "get_send_bypass_verified"].contains(command))
+        // #1692: a held note or chord is cancelled with its request, so its cleanup sends the
+        // note-offs now instead of after the hold or at the deadline.
+        let forwardsCallerCancellation = ownedObservationRead
+            || (tool == "logic_midi" && ["send_note", "send_chord"].contains(command))
         if ownedObservationRead && Task.isCancelled {
             return toolStateCResult(.cancelled,
                 extras: ["write_attempted": false, "navigation_performed": false])
@@ -1129,7 +1140,7 @@ actor LogicProServer {
                 let cpuArrival = cpuObserver?.arrive()
                 let workTask = Task.detached(priority: .userInitiated) {
                     defer { if cpuArrival != nil { cpuObserver?.complete() } }
-                    if ownedObservationRead && callerCancellation.isCancelled {
+                    if forwardsCallerCancellation && callerCancellation.isCancelled {
                         withUnsafeCurrentTask { $0?.cancel() }
                     }
                     let result = await OperationTraceContext.$current.withValue(traceContext) {
@@ -1142,7 +1153,7 @@ actor LogicProServer {
                         timeoutHandle.cancel()
                     }
                 }
-                if ownedObservationRead { callerCancellation.set(workTask) }
+                if forwardsCallerCancellation { callerCancellation.set(workTask) }
                 let timeoutTask = DispatchWorkItem {
                     let timeout = race.claimTimeout()
                     guard timeout.didWin else { return }
@@ -1179,7 +1190,7 @@ actor LogicProServer {
             }
         } onCancel: {
             // Other commands retain their existing mutation/deadline semantics.
-            if ownedObservationRead { callerCancellation.cancel() }
+            if forwardsCallerCancellation { callerCancellation.cancel() }
         }
     }
 
@@ -1976,25 +1987,31 @@ actor ProductionMCUTransport: MCUTransportProtocol {
     }
 
     private let portManager: any VirtualPortManaging
-    private let packetSink: @Sendable (MIDIEndpointRef, [UInt8]) -> Void
+    private let packetSink: @Sendable (MIDIEndpointRef, [UInt8]) -> OSStatus
     private let feedbackSink = FeedbackSink()
     private var port: MIDIPortManager.MIDIPortPair?
 
     init(
         portManager: any VirtualPortManaging,
-        packetSink: @escaping @Sendable (MIDIEndpointRef, [UInt8]) -> Void = emitMIDIPacket
+        packetSink: @escaping @Sendable (MIDIEndpointRef, [UInt8]) -> OSStatus = emitMIDIPacket
     ) {
         self.portManager = portManager
         self.packetSink = packetSink
     }
 
     func send(_ bytes: [UInt8]) async {
+        _ = await sendReportingStatus(bytes)
+    }
+
+    func sendReportingStatus(_ bytes: [UInt8]) async -> Bool {
         guard let source = port?.source else {
             Log.warn("MCU port not started — dropping \(bytes.count) bytes", subsystem: "mcu")
-            return
+            return false
         }
-        packetSink(source, bytes)
+        let status = packetSink(source, bytes)
         MCUTrace.emit(.tx, bytes)
+        if status != noErr { Log.warn("MCU MIDIReceived failed with status \(status)", subsystem: "mcu") }
+        return status == noErr
     }
 
     func endpointCensus() async -> VirtualMIDIEndpointCensus {
@@ -2132,14 +2149,14 @@ actor ProductionMCUTransport: MCUTransportProtocol {
 actor ProductionKeyCmdTransport: KeyCmdTransportProtocol {
     private let portManager: any VirtualPortManaging
     private let portName: String
-    private let packetSink: @Sendable (MIDIEndpointRef, [UInt8]) -> Void
+    private let packetSink: @Sendable (MIDIEndpointRef, [UInt8]) -> OSStatus
     private var port: MIDIPortManager.MIDIPortPair?
     private var startupError: String?
 
     init(
         portManager: any VirtualPortManaging,
         portName: String = "LogicProMCP-KeyCmd-Internal",
-        packetSink: @escaping @Sendable (MIDIEndpointRef, [UInt8]) -> Void = emitMIDIPacket
+        packetSink: @escaping @Sendable (MIDIEndpointRef, [UInt8]) -> OSStatus = emitMIDIPacket
     ) {
         self.portManager = portManager
         self.portName = portName
@@ -2165,7 +2182,12 @@ actor ProductionKeyCmdTransport: KeyCmdTransportProtocol {
                 NSLocalizedDescriptionKey: "Virtual MIDI port '\(portName)' is unavailable"
             ])
         }
-        packetSink(source, bytes)
+        let status = packetSink(source, bytes)
+        guard status == noErr else {
+            throw NSError(domain: "LogicProMCP.ProductionKeyCmdTransport", code: Int(status), userInfo: [
+                NSLocalizedDescriptionKey: "MIDIReceived failed with status \(status) on '\(portName)'"
+            ])
+        }
     }
 
     func readiness() async -> KeyCmdTransportReadiness {

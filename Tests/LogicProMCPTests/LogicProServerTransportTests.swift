@@ -262,6 +262,7 @@ private func waitForFeedbackEvents(
         portName: "Send-Test",
         packetSink: { endpoint, bytes in
             recorder.record(endpoint: endpoint, bytes: bytes)
+            return noErr
         }
     )
 
@@ -354,6 +355,7 @@ func testProductionKeyCmdTransportDefaultPacketSinkSmoke() async throws {
         portManager: MockServerPortManager(),
         packetSink: { endpoint, bytes in
             recorder.record(endpoint: endpoint, bytes: bytes)
+            return noErr
         }
     )
 
@@ -452,6 +454,7 @@ func testProductionKeyCmdTransportDefaultPacketSinkSmoke() async throws {
         portManager: manager,
         packetSink: { endpoint, bytes in
             recorder.record(endpoint: endpoint, bytes: bytes)
+            return noErr
         }
     )
 
@@ -471,6 +474,7 @@ func testProductionKeyCmdTransportDefaultPacketSinkSmoke() async throws {
         portManager: manager,
         packetSink: { endpoint, bytes in
             recorder.record(endpoint: endpoint, bytes: bytes)
+            return noErr
         }
     )
 

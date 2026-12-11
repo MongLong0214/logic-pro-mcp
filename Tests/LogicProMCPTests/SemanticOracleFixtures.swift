@@ -388,6 +388,10 @@ enum SemanticOracleFixtures {
                 )),
             ]
         ),
+        .systemDialogState: SemanticOracleFixture(
+            response: #"{"operation":"system.dialog_state","open":false,"success":true,"state":"A","write_attempted":false}"#,
+            readback: operationsCatalog
+        ),
         .systemListRecentTraces: SemanticOracleFixture(
             response: """
                 {"traces":[{"trace_id":"\(seededTraceID)",\
@@ -1038,6 +1042,14 @@ enum SemanticOracleFixtures {
                 {"success":true,"verified":true,"state":"A","track":1,\
                 "button":"Record","requested":true,"verification_source":"ax_value",\
                 "observed":true,"action":"keyboard-arm"}
+                """,
+            readback: "{}"
+        ),
+        .tracksSetInputMonitoring: SemanticOracleFixture(
+            response: """
+                {"success":true,"verified":true,"state":"A","track":1,\
+                "button":"Input Monitoring","requested":true,"verification_source":"same_checkbox_reread",\
+                "observed":true,"action":"press","other_tracks_changed":[]}
                 """,
             readback: "{}"
         ),

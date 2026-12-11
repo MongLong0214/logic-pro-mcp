@@ -37,6 +37,8 @@ extension AccessibilityChannel {
     /// description. A plug-in not listed here is read back under its full name.
     static let slotDisplayNames: [String: [String]] = [
         "Pitch Correction": ["PitchCor"],
+        // #1417 — measured on Logic 13.0 (ko-KR): a Sample Delay slot reads back "SmpleDly".
+        "Sample Delay": ["SmpleDly"],
     ]
 
     /// A stock Audio FX name to its menu paths, built from measured data (PluginInsertMenuCanon).
@@ -171,9 +173,18 @@ extension AccessibilityChannel {
         var appendStub: AXLogicProElements.PluginInsertSlot?
         if requestedSlot.map({ $0 == slots.count }) ?? !slots.contains(where: { $0.isEmpty }),
            !slots.contains(where: { $0.readStatus == .unclassified }),
-           trailingRowHostQualified(runtime),
+           let host = trailingRowHost(runtime), host != .older,
            let children = AXLogicProElements.childrenIfRead(strip, runtime: runtime.ax),
            let stub = AXLogicProElements.trailingAppendStub(after: slots, children: children, runtime: runtime.ax) {
+            if case .unmeasured(let build) = host {
+                return .error(HonestContract.encodeStateC(
+                    error: .elementNotFound,
+                    hint: "refusing insert_plugin: the next slot is Logic 13's trailing row, measured only on "
+                        + "build \(trailingRowMeasuredBuild); this Logic is build \(build), where it is unmeasured.",
+                    extras: ["track": track, "slot": requestedSlot ?? NSNull(),
+                             "trailing_row_unmeasured_build": build, "write_attempted": false]
+                ))
+            }
             slots.append(stub)
             appendStub = stub
         }
@@ -256,6 +267,7 @@ extension AccessibilityChannel {
         // insert_verified uses, and report what was read.
         let preInsertWindows = insertEditorWindowBaseline(runtime: runtime)
         let stripName = AXHelpers.getDescription(strip, runtime: runtime.ax)
+        let stripNames = strips.map { AXHelpers.getDescription($0, runtime: runtime.ax) }
         _ = AXHelpers.performAction(targetSlot.element, kAXPressAction, runtime: runtime.ax)
         try? await Task.sleep(for: .milliseconds(250))
         let selection = await selectPlugin(spec, app, configuration, runtime.ax)
@@ -325,12 +337,12 @@ extension AccessibilityChannel {
             // Only now is the requested plug-in confirmed at the requested slot of the retained
             // strip, so only now may the editor it opened be closed. The editor is matched by the
             // REQUESTED plug-in's full name, never by what a slot read back, and only while this
-            // ordinal still names one strip with the same name. Ambiguity leaves it open.
-            if stripStillTheTarget(track: track, name: stripName, runtime: runtime) {
+            // ordinal still names the same strip in an unchanged Mixer strip list.
+            if stripStillTheTarget(track: track, name: stripName, names: stripNames, runtime: runtime) {
                 extras.merge(closeEditorsOpenedByInsert(
                     since: preInsertWindows, pluginID: spec.canonicalName,
                     trackName: stripName, observedPluginName: spec.canonicalName,
-                    targetIsCurrent: { stripStillTheTarget(track: track, name: stripName, runtime: runtime) },
+                    targetIsCurrent: { stripStillTheTarget(track: track, name: stripName, names: stripNames, runtime: runtime) },
                     runtime: runtime
                 )) { $1 }
             } else {
@@ -457,25 +469,36 @@ extension AccessibilityChannel {
 
     /// The live target-stability check of the legacy ordinal model: this ordinal still names a strip
     /// with the captured name, and no other strip carries that name.
+    /// #1713 — strip names are not unique: a new software-instrument track is named after its
+    /// default patch, so a project that already holds one has two strips named "Deluxe Classic"
+    /// (measured, Logic 13.0 ko). The strip is the target while the whole Mixer strip list reads as
+    /// it did at the press: nothing added, removed or reordered, and the ordinal names the strip. The
+    /// AX element cannot be the proof: the first insert on a strip replaces it (measured, ko).
     private static func stripStillTheTarget(
-        track: Int, name: String?, runtime: AXLogicProElements.Runtime
+        track: Int, name: String?, names: [String?], runtime: AXLogicProElements.Runtime
     ) -> Bool {
-        guard let name, let mixer = AXLogicProElements.getMixerArea(runtime: runtime),
-              let strips = AXLogicProElements.mixerChannelStrips(in: mixer, runtime: runtime.ax),
-              track < strips.count else { return false }
-        let names = strips.map { AXHelpers.getDescription($0, runtime: runtime.ax) }
-        return names[track] == name && names.filter { $0 == name }.count == 1
+        guard let name, track < names.count, names[track] == name,
+              let mixer = AXLogicProElements.getMixerArea(runtime: runtime),
+              let strips = AXLogicProElements.mixerChannelStrips(in: mixer, runtime: runtime.ax)
+        else { return false }
+        return strips.map { AXHelpers.getDescription($0, runtime: runtime.ax) } == names
     }
 
-    /// The build the trailing row was measured on (Logic Pro 13.0, ko). Any other host, or one whose
-    /// version or build cannot be read, takes the ordinary path: older Logic's short button mounted
-    /// into a different slot.
+    /// The build the trailing row was measured on (Logic Pro 13.0, ko). It is a measured fact, not
+    /// the declaration: a Logic update re-measures it and moves this constant.
     static let trailingRowMeasuredBuild = "7801"
 
-    static func trailingRowHostQualified(_ runtime: AXLogicProElements.Runtime) -> Bool {
-        guard let pid = runtime.logicProPID(), let host = runtime.observeHost(pid) else { return false }
-        return host.logicVersion == AXLocalePolicy.currentLogicVersion
-            && host.logicBuild == trailingRowMeasuredBuild
+    enum TrailingRowHost: Equatable { case measured, unmeasured(String), older }
+
+    /// `measured`: the build the row was measured on. `unmeasured`: another Logic 13 build, where the
+    /// write is refused visibly. `older` (or unreadable): older Logic's short button mounted into a
+    /// different slot, so the ordinary path.
+    static func trailingRowHost(_ runtime: AXLogicProElements.Runtime) -> TrailingRowHost? {
+        guard let pid = runtime.logicProPID(), let host = runtime.observeHost(pid),
+              let version = host.logicVersion, let build = host.logicBuild,
+              let major = version.split(separator: ".").first.flatMap({ Int($0) }) else { return nil }
+        if major < 13 { return .older }
+        return version == "13.0" && build == trailingRowMeasuredBuild ? .measured : .unmeasured(build)
     }
 
     private static func pollPluginSlotName(
@@ -626,10 +649,26 @@ extension AccessibilityChannel {
         // rather than falling back: the caller named a layout, and quietly giving them a different
         // one is the failure this whole path exists to avoid.
         if let requested, !requested.isEmpty {
-            return offered.contains(requested) ? requested : nil
+            if offered.contains(requested) { return requested }
+            // #1708 — the request names a configuration, not a label of one locale: `mono` on a
+            // Korean strip is the item titled `모노`. A value that names one of the four format
+            // LabelSets (its canonical, any case, or any localized label) is matched against
+            // what that LabelSet says Logic shows in every locale.
+            if let format = pluginFormat(named: requested) {
+                return offered.first { format.matches($0) }
+            }
+            return nil
         }
         if offered.contains(preferred) { return preferred }
         return offered.count == 1 ? offered[0] : nil
+    }
+
+    /// The format LabelSet a requested configuration names, or nil when it names none.
+    static func pluginFormat(named requested: String) -> AXLocalePolicy.LabelSet? {
+        let key = requested.lowercased()
+        return AXLocalePolicy.pluginFormatLeafPriority.first { format in
+            format.canonical.lowercased() == key || format.labels.contains(requested)
+        }
     }
 
     private static func pressMenuPath(

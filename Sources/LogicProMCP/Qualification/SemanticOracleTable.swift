@@ -110,7 +110,7 @@ enum SemanticOracleTable {
     static let phaseB1MutatingOperationIDs: Set<OperationID> = [
         .mixerSetVolume, .mixerSetPan, .mixerSetMasterVolume,
         .tracksSelect, .tracksRename, .tracksMute, .tracksSolo, .tracksArm,
-        .tracksArmOnly, .tracksSetAutomation, .tracksSetInstrument,
+        .tracksArmOnly, .tracksSetAutomation, .tracksSetInstrument, .tracksSetInputMonitoring,
         .pluginsSetParamVerified,
     ]
 
@@ -305,6 +305,9 @@ enum SemanticOracleTable {
     /// mutating spec, is DISJOINT from the covered set, and carries a reason —
     /// so the uncovered complement is never fully implicit.
     static let structurallyUnverifiedMutatingOperationIDs: [OperationID: String] = [
+        .systemDialogRespond:
+            "#1696: answers whichever dialog is open, so a fixture-free drive has no dialog to answer; "
+            + "its readback is the dialog read again after the press, not an independent logic:// resource",
         .systemSetupMIDIKeyCommands:
             "the public surface is check-only and drives Logic's Key Commands UI, but its exact-row "
             + "inspection is the operation's own evidence; no independent logic:// resource publishes "
@@ -344,6 +347,14 @@ enum SemanticOracleTable {
         .mixerSetSendModeVerified:
             "semantic oracle pending — occupied-send mode requires its own audited write-and-restore "
             + "recipe and independent readback oracle; a same-host checked-menu receipt is not independent qualification evidence",
+        .editRenameRegion:
+            "semantic oracle pending — a bounded native rename-and-restore round trip exists "
+            + "(#1588), but no audited qualification write-and-restore recipe or independent "
+            + "readback oracle exists",
+        .pluginsSetBypassVerified:
+            "semantic oracle pending — a bounded native insert-slot bypass round trip exists, "
+            + "but no audited qualification write-and-restore recipe or independent readback "
+            + "oracle exists; the handler's checkbox receipt is not independent qualification evidence",
         .pluginsSetEQBandVerified:
             "live 2026-08-30 evidence establishes the Channel EQ raw AXValue ranges and "
             + "one-step increment-walk behavior only; no end-to-end write/readback round "
@@ -373,6 +384,12 @@ enum SemanticOracleTable {
         .transportFastForward:
             "send-only — routes to [.cgEvent] alone exactly like rewind (#1092); the "
             + "Forward keystroke is echo-less, so no State A exists",
+        .transportRewindContinuous:
+            "send-only — the MCU Rewind button (#1692); Logic keeps winding until a stop, so "
+            + "the press has no end position to read back and no State A to verify",
+        .transportFastForwardContinuous:
+            "send-only — the MCU Forward button (#1692); winding continues until a stop, "
+            + "so like rewind_continuous no State A exists",
         .navigateZoomToFit:
             "send-only — routes to [.midiKeyCommands, .cgEvent]; both fire a blind key "
             + "command (CC 46 / key Z) with no arrange-zoom read-back, so the op is honestly "
@@ -522,6 +539,7 @@ enum SemanticOracleTable {
     ]
 
     static let all: [OperationOracle] = [
+        systemDialogState,
         systemPermissions,
         systemRefreshCache,
         systemHelp,
@@ -569,6 +587,7 @@ enum SemanticOracleTable {
         tracksArmOnly,
         tracksSetAutomation,
         tracksSetInstrument,
+        tracksSetInputMonitoring,
         pluginsSetParamVerified,
         // #373 Phase B2 — transport + navigate safe-mutation oracles (State A).
         transportPlay,
@@ -776,6 +795,21 @@ enum SemanticOracleTable {
         return text.contains("Categories: transport, tracks, mixer, midi, edit, "
             + "navigate, project, audio, plugins, system")
     }
+
+    // SystemDispatcher `case "dialog_state"` (#1696) → {"operation","open",...}; `open` is the
+    // one field present whether or not a dialog is showing.
+    static let systemDialogState = OperationOracle(
+        .systemDialogState,
+        strength: .shapeAndDomain,
+        constraints: [
+            .typedField(key: "open", type: .bool),
+            .enumMember(key: "operation", allowed: ["system.dialog_state"]),
+        ],
+        independentReadbackDeferral: QualificationDeferral(
+            code: .semanticValidatorUnavailable,
+            detail: "The dialog is read once from AX; no logic:// resource publishes the open dialog independently"
+        )
+    )
 
     // SystemDispatcher `case "list_recent_traces"` →
     // {"traces":[{trace_id, operation_id, phase_count, readback_state?}]}.
@@ -2157,6 +2191,20 @@ enum SemanticOracleTable {
             .valueEquals(key: "verification_source", expected: .string("ax_value")),
             .enumMember(key: "action", allowed: trackToggleActions),
             // Echo-integrity (same-source desired), not a write-verification claim.
+            .fieldsEqual(keyA: "requested", keyB: "observed"),
+            .typedField(key: "track", type: .number),
+        ]
+    )
+
+    // AccessibilityChannel+Tracks `defaultSetTrackToggle` (button "Input Monitoring", #1693): State A
+    // only after the pressed checkbox itself read the requested value, its header still named as asked.
+    static let tracksSetInputMonitoring = SafeMutationOracle.oracle(
+        .tracksSetInputMonitoring,
+        semantics: [
+            .valueEquals(key: "button", expected: .string("Input Monitoring")),
+            .valueEquals(key: "verification_source", expected: .string("same_checkbox_reread")),
+            // Press-only route: no key rung exists for this control.
+            .enumMember(key: "action", allowed: ["press", "no-op"]),
             .fieldsEqual(keyA: "requested", keyB: "observed"),
             .typedField(key: "track", type: .number),
         ]

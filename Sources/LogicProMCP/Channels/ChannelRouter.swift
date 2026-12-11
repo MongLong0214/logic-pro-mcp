@@ -68,6 +68,9 @@ actor ChannelRouter {
     }
 
     private var channels: [ChannelID: any Channel] = [:]
+    /// #1692: a continuous wind this router's MCU started. Per router (one per server), so a wind
+    /// on one server never changes how another one's Stop runs.
+    nonisolated let windState = TransportWindState()
     private var channelStartOrder: [ChannelID] = []
     private var mcuDeferred = false
     private var mcuStarted = false
@@ -533,9 +536,17 @@ actor ChannelRouter {
                 }
             }
 
-            let health = channelID == .mcu && mcuDeferred
+            var health = channelID == .mcu && mcuDeferred
                 ? ChannelHealth.unavailable("MCU is deferred until an MCU write or consented setup")
                 : await channel.healthCheck()
+            // #1692: a just-started MCU has had no time to hear from Logic. Wait (bounded) for its
+            // first feedback before refusing, so the first MCU call of a session is not lost.
+            // Passive reads stay observational: they never wait or ask Logic again.
+            if !health.available, channelID == .mcu, !mcuDeferred,
+               !Self.passiveMCUOperations.contains(operation), let mcu = channel as? MCUChannel,
+               await mcu.awaitFirstFeedback() != nil {
+                health = await channel.healthCheck()
+            }
             guard health.available else {
                 if operationReadyChannels.contains(channelID) {
                     return .error(HonestContract.encodeStateC(

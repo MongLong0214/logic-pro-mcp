@@ -211,6 +211,15 @@ class CandidateVerifierTests(unittest.TestCase):
                     duplicate_info.mode = 0o755
                     archive.addfile(duplicate_info, io.BytesIO(data))
 
+    def write_bundle(self, path, binary=b"candidate-binary", version=VERSION, mode=0o755):
+        with zipfile.ZipFile(path, "w") as bundle:
+            bundle.writestr("manifest.json", json.dumps({
+                "manifest_version": "0.3", "name": "logic-pro-mcp", "version": version.lstrip("v"),
+                "server": {"type": "binary", "entry_point": "server/LogicProMCP"}}))
+            info = zipfile.ZipInfo("server/LogicProMCP")
+            info.external_attr = (0o100000 | mode) << 16
+            bundle.writestr(info, binary)
+
     def make_package(self):
         root = self.temp / "package"
         if root.exists(): shutil.rmtree(root)
@@ -219,19 +228,21 @@ class CandidateVerifierTests(unittest.TestCase):
         (root / "LogicProMCP").chmod(0o755)
         for name in ["LogicProMCP-macOS-universal.tar.gz", "LogicProMCP-macOS-arm64.tar.gz"]:
             self.write_archive(root / name)
+        self.write_bundle(root / "LogicProMCP.mcpb")
         (root / "RELEASE-METADATA.json").write_text(json.dumps({
-            "version": VERSION, "source_sha": SOURCE, "signing": "unsigned",
+            "version": VERSION, "source_sha": SOURCE, "signing": "adhoc",
             "architectures": ["arm64", "x86_64"],
         }, separators=(",", ":")), encoding="utf-8")
         self.refresh(root)
         return root
 
     def refresh(self, root):
-        inner = ["LogicProMCP-macOS-universal.tar.gz", "LogicProMCP-macOS-arm64.tar.gz", "LogicProMCP"]
+        inner = ["LogicProMCP-macOS-universal.tar.gz", "LogicProMCP-macOS-arm64.tar.gz", "LogicProMCP",
+                 "LogicProMCP.mcpb"]
         (root / "SHA256SUMS.txt").write_text(
             "".join(f"{sha256(root / name)}  {name}\n" for name in inner), encoding="utf-8")
         outer = ["LogicProMCP", "LogicProMCP-macOS-universal.tar.gz",
-                 "LogicProMCP-macOS-arm64.tar.gz", "RELEASE-METADATA.json", "SHA256SUMS.txt"]
+                 "LogicProMCP-macOS-arm64.tar.gz", "LogicProMCP.mcpb", "RELEASE-METADATA.json", "SHA256SUMS.txt"]
         (root / "release-artifacts.sha256").write_text(
             "".join(f"{sha256(root / name)}  {name}\n" for name in outer), encoding="utf-8")
 
@@ -245,7 +256,8 @@ class CandidateVerifierTests(unittest.TestCase):
         self.assertEqual(self.invoke(*self.package_args(root, expected)).returncode, 0)
         for case in ["missing", "outer", "outer-extra", "manifest-duplicate", "manifest-hash",
                      "duplicate", "version", "source", "architectures", "substitute",
-                     "arm-substitute", "unsafe", "absolute", "link", "archive-duplicate"]:
+                     "arm-substitute", "unsafe", "absolute", "link", "archive-duplicate",
+                     "signing", "bundle-substitute", "bundle-version", "bundle-not-executable"]:
             with self.subTest(case=case):
                 root = self.make_package()
                 expected = sha256(root / "release-artifacts.sha256")
@@ -266,11 +278,18 @@ class CandidateVerifierTests(unittest.TestCase):
                 elif case == "duplicate":
                     (root / "RELEASE-METADATA.json").write_text(
                         '{"version":"v3.19.0","source_sha":"' + SOURCE
-                        + '","source_sha":"' + SOURCE + '","signing":"unsigned",'
+                        + '","source_sha":"' + SOURCE + '","signing":"adhoc",'
                           '"architectures":["arm64","x86_64"]}', encoding="utf-8")
                     self.refresh(root); expected = sha256(root / "release-artifacts.sha256")
-                elif case in {"version", "source", "architectures"}:
+                elif case.startswith("bundle-"):
+                    self.write_bundle(root / "LogicProMCP.mcpb",
+                                      binary=b"substitute" if case == "bundle-substitute" else b"candidate-binary",
+                                      version="v3.18.0" if case == "bundle-version" else VERSION,
+                                      mode=0o644 if case == "bundle-not-executable" else 0o755)
+                    self.refresh(root); expected = sha256(root / "release-artifacts.sha256")
+                elif case in {"version", "source", "architectures", "signing"}:
                     metadata = json.loads((root / "RELEASE-METADATA.json").read_text())
+                    if case == "signing": metadata["signing"] = "developer-id"
                     if case == "version": metadata["version"] = "v3.18.0"
                     if case == "source": metadata["source_sha"] = "c" * 40
                     if case == "architectures": metadata["architectures"] = ["arm64"]
@@ -288,13 +307,13 @@ class CandidateVerifierTests(unittest.TestCase):
                 result = self.invoke(*self.package_args(root, expected))
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_public_assets_require_the_exact_five_names_and_candidate_bytes(self):
+    def test_public_assets_require_the_exact_six_names_and_candidate_bytes(self):
         candidate = self.make_package()
         expected = self.temp / "expected"
         actual = self.temp / "actual"
         expected.mkdir(); actual.mkdir()
         assets = ["LogicProMCP", "LogicProMCP-macOS-universal.tar.gz",
-                  "LogicProMCP-macOS-arm64.tar.gz", "RELEASE-METADATA.json", "SHA256SUMS.txt"]
+                  "LogicProMCP-macOS-arm64.tar.gz", "LogicProMCP.mcpb", "RELEASE-METADATA.json", "SHA256SUMS.txt"]
         for name in assets:
             shutil.copy2(candidate / name, expected / name)
             shutil.copy2(candidate / name, actual / name)
@@ -314,7 +333,7 @@ class CandidateVerifierTests(unittest.TestCase):
         archive = self.temp / "artifact.zip"
         with zipfile.ZipFile(archive, "w") as output:
             for name in ["LogicProMCP", "LogicProMCP-macOS-universal.tar.gz",
-                         "LogicProMCP-macOS-arm64.tar.gz", "RELEASE-METADATA.json",
+                         "LogicProMCP-macOS-arm64.tar.gz", "LogicProMCP.mcpb", "RELEASE-METADATA.json",
                          "SHA256SUMS.txt", "release-artifacts.sha256"]:
                 output.write(package / name, name)
         destination = self.temp / "extracted"
@@ -327,7 +346,7 @@ class CandidateVerifierTests(unittest.TestCase):
             bad = self.temp / f"{case}.zip"
             with zipfile.ZipFile(bad, "w") as output:
                 for name in ["LogicProMCP", "LogicProMCP-macOS-universal.tar.gz",
-                             "LogicProMCP-macOS-arm64.tar.gz", "RELEASE-METADATA.json",
+                             "LogicProMCP-macOS-arm64.tar.gz", "LogicProMCP.mcpb", "RELEASE-METADATA.json",
                              "SHA256SUMS.txt", "release-artifacts.sha256"]:
                     output.write(package / name, name)
                 if case == "extra": output.writestr("unexpected", b"extra")

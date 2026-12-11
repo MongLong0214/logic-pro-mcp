@@ -2105,6 +2105,8 @@ actor AccessibilityChannel: Channel {
             return runtime.setTrackToggle(params, "Solo")
         case "track.set_arm":
             return runtime.setTrackToggle(params, "Record")
+        case "track.set_input_monitoring":
+            return Self.defaultSetTrackInputMonitoring(params: params, runtime: runtime.logicRuntime)
         case "track.rename":
             return runtime.renameTrack(params)
         case "mixer.rename_exact":
@@ -2115,16 +2117,14 @@ actor AccessibilityChannel: Channel {
         case "track.sort_verified":
             return runtime.sortTracks(params)
         case "track.set_color":
-            // v3.1.2 P2-1 — explicit State C `not_implemented` so callers
-            // (and the router's terminal-error gate) can distinguish a
-            // structural "this surface does not exist" from a transient AX
-            // write failure. Logic Pro 12.0.1 does not expose track-color
-            // mutation through the Accessibility API — the color swatch in
-            // the inspector is a custom-drawn AppKit control with no AX
-            // children or settable attributes.
+            // Explicit State C `not_implemented` so the router's terminal-error gate does not fall
+            // back. Measured on Logic 13.0 (7801), 2026-12-11 (#1686): AXPress on a Color-window
+            // swatch is accepted and changes nothing (no Undo entry, saved project unchanged), and no
+            // element exposes a track colour to read back. See TrackDispatcher.setColorNotExposedReason.
             return .error(HonestContract.encodeStateC(
                 error: .notImplemented,
-                hint: "Track color is not exposed via AX in Logic Pro 12.0.1. Use Logic Pro UI directly."
+                hint: "Track color has no verified AX write or readback on Logic Pro 13.0: "
+                    + TrackDispatcher.setColorNotExposedReason + ". Use Logic Pro UI directly."
             ))
 
         // MARK: - Library (instrument patch) operations
@@ -2422,6 +2422,8 @@ actor AccessibilityChannel: Channel {
             return await AccessibilityChannel.defaultMoveSelectedRegionToPlayhead(runtime: runtime.logicRuntime)
         case "region.select_last":
             return await AccessibilityChannel.defaultSelectLastRegion(runtime: runtime.logicRuntime)
+        case "region.rename":
+            return await AccessibilityChannel.defaultRenameRegion(params: params, runtime: runtime.logicRuntime)
         // #575: the five unimplemented region operations were removed from the routing table along
         // with this arm. They now fall through to the unsupported-operation default, which is what
         // an operation nothing implements should say — "not yet implemented via AX" reads as a
@@ -2451,6 +2453,8 @@ actor AccessibilityChannel: Channel {
             return await AccessibilityChannel.defaultSetEQBandVerified(params: params, runtime: runtime.logicRuntime)
         case "plugin.insert_verified":
             return await AccessibilityChannel.defaultInsertVerified(params: params, runtime: runtime.logicRuntime)
+        case "plugin.set_bypass_verified":
+            return await AccessibilityChannel.insertBypassVerified(params: params, runtime: runtime.logicRuntime)
 
         // MARK: - Automation
         // #592: `automation.set_mode` routes `[.mcu, .midiKeyCommands, .cgEvent]` — accessibility is

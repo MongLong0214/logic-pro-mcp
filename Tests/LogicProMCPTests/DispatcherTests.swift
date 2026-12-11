@@ -2586,13 +2586,13 @@ actor VerifiedSelectMockChannel: Channel {
 
     let result = await TrackDispatcher.handle(
         command: "rename",
-        params: ["index": .int(0), "name": .string(String(repeating: "A", count: 129))],
+        params: ["index": .int(0), "name": .string(String(repeating: "A", count: TrackDispatcher.maxTrackNameLength + 1))],
         router: router,
         cache: StateCache()
     )
 
     #expect(result.isError!)
-    #expect(dispatcherText(result).contains("128 characters or fewer"))
+    #expect(dispatcherText(result).contains("\(TrackDispatcher.maxTrackNameLength) characters or fewer"))
     #expect(await ax.executedOps.isEmpty)
 }
 
@@ -2942,7 +2942,8 @@ private actor SelectiveFailChannel: Channel {
         command: "arm_only",
         params: ["index": .int(1)],
         router: router,
-        cache: cache
+        cache: cache,
+        liveTrackArms: armOnlyLive(await cache.getTracks())
     )
 
     let isError = try #require(result.isError as Bool?)
@@ -2953,6 +2954,191 @@ private actor SelectiveFailChannel: Channel {
     #expect(object["failedDisarm"] as? [Int] == [0])
     let armedSuccess = try #require(object["armedSuccess"] as? Bool)
     #expect(!armedSuccess)
+}
+
+/// #1697, measured on Logic 13 (ko): four tracks, row 1 armed, `arm_only {index: 99}` answered
+/// State C and row 1 read back disarmed. A missing target must be refused before any disarm.
+@Test func testArmOnlyMissingTargetDisarmsNothing() async throws {
+    let router = ChannelRouter()
+    let ax = SelectiveFailChannel(id: .accessibility)
+    await router.register(ax)
+    let cache = StateCache()
+    await cache.updateTracks([
+        TrackState(id: 0, name: "오디오 1", type: .audio),
+        TrackState(id: 1, name: "오디오 2", type: .audio, isArmed: true),
+        TrackState(id: 2, name: "Deluxe Classic", type: .softwareInstrument),
+        TrackState(id: 3, name: "Studio Grand", type: .softwareInstrument),
+    ])
+
+    let result = await TrackDispatcher.handle(
+        command: "arm_only",
+        params: ["index": .int(99)],
+        router: router,
+        cache: cache,
+        liveTrackArms: armOnlyLive(await cache.getTracks())
+    )
+
+    let isError = try #require(result.isError as Bool?)
+    #expect(isError)
+    #expect(dispatcherText(result).contains("not a track in the project"))
+    #expect(await ax.executedOps.isEmpty)
+}
+
+/// The live Arrange inventory `arm_only` validates against, built from a project's rows (#1697).
+private func armOnlyLive(_ tracks: [TrackState]) -> @Sendable () -> [AXLogicProElements.LiveArmRow]? {
+    // Rows are positional: an id the project does not list is a readable, disarmed filler row.
+    let byID = Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, $0) })
+    let count = (tracks.map(\.id).max() ?? -1) + 1
+    let rows = (0..<count).map { id in
+        byID[id].map { AXLogicProElements.LiveArmRow(name: $0.name, isArmed: $0.isArmed) }
+            ?? AXLogicProElements.LiveArmRow(name: "Track \(id)", isArmed: false)
+    }
+    return { rows }
+}
+
+private func liveRows(_ rows: [(String?, Bool?)]) -> @Sendable () -> [AXLogicProElements.LiveArmRow]? {
+    let live = rows.map { AXLogicProElements.LiveArmRow(name: $0.0, isArmed: $0.1) }
+    return { live }
+}
+
+/// #1697 review: a cache one poll stale. The last track was deleted in Logic; the cache still
+/// has it, armed row 0 included. The target must be checked against Logic, not the cache.
+@Test func testArmOnlyTargetDeletedSinceThePollDisarmsNothing() async throws {
+    let router = ChannelRouter()
+    let ax = SelectiveFailChannel(id: .accessibility)
+    await router.register(ax)
+    let cache = StateCache()
+    await cache.updateTracks([
+        TrackState(id: 0, name: "Armed", type: .audio, isArmed: true),
+        TrackState(id: 1, name: "Deleted", type: .audio),
+    ])
+
+    let result = await TrackDispatcher.handle(
+        command: "arm_only", params: ["index": .int(1)], router: router, cache: cache,
+        liveTrackArms: liveRows([("Armed", true)]))
+
+    let isError = try #require(result.isError as Bool?)
+    #expect(isError)
+    #expect(dispatcherText(result).contains("not a track in the project"))
+    #expect(await ax.executedOps.isEmpty)
+}
+
+/// The other way: a track added since the poll is a real target and is armed.
+@Test func testArmOnlyTargetAddedSinceThePollIsArmed() async throws {
+    let router = ChannelRouter()
+    let ax = SelectiveFailChannel(id: .accessibility)
+    await router.register(ax)
+    let cache = StateCache()
+    await cache.updateTracks([TrackState(id: 0, name: "Old", type: .audio, isArmed: false)])
+
+    let result = await TrackDispatcher.handle(
+        command: "arm_only", params: ["index": .int(1)], router: router, cache: cache,
+        liveTrackArms: liveRows([("Old", false), ("New", false)]))
+
+    #expect(!dispatcherText(result).contains("not a track in the project"))
+    let ops = await ax.executedOps
+    #expect(ops.map(\.0) == ["track.set_arm"])
+    #expect(ops.first?.1 == ["index": "1", "enabled": "true"])
+}
+
+/// An empty cache is not a pass: the target is still checked against Logic, and a track the
+/// cache never read is reported unverified rather than sent a disarm.
+@Test func testArmOnlyEmptyCacheStillChecksTheTarget() async throws {
+    let router = ChannelRouter()
+    let ax = SelectiveFailChannel(id: .accessibility)
+    await router.register(ax)
+    let cache = StateCache()
+
+    let missing = await TrackDispatcher.handle(
+        command: "arm_only", params: ["index": .int(5)], router: router, cache: cache,
+        liveTrackArms: liveRows([("A", nil), ("B", false)]))
+    #expect(dispatcherText(missing).contains("not a track in the project"))
+    #expect(await ax.executedOps.isEmpty)
+
+    let present = await TrackDispatcher.handle(
+        command: "arm_only", params: ["index": .int(1)], router: router, cache: cache,
+        liveTrackArms: liveRows([("A", nil), ("B", false)]))
+    let object = try #require(parseDispatcherObject(dispatcherText(present)))
+    #expect(object["unverifiedDisarm"] as? [Int] == [0])
+    #expect(await ax.executedOps.map(\.1) == [["index": "1", "enabled": "true"]])
+}
+
+/// #1704 round 2 (ARM-02): a row whose name did not read is never sent a disarm and keeps the
+/// call out of State A, even when its arm reads as on.
+@Test func testArmOnlyUnreadableRowIsUnverifiedNotDisarmed() async throws {
+    let router = ChannelRouter()
+    let ax = TrackArmEnvelopeChannel()
+    await router.register(ax)
+    let cache = StateCache()
+
+    let result = await TrackDispatcher.handle(
+        command: "arm_only", params: ["index": .int(0)], router: router, cache: cache,
+        liveTrackArms: liveRows([("Target", false), (nil, true)]))
+
+    let object = try #require(parseDispatcherObject(dispatcherText(result)))
+    #expect(object["state"] as? String != "A")
+    #expect(object["unverifiedDisarm"] as? [Int] == [1])
+    #expect(object["disarmed"] as? [Int] == [])
+}
+
+/// ARM-02, the target side: an unreadable target row refuses before anything is written.
+@Test func testArmOnlyUnreadableTargetRowRefusesBeforeWriting() async throws {
+    let router = ChannelRouter()
+    let ax = SelectiveFailChannel(id: .accessibility)
+    await router.register(ax)
+    let cache = StateCache()
+
+    let result = await TrackDispatcher.handle(
+        command: "arm_only", params: ["index": .int(1)], router: router, cache: cache,
+        liveTrackArms: liveRows([("Armed", true), (nil, false)]))
+
+    let isError = try #require(result.isError as Bool?)
+    #expect(isError)
+    #expect(dispatcherText(result).contains("could not read the target row"))
+    #expect(await ax.executedOps.isEmpty)
+}
+
+/// #1704 round 2 (escape, also on main): the cache says row 0 is disarmed but it was armed after
+/// the poll. The sweep decides from the live arm state, so row 0 is disarmed.
+@Test func testArmOnlyDisarmsATrackArmedSinceThePoll() async throws {
+    let router = ChannelRouter()
+    let ax = SelectiveFailChannel(id: .accessibility)
+    await router.register(ax)
+    let cache = StateCache()
+    await cache.updateTracks([
+        TrackState(id: 0, name: "Other", type: .audio, isArmed: false),
+        TrackState(id: 1, name: "Target", type: .audio, isArmed: false),
+    ])
+
+    _ = await TrackDispatcher.handle(
+        command: "arm_only", params: ["index": .int(1)], router: router, cache: cache,
+        liveTrackArms: liveRows([("Other", true), ("Target", false)]))
+
+    let ops = await ax.executedOps.map(\.1)
+    #expect(ops.first == ["index": "0", "enabled": "false"])
+    #expect(ops.last == ["index": "1", "enabled": "true"])
+}
+
+/// An unreadable Arrange inventory refuses before any write.
+@Test func testArmOnlyUnreadableInventoryRefusesBeforeWriting() async throws {
+    let router = ChannelRouter()
+    let ax = SelectiveFailChannel(id: .accessibility)
+    await router.register(ax)
+    let cache = StateCache()
+    await cache.updateTracks([
+        TrackState(id: 0, name: "Armed", type: .audio, isArmed: true),
+        TrackState(id: 1, name: "Target", type: .audio),
+    ])
+
+    for reader in [nil, { nil }, { [] }] as [(@Sendable () -> [AXLogicProElements.LiveArmRow]?)?] {
+        let result = await TrackDispatcher.handle(
+            command: "arm_only", params: ["index": .int(1)], router: router, cache: cache,
+            liveTrackArms: reader)
+        let isError = try #require(result.isError as Bool?)
+        #expect(isError)
+        #expect(dispatcherText(result).contains("could not read the Arrange track list"))
+    }
+    #expect(await ax.executedOps.isEmpty)
 }
 
 @Test func testArmOnlyRequiresExplicitIndex() async {
@@ -2986,7 +3172,8 @@ private actor SelectiveFailChannel: Channel {
         command: "arm_only",
         params: ["index": .int(1)],
         router: router,
-        cache: cache
+        cache: cache,
+        liveTrackArms: armOnlyLive(await cache.getTracks())
     )
 
     let isError = try #require(result.isError as Bool?)
@@ -3038,7 +3225,8 @@ private actor SelectiveFailChannel: Channel {
         command: "arm_only",
         params: ["index": .int(1)],
         router: router,
-        cache: cache
+        cache: cache,
+        liveTrackArms: armOnlyLive(await cache.getTracks())
     )
 
     let isError = try #require(result.isError as Bool?)
@@ -3072,7 +3260,8 @@ private actor SelectiveFailChannel: Channel {
         command: "arm_only",
         params: ["index": .int(1)],
         router: router,
-        cache: cache
+        cache: cache,
+        liveTrackArms: armOnlyLive(await cache.getTracks())
     )
 
     let isError = try #require(result.isError as Bool?)
@@ -3116,7 +3305,8 @@ private actor SelectiveFailChannel: Channel {
         ("join", "edit.join"),
         ("bounce_in_place", "edit.bounce_in_place"),
         ("normalize", "edit.normalize"),
-        ("duplicate", "edit.duplicate"),
+        // #1692: duplicate routes to Accessibility (Edit > Repeat > Once) with a named scope; see
+        // Issue1692EditTransportContractTests.
     ]
 
     for testCase in cases {
@@ -3135,7 +3325,7 @@ private actor SelectiveFailChannel: Channel {
         #expect(!result.isError!, "Expected \(testCase.command) to succeed")
         let ops = await keyCmd.executedOps
         #expect(ops.count == 1)
-        #expect(ops[0].0 == testCase.operation)
+        #expect(ops.first?.0 == testCase.operation)
     }
 }
 
@@ -5119,4 +5309,250 @@ private actor TransportStateSequenceChannel: Channel {
         command: "play", params: [:], router: router, cache: cache,
         sleep: { _ in }, dialogPresent: { flag.up })
     #expect(!dispatcherText(after).contains("preflight_blocking_dialog"))
+}
+
+// MARK: - #1692 stop after a continuous wind
+
+/// A live read as the AX channel reports it. `tick` nil gives a bar.beat-only readback, which
+/// cannot prove the playhead held still.
+private func windTransportJSON(isPlaying: Bool, isRecording: Bool, bar: Int, beat: Int, tick: Int? = 1,
+                               tempo: Double = 120) -> String {
+    let value = tick.map { "\(bar).\(beat).1.\($0)" } ?? "\(bar).\(beat)"
+    let components = tick == nil ? #"["bar","beat"]"# : #"["bar","beat","subdivision","tick"]"#
+    return """
+    {"isPlaying":\(isPlaying),"isRecording":\(isRecording),"tempo":\(tempo),"position":"\(value)","positionReadback":{"value":"\(value)","observedComponents":\(components)},"timePosition":"00:00:00.000","sampleRate":44100,"isCycleEnabled":false,"isMetronomeEnabled":false,"lastUpdated":"2026-06-19T02:17:42.000Z"}
+    """
+}
+
+/// The MCU Stop stops the wind at bar 14. The ordinary Stop (keypad 0) would jump a stopped
+/// playhead to bar 1, so during a wind stop it is never pressed. The receipt lists the presses sent.
+@Test func testStopAfterAWindPressesOnlyTheMCUStop() async throws {
+    let router = ChannelRouter()
+    let ax = TransportStateSequenceChannel(id: .accessibility, states: [
+        windTransportJSON(isPlaying: false, isRecording: false, bar: 14, beat: 2),
+        windTransportJSON(isPlaying: false, isRecording: false, bar: 14, beat: 3),
+        windTransportJSON(isPlaying: false, isRecording: false, bar: 14, beat: 3),
+    ], mutationResults: [:])
+    let mcu = MockChannel(id: .mcu, successEnvelope: #"{"state":"B","success":true,"mcu_press_sent":true,"mcu_release_sent":true}"#)
+    let cgEvent = MockChannel(id: .cgEvent)
+    await router.register(ax); await router.register(mcu); await router.register(cgEvent)
+    let wind = TransportWindState()
+    await wind.started()
+
+    let result = await TransportDispatcher.handle(command: "stop", params: [:], router: router, cache: StateCache(),
+                                                  sleep: { _ in }, windState: wind)
+    let json = try #require(try sharedParseJSON(dispatcherText(result)) as? [String: Any])
+    #expect(json["state"] as? String == "A")
+    #expect(json["position_held"] as? String == "14.3.1.1")
+    #expect(try #require(json["mcu_press_sent"] as? Bool))
+    #expect(try #require(json["mcu_release_sent"] as? Bool))
+    #expect(!(try #require(json["ordinary_stop_sent"] as? Bool)))
+    #expect(json["mcu_stop_sent"] == nil && json["transport_stop_sent"] == nil)
+    #expect(await mcu.executedOps.map(\.0) == ["transport.stop_wind"])
+    #expect(await cgEvent.executedOps.isEmpty)
+    #expect(!(await wind.isActive()))
+}
+
+/// The playhead still moves after the MCU Stop: State B, the wind stays pending, and no ordinary
+/// Stop is pressed.
+@Test func testAWindStillMovingAfterTheMCUStopPressesNothingMore() async throws {
+    let router = ChannelRouter()
+    let ax = TransportStateSequenceChannel(id: .accessibility, states: [
+        windTransportJSON(isPlaying: false, isRecording: false, bar: 14, beat: 3),
+        windTransportJSON(isPlaying: false, isRecording: false, bar: 15, beat: 2),
+        windTransportJSON(isPlaying: false, isRecording: false, bar: 15, beat: 4),
+    ], mutationResults: [:])
+    let mcu = MockChannel(id: .mcu, successEnvelope: #"{"state":"B","success":true,"mcu_press_sent":true,"mcu_release_sent":true}"#)
+    let cgEvent = MockChannel(id: .cgEvent)
+    await router.register(ax); await router.register(mcu); await router.register(cgEvent)
+    let wind = TransportWindState()
+    await wind.started()
+
+    let result = await TransportDispatcher.handle(command: "stop", params: [:], router: router, cache: StateCache(),
+                                                  sleep: { _ in }, windState: wind)
+    let json = try #require(try sharedParseJSON(dispatcherText(result)) as? [String: Any])
+    #expect(json["state"] as? String == "B")
+    #expect(json["stillness"] as? String == "moving")
+    #expect(!(try #require(json["ordinary_stop_sent"] as? Bool)))
+    #expect(await mcu.executedOps.map(\.0) == ["transport.stop_wind"])
+    #expect(await cgEvent.executedOps.isEmpty)
+    #expect(await wind.isActive())
+}
+
+/// #1728 review WIND-SECOND-STOP: the MCU Stop settles during the sample pair (14.3 then parked at
+/// 14.4). No second press follows, so the playhead is not jumped to bar 1; the stop stays
+/// unverified (State B) with the wind pending.
+@Test func testAnMCUStopThatSettlesDuringTheSamplesPressesNothingMore() async throws {
+    let router = ChannelRouter()
+    let ax = TransportStateSequenceChannel(id: .accessibility, states: [
+        windTransportJSON(isPlaying: false, isRecording: false, bar: 14, beat: 1),
+        windTransportJSON(isPlaying: false, isRecording: false, bar: 14, beat: 3),
+        windTransportJSON(isPlaying: false, isRecording: false, bar: 14, beat: 4),
+    ], mutationResults: [:])
+    let mcu = MockChannel(id: .mcu, successEnvelope: #"{"state":"B","success":true,"mcu_press_sent":true,"mcu_release_sent":true}"#)
+    let cgEvent = MockChannel(id: .cgEvent)
+    await router.register(ax); await router.register(mcu); await router.register(cgEvent)
+    let wind = TransportWindState()
+    await wind.started()
+    let result = await TransportDispatcher.handle(command: "stop", params: [:], router: router, cache: StateCache(),
+                                                  sleep: { _ in }, windState: wind)
+    let json = try #require(try sharedParseJSON(dispatcherText(result)) as? [String: Any])
+    #expect(json["state"] as? String == "B")
+    #expect(json["position_held"] as? String == "14.4.1.1")
+    #expect(!(try #require(json["ordinary_stop_sent"] as? Bool)))
+    #expect(await mcu.executedOps.map(\.0) == ["transport.stop_wind"])
+    #expect(await cgEvent.executedOps.isEmpty)
+    #expect(await wind.isActive())
+}
+
+/// #1728 review WIND-STALE-STATE: a wind flag left pending, then normal playback freshly observed.
+/// Stop takes the ordinary route (no MCU wind stop), and its verified stop clears the flag.
+@Test func testAStaleWindFlagDoesNotBlockAnOrdinaryPlaybackStop() async throws {
+    let router = ChannelRouter()
+    let ax = TransportStateSequenceChannel(id: .accessibility, states: [
+        windTransportJSON(isPlaying: true, isRecording: false, bar: 3, beat: 1),
+        windTransportJSON(isPlaying: false, isRecording: false, bar: 3, beat: 2),
+    ], mutationResults: [:])
+    let mcu = MockChannel(id: .mcu, successEnvelope: #"{"state":"B","success":true,"mcu_press_sent":true,"mcu_release_sent":true}"#)
+    let cgEvent = MockChannel(id: .cgEvent)
+    await router.register(ax); await router.register(mcu); await router.register(cgEvent)
+    let wind = TransportWindState()
+    await wind.started()
+    let result = await TransportDispatcher.handle(command: "stop", params: [:], router: router, cache: StateCache(),
+                                                  sleep: { _ in }, windState: wind)
+    let json = try #require(try sharedParseJSON(dispatcherText(result)) as? [String: Any])
+    #expect(json["state"] as? String == "A")
+    #expect(json["wind_was_active"] == nil)
+    #expect(await cgEvent.executedOps.map(\.0) == ["transport.stop"])
+    #expect(await mcu.executedOps.isEmpty)
+    #expect(!(await wind.isActive()))
+}
+
+/// Logic's default display reads bar.beat only. Over a gap longer than one beat at the tempo read
+/// on its own, equal bar.beat proves stillness (a moving transport advances a beat per beat), and
+/// the gap must actually pass.
+@Test func testABarBeatReadbackProvesStillnessOverMoreThanOneBeat() async throws {
+    let router = ChannelRouter()
+    let ax = TransportStateSequenceChannel(id: .accessibility, states: [
+        windTransportJSON(isPlaying: false, isRecording: false, bar: 14, beat: 3, tick: nil),
+    ], mutationResults: ["transport.get_tempo": .success(#"{"tempo":120}"#)])
+    let mcu = MockChannel(id: .mcu, successEnvelope: #"{"state":"B","success":true,"mcu_press_sent":true}"#)
+    let cgEvent = MockChannel(id: .cgEvent)
+    await router.register(ax); await router.register(mcu); await router.register(cgEvent)
+    let wind = TransportWindState()
+    await wind.started()
+    final class Slept: @unchecked Sendable { var ns: [UInt64] = [] }
+    let slept = Slept()
+    let result = await TransportDispatcher.handle(command: "stop", params: [:], router: router, cache: StateCache(),
+                                                  sleep: { slept.ns.append($0); try? await Task.sleep(nanoseconds: $0) },
+                                                  windState: wind)
+    let json = try #require(try sharedParseJSON(dispatcherText(result)) as? [String: Any])
+    #expect(json["state"] as? String == "A")
+    #expect(slept.ns.contains { $0 > 500_000_000 }, "the gap must exceed one 500 ms beat at 120 BPM")
+    #expect(await cgEvent.executedOps.isEmpty)
+    #expect(!(await wind.isActive()))
+}
+
+/// #1728 review: 20 BPM with the default bar.beat display. A beat lasts 3 s; the gap (3.75 s)
+/// resolves it, so a stop that holds is verified instead of staying pending.
+@Test func testAWindStopAt20BPMIsVerifiedOnBarBeat() async throws {
+    let router = ChannelRouter()
+    let ax = TransportStateSequenceChannel(id: .accessibility, states: [
+        windTransportJSON(isPlaying: false, isRecording: false, bar: 3, beat: 2, tick: nil, tempo: 20),
+    ], mutationResults: ["transport.get_tempo": .success(#"{"tempo":20}"#)])
+    let cgEvent = MockChannel(id: .cgEvent)
+    await router.register(ax); await router.register(MockChannel(id: .mcu, successEnvelope: #"{"state":"B","success":true,"mcu_press_sent":true}"#)); await router.register(cgEvent)
+    let wind = TransportWindState()
+    await wind.started()
+    let result = await TransportDispatcher.handle(command: "stop", params: [:], router: router, cache: StateCache(),
+                                                  sleep: { try? await Task.sleep(nanoseconds: $0) }, windState: wind)
+    let json = try #require(try sharedParseJSON(dispatcherText(result)) as? [String: Any])
+    #expect(json["state"] as? String == "A")
+    #expect(await cgEvent.executedOps.isEmpty)
+    #expect(!(await wind.isActive()))
+}
+
+/// #1715 review: the state's own tempo (120 here) is the model default when the tempo read fails.
+/// With no tempo read on its own, equal bar.beat readings prove nothing: the wind stays pending.
+@Test func testAnUnreadTempoKeepsACoarseWindStopPending() async throws {
+    let router = ChannelRouter()
+    let ax = TransportStateSequenceChannel(id: .accessibility, states: [
+        windTransportJSON(isPlaying: false, isRecording: false, bar: 14, beat: 3, tick: nil, tempo: 120),
+    ], mutationResults: ["transport.get_tempo": .error("tempo not shown")])
+    let mcu = MockChannel(id: .mcu, successEnvelope: #"{"state":"B","success":true,"mcu_press_sent":true}"#)
+    let cgEvent = MockChannel(id: .cgEvent)
+    await router.register(ax); await router.register(mcu); await router.register(cgEvent)
+    let wind = TransportWindState()
+    await wind.started()
+    let result = await TransportDispatcher.handle(command: "stop", params: [:], router: router, cache: StateCache(),
+                                                  sleep: { _ in }, windState: wind)
+    let json = try #require(try sharedParseJSON(dispatcherText(result)) as? [String: Any])
+    #expect(json["state"] as? String == "B")
+    #expect(json["stillness"] as? String == "unproven")
+    #expect(await wind.isActive())
+}
+
+/// A tempo that was read, but a sleep that returned at once (a cancelled task), is not a beat.
+@Test func testACoarseStillnessNeedsTheGapToHaveActuallyPassed() async throws {
+    let router = ChannelRouter()
+    let ax = TransportStateSequenceChannel(id: .accessibility, states: [
+        windTransportJSON(isPlaying: false, isRecording: false, bar: 14, beat: 3, tick: nil),
+    ], mutationResults: ["transport.get_tempo": .success(#"{"tempo":120}"#)])
+    await router.register(ax); await router.register(MockChannel(id: .mcu, successEnvelope: #"{"state":"B","success":true,"mcu_press_sent":true}"#)); await router.register(MockChannel(id: .cgEvent))
+    let wind = TransportWindState()
+    await wind.started()
+    let result = await TransportDispatcher.handle(command: "stop", params: [:], router: router, cache: StateCache(),
+                                                  sleep: { _ in }, windState: wind)
+    let json = try #require(try sharedParseJSON(dispatcherText(result)) as? [String: Any])
+    #expect(json["state"] as? String == "B")
+    #expect(await wind.isActive())
+}
+
+/// Equal bar.beat readings over a gap shorter than a beat (10 BPM: 6 s) do not prove the playhead
+/// held: no second press, the wind stays pending, and the next stop writes again instead of
+/// answering "already stopped".
+@Test func testAStopWithoutTickResolutionKeepsTheWindForTheNextStop() async throws {
+    let router = ChannelRouter()
+    let ax = TransportStateSequenceChannel(id: .accessibility, states: [
+        windTransportJSON(isPlaying: false, isRecording: false, bar: 16, beat: 2, tick: nil, tempo: 10),
+    ], mutationResults: ["transport.get_tempo": .success(#"{"tempo":10}"#)])
+    let mcu = MockChannel(id: .mcu, successEnvelope: #"{"state":"B","success":true,"mcu_press_sent":true}"#)
+    let cgEvent = MockChannel(id: .cgEvent)
+    await router.register(ax); await router.register(mcu); await router.register(cgEvent)
+    let wind = TransportWindState()
+    await wind.started()
+
+    let first = await TransportDispatcher.handle(command: "stop", params: [:], router: router, cache: StateCache(),
+                                                 sleep: { try? await Task.sleep(nanoseconds: $0) }, windState: wind)
+    let firstJSON = try #require(try sharedParseJSON(dispatcherText(first)) as? [String: Any])
+    #expect(firstJSON["state"] as? String == "B")
+    #expect(firstJSON["stillness"] as? String == "unproven")
+    #expect(await wind.isActive())
+    #expect(await cgEvent.executedOps.isEmpty)
+
+    let second = await TransportDispatcher.handle(command: "stop", params: [:], router: router, cache: StateCache(),
+                                                  sleep: { _ in }, windState: wind)
+    let secondJSON = try #require(try sharedParseJSON(dispatcherText(second)) as? [String: Any])
+    #expect(secondJSON["unchanged"] == nil)
+    #expect(await mcu.executedOps.map(\.0) == ["transport.stop_wind", "transport.stop_wind"])
+}
+
+/// A second sample with Play on is not a stop, even when the position strings agree.
+@Test func testStopAfterAWindRefusesASecondSampleThatPlays() async throws {
+    let router = ChannelRouter()
+    let ax = TransportStateSequenceChannel(id: .accessibility, states: [
+        windTransportJSON(isPlaying: false, isRecording: false, bar: 18, beat: 1),
+        windTransportJSON(isPlaying: false, isRecording: false, bar: 18, beat: 1),
+        windTransportJSON(isPlaying: true, isRecording: false, bar: 18, beat: 1),
+    ], mutationResults: [:])
+    let mcu = MockChannel(id: .mcu, successEnvelope: #"{"state":"B","success":true,"mcu_press_sent":true}"#)
+    let cgEvent = MockChannel(id: .cgEvent)
+    await router.register(ax); await router.register(mcu); await router.register(cgEvent)
+    let wind = TransportWindState()
+    await wind.started()
+    let result = await TransportDispatcher.handle(command: "stop", params: [:], router: router, cache: StateCache(),
+                                                  sleep: { _ in }, windState: wind)
+    let json = try #require(try sharedParseJSON(dispatcherText(result)) as? [String: Any])
+    #expect(json["state"] as? String == "B")
+    #expect(await wind.isActive())
 }

@@ -111,7 +111,7 @@ struct Issue290AtlasCaptureBindingTests {
         let documents = try ["track-headers", "control-bar"].map {
             try JSONDecoder().decode(AXSnapshot.Document.self,
                 from: Data(contentsOf: fixtures.appendingPathComponent(
-                    "logic-12.x-desktop-ko-\($0).json")))
+                    "logic-\($0 == "track-headers" ? "13.0" : "12.x")-desktop-ko-\($0).json")))
         }
         let axis = QualificationAxis(variant: .desktop, locale: .koKR,
             profile: .core, cache: .cold, fixture: .empty)

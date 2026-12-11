@@ -29,7 +29,8 @@ filter="$(python3 "$HELPER" host-filter --not-run "$NOT_RUN")"
 mkdir -p "$PARENT"
 OUTPUT="$(mktemp -d "$PARENT/run.XXXXXX")"
 
-args=(test --no-parallel --xunit-output "$OUTPUT/results.xml" --filter "$filter")
+# shellcheck disable=SC2206 # LPM_SWIFT_TEST_BUILD_FLAGS (set by release-qualify.sh) is a flag list.
+args=(test ${LPM_SWIFT_TEST_BUILD_FLAGS:-} --no-parallel --xunit-output "$OUTPUT/results.xml" --filter "$filter")
 if [ "${HOST_TESTS_NO_BUILD:-}" = 1 ]; then
     args+=(--skip-build)
 fi

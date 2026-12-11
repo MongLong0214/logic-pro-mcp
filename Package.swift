@@ -7,6 +7,8 @@ let package = Package(
     products: [
         .executable(name: "LogicProMCP", targets: ["LogicProMCPCLI"]),
         .library(name: "LogicProMCPKit", targets: ["LogicProMCP"]),
+        // #1690: lists the server's tools, resources and prompts on Linux and refuses every call.
+        .executable(name: "LogicProMCPListing", targets: ["LogicProMCPListing"]),
     ],
     dependencies: [
         // swift-sdk 0.11.0+ adopts the short-form
@@ -61,6 +63,11 @@ let package = Package(
             name: "LogicProMCPCLI",
             dependencies: ["LogicProMCP"],
             path: "Sources/LogicProMCPCLI"
+        ),
+        .executableTarget(
+            name: "LogicProMCPListing",
+            dependencies: [.product(name: "MCP", package: "swift-sdk")],
+            path: "Sources/LogicProMCPListing"
         ),
         .testTarget(
             name: "LogicProMCPTests",

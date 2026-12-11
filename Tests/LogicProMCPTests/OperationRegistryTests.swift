@@ -10,6 +10,8 @@ struct OperationRegistryTests {
         (.transportPause, "pause"),
         (.transportRewind, "rewind"),
         (.transportFastForward, "fast_forward"),
+        (.transportRewindContinuous, "rewind_continuous"),
+        (.transportFastForwardContinuous, "fast_forward_continuous"),
         (.transportToggleCycle, "toggle_cycle"),
         (.transportToggleMetronome, "toggle_metronome"),
         (.transportSetTempo, "set_tempo"),
@@ -76,8 +78,8 @@ struct OperationRegistryTests {
     @Test("transport registry is exact, unique, and valid")
     func completenessAndValidation() {
         let transportSpecs = OperationRegistry.specs.filter { $0.tool == .logicTransport }
-        #expect(transportSpecs.count == 13)
-        #expect(Set(transportSpecs.map(\.command)).count == 13)
+        #expect(transportSpecs.count == 15)
+        #expect(Set(transportSpecs.map(\.command)).count == 15)
         #expect(Set(OperationRegistry.specs.map(\.id)) == Set(OperationID.allCases))
         #expect(DeadlineClass.short.seconds == 25)
         #expect(DeadlineClass.medium.seconds == 90)
@@ -558,6 +560,8 @@ struct OperationRegistryTests {
         ("logic_system", "system.setup_arm_key", "setup_arm_key", .mutating, .long, .readbackRequired),
         ("logic_system", "system.setup_midi_key_commands", "setup_midi_key_commands", .mutating, .long, .readbackRequired),
         ("logic_system", "system.setup_control_surface", "setup_control_surface", .mutating, .long, .readbackRequired),
+        ("logic_system", "system.dialog_state", "dialog_state", .readOnly, .short, .none),
+        ("logic_system", "system.dialog_respond", "dialog_respond", .mutating, .short, .readbackRequired),
         ("logic_plugins", "plugins.get_inventory", "get_inventory", .readOnly, .short, .none),
         ("logic_plugins", "plugins.get_host_parameter_manifest", "get_host_parameter_manifest", .readOnly, .medium, .none),
         ("logic_plugins", "plugins.get_param_verified", "get_param_verified", .readOnly, .medium, .readbackRequired),
@@ -566,6 +570,7 @@ struct OperationRegistryTests {
         ("logic_plugins", "plugins.set_param_verified", "set_param_verified", .mutating, .medium, .readbackRequired),
         ("logic_plugins", "plugins.set_eq_band_verified", "set_eq_band_verified", .mutating, .medium, .readbackRequired),
         ("logic_plugins", "plugins.insert_verified", "insert_verified", .mutating, .medium, .readbackRequired),
+        ("logic_plugins", "plugins.set_bypass_verified", "set_bypass_verified", .mutating, .medium, .readbackRequired),
     ]
 
     @Test("small-tool registries are exact, unique, and isolated")
@@ -607,7 +612,7 @@ struct OperationRegistryTests {
                 id == .pluginsGetHostParameterManifest || id == .pluginsGetParamVerified
                     || id == .pluginsGetChannelEQStateVerified || id == .pluginsPlanParameterChanges
                     || id == .pluginsSetParamVerified
-                    || id == .pluginsSetEQBandVerified || id == .pluginsInsertVerified
+                    || id == .pluginsSetEQBandVerified || id == .pluginsInsertVerified || id == .pluginsSetBypassVerified
                     ? .acceptsStableTarget
                     : .none
             ))
@@ -656,7 +661,7 @@ struct OperationRegistryTests {
 
     @Test("plugin medium deadlines match server decisions")
     func pluginMediumDeadlineFlagParity() {
-        let commands = ["set_param_verified", "set_eq_band_verified", "insert_verified"]
+        let commands = ["set_param_verified", "set_eq_band_verified", "insert_verified", "set_bypass_verified"]
 
         for command in commands {
             #expect(OperationRegistry.deadlineSeconds(tool: "logic_plugins", command: command) == 90)
@@ -701,6 +706,7 @@ struct OperationRegistryTests {
         // playhead after the menu click, so `.readbackRequired` here is a claim the channel has to
         // keep — the rest of this family cannot read back what they did.
         ("edit.move_to_playhead", "move_to_playhead", .defaultInstall, .readbackRequired),
+        ("edit.rename_region", "rename_region", .defaultInstall, .readbackRequired),
     ]
 
     @Test("edit registry is exact, unique, and isolated")
@@ -1056,8 +1062,8 @@ struct OperationRegistryTests {
         deadline: DeadlineClass,
         verification: VerificationPolicy
     )] = [
-        ("midi.send_note", "send_note", .mutating, .short, .none),
-        ("midi.send_chord", "send_chord", .mutating, .short, .none),
+        ("midi.send_note", "send_note", .mutating, .medium, .none),
+        ("midi.send_chord", "send_chord", .mutating, .medium, .none),
         ("midi.send_cc", "send_cc", .mutating, .short, .none),
         ("midi.send_program_change", "send_program_change", .mutating, .short, .none),
         ("midi.send_pitch_bend", "send_pitch_bend", .mutating, .short, .none),
@@ -1150,8 +1156,8 @@ struct OperationRegistryTests {
 
     @Test("MIDI deadlines preserve registry short medium and long tiers")
     func midiDeadlineParity() {
-        #expect(Self.midiCommands.filter { $0.deadline == .short }.count == 14)
-        #expect(Self.midiCommands.filter { $0.deadline == .medium }.map(\.command) == ["play_sequence", "read_selected_region_events"])
+        #expect(Self.midiCommands.filter { $0.deadline == .short }.count == 12)
+        #expect(Self.midiCommands.filter { $0.deadline == .medium }.map(\.command) == ["send_note", "send_chord", "play_sequence", "read_selected_region_events"])
         #expect(Self.midiCommands.filter { $0.deadline == .long }.map(\.command) == ["import_file", "export_track_midi", "read_track_notes"])
 
         for entry in Self.midiCommands {
@@ -1208,6 +1214,7 @@ struct OperationRegistryTests {
         ("tracks.sort_verified", "sort_verified", .mutating, .medium, .readbackRequired),
         ("tracks.set_automation", "set_automation", .mutating, .short, .readbackRequired),
         ("tracks.set_instrument", "set_instrument", .mutating, .medium, .readbackRequired),
+        ("tracks.set_input_monitoring", "set_input_monitoring", .mutating, .short, .readbackRequired),
         ("tracks.list_library", "list_library", .readOnly, .long, .none),
         ("tracks.scan_library", "scan_library", .readOnly, .long, .none),
         ("tracks.resolve_path", "resolve_path", .readOnly, .short, .none),
@@ -1240,7 +1247,7 @@ struct OperationRegistryTests {
         let tool = try #require(ToolID(rawValue: "logic_tracks"))
         let targetBearingCommands: Set<String> = [
             "select", "delete", "duplicate", "rename", "mute", "solo", "arm", "arm_only",
-            "set_automation", "set_instrument",
+            "set_automation", "set_instrument", "set_input_monitoring",
         ]
 
         for entry in Self.trackCommands {
@@ -1279,7 +1286,7 @@ struct OperationRegistryTests {
         #expect(expected == Set([
             "select", "create_audio", "create_instrument", "create_drummer", "create_external_midi",
             "delete", "duplicate", "rename", "mute", "solo", "arm", "arm_only", "record_sequence", "sort_verified",
-            "set_automation", "set_instrument",
+            "set_automation", "set_instrument", "set_input_monitoring",
         ]))
         #expect(OperationRegistry.mutatingCommands(tool: tool) == expected)
         for command in ["list_library", "scan_library", "resolve_path", "scan_plugin_presets"] {
@@ -1293,7 +1300,7 @@ struct OperationRegistryTests {
 
     @Test("tracks deadlines preserve short medium long and read-only long tiers")
     func tracksDeadlineParity() {
-        #expect(Self.trackCommands.filter { $0.deadline == .short }.count == 14)
+        #expect(Self.trackCommands.filter { $0.deadline == .short }.count == 15)
         #expect(Self.trackCommands.filter { $0.deadline == .medium }.map(\.command) == ["sort_verified", "set_instrument"])
         #expect(Set(Self.trackCommands.filter { $0.deadline == .long }.map(\.command)) == Set([
             "record_sequence", "list_library", "scan_library", "scan_plugin_presets",

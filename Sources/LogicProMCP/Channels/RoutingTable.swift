@@ -46,6 +46,16 @@ extension ChannelRouter {
         // Like pause, a rung that cannot step must not run.
         "transport.rewind":           [.cgEvent],
         "transport.fast_forward":     [.cgEvent],
+        // #1692: the shuttle #1092 measured above, as its own named operation: the MCU Rewind /
+        // Forward buttons, locale-free, winding until a stop. Not MMC: driven live on 2026-12-08 in
+        // ko, en and de, MMC REWIND / FAST FORWARD left the playhead at 9.1 and 40.1 after 3 s.
+        // MCU alone: a second rung would answer for a press the first one refused.
+        "transport.rewind_continuous":       [.mcu],
+        "transport.fast_forward_continuous": [.mcu],
+        // #1692: internal, not a tool command. The stop for a wind the MCU buttons started is that
+        // surface's Stop button: driven live in ko on 2026-12-08, the Stop key alone left an MCU
+        // fast-forward running (15.4 then 16.2 bars 400 ms apart).
+        "transport.stop_wind":               [.mcu],
         "transport.toggle_cycle":     [.accessibility, .midiKeyCommands, .cgEvent, .mcu],
         "transport.toggle_metronome": [.accessibility, .midiKeyCommands, .cgEvent],
         // AX only — MIDIKeyCommands / CGEvent can't convey the tempo value
@@ -93,6 +103,8 @@ extension ChannelRouter {
         "track.set_mute":             [.accessibility, .mcu, .cgEvent],
         "track.set_solo":             [.accessibility, .mcu, .cgEvent],
         "track.set_arm":              [.accessibility, .mcu, .cgEvent],
+        // #1693: header checkbox via AX press, read back by a fresh header lookup. No MCU or key route.
+        "track.set_input_monitoring": [.accessibility],
         "track.duplicate":            [.midiKeyCommands, .cgEvent],
         "track.set_color":            [.accessibility],
         "track.set_automation":       [.mcu],  // §4.3.1 new command
@@ -154,6 +166,7 @@ extension ChannelRouter {
         "plugin.set_param_verified":  [.accessibility],
         "plugin.set_eq_band_verified": [.accessibility],
         "plugin.insert_verified":     [.accessibility],
+        "plugin.set_bypass_verified": [.accessibility],
 
         // MIDI — CoreMIDI only
         "midi.send_note":             [.coreMIDI],
@@ -309,6 +322,7 @@ extension ChannelRouter {
         // + transport.goto_position bar=1 before import).
         "region.select_last":         [.accessibility],
         "region.move_to_playhead":    [.accessibility],
+        "region.rename":              [.accessibility],
 
         // Plugins — bypass/remove intentionally omitted from the routing
         // table: no channel has a deterministic implementation. insert is

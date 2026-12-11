@@ -151,10 +151,11 @@ struct ProjectDispatcher: OperationTraceDispatching {
                 )
             }
             let traceID = await startTraceIfEnabled(command: command)
-            if dialogPresent() {
+            let gate = DialogGate(dialogPresent)
+            if gate.blocked() {
                 audit(command, phase: .rejected, reason: "blocking dialog")
                 return await finalizeTrace(
-                    blockingLogicDialogResult(operation: "project.\(command)"),
+                    gate.refusal(operation: "project.\(command)"),
                     traceID: traceID
                 )
             }
@@ -226,10 +227,11 @@ struct ProjectDispatcher: OperationTraceDispatching {
 
         case "new":
             let traceID = await startTraceIfEnabled(command: command)
-            if dialogPresent() {
+            let gate = DialogGate(dialogPresent)
+            if gate.blocked() {
                 audit(command, phase: .rejected, reason: "blocking dialog")
                 return await finalizeTrace(
-                    blockingLogicDialogResult(operation: "project.new"),
+                    gate.refusal(operation: "project.new"),
                     traceID: traceID
                 )
             }
@@ -274,10 +276,11 @@ struct ProjectDispatcher: OperationTraceDispatching {
                 audit(command, phase: .confirmationRequired)
                 return await finalizeTrace(toolTextResult(response, isError: true), traceID: traceID)
             }
-            if dialogPresent() {
+            let gate = DialogGate(dialogPresent)
+            if gate.blocked() {
                 audit(command, phase: .rejected, reason: "blocking dialog")
                 return await finalizeTrace(
-                    blockingLogicDialogResult(operation: "project.open"),
+                    gate.refusal(operation: "project.open"),
                     traceID: traceID
                 )
             }
@@ -294,10 +297,11 @@ struct ProjectDispatcher: OperationTraceDispatching {
 
         case "save":
             let traceID = await startTraceIfEnabled(command: command)
-            if dialogPresent() {
+            let gate = DialogGate(dialogPresent)
+            if gate.blocked() {
                 audit(command, phase: .rejected, reason: "blocking dialog")
                 return await finalizeTrace(
-                    blockingLogicDialogResult(operation: "project.save"),
+                    gate.refusal(operation: "project.save"),
                     traceID: traceID
                 )
             }
@@ -336,10 +340,11 @@ struct ProjectDispatcher: OperationTraceDispatching {
                 audit(command, phase: .confirmationRequired)
                 return await finalizeTrace(toolTextResult(response, isError: true), traceID: traceID)
             }
-            if dialogPresent() {
+            let gate = DialogGate(dialogPresent)
+            if gate.blocked() {
                 audit(command, phase: .rejected, reason: "blocking dialog")
                 return await finalizeTrace(
-                    blockingLogicDialogResult(operation: "project.save_as"),
+                    gate.refusal(operation: "project.save_as"),
                     traceID: traceID
                 )
             }
@@ -374,10 +379,11 @@ struct ProjectDispatcher: OperationTraceDispatching {
                 audit(command, phase: .confirmationRequired)
                 return await finalizeTrace(toolTextResult(response, isError: true), traceID: traceID)
             }
-            if dialogPresent() {
+            let gate = DialogGate(dialogPresent)
+            if gate.blocked() {
                 audit(command, phase: .rejected, reason: "blocking dialog")
                 return await finalizeTrace(
-                    blockingLogicDialogResult(operation: "project.close"),
+                    gate.refusal(operation: "project.close"),
                     traceID: traceID
                 )
             }
@@ -661,10 +667,11 @@ struct ProjectDispatcher: OperationTraceDispatching {
 
         case "cleanup_apply":
             let traceID = await startTraceIfEnabled(command: command)
-            if dialogPresent() {
+            let gate = DialogGate(dialogPresent)
+            if gate.blocked() {
                 audit(command, phase: .rejected, reason: "blocking dialog")
                 return await finalizeTrace(
-                    blockingLogicDialogResult(operation: "project.cleanup_apply"),
+                    gate.refusal(operation: "project.cleanup_apply"),
                     traceID: traceID
                 )
             }
@@ -716,10 +723,11 @@ struct ProjectDispatcher: OperationTraceDispatching {
                     traceID: traceID
                 )
             }
-            if dialogPresent() {
+            let gate = DialogGate(dialogPresent)
+            if gate.blocked() {
                 audit(command, phase: .rejected, reason: "blocking dialog")
                 return await finalizeTrace(
-                    blockingLogicDialogResult(operation: "project.quit"),
+                    gate.refusal(operation: "project.quit"),
                     traceID: traceID
                 )
             }

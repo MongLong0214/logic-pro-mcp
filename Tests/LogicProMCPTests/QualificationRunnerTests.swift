@@ -3594,7 +3594,7 @@ struct QualificationRunnerTests {
             .filter { $0.independentReadbackDeferral != nil }.map(\.operationID))
         #expect(marked == Set<OperationID>([.midiListPorts, .tracksListLibrary, .midiReadSelectedRegionEvents, .mixerGetOutputVerified, .mixerGetSendDestinationVerified,
             .mixerGetInputBusVerified, .mixerGetSendBypassVerified, .pluginsPlanParameterChanges,
-            .pluginsGetHostParameterManifest, .pluginsGetParamVerified, .pluginsGetChannelEQStateVerified]))
+            .pluginsGetHostParameterManifest, .pluginsGetParamVerified, .pluginsGetChannelEQStateVerified, .systemDialogState]))
         let smokeOnly = marked.subtracting([.midiListPorts, .tracksListLibrary])
         let readOnlyIDs = Set(OperationRegistry.specs.filter { $0.mutability == .readOnly }.map(\.id.rawValue))
         let smokeOnlyIDs = Set(smokeOnly.map(\.rawValue))
@@ -4140,11 +4140,11 @@ struct QualificationRunnerTests {
         let directory = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent("Fixtures/AX")
         let language = locale == .koKR ? "ko" : "en"
-        return try ["logic-12.x-desktop-\(language)-track-headers.json",
+        return try ["logic-13.0-desktop-\(language)-track-headers.json",
                     "logic-12.x-desktop-\(language)-control-bar.json"].map { name in
             let baseline = try JSONDecoder().decode(AXSnapshot.Document.self,
                 from: Data(contentsOf: directory.appendingPathComponent(name)))
-            #expect(baseline.logicVersion == "12.x")
+            #expect(["12.x", "13.0"].contains(baseline.logicVersion))
             return AtlasQualification.Pair(scope: baseline.scope, baseline: baseline,
                 current: AXSnapshot.Document(logicVersion: version, locale: locale.rawValue,
                     scope: baseline.scope, capturedFrom: "ax", root: baseline.root))
@@ -4170,7 +4170,7 @@ struct QualificationRunnerTests {
             let comparison = try #require(evidence.atlasComparison)
             #expect(comparison.pairs.count == 2)
             #expect(comparison.pairs.allSatisfy {
-                $0.baseline.logicVersion == "12.x" && $0.current.logicVersion == "11.2"
+                ["12.x", "13.0"].contains($0.baseline.logicVersion) && $0.current.logicVersion == "11.2"
             })
         } else {
             #expect(result.exitCode == 1)
@@ -4288,7 +4288,7 @@ struct QualificationRunnerTests {
         let documents = try ["track-headers", "control-bar"].map {
             try JSONDecoder().decode(AXSnapshot.Document.self,
                 from: Data(contentsOf: directory.appendingPathComponent(
-                    "logic-12.x-desktop-\(language)-\($0).json")))
+                    "logic-\($0 == "track-headers" ? "13.0" : "12.x")-desktop-\(language)-\($0).json")))
         }
         let complete = documents.map { baseline in AtlasQualification.Pair(
             scope: baseline.scope, baseline: baseline,
@@ -6286,7 +6286,7 @@ struct QualificationRunnerTests {
             .filter { $0.independentReadbackDeferral != nil }.map(\.operationID))
         #expect(marked == Set<OperationID>([.midiListPorts, .tracksListLibrary, .midiReadSelectedRegionEvents, .mixerGetOutputVerified, .mixerGetSendDestinationVerified,
             .mixerGetInputBusVerified, .mixerGetSendBypassVerified, .pluginsPlanParameterChanges,
-            .pluginsGetHostParameterManifest, .pluginsGetParamVerified, .pluginsGetChannelEQStateVerified]))
+            .pluginsGetHostParameterManifest, .pluginsGetParamVerified, .pluginsGetChannelEQStateVerified, .systemDialogState]))
         let smokeOnly = marked.subtracting([.midiListPorts, .tracksListLibrary])
         let smokeOnlyIDs = Set(smokeOnly.map(\.rawValue))
         let readOnlyIDs = Set(OperationRegistry.specs.filter { $0.mutability == .readOnly }.map(\.id.rawValue))

@@ -1,0 +1,281 @@
+{
+ "runs": [
+  {
+   "build": "this branch release, sha256 da27a3072f51c36c2ee3ced219b5b3dcc1edbf6dac972a0954246838b526e75e",
+   "date": "2026-12-09",
+   "locale": "ko-KR",
+   "harness": "Scripts/observations/rename-length-and-goto-past-end.py",
+   "result": {
+    "rename": [
+     {
+      "label": "latin255",
+      "requested_chars": 255,
+      "requested_utf8": 255,
+      "state": "A",
+      "reason": null,
+      "observed_chars": 255,
+      "observed_utf8": 255,
+      "stored_whole": true
+     },
+     {
+      "label": "hangul170",
+      "requested_chars": 170,
+      "requested_utf8": 510,
+      "state": "A",
+      "reason": null,
+      "observed_chars": 170,
+      "observed_utf8": 510,
+      "stored_whole": true
+     },
+     {
+      "label": "mixed238",
+      "requested_chars": 238,
+      "requested_utf8": 510,
+      "state": "A",
+      "reason": null,
+      "observed_chars": 238,
+      "observed_utf8": 510,
+      "stored_whole": true
+     }
+    ],
+    "goto": [
+     {
+      "bar": 129,
+      "state": "A",
+      "reason": null,
+      "observed": "129.1"
+     },
+     {
+      "bar": 130,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "129.1"
+     },
+     {
+      "bar": 9999,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "129.1"
+     },
+     {
+      "bar": 99999,
+      "state": "C",
+      "reason": "invalid_params",
+      "observed": null
+     }
+    ]
+   }
+  },
+  {
+   "build": "an earlier build of this branch with the 128-character cap raised to 255 and no byte cap (binary not retained)",
+   "date": "2026-12-08",
+   "source": "live3.jsonl (rename, ko) and live.jsonl (goto, en and de)",
+   "rows": [
+    {
+     "label": "latin255",
+     "requested_len": 255,
+     "state": "A",
+     "reason": null,
+     "observed_len": 255,
+     "observed_utf8": 255,
+     "observed_is_prefix": true,
+     "locale": "ko"
+    },
+    {
+     "label": "latin256",
+     "requested_len": 256,
+     "state": "C",
+     "reason": "invalid_params",
+     "observed_len": null,
+     "observed_utf8": null,
+     "observed_is_prefix": false,
+     "locale": "ko"
+    },
+    {
+     "label": "hangul255",
+     "requested_len": 255,
+     "state": "B",
+     "reason": "readback_mismatch",
+     "observed_len": 170,
+     "observed_utf8": 510,
+     "observed_is_prefix": true,
+     "locale": "ko"
+    },
+    {
+     "label": "han255",
+     "requested_len": 255,
+     "state": "B",
+     "reason": "readback_mismatch",
+     "observed_len": 170,
+     "observed_utf8": 510,
+     "observed_is_prefix": true,
+     "locale": "ko"
+    },
+    {
+     "label": "mixed255",
+     "requested_len": 255,
+     "state": "B",
+     "reason": "readback_mismatch",
+     "observed_len": 238,
+     "observed_utf8": 510,
+     "observed_is_prefix": true,
+     "locale": "ko"
+    },
+    {
+     "bar": 129,
+     "state": "A",
+     "reason": null,
+     "observed": "129.1",
+     "locale": "en"
+    },
+    {
+     "bar": 130,
+     "state": "B",
+     "reason": "readback_mismatch",
+     "observed": "129.1",
+     "locale": "en"
+    },
+    {
+     "bar": 9990,
+     "state": "B",
+     "reason": "readback_mismatch",
+     "observed": "129.1",
+     "locale": "en"
+    },
+    {
+     "bar": 9999,
+     "state": "B",
+     "reason": "readback_mismatch",
+     "observed": "129.1",
+     "locale": "en"
+    },
+    {
+     "bar": 10000,
+     "state": "B",
+     "reason": "readback_mismatch",
+     "observed": "129.1",
+     "locale": "en"
+    },
+    {
+     "bar": 12000,
+     "state": "B",
+     "reason": "readback_mismatch",
+     "observed": "129.1",
+     "locale": "en"
+    },
+    {
+     "bar": 20000,
+     "state": "B",
+     "reason": "readback_mismatch",
+     "observed": "129.1",
+     "locale": "en"
+    },
+    {
+     "bar": 32767,
+     "state": "B",
+     "reason": "readback_mismatch",
+     "observed": "129.1",
+     "locale": "en"
+    },
+    {
+     "bar": 32768,
+     "state": "B",
+     "reason": "readback_mismatch",
+     "observed": "129.1",
+     "locale": "en"
+    },
+    {
+     "bar": 50000,
+     "state": "B",
+     "reason": "readback_mismatch",
+     "observed": "129.1",
+     "locale": "en"
+    },
+    {
+     "bar": 99999,
+     "state": "B",
+     "reason": "readback_mismatch",
+     "observed": "129.1",
+     "locale": "en"
+    },
+    {
+     "bar": 129,
+     "state": "A",
+     "reason": null,
+     "observed": "129.1",
+     "locale": "de"
+    },
+    {
+     "bar": 130,
+     "state": "A",
+     "reason": null,
+     "observed": "130.1",
+     "locale": "de"
+    },
+    {
+     "bar": 9990,
+     "state": "A",
+     "reason": null,
+     "observed": "9990.1",
+     "locale": "de"
+    },
+    {
+     "bar": 9999,
+     "state": "B",
+     "reason": "readback_mismatch",
+     "observed": "9991.1",
+     "locale": "de"
+    },
+    {
+     "bar": 10000,
+     "state": "B",
+     "reason": "readback_mismatch",
+     "observed": "9991.1",
+     "locale": "de"
+    },
+    {
+     "bar": 12000,
+     "state": "B",
+     "reason": "readback_mismatch",
+     "observed": "9991.1",
+     "locale": "de"
+    },
+    {
+     "bar": 20000,
+     "state": "B",
+     "reason": "readback_mismatch",
+     "observed": "9991.1",
+     "locale": "de"
+    },
+    {
+     "bar": 32767,
+     "state": "B",
+     "reason": "readback_mismatch",
+     "observed": "9991.1",
+     "locale": "de"
+    },
+    {
+     "bar": 32768,
+     "state": "B",
+     "reason": "readback_mismatch",
+     "observed": "9991.1",
+     "locale": "de"
+    },
+    {
+     "bar": 50000,
+     "state": "B",
+     "reason": "readback_mismatch",
+     "observed": "9991.1",
+     "locale": "de"
+    },
+    {
+     "bar": 99999,
+     "state": "B",
+     "reason": "readback_mismatch",
+     "observed": "9991.1",
+     "locale": "de"
+    }
+   ]
+  }
+ ]
+}

@@ -80,6 +80,7 @@ struct OperationRegistryCoverageTests {
             .pluginsSetParamVerified,
             .pluginsSetEQBandVerified,
             .pluginsInsertVerified,
+            .pluginsSetBypassVerified,
             .tracksSelect,
             .tracksDelete,
             .tracksDuplicate,
@@ -90,13 +91,14 @@ struct OperationRegistryCoverageTests {
             .tracksArmOnly,
             .tracksSetAutomation,
             .tracksSetInstrument,
+            .tracksSetInputMonitoring,
             .midiExportTrackMIDI,
             .midiReadTrackNotes,
         ]
 
         // Exact target membership below covers additions without a redundant global count.
         #expect(targetBearingIDs == expectedTargetBearingIDs)
-        #expect(targetless.count == 80)   // #971 internally binds a retained project approval
+        #expect(targetless.count == 84)   // #971 internally binds a retained project approval; #1692 adds the two continuous winds
         #expect(targetBearingIDs.count + targetless.count == mutating.count)
         #expect(readOnly.count + mutating.count == OperationRegistry.specs.count)
         #expect(readOnly.contains { $0.id == .pluginsGetParamVerified })

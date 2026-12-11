@@ -11,7 +11,8 @@ installed Logic to the one `AXLocalePolicy.swift` declares. No drift: it says so
     3. it bumps the declaration, re-ingests the canon (`logic_canon.py build`) and commits both
     4. it runs `locale-campaign.sh <locale> --navigate --no-push` for all ten locales, each through the Aqua
        tmux gate (the one session Logic and its Accessibility grant live in), the lock handed down
-    5. it uploads the LFS objects, pushes the branch, and posts every `RESULT:` line to Buzz
+    5. it uploads the LFS objects, pushes the branch, opens its pull request (the body passes
+       `check-canon-citations.py --text`, the check CI runs on it), and posts every `RESULT:` line to Buzz
 
 `--dry-run --fake-installed VERSION:BUILD` fakes the installed Logic and runs NOTHING: it prints each command
 and the Buzz message, so the whole path is shown before a Logic update ever arrives.
@@ -116,7 +117,8 @@ def plan(installed, repo=REPO, agent_pid=None):
     version, build = installed
     branch = branch_for(version, build)
     tree = os.path.join(WORKTREES, f"drift-{version}-{build}")
-    log_dir = os.path.join(tree, ".drift-logs")
+    # Beside the checkout, not in it: a campaign starts by refusing any `git status --porcelain` output.
+    log_dir = tree + ".logs"
     q = shlex.quote
     # Navigation is part of a campaign once the navigation census exists in the tree being driven.
     navigate = " --navigate" if os.path.exists(os.path.join(repo, "Scripts", "observations", "nav-census.py")) else ""
@@ -134,7 +136,11 @@ def plan(installed, repo=REPO, agent_pid=None):
             f"cd {q(tree)} && LPM_LIVE_LOCK_INHERITED={agent_pid or os.getpid()} Scripts/observations/locale-campaign.sh {locale} "
             f"{navigate.strip()} --no-push", f"campaign-{locale}", log_dir)})
     steps.append({"step": "push", "cwd": tree, "run": "git lfs push origin HEAD && git push -u origin HEAD"})
-    return {"branch": branch, "worktree": tree, "steps": steps}
+    body = os.path.join(log_dir, "pr-body.md")
+    title = f"feat(locale): declare Logic {version} ({build}) and re-ingest the canon"
+    steps.append({"step": "pr", "cwd": tree, "body": body, "title": title,
+                  "branch": branch, "run": f"gh pr create --base main --head {q(branch)} --title {q(title)} --body-file {q(body)}"})
+    return {"branch": branch, "worktree": tree, "steps": steps, "repo": repo}
 
 
 def buzz_command(text):
@@ -172,18 +178,174 @@ def agent(declared, installed_now, dry_run=False, repo=REPO, out=print, runner=N
         out(f"agent: HOLD -- another live run holds Logic ({held.get('owner')}, pid {held.get('pid')}); "
             f"nothing was touched, trying again at the next interval")
         return 10
+    if runner is None:
+        state = pending(work)
+        if state:
+            out(f"agent: {work['branch']} was {state}; resuming at the " + ("pull request" if state == "pushed" else "push"))
+            work = resume(work, state)
     try:
         results = (runner or run_plan)(work, out)
     finally:
         lock.release(pid=os.getpid())
-    argv, env = buzz_command(f"Logic {installed_now[0]} ({installed_now[1]}) drift on {work['branch']}:\n" + "\n".join(results))
+    logic = f"{installed_now[0]} ({installed_now[1]})"
+    argv, env = buzz_command(f"Logic {logic} drift on {work['branch']}: {verdict(results, logic)}\n" + "\n".join(results))
     (poster or (lambda a, e: subprocess.run(a, env=dict(os.environ, **e))))(argv, env)
-    return 0
+    # Not published (push or pull request failed) is a failed run, whatever the RESULT lines say.
+    return 1 if work.get("unpublished") else 0
+
+
+def git_out(*argv):
+    return subprocess.run(["git", *argv], capture_output=True, text=True).stdout.strip()
+
+
+def logged_result(step):
+    try:
+        with open(step["gate"]["log"], encoding="utf-8") as handle:
+            lines = handle.read().strip().splitlines()
+    except OSError:
+        lines = []
+    return lines[-1] if lines and lines[-1].startswith("RESULT: ") else None
+
+
+def pending(work):
+    """`pushed` (only the PR is left), `unpushed` (every campaign ran, the push did not land), or None.
+
+    Only the planned branch checked out in the planned worktree counts; anything else starts over.
+    """
+    tree = work["worktree"]
+    if not os.path.isdir(tree) or git_out("-C", tree, "rev-parse", "--abbrev-ref", "HEAD") != work["branch"]:
+        return None
+    head = git_out("-C", tree, "rev-parse", "HEAD")
+    remote = git_out("-C", tree, "ls-remote", "origin", f"refs/heads/{work['branch']}").split("\t")[0]
+    if head and head == remote:
+        return "pushed"
+    if head and all(logged_result(s) for s in work["steps"] if "gate" in s):
+        return "unpushed"
+    return None
+
+
+def resume(work, state="pushed"):
+    """The publication steps left, with the RESULT lines the campaigns logged.
+
+    A saved PASS counts only if the commit it records is in the branch being published; otherwise the
+    locale is reported as not verified, so a stale log can never make the verdict say "fully verified".
+    """
+    tree, logged = work["worktree"], []
+    for step in work["steps"]:
+        if "gate" not in step:
+            continue
+        line = logged_result(step)
+        if line and line.startswith("RESULT: PASS "):
+            try:
+                commit = json.loads(line[len("RESULT: PASS "):]).get("commit")
+            except ValueError:
+                commit = None
+            on_branch = bool(commit) and subprocess.run(
+                ["git", "-C", tree, "merge-base", "--is-ancestor", str(commit), "HEAD"],
+                capture_output=True, text=True).returncode == 0
+            if not on_branch:
+                line = None
+                logged.append('RESULT: FAIL {"locale":"%s","reason":"the saved PASS names no commit on this branch"}'
+                              % step["locale"])
+                continue
+        logged.append(line or 'RESULT: FAIL {"locale":"%s","reason":"the campaign left no RESULT line"}' % step["locale"])
+    keep = ("pr",) if state == "pushed" else ("push", "pr")
+    return dict(work, steps=[s for s in work["steps"] if s["step"] in keep], logged=logged)
+
+
+def verdict(results, logic):
+    """The one line that may say the installed Logic is verified: only when all ten locales PASS."""
+    passed = set()
+    for line in results:
+        if line.startswith("RESULT: PASS "):
+            try:
+                passed.add(json.loads(line[len("RESULT: PASS "):]).get("locale"))
+            except ValueError:
+                continue
+    missing = [loc for loc in LOCALES if loc not in passed]
+    if not missing:
+        return f"Logic {logic} fully verified: all {len(LOCALES)} locales PASS"
+    return (f"Logic {logic} NOT fully verified: {len(LOCALES) - len(missing)}/{len(LOCALES)} locales PASS, "
+            f"not yet: {', '.join(missing)}")
+
+
+def pr_body(results, cited, branch):
+    """The drift pull request's body: every campaign RESULT line, and a citation the branch's records carry."""
+    logic = branch.split("drift/logic-", 1)[-1].replace("-", " (", 1) + ")"
+    lines = [f"Logic drift answered on `{branch}` by the drift agent: the declaration is bumped, the canon",
+             "re-ingested and every locale campaign run on the installed Logic.", "",
+             f"**{verdict(results, logic)}**", "", "## Campaign results", ""]
+    lines += [f"- `{line}`" for line in results] or ["- no campaign left a RESULT line"]
+    if cited:
+        ref, value = cited
+        lines += ["", "The records this branch writes cite Logic's own bytes, for example:", "", ref, "", value]
+    return "\n".join(lines) + "\n"
+
+
+def citations_in(doc):
+    """Every `(reference, value)` a record states together: `{"ref", "value"}` or `{"ref", "values": [...]}`."""
+    if isinstance(doc, dict):
+        ref = doc.get("ref")
+        if isinstance(ref, str) and ref.startswith("logic-canon://"):
+            values = doc.get("values") if isinstance(doc.get("values"), list) else [doc.get("value")]
+            for value in values:
+                if isinstance(value, str) and value.strip():
+                    yield ref, value
+        for child in doc.values():
+            yield from citations_in(child)
+    elif isinstance(doc, list):
+        for child in doc:
+            yield from citations_in(child)
+
+
+def first_citation(tree):
+    """A reference and its value from an observation record the branch adds or replaces against origin/main."""
+    names = subprocess.run(["git", "-C", tree, "diff", "--name-only", "--diff-filter=AMR", "origin/main...HEAD", "--",
+                            "docs/observations"], capture_output=True, text=True).stdout.split()
+    for rel in names:
+        if rel.endswith(".json"):
+            try:
+                with open(os.path.join(tree, rel), encoding="utf-8") as handle:
+                    found = next(citations_in(json.load(handle)), None)
+            except (OSError, ValueError):
+                continue
+            if found:
+                return found
+    return None
+
+
+def open_pr(step, results):
+    """Write the body, run CI's body check on it, and open the pull request. None, or why it was not opened."""
+    tree, branch = step["cwd"], step["branch"]
+    os.makedirs(os.path.dirname(step["body"]), exist_ok=True)
+    with open(step["body"], "w", encoding="utf-8") as handle:
+        handle.write(pr_body(results, first_citation(tree), branch))
+    changed = step["body"] + ".changed"
+    with open(changed, "w", encoding="utf-8") as handle:
+        handle.write(subprocess.run(["git", "-C", tree, "diff", "--name-only", "origin/main...HEAD"],
+                                    capture_output=True, text=True).stdout)
+    try:
+        head = subprocess.run(["git", "-C", tree, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        # Only an open PR from this branch into main, at this very commit, is the one this run would open.
+        existing = subprocess.run(["gh", "pr", "list", "--head", branch, "--base", "main", "--state", "open",
+                                   "--json", "url,headRefOid", "-q", f'.[] | select(.headRefOid == "{head}") | .url'],
+                                  cwd=tree, capture_output=True, text=True)
+        if existing.returncode == 0 and existing.stdout.strip():
+            return None
+        for argv in ([sys.executable, "Scripts/check-canon-citations.py", "--text", step["body"], "--changed", changed],
+                     ["gh", "pr", "create", "--base", "main", "--head", branch, "--title", step["title"],
+                      "--body-file", step["body"]]):
+            done = subprocess.run(argv, cwd=tree, capture_output=True, text=True)
+            if done.returncode != 0:
+                return (done.stderr or done.stdout).strip()[:300] or f"{argv[1]} exited {done.returncode}"
+    except OSError as exc:
+        return str(exc)
+    return None
 
 
 def run_plan(work, out):
     """Execute the plan; return each campaign's RESULT line (a FAIL line stands in for one that left none)."""
-    results = []
+    results = list(work.get("logged") or [])
     for step in work["steps"]:
         out(f"agent: {step['step']}")
         if "gate" in step:
@@ -199,9 +361,24 @@ def run_plan(work, out):
             results.append(lines[-1] if lines and lines[-1].startswith("RESULT: ") else
                            'RESULT: FAIL {"locale":"%s","reason":"the campaign left no RESULT line"}' % step["locale"])
             continue
+        if step["step"] == "push" and not first_citation(step["cwd"]):
+            # Nothing citable means no campaign produced evidence: publish nothing, and drop the tree so
+            # the next run starts over instead of resuming a branch with only a declaration on it.
+            work["unpublished"] = True
+            results.append('RESULT: FAIL {"failed_step":"push","reason":"no campaign produced citable evidence; nothing was pushed"}')
+            subprocess.run(["git", "-C", work.get("repo", REPO), "worktree", "remove", "--force", step["cwd"]],
+                           capture_output=True, text=True)
+            break
+        if step["step"] == "pr":
+            why = open_pr(step, results)
+            if why:
+                work["unpublished"] = True
+                results.append('RESULT: FAIL {"failed_step":"pr","reason":%s}' % json.dumps(why))
+            continue
         done = subprocess.run(step["run"], shell=True, cwd=step.get("cwd"), capture_output=True, text=True)
         if done.returncode != 0:
             results.append('RESULT: FAIL {"failed_step":"%s","reason":%s}' % (step["step"], json.dumps(done.stderr.strip()[:300])))
-            if step["step"] in ("fetch", "worktree", "bump", "canon", "declare"):
+            if step["step"] in ("fetch", "worktree", "bump", "canon", "declare", "push"):
+                work["unpublished"] = True
                 break
     return results

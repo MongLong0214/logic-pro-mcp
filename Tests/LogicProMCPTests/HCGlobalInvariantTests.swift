@@ -54,6 +54,9 @@ struct HCGlobalInvariantTests {
         // reached the drive it exists to perform. That is a check that cannot fail, and this file
         // would then report full coverage of a route it had never entered.
         "logic_system.setup_control_surface",
+        // #1696: answers whatever dialog is on screen; a RouteCase would need a live modal. Its
+        // refusal and press paths are covered against a fake AX tree in Issue1696ClientDialogTests.
+        "logic_system.dialog_respond",
         // Consent-gated live Key Commands inspection (#1516): the public route opens Logic's real
         // Key Commands window. A no-consent RouteCase would only prove the refusal envelope and
         // falsely credit the live inspection as HC-checked. Focused tests inject the inspection
@@ -65,7 +68,7 @@ struct HCGlobalInvariantTests {
     // HC-checkable. Raised 8 -> 9 on 2026-11-08 for `logic_system.setup_midi_key_commands` — a NEW
     // live-only route rather than an old one lingering, and the reason it cannot be checked
     // headlessly is written beside it above.
-    private static let hcInvariantAllowlistMaxCount = 9
+    private static let hcInvariantAllowlistMaxCount = 10
 
     private static func makeLogicProjectPath(name: String = UUID().uuidString, create: Bool) throws -> String {
         let path = FileManager.default.temporaryDirectory
@@ -91,6 +94,8 @@ struct HCGlobalInvariantTests {
             RouteCase(tool: "logic_transport", command: "pause", params: [:], operation: "transport.pause", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_transport", command: "rewind", params: [:], operation: "transport.rewind", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_transport", command: "fast_forward", params: [:], operation: "transport.fast_forward", destinations: [], invariant: .minimumV1),
+            RouteCase(tool: "logic_transport", command: "rewind_continuous", params: [:], operation: "transport.rewind_continuous", destinations: [], invariant: .minimumV1),
+            RouteCase(tool: "logic_transport", command: "fast_forward_continuous", params: [:], operation: "transport.fast_forward_continuous", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_transport", command: "toggle_cycle", params: [:], operation: "transport.toggle_cycle", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_transport", command: "toggle_metronome", params: [:], operation: "transport.toggle_metronome", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_transport", command: "set_tempo", params: ["tempo": .double(120)], operation: "transport.set_tempo", destinations: [], invariant: .minimumV1),
@@ -110,6 +115,7 @@ struct HCGlobalInvariantTests {
             RouteCase(tool: "logic_tracks", command: "mute", params: ["index": .int(0), "enabled": .bool(true)], operation: "track.set_mute", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_tracks", command: "solo", params: ["index": .int(0), "enabled": .bool(true)], operation: "track.set_solo", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_tracks", command: "arm", params: ["index": .int(0), "enabled": .bool(true)], operation: "track.set_arm", destinations: [], invariant: .minimumV1),
+            RouteCase(tool: "logic_tracks", command: "set_input_monitoring", params: ["index": .int(2), "enabled": .bool(true), "expected_name": .string("Bass")], operation: "track.set_input_monitoring", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_tracks", command: "arm_only", params: ["index": .int(1)], operation: "track.arm_only", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_tracks", command: "set_automation", params: ["index": .int(0), "mode": .string("read")], operation: "track.set_automation", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_tracks", command: "set_instrument", params: ["index": .int(2), "path": .string("/Library/Application Support/Logic/Patches/Instrument/HC.patch"), "expected_name": .string("Bass")], operation: "track.set_instrument", destinations: [], invariant: .minimumV1),
@@ -340,6 +346,7 @@ struct HCGlobalInvariantTests {
             RouteCase(tool: "logic_midi", command: "export_track_midi", params: ["project_ref": .string("prj_00000000-0000-0000-0000-000000000001"), "target_ref": .string("trk_00000000-0000-0000-0000-000000000002"), "path": .string("/tmp/hc-track.mid")], operation: "midi.export_track_midi", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_midi", command: "read_track_notes", params: ["project_ref": .string("prj_00000000-0000-0000-0000-000000000001"), "target_ref": .string("trk_00000000-0000-0000-0000-000000000002")], operation: "midi.read_track_notes", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_edit", command: "move_to_playhead", params: [:], operation: "region.move_to_playhead", destinations: [], invariant: .minimumV1),
+            RouteCase(tool: "logic_edit", command: "rename_region", params: ["track": .int(0), "start_bar": .int(1), "current_name": .string("MIDI Region"), "name": .string("Verse")], operation: "region.rename", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_edit", command: "bounce_in_place", params: [:], operation: "edit.bounce_in_place", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_edit", command: "normalize", params: [:], operation: "edit.normalize", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_edit", command: "duplicate", params: [:], operation: "edit.duplicate", destinations: [], invariant: .minimumV1),
@@ -370,6 +377,9 @@ struct HCGlobalInvariantTests {
 
             RouteCase(tool: "logic_plugins", command: "set_param_verified", params: ["track": .int(0), "insert": .int(0), "plugin": .string("logic.stock.gain"), "param": .string("gain_db"), "value": .double(0), "unit": .string("dB"), "mode": .string("duplicate_applyback"), "project_expected_path": .string(fixtures.existingProjectPath)], operation: "plugin.set_param_verified", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_plugins", command: "set_eq_band_verified", params: ["track": .int(0), "insert": .int(0), "band": .string("Peak 1"), "parameter": .string("Frequency"), "value": .double(250), "unit": .string("raw_ax_value"), "mode": .string("duplicate_applyback"), "project_expected_path": .string(fixtures.existingProjectPath)], operation: "plugin.set_eq_band_verified", destinations: [], invariant: .minimumV1),
+            RouteCase(tool: "logic_plugins", command: "set_bypass_verified", params: [
+                "target_ref": .string("mix_hc_fixture"), "slot": .int(0), "bypassed": .bool(true)],
+                operation: "plugin.set_bypass_verified", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_plugins", command: "insert_verified", params: ["track": .int(2), "insert": .int(0), "plugin": .string("Gain"), "mode": .string("duplicate_applyback"), "project_expected_path": .string(fixtures.existingProjectPath), "expected_name": .string("Bass")], operation: "plugin.insert_verified", destinations: [], invariant: .minimumV1),
         ]
     }
@@ -487,6 +497,7 @@ struct HCGlobalInvariantTests {
             "logic_system.setup_arm_key",
             "logic_system.setup_control_surface",
             "logic_system.setup_midi_key_commands",
+            "logic_system.dialog_respond",
         ]))
     }
 
@@ -555,7 +566,9 @@ struct HCGlobalInvariantTests {
                 params: routeCase.params,
                 router: router,
                 cache: cache,
-                sleep: { _ in }
+                sleep: { _ in },
+                // a continuous wind case must not leave the process-wide wind flag set for later stop tests
+                windState: TransportWindState()
             )
         case "logic_tracks":
             var trackParams = routeCase.params
@@ -582,7 +595,8 @@ struct HCGlobalInvariantTests {
                 router: router,
                 cache: cache,
                 targetRegistry: targetRegistry,
-                liveTrackNames: hcLiveTrackHeaders
+                liveTrackNames: hcLiveTrackHeaders,
+                liveTrackArms: hcLiveTrackArms
             )
         case "logic_mixer":
             if routeCase.command == "set_send_mode_verified" {
@@ -656,6 +670,15 @@ struct HCGlobalInvariantTests {
                 }
             )
         case "logic_plugins":
+            if routeCase.command == "set_bypass_verified" {
+                let held = try await Issue1694InsertBypassTests.physicalMixerReference()
+                var params = routeCase.params
+                params["target_ref"] = .string(held.reference)
+                return await FeatureFlags.withAdr002TargetRefForTests(true) {
+                    await PluginsDispatcher.handle(verifiedGate: VerifiedOpGate(), command: routeCase.command,
+                        params: params, router: router, cache: held.cache, targetRegistry: held.registry)
+                }
+            }
             return await PluginsDispatcher.handle(verifiedGate: VerifiedOpGate(), command: routeCase.command, params: routeCase.params, router: router, cache: cache, liveTrackNames: hcLiveTrackHeaders)
         default:
             Issue.record("Unhandled HC invariant tool \(routeCase.tool)")
@@ -667,6 +690,12 @@ struct HCGlobalInvariantTests {
     /// "Kick" — the seed-set routes corroborate against this, not the cache.
     private static let hcLiveTrackHeaders: @Sendable () -> [Int: String]? = {
         [0: "Kick", 1: "Kick", 2: "Bass"]
+    }
+
+    /// #1704: the live per-row arm read `arm_only` decides from, mirroring `seedCache`.
+    private static let hcLiveTrackArms: @Sendable () -> [AXLogicProElements.LiveArmRow]? = {
+        [.init(name: "Kick", isArmed: true), .init(name: "Kick", isArmed: false),
+         .init(name: "Bass", isArmed: false)]
     }
 
     private static func seedCache(_ cache: StateCache) async {

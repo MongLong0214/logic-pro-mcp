@@ -1,0 +1,408 @@
+{
+ "runs": {
+  "en": {
+   "lproj": "en",
+   "switched": true,
+   "switch_cause": null,
+   "in_locale": true,
+   "modes": "binaural ('Binaural Panner', 0)\nstereo ('Stereo Pan', 0)\ncount 6\n",
+   "ax": "sliders 6 ['stereo pan', 'pan', 'pan', 'stereo pan', 'pan', 'pan']\n",
+   "before_raw_keys": [
+    "ax_occluded",
+    "cache_age_sec",
+    "data_source",
+    "fetched_at",
+    "mcu_connected",
+    "mcu_last_feedback_age_ms",
+    "mcu_registered",
+    "registered",
+    "routing_graph",
+    "strips"
+   ],
+   "before": {
+    "data_source": "ax_poll",
+    "strips": [
+     {
+      "trackIndex": 0,
+      "name": "오디오 1",
+      "pan": 0,
+      "pan_mode": null
+     },
+     {
+      "trackIndex": 1,
+      "name": "오디오 2",
+      "pan": 0,
+      "pan_mode": null
+     },
+     {
+      "trackIndex": 2,
+      "name": "Deluxe Classic",
+      "pan": 0,
+      "pan_mode": null
+     },
+     {
+      "trackIndex": 3,
+      "name": "Studio Grand",
+      "pan": 0,
+      "pan_mode": null
+     },
+     {
+      "trackIndex": 4,
+      "name": "Stereo Out",
+      "pan": 0,
+      "pan_mode": null
+     },
+     {
+      "trackIndex": 5,
+      "name": "Master",
+      "pan": 0,
+      "pan_mode": null
+     }
+    ]
+   },
+   "after_raw_keys": [
+    "ax_occluded",
+    "cache_age_sec",
+    "data_source",
+    "fetched_at",
+    "mcu_connected",
+    "mcu_last_feedback_age_ms",
+    "mcu_registered",
+    "registered",
+    "routing_graph",
+    "strips"
+   ],
+   "after": {
+    "data_source": "ax_poll",
+    "strips": [
+     {
+      "trackIndex": 0,
+      "name": "오디오 1",
+      "pan": 0,
+      "pan_mode": {
+       "mode": "pan_balance",
+       "state": "observed"
+      }
+     },
+     {
+      "trackIndex": 1,
+      "name": "오디오 2",
+      "pan": 0,
+      "pan_mode": {
+       "mode": "binaural",
+       "state": "observed"
+      }
+     },
+     {
+      "trackIndex": 2,
+      "name": "Deluxe Classic",
+      "pan": 0,
+      "pan_mode": {
+       "mode": "stereo_pan",
+       "spread": null,
+       "spread_reason": "spread_not_exposed_by_accessibility",
+       "state": "observed"
+      }
+     },
+     {
+      "trackIndex": 3,
+      "name": "Studio Grand",
+      "pan": 0,
+      "pan_mode": {
+       "mode": "pan_balance",
+       "state": "observed"
+      }
+     },
+     {
+      "trackIndex": 4,
+      "name": "Stereo Out",
+      "pan": 0,
+      "pan_mode": {
+       "mode": "pan_balance",
+       "state": "observed"
+      }
+     },
+     {
+      "trackIndex": 5,
+      "name": "Master",
+      "pan": 0,
+      "pan_mode": {
+       "state": "no_control"
+      }
+     }
+    ]
+   }
+  },
+  "de": {
+   "lproj": "de",
+   "switched": true,
+   "switch_cause": null,
+   "in_locale": true,
+   "modes": "binaural ('Binauraler Panner', 0)\nstereo ('Stereo Pan', 0)\ncount 6\n",
+   "ax": "sliders 6 ['Stereobalance', 'Balance', 'Balance', 'Stereobalance', 'Balance', 'Balance']\n",
+   "before_raw_keys": [
+    "ax_occluded",
+    "cache_age_sec",
+    "data_source",
+    "fetched_at",
+    "mcu_connected",
+    "mcu_last_feedback_age_ms",
+    "mcu_registered",
+    "registered",
+    "routing_graph",
+    "strips"
+   ],
+   "before": {
+    "data_source": "ax_poll",
+    "strips": [
+     {
+      "trackIndex": 0,
+      "name": "오디오 1",
+      "pan": 0,
+      "pan_mode": null
+     },
+     {
+      "trackIndex": 1,
+      "name": "오디오 2",
+      "pan": 0,
+      "pan_mode": null
+     },
+     {
+      "trackIndex": 2,
+      "name": "Deluxe Classic",
+      "pan": 0,
+      "pan_mode": null
+     },
+     {
+      "trackIndex": 3,
+      "name": "Studio Grand",
+      "pan": 0,
+      "pan_mode": null
+     },
+     {
+      "trackIndex": 4,
+      "name": "Stereo Out",
+      "pan": 0,
+      "pan_mode": null
+     },
+     {
+      "trackIndex": 5,
+      "name": "Master",
+      "pan": 0,
+      "pan_mode": null
+     }
+    ]
+   },
+   "after_raw_keys": [
+    "ax_occluded",
+    "cache_age_sec",
+    "data_source",
+    "fetched_at",
+    "mcu_connected",
+    "mcu_last_feedback_age_ms",
+    "mcu_registered",
+    "registered",
+    "routing_graph",
+    "strips"
+   ],
+   "after": {
+    "data_source": "ax_poll",
+    "strips": [
+     {
+      "trackIndex": 0,
+      "name": "오디오 1",
+      "pan": 0,
+      "pan_mode": {
+       "mode": "pan_balance",
+       "state": "observed"
+      }
+     },
+     {
+      "trackIndex": 1,
+      "name": "오디오 2",
+      "pan": 0,
+      "pan_mode": {
+       "mode": "binaural",
+       "state": "observed"
+      }
+     },
+     {
+      "trackIndex": 2,
+      "name": "Deluxe Classic",
+      "pan": 0,
+      "pan_mode": {
+       "mode": "stereo_pan",
+       "spread": null,
+       "spread_reason": "spread_not_exposed_by_accessibility",
+       "state": "observed"
+      }
+     },
+     {
+      "trackIndex": 3,
+      "name": "Studio Grand",
+      "pan": 0,
+      "pan_mode": {
+       "mode": "pan_balance",
+       "state": "observed"
+      }
+     },
+     {
+      "trackIndex": 4,
+      "name": "Stereo Out",
+      "pan": 0,
+      "pan_mode": {
+       "mode": "pan_balance",
+       "state": "observed"
+      }
+     },
+     {
+      "trackIndex": 5,
+      "name": "Master",
+      "pan": 0,
+      "pan_mode": {
+       "state": "unreadable"
+      }
+     }
+    ]
+   }
+  },
+  "ko": {
+   "lproj": "ko",
+   "switched": true,
+   "switch_cause": null,
+   "in_locale": true,
+   "modes": "binaural ('바이노럴 음향 패닝 조절기', 0)\nstereo ('스테레오 패닝', 0)\ncount 6\n",
+   "ax": "sliders 6 ['스테레오 패닝', '패닝', '패닝', '스테레오 패닝', '패닝', '패닝']\n",
+   "before_raw_keys": [
+    "ax_occluded",
+    "cache_age_sec",
+    "data_source",
+    "fetched_at",
+    "mcu_connected",
+    "mcu_last_feedback_age_ms",
+    "mcu_registered",
+    "registered",
+    "routing_graph",
+    "strips"
+   ],
+   "before": {
+    "data_source": "ax_poll",
+    "strips": [
+     {
+      "trackIndex": 0,
+      "name": "오디오 1",
+      "pan": 0,
+      "pan_mode": null
+     },
+     {
+      "trackIndex": 1,
+      "name": "오디오 2",
+      "pan": 0,
+      "pan_mode": null
+     },
+     {
+      "trackIndex": 2,
+      "name": "Deluxe Classic",
+      "pan": 0,
+      "pan_mode": null
+     },
+     {
+      "trackIndex": 3,
+      "name": "Studio Grand",
+      "pan": 0,
+      "pan_mode": null
+     },
+     {
+      "trackIndex": 4,
+      "name": "Stereo Out",
+      "pan": 0,
+      "pan_mode": null
+     },
+     {
+      "trackIndex": 5,
+      "name": "Master",
+      "pan": 0,
+      "pan_mode": null
+     }
+    ]
+   },
+   "after_raw_keys": [
+    "ax_occluded",
+    "cache_age_sec",
+    "data_source",
+    "fetched_at",
+    "mcu_connected",
+    "mcu_last_feedback_age_ms",
+    "mcu_registered",
+    "registered",
+    "routing_graph",
+    "strips"
+   ],
+   "after": {
+    "data_source": "ax_poll",
+    "strips": [
+     {
+      "trackIndex": 0,
+      "name": "오디오 1",
+      "pan": 0,
+      "pan_mode": {
+       "mode": "pan_balance",
+       "state": "observed"
+      }
+     },
+     {
+      "trackIndex": 1,
+      "name": "오디오 2",
+      "pan": 0,
+      "pan_mode": {
+       "mode": "binaural",
+       "state": "observed"
+      }
+     },
+     {
+      "trackIndex": 2,
+      "name": "Deluxe Classic",
+      "pan": 0,
+      "pan_mode": {
+       "mode": "stereo_pan",
+       "spread": null,
+       "spread_reason": "spread_not_exposed_by_accessibility",
+       "state": "observed"
+      }
+     },
+     {
+      "trackIndex": 3,
+      "name": "Studio Grand",
+      "pan": 0,
+      "pan_mode": {
+       "mode": "pan_balance",
+       "state": "observed"
+      }
+     },
+     {
+      "trackIndex": 4,
+      "name": "Stereo Out",
+      "pan": 0,
+      "pan_mode": {
+       "mode": "pan_balance",
+       "state": "observed"
+      }
+     },
+     {
+      "trackIndex": 5,
+      "name": "Master",
+      "pan": 0,
+      "pan_mode": {
+       "state": "no_control"
+      }
+     }
+    ]
+   },
+   "restore": {
+    "switched": false
+   },
+   "restore_ok": true
+  }
+ },
+ "ax_ko_balance_and_binaural_strip_dump": "choose 4 ('스테레오 패닝', 0)\nchoose 3 ('바이노럴 음향 패닝 조절기', 0)\ncount 6\n{\"strip\": 0, \"tree\": [{\"depth\": 0, \"AXRole\": \"AXLayoutItem\", \"AXDescription\": \"오디오 1\", \"AXRoleDescription\": \"채널 스트립 그룹\"}, {\"depth\": 1, \"AXRole\": \"AXTextField\", \"AXDescription\": \"이름\", \"AXHelp\": \"이름 필드. 채널 스트립의 이름을 변경하려면 두 번 클릭합니다. \", \"AXValue\": \"오디오 1\", \"AXRoleDescription\": \"텍스트 필드\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXSubrole\": \"AXSwitch\", \"AXDescription\": \"음소거\", \"AXHelp\": \"음소거 버튼. 더 이상 들리지 않도록 채널 스트립을 음소거합니다. Aux 채널 스트립 또는 출력 채널 스트립에서 믹스의 해당 파트 볼륨을 음소거하거나 마스터 채널 스트립에서 프로젝트를 음소거합니다. \", \"AXValue\": \"끔\", \"AXRoleDescription\": \"스위치\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXSubrole\": \"AXSwitch\", \"AXDescription\": \"솔로\", \"AXHelp\": \"솔로 버튼. 채널 스트립의 신호를 단독으로 들을 수 있도록 분리합니다. Aux 채널 스트립 또는 출력 채널 스트립에 사용하여 믹스의 해당 부분을 분리합니다. \", \"AXValue\": \"끔\", \"AXRoleDescription\": \"스위치\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXSubrole\": \"AXSwitch\", \"AXDescription\": \"녹음\", \"AXHelp\": \"녹음 활성화 버튼. 녹음을 위해 트랙을 준비하거나 녹음 준비된 트랙을 비활성화합니다. 버튼이 변경되어 트랙이 비활성 상태인지, 녹음 활성화 상태인지, 현재 녹음 중인지 나타냅니다. \", \"AXValue\": \"끔\", \"AXRoleDescription\": \"스위치\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXSubrole\": \"AXSwitch\", \"AXDescription\": \"모니터링\", \"AXHelp\": \"입력 모니터링 버튼. 녹음 활성화가 되지 않은 오디오 또는 소프트웨어 악기 트랙에서 수신 신호를 들을 수 있습니다. 녹음 전에 레벨을 설정하거나 파트를 연습할 때 유용합니다. \", \"AXValue\": \"끔\", \"AXRoleDescription\": \"스위치\"}, {\"depth\": 1, \"AXRole\": \"AXSlider\", \"AXDescription\": \"볼륨 페이더\", \"AXHelp\": \"볼륨 페이더. 트랙의 재생 볼륨을 설정합니다. Aux 채널 스트립 또는 출력 채널 스트립에 사용하여 믹스의 해당 파트 볼륨을 조절합니다. 대부분의 경우 마스터 채널 스트립의 볼륨 페이더를 0dB로 둘 수 있습니다. \", \"AXValue\": 173.0, \"AXValueDescription\": \"0.0 dB\", \"AXMinValue\": 0.0, \"AXMaxValue\": 233.0, \"AXRoleDescription\": \"슬라이더\"}, {\"depth\": 2, \"AXRole\": \"AXValueIndicator\", \"AXDescription\": \"fader knob\", \"AXRoleDescription\": \"값 표시기\"}, {\"depth\": 1, \"AXRole\": \"AXTextField\", \"AXDescription\": \"볼륨 페이더 레벨\", \"AXHelp\": \"볼륨 디스플레이. 믹서의 왼쪽에 dB 크기를 기준으로 볼륨 페이더의 위치를 표시합니다. 양수 값은 신호 레벨을 올리고, 음수 값은 신호 레벨을 내리며, 0dB은 신호 레벨을 변경하지 않습니다. \", \"AXTitle\": \"볼륨 페이더 레벨, 0.0 dB\", \"AXRoleDescription\": \"텍스트 필드\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"피크 레벨 측정기\", \"AXHelp\": \"피크 레벨 디스플레이. 재생 중 신호 피크를 표시합니다. 0dB 이상의 값은 빨간색으로 변하여 신호 클리핑을 표시합니다. 0dB 이상의 주황색 값은 내부 부동 소수점 계산으로 인해 클리핑되지 않습니다. \", \"AXTitle\": \"피크 레벨 측정기\", \"AXValue\": \"신호 클리핑 끔\", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXSlider\", \"AXDescription\": \"패닝\", \"AXHelp\": \"패닝 노브 및 밸런스 노브. 채널 스트립 신호를 스테레오 필드에 배치하려면 수직으로 드래그합니다. \", \"AXValue\": 0.0, \"AXValueDescription\": \"0\", \"AXMinValue\": -64.0, \"AXMaxValue\": 63.0, \"AXRoleDescription\": \"슬라이더\"}, {\"depth\": 2, \"AXRole\": \"AXStaticText\", \"AXDescription\": \"knob readout\", \"AXValue\": \"\", \"AXRoleDescription\": \"텍스트\"}, {\"depth\": 1, \"AXRole\": \"AXGroup\", \"AXDescription\": \"읽기, 오토메이션이 활성화됨\", \"AXRoleDescription\": \"그룹\"}, {\"depth\": 2, \"AXRole\": \"AXCheckBox\", \"AXDescription\": \"오토메이션\", \"AXValue\": true, \"AXRoleDescription\": \"체크상자\"}, {\"depth\": 2, \"AXRole\": \"AXButton\", \"AXDescription\": \"목록\", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXPopUpButton\", \"AXDescription\": \"그룹\", \"AXHelp\": \"그룹 슬롯. 채널 스트립을 그룹에 추가합니다. 전체 그룹에 대해 동시에 편집할 수 있는 채널 스트립 컨트롤을 정의할 수도 있습니다. \", \"AXTitle\": \"그룹\", \"AXRoleDescription\": \"팝업 버튼\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"스테레오 출력\", \"AXHelp\": \"출력 슬롯. 채널 스트립 신호가 전송되는 채널 스트립 출력 대상을 선택하려면 길게 클릭합니다. \", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"보내기 버튼\", \"AXHelp\": \"센드 슬롯. 신호를 Aux 채널 스트립으로 라우팅합니다. 센드를 사용하여 여러 개의 트랙 출력 신호를 처리하거나 서브믹싱합니다. \", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"오디오 플러그인\", \"AXHelp\": \"오디오 이펙트 슬롯. 오디오 이펙트를 삽입합니다. 사용 중인 슬롯을 클릭하여 플러그인을 엽니다. 이펙트를 사용하여 실시간으로 신호를 변경합니다. \", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"오디오 플러그인\", \"AXHelp\": \"오디오 이펙트 슬롯. 오디오 이펙트를 삽입합니다. 사용 중인 슬롯을 클릭하여 플러그인을 엽니다. 이펙트를 사용하여 실시간으로 신호를 변경합니다. \", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"오디오 플러그인\", \"AXHelp\": \"오디오 이펙트 슬롯. 오디오 이펙트를 삽입합니다. 사용 중인 슬롯을 클릭하여 플러그인을 엽니다. 이펙트를 사용하여 실시간으로 신호를 변경합니다. \", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"마디 삽입\", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXGroup\", \"AXDescription\": \"Channel EQ\", \"AXRoleDescription\": \"그룹\"}, {\"depth\": 2, \"AXRole\": \"AXCheckBox\", \"AXDescription\": \"바이패스\", \"AXValue\": false, \"AXRoleDescription\": \"체크상자\"}, {\"depth\": 2, \"AXRole\": \"AXButton\", \"AXDescription\": \"열기\", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 2, \"AXRole\": \"AXButton\", \"AXDescription\": \"목록\", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXSubrole\": \"AXSwitch\", \"AXDescription\": \"채널 모드\", \"AXHelp\": \"채널 모드 버튼. 채널 스트립 입력 포맷을 모노 및 스테레오 사이에 전환하려면 클릭합니다. 길게 클릭한 다음 팝업 메뉴에서 모노, 스테레오, 왼쪽, 오른쪽 또는 서라운드를 선택합니다. \", \"AXValue\": \"모노\", \"AXRoleDescription\": \"스위치\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"입력 1\", \"AXHelp\": \"입력 슬롯. 채널 스트립 입력 소스를 선택합니다. 오디오 기기(마이크 또는 악기의 연결 대상)의 입력 또는 내장 버스(다른 채널 스트립의 신호 수신)일 수 있습니다. \", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"EQ\", \"AXHelp\": \"EQ 디스플레이. 채널 EQ를 추가하거나 삽입된 채널 또는 리니어 페이즈 EQ를 열려면 클릭합니다. Shift-클릭하여 리니어 페이즈 EQ를 추가합니다. EQ를 사용하여 특정 주파수 범위의 레벨을 조절하여 오디오 신호를 형성합니다. \", \"AXValue\": \"끔\", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXSubrole\": \"AXSwitch\", \"AXDescription\": \"게인 축소 측정기\", \"AXHelp\": \"게인 감소 측정기. 첫 Compressor 플러그인의 게인 감소를 봅니다. Compressor가 삽입되지 않았다면, 삽입된 Limiter 또는 어댑티브 Limiter의 게인 감소를 나타냅니다. \", \"AXValue\": \"끔\", \"AXRoleDescription\": \"스위치\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"설정\", \"AXHelp\": \"설정 버튼. 플러그인을 포함한 채널 스트립에 대한 설정 정보가 포함된 채널 스트립 설정을 로드하고 저장합니다. \", \"AXRoleDescription\": \"버튼\"}]}\n{\"strip\": 1, \"tree\": [{\"depth\": 0, \"AXRole\": \"AXLayoutItem\", \"AXDescription\": \"오디오 2\", \"AXRoleDescription\": \"채널 스트립 그룹\"}, {\"depth\": 1, \"AXRole\": \"AXTextField\", \"AXDescription\": \"이름\", \"AXHelp\": \"이름 필드. 채널 스트립의 이름을 변경하려면 두 번 클릭합니다. \", \"AXValue\": \"오디오 2\", \"AXRoleDescription\": \"텍스트 필드\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXSubrole\": \"AXSwitch\", \"AXDescription\": \"음소거\", \"AXHelp\": \"음소거 버튼. 더 이상 들리지 않도록 채널 스트립을 음소거합니다. Aux 채널 스트립 또는 출력 채널 스트립에서 믹스의 해당 파트 볼륨을 음소거하거나 마스터 채널 스트립에서 프로젝트를 음소거합니다. \", \"AXValue\": \"끔\", \"AXRoleDescription\": \"스위치\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXSubrole\": \"AXSwitch\", \"AXDescription\": \"솔로\", \"AXHelp\": \"솔로 버튼. 채널 스트립의 신호를 단독으로 들을 수 있도록 분리합니다. Aux 채널 스트립 또는 출력 채널 스트립에 사용하여 믹스의 해당 부분을 분리합니다. \", \"AXValue\": \"끔\", \"AXRoleDescription\": \"스위치\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXSubrole\": \"AXSwitch\", \"AXDescription\": \"녹음\", \"AXHelp\": \"녹음 활성화 버튼. 녹음을 위해 트랙을 준비하거나 녹음 준비된 트랙을 비활성화합니다. 버튼이 변경되어 트랙이 비활성 상태인지, 녹음 활성화 상태인지, 현재 녹음 중인지 나타냅니다. \", \"AXValue\": \"끔\", \"AXRoleDescription\": \"스위치\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXSubrole\": \"AXSwitch\", \"AXDescription\": \"모니터링\", \"AXHelp\": \"입력 모니터링 버튼. 녹음 활성화가 되지 않은 오디오 또는 소프트웨어 악기 트랙에서 수신 신호를 들을 수 있습니다. 녹음 전에 레벨을 설정하거나 파트를 연습할 때 유용합니다. \", \"AXValue\": \"끔\", \"AXRoleDescription\": \"스위치\"}, {\"depth\": 1, \"AXRole\": \"AXSlider\", \"AXDescription\": \"볼륨 페이더\", \"AXHelp\": \"볼륨 페이더. 트랙의 재생 볼륨을 설정합니다. Aux 채널 스트립 또는 출력 채널 스트립에 사용하여 믹스의 해당 파트 볼륨을 조절합니다. 대부분의 경우 마스터 채널 스트립의 볼륨 페이더를 0dB로 둘 수 있습니다. \", \"AXValue\": 173.0, \"AXValueDescription\": \"0.0 dB\", \"AXMinValue\": 0.0, \"AXMaxValue\": 233.0, \"AXRoleDescription\": \"슬라이더\"}, {\"depth\": 2, \"AXRole\": \"AXValueIndicator\", \"AXDescription\": \"fader knob\", \"AXRoleDescription\": \"값 표시기\"}, {\"depth\": 1, \"AXRole\": \"AXTextField\", \"AXDescription\": \"볼륨 페이더 레벨\", \"AXHelp\": \"볼륨 디스플레이. 믹서의 왼쪽에 dB 크기를 기준으로 볼륨 페이더의 위치를 표시합니다. 양수 값은 신호 레벨을 올리고, 음수 값은 신호 레벨을 내리며, 0dB은 신호 레벨을 변경하지 않습니다. \", \"AXTitle\": \"볼륨 페이더 레벨, 0.0 dB\", \"AXRoleDescription\": \"텍스트 필드\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"피크 레벨 측정기\", \"AXHelp\": \"피크 레벨 디스플레이. 재생 중 신호 피크를 표시합니다. 0dB 이상의 값은 빨간색으로 변하여 신호 클리핑을 표시합니다. 0dB 이상의 주황색 값은 내부 부동 소수점 계산으로 인해 클리핑되지 않습니다. \", \"AXTitle\": \"피크 레벨 측정기\", \"AXValue\": \"신호 클리핑 끔\", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXLayoutArea\", \"AXDescription\": \"pan\", \"AXHelp\": \"바이노럴 음향 패닝 컨트롤. 채널 스트립 신호의 바이노럴 패닝 위치를 설정합니다. 바이노럴 음향 패닝 윈도우를 열려면 두 번 클릭합니다. \", \"AXValueDescription\": \"크기 1.00, 각도 179도\", \"AXRoleDescription\": \"레이아웃 영역\"}, {\"depth\": 2, \"AXRole\": \"AXLayoutItem\", \"AXDescription\": \"플래너 패닝 조절기 값 표시기\", \"AXRoleDescription\": \"레이아웃 항목\"}, {\"depth\": 1, \"AXRole\": \"AXGroup\", \"AXDescription\": \"읽기, 오토메이션이 활성화됨\", \"AXRoleDescription\": \"그룹\"}, {\"depth\": 2, \"AXRole\": \"AXCheckBox\", \"AXDescription\": \"오토메이션\", \"AXValue\": true, \"AXRoleDescription\": \"체크상자\"}, {\"depth\": 2, \"AXRole\": \"AXButton\", \"AXDescription\": \"목록\", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXPopUpButton\", \"AXDescription\": \"그룹\", \"AXHelp\": \"그룹 슬롯. 채널 스트립을 그룹에 추가합니다. 전체 그룹에 대해 동시에 편집할 수 있는 채널 스트립 컨트롤을 정의할 수도 있습니다. \", \"AXTitle\": \"그룹\", \"AXRoleDescription\": \"팝업 버튼\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"스테레오 출력\", \"AXHelp\": \"출력 슬롯. 채널 스트립 신호가 전송되는 채널 스트립 출력 대상을 선택하려면 길게 클릭합니다. \", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"보내기 버튼\", \"AXHelp\": \"센드 슬롯. 신호를 Aux 채널 스트립으로 라우팅합니다. 센드를 사용하여 여러 개의 트랙 출력 신호를 처리하거나 서브믹싱합니다. \", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"오디오 플러그인\", \"AXHelp\": \"오디오 이펙트 슬롯. 오디오 이펙트를 삽입합니다. 사용 중인 슬롯을 클릭하여 플러그인을 엽니다. 이펙트를 사용하여 실시간으로 신호를 변경합니다. \", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"오디오 플러그인\", \"AXHelp\": \"오디오 이펙트 슬롯. 오디오 이펙트를 삽입합니다. 사용 중인 슬롯을 클릭하여 플러그인을 엽니다. 이펙트를 사용하여 실시간으로 신호를 변경합니다. \", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"오디오 플러그인\", \"AXHelp\": \"오디오 이펙트 슬롯. 오디오 이펙트를 삽입합니다. 사용 중인 슬롯을 클릭하여 플러그인을 엽니다. 이펙트를 사용하여 실시간으로 신호를 변경합니다. \", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"마디 삽입\", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXGroup\", \"AXDescription\": \"Gain\", \"AXRoleDescription\": \"그룹\"}, {\"depth\": 2, \"AXRole\": \"AXCheckBox\", \"AXDescription\": \"바이패스\", \"AXValue\": false, \"AXRoleDescription\": \"체크상자\"}, {\"depth\": 2, \"AXRole\": \"AXButton\", \"AXDescription\": \"열기\", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 2, \"AXRole\": \"AXButton\", \"AXDescription\": \"목록\", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXSubrole\": \"AXSwitch\", \"AXDescription\": \"채널 모드\", \"AXHelp\": \"채널 모드 버튼. 채널 스트립 입력 포맷을 모노 및 스테레오 사이에 전환하려면 클릭합니다. 길게 클릭한 다음 팝업 메뉴에서 모노, 스테레오, 왼쪽, 오른쪽 또는 서라운드를 선택합니다. \", \"AXValue\": \"모노\", \"AXRoleDescription\": \"스위치\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"입력 1\", \"AXHelp\": \"입력 슬롯. 채널 스트립 입력 소스를 선택합니다. 오디오 기기(마이크 또는 악기의 연결 대상)의 입력 또는 내장 버스(다른 채널 스트립의 신호 수신)일 수 있습니다. \", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"EQ\", \"AXHelp\": \"EQ 디스플레이. 채널 EQ를 추가하거나 삽입된 채널 또는 리니어 페이즈 EQ를 열려면 클릭합니다. Shift-클릭하여 리니어 페이즈 EQ를 추가합니다. EQ를 사용하여 특정 주파수 범위의 레벨을 조절하여 오디오 신호를 형성합니다. \", \"AXValue\": \"끔\", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXSubrole\": \"AXSwitch\", \"AXDescription\": \"게인 축소 측정기\", \"AXHelp\": \"게인 감소 측정기. 첫 Compressor 플러그인의 게인 감소를 봅니다. Compressor가 삽입되지 않았다면, 삽입된 Limiter 또는 어댑티브 Limiter의 게인 감소를 나타냅니다. \", \"AXValue\": \"끔\", \"AXRoleDescription\": \"스위치\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"설정\", \"AXHelp\": \"설정 버튼. 플러그인을 포함한 채널 스트립에 대한 설정 정보가 포함된 채널 스트립 설정을 로드하고 저장합니다. \", \"AXRoleDescription\": \"버튼\"}]}\n{\"strip\": 2, \"tree\": [{\"depth\": 0, \"AXRole\": \"AXLayoutItem\", \"AXDescription\": \"Deluxe Classic\", \"AXRoleDescription\": \"채널 스트립 그룹\"}, {\"depth\": 1, \"AXRole\": \"AXTextField\", \"AXDescription\": \"이름\", \"AXHelp\": \"이름 필드. 채널 스트립의 이름을 변경하려면 두 번 클릭합니다. \", \"AXValue\": \"Deluxe Classic\", \"AXRoleDescription\": \"텍스트 필드\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXSubrole\": \"AXSwitch\", \"AXDescription\": \"음소거\", \"AXHelp\": \"음소거 버튼. 더 이상 들리지 않도록 채널 스트립을 음소거합니다. Aux 채널 스트립 또는 출력 채널 스트립에서 믹스의 해당 파트 볼륨을 음소거하거나 마스터 채널 스트립에서 프로젝트를 음소거합니다. \", \"AXValue\": \"끔\", \"AXRoleDescription\": \"스위치\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXSubrole\": \"AXSwitch\", \"AXDescription\": \"솔로\", \"AXHelp\": \"솔로 버튼. 채널 스트립의 신호를 단독으로 들을 수 있도록 분리합니다. Aux 채널 스트립 또는 출력 채널 스트립에 사용하여 믹스의 해당 부분을 분리합니다. \", \"AXValue\": \"끔\", \"AXRoleDescription\": \"스위치\"}, {\"depth\": 1, \"AXRole\": \"AXSlider\", \"AXDescription\": \"볼륨 페이더\", \"AXHelp\": \"볼륨 페이더. 트랙의 재생 볼륨을 설정합니다. Aux 채널 스트립 또는 출력 채널 스트립에 사용하여 믹스의 해당 파트 볼륨을 조절합니다. 대부분의 경우 마스터 채널 스트립의 볼륨 페이더를 0dB로 둘 수 있습니다. \", \"AXValue\": 173.0, \"AXValueDescription\": \"0.0 dB\", \"AXMinValue\": 0.0, \"AXMaxValue\": 233.0, \"AXRoleDescription\": \"슬라이더\"}, {\"depth\": 2, \"AXRole\": \"AXValueIndicator\", \"AXDescription\": \"fader knob\", \"AXRoleDescription\": \"값 표시기\"}, {\"depth\": 1, \"AXRole\": \"AXTextField\", \"AXDescription\": \"볼륨 페이더 레벨\", \"AXHelp\": \"볼륨 디스플레이. 믹서의 왼쪽에 dB 크기를 기준으로 볼륨 페이더의 위치를 표시합니다. 양수 값은 신호 레벨을 올리고, 음수 값은 신호 레벨을 내리며, 0dB은 신호 레벨을 변경하지 않습니다. \", \"AXTitle\": \"볼륨 페이더 레벨, 0.0 dB\", \"AXRoleDescription\": \"텍스트 필드\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"피크 레벨 측정기\", \"AXHelp\": \"피크 레벨 디스플레이. 재생 중 신호 피크를 표시합니다. 0dB 이상의 값은 빨간색으로 변하여 신호 클리핑을 표시합니다. 0dB 이상의 주황색 값은 내부 부동 소수점 계산으로 인해 클리핑되지 않습니다. \", \"AXTitle\": \"피크 레벨 측정기\", \"AXValue\": \"신호 클리핑 끔\", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXSlider\", \"AXDescription\": \"스테레오 패닝\", \"AXHelp\": \"스테레오 패닝 노브. 스테레오 너비를 넓히거나 좁히려면 핸들 또는 링을 드래그하고, 양쪽의 스테레오 너비를 조절하려면 링을 드래그하고, 채널 스트립 신호의 중앙 위치를 조절하려면 노브를 드래그합니다. \", \"AXValue\": 0.0, \"AXValueDescription\": \"0\", \"AXMinValue\": -64.0, \"AXMaxValue\": 63.0, \"AXRoleDescription\": \"슬라이더\"}, {\"depth\": 2, \"AXRole\": \"AXStaticText\", \"AXDescription\": \"panner readout\", \"AXValue\": \"\", \"AXRoleDescription\": \"텍스트\"}, {\"depth\": 1, \"AXRole\": \"AXGroup\", \"AXDescription\": \"읽기, 오토메이션이 활성화됨\", \"AXRoleDescription\": \"그룹\"}, {\"depth\": 2, \"AXRole\": \"AXCheckBox\", \"AXDescription\": \"오토메이션\", \"AXValue\": true, \"AXRoleDescription\": \"체크상자\"}, {\"depth\": 2, \"AXRole\": \"AXButton\", \"AXDescription\": \"목록\", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXPopUpButton\", \"AXDescription\": \"그룹\", \"AXHelp\": \"그룹 슬롯. 채널 스트립을 그룹에 추가합니다. 전체 그룹에 대해 동시에 편집할 수 있는 채널 스트립 컨트롤을 정의할 수도 있습니다. \", \"AXTitle\": \"그룹\", \"AXRoleDescription\": \"팝업 버튼\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"스테레오 출력\", \"AXHelp\": \"출력 슬롯. 채널 스트립 신호가 전송되는 채널 스트립 출력 대상을 선택하려면 길게 클릭합니다. \", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"보내기 버튼\", \"AXHelp\": \"센드 슬롯. 신호를 Aux 채널 스트립으로 라우팅합니다. 센드를 사용하여 여러 개의 트랙 출력 신호를 처리하거나 서브믹싱합니다. \", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"오디오 플러그인\", \"AXHelp\": \"오디오 이펙트 슬롯. 오디오 이펙트를 삽입합니다. 사용 중인 슬롯을 클릭하여 플러그인을 엽니다. 이펙트를 사용하여 실시간으로 신호를 변경합니다. \", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"오디오 플러그인\", \"AXHelp\": \"오디오 이펙트 슬롯. 오디오 이펙트를 삽입합니다. 사용 중인 슬롯을 클릭하여 플러그인을 엽니다. 이펙트를 사용하여 실시간으로 신호를 변경합니다. \", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"오디오 플러그인\", \"AXHelp\": \"오디오 이펙트 슬롯. 오디오 이펙트를 삽입합니다. 사용 중인 슬롯을 클릭하여 플러그인을 엽니다. 이펙트를 사용하여 실시간으로 신호를 변경합니다. \", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"오디오 플러그인\", \"AXHelp\": \"오디오 이펙트 슬롯. 오디오 이펙트를 삽입합니다. 사용 중인 슬롯을 클릭하여 플러그인을 엽니다. 이펙트를 사용하여 실시간으로 신호를 변경합니다. \", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXGroup\", \"AXDescription\": \"E-Piano\", \"AXRoleDescription\": \"그룹\"}, {\"depth\": 2, \"AXRole\": \"AXCheckBox\", \"AXDescription\": \"바이패스\", \"AXValue\": false, \"AXRoleDescription\": \"체크상자\"}, {\"depth\": 2, \"AXRole\": \"AXButton\", \"AXDescription\": \"열기\", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 2, \"AXRole\": \"AXButton\", \"AXDescription\": \"목록\", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"MIDI 플러그인\", \"AXHelp\": \"MIDI 이펙트 슬롯. MIDI 이펙트를 삽입합니다. 사용 중인 슬롯을 클릭하여 플러그인을 엽니다. \", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"EQ\", \"AXHelp\": \"EQ 디스플레이. 채널 EQ를 추가하거나 삽입된 채널 또는 리니어 페이즈 EQ를 열려면 클릭합니다. Shift-클릭하여 리니어 페이즈 EQ를 추가합니다. EQ를 사용하여 특정 주파수 범위의 레벨을 조절하여 오디오 신호를 형성합니다. \", \"AXValue\": \"끔\", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXSubrole\": \"AXSwitch\", \"AXDescription\": \"게인 축소 측정기\", \"AXHelp\": \"게인 감소 측정기. 첫 Compressor 플러그인의 게인 감소를 봅니다. Compressor가 삽입되지 않았다면, 삽입된 Limiter 또는 어댑티브 Limiter의 게인 감소를 나타냅니다. \", \"AXValue\": \"끔\", \"AXRoleDescription\": \"스위치\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"Deluxe Classic\", \"AXHelp\": \"설정 버튼. 플러그인을 포함한 채널 스트립에 대한 설정 정보가 포함된 채널 스트립 설정을 로드하고 저장합니다. \", \"AXRoleDescription\": \"버튼\"}]}\n{\"strip\": 3, \"tree\": [{\"depth\": 0, \"AXRole\": \"AXLayoutItem\", \"AXDescription\": \"Studio Grand\", \"AXRoleDescription\": \"채널 스트립 그룹\"}, {\"depth\": 1, \"AXRole\": \"AXTextField\", \"AXDescription\": \"이름\", \"AXHelp\": \"이름 필드. 채널 스트립의 이름을 변경하려면 두 번 클릭합니다. \", \"AXValue\": \"Studio Grand\", \"AXRoleDescription\": \"텍스트 필드\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXSubrole\": \"AXSwitch\", \"AXDescription\": \"음소거\", \"AXHelp\": \"음소거 버튼. 더 이상 들리지 않도록 채널 스트립을 음소거합니다. Aux 채널 스트립 또는 출력 채널 스트립에서 믹스의 해당 파트 볼륨을 음소거하거나 마스터 채널 스트립에서 프로젝트를 음소거합니다. \", \"AXValue\": \"끔\", \"AXRoleDescription\": \"스위치\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXSubrole\": \"AXSwitch\", \"AXDescription\": \"솔로\", \"AXHelp\": \"솔로 버튼. 채널 스트립의 신호를 단독으로 들을 수 있도록 분리합니다. Aux 채널 스트립 또는 출력 채널 스트립에 사용하여 믹스의 해당 부분을 분리합니다. \", \"AXValue\": \"끔\", \"AXRoleDescription\": \"스위치\"}, {\"depth\": 1, \"AXRole\": \"AXSlider\", \"AXDescription\": \"볼륨 페이더\", \"AXHelp\": \"볼륨 페이더. 트랙의 재생 볼륨을 설정합니다. Aux 채널 스트립 또는 출력 채널 스트립에 사용하여 믹스의 해당 파트 볼륨을 조절합니다. 대부분의 경우 마스터 채널 스트립의 볼륨 페이더를 0dB로 둘 수 있습니다. \", \"AXValue\": 173.0, \"AXValueDescription\": \"0.0 dB\", \"AXMinValue\": 0.0, \"AXMaxValue\": 233.0, \"AXRoleDescription\": \"슬라이더\"}, {\"depth\": 2, \"AXRole\": \"AXValueIndicator\", \"AXDescription\": \"fader knob\", \"AXRoleDescription\": \"값 표시기\"}, {\"depth\": 1, \"AXRole\": \"AXTextField\", \"AXDescription\": \"볼륨 페이더 레벨\", \"AXHelp\": \"볼륨 디스플레이. 믹서의 왼쪽에 dB 크기를 기준으로 볼륨 페이더의 위치를 표시합니다. 양수 값은 신호 레벨을 올리고, 음수 값은 신호 레벨을 내리며, 0dB은 신호 레벨을 변경하지 않습니다. \", \"AXTitle\": \"볼륨 페이더 레벨, 0.0 dB\", \"AXRoleDescription\": \"텍스트 필드\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"피크 레벨 측정기\", \"AXHelp\": \"피크 레벨 디스플레이. 재생 중 신호 피크를 표시합니다. 0dB 이상의 값은 빨간색으로 변하여 신호 클리핑을 표시합니다. 0dB 이상의 주황색 값은 내부 부동 소수점 계산으로 인해 클리핑되지 않습니다. \", \"AXTitle\": \"피크 레벨 측정기\", \"AXValue\": \"신호 클리핑 끔\", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXSlider\", \"AXDescription\": \"패닝\", \"AXHelp\": \"패닝 노브 및 밸런스 노브. 채널 스트립 신호를 스테레오 필드에 배치하려면 수직으로 드래그합니다. \", \"AXValue\": 0.0, \"AXValueDescription\": \"0\", \"AXMinValue\": -64.0, \"AXMaxValue\": 63.0, \"AXRoleDescription\": \"슬라이더\"}, {\"depth\": 2, \"AXRole\": \"AXStaticText\", \"AXDescription\": \"knob readout\", \"AXValue\": \"\", \"AXRoleDescription\": \"텍스트\"}, {\"depth\": 1, \"AXRole\": \"AXGroup\", \"AXDescription\": \"읽기, 오토메이션이 활성화됨\", \"AXRoleDescription\": \"그룹\"}, {\"depth\": 2, \"AXRole\": \"AXCheckBox\", \"AXDescription\": \"오토메이션\", \"AXValue\": true, \"AXRoleDescription\": \"체크상자\"}, {\"depth\": 2, \"AXRole\": \"AXButton\", \"AXDescription\": \"목록\", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXPopUpButton\", \"AXDescription\": \"그룹\", \"AXHelp\": \"그룹 슬롯. 채널 스트립을 그룹에 추가합니다. 전체 그룹에 대해 동시에 편집할 수 있는 채널 스트립 컨트롤을 정의할 수도 있습니다. \", \"AXTitle\": \"그룹\", \"AXRoleDescription\": \"팝업 버튼\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"스테레오 출력\", \"AXHelp\": \"출력 슬롯. 채널 스트립 신호가 전송되는 채널 스트립 출력 대상을 선택하려면 길게 클릭합니다. \", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"보내기 버튼\", \"AXHelp\": \"센드 슬롯. 신호를 Aux 채널 스트립으로 라우팅합니다. 센드를 사용하여 여러 개의 트랙 출력 신호를 처리하거나 서브믹싱합니다. \", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"오디오 플러그인\", \"AXHelp\": \"오디오 이펙트 슬롯. 오디오 이펙트를 삽입합니다. 사용 중인 슬롯을 클릭하여 플러그인을 엽니다. 이펙트를 사용하여 실시간으로 신호를 변경합니다. \", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"마디 삽입\", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXGroup\", \"AXDescription\": \"ChromaVerb\", \"AXRoleDescription\": \"그룹\"}, {\"depth\": 2, \"AXRole\": \"AXCheckBox\", \"AXDescription\": \"바이패스\", \"AXValue\": false, \"AXRoleDescription\": \"체크상자\"}, {\"depth\": 2, \"AXRole\": \"AXButton\", \"AXDescription\": \"열기\", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 2, \"AXRole\": \"AXButton\", \"AXDescription\": \"목록\", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"마디 삽입\", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXGroup\", \"AXDescription\": \"Compressor\", \"AXRoleDescription\": \"그룹\"}, {\"depth\": 2, \"AXRole\": \"AXCheckBox\", \"AXDescription\": \"바이패스\", \"AXValue\": false, \"AXRoleDescription\": \"체크상자\"}, {\"depth\": 2, \"AXRole\": \"AXButton\", \"AXDescription\": \"열기\", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 2, \"AXRole\": \"AXButton\", \"AXDescription\": \"목록\", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"마디 삽입\", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXGroup\", \"AXDescription\": \"Channel EQ\", \"AXRoleDescription\": \"그룹\"}, {\"depth\": 2, \"AXRole\": \"AXCheckBox\", \"AXDescription\": \"바이패스\", \"AXValue\": false, \"AXRoleDescription\": \"체크상자\"}, {\"depth\": 2, \"AXRole\": \"AXButton\", \"AXDescription\": \"열기\", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 2, \"AXRole\": \"AXButton\", \"AXDescription\": \"목록\", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXGroup\", \"AXDescription\": \"Piano\", \"AXRoleDescription\": \"그룹\"}, {\"depth\": 2, \"AXRole\": \"AXCheckBox\", \"AXDescription\": \"바이패스\", \"AXValue\": false, \"AXRoleDescription\": \"체크상자\"}, {\"depth\": 2, \"AXRole\": \"AXButton\", \"AXDescription\": \"열기\", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 2, \"AXRole\": \"AXButton\", \"AXDescription\": \"목록\", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"MIDI 플러그인\", \"AXHelp\": \"MIDI 이펙트 슬롯. MIDI 이펙트를 삽입합니다. 사용 중인 슬롯을 클릭하여 플러그인을 엽니다. \", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"EQ\", \"AXHelp\": \"EQ 디스플레이. 채널 EQ를 추가하거나 삽입된 채널 또는 리니어 페이즈 EQ를 열려면 클릭합니다. Shift-클릭하여 리니어 페이즈 EQ를 추가합니다. EQ를 사용하여 특정 주파수 범위의 레벨을 조절하여 오디오 신호를 형성합니다. \", \"AXValue\": \"켬\", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXSubrole\": \"AXSwitch\", \"AXDescription\": \"게인 축소 측정기\", \"AXHelp\": \"게인 감소 측정기. 첫 Compressor 플러그인의 게인 감소를 봅니다. Compressor가 삽입되지 않았다면, 삽입된 Limiter 또는 어댑티브 Limiter의 게인 감소를 나타냅니다. \", \"AXValue\": \"켬, 0dB\", \"AXRoleDescription\": \"스위치\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"Studio Grand\", \"AXHelp\": \"설정 버튼. 플러그인을 포함한 채널 스트립에 대한 설정 정보가 포함된 채널 스트립 설정을 로드하고 저장합니다. \", \"AXRoleDescription\": \"버튼\"}]}\n{\"strip\": 4, \"tree\": [{\"depth\": 0, \"AXRole\": \"AXLayoutItem\", \"AXDescription\": \"Stereo Out\", \"AXRoleDescription\": \"채널 스트립 그룹\"}, {\"depth\": 1, \"AXRole\": \"AXTextField\", \"AXDescription\": \"이름\", \"AXHelp\": \"이름 필드. 채널 스트립의 이름을 변경하려면 두 번 클릭합니다. \", \"AXValue\": \"Stereo Out\", \"AXRoleDescription\": \"텍스트 필드\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXSubrole\": \"AXSwitch\", \"AXDescription\": \"음소거\", \"AXHelp\": \"음소거 버튼. 더 이상 들리지 않도록 채널 스트립을 음소거합니다. Aux 채널 스트립 또는 출력 채널 스트립에서 믹스의 해당 파트 볼륨을 음소거하거나 마스터 채널 스트립에서 프로젝트를 음소거합니다. \", \"AXValue\": \"끔\", \"AXRoleDescription\": \"스위치\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXSubrole\": \"AXSwitch\", \"AXDescription\": \"솔로\", \"AXHelp\": \"솔로 버튼. 채널 스트립의 신호를 단독으로 들을 수 있도록 분리합니다. Aux 채널 스트립 또는 출력 채널 스트립에 사용하여 믹스의 해당 부분을 분리합니다. \", \"AXValue\": \"끔\", \"AXRoleDescription\": \"스위치\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXSubrole\": \"AXSwitch\", \"AXDescription\": \"바운스\", \"AXHelp\": \"바운스 버튼. 하나 이상의 출력 채널 스트립 신호를 하나의 오디오 파일 또는 여러 개의 오디오 파일로 렌더링합니다. \", \"AXValue\": \"끔\", \"AXRoleDescription\": \"스위치\"}, {\"depth\": 1, \"AXRole\": \"AXSlider\", \"AXDescription\": \"볼륨 페이더\", \"AXHelp\": \"볼륨 페이더. 트랙의 재생 볼륨을 설정합니다. Aux 채널 스트립 또는 출력 채널 스트립에 사용하여 믹스의 해당 파트 볼륨을 조절합니다. 대부분의 경우 마스터 채널 스트립의 볼륨 페이더를 0dB로 둘 수 있습니다. \", \"AXValue\": 173.0, \"AXValueDescription\": \"0.0 dB\", \"AXMinValue\": 0.0, \"AXMaxValue\": 233.0, \"AXRoleDescription\": \"슬라이더\"}, {\"depth\": 2, \"AXRole\": \"AXValueIndicator\", \"AXDescription\": \"fader knob\", \"AXRoleDescription\": \"값 표시기\"}, {\"depth\": 1, \"AXRole\": \"AXTextField\", \"AXDescription\": \"볼륨 페이더 레벨\", \"AXHelp\": \"볼륨 디스플레이. 믹서의 왼쪽에 dB 크기를 기준으로 볼륨 페이더의 위치를 표시합니다. 양수 값은 신호 레벨을 올리고, 음수 값은 신호 레벨을 내리며, 0dB은 신호 레벨을 변경하지 않습니다. \", \"AXTitle\": \"볼륨 페이더 레벨, 0.0 dB\", \"AXRoleDescription\": \"텍스트 필드\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"피크 레벨 측정기\", \"AXHelp\": \"피크 레벨 디스플레이. 재생 중 신호 피크를 표시합니다. 0dB 이상의 값은 빨간색으로 변하여 신호 클리핑을 표시합니다. 0dB 이상의 주황색 값은 내부 부동 소수점 계산으로 인해 클리핑되지 않습니다. \", \"AXTitle\": \"피크 레벨 측정기\", \"AXValue\": \"신호 클리핑 끔\", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXSlider\", \"AXDescription\": \"패닝\", \"AXHelp\": \"패닝 노브 및 밸런스 노브. 채널 스트립 신호를 스테레오 필드에 배치하려면 수직으로 드래그합니다. \", \"AXValue\": 0.0, \"AXValueDescription\": \"0\", \"AXMinValue\": -64.0, \"AXMaxValue\": 63.0, \"AXRoleDescription\": \"슬라이더\"}, {\"depth\": 2, \"AXRole\": \"AXStaticText\", \"AXDescription\": \"knob readout\", \"AXValue\": \"\", \"AXRoleDescription\": \"텍스트\"}, {\"depth\": 1, \"AXRole\": \"AXGroup\", \"AXDescription\": \"읽기, 오토메이션이 활성화됨\", \"AXRoleDescription\": \"그룹\"}, {\"depth\": 2, \"AXRole\": \"AXCheckBox\", \"AXDescription\": \"오토메이션\", \"AXValue\": true, \"AXRoleDescription\": \"체크상자\"}, {\"depth\": 2, \"AXRole\": \"AXButton\", \"AXDescription\": \"목록\", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXPopUpButton\", \"AXDescription\": \"그룹\", \"AXHelp\": \"그룹 슬롯. 채널 스트립을 그룹에 추가합니다. 전체 그룹에 대해 동시에 편집할 수 있는 채널 스트립 컨트롤을 정의할 수도 있습니다. \", \"AXTitle\": \"그룹\", \"AXRoleDescription\": \"팝업 버튼\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"오디오 플러그인\", \"AXHelp\": \"오디오 이펙트 슬롯. 오디오 이펙트를 삽입합니다. 사용 중인 슬롯을 클릭하여 플러그인을 엽니다. 이펙트를 사용하여 실시간으로 신호를 변경합니다. \", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"오디오 플러그인\", \"AXHelp\": \"오디오 이펙트 슬롯. 오디오 이펙트를 삽입합니다. 사용 중인 슬롯을 클릭하여 플러그인을 엽니다. 이펙트를 사용하여 실시간으로 신호를 변경합니다. \", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"오디오 플러그인\", \"AXHelp\": \"오디오 이펙트 슬롯. 오디오 이펙트를 삽입합니다. 사용 중인 슬롯을 클릭하여 플러그인을 엽니다. 이펙트를 사용하여 실시간으로 신호를 변경합니다. \", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"오디오 플러그인\", \"AXHelp\": \"오디오 이펙트 슬롯. 오디오 이펙트를 삽입합니다. 사용 중인 슬롯을 클릭하여 플러그인을 엽니다. 이펙트를 사용하여 실시간으로 신호를 변경합니다. \", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXSubrole\": \"AXSwitch\", \"AXDescription\": \"채널 모드\", \"AXHelp\": \"출력 채널 모드 버튼. 하나의 스테레오 채널 스트립 및 두 개의 모노 채널 스트립 간에 연결된 출력 쌍을 전환합니다. \", \"AXValue\": \"스테레오\", \"AXRoleDescription\": \"스위치\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"Mastering Assistant\", \"AXHelp\": \"Mastering Assistant. 클릭하여 Mastering Assistant를 삽입합니다. \", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"EQ\", \"AXHelp\": \"EQ 디스플레이. 채널 EQ를 추가하거나 삽입된 채널 또는 리니어 페이즈 EQ를 열려면 클릭합니다. Shift-클릭하여 리니어 페이즈 EQ를 추가합니다. EQ를 사용하여 특정 주파수 범위의 레벨을 조절하여 오디오 신호를 형성합니다. \", \"AXValue\": \"끔\", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXSubrole\": \"AXSwitch\", \"AXDescription\": \"게인 축소 측정기\", \"AXHelp\": \"게인 감소 측정기. 첫 Compressor 플러그인의 게인 감소를 봅니다. Compressor가 삽입되지 않았다면, 삽입된 Limiter 또는 어댑티브 Limiter의 게인 감소를 나타냅니다. \", \"AXValue\": \"끔\", \"AXRoleDescription\": \"스위치\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXDescription\": \"설정\", \"AXHelp\": \"설정 버튼. 플러그인을 포함한 채널 스트립에 대한 설정 정보가 포함된 채널 스트립 설정을 로드하고 저장합니다. \", \"AXRoleDescription\": \"버튼\"}]}\n{\"strip\": 5, \"tree\": [{\"depth\": 0, \"AXRole\": \"AXLayoutItem\", \"AXDescription\": \"Master\", \"AXRoleDescription\": \"채널 스트립 그룹\"}, {\"depth\": 1, \"AXRole\": \"AXTextField\", \"AXDescription\": \"이름\", \"AXHelp\": \"이름 필드. 채널 스트립의 이름을 변경하려면 두 번 클릭합니다. \", \"AXValue\": \"Master\", \"AXRoleDescription\": \"텍스트 필드\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXSubrole\": \"AXSwitch\", \"AXDescription\": \"음소거\", \"AXHelp\": \"음소거 버튼. 더 이상 들리지 않도록 채널 스트립을 음소거합니다. Aux 채널 스트립 또는 출력 채널 스트립에서 믹스의 해당 파트 볼륨을 음소거하거나 마스터 채널 스트립에서 프로젝트를 음소거합니다. \", \"AXValue\": \"끔\", \"AXRoleDescription\": \"스위치\"}, {\"depth\": 1, \"AXRole\": \"AXButton\", \"AXSubrole\": \"AXSwitch\", \"AXDescription\": \"dim\", \"AXHelp\": \"딤 버튼. 오디오 일반 설정의 딤 값 세트에 따라 볼륨을 설정합니다. 그렇지 않다면, 볼륨은 마스터 볼륨 페이더를 따릅니다. \", \"AXValue\": \"끔\", \"AXRoleDescription\": \"스위치\"}, {\"depth\": 1, \"AXRole\": \"AXSlider\", \"AXDescription\": \"볼륨 페이더\", \"AXHelp\": \"볼륨 페이더. 트랙의 재생 볼륨을 설정합니다. Aux 채널 스트립 또는 출력 채널 스트립에 사용하여 믹스의 해당 파트 볼륨을 조절합니다. 대부분의 경우 마스터 채널 스트립의 볼륨 페이더를 0dB로 둘 수 있습니다. \", \"AXValue\": 173.0, \"AXValueDescription\": \"0.0 dB\", \"AXMinValue\": 0.0, \"AXMaxValue\": 233.0, \"AXRoleDescription\": \"슬라이더\"}, {\"depth\": 2, \"AXRole\": \"AXValueIndicator\", \"AXDescription\": \"fader knob\", \"AXRoleDescription\": \"값 표시기\"}, {\"depth\": 1, \"AXRole\": \"AXTextField\", \"AXDescription\": \"볼륨 페이더 레벨\", \"AXHelp\": \"볼륨 디스플레이. 믹서의 왼쪽에 dB 크기를 기준으로 볼륨 페이더의 위치를 표시합니다. 양수 값은 신호 레벨을 올리고, 음수 값은 신호 레벨을 내리며, 0dB은 신호 레벨을 변경하지 않습니다. \", \"AXTitle\": \"볼륨 페이더 레벨, 0.0 dB\", \"AXRoleDescription\": \"텍스트 필드\"}, {\"depth\": 1, \"AXRole\": \"AXGroup\", \"AXDescription\": \"읽기, 오토메이션이 비활성화됨\", \"AXRoleDescription\": \"그룹\"}, {\"depth\": 2, \"AXRole\": \"AXCheckBox\", \"AXDescription\": \"오토메이션\", \"AXValue\": false, \"AXRoleDescription\": \"체크상자\"}, {\"depth\": 2, \"AXRole\": \"AXButton\", \"AXDescription\": \"목록\", \"AXRoleDescription\": \"버튼\"}, {\"depth\": 1, \"AXRole\": \"AXPopUpButton\", \"AXDescription\": \"그룹\", \"AXHelp\": \"그룹 슬롯. 채널 스트립을 그룹에 추가합니다. 전체 그룹에 대해 동시에 편집할 수 있는 채널 스트립 컨트롤을 정의할 수도 있습니다. \", \"AXTitle\": \"그룹\", \"AXRoleDescription\": \"팝업 버튼\"}]}\n{\"all\": [{\"AXRole\": \"AXSlider\", \"AXSubrole\": \"<-25212>\", \"AXDescription\": \"스테레오 패닝\", \"AXHelp\": \"스테레오 패닝 노브. 스테레오 너비를 넓히거나 좁히려면 핸들 또는 링을 드래그하고, 양쪽의 스테레오 너비를 조절하려면 링을 드래그하고, 채널 스트립 신호의 중앙 위치를 조절하려면 노브를 드래그합니다. \", \"AXTitle\": \"<-25212>\", \"AXValue\": 0.0, \"AXValueDescription\": \"0\", \"AXMinValue\": -64.0, \"AXMaxValue\": 63.0, \"AXIdentifier\": \"<-25212>\", \"AXRoleDescription\": \"슬라이더\", \"actions\": null, \"children\": [{\"AXRole\": \"AXStaticText\", \"AXSubrole\": \"<-25212>\", \"AXDescription\": \"panner readout\", \"AXHelp\": \"<-25212>\", \"AXTitle\": \"<-25212>\", \"AXValue\": \"\", \"AXValueDescription\": \"<-25212>\", \"AXMinValue\": \"<-25212>\", \"AXMaxValue\": \"<-25212>\", \"AXIdentifier\": \"<-25212>\", \"AXRoleDescription\": \"텍스트\"}], \"ancestor3\": {\"AXRole\": \"AXGroup\", \"AXSubrole\": \"<-25205>\", \"AXDescription\": \"<-25205>\", \"AXHelp\": \"\", \"AXTitle\": \"<-25205>\", \"AXValue\": \"<-25205>\", \"AXValueDescription\": \"<-25205>\", \"AXMinValue\": \"<-25205>\", \"AXMaxValue\": \"<-25205>\", \"AXIdentifier\": \"<-25212>\", \"AXRoleDescription\": \"그룹\"}}, {\"AXRole\": \"AXSlider\", \"AXSubrole\": \"<-25212>\", \"AXDescription\": \"패닝\", \"AXHelp\": \"패닝 노브 및 밸런스 노브. 채널 스트립 신호를 스테레오 필드에 배치하려면 수직으로 드래그합니다. \", \"AXTitle\": \"<-25212>\", \"AXValue\": 0.0, \"AXValueDescription\": \"0\", \"AXMinValue\": -64.0, \"AXMaxValue\": 63.0, \"AXIdentifier\": \"<-25212>\", \"AXRoleDescription\": \"슬라이더\", \"actions\": null, \"children\": [{\"AXRole\": \"AXStaticText\", \"AXSubrole\": \"<-25212>\", \"AXDescription\": \"knob readout\", \"AXHelp\": \"<-25212>\", \"AXTitle\": \"<-25212>\", \"AXValue\": \"\", \"AXValueDescription\": \"<-25212>\", \"AXMinValue\": \"<-25212>\", \"AXMaxValue\": \"<-25212>\", \"AXIdentifier\": \"<-25212>\", \"AXRoleDescription\": \"텍스트\"}], \"ancestor3\": {\"AXRole\": \"AXGroup\", \"AXSubrole\": \"<-25205>\", \"AXDescription\": \"<-25205>\", \"AXHelp\": \"\", \"AXTitle\": \"<-25205>\", \"AXValue\": \"<-25205>\", \"AXValueDescription\": \"<-25205>\", \"AXMinValue\": \"<-25205>\", \"AXMaxValue\": \"<-25205>\", \"AXIdentifier\": \"<-25212>\", \"AXRoleDescription\": \"그룹\"}}, {\"AXRole\": \"AXSlider\", \"AXSubrole\": \"<-25212>\", \"AXDescription\": \"패닝\", \"AXHelp\": \"패닝 노브 및 밸런스 노브. 채널 스트립 신호를 스테레오 필드에 배치하려면 수직으로 드래그합니다. \", \"AXTitle\": \"<-25212>\", \"AXValue\": 0.0, \"AXValueDescription\": \"0\", \"AXMinValue\": -64.0, \"AXMaxValue\": 63.0, \"AXIdentifier\": \"<-25212>\", \"AXRoleDescription\": \"슬라이더\", \"actions\": null, \"children\": [{\"AXRole\": \"AXStaticText\", \"AXSubrole\": \"<-25212>\", \"AXDescription\": \"knob readout\", \"AXHelp\": \"<-25212>\", \"AXTitle\": \"<-25212>\", \"AXValue\": \"\", \"AXValueDescription\": \"<-25212>\", \"AXMinValue\": \"<-25212>\", \"AXMaxValue\": \"<-25212>\", \"AXIdentifier\": \"<-25212>\", \"AXRoleDescription\": \"텍스트\"}], \"ancestor3\": {\"AXRole\": \"AXGroup\", \"AXSubrole\": \"<-25205>\", \"AXDescription\": \"믹서\", \"AXHelp\": \"\", \"AXTitle\": \"<-25205>\", \"AXValue\": \"<-25205>\", \"AXValueDescription\": \"<-25205>\", \"AXMinValue\": \"<-25205>\", \"AXMaxValue\": \"<-25205>\", \"AXIdentifier\": \"<-25212>\", \"AXRoleDescription\": \"그룹\"}}, {\"AXRole\": \"AXSlider\", \"AXSubrole\": \"<-25212>\", \"AXDescription\": \"스테레오 패닝\", \"AXHelp\": \"스테레오 패닝 노브. 스테레오 너비를 넓히거나 좁히려면 핸들 또는 링을 드래그하고, 양쪽의 스테레오 너비를 조절하려면 링을 드래그하고, 채널 스트립 신호의 중앙 위치를 조절하려면 노브를 드래그합니다. \", \"AXTitle\": \"<-25212>\", \"AXValue\": 0.0, \"AXValueDescription\": \"0\", \"AXMinValue\": -64.0, \"AXMaxValue\": 63.0, \"AXIdentifier\": \"<-25212>\", \"AXRoleDescription\": \"슬라이더\", \"actions\": null, \"children\": [{\"AXRole\": \"AXStaticText\", \"AXSubrole\": \"<-25212>\", \"AXDescription\": \"panner readout\", \"AXHelp\": \"<-25212>\", \"AXTitle\": \"<-25212>\", \"AXValue\": \"\", \"AXValueDescription\": \"<-25212>\", \"AXMinValue\": \"<-25212>\", \"AXMaxValue\": \"<-25212>\", \"AXIdentifier\": \"<-25212>\", \"AXRoleDescription\": \"텍스트\"}], \"ancestor3\": {\"AXRole\": \"AXGroup\", \"AXSubrole\": \"<-25205>\", \"AXDescription\": \"믹서\", \"AXHelp\": \"\", \"AXTitle\": \"<-25205>\", \"AXValue\": \"<-25205>\", \"AXValueDescription\": \"<-25205>\", \"AXMinValue\": \"<-25205>\", \"AXMaxValue\": \"<-25205>\", \"AXIdentifier\": \"<-25212>\", \"AXRoleDescription\": \"그룹\"}}, {\"AXRole\": \"AXSlider\", \"AXSubrole\": \"<-25212>\", \"AXDescription\": \"패닝\", \"AXHelp\": \"패닝 노브 및 밸런스 노브. 채널 스트립 신호를 스테레오 필드에 배치하려면 수직으로 드래그합니다. \", \"AXTitle\": \"<-25212>\", \"AXValue\": 0.0, \"AXValueDescription\": \"0\", \"AXMinValue\": -64.0, \"AXMaxValue\": 63.0, \"AXIdentifier\": \"<-25212>\", \"AXRoleDescription\": \"슬라이더\", \"actions\": null, \"children\": [{\"AXRole\": \"AXStaticText\", \"AXSubrole\": \"<-25212>\", \"AXDescription\": \"knob readout\", \"AXHelp\": \"<-25212>\", \"AXTitle\": \"<-25212>\", \"AXValue\": \"\", \"AXValueDescription\": \"<-25212>\", \"AXMinValue\": \"<-25212>\", \"AXMaxValue\": \"<-25212>\", \"AXIdentifier\": \"<-25212>\", \"AXRoleDescription\": \"텍스트\"}], \"ancestor3\": {\"AXRole\": \"AXGroup\", \"AXSubrole\": \"<-25205>\", \"AXDescription\": \"믹서\", \"AXHelp\": \"\", \"AXTitle\": \"<-25205>\", \"AXValue\": \"<-25205>\", \"AXValueDescription\": \"<-25205>\", \"AXMinValue\": \"<-25205>\", \"AXMaxValue\": \"<-25205>\", \"AXIdentifier\": \"<-25212>\", \"AXRoleDescription\": \"그룹\"}}, {\"AXRole\": \"AXSlider\", \"AXSubrole\": \"<-25212>\", \"AXDescription\": \"패닝\", \"AXHelp\": \"패닝 노브 및 밸런스 노브. 채널 스트립 신호를 스테레오 필드에 배치하려면 수직으로 드래그합니다. \", \"AXTitle\": \"<-25212>\", \"AXValue\": 0.0, \"AXValueDescription\": \"0\", \"AXMinValue\": -64.0, \"AXMaxValue\": 63.0, \"AXIdentifier\": \"<-25212>\", \"AXRoleDescription\": \"슬라이더\", \"actions\": null, \"children\": [{\"AXRole\": \"AXStaticText\", \"AXSubrole\": \"<-25212>\", \"AXDescription\": \"knob readout\", \"AXHelp\": \"<-25212>\", \"AXTitle\": \"<-25212>\", \"AXValue\": \"\", \"AXValueDescription\": \"<-25212>\", \"AXMinValue\": \"<-25212>\", \"AXMaxValue\": \"<-25212>\", \"AXIdentifier\": \"<-25212>\", \"AXRoleDescription\": \"텍스트\"}], \"ancestor3\": {\"AXRole\": \"AXGroup\", \"AXSubrole\": \"<-25205>\", \"AXDescription\": \"믹서\", \"AXHelp\": \"\", \"AXTitle\": \"<-25205>\", \"AXValue\": \"<-25205>\", \"AXValueDescription\": \"<-25205>\", \"AXMinValue\": \"<-25205>\", \"AXMaxValue\": \"<-25205>\", \"AXIdentifier\": \"<-25212>\", \"AXRoleDescription\": \"그룹\"}}]}\n"
+}
