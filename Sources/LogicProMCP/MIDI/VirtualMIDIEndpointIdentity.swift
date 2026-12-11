@@ -323,14 +323,9 @@ final class VirtualMIDIEndpointOwnershipLock: @unchecked Sendable {
     }
 
     private static let processGroup = ProcessGroup(
-        acquireGroup: { acquireFile(path: groupLockPath) },
-        acquireCreation: { acquireFile(path: creationLockPath) }
+        acquireGroup: { acquireFile(named: "logic-pro-mcp-virtual-midi-group-ownership.lock") },
+        acquireCreation: { acquireFile(named: "logic-pro-mcp-virtual-midi-ownership.lock") }
     )
-
-    static let groupLockPath = MachineLockDirectory.url
-        .appendingPathComponent("logic-pro-mcp-virtual-midi-group-ownership.lock").path
-    static let creationLockPath = MachineLockDirectory.url
-        .appendingPathComponent("logic-pro-mcp-virtual-midi-ownership.lock").path
 
     private let stateLock = NSLock()
     private var releaseAction: (@Sendable () -> Void)?
@@ -347,7 +342,10 @@ final class VirtualMIDIEndpointOwnershipLock: @unchecked Sendable {
         processGroup.acquire()
     }
 
-    private static func acquireFile(path: String) -> Acquisition {
+    private static func acquireFile(named name: String) -> Acquisition {
+        let path = FileManager.default.temporaryDirectory
+            .appendingPathComponent(name)
+            .path
         let descriptor = open(path, O_CREAT | O_RDWR | O_CLOEXEC, S_IRUSR | S_IWUSR)
         guard descriptor >= 0 else {
             // Without a lock file there is no safe cross-process exclusion, so

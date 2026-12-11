@@ -1,11 +1,15 @@
 import Foundation
 import MachO
 
-/// Directory for the machine-wide goto-position dialog and virtual MIDI ownership locks. A server process uses the shared
+/// Directory for the machine-wide goto-position dialog lock. A server process uses the shared
 /// temporary directory, which is what makes the lock cross-process. A process that has a test
 /// bundle or test framework loaded (XCTest or Swift Testing) gets its own per-process directory, so a hung or
 /// orphaned test run never holds the lock a running server needs. Launch arguments play no part:
 /// a server is a server whatever it was started with.
+///
+/// The virtual MIDI ownership locks stay shared on purpose: they guard real CoreMIDI endpoints,
+/// fake-runtime tests inject their own lock through `VirtualMIDIEndpointRuntime`, and the real
+/// CoreMIDI smoke tests must contend with a running server.
 enum MachineLockDirectory {
     static let url: URL = resolve(isTestProcess: testFrameworkIsLoaded(), processID: getpid())
 
