@@ -267,6 +267,7 @@ extension AccessibilityChannel {
         // insert_verified uses, and report what was read.
         let preInsertWindows = insertEditorWindowBaseline(runtime: runtime)
         let stripName = AXHelpers.getDescription(strip, runtime: runtime.ax)
+        let stripNames = strips.map { AXHelpers.getDescription($0, runtime: runtime.ax) }
         _ = AXHelpers.performAction(targetSlot.element, kAXPressAction, runtime: runtime.ax)
         try? await Task.sleep(for: .milliseconds(250))
         let selection = await selectPlugin(spec, app, configuration, runtime.ax)
@@ -336,12 +337,12 @@ extension AccessibilityChannel {
             // Only now is the requested plug-in confirmed at the requested slot of the retained
             // strip, so only now may the editor it opened be closed. The editor is matched by the
             // REQUESTED plug-in's full name, never by what a slot read back, and only while this
-            // ordinal still names one strip with the same name. Ambiguity leaves it open.
-            if stripStillTheTarget(track: track, name: stripName, runtime: runtime) {
+            // ordinal still names the same strip in an unchanged Mixer strip list.
+            if stripStillTheTarget(track: track, name: stripName, names: stripNames, runtime: runtime) {
                 extras.merge(closeEditorsOpenedByInsert(
                     since: preInsertWindows, pluginID: spec.canonicalName,
                     trackName: stripName, observedPluginName: spec.canonicalName,
-                    targetIsCurrent: { stripStillTheTarget(track: track, name: stripName, runtime: runtime) },
+                    targetIsCurrent: { stripStillTheTarget(track: track, name: stripName, names: stripNames, runtime: runtime) },
                     runtime: runtime
                 )) { $1 }
             } else {
@@ -468,14 +469,19 @@ extension AccessibilityChannel {
 
     /// The live target-stability check of the legacy ordinal model: this ordinal still names a strip
     /// with the captured name, and no other strip carries that name.
+    /// #1713 — strip names are not unique: a new software-instrument track is named after its
+    /// default patch, so a project that already holds one has two strips named "Deluxe Classic"
+    /// (measured, Logic 13.0 ko). The strip is the target while the whole Mixer strip list reads as
+    /// it did at the press: nothing added, removed or reordered, and the ordinal names the strip. The
+    /// AX element cannot be the proof: the first insert on a strip replaces it (measured, ko).
     private static func stripStillTheTarget(
-        track: Int, name: String?, runtime: AXLogicProElements.Runtime
+        track: Int, name: String?, names: [String?], runtime: AXLogicProElements.Runtime
     ) -> Bool {
-        guard let name, let mixer = AXLogicProElements.getMixerArea(runtime: runtime),
-              let strips = AXLogicProElements.mixerChannelStrips(in: mixer, runtime: runtime.ax),
-              track < strips.count else { return false }
-        let names = strips.map { AXHelpers.getDescription($0, runtime: runtime.ax) }
-        return names[track] == name && names.filter { $0 == name }.count == 1
+        guard let name, track < names.count, names[track] == name,
+              let mixer = AXLogicProElements.getMixerArea(runtime: runtime),
+              let strips = AXLogicProElements.mixerChannelStrips(in: mixer, runtime: runtime.ax)
+        else { return false }
+        return strips.map { AXHelpers.getDescription($0, runtime: runtime.ax) } == names
     }
 
     /// The build the trailing row was measured on (Logic Pro 13.0, ko). It is a measured fact, not
