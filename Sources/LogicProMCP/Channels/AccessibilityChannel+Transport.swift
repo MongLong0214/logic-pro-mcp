@@ -1592,14 +1592,14 @@ extension AccessibilityChannel {
     /// cross-process. A test that reaches the lock passes its own path instead, because any holder of
     /// this file -- another checkout's test run, or a running server -- refuses the test's call.
     static var goToPositionDialogExecutionLockPath: String {
-        FileManager.default.temporaryDirectory
+        MachineLockDirectory.url
             .appendingPathComponent("logic-pro-mcp-goto-position-dialog.lock").path
     }
 
     /// Cross-process ownership for the absence → leaf → appearance transition. The advisory POSIX
     /// lock cannot be re-entered by a second MCP server process and the kernel releases it if the
     /// owner exits, so a dead server cannot leave a stale dialog-ownership claim behind.
-    private final class GoToPositionDialogExecutionLock {
+    final class GoToPositionDialogExecutionLock {
         private let fileDescriptor: Int32
 
         private init(fileDescriptor: Int32) {
