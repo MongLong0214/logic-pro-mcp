@@ -434,7 +434,16 @@ struct TransportDispatcher: OperationTraceDispatching {
             "mcu_stop_result": jsonValue(from: mcuStopResult.message),
             "mcu_stop_sent": mcuPressSent(mcuStopResult),
         ]
+        // Let the MCU Stop take effect before the first read, then require motion on a FRESH pair
+        // before pressing the ordinary Stop: a pair that straddles the moment the MCU Stop landed
+        // (14.3 then a parked 14.4) is not motion, and keypad 0 on a stopped transport jumps the
+        // playhead to the start (#1728 review, WIND-STOP-SETTLE).
+        await sleep(windStopSettleNanoseconds)
         var motion = await sampleWindMotion(router: router, cache: cache, sleep: sleep, extras: &extras)
+        if motion == .moving {
+            extras["first_pair"] = "moving"
+            motion = await sampleWindMotion(router: router, cache: cache, sleep: sleep, extras: &extras)
+        }
         if motion == .moving {
             let stopResult = await withWriteBoundaryArmed(traceID) {
                 await router.route(operation: "transport.stop")
@@ -465,8 +474,13 @@ struct TransportDispatcher: OperationTraceDispatching {
         return object["mcu_press_sent"] as? Bool == true
     }
 
-    /// Longest gap the stillness check waits between its two reads.
-    static let windStillnessMaxGapNanoseconds: UInt64 = 2_500_000_000
+    /// Time the MCU Stop gets to take effect before the first read.
+    static let windStopSettleNanoseconds: UInt64 = 300_000_000
+
+    /// Longest gap the stillness check waits between its two reads: one beat and a quarter at
+    /// 15 BPM, as pause uses (`pauseStillnessGapNanoseconds`), so a bar.beat readback resolves
+    /// a beat down to that tempo within the request budget.
+    static let windStillnessMaxGapNanoseconds: UInt64 = 5_000_000_000
 
     /// Two live reads a gap apart. Still needs both stopped with the same readback, and that
     /// readback must resolve motion over the gap: all four bar.beat.division.tick components, or

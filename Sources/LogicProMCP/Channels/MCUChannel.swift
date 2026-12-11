@@ -874,7 +874,10 @@ actor MCUChannel: Channel {
         // a refused release after a sent press may leave the button's action (a wind) running.
         let button = MCUProtocol.transportButton(command)
         let pressSent = await transport.sendReportingStatus(MCUProtocol.encodeButton(button, strip: 0, on: true))
-        let releaseSent = await transport.sendReportingStatus(MCUProtocol.encodeButton(button, strip: 0, on: false))
+        // A refused press sent nothing to release.
+        let releaseSent = pressSent
+            ? await transport.sendReportingStatus(MCUProtocol.encodeButton(button, strip: 0, on: false))
+            : false
         let extras: [String: Any] = ["function": "transport", "command": "\(command)",
                                      "mcu_press_sent": pressSent, "mcu_release_sent": releaseSent]
         guard pressSent, releaseSent else {

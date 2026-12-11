@@ -18,16 +18,21 @@ extension AccessibilityChannel {
         case allRegions = "all_regions"
     }
 
-    /// A region as the duplicate check compares it: its track row and its bar span.
+    /// A region as the duplicate check compares it: its track row, its bar span (whole bars, the
+    /// help text's resolution) and its arrange frame (x and width in points). Bars identify a region
+    /// across reads; the frame is precise enough to tie a copy to its source below a bar.
     struct DuplicateRegionKey: Hashable, Sendable {
         let trackIndex: Int
         let startBar: Int
         let endBar: Int
-        var isRead: Bool { trackIndex >= 0 && startBar > 0 && endBar >= startBar }
-        func shifted(by bars: Int) -> DuplicateRegionKey {
-            DuplicateRegionKey(trackIndex: trackIndex, startBar: startBar + bars, endBar: endBar + bars)
-        }
+        var x: Double = -1
+        var width: Double = -1
+        var isRead: Bool { trackIndex >= 0 && startBar > 0 && endBar >= startBar && x >= 0 && width > 0 }
+        var bars: [Int] { [trackIndex, startBar, endBar] }
     }
+
+    /// Frames from one read agree within this many points.
+    static let duplicateFrameTolerance = 2.0
 
     struct DuplicateObservation: Equatable, Sendable {
         let regions: [DuplicateRegionKey]
@@ -41,38 +46,66 @@ extension AccessibilityChannel {
             self.regions = regions; self.selected = selected; self.complete = complete
         }
 
-        init(from result: RegionEnumerationResult, selected: [SelectedRegionEventListReader.RegionIdentity]) {
-            let regions = result.regions.map { DuplicateRegionKey(trackIndex: $0.info.trackIndex, startBar: $0.info.startBar, endBar: $0.info.endBar) }
-            let selected = selected.map { DuplicateRegionKey(trackIndex: $0.trackIndex, startBar: $0.startBar, endBar: $0.endBar) }
+        init(from result: RegionEnumerationResult, selected: [SelectedRegionEventListReader.RegionIdentity],
+             runtime: AXHelpers.Runtime) {
+            let regions = result.regions.map { entry -> DuplicateRegionKey in
+                let position = AXHelpers.getPosition(entry.item, runtime: runtime)
+                let size = AXHelpers.getSize(entry.item, runtime: runtime)
+                return DuplicateRegionKey(trackIndex: entry.info.trackIndex, startBar: entry.info.startBar,
+                                          endBar: entry.info.endBar,
+                                          x: position.map { Double($0.x) } ?? -1, width: size.map { Double($0.width) } ?? -1)
+            }
+            // The selection reader walks the same regions in the same order; pair each selected
+            // identity with the next region that matches it, so a selected key carries its frame.
+            var keys: [DuplicateRegionKey] = []
+            var cursor = 0
+            for identity in selected {
+                while cursor < result.regions.count {
+                    let info = result.regions[cursor].info
+                    defer { cursor += 1 }
+                    if info.name == identity.name, info.trackIndex == identity.trackIndex,
+                       info.startBar == identity.startBar, info.endBar == identity.endBar {
+                        keys.append(regions[cursor]); break
+                    }
+                }
+            }
             self.init(
                 regions: regions,
-                selected: selected,
-                // An unread track (-1) or span (-1, -1) is not an identity to compare copies by.
-                complete: result.coversWholePopulation && (regions + selected).allSatisfy(\.isRead)
+                selected: keys,
+                // An unread track (-1), span (-1, -1) or frame is not an identity to compare copies by.
+                complete: result.coversWholePopulation && keys.count == selected.count
+                    && (regions + keys).allSatisfy(\.isRead)
             )
         }
     }
 
-    /// What Repeat > Once must add: every region that was there before still there, and exactly one
-    /// new region per repeated source, on the source's track, with the source's span moved to just
-    /// after the selection (the selection's first start to its last end). Nil when the after read
-    /// matches.
+    /// What Repeat > Once must add, judged on frames: every region that was there before is still
+    /// there (same track, bars and frame), and exactly one new region per repeated source, on the
+    /// source's track, with the source's width, at the source's x moved by the selection's width
+    /// (its first left edge to its last right edge: measured 2026-12-11, ko, 13.0, bars 1-2 and
+    /// 2-3 repeated to 3-4 and 4-5). Nothing else may be added. Nil when the after read matches.
     static func duplicateCopyMismatch(pressedWith: DuplicateObservation, after: DuplicateObservation) -> String? {
-        var remaining: [DuplicateRegionKey: Int] = [:]
-        for key in after.regions { remaining[key, default: 0] += 1 }
+        let tolerance = duplicateFrameTolerance
+        func near(_ a: Double, _ b: Double) -> Bool { abs(a - b) <= tolerance }
+        var remaining = after.regions
+        func take(_ matches: (DuplicateRegionKey) -> Bool) -> Bool {
+            guard let i = remaining.firstIndex(where: matches) else { return false }
+            remaining.remove(at: i); return true
+        }
         for key in pressedWith.regions {
-            guard let n = remaining[key], n > 0 else { return "source_region_missing_after_repeat" }
-            remaining[key] = n - 1
+            guard take({ $0.bars == key.bars && near($0.x, key.x) && near($0.width, key.width) }) else {
+                return "source_region_missing_after_repeat"
+            }
         }
-        guard let first = pressedWith.selected.map(\.startBar).min(),
-              let last = pressedWith.selected.map(\.endBar).max() else { return "nothing_was_selected" }
-        let offset = last - first
+        guard let left = pressedWith.selected.map(\.x).min(),
+              let right = pressedWith.selected.map({ $0.x + $0.width }).max() else { return "nothing_was_selected" }
+        let offset = right - left
         for source in pressedWith.selected {
-            let copy = source.shifted(by: offset)
-            guard let n = remaining[copy], n > 0 else { return "copy_not_found_where_repeat_lands" }
-            remaining[copy] = n - 1
+            guard take({ $0.trackIndex == source.trackIndex && near($0.x, source.x + offset) && near($0.width, source.width) }) else {
+                return "copy_not_found_where_repeat_lands"
+            }
         }
-        return remaining.values.contains { $0 > 0 } ? "unexpected_region_added" : nil
+        return remaining.isEmpty ? nil : "unexpected_region_added"
     }
 
     /// The verdict, separated from AX so it can be tested on measured numbers.
@@ -115,17 +148,25 @@ extension AccessibilityChannel {
         // Select All changes the selection only: the same regions must be read on both sides of it,
         // and every one of them selected. Two reads that each claim completeness but disagree on
         // the population prove neither.
-        guard after.regions.sorted(by: Self.keyOrder) == before.regions.sorted(by: Self.keyOrder) else {
+        guard after.regions.map(\.bars).sorted(by: Self.barsOrder) == before.regions.map(\.bars).sorted(by: Self.barsOrder) else {
             return "population_changed_across_select_all"
         }
-        guard after.selected.sorted(by: Self.keyOrder) == after.regions.sorted(by: Self.keyOrder) else {
+        guard after.selected.map(\.bars).sorted(by: Self.barsOrder) == after.regions.map(\.bars).sorted(by: Self.barsOrder) else {
             return "select_all_left_regions_unselected"
         }
         return nil
     }
 
-    private static func keyOrder(_ a: DuplicateRegionKey, _ b: DuplicateRegionKey) -> Bool {
-        (a.trackIndex, a.startBar, a.endBar) < (b.trackIndex, b.startBar, b.endBar)
+    private static func barsOrder(_ a: [Int], _ b: [Int]) -> Bool { a.lexicographicallyPrecedes(b) }
+
+    /// The native press, gated on the request still being live at the moment of the press: the
+    /// server's deadline cancels this task, and a menu open that swallowed the cancellation must
+    /// not be followed by a press (#1728 review, DUP-LATE-PRESS).
+    static func pressIfStillAuthorized(_ item: AXUIElement?, runtime: AXHelpers.Runtime) -> Bool {
+        guard let item, !Task.isCancelled else { return false }
+        let enabled: Bool? = AXHelpers.getAttribute(item, kAXEnabledAttribute as String, runtime: runtime)
+        guard enabled == true, !Task.isCancelled else { return false }
+        return AXHelpers.performAction(item, kAXPressAction, runtime: runtime)
     }
 
     static func defaultDuplicateRegions(
@@ -138,7 +179,7 @@ extension AccessibilityChannel {
         func observe() -> DuplicateObservation? {
             guard case .success(let result) = enumerateRegionItems(runtime: runtime, requiringCompleteTraversal: true),
                   let selection = selectedRegionObservation(from: result, runtime: runtime.ax) else { return nil }
-            return DuplicateObservation(from: result, selected: selection.selected)
+            return DuplicateObservation(from: result, selected: selection.selected, runtime: runtime.ax)
         }
         func refuse(_ error: HonestContract.FailureError, _ hint: String, _ more: [String: Any] = [:]) -> ChannelResult {
             .error(HonestContract.encodeStateC(
@@ -157,12 +198,7 @@ extension AccessibilityChannel {
                   await openMenuAndConfirm(edit, runtime: runtime) else { return nil }
             return edit
         }
-        func pressEnabled(_ item: AXUIElement?) -> Bool {
-            guard let item else { return false }
-            let enabled: Bool? = AXHelpers.getAttribute(item, kAXEnabledAttribute as String, runtime: runtime.ax)
-            guard enabled == true else { return false }
-            return AXHelpers.performAction(item, kAXPressAction, runtime: runtime.ax)
-        }
+        func pressEnabled(_ item: AXUIElement?) -> Bool { pressIfStillAuthorized(item, runtime: runtime.ax) }
 
         _ = ProcessUtils.Runtime.production.activateLogicPro()
         guard let before = observe() else {

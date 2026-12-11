@@ -94,8 +94,8 @@ extension AccessibilityChannel {
         /// and it is dropped from `regions`, so a read with any of these is not a full population.
         var layoutItemsWithUnreadableHelp: Int = 0
 
-        /// #1692: the layout-item walk stopped on an AX read that failed (a child list or a role),
-        /// so a region below it may be missing. Only a caller that asks for a complete walk sees
+        /// #1692: the layout-item walk or the track-rail read stopped on an AX read that failed (a
+        /// child list or a role), so a region or a track row may be missing. Only a caller that asks for a complete walk sees
         /// this; the default best-effort walk cannot tell.
         var layoutTraversalIncomplete: Bool = false
 
@@ -238,7 +238,21 @@ extension AccessibilityChannel {
             ))
         }
 
-        let headers = AXLogicProElements.allTrackHeaders(runtime: runtime)
+        // #1728 review: a population claim reads the rail with the status-preserving reader bound
+        // to this window. The best-effort reader drops a row whose role read failed (a collapsed
+        // stack header, say) and the stack check would then pass on the rows that survived.
+        var railIncomplete = false
+        let headers: [AXUIElement]
+        if requiringCompleteTraversal {
+            if case .read(let rows) = AXLogicProElements.allTrackHeadersVerifiedRead(in: window, runtime: runtime) {
+                headers = rows
+            } else {
+                railIncomplete = true
+                headers = AXLogicProElements.allTrackHeaders(runtime: runtime)
+            }
+        } else {
+            headers = AXLogicProElements.allTrackHeaders(runtime: runtime)
+        }
         let stackVisibilityGaps = headers.filter { header in
             let stack = AXValueExtractors.extractTrackStackState(from: header, runtime: runtime.ax)
             if stack.isStackHeader == false { return false }
@@ -252,7 +266,7 @@ extension AccessibilityChannel {
 
         // #1692: a population claim walks with every child-list and role read checked. A failed
         // read is not an absent subtree, so the walk then counts as incomplete.
-        var layoutTraversalIncomplete = false
+        var layoutTraversalIncomplete = railIncomplete
         let items: [AXUIElement]
         if requiringCompleteTraversal {
             switch AXHelpers.censusDescendantResult(
