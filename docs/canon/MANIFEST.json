@@ -100,7 +100,7 @@
     "index/nib.tsv": "cfa538478c6a0197d838e2629612e14ec1706fd42e09252351619754c7b2d59c",
     "index/nib.values.tsv": "81c2945e23ef803ec6c80a4b3b1dab6f4d4d7f16554dc07956accb89e667190f",
     "index/niblabels.tsv": "251168083f649fd298772378849247cf221a639aec6401e20978049c1cef2748",
-    "index/niblabels.values.tsv": "7b93757041e6ae16debd39fa5520c52286632f17ad8df89a6fccf520d450e865",
+    "index/niblabels.values.tsv": "15930417ff5fb587a52c45123f553124e06c2c73175fbd4062522662ffff3398",
     "index/nibstrings.tsv": "df904b8e1c3af6a214b56855087b56178d9ad8f93957c0243ac290dc042a3719",
     "index/nibstrings.values.tsv": "9503f7bbc1361064fd5a312e8534feb0d63295adfcbbdfbc9459abc756054e20",
     "index/plugin_names.tsv": "f6d22385cbe42b4e2736a1dbb2637ad10ee67b8bce79578969a473ccc3b6ec93",
@@ -110,11 +110,11 @@
     "index/quickhelp.tsv": "c7137fa138879937177d7a89744a05e3de1156887d4e51a931cafa9744e23782",
     "index/quickhelp.values.tsv": "18da060c54573058ee84930f8ab38360416a74863f07ba27ce73aa6b2ad3cd79",
     "index/strings.tsv": "ea7e5b0d6e91a9b8063e5111a0f82a7ffb1281eb0350e1e93bc0e9a8e8f1854f",
-    "index/strings.values.tsv": "5be978a91f8844c837ceb23d183f04461bab6496f7737a51d38d80904d3bf6f9",
+    "index/strings.values.tsv": "78ba6561bf213d97da473c6833205e345ce6626cba613ba10a3b9e4df490b9e7",
     "index/stringsdict.tsv": "538081502dfdd84fb916e331a08b1682b64807cdbc2adbfe6faf9c70a983a511",
     "index/stringsdict.values.tsv": "81c2945e23ef803ec6c80a4b3b1dab6f4d4d7f16554dc07956accb89e667190f",
     "ledger/casefold.tsv": "e8894a1bff460957ff086118993372c23eeca8119e1d06a6e7445ddde112439e",
-    "ledger/presence.tsv": "96e548c13006f7a4571b4973d2793e5d951d82065e0f928db4e830328c7fcdc5"
+    "ledger/presence.tsv": "209364152374b2f46ca6d08114761fd24fbc02265cff6e174073522a86f457d4"
   },
   "extractor_version": 3,
   "ledger_casefold_entries": {
@@ -173,7 +173,7 @@
       "it": 82,
       "ja": 103,
       "ko": 105,
-      "pt": 79,
+      "pt": 82,
       "zh_CN": 94,
       "zh_TW": 89
     },
@@ -207,7 +207,7 @@
       "it": 834,
       "ja": 819,
       "ko": 845,
-      "pt": 849,
+      "pt": 857,
       "zh_CN": 788,
       "zh_TW": 795
     }
@@ -299,7 +299,7 @@
         "zh_TW": 9.9884e-08
       },
       "cited_rows": 39,
-      "cited_values": 471,
+      "cited_values": 474,
       "corpus_digest": "402519289fbb19a58559bbda67650fbebd24b33b2dc9b67901feb85dac0e7d01",
       "english_equal_rows_in_translated_units": {
         "de": 174,
@@ -846,7 +846,7 @@
         "zh_TW": 1.1653407e-05
       },
       "cited_rows": 7806,
-      "cited_values": 4998,
+      "cited_values": 5009,
       "corpus_digest": "be163333a326c4ef3d9e1b4923e399cc1fcf01fd04652a26f3b849a6d8a7c641",
       "english_equal_rows_in_translated_units": {
         "de": 4748,
