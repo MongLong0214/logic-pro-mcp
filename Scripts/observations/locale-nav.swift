@@ -108,6 +108,9 @@ let ax = AXUIElementCreateApplication(app.processIdentifier)
 func windowSet() -> [WindowKey] {
     var keys: [WindowKey] = []
     for w in (attr(ax, kAXWindowsAttribute as String) as? [AXUIElement]) ?? [] {
+        // A hover tooltip is listed as a window and comes and goes with the pointer, not with the step
+        // (ko-KR import_midi_file, 2026-12-12: before had an AXHelpTag, after did not).
+        if role(w) == "AXHelpTag" { continue }
         keys.append(WindowKey(role: role(w), subrole: str(w, kAXSubroleAttribute as String) ?? "",
                               title: str(w, kAXTitleAttribute as String) ?? ""))
         for k in kids(w) where role(k) == "AXSheet" {
@@ -121,7 +124,7 @@ func windowSet() -> [WindowKey] {
 /// The open surfaces: every window, and every sheet on one, as AX elements.
 func surfaces() -> [(AXUIElement, WindowKey)] {
     var found: [(AXUIElement, WindowKey)] = []
-    for w in (attr(ax, kAXWindowsAttribute as String) as? [AXUIElement]) ?? [] {
+    for w in (attr(ax, kAXWindowsAttribute as String) as? [AXUIElement]) ?? [] where role(w) != "AXHelpTag" {
         found.append((w, WindowKey(role: role(w), subrole: str(w, kAXSubroleAttribute as String) ?? "",
                                    title: str(w, kAXTitleAttribute as String) ?? "")))
         for k in kids(w) where role(k) == "AXSheet" {
