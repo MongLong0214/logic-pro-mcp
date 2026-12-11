@@ -1403,14 +1403,16 @@ enum AXLocalePolicy {
     )
 
     /// The Mixer strip switch that opens and closes a track stack (#1687), by AXDescription. Read
-    /// live on Logic 13.0 (7801) ko-KR 2026-12-08: `Track Stack`, untranslated; Italian and
-    /// Traditional Chinese are the two languages where Apple's row is translated.
+    /// live on Logic 13.0 (7801) ko-KR 2026-12-08: `Track Stack`. de-DE draws `Spurstapel`
+    /// (read live 2026-12-11), which is the value of MAMixer's lowercase `track stack` row, not of
+    /// `Track Stack`; both rows are carried (matching is case-insensitive).
     static let mixerTrackStackSwitch = LabelSet(
         canonical: "Track Stack",
-        variants: ["Pila di tracce", "音軌堆疊"],
+        variants: ["Pila di tracce", "音軌堆疊", "Spurstapel"],
         rationale: "Mixer strip AXSwitch description, derived from the row Apple keys it under so every language "
             + "Logic ships is covered. Checked offline by Scripts/check-labelsets-are-derived.py.",
-        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Track%20Stack#value"
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Track%20Stack#value",
+        alsoDerivedFrom: ["logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/track%20stack#value"]
     )
 
     static let markerEditToggle = LabelSet(

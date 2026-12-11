@@ -307,4 +307,11 @@ import Testing
         #expect(AXLocalePolicy.createTrackStackMenuItem.matches("Spurstapel erzeugen \u{2026}"))
         #expect(AXLocalePolicy.createTrackStackMenuItem.matches("Spurstapel erzeugen\u{00A0}\u{2026}"))
     }
+
+    /// de-DE Logic 13.0 (7801), read live 2026-12-11 (bugs/1687 m6): a summing stack's Mixer strip
+    /// carries `AXButton` description `Spurstapel`, value `ein`.
+    @Test func germanMixerTrackStackSwitchMatches() {
+        #expect(AXLocalePolicy.mixerTrackStackSwitch.matches("Spurstapel"))
+        #expect(AXLocalePolicy.mixerTrackStackSwitch.matches("Track Stack"))
+    }
 }
