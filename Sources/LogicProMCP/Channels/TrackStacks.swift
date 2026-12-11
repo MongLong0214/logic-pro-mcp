@@ -762,22 +762,3 @@ extension AccessibilityChannel {
         }
     }
 }
-
-extension TrackStackEngine {
-    /// Set `stackKind` on every stack main track of a rail read (logic://tracks). Reads only the
-    /// headers' child roles; nothing is actuated.
-    static func annotateKinds(_ states: inout [TrackState], headers: [AXUIElement], runtime: AXHelpers.Runtime) {
-        guard states.count == headers.count, states.contains(where: { $0.isStackHeader == true }) else { return }
-        var rows: [TrackStackRow] = []
-        for (state, header) in zip(states, headers) {
-            guard case .success(let children) = AXHelpers.childrenResult(header, runtime: runtime) else { return }
-            let roles = children.map { AXHelpers.getRole($0, runtime: runtime) }
-            var row = TrackStackRow(name: state.name, isStackHeader: state.isStackHeader,
-                                    checkBoxes: roles.filter { $0 == (kAXCheckBoxRole as String) }.count,
-                                    sliders: roles.filter { $0 == (kAXSliderRole as String) }.count)
-            row.controlsReadable = !roles.contains(nil)
-            rows.append(row)
-        }
-        for index in states.indices { states[index].stackKind = kind(of: rows[index], among: rows)?.rawValue }
-    }
-}
