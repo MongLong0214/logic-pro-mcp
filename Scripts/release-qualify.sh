@@ -132,7 +132,7 @@ if [ ! -x .build/debug/LogicProMCP ]; then
 fi
 run_live_lane debug
 # Real-CoreMIDI smoke tests take the shared virtual MIDI ownership locks, so hosted and dev runs
-# skip them; they run here, on the real Mac, between live lanes when no server holds the locks.
+# leave them out; they run here, on the real Mac, between live lanes when no server holds the locks.
 LPM_REAL_COREMIDI=1 swift test ${LPM_SWIFT_TEST_BUILD_FLAGS:-} --no-parallel --filter \
     'testMIDIEngineProductionRuntimeStartStopSmoke|testCoreMIDIAvailabilityProbeAnswersForItselfRatherThanExcusingAnything|testMIDIPortManagerProductionRuntimeSmokeCreatesAndStopsPorts|testProductionKeyCmdTransportDefaultPacketSinkSmoke'
 # The logic_host tests need Logic installed, not Logic driven, so they carry no
