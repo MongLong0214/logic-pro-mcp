@@ -21,6 +21,10 @@ extension AccessibilityChannel {
         before: [InsertSlotSnapshot], after: [InsertSlotSnapshot]?, slot: Int
     ) -> RemoveChainOutcome {
         guard let after, before.allSatisfy(\.proves), after.allSatisfy(\.proves) else { return .unreadable }
+        // A row that does not read back is unknown, not empty: every occupied row of the baseline
+        // and the target itself must be present in the after-read (review 1618-CHAIN).
+        let lastNeeded = max(slot, before.lastIndex(where: { $0.status != .empty }) ?? slot)
+        guard lastNeeded < after.count else { return .unreadable }
         let empty = InsertSlotSnapshot(status: .empty, name: nil)
         func row(_ chain: [InsertSlotSnapshot], _ index: Int) -> InsertSlotSnapshot {
             index < chain.count ? chain[index] : empty
@@ -100,6 +104,10 @@ extension AccessibilityChannel {
             return refuse(.elementNotFound, "the strip's insert slots did not read or could not be classified")
         }
         let baseline = slots.map(InsertSlotSnapshot.init)
+        guard baseline.allSatisfy(\.proves) else {
+            return refuse(.elementNotFound, "a plug-in on this strip did not read, so the chain after the "
+                + "removal could not be shown unchanged")
+        }
         base["slots_before"] = slots.map { $0.name.map { $0 as Any } ?? NSNull() }
         guard slotIndex < slots.count else {
             return refuse(.elementNotFound, "plugin slot out of range for visible mixer strip",
@@ -118,6 +126,15 @@ extension AccessibilityChannel {
         guard let menuButton = pluginSlotMenuButton(in: target.element, runtime: runtime.ax) else {
             return refuse(.elementNotFound, "the slot has no single control that opens its plug-in menu")
         }
+        // A plug-in menu already open belongs to some other control; pressing its No Plug-in would
+        // empty a slot this call never named (review 1618-MENU).
+        if let app = AXLogicProElements.appRoot(runtime: runtime),
+           findAudioPluginRootMenu(in: app, runtime: runtime.ax) != nil {
+            return refuse(.unsupportedState, "a plug-in menu is already open, so the menu this call "
+                + "opens could not be told apart from it")
+        }
+        let stripName = AXHelpers.getDescription(strip, runtime: runtime.ax)
+        let stripNames = enumeration.strips.map { AXHelpers.getDescription($0, runtime: runtime.ax) }
         // Measured live (Logic 13.0, ko): AXShowMenu on this control reports failure while the menu
         // it opened stays on screen, so its return value cannot say whether a menu is open. The
         // menu itself is looked for, and anything left open is cleaned up on refusal.
@@ -143,6 +160,13 @@ extension AccessibilityChannel {
             if outcome == .removed { break }
             try? await Task.sleep(for: .milliseconds(100))
         } while Date() < deadline
+        // The readback is by ordinal; it speaks for the target only while the Mixer strip list reads
+        // as it did at the press (review 1618-TARGET).
+        if outcome == .removed,
+           !stripStillTheTarget(track: track, name: stripName, names: stripNames, runtime: runtime) {
+            outcome = .unreadable
+            base["chain_change_reason"] = "target_not_stable"
+        }
         var extras = base
         extras["removed_plugin_name"] = observedName
         extras["verify_source"] = "ax_plugin_slot"
@@ -157,6 +181,12 @@ extension AccessibilityChannel {
                     "tool": "logic_mixer", "command": "insert_plugin",
                     "params": ["track": track, "slot": slotIndex, "plugin_name": spec.canonicalName,
                                "confirmed": true] as [String: Any],
+                    // A slot read shows the plug-in's name only: its channel configuration, settings
+                    // and bypass are not recovered, so replaying this restores identity and slot
+                    // alone (review 1618-RESTORE). A strip offering several configurations may
+                    // refuse it until `configuration` is added.
+                    "restores": ["plugin_identity", "slot"],
+                    "not_restored": ["channel_configuration", "settings", "bypass"],
                 ] as [String: Any]
             } else {
                 extras["inverse"] = NSNull()

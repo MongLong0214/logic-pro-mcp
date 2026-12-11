@@ -224,6 +224,8 @@ struct Issue1618InsertReviewTests {
         #expect(r["state"] as? String == "A")
         #expect(r["post_insert_editor_cleanup_reason"] as? String == "target_not_stable")
         #expect(try !flag(r, "post_insert_editor_cleanup_observed"))
+        // #1618 review: no executable inverse for a strip that is no longer the one pressed.
+        #expect(r["inverse"] == nil)
     }
 
     @Test func aWrongPluginAtTheTargetWithANoOpUndoIsNotARestoredChain() async throws {
@@ -384,4 +386,54 @@ struct Issue1618InsertReviewTests {
         #expect(inverse["command"] as? String == "remove_plugin")
         #expect((inverse["params"] as? [String: Any])?["slot"] as? Int == 3)
     }
+
+    // MARK: review round 1 (1618-CHAIN, 1618-MENU)
+
+    @Test func aRowThatVanishedFromTheReadbackIsNotAVerifiedEmptySlot() async {
+        let f = Fixture(rows: [.occupied("Channel EQ"), .occupied("Compressor")])
+        let r = await remove(f, slot: 1, expected: "Compressor", pressing: [.occupied("Channel EQ")])
+        #expect(r["state"] as? String == "B")
+        let g = Fixture(rows: [.occupied("Channel EQ"), .occupied("Compressor")])
+        let s = await remove(g, slot: 0, expected: "Channel EQ", pressing: [.empty])
+        #expect(s["state"] as? String == "B")
+    }
+
+    @Test func anUnreadableNeighbourIsRefusedBeforeAnyPress() async throws {
+        let f = Fixture(rows: [.occupied("Channel EQ"), .unreadable])
+        let r = await remove(f, slot: 0, expected: "Channel EQ", pressing: [.empty, .unreadable])
+        #expect(r["state"] as? String == "C")
+        let attempted = try #require(r["write_attempted"] as? Bool)
+        #expect(!attempted)
+        #expect(f.b.actionCalls.isEmpty)
+    }
+
+    @Test func aPluginMenuAlreadyOpenIsRefusedBeforeAnyPress() async throws {
+        let f = Fixture(rows: three)
+        // A foreign plug-in menu, recognised by the real reader: Audio Units, Utility and a stock
+        // category with its submenu path.
+        let app = f.b.element(900), window = f.b.element(901), menu = f.b.element(8000)
+        let category = try #require(AccessibilityChannel.pluginInsertSpec(named: "Compressor")?.menuPaths
+            .first { $0.count > 2 }?.first)
+        var items: [AXUIElement] = []
+        for (offset, title) in ["No Plug-in", category, "Utility", "Audio Units"].enumerated() {
+            let item = f.b.element(8001 + offset)
+            f.b.setAttribute(item, kAXRoleAttribute as String, kAXMenuItemRole as String)
+            f.b.setAttribute(item, kAXTitleAttribute as String, title)
+            items.append(item)
+        }
+        f.b.setAttribute(menu, kAXRoleAttribute as String, kAXMenuRole as String)
+        f.b.setChildren(menu, items)
+        f.b.setChildren(app, [window, menu])
+        let opened = Opened()
+        let result = await AccessibilityChannel.defaultRemovePlugin(
+            params: ["track": "0", "slot": "1", "plugin_name": "DeEsser 2"], runtime: f.runtime,
+            openMenu: { _, _ in opened.count += 1; return true },
+            readbackTimeoutMs: 50)
+        let r = (try? JSONSerialization.jsonObject(with: Data(result.message.utf8))) as? [String: Any] ?? [:]
+        #expect(r["state"] as? String == "C")
+        #expect(opened.count == 0)
+        #expect(f.b.actionCalls.isEmpty)
+    }
+
+    final class Opened: @unchecked Sendable { var count = 0 }
 }
