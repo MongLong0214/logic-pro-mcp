@@ -942,6 +942,7 @@
         "projectPickerWindow",
         "recordArmKeyCommandName",
         "regionBarsSentence",
+        "regionHelpKeyword",
         "saveConfirmationButton",
         "savePanelWindowTitle",
         "sendLevelKnobHelpKeyword",
@@ -977,16 +978,10 @@
         "automationModeTouch",
         "automationModeTrim",
         "automationModeWrite",
-        "bounceAddToProjectSetting",
-        "bounceBitDepthLabel",
-        "bounceFileTypeAiff",
         "bounceFileTypeCaf",
-        "bounceFileTypeLabel",
-        "bounceFileTypeWave",
         "bounceNormalizeSetting",
         "bounceOfflineSetting",
         "bounceRealtimeSetting",
-        "bounceSampleRateLabel",
         "bounceUncompressedDestination",
         "cancelButton",
         "controlBarMixerToggle",
@@ -1914,7 +1909,7 @@
         "bounceFileTypeCaf",
         "bounceUncompressedDestination"
       ],
-      "reason": "zh-CN re-read on the declared Logic: readings measured or held by locale_campaign.py"
+      "reason": "zh-TW re-read on the declared Logic: readings measured or held by locale_campaign.py"
     },
     "cells_not_measured_on_current_version.en-US": {
       "date": "2026-12-12",
@@ -1923,7 +1918,7 @@
         "bounceUncompressedDestination",
         "mixerStripNameField"
       ],
-      "reason": "zh-CN re-read on the declared Logic: readings measured or held by locale_campaign.py"
+      "reason": "zh-TW re-read on the declared Logic: readings measured or held by locale_campaign.py"
     },
     "cells_not_measured_on_current_version.es-ES": {
       "date": "2026-12-12",
@@ -1931,7 +1926,7 @@
         "bounceFileTypeCaf",
         "bounceUncompressedDestination"
       ],
-      "reason": "zh-CN re-read on the declared Logic: readings measured or held by locale_campaign.py"
+      "reason": "zh-TW re-read on the declared Logic: readings measured or held by locale_campaign.py"
     },
     "cells_not_measured_on_current_version.fr-FR": {
       "date": "2026-12-12",
@@ -1939,7 +1934,7 @@
         "bounceFileTypeCaf",
         "bounceUncompressedDestination"
       ],
-      "reason": "zh-CN re-read on the declared Logic: readings measured or held by locale_campaign.py"
+      "reason": "zh-TW re-read on the declared Logic: readings measured or held by locale_campaign.py"
     },
     "cells_not_measured_on_current_version.it-IT": {
       "date": "2026-12-12",
@@ -1950,7 +1945,7 @@
         "bounceSampleRateLabel",
         "bounceUncompressedDestination"
       ],
-      "reason": "zh-CN re-read on the declared Logic: readings measured or held by locale_campaign.py"
+      "reason": "zh-TW re-read on the declared Logic: readings measured or held by locale_campaign.py"
     },
     "cells_not_measured_on_current_version.ja-JP": {
       "date": "2026-12-12",
@@ -1958,7 +1953,7 @@
         "bounceFileTypeCaf",
         "bounceUncompressedDestination"
       ],
-      "reason": "zh-CN re-read on the declared Logic: readings measured or held by locale_campaign.py"
+      "reason": "zh-TW re-read on the declared Logic: readings measured or held by locale_campaign.py"
     },
     "cells_not_measured_on_current_version.ko-KR": {
       "date": "2026-12-12",
@@ -1971,7 +1966,7 @@
         "showMixerMenuItem",
         "stepInputKeyboardWindowTitle"
       ],
-      "reason": "zh-CN re-read on the declared Logic: readings measured or held by locale_campaign.py"
+      "reason": "zh-TW re-read on the declared Logic: readings measured or held by locale_campaign.py"
     },
     "cells_not_measured_on_current_version.pt-BR": {
       "date": "2026-12-12",
@@ -1979,7 +1974,7 @@
         "bounceFileTypeCaf",
         "bounceUncompressedDestination"
       ],
-      "reason": "zh-CN re-read on the declared Logic: readings measured or held by locale_campaign.py"
+      "reason": "zh-TW re-read on the declared Logic: readings measured or held by locale_campaign.py"
     },
     "cells_not_measured_on_current_version.zh-CN": {
       "date": "2026-12-12",
@@ -1987,21 +1982,15 @@
         "bounceFileTypeCaf",
         "bounceUncompressedDestination"
       ],
-      "reason": "zh-CN re-read on the declared Logic: readings measured or held by locale_campaign.py"
+      "reason": "zh-TW re-read on the declared Logic: readings measured or held by locale_campaign.py"
     },
     "cells_not_measured_on_current_version.zh-TW": {
       "date": "2026-12-12",
       "members": [
-        "bounceAddToProjectSetting",
-        "bounceBitDepthLabel",
-        "bounceFileTypeAiff",
         "bounceFileTypeCaf",
-        "bounceFileTypeLabel",
-        "bounceFileTypeWave",
-        "bounceSampleRateLabel",
         "bounceUncompressedDestination"
       ],
-      "reason": "zh-CN re-read on the declared Logic: readings measured or held by locale_campaign.py"
+      "reason": "zh-TW re-read on the declared Logic: readings measured or held by locale_campaign.py"
     },
     "label_readings_from_a_superseded_build": {
       "date": "2026-11-17",
@@ -2495,7 +2484,7 @@
       "members": [
         "ko-KR→editor.step"
       ],
-      "reason": "zh-CN re-read on the declared Logic: readings measured or held by locale_campaign.py"
+      "reason": "zh-TW re-read on the declared Logic: readings measured or held by locale_campaign.py"
     },
     "undocumented_variants": {
       "date": "2026-11-17",
