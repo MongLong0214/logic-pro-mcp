@@ -85,6 +85,8 @@ extension ChannelRouter {
         // the full order before and after the measured menu action; no fallback
         // may substitute a different reorder semantics.
         "track.sort_verified":        [.accessibility],
+        // #1687: stack read/create/flatten/members, Mixer + Track menu only, every write read back.
+        "track.stack":                [.accessibility],
         // AX first: reads current checkbox state and only presses when it
         // differs from desired — idempotent. MCU is the fallback, and its Mute / Solo / Rec
         // buttons TOGGLE on a press, so the MCU handler reads the same track-header state

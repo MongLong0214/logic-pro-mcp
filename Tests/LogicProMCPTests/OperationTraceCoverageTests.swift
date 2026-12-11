@@ -238,7 +238,7 @@ private let operationTraceCensusInternalWriteRoutes: Set<String> = [
     "region.move_to_playhead",
     "track.create_audio", "track.create_drummer", "track.create_external_midi", "track.create_instrument",
     "track.rename", "track.select", "track.set_arm", "track.set_automation", "track.set_instrument",
-    "track.set_mute", "track.set_solo", "track.sort_verified",
+    "track.set_mute", "track.set_solo", "track.sort_verified", "track.stack",
     "transport.resume",
     "view.toggle_mixer",
 ]

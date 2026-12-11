@@ -235,6 +235,7 @@ struct OperationCatalogTests {
         .tracksArm: ["enabled"],
         .tracksRecordSequence: ["bar", "notes", "target_expected_name", "target_track", "tempo"],
         .tracksSortVerified: ["confirmed", "criterion", "expected_order"],
+        .tracksStack: ["action", "indices", "kind", "member_index", "member_position", "stack_index"],
         .tracksSetAutomation: ["mode"],
         .tracksSetInstrument: ["category", "path", "preset"],
         .tracksScanLibrary: ["mode"],

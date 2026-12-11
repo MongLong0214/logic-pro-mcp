@@ -142,12 +142,16 @@ struct TrackState: Sendable, Codable, Identifiable {
     /// headers with the arrow's value tracking 0 -> 1 -> 0 and this field following it, so this is
     /// a readback, not an inference.
     var stackCollapsed: Bool?
+    /// `folder` or `summing` on a stack's main track, from its header's channel controls (#1687,
+    /// `TrackStackEngine.kind`). `nil` on other rows and when the kind is not readable.
+    var stackKind: String?
 
     enum CodingKeys: String, CodingKey {
         case id, name, type, isMuted, isSoloed, isArmed, isInputMonitoring, isSelected
         case volume, pan, automationMode, color, placeholder
         case isStackHeader = "is_stack_header"
         case stackCollapsed = "stack_collapsed"
+        case stackKind = "stack_kind"
     }
 }
 
@@ -169,6 +173,7 @@ extension TrackState {
         color = try container.decodeIfPresent(String.self, forKey: .color)
         isStackHeader = try container.decodeIfPresent(Bool.self, forKey: .isStackHeader)
         stackCollapsed = try container.decodeIfPresent(Bool.self, forKey: .stackCollapsed)
+        stackKind = try container.decodeIfPresent(String.self, forKey: .stackKind)
         placeholder = try container.decodeIfPresent(Bool.self, forKey: .placeholder)
         liveIdentityBacked = false
     }

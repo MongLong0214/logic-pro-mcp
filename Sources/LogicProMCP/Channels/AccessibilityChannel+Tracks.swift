@@ -93,6 +93,7 @@ extension AccessibilityChannel {
             }
             states.append(state)
         }
+        TrackStackEngine.annotateKinds(&states, headers: headers, runtime: runtime.ax)
         return (states, false)
     }
 

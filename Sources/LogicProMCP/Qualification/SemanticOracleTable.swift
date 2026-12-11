@@ -303,6 +303,12 @@ enum SemanticOracleTable {
     /// mutating spec, is DISJOINT from the covered set, and carries a reason —
     /// so the uncovered complement is never fully implicit.
     static let structurallyUnverifiedMutatingOperationIDs: [OperationID: String] = [
+        .tracksStack:
+            // #1687. Every write re-reads stack membership itself, by toggling each stack's Mixer
+            // disclosure; no logic:// resource publishes membership, so an independent oracle has
+            // nothing to compare it with.
+            "stack membership is readable only through the operation's own disclosure-toggle read; "
+            + "no independent logic:// resource publishes it, so it cannot earn semantic qualification credit",
         .systemSetupMIDIKeyCommands:
             "the public surface is check-only and drives Logic's Key Commands UI, but its exact-row "
             + "inspection is the operation's own evidence; no independent logic:// resource publishes "
