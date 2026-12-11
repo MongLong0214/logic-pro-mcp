@@ -1,6 +1,6 @@
 {
-  "id": "2026-11-20-de-DE-arrange-regions-census",
-  "date": "2026-11-20",
+  "id": "2026-12-12-de-DE-arrange-regions-census",
+  "date": "2026-12-12",
   "schema": 3,
   "subject": "Every string the arrange.regions surface exposes to AX in de-DE",
   "question": "What labels does Logic show on arrange.regions in de-DE, and on which elements?",
@@ -10,7 +10,7 @@
   "host": {"app": "Logic Pro", "build": "7801", "locale": "de-DE", "os": "macOS 26.3 (25D125)", "version": "13.0"},
   "reverify": {"kind": "script", "command": "Scripts/observations/locale-census.sh de-DE", "expected": "a census in de-DE whose arrange.regions rows carry the same 20 distinct strings; a differing set means Logic's labels moved and every provenance citing this record wants re-reading", "cost": "~1 min with Logic open on the fixture project in that locale"},
   "depends": ["Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift"],
-  "evidence": ["evidence/2026-11-20-de-DE-navigation-free.census.jsonl"],
+  "evidence": ["evidence/2026-12-12-de-DE-navigation-free.census.jsonl"],
   "method": "Read, never actuated. The menu bar and every menu were walked without opening them; the main window was walked to depth 8. Each element with any string became one row of the evidence file; rows were assigned to this surface by what their path or help text passes through, and rows no rule could place are counted in limits rather than filed.",
   "observations": [
     {"what": "rows on arrange.regions", "rows": 16, "distinct_strings": 20, "distinct_identifiers": 0},
