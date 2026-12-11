@@ -32,6 +32,7 @@ struct Issue1688OrganizePlanTests {
         #expect(SessionOrganizePlanner.cleanName("Kick  In.AIFF") == "Kick In")
         #expect(SessionOrganizePlanner.cleanName("v1.2") == "v1.2")
         #expect(SessionOrganizePlanner.cleanName(".wav") == ".wav")
+        #expect(SessionOrganizePlanner.cleanName("Lead_Vox.WAV ") == "Lead Vox")
     }
 
     @Test("plan lists rename, color and move with target_ref; preserved tracks get no steps")
@@ -40,7 +41,7 @@ struct Issue1688OrganizePlanTests {
             input(0, "Audio 1"),
             input(1, "Lead_Vox.wav"),
             input(2, "Kick"),
-            input(3, "Stack", stack: true),
+            input(3, "Aux 1", .aux),
             input(4, "Stereo Out", .master),
             input(5, "Pad", .softwareInstrument),
             input(6, "Mystery", ref: nil).withoutRef(),
@@ -65,9 +66,8 @@ struct Issue1688OrganizePlanTests {
         #expect(Set(colors.compactMap { $0["target_ref"] as? String }) == ["trk_0", "trk_1", "trk_2", "trk_5"])
         #expect(colors.allSatisfy { $0["executable"] as? Bool == false })
         // Order: vocals (trk_1), drums (trk_2), synths (trk_5), fx (trk_0).
-        let moves = steps.filter { $0["kind"] as? String == "move" }
-        let moved = Dictionary(uniqueKeysWithValues: moves.map { ($0["target_ref"] as! String, $0["to_position"] as! Int) })
-        #expect(moved == ["trk_1": 0, "trk_2": 1, "trk_5": 2, "trk_0": 3])
+        #expect(replay(["trk_0", "trk_1", "trk_2", "trk_5"], steps) == ["trk_1", "trk_2", "trk_5", "trk_0"])
+        #expect(plan["planned_order"] as? [String] == ["trk_1", "trk_2", "trk_5", "trk_0"])
         #expect(!steps.contains { ["trk_3", "trk_4"].contains($0["target_ref"] as? String) })
         #expect(JSONSerialization.isValidJSONObject(plan))
     }
@@ -80,6 +80,50 @@ struct Issue1688OrganizePlanTests {
         #expect(!steps.contains { $0["kind"] as? String == "move" })
         #expect(plan["unclassified_count"] as? Int == 1)
         #expect(plan["unclassified_ratio"] as? Double == 0.5)
+    }
+
+    private func replay(_ start: [String], _ steps: [[String: Any]]) -> [String] {
+        var order = start
+        for step in steps where step["kind"] as? String == "move" {
+            let ref = step["target_ref"] as! String
+            order.remove(at: order.firstIndex(of: ref)!)
+            order.insert(ref, at: step["to_position"] as! Int)
+        }
+        return order
+    }
+
+    @Test("replaying the emitted moves yields the planned order; unclassified tracks stay put")
+    func moveReplay() {
+        let names = ["Guitar", "Audio 14", "Kick", "Vox", "Bass"]
+        let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: nil,
+            inputs: names.enumerated().map { input($0.offset, $0.element) }, overrides: [])
+        let steps = plan["steps"] as? [[String: Any]] ?? []
+        let start = names.indices.map { "trk_\($0)" }
+        // vocals, drums, bass, guitars fill positions 0,2,3,4; "Audio 14" keeps position 1.
+        #expect(replay(start, steps) == ["trk_3", "trk_1", "trk_2", "trk_4", "trk_0"])
+        #expect(plan["planned_order"] as? [String] == ["trk_3", "trk_1", "trk_2", "trk_4", "trk_0"])
+    }
+
+    @Test("a stack header or unread stack state withholds every move")
+    func stacksWithholdMoves() {
+        for stack in [true, nil] as [Bool?] {
+            let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: nil,
+                inputs: [input(0, "Bass"), input(1, "Vox"), input(2, "Group", stack: stack)], overrides: [])
+            let steps = plan["steps"] as? [[String: Any]] ?? []
+            #expect(!steps.contains { $0["kind"] as? String == "move" })
+            #expect(plan["moves_withheld"] is String)
+        }
+    }
+
+    @Test("a rename the writer would refuse is not executable")
+    func refusedRename() throws {
+        let long = String(repeating: "가", count: 171)
+        let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: nil, inputs: [input(0, "Vox")],
+            overrides: [.init(targetRef: "trk_0", group: nil, name: long)])
+        let steps = try #require(plan["steps"] as? [[String: Any]])
+        let rename = try #require(steps.first { $0["kind"] as? String == "rename" })
+        let executable = try #require(rename["executable"] as? Bool)
+        #expect(!executable)
     }
 
     @Test("overrides are parsed strictly")

@@ -100,7 +100,7 @@ enum SessionOrganizePlanner {
 
     /// Strips an audio file extension, turns underscores into spaces and collapses whitespace.
     static func cleanName(_ name: String) -> String {
-        var result = name
+        var result = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if let dot = result.lastIndex(of: "."),
            strippedExtensions.contains(result[result.index(after: dot)...].lowercased()),
            dot != result.startIndex {
@@ -152,11 +152,19 @@ enum SessionOrganizePlanner {
             ])
             let newName = override?.name ?? cleanName(input.name)
             if !newName.isEmpty, newName != input.name {
-                steps.append([
+                var step: [String: Any] = [
                     "kind": "rename", "target_ref": ref, "from": input.name, "to": newName,
-                    "executable": true, "via": "logic_tracks rename {target_ref, name}",
+                    "via": "logic_tracks rename {target_ref, name}",
                     "signal": override?.name != nil ? "override" : "name_cleanup",
-                ])
+                ]
+                // The same check the rename writer applies, so an executable step is one it accepts.
+                if TrackDispatcher.renameNameFailure(newName) == nil {
+                    step["executable"] = true
+                } else {
+                    step["executable"] = false
+                    step["reason"] = "the rename writer refuses this name (length, UTF-8 bytes or characters)"
+                }
+                steps.append(step)
             }
             if let color = groupColor[classification.group] {
                 steps.append([
@@ -166,19 +174,39 @@ enum SessionOrganizePlanner {
                 ])
             }
         }
-        // Stable sort by group order. "other" goes last and keeps its relative order.
+        // Moves. Unclassified tracks and the "other" group keep their positions; classified
+        // tracks fill the remaining positions in group order (stable). Each move is computed
+        // against the order the previous move left, so replaying the steps in order by
+        // target_ref yields the planned order. A session with a stack header or a row whose
+        // stack state is unread gets no moves: stack membership cannot be shown preserved.
         let order = Group.allCases
-        let sorted = organizable.enumerated().sorted { lhs, rhs in
-            let l = order.firstIndex(of: lhs.element.group)!, r = order.firstIndex(of: rhs.element.group)!
-            return l == r ? lhs.offset < rhs.offset : l < r
+        var moveWithheld: String?
+        if inputs.contains(where: { $0.isStackHeader != false }) {
+            moveWithheld = "stack_present_or_unread: moves are withheld so existing stack membership is preserved"
         }
-        for (to, entry) in sorted.enumerated() where entry.offset != to {
-            steps.append([
-                "kind": "move", "target_ref": entry.element.input.targetRef!,
-                "from_position": entry.offset, "to_position": to,
-                "group": entry.element.group.rawValue, "executable": false,
-                "reason": "no verified arbitrary track move exists; positions count organizable tracks only",
-            ])
+        let fixed = Set(organizable.indices.filter { organizable[$0].group == .other })
+        let movable = organizable.indices.filter { !fixed.contains($0) }
+            .sorted { lhs, rhs in
+                let l = order.firstIndex(of: organizable[lhs].group)!, r = order.firstIndex(of: organizable[rhs].group)!
+                return l == r ? lhs < rhs : l < r
+            }
+        var target: [Int] = []
+        var next = movable.makeIterator()
+        for position in organizable.indices {
+            target.append(fixed.contains(position) ? position : next.next()!)
+        }
+        if moveWithheld == nil {
+            var current = Array(organizable.indices)
+            for (to, wanted) in target.enumerated() {
+                guard let from = current.firstIndex(of: wanted), from != to else { continue }
+                current.insert(current.remove(at: from), at: to)
+                steps.append([
+                    "kind": "move", "target_ref": organizable[wanted].input.targetRef!,
+                    "from_position": from, "to_position": to,
+                    "group": organizable[wanted].group.rawValue, "executable": false,
+                    "reason": "no verified arbitrary track move exists; positions count organizable tracks only and apply in step order",
+                ])
+            }
         }
         let total = organizable.count
         return [
@@ -188,6 +216,8 @@ enum SessionOrganizePlanner {
             "snapshot_id": snapshotID,
             "project_ref": projectRef ?? NSNull(),
             "group_order": order.map(\.rawValue),
+            "moves_withheld": moveWithheld ?? NSNull(),
+            "planned_order": target.map { organizable[$0].input.targetRef! },
             "organizable_count": total,
             "unclassified_count": total - classifiedCount,
             "unclassified_ratio": total == 0 ? 0.0 : Double(total - classifiedCount) / Double(total),

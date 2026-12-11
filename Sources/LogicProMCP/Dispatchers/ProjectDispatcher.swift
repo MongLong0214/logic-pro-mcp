@@ -667,6 +667,12 @@ struct ProjectDispatcher: OperationTraceDispatching {
                     hint: "snapshot is unknown, expired, evicted, unbound or no longer current; call inspect_session again",
                     extras: ["write_attempted": false])
             }
+            // ORG-04: a selection report or one that did not read tracks cannot plan the session.
+            guard inspection.request.scope == .wholeProject, inspection.request.domains.contains(.tracks) else {
+                return toolStateCResult(.invalidParams,
+                    hint: "organize_plan needs an inspect_session report with scope whole_project and the tracks domain",
+                    extras: ["write_attempted": false])
+            }
             let capture = inspection.capture
             let inputs = capture.tracks.map { track in
                 SessionOrganizePlanner.Input(
