@@ -663,9 +663,23 @@ actor AppleScriptChannel: Channel {
         """
     }
 
-    static func currentDocumentPathScript() -> String {
+    /// #1705: a read must never launch Logic. `tell application id` launches a quit app, and the
+    /// close publish raced Logic's quit (live: Logic quit, a document-path read 2 s later
+    /// relaunched it as a windowless process the poller kept asking for ~120 s). `is running`
+    /// asks LaunchServices without launching.
+    static func readOnlyLogicScript(_ body: String) -> String {
+        let tell = LogicProTarget.appleScriptTarget().tellApplicationByBundleID
+        let app = tell.replacingOccurrences(of: "tell application id", with: "application id")
+        return """
+        if not (\(app) is running) then return ""
+        \(tell)
+        \(body)
+        end tell
         """
-        \(LogicProTarget.appleScriptTarget().tellApplicationByBundleID)
+    }
+
+    static func currentDocumentPathScript() -> String {
+        readOnlyLogicScript("""
             if (count of documents) > 0 then
                 try
                     return path of front document as text
@@ -674,13 +688,11 @@ actor AppleScriptChannel: Channel {
                 end try
             end if
             return ""
-        end tell
-        """
+        """)
     }
 
     static func currentDocumentIdentityScript() -> String {
-        """
-        \(LogicProTarget.appleScriptTarget().tellApplicationByBundleID)
+        readOnlyLogicScript("""
             if (count of documents) > 0 then
                 set docPath to ""
                 set docName to ""
@@ -693,8 +705,7 @@ actor AppleScriptChannel: Channel {
                 return docPath & character id 31 & docName
             end if
             return ""
-        end tell
-        """
+        """)
     }
 
     /// v3.1.8 (Issue #7) — file-scoped helper for `LogicProjectFileReader` so it
