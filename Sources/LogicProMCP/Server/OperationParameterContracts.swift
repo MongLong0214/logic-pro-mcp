@@ -308,10 +308,6 @@ extension OperationRegistry {
                                      required: [["view"]]),
 
             // logic_edit
-            // #1692: which regions Edit > Repeat > Once duplicates. Defaults to the selection, as before.
-            "edit.duplicate": .init(params: [
-                "scope": .enforced(.string, .string("selection"), allowed: AccessibilityChannel.DuplicateScope.allCases.map(\.rawValue)),
-            ], required: []),
             "edit.quantize": .init(params: [
                 "value": .enforced(.string, .string("1/16"), allowed: EditDispatcher.validQuantizeGrids),
                 "grid": .enforced(.string, .string("1/16"), allowed: EditDispatcher.validQuantizeGrids),

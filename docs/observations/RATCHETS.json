@@ -25,8 +25,6 @@
         "cycleRangeEnd",
         "cycleRangeStart",
         "deleteTracksPrimaryButton",
-        "editRepeatMenuItem",
-        "editRepeatOnceMenuItem",
         "eventListColumnChannel",
         "eventListColumnL",
         "eventListColumnLength",
@@ -136,8 +134,6 @@
         "cycleRangeEnd",
         "cycleRangeStart",
         "deleteTracksPrimaryButton",
-        "editRepeatMenuItem",
-        "editRepeatOnceMenuItem",
         "eventListColumnChannel",
         "eventListColumnL",
         "eventListColumnLength",
@@ -249,8 +245,6 @@
         "cycleRangeEnd",
         "cycleRangeStart",
         "deleteTracksPrimaryButton",
-        "editRepeatMenuItem",
-        "editRepeatOnceMenuItem",
         "eventListColumnChannel",
         "eventListColumnL",
         "eventListColumnLength",
@@ -354,8 +348,6 @@
         "cycleRangeEnd",
         "cycleRangeStart",
         "deleteTracksPrimaryButton",
-        "editRepeatMenuItem",
-        "editRepeatOnceMenuItem",
         "eventListColumnChannel",
         "eventListColumnL",
         "eventListColumnLength",
@@ -468,8 +460,6 @@
         "cycleRangeLabel",
         "cycleRangeStart",
         "deleteTracksPrimaryButton",
-        "editRepeatMenuItem",
-        "editRepeatOnceMenuItem",
         "eventListColumnChannel",
         "eventListColumnL",
         "eventListColumnLength",
@@ -578,8 +568,6 @@
         "cycleRangeEnd",
         "cycleRangeStart",
         "deleteTracksPrimaryButton",
-        "editRepeatMenuItem",
-        "editRepeatOnceMenuItem",
         "eventListColumnChannel",
         "eventListColumnL",
         "eventListColumnLength",
@@ -680,8 +668,6 @@
         "cycleRangeEnd",
         "cycleRangeStart",
         "deleteTracksPrimaryButton",
-        "editRepeatMenuItem",
-        "editRepeatOnceMenuItem",
         "eventListColumnChannel",
         "eventListColumnL",
         "eventListColumnLength",
@@ -771,8 +757,6 @@
         "cycleRangeEnd",
         "cycleRangeStart",
         "deleteTracksPrimaryButton",
-        "editRepeatMenuItem",
-        "editRepeatOnceMenuItem",
         "eventListColumnChannel",
         "eventListColumnL",
         "eventListColumnLength",
@@ -907,8 +891,6 @@
         "cycleRangeEnd",
         "cycleRangeStart",
         "deleteTracksPrimaryButton",
-        "editRepeatMenuItem",
-        "editRepeatOnceMenuItem",
         "eventListColumnChannel",
         "eventListColumnL",
         "eventListColumnLength",
@@ -1007,8 +989,6 @@
         "cycleRangeEnd",
         "cycleRangeStart",
         "deleteTracksPrimaryButton",
-        "editRepeatMenuItem",
-        "editRepeatOnceMenuItem",
         "eventListColumnChannel",
         "eventListColumnL",
         "eventListColumnLength",
@@ -1923,82 +1903,72 @@
     "cells_not_measured_on_current_version.de-DE": {
       "date": "2026-12-09",
       "members": [
-        "editRepeatMenuItem",
-        "editRepeatOnceMenuItem"
+        "systemOverloadAlertText"
       ],
-      "reason": "#1692 adds Edit > Repeat and Repeat > Once, cited from Logic's Localizable.strings (Repeat, Once) and present in the 2026-11-18/20 navigation-free menu censuses; the locale campaign could not run (a stuck Force Quit window blocks Logic's quit), so these cells stay unmeasured until it does."
+      "reason": "#1602: systemOverloadAlertText is derived from Apple's Localizable.strings rows; the System Overload alert could not be raised live, so no locale has a measured cell on 13.0 (7801)"
     },
     "cells_not_measured_on_current_version.en-US": {
       "date": "2026-12-09",
       "members": [
-        "editRepeatMenuItem",
-        "editRepeatOnceMenuItem"
+        "systemOverloadAlertText"
       ],
-      "reason": "#1692 adds Edit > Repeat and Repeat > Once, cited from Logic's Localizable.strings (Repeat, Once) and present in the 2026-11-18/20 navigation-free menu censuses; the locale campaign could not run (a stuck Force Quit window blocks Logic's quit), so these cells stay unmeasured until it does."
+      "reason": "#1602: systemOverloadAlertText is derived from Apple's Localizable.strings rows; the System Overload alert could not be raised live, so no locale has a measured cell on 13.0 (7801)"
     },
     "cells_not_measured_on_current_version.es-ES": {
       "date": "2026-12-09",
       "members": [
-        "editRepeatMenuItem",
-        "editRepeatOnceMenuItem"
+        "systemOverloadAlertText"
       ],
-      "reason": "#1692 adds Edit > Repeat and Repeat > Once, cited from Logic's Localizable.strings (Repeat, Once) and present in the 2026-11-18/20 navigation-free menu censuses; the locale campaign could not run (a stuck Force Quit window blocks Logic's quit), so these cells stay unmeasured until it does."
+      "reason": "#1602: systemOverloadAlertText is derived from Apple's Localizable.strings rows; the System Overload alert could not be raised live, so no locale has a measured cell on 13.0 (7801)"
     },
     "cells_not_measured_on_current_version.fr-FR": {
       "date": "2026-12-09",
       "members": [
-        "editRepeatMenuItem",
-        "editRepeatOnceMenuItem"
+        "systemOverloadAlertText"
       ],
-      "reason": "#1692 adds Edit > Repeat and Repeat > Once, cited from Logic's Localizable.strings (Repeat, Once) and present in the 2026-11-18/20 navigation-free menu censuses; the locale campaign could not run (a stuck Force Quit window blocks Logic's quit), so these cells stay unmeasured until it does."
+      "reason": "#1602: systemOverloadAlertText is derived from Apple's Localizable.strings rows; the System Overload alert could not be raised live, so no locale has a measured cell on 13.0 (7801)"
     },
     "cells_not_measured_on_current_version.it-IT": {
       "date": "2026-12-09",
       "members": [
-        "editRepeatMenuItem",
-        "editRepeatOnceMenuItem"
+        "systemOverloadAlertText"
       ],
-      "reason": "#1692 adds Edit > Repeat and Repeat > Once, cited from Logic's Localizable.strings (Repeat, Once) and present in the 2026-11-18/20 navigation-free menu censuses; the locale campaign could not run (a stuck Force Quit window blocks Logic's quit), so these cells stay unmeasured until it does."
+      "reason": "#1602: systemOverloadAlertText is derived from Apple's Localizable.strings rows; the System Overload alert could not be raised live, so no locale has a measured cell on 13.0 (7801)"
     },
     "cells_not_measured_on_current_version.ja-JP": {
       "date": "2026-12-09",
       "members": [
-        "editRepeatMenuItem",
-        "editRepeatOnceMenuItem"
+        "systemOverloadAlertText"
       ],
-      "reason": "#1692 adds Edit > Repeat and Repeat > Once, cited from Logic's Localizable.strings (Repeat, Once) and present in the 2026-11-18/20 navigation-free menu censuses; the locale campaign could not run (a stuck Force Quit window blocks Logic's quit), so these cells stay unmeasured until it does."
+      "reason": "#1602: systemOverloadAlertText is derived from Apple's Localizable.strings rows; the System Overload alert could not be raised live, so no locale has a measured cell on 13.0 (7801)"
     },
     "cells_not_measured_on_current_version.ko-KR": {
       "date": "2026-12-09",
       "members": [
-        "editRepeatMenuItem",
-        "editRepeatOnceMenuItem"
+        "systemOverloadAlertText"
       ],
-      "reason": "#1692 adds Edit > Repeat and Repeat > Once, cited from Logic's Localizable.strings (Repeat, Once) and present in the 2026-11-18/20 navigation-free menu censuses; the locale campaign could not run (a stuck Force Quit window blocks Logic's quit), so these cells stay unmeasured until it does."
+      "reason": "#1602: systemOverloadAlertText is derived from Apple's Localizable.strings rows; the System Overload alert could not be raised live, so no locale has a measured cell on 13.0 (7801)"
     },
     "cells_not_measured_on_current_version.pt-BR": {
       "date": "2026-12-09",
       "members": [
-        "editRepeatMenuItem",
-        "editRepeatOnceMenuItem"
+        "systemOverloadAlertText"
       ],
-      "reason": "#1692 adds Edit > Repeat and Repeat > Once, cited from Logic's Localizable.strings (Repeat, Once) and present in the 2026-11-18/20 navigation-free menu censuses; the locale campaign could not run (a stuck Force Quit window blocks Logic's quit), so these cells stay unmeasured until it does."
+      "reason": "#1602: systemOverloadAlertText is derived from Apple's Localizable.strings rows; the System Overload alert could not be raised live, so no locale has a measured cell on 13.0 (7801)"
     },
     "cells_not_measured_on_current_version.zh-CN": {
       "date": "2026-12-09",
       "members": [
-        "editRepeatMenuItem",
-        "editRepeatOnceMenuItem"
+        "systemOverloadAlertText"
       ],
-      "reason": "#1692 adds Edit > Repeat and Repeat > Once, cited from Logic's Localizable.strings (Repeat, Once) and present in the 2026-11-18/20 navigation-free menu censuses; the locale campaign could not run (a stuck Force Quit window blocks Logic's quit), so these cells stay unmeasured until it does."
+      "reason": "#1602: systemOverloadAlertText is derived from Apple's Localizable.strings rows; the System Overload alert could not be raised live, so no locale has a measured cell on 13.0 (7801)"
     },
     "cells_not_measured_on_current_version.zh-TW": {
       "date": "2026-12-09",
       "members": [
-        "editRepeatMenuItem",
-        "editRepeatOnceMenuItem"
+        "systemOverloadAlertText"
       ],
-      "reason": "#1692 adds Edit > Repeat and Repeat > Once, cited from Logic's Localizable.strings (Repeat, Once) and present in the 2026-11-18/20 navigation-free menu censuses; the locale campaign could not run (a stuck Force Quit window blocks Logic's quit), so these cells stay unmeasured until it does."
+      "reason": "#1602: systemOverloadAlertText is derived from Apple's Localizable.strings rows; the System Overload alert could not be raised live, so no locale has a measured cell on 13.0 (7801)"
     },
     "label_readings_from_a_superseded_build": {
       "date": "2026-11-17",

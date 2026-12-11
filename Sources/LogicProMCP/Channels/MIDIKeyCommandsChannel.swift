@@ -770,7 +770,7 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
     static let manualValidationDetailSuffix =
         "Mapped Logic key-command unattended execution unavailable: bindings have no programmatic setup or outcome readback. " +
         "Effectively keycmd-only (no working non-keycmd fallback on Logic 12.2): " +
-        "edit.delete, edit.normalize, " +
+        "edit.delete, edit.duplicate, edit.normalize, " +
         "nav.goto_marker, transport.capture_recording, view.toggle_inspector, view.toggle_step_editor. " +
         "Other preset ops have an AX/MCU/AppleScript/CGEvent fallback and do not use this unverified path. " +
         "Orphans (in mappingTable + routingTable but no MCP tool exposes a call path): " +

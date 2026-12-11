@@ -5341,7 +5341,7 @@ private func windTransportJSON(isPlaying: Bool, isRecording: Bool, bar: Int, bea
         windTransportJSON(isPlaying: false, isRecording: false, bar: 14, beat: 3),
         windTransportJSON(isPlaying: false, isRecording: false, bar: 1, beat: 1),
     ], mutationResults: [:])
-    let mcu = MockChannel(id: .mcu)
+    let mcu = MockChannel(id: .mcu, successEnvelope: #"{"state":"B","success":true,"mcu_press_sent":true}"#)
     let cgEvent = MockChannel(id: .cgEvent)
     await router.register(ax); await router.register(mcu); await router.register(cgEvent)
     let wind = TransportWindState()
@@ -5368,7 +5368,7 @@ private func windTransportJSON(isPlaying: Bool, isRecording: Bool, bar: Int, bea
         windTransportJSON(isPlaying: false, isRecording: false, bar: 16, beat: 2),
         windTransportJSON(isPlaying: false, isRecording: false, bar: 16, beat: 3),
     ], mutationResults: [:])
-    let mcu = MockChannel(id: .mcu)
+    let mcu = MockChannel(id: .mcu, successEnvelope: #"{"state":"B","success":true,"mcu_press_sent":true}"#)
     let cgEvent = MockChannel(id: .cgEvent)
     await router.register(ax); await router.register(mcu); await router.register(cgEvent)
     let wind = TransportWindState()
@@ -5390,7 +5390,7 @@ private func windTransportJSON(isPlaying: Bool, isRecording: Bool, bar: Int, bea
     let ax = TransportStateSequenceChannel(id: .accessibility, states: [
         windTransportJSON(isPlaying: false, isRecording: false, bar: 14, beat: 3, tick: nil),
     ], mutationResults: ["transport.get_tempo": .success(#"{"tempo":120}"#)])
-    let mcu = MockChannel(id: .mcu)
+    let mcu = MockChannel(id: .mcu, successEnvelope: #"{"state":"B","success":true,"mcu_press_sent":true}"#)
     let cgEvent = MockChannel(id: .cgEvent)
     await router.register(ax); await router.register(mcu); await router.register(cgEvent)
     let wind = TransportWindState()
@@ -5416,7 +5416,7 @@ private func windTransportJSON(isPlaying: Bool, isRecording: Bool, bar: Int, bea
         windTransportJSON(isPlaying: false, isRecording: false, bar: 14, beat: 3),
         windTransportJSON(isPlaying: false, isRecording: false, bar: 14, beat: 4),
     ], mutationResults: [:])
-    let mcu = MockChannel(id: .mcu)
+    let mcu = MockChannel(id: .mcu, successEnvelope: #"{"state":"B","success":true,"mcu_press_sent":true}"#)
     let cgEvent = MockChannel(id: .cgEvent)
     await router.register(ax); await router.register(mcu); await router.register(cgEvent)
     let wind = TransportWindState()
@@ -5438,7 +5438,7 @@ private func windTransportJSON(isPlaying: Bool, isRecording: Bool, bar: Int, bea
         windTransportJSON(isPlaying: false, isRecording: false, bar: 3, beat: 2, tick: nil, tempo: 20),
     ], mutationResults: ["transport.get_tempo": .success(#"{"tempo":20}"#)])
     let cgEvent = MockChannel(id: .cgEvent)
-    await router.register(ax); await router.register(MockChannel(id: .mcu)); await router.register(cgEvent)
+    await router.register(ax); await router.register(MockChannel(id: .mcu, successEnvelope: #"{"state":"B","success":true,"mcu_press_sent":true}"#)); await router.register(cgEvent)
     let wind = TransportWindState()
     await wind.started()
     let result = await TransportDispatcher.handle(command: "stop", params: [:], router: router, cache: StateCache(),
@@ -5456,7 +5456,7 @@ private func windTransportJSON(isPlaying: Bool, isRecording: Bool, bar: Int, bea
     let ax = TransportStateSequenceChannel(id: .accessibility, states: [
         windTransportJSON(isPlaying: false, isRecording: false, bar: 14, beat: 3, tick: nil, tempo: 120),
     ], mutationResults: ["transport.get_tempo": .error("tempo not shown")])
-    let mcu = MockChannel(id: .mcu)
+    let mcu = MockChannel(id: .mcu, successEnvelope: #"{"state":"B","success":true,"mcu_press_sent":true}"#)
     let cgEvent = MockChannel(id: .cgEvent)
     await router.register(ax); await router.register(mcu); await router.register(cgEvent)
     let wind = TransportWindState()
@@ -5475,7 +5475,7 @@ private func windTransportJSON(isPlaying: Bool, isRecording: Bool, bar: Int, bea
     let ax = TransportStateSequenceChannel(id: .accessibility, states: [
         windTransportJSON(isPlaying: false, isRecording: false, bar: 14, beat: 3, tick: nil),
     ], mutationResults: ["transport.get_tempo": .success(#"{"tempo":120}"#)])
-    await router.register(ax); await router.register(MockChannel(id: .mcu)); await router.register(MockChannel(id: .cgEvent))
+    await router.register(ax); await router.register(MockChannel(id: .mcu, successEnvelope: #"{"state":"B","success":true,"mcu_press_sent":true}"#)); await router.register(MockChannel(id: .cgEvent))
     let wind = TransportWindState()
     await wind.started()
     let result = await TransportDispatcher.handle(command: "stop", params: [:], router: router, cache: StateCache(),
@@ -5492,15 +5492,15 @@ private func windTransportJSON(isPlaying: Bool, isRecording: Bool, bar: Int, bea
     let router = ChannelRouter()
     let ax = TransportStateSequenceChannel(id: .accessibility, states: [
         windTransportJSON(isPlaying: false, isRecording: false, bar: 16, beat: 2, tick: nil, tempo: 10),
-    ], mutationResults: [:])
-    let mcu = MockChannel(id: .mcu)
+    ], mutationResults: ["transport.get_tempo": .success(#"{"tempo":10}"#)])
+    let mcu = MockChannel(id: .mcu, successEnvelope: #"{"state":"B","success":true,"mcu_press_sent":true}"#)
     let cgEvent = MockChannel(id: .cgEvent)
     await router.register(ax); await router.register(mcu); await router.register(cgEvent)
     let wind = TransportWindState()
     await wind.started()
 
     let first = await TransportDispatcher.handle(command: "stop", params: [:], router: router, cache: StateCache(),
-                                                 sleep: { _ in }, windState: wind)
+                                                 sleep: { try? await Task.sleep(nanoseconds: $0) }, windState: wind)
     let firstJSON = try #require(try sharedParseJSON(dispatcherText(first)) as? [String: Any])
     #expect(firstJSON["state"] as? String == "B")
     #expect(firstJSON["stillness"] as? String == "unproven")
@@ -5521,7 +5521,7 @@ private func windTransportJSON(isPlaying: Bool, isRecording: Bool, bar: Int, bea
         windTransportJSON(isPlaying: false, isRecording: false, bar: 18, beat: 1),
         windTransportJSON(isPlaying: true, isRecording: false, bar: 18, beat: 1),
     ], mutationResults: [:])
-    let mcu = MockChannel(id: .mcu)
+    let mcu = MockChannel(id: .mcu, successEnvelope: #"{"state":"B","success":true,"mcu_press_sent":true}"#)
     let cgEvent = MockChannel(id: .cgEvent)
     await router.register(ax); await router.register(mcu); await router.register(cgEvent)
     let wind = TransportWindState()

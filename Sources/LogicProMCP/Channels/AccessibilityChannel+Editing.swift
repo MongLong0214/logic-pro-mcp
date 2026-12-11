@@ -145,7 +145,7 @@ extension AccessibilityChannel {
     /// Logic caused by our own pacing. So the open is confirmed by looking for the AXMenu child
     /// rather than by the action's return value, and retried once. AX actions report what the API
     /// returned, not what the application did.
-    static func openMenuAndConfirm(
+    private static func openMenuAndConfirm(
         _ barItem: AXUIElement,
         runtime: AXLogicProElements.Runtime
     ) async -> Bool {

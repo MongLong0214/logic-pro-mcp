@@ -434,6 +434,16 @@ struct TransportDispatcher: OperationTraceDispatching {
             "mcu_stop_result": jsonValue(from: mcuStopResult.message),
             "mcu_stop_sent": mcuPressSent(mcuStopResult),
         ]
+        // A refused MCU Stop press sent nothing: no write was attempted, and the wind may still run.
+        guard mcuPressSent(mcuStopResult) else {
+            return toolTextResult(HonestContract.encodeStateC(
+                error: .axWriteFailed,
+                hint: "The MCU Stop press was refused, so nothing was sent and the wind may still be running. Send stop again.",
+                extras: ["operation": "transport.stop", "write_attempted": false, "wind_was_active": true,
+                         "mcu_stop_sent": false, "safe_to_retry": true,
+                         "mcu_stop_result": jsonValue(from: mcuStopResult.message)]
+            ), isError: true)
+        }
         // Let the MCU Stop take effect before the first read, then require motion on a FRESH pair
         // before pressing the ordinary Stop: a pair that straddles the moment the MCU Stop landed
         // (14.3 then a parked 14.4) is not motion, and keypad 0 on a stopped transport jumps the

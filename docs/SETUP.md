@@ -144,6 +144,7 @@ Apply/Learn and source-aware functional verification are not part of this check-
 The following mapped keycmd-only/channel-only paths therefore report `unattended_unavailable`:
 
 - `edit.delete`
+- `edit.duplicate`
 - `edit.normalize`
 - `nav.goto_marker`
 - `transport.capture_recording`

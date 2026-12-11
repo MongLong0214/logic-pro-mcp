@@ -880,13 +880,21 @@ actor MCUChannel: Channel {
             : false
         let extras: [String: Any] = ["function": "transport", "command": "\(command)",
                                      "mcu_press_sent": pressSent, "mcu_release_sent": releaseSent]
-        guard pressSent, releaseSent else {
+        // A refused press is a confirmed no-send: not terminal, write_attempted false, so a route
+        // with a later rung (play, stop, record) still tries it. A refused release after a sent
+        // press may already have acted, so it forbids fallback: a second rung would press again.
+        guard pressSent else {
+            return .error(HonestContract.encodeStateC(
+                error: .axWriteFailed,
+                hint: "CoreMIDI refused the MCU button press; nothing was sent",
+                extras: extras.merging(["write_attempted": false]) { _, b in b }
+            ))
+        }
+        guard releaseSent else {
             return .error(HonestContract.encodeStateC(
                 error: .portUnavailable,
-                hint: pressSent
-                    ? "CoreMIDI refused the MCU button release after the press went out; the pressed action may be running"
-                    : "CoreMIDI refused the MCU button press; nothing was sent",
-                extras: extras
+                hint: "CoreMIDI refused the MCU button release after the press went out; the pressed action may be running",
+                extras: extras.merging(["write_attempted": true, "fallback_unsafe": true]) { _, b in b }
             ))
         }
         // v3.1.2 (P0-1) — MCU transport buttons are press-only triggers; Logic

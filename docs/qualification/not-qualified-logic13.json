@@ -45,7 +45,7 @@
     {
       "operation": "edit.duplicate",
       "reason": "unknown_param_probe_only",
-      "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a fixture with selected regions and a recipe that reads the copies back independently; the AX route (Edit > Repeat > Once) needs no key binding (#1692)"
+      "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a selected fixture region and an installed key binding (recipe, DESIGN 6a)"
     },
     {
       "operation": "edit.join",
