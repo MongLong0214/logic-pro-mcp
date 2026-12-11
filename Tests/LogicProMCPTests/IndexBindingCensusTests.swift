@@ -166,7 +166,10 @@ struct IndexBindingCensusTests {
         //                              but it still must become target-bearing to leave this set).
         // Existing members may only shrink; a new reversible target-bearing
         // operation requires an explicit census update with its registry row.
-        #expect(hazards == [.mixerInsertPlugin, .mixerSetPluginParam])
+        //   • edit.rename_region (#1588) → its `track` is the lane of a REGION slot, and the
+        //                              write is refused unless exactly one region at
+        //                              (track, start_bar) is currently named `current_name`.
+        #expect(hazards == [.mixerInsertPlugin, .mixerSetPluginParam, .editRenameRegion])
 
         // The distinguishing property is real, not incidental: none of these can
         // accept the escape hatch their would-be corroboration refusal names.

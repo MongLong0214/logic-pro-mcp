@@ -309,6 +309,7 @@ extension ChannelRouter {
         // + transport.goto_position bar=1 before import).
         "region.select_last":         [.accessibility],
         "region.move_to_playhead":    [.accessibility],
+        "region.rename":              [.accessibility],
 
         // Plugins — bypass/remove intentionally omitted from the routing
         // table: no channel has a deterministic implementation. insert is
