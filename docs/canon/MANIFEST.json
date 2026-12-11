@@ -109,11 +109,11 @@
     "index/pluginsettings.values.tsv": "81c2945e23ef803ec6c80a4b3b1dab6f4d4d7f16554dc07956accb89e667190f",
     "index/quickhelp.tsv": "c7137fa138879937177d7a89744a05e3de1156887d4e51a931cafa9744e23782",
     "index/quickhelp.values.tsv": "01a53e19bfe9c395f7453ba98b326b9cad62d4ea2c3f399c906deca7c3ea2ddc",
-    "index/strings.tsv": "66d8558f2ac6bedf21ed9f882233f9c44cd0908e806edc6d598d3280886194d7",
+    "index/strings.tsv": "e489fa2560f68e6b64aa9f454787630d91c3601cc693ab5126f1f2effa12aae4",
     "index/strings.values.tsv": "0bd5510b6881b2579e6f9ccec6f293f773b83c73518d65fc439564f9a0446524",
     "index/stringsdict.tsv": "538081502dfdd84fb916e331a08b1682b64807cdbc2adbfe6faf9c70a983a511",
     "index/stringsdict.values.tsv": "81c2945e23ef803ec6c80a4b3b1dab6f4d4d7f16554dc07956accb89e667190f",
-    "ledger/casefold.tsv": "64b5dcbc1ff59f8b556b2066789fcdff7db4e58489598fc34c315a0e8a121ef5",
+    "ledger/casefold.tsv": "11249dc1f50ab79132303457f807d1f1f33a7179eb2e5fded611384b336e4f16",
     "ledger/presence.tsv": "804c2536435bed68a9b932999b813f1a92baf9a0c6c1421c811eec4e8260c15b"
   },
   "extractor_version": 3,
@@ -123,7 +123,7 @@
     },
     "niblabels": {
       "-": 40,
-      "de": 31,
+      "de": 30,
       "en": 36,
       "es": 30,
       "fr": 32,
@@ -132,32 +132,32 @@
       "ko": 42,
       "pt": 32,
       "zh_CN": 37,
-      "zh_TW": 35
+      "zh_TW": 34
     },
     "nibstrings": {
       "en": 114
     },
     "quickhelp": {
-      "de": 65,
-      "en": 74,
-      "es": 68,
+      "de": 64,
+      "en": 73,
+      "es": 67,
       "fr": 13,
       "ja": 77,
-      "ko": 83,
-      "zh_CN": 59
+      "ko": 81,
+      "zh_CN": 58
     },
     "strings": {
       "-": 2,
-      "de": 228,
-      "en": 229,
-      "es": 234,
-      "fr": 221,
-      "it": 226,
-      "ja": 230,
-      "ko": 228,
-      "pt": 235,
-      "zh_CN": 220,
-      "zh_TW": 206
+      "de": 226,
+      "en": 227,
+      "es": 232,
+      "fr": 219,
+      "it": 224,
+      "ja": 227,
+      "ko": 226,
+      "pt": 233,
+      "zh_CN": 218,
+      "zh_TW": 204
     }
   },
   "ledger_presence_entries": {
@@ -845,7 +845,7 @@
         "zh_CN": 1.232489e-05,
         "zh_TW": 1.1653407e-05
       },
-      "cited_rows": 7560,
+      "cited_rows": 7590,
       "cited_values": 4914,
       "corpus_digest": "be163333a326c4ef3d9e1b4923e399cc1fcf01fd04652a26f3b849a6d8a7c641",
       "english_equal_rows_in_translated_units": {

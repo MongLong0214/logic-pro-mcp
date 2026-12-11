@@ -266,9 +266,7 @@ extension ChannelRouter {
         "edit.bounce_in_place":       [.midiKeyCommands, .cgEvent],
         "edit.normalize":             [.midiKeyCommands, .cgEvent],
         "edit.toggle_step_input":     [.accessibility, .midiKeyCommands, .cgEvent],
-        // #1692: Edit > Repeat > Once through Accessibility, scope named and region count read back.
-        // No key-command rung: it would repeat whatever is selected, whatever scope was asked for.
-        "edit.duplicate":             [.accessibility],
+        "edit.duplicate":             [.midiKeyCommands, .cgEvent],
 
         // Exact AX owns the full qualified lifecycle: either an already
         // visible chooser or zero AX windows -> exact File > New -> exact
@@ -321,6 +319,7 @@ extension ChannelRouter {
         // + transport.goto_position bar=1 before import).
         "region.select_last":         [.accessibility],
         "region.move_to_playhead":    [.accessibility],
+        "region.rename":              [.accessibility],
 
         // Plugins — bypass/remove intentionally omitted from the routing
         // table: no channel has a deterministic implementation. insert is

@@ -346,6 +346,7 @@ struct HCGlobalInvariantTests {
             RouteCase(tool: "logic_midi", command: "export_track_midi", params: ["project_ref": .string("prj_00000000-0000-0000-0000-000000000001"), "target_ref": .string("trk_00000000-0000-0000-0000-000000000002"), "path": .string("/tmp/hc-track.mid")], operation: "midi.export_track_midi", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_midi", command: "read_track_notes", params: ["project_ref": .string("prj_00000000-0000-0000-0000-000000000001"), "target_ref": .string("trk_00000000-0000-0000-0000-000000000002")], operation: "midi.read_track_notes", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_edit", command: "move_to_playhead", params: [:], operation: "region.move_to_playhead", destinations: [], invariant: .minimumV1),
+            RouteCase(tool: "logic_edit", command: "rename_region", params: ["track": .int(0), "start_bar": .int(1), "current_name": .string("MIDI Region"), "name": .string("Verse")], operation: "region.rename", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_edit", command: "bounce_in_place", params: [:], operation: "edit.bounce_in_place", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_edit", command: "normalize", params: [:], operation: "edit.normalize", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_edit", command: "duplicate", params: [:], operation: "edit.duplicate", destinations: [], invariant: .minimumV1),

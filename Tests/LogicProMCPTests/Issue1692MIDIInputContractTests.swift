@@ -676,8 +676,72 @@ private actor HealthyMCUFront: Channel {
         let router = try await router(refusing: MCUProtocol.encodeButton(stop, strip: 0, on: true))
         await router.windState.started()
         let result = await TransportDispatcher.handle(command: "stop", params: [:], router: router, cache: StateCache(), sleep: { _ in })
-        #expect(!(try #require(object(result)["mcu_stop_sent"] as? Bool)))
+        let outer = object(result)
+        #expect(!(try #require(outer["mcu_press_sent"] as? Bool)))
+        #expect(!(try #require(outer["mcu_release_sent"] as? Bool)))
+        #expect(!(try #require(outer["ordinary_stop_sent"] as? Bool)))
+        // The outer answer: nothing was sent, so no write was attempted and nothing succeeded.
+        #expect(try #require(result.isError))
+        #expect(outer["state"] as? String == "C")
+        #expect(!(try #require(outer["success"] as? Bool)))
+        #expect(!(try #require(outer["write_attempted"] as? Bool)))
         #expect(await router.windState.isActive())
+    }
+
+    /// #1728 review: the MCU Stop press went out but its release was refused. No further Stop is
+    /// sent (exactly one press packet), the receipt says so, and the wind stays pending.
+    @Test func aRefusedMCUStopReleaseSendsNoFurtherStop() async throws {
+        let stop = MCUProtocol.transportButton(.stop)
+        let pressBytes = MCUProtocol.encodeButton(stop, strip: 0, on: true)
+        final class Sent: @unchecked Sendable {
+            private var stored: [[UInt8]] = []; private let lock = NSLock()
+            func add(_ b: [UInt8]) { lock.withLock { stored.append(b) } }
+            func reset() { lock.withLock { stored.removeAll() } }
+            var packets: [[UInt8]] { lock.withLock { stored } }
+        }
+        let sent = Sent()
+        let transport = ProductionMCUTransport(portManager: WindPortManager(), packetSink: { _, bytes in
+            sent.add(bytes)
+            return bytes == MCUProtocol.encodeButton(stop, strip: 0, on: false) ? OSStatus(-50) : noErr
+        })
+        let mcu = MCUChannel(transport: transport, cache: StateCache())
+        try await mcu.start()
+        let router = ChannelRouter()
+        await router.register(HealthyMCUFront(mcu))
+        await router.windState.started()
+        sent.reset()
+        let result = await TransportDispatcher.handle(command: "stop", params: [:], router: router, cache: StateCache(), sleep: { _ in })
+        let outer = object(result)
+        #expect(try #require(result.isError))
+        #expect(outer["state"] as? String == "B")
+        #expect(try #require(outer["mcu_press_sent"] as? Bool))
+        #expect(!(try #require(outer["mcu_release_sent"] as? Bool)))
+        #expect(!(try #require(outer["ordinary_stop_sent"] as? Bool)))
+        #expect(sent.packets.filter { $0 == pressBytes }.count == 1)
+        #expect(await router.windState.isActive())
+    }
+
+    /// A refused MCU press on play is a confirmed no-send, so the next rung (CoreMIDI) still runs.
+    @Test func aRefusedPlayPressFallsThroughToTheNextRung() async throws {
+        let play = MCUProtocol.transportButton(.play)
+        let router = try await router(refusing: MCUProtocol.encodeButton(play, strip: 0, on: true))
+        let coreMIDI = MockChannel(id: .coreMIDI)
+        await router.register(coreMIDI)
+        let result = await router.route(operation: "transport.play")
+        #expect(result.isSuccess)
+        #expect(await coreMIDI.executedOps.map(\.0) == ["transport.play"])
+    }
+
+    /// A refused release after a sent press may have acted: no second rung presses again.
+    @Test func aRefusedPlayReleaseDoesNotFallThrough() async throws {
+        let play = MCUProtocol.transportButton(.play)
+        let router = try await router(refusing: MCUProtocol.encodeButton(play, strip: 0, on: false))
+        let coreMIDI = MockChannel(id: .coreMIDI)
+        await router.register(coreMIDI)
+        let result = await router.route(operation: "transport.play")
+        #expect(!result.isSuccess)
+        #expect(result.message.contains("mcu_press_sent"))
+        #expect(await coreMIDI.executedOps.isEmpty)
     }
 
     /// The wind belongs to the router that started it: a fresh router's Stop is the ordinary one.

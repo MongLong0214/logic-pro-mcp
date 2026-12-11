@@ -22,6 +22,7 @@ struct EditDispatcher: OperationTraceDispatching {
         "join": .regular("edit.join"),
         "bounce_in_place": .regular("edit.bounce_in_place"),
         "normalize": .regular("edit.normalize"),
+        "duplicate": .regular("edit.duplicate"),
         "toggle_step_input": .regular("edit.toggle_step_input"),
         // #575: the only region verb this tool carries. It is a SELECTION-relative edit, exactly
         // like cut/split/join above — the caller does not name a region, Logic's selection does —
@@ -41,17 +42,19 @@ struct EditDispatcher: OperationTraceDispatching {
             Editing actions in Logic Pro. \
             Commands: undo, redo, cut, copy, paste, delete, select_all, \
             split, join, quantize, bounce_in_place, normalize, duplicate, toggle_step_input, \
-            move_to_playhead. \
+            move_to_playhead, rename_region. \
             Params by command: \
             quantize -> { value: String } ("1/4", "1/8", "1/16", etc.); \
-            duplicate -> { scope?: "selection" | "all_regions" } (default selection) repeats the \
-            regions once with Edit > Repeat > Once; all_regions selects every region first. State A \
-            only when the fully visible arrangement grew by exactly the number repeated; \
             move_to_playhead -> {} moves the SELECTED region to the playhead and verifies it: \
             State A only when the same region (same name, same track) is selected after the move \
             and its start bar landed on the playhead within one bar; State B when the readback is \
             unavailable, when the region did not move, or when the selection changed underneath \
             the operation; \
+            rename_region -> { track: Int (≥0), start_bar: Int (≥1), current_name: String, \
+            name: String } renames the one visible region that starts at start_bar on that track \
+            and is currently named current_name; refused before any write when no region or more \
+            than one occupies that slot or its name differs; State A only when a fresh read of the \
+            region shows the new name; \
             Most others -> {} (operate on current selection)
             """,
         inputSchema: .object([
@@ -78,28 +81,13 @@ struct EditDispatcher: OperationTraceDispatching {
     ) async -> CallTool.Result {
         switch command {
         case "undo", "redo", "cut", "copy", "paste", "delete", "select_all", "split", "join",
-             "bounce_in_place", "normalize", "toggle_step_input", "move_to_playhead":
+             "bounce_in_place", "normalize", "duplicate", "toggle_step_input", "move_to_playhead":
             guard let route = routedCommands[command] else {
                 return toolTextResult("Internal edit route missing for \(command)", isError: true)
             }
             let traceID = await startTraceIfEnabled(command: command)
             let result = await routeEditCommand(route, router: router, traceID: traceID)
             return await finalizeTrace(result, traceID: traceID)
-
-        case "duplicate":
-            // #1692: the scope is named. Omitted means the selection, which is what duplicate did.
-            var scope = AccessibilityChannel.DuplicateScope.selection.rawValue
-            if let supplied = params["scope"] {
-                guard case .string(let raw) = supplied, AccessibilityChannel.DuplicateScope(rawValue: raw) != nil else {
-                    return toolInvalidParamsResult("duplicate 'scope' must be \"selection\" or \"all_regions\"")
-                }
-                scope = raw
-            }
-            let traceID = await startTraceIfEnabled(command: command)
-            let result = await withWriteBoundaryArmed(traceID) {
-                await router.route(operation: "edit.duplicate", params: ["scope": scope])
-            }
-            return await finalizeTrace(toolTextResultTreatingUnverifiedAsError(result), traceID: traceID)
 
         case "quantize":
             var requestedGrid: String?
@@ -129,6 +117,30 @@ struct EditDispatcher: OperationTraceDispatching {
                 toolTextResultTreatingUnverifiedAsError(result),
                 traceID: traceID
             )
+
+        case "rename_region":
+            guard case .int(let track)? = params["track"], track >= 0 else {
+                return toolInvalidParamsResult("rename_region requires explicit 'track' (Int ≥ 0)")
+            }
+            guard case .int(let startBar)? = params["start_bar"], startBar >= 1 else {
+                return toolInvalidParamsResult("rename_region requires explicit 'start_bar' (Int ≥ 1)")
+            }
+            guard case .string(let expected)? = params["current_name"], !expected.isEmpty else {
+                return toolInvalidParamsResult("rename_region requires the region's current name as 'current_name'")
+            }
+            guard case .string(let name)? = params["name"], !name.isEmpty, name.count <= 255,
+                  !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
+                return toolInvalidParamsResult(
+                    "rename_region 'name' must be 1-255 characters with no control characters")
+            }
+            let traceID = await startTraceIfEnabled(command: command)
+            let result = await withWriteBoundaryArmed(traceID) {
+                await router.route(operation: "region.rename", params: [
+                    "track": String(track), "start_bar": String(startBar),
+                    "current_name": expected, "name": name,
+                ])
+            }
+            return await finalizeTrace(toolTextResultTreatingUnverifiedAsError(result), traceID: traceID)
 
         default:
             return Self.unhandledCommandResult(command, label: "edit")

@@ -21,13 +21,14 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 | `copy` | none | none | closed | mutating | none | none | none | never_automatic | default_install |
 | `cut` | none | none | closed | mutating | none | none | none | never_automatic | default_install |
 | `delete` | none | none | closed | mutating | none | none | none | never_automatic | default_install |
-| `duplicate` | `scope`: string (selection, all_regions) | none | closed | mutating | none | none | readback_required | never_automatic | default_install |
+| `duplicate` | none | none | closed | mutating | none | none | none | never_automatic | requires_key_binding |
 | `join` | none | none | closed | mutating | none | none | none | never_automatic | default_install |
 | `move_to_playhead` | none | none | closed | mutating | none | none | readback_required | never_automatic | default_install |
 | `normalize` | none | none | closed | mutating | none | none | none | never_automatic | requires_key_binding |
 | `paste` | none | none | closed | mutating | none | none | none | never_automatic | default_install |
 | `quantize` | `grid`: string (1/1, 1/2, 1/4, 1/8, 1/16, 1/32, 1/64, 1/4T, 1/8T, 1/16T), `value`: string (1/1, 1/2, 1/4, 1/8, 1/16, 1/32, 1/64, 1/4T, 1/8T, 1/16T) | `value` or `grid` | closed | mutating | none | none | none | never_automatic | default_install |
 | `redo` | none | none | closed | mutating | none | none | none | never_automatic | default_install |
+| `rename_region` | `current_name`: string, `name`: string, `start_bar`: integer, `track`: integer | `track`; `start_bar`; `current_name`; `name` | closed | mutating | none | none | readback_required | never_automatic | default_install |
 | `select_all` | none | none | closed | mutating | none | none | none | never_automatic | default_install |
 | `split` | none | none | closed | mutating | none | none | none | never_automatic | default_install |
 | `toggle_step_input` | none | none | closed | mutating | none | none | none | never_automatic | requires_key_binding |

@@ -7,7 +7,7 @@ An operation is listed here when the live gate does not EXERCISE it: the real ha
 an independent readback was compared, and (for a write) the restore was read back.
 Nothing listed here is reported as qualified.
 
-Listed operations: 127
+Listed operations: 128
 
 ## By reason
 
@@ -22,7 +22,7 @@ Listed operations: 127
 | `recipe_refused` | 9 |
 | `restore_not_verified` | 1 |
 | `semantic_validator_unavailable` | 9 |
-| `unknown_param_probe_only` | 74 |
+| `unknown_param_probe_only` | 75 |
 | `unsupported_by_contract` | 2 |
 
 ## Operations
@@ -84,12 +84,13 @@ Listed operations: 127
 | `edit.copy` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a selected fixture region and a later paste as the only observable of the clipboard (recipe, DESIGN 6a) |
 | `edit.cut` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a selected fixture region and a region census before/after (recipe, DESIGN 6a) |
 | `edit.delete` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a selected fixture region; with focus on a track header it deletes the TRACK (recipe, DESIGN 6a) |
-| `edit.duplicate` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a fixture with selected regions and a recipe that reads the copies back independently; the AX route (Edit > Repeat > Once) needs no key binding (#1692) |
+| `edit.duplicate` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a selected fixture region and an installed key binding (recipe, DESIGN 6a) |
 | `edit.join` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs two selected regions on one track (recipe, DESIGN 6a) |
 | `edit.move_to_playhead` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs exactly one selected region and a playhead elsewhere (recipe, DESIGN 6a) |
 | `edit.normalize` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a selected audio region and an installed key binding (recipe, DESIGN 6a) |
 | `edit.paste` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs clipboard content and a playhead position (recipe, DESIGN 6a) |
 | `edit.quantize` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a selected MIDI region with off-grid notes; Event List positions are the readback (recipe, DESIGN 6a) |
+| `edit.rename_region` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a fixture region rename + restore recipe with independent readback (#1588) |
 | `edit.select_all` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a known region census and a host count of selected regions (recipe, DESIGN 6a) |
 | `edit.split` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs one selected region spanning the playhead (recipe, DESIGN 6a) |
 | `edit.toggle_step_input` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; opens the Step Input window, so it needs the leftover-window invariant and a closed-window precondition (recipe, DESIGN 6a) |
