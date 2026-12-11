@@ -13,7 +13,7 @@ import Testing
     /// folder header carries mute and solo and volume only.
     static let ordinary = (4, 2), folderControls = (2, 1)
 
-    final class FakeLogic: TrackStackSurface {
+    final class FakeLogic: TrackStackSurface, @unchecked Sendable {   // driven from one task at a time
         final class Node {
             var name: String
             var kind: TrackStackKind?
@@ -34,7 +34,11 @@ import Testing
         var unknownHeader: String?       // this row's stack-header status does not read
         var unreadMute: String?          // this row's mute does not read
         var refuseToggleOf: String?      // the Mixer switch of this stack is not found
-        var cancelAfterSelect = false    // the request is cancelled once the selection moved
+        var cancelAfterSelect = false    // the request task is cancelled while the selection moves
+        var cancelAfterOpen = false      // the request task is cancelled right after a stack opens
+        var zeroControls: String?        // this stack header exposes no channel controls
+        var unreadControls: String?      // a child role of this row does not read
+        var noEffectOnce: String?        // the first press of this stack's switch does nothing
         var log: [String] = []
 
         init(_ names: [String]) {
@@ -56,26 +60,35 @@ import Testing
 
         func rows() -> [TrackStackRow]? {
             visible.map { n in
-                let controls = n.kind == .folder ? Issue1687TrackStackTests.folderControls : Issue1687TrackStackTests.ordinary
-                return TrackStackRow(name: n.name, isStackHeader: n.name == unknownHeader ? nil : n.kind != nil, collapsed: n.kind == nil ? nil : n.collapsed,
+                let controls = n.name == zeroControls ? (0, 0)
+                    : n.kind == .folder ? Issue1687TrackStackTests.folderControls : Issue1687TrackStackTests.ordinary
+                var row = TrackStackRow(name: n.name, isStackHeader: n.name == unknownHeader ? nil : n.kind != nil, collapsed: n.kind == nil ? nil : n.collapsed,
                                      checkBoxes: controls.0, sliders: controls.1,
                                      selected: selected.contains(ObjectIdentifier(n)), muted: n.name == unreadMute ? nil : n.muted)
+                row.controlsReadable = n.name != unreadControls
+                return row
             }
         }
-        func toggleDisclosure(row: Int) -> Bool {
+        func toggleDisclosure(row: Int, restoring: Bool) -> Bool {
             let v = visible
             guard v.indices.contains(row), v[row].kind != nil, v[row].name != refuseToggleOf else { return false }
+            // The production seam decides whether a new (non-restoring) press may start.
+            guard restoring || AXTrackStackSurface.actuate({ true }) else { return false }
             toggles += 1
+            if v[row].name == noEffectOnce { noEffectOnce = nil; return true }
+            if cancelAfterOpen, !restoring, v[row].collapsed { withUnsafeCurrentTask { $0?.cancel() } }
             if failToggleOnRestore, toggles % 2 == 0 { return true }   // acknowledged, no effect
             v[row].collapsed.toggle(); return true
         }
         func select(rows: [Int]) -> Bool {
-            guard mixerSelects else { return false }
+            guard mixerSelects, AXTrackStackSurface.actuate({ true }) else { return false }
             let v = visible
-            selected = Set(rows.map { ObjectIdentifier(v[$0]) }); return true
+            selected = Set(rows.map { ObjectIdentifier(v[$0]) })
+            if cancelAfterSelect { withUnsafeCurrentTask { $0?.cancel() } }
+            return true
         }
         func pressCreateTrackStack() -> Bool {
-            if cancelAfterSelect { return false }   // stands in for the surface's Task.isCancelled guard
+            guard AXTrackStackSurface.actuate({ true }) else { return false }
             guard !selected.isEmpty else { return false }
             sheet = .some(nil); log.append("create-menu"); return true
         }
@@ -299,14 +312,71 @@ import Testing
         #expect(logic.rows()!.map(\.name) == ["A", "Sub 1"])
     }
 
-    @Test("STACK-5: a request cancelled after the selection moved sends no stack command")
-    func cancelledCreateSendsNothing() throws {
+    @Test("STACK-5: cancellation while the selection moves stops the Track menu press")
+    func cancelledCreateSendsNothing() async throws {
         let logic = FakeLogic(["A", "B"])
         logic.cancelAfterSelect = true
-        let body = Self.json(TrackStackEngine.create(logic, kind: .folder, indices: [0, 1]))
+        let result = await Task { TrackStackEngine.create(logic, kind: .folder, indices: [0, 1]) }.value
+        let body = Self.json(result)
         #expect(body["reason"] as? String == "create_sheet_not_shown")
-        #expect(!logic.log.contains { $0.hasPrefix("created") })
+        #expect(!logic.log.contains { $0.hasPrefix("create") })
         #expect(logic.rows()!.map(\.name) == ["A", "B"])
+    }
+
+    @Test("STACK-5: the actuation seam refuses a write once the task was cancelled during lookup")
+    func seamRefusesAfterCancelledLookup() async {
+        let wrote = await Task { () -> Bool in
+            var pressed = false
+            withUnsafeCurrentTask { $0?.cancel() }   // cancelled while the element was being looked up
+            _ = AXTrackStackSurface.actuate { pressed = true; return true }
+            return pressed
+        }.value
+        #expect(!wrote)
+        var pressed = false
+        #expect(AXTrackStackSurface.actuate { pressed = true; return true })
+        #expect(pressed)
+    }
+
+    @Test("STACK-2: a stack header showing no channel controls has no kind, so flatten is refused")
+    func zeroControlHeaderRefused() throws {
+        let logic = FakeLogic(["A", "B", "C"])
+        _ = TrackStackEngine.create(logic, kind: .summing, indices: [0, 1])
+        logic.zeroControls = "Sum 1"
+        logic.log.removeAll()
+        let body = Self.json(TrackStackEngine.flatten(logic, index: 0))
+        #expect(body["reason"] as? String == "stack_kind_unreadable")
+        #expect(logic.log.isEmpty)
+    }
+
+    @Test("STACK-3: a press that does nothing is not pressed again, and nothing is reported changed")
+    func noSecondPress() throws {
+        let logic = FakeLogic(["A", "B"])
+        _ = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        logic.toggles = 0
+        logic.noEffectOnce = "Sub 1"
+        let body = Self.json(TrackStackEngine.read(logic))
+        #expect(body["reason"] as? String == "stack_disclosure_no_effect")
+        #expect(logic.toggles == 1)
+        #expect(!(try #require(body["write_attempted"] as? Bool)))
+    }
+
+    @Test("REPAIR-1: an unread member role or a cancellation after opening still closes the stack")
+    func ownedDisclosureRestored() async throws {
+        let logic = FakeLogic(["A"])
+        let outer = FakeLogic.Node("Sub 1", kind: .folder); outer.collapsed = true
+        logic.add(outer, to: logic.root); logic.add(FakeLogic.Node("M"), to: outer)
+        logic.unreadControls = "M"
+        let read = Self.json(TrackStackEngine.read(logic))
+        #expect(read["state"] as? String == "A")
+        #expect(outer.collapsed)
+        let inner = FakeLogic.Node("Sub 2", kind: .folder); inner.collapsed = true
+        logic.add(inner, to: outer); logic.add(FakeLogic.Node("N"), to: inner)
+        logic.cancelAfterOpen = true
+        let result = await Task { TrackStackEngine.read(logic) }.value
+        let body = Self.json(result)
+        #expect(body["reason"] as? String == "stack_disclosure_unavailable")
+        #expect(outer.collapsed)
+        #expect(inner.collapsed)
     }
 
     /// de-DE Logic 13.0 (7801), read live 2026-12-11 (bugs/1687 m5): the Track menu draws

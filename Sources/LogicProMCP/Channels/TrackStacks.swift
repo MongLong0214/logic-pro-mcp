@@ -40,6 +40,8 @@ struct TrackStackRow: Equatable, Sendable {
     /// Channel controls on the header, by role: AXCheckBox and AXSlider children.
     var checkBoxes: Int
     var sliders: Int
+    /// False when a child's role did not read, so the control counts may be short.
+    var controlsReadable = true
     var selected: Bool?
     var muted: Bool?
     var soloed: Bool?
@@ -77,7 +79,8 @@ protocol TrackStackSurface {
     /// Visible track headers in order, or nil when the rail did not read whole.
     func rows() -> [TrackStackRow]?
     /// Press the Mixer's `Track Stack` switch of the stack whose main track is visible row `row`.
-    func toggleDisclosure(row: Int) -> Bool
+    /// `restoring` closes a disclosure this request opened; it runs even after cancellation.
+    func toggleDisclosure(row: Int, restoring: Bool) -> Bool
     /// Make exactly these visible rows the selection, through the Mixer.
     func select(rows: [Int]) -> Bool
     func pressCreateTrackStack() -> Bool
@@ -171,9 +174,12 @@ enum TrackStackEngine {
     /// ordinary track on the same rail shows more, so the header configuration is known to display
     /// those controls; otherwise the kind is not readable and stays nil.
     static func kind(of row: TrackStackRow, among rows: [TrackStackRow]) -> TrackStackKind? {
-        guard row.isStackHeader == true else { return nil }
+        guard row.isStackHeader == true, row.controlsReadable else { return nil }
         if row.checkBoxes > 2 || row.sliders > 1 { return .summing }
-        let reference = rows.contains { $0.isStackHeader == false && ($0.checkBoxes > 2 || $0.sliders > 1) }
+        // Folder needs its own measured shape -- mute and solo, and volume -- not just "fewer";
+        // a header showing no controls proves nothing (#1734 STACK-2).
+        guard row.checkBoxes == 2, row.sliders == 1 else { return nil }
+        let reference = rows.contains { $0.isStackHeader == false && $0.controlsReadable && ($0.checkBoxes > 2 || $0.sliders > 1) }
         return reference ? .folder : nil
     }
 
@@ -218,15 +224,17 @@ enum TrackStackEngine {
             stacks.append(.init(header: row.name, kind: nil, collapsed: row.collapsed, position: position, members: []))
             if row.collapsed == true {
                 // Expand, read what appeared (recursively), collapse back.
-                guard surface.toggleDisclosure(row: i) else { throw Failure.disclosureUnavailable(row: i) }
+                guard surface.toggleDisclosure(row: i, restoring: false) else {
+                    throw unchangedOr(surface, rail: rail, row: i, .disclosureUnavailable(row: i))
+                }
                 var expanded: [TrackStackRow]?
                 _ = surface.wait(2) {
                     expanded = surface.rows()
                     return (expanded?.count ?? 0) > rail.count
                 }
                 guard let open = expanded, open.count > rail.count else {
-                    _ = surface.toggleDisclosure(row: i)
-                    throw Failure.disclosureNoEffect(row: i)
+                    // No second press: report what the rail reads now (#1687 STACK-3).
+                    throw unchangedOr(surface, rail: rail, row: i, .disclosureNoEffect(row: i))
                 }
                 let count = open.count - rail.count
                 do {
@@ -241,15 +249,16 @@ enum TrackStackEngine {
                 i += 1
             } else {
                 // Collapse, count what disappeared, expand back; the members are visible here.
-                guard surface.toggleDisclosure(row: i) else { throw Failure.disclosureUnavailable(row: i) }
+                guard surface.toggleDisclosure(row: i, restoring: false) else {
+                    throw unchangedOr(surface, rail: rail, row: i, .disclosureUnavailable(row: i))
+                }
                 var closed: [TrackStackRow]?
                 _ = surface.wait(2) {
                     closed = surface.rows()
                     return (closed?.count ?? Int.max) < rail.count
                 }
                 guard let shut = closed, shut.count < rail.count else {
-                    _ = surface.toggleDisclosure(row: i)
-                    throw Failure.disclosureNoEffect(row: i)
+                    throw unchangedOr(surface, rail: rail, row: i, .disclosureNoEffect(row: i))
                 }
                 let count = rail.count - shut.count
                 try restore(surface, row: i, to: rail)
@@ -264,8 +273,22 @@ enum TrackStackEngine {
         if let s = stacks.firstIndex(where: { $0.position == header }) { stacks[s].members.append(member) }
     }
 
+    /// `failure` when the rail still reads as `rail` (nothing changed); otherwise the press took
+    /// effect after all and the change is reported as not restored.
+    private static func unchangedOr(_ surface: TrackStackSurface, rail: [TrackStackRow], row: Int, _ failure: Failure) -> Failure {
+        guard let now = surface.rows(), now.count == rail.count, zip(now, rail).allSatisfy({ $0.sameRow($1) }) else {
+            return .disclosureNotRestored(row: row)
+        }
+        return failure
+    }
+
+    /// Close a disclosure this request opened and confirm the rail reads as `rail` again.
+    static func closeOwned(_ surface: TrackStackSurface, row: Int, to rail: [TrackStackRow]) -> Bool {
+        (try? restore(surface, row: row, to: rail)) != nil
+    }
+
     private static func restore(_ surface: TrackStackSurface, row: Int, to rail: [TrackStackRow]) throws {
-        guard surface.toggleDisclosure(row: row) else { throw Failure.disclosureNotRestored(row: row) }
+        guard surface.toggleDisclosure(row: row, restoring: true) else { throw Failure.disclosureNotRestored(row: row) }
         let back = surface.wait(2) {
             guard let now = surface.rows(), now.count == rail.count else { return false }
             return zip(now, rail).allSatisfy { $0.sameRow($1) }
@@ -475,38 +498,44 @@ enum TrackStackEngine {
         _ surface: TrackStackSurface, node: TrackStackNode, index: Int, before: TrackStackStructure, action: String
     ) -> ChannelResult {
         var expandedByUs = false
+        guard let original = surface.rows() else {
+            return stateC(.readbackUnavailable, reason: "track_rail_unreadable", hint: "The track headers did not read whole.",
+                          action: action, written: false)
+        }
+        // Undo an expansion this request made; the result says whether the rail came back.
+        func close(_ reason: String, _ error: HonestContract.FailureError, _ hint: String, written: Bool) -> ChannelResult {
+            var extras: [String: Any] = [:]
+            if expandedByUs { extras["disclosure_restored"] = closeOwned(surface, row: index, to: original) }
+            return stateC(error, reason: reason, hint: hint, action: action, written: written || expandedByUs,
+                          residual: residualRows(surface), extras: extras)
+        }
         if node.collapsed == true {
             // The members must be visible to compare their attributes before and after.
-            let count = surface.rows()?.count ?? 0
-            guard surface.toggleDisclosure(row: index), surface.wait(2, until: { (surface.rows()?.count ?? 0) > count }) else {
+            let pressed = surface.toggleDisclosure(row: index, restoring: false)
+            guard pressed, surface.wait(2, until: { (surface.rows()?.count ?? 0) > original.count }) else {
+                let changed = unchangedOr(surface, rail: original, row: index, .disclosureNoEffect(row: index)) != .disclosureNoEffect(row: index)
                 return stateC(.axWriteFailed, reason: "stack_disclosure_unavailable",
                               hint: "The collapsed stack could not be expanded through the Mixer; nothing was flattened.",
-                              action: action, written: true, residual: residualRows(surface))
+                              action: action, written: changed, residual: residualRows(surface))
             }
             expandedByUs = true
         }
         guard let rail = surface.rows(), rail.indices.contains(index), rail[index].isStackHeader == true else {
-            return stateC(.readbackUnavailable, reason: "track_rail_unreadable", hint: "The track headers did not read whole.",
-                          action: action, written: expandedByUs, residual: residualRows(surface))
+            return close("track_rail_unreadable", .readbackUnavailable, "The track headers did not read whole.", written: false)
         }
         let members = Array(rail[(index + 1)..<min(rail.count, index + 1 + visibleDescendantCount(node, in: before))])
         guard members.allSatisfy(\.attributesObserved) else {
-            if expandedByUs { _ = surface.toggleDisclosure(row: index) }
-            return stateC(.readbackUnavailable, reason: "member_attributes_unreadable",
-                          hint: "A member's mute, solo, volume or pan did not read, so preservation could not be shown; Flatten Stack was not sent.",
-                          action: action, written: expandedByUs, residual: residualRows(surface))
+            return close("member_attributes_unreadable", .readbackUnavailable,
+                         "A member's mute, solo, volume or pan did not read, so preservation could not be shown; Flatten Stack was not sent.",
+                         written: false)
         }
         guard surface.select(rows: [index]) else {
-            if expandedByUs { _ = surface.toggleDisclosure(row: index) }
-            return stateC(.trackSelectionFailed, reason: "selection_not_exact",
-                          hint: "The stack's main track could not be made the only selection; Flatten Stack was not sent.",
-                          action: action, written: true, residual: residualRows(surface))
+            return close("selection_not_exact", .trackSelectionFailed,
+                         "The stack's main track could not be made the only selection; Flatten Stack was not sent.", written: true)
         }
         guard surface.pressFlattenStack() else {
-            if expandedByUs { _ = surface.toggleDisclosure(row: index) }
-            return stateC(.elementNotFound, reason: "flatten_menu_unavailable",
-                          hint: "Track > Flatten Stack was not found or not pressable; nothing was flattened.",
-                          action: action, written: true, residual: residualRows(surface))
+            return close("flatten_menu_unavailable", .elementNotFound,
+                         "Track > Flatten Stack was not found or not pressable; nothing was flattened.", written: true)
         }
         _ = surface.wait(3) { (surface.rows()?.count ?? rail.count) == rail.count - 1 }
         guard let now = surface.rows() else {
@@ -580,10 +609,10 @@ struct AXTrackStackSurface: TrackStackSurface {
         var out: [TrackStackRow] = []
         for (index, header) in headers.enumerated() {
             guard case .success(let children) = AXHelpers.childrenResult(header, runtime: ax) else { return nil }
-            var boxes = 0, sliders = 0
+            var boxes = 0, sliders = 0, readable = true
             for child in children {
                 switch AXHelpers.getRole(child, runtime: ax) {
-                case nil: return nil   // an unread role could hide a channel control (#1687 STACK-2)
+                case nil: readable = false   // could hide a channel control: no kind from this row (#1687 STACK-2)
                 case kAXCheckBoxRole as String: boxes += 1
                 case kAXSliderRole as String: sliders += 1
                 default: break
@@ -594,9 +623,13 @@ struct AXTrackStackSurface: TrackStackSurface {
                                                     readingTypeHelp: false, stoppingBeforeHelp: { false })
             }
             guard let state else { return nil }
-            out.append(TrackStackRow(name: state.name, isStackHeader: state.isStackHeader, collapsed: state.stackCollapsed,
-                                     checkBoxes: boxes, sliders: sliders, selected: state.selectionReadback,
-                                     muted: state.isMuted, soloed: state.isSoloed, volume: state.volume, pan: state.pan))
+            var row = TrackStackRow(name: state.name, isStackHeader: state.isStackHeader, collapsed: state.stackCollapsed,
+                                    checkBoxes: boxes, sliders: sliders, selected: state.selectionReadback,
+                                    muted: state.isMuted, soloed: state.isSoloed,
+                                    volume: AXValueExtractors.trackHeaderVolumeIfReadable(from: header, runtime: ax),
+                                    pan: AXValueExtractors.trackHeaderPanIfReadable(from: header, runtime: ax))
+            row.controlsReadable = readable
+            out.append(row)
         }
         return out
     }
@@ -613,8 +646,7 @@ struct AXTrackStackSurface: TrackStackSurface {
         return (mixer, strips)
     }
 
-    func toggleDisclosure(row: Int) -> Bool {
-        if Task.isCancelled { return false }   // the request timed out: start no new write (#1687 STACK-5)
+    func toggleDisclosure(row: Int, restoring: Bool) -> Bool {
         guard let rows = rows(), rows.indices.contains(row), let mixer = mixerStrips(matching: rows),
               case .success(let children) = AXHelpers.childrenResult(mixer.strips[row], runtime: ax) else { return false }
         let switches = children.filter {
@@ -622,17 +654,17 @@ struct AXTrackStackSurface: TrackStackSurface {
                 && AXLocalePolicy.mixerTrackStackSwitch.matches(AXHelpers.getDescription($0, runtime: ax))
         }
         guard switches.count == 1 else { return false }
-        return AXHelpers.performAction(switches[0], kAXPressAction, runtime: ax)
+        if restoring { return AXHelpers.performAction(switches[0], kAXPressAction, runtime: ax) }
+        return Self.actuate { AXHelpers.performAction(switches[0], kAXPressAction, runtime: ax) }
     }
 
     func select(rows wanted: [Int]) -> Bool {
-        if Task.isCancelled { return false }   // the request timed out: start no new write (#1687 STACK-5)
         guard let rows = rows(), wanted.allSatisfy(rows.indices.contains), let mixer = mixerStrips(matching: rows),
               AXHelpers.isAttributeSettable(mixer.mixer, kAXSelectedChildrenAttribute, runtime: ax) == true else { return false }
         let target = Set(wanted)
         if rows.indices.allSatisfy({ (rows[$0].selected == true) == target.contains($0) }) { return true }
-        _ = AXHelpers.setAttribute(mixer.mixer, kAXSelectedChildrenAttribute,
-                                   wanted.map { mixer.strips[$0] } as CFArray, runtime: ax)
+        guard Self.actuate({ AXHelpers.setAttribute(mixer.mixer, kAXSelectedChildrenAttribute,
+                                                    wanted.map { mixer.strips[$0] } as CFArray, runtime: ax) }) else { return false }
         return wait(1.5) {
             guard let now = self.rows(), now.count == rows.count else { return false }
             return now.indices.allSatisfy { (now[$0].selected == true) == target.contains($0) }
@@ -640,10 +672,9 @@ struct AXTrackStackSurface: TrackStackSurface {
     }
 
     private func pressMenu(_ item: AXLocalePolicy.LabelSet) -> Bool {
-        if Task.isCancelled { return false }   // the request timed out: start no new write (#1687 STACK-5)
         guard let element = AXLogicProElements.menuItem(labelPath: [AXLocalePolicy.trackMenuBar, item], runtime: runtime),
               AXHelpers.getAttribute(element, kAXEnabledAttribute as String, runtime: ax) as Bool? == true else { return false }
-        return AXHelpers.performAction(element, kAXPressAction, runtime: ax)
+        return Self.actuate { AXHelpers.performAction(element, kAXPressAction, runtime: ax) }
     }
 
     func pressCreateTrackStack() -> Bool { pressMenu(AXLocalePolicy.createTrackStackMenuItem) }
@@ -674,20 +705,26 @@ struct AXTrackStackSurface: TrackStackSurface {
         func value(_ element: AXUIElement) -> Int? {
             (AXHelpers.getAttribute(element, kAXValueAttribute as String, runtime: ax) as NSNumber?)?.intValue
         }
-        if Task.isCancelled { return false }
-        if value(radio) != 1 { _ = AXHelpers.performAction(radio, kAXPressAction, runtime: ax) }
+        if value(radio) != 1 { guard Self.actuate({ AXHelpers.performAction(radio, kAXPressAction, runtime: ax) }) else { return false } }
         return wait(1) { value(radio) == 1 && value(otherRadio) == 0 }
     }
 
     func pressSheetCreate() -> Bool {
-        if Task.isCancelled { return false }   // the request timed out: start no new write (#1687 STACK-5)
         guard let button = sheetChild(role: kAXButtonRole as String, AXLocalePolicy.createButton) else { return false }
-        return AXHelpers.performAction(button, kAXPressAction, runtime: ax)
+        return Self.actuate { AXHelpers.performAction(button, kAXPressAction, runtime: ax) }
     }
 
     func pressSheetCancel() -> Bool {
         guard let button = sheetChild(role: kAXButtonRole as String, AXLocalePolicy.cancelButton) else { return false }
         return AXHelpers.performAction(button, kAXPressAction, runtime: ax)
+    }
+
+    /// The actuation seam: after every lookup, immediately before the AX write. A cancelled task or
+    /// a request whose deadline has won starts no new write (#1734 STACK-5). Cancel and restoring
+    /// presses are cleanup and do not pass through here.
+    static func actuate(_ write: () -> Bool) -> Bool {
+        guard !Task.isCancelled, OperationTraceContext.routePermittedAfterDeadlineEffect() else { return false }
+        return write()
     }
 
     func wait(_ seconds: Double, until check: () -> Bool) -> Bool {
@@ -735,10 +772,11 @@ extension TrackStackEngine {
         for (state, header) in zip(states, headers) {
             guard case .success(let children) = AXHelpers.childrenResult(header, runtime: runtime) else { return }
             let roles = children.map { AXHelpers.getRole($0, runtime: runtime) }
-            guard !roles.contains(nil) else { return }
-            rows.append(TrackStackRow(name: state.name, isStackHeader: state.isStackHeader,
-                                      checkBoxes: roles.filter { $0 == (kAXCheckBoxRole as String) }.count,
-                                      sliders: roles.filter { $0 == (kAXSliderRole as String) }.count))
+            var row = TrackStackRow(name: state.name, isStackHeader: state.isStackHeader,
+                                    checkBoxes: roles.filter { $0 == (kAXCheckBoxRole as String) }.count,
+                                    sliders: roles.filter { $0 == (kAXSliderRole as String) }.count)
+            row.controlsReadable = !roles.contains(nil)
+            rows.append(row)
         }
         for index in states.indices { states[index].stackKind = kind(of: rows[index], among: rows)?.rawValue }
     }
