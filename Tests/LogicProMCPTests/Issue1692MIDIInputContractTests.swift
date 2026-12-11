@@ -287,10 +287,10 @@ private final class FailOnce: @unchecked Sendable {
         // Measured 2026-12-11 (ko, 13.0): Repeat > Once moves a multi-region selection as one block,
         // by its last end minus its first start (1-2 and 2-3 landed at 3-4 and 4-5).
         let copies = all.regions.map { $0.shifted(by: 12) }
-        let allOK = AccessibilityChannel.duplicateVerdict(scope: .allRegions, before: before, pressedWith: all,
+        let allOK = AccessibilityChannel.duplicateVerdict(scope: .selection, before: all, pressedWith: all,
                                                           after: Obs(regions: before.regions + copies, selected: [], complete: true))
         #expect(state(allOK) == "A")
-        let partial = AccessibilityChannel.duplicateVerdict(scope: .allRegions, before: before, pressedWith: all,
+        let partial = AccessibilityChannel.duplicateVerdict(scope: .selection, before: all, pressedWith: all,
                                                             after: Obs(regions: before.regions + copies, selected: [], complete: false))
         #expect(partial.message.contains("readback_unavailable"))
     }
@@ -310,20 +310,10 @@ private final class FailOnce: @unchecked Sendable {
         #expect(moved.message.contains("source_region_missing_after_repeat"))
     }
 
-    @Test func allRegionsRefusesAVisibleSubsetBeforeAnyPress() {
-        let partial = Obs(regions: [Self.r0, Self.r1], selected: [Self.r0, Self.r1], complete: false)
-        #expect(AccessibilityChannel.allRegionsGateFailure(before: partial, afterSelectAll: nil) == "coverage_incomplete_before_select_all")
-        let whole = Obs(regions: [Self.r0, Self.r1, Self.r2], selected: [], complete: true)
-        #expect(AccessibilityChannel.allRegionsGateFailure(before: whole, afterSelectAll: nil) == nil)
-        #expect(AccessibilityChannel.allRegionsGateFailure(before: whole, afterSelectAll: Obs(regions: whole.regions, selected: [Self.r0, Self.r1], complete: true)) == "select_all_left_regions_unselected")
-        #expect(AccessibilityChannel.allRegionsGateFailure(before: whole, afterSelectAll: Obs(regions: [Self.r0, Self.r1], selected: [Self.r0, Self.r1], complete: false)) == "coverage_incomplete_after_select_all")
-        #expect(AccessibilityChannel.allRegionsGateFailure(before: whole, afterSelectAll: Obs(regions: whole.regions, selected: whole.regions, complete: true)) == nil)
-    }
-
     /// Adapter level: two regions in view, one selected, the second's AXHelp read fails. The
-    /// enumeration drops it, so the read is not a full population and all_regions refuses before
-    /// pressing anything, though the visible read alone says "1 selected of 1".
-    @Test func aRegionWithUnreadableHelpBlocksAllRegions() throws {
+    /// enumeration drops it, so the read is not a full population, though the visible read alone
+    /// says "1 selected of 1".
+    @Test func aRegionWithUnreadableHelpIsNotAFullPopulation() throws {
         let builder = FakeAXRuntimeBuilder()
         let app = builder.element(1900), window = builder.element(1901), rail = builder.element(1902)
         let header0 = builder.element(1903), header1 = builder.element(1904), content = builder.element(1905)
@@ -367,7 +357,6 @@ private final class FailOnce: @unchecked Sendable {
         let observed = Obs(from: result, selectedIndices: try #require(Obs.selectedIndices(in: result, runtime: runtime.ax)), runtime: runtime.ax)
         #expect(observed.selectedCount == 1 && observed.regionCount == 1)
         #expect(!observed.complete)
-        #expect(AccessibilityChannel.allRegionsGateFailure(before: observed, afterSelectAll: nil) == "coverage_incomplete_before_select_all")
     }
 
     @Test func duplicateRefusesAnUnknownScopeBeforeRouting() async {
@@ -377,10 +366,11 @@ private final class FailOnce: @unchecked Sendable {
         let bad = await EditDispatcher.handle(command: "duplicate", params: ["scope": .string("everything")], router: router, cache: StateCache())
         #expect(isErr(bad))
         #expect(await mock.executedOps.isEmpty)
-        _ = await EditDispatcher.handle(command: "duplicate", params: ["scope": .string("all_regions")], router: router, cache: StateCache())
+        // all_regions is deferred (#1733): refused like any unknown scope.
+        #expect(isErr(await EditDispatcher.handle(command: "duplicate", params: ["scope": .string("all_regions")], router: router, cache: StateCache())))
         _ = await EditDispatcher.handle(command: "duplicate", params: [:], router: router, cache: StateCache())
         let ops = await mock.executedOps
-        #expect(ops.map(\.1) == [["scope": "all_regions"], ["scope": "selection"]])
+        #expect(ops.map(\.1) == [["scope": "selection"]])
     }
 
     @Test func continuousWindingIsAnMCURouteAndTheBarStepIsUnchanged() async {
@@ -783,7 +773,7 @@ private actor HealthyMCUFront: Channel {
     @Test func aMultiTrackSelectionLandsAfterTheWholeSelection() {
         let a = Key.bars(0, 1, 3), b = Key.bars(1, 2, 5)
         let before = Obs(regions: [a, b], selected: [a, b], complete: true)
-        let ok = AccessibilityChannel.duplicateVerdict(scope: .allRegions, before: before, pressedWith: before,
+        let ok = AccessibilityChannel.duplicateVerdict(scope: .selection, before: before, pressedWith: before,
             after: Obs(regions: [a, b, a.shifted(by: 4), b.shifted(by: 4)], selected: [], complete: true))
         #expect(state(ok) == "A")
     }
@@ -794,15 +784,6 @@ private actor HealthyMCUFront: Channel {
         #expect(!unread.isRead)
         #expect(Key.bars(0, 1, 5).isRead)
         #expect(!AccessibilityChannel.DuplicateRegionKey(trackIndex: 0, startBar: 1, endBar: 5).isRead, "no frame, no identity")
-    }
-
-    /// Reads that each claim completeness but disagree on the population across Select All prove
-    /// neither: [A, B] before, [A] after with A selected.
-    @Test func aPopulationThatChangesAcrossSelectAllRefuses() {
-        let a = Key.bars(0, 1, 5), b = Key.bars(1, 1, 5)
-        let before = Obs(regions: [a, b], selected: [], complete: true)
-        #expect(AccessibilityChannel.allRegionsGateFailure(before: before, afterSelectAll: Obs(regions: [a], selected: [a], complete: true))
-                == "population_changed_across_select_all")
     }
 
     /// Adapter level: the second region's ROLE read fails, so the best-effort walk drops it before
@@ -888,8 +869,8 @@ extension AccessibilityChannel.DuplicateRegionKey {
     }
 
     /// A stack header whose role read fails: the best-effort rail drops it, the verified rail read
-    /// does not, so the population is unproven and all_regions refuses before any press.
-    @Test func aStackHeaderWithAnUnreadableRoleBlocksAllRegions() throws {
+    /// does not, so the population is unproven.
+    @Test func aStackHeaderWithAnUnreadableRoleIsNotAFullPopulation() throws {
         let builder = FakeAXRuntimeBuilder()
         let app = builder.element(3900), window = builder.element(3901), rail = builder.element(3902)
         let header0 = builder.element(3903), stack = builder.element(3904), content = builder.element(3905)
@@ -928,7 +909,7 @@ extension AccessibilityChannel.DuplicateRegionKey {
         }
         #expect(!strict.coversWholePopulation)
         let observed = Obs(from: strict, selectedIndices: try #require(Obs.selectedIndices(in: strict, runtime: runtime.ax)), runtime: runtime.ax)
-        #expect(AccessibilityChannel.allRegionsGateFailure(before: observed, afterSelectAll: nil) == "coverage_incomplete_before_select_all")
+        #expect(!observed.complete)
     }
 
     /// The deadline cancels the request's task; a press reached after that is not made.
@@ -947,11 +928,11 @@ extension AccessibilityChannel.DuplicateRegionKey {
         let box = Box(item, runtime.ax)
         let task = Task { () -> Bool in
             withUnsafeCurrentTask { $0?.cancel() }
-            return AccessibilityChannel.pressIfStillAuthorized(box.item, runtime: box.runtime)
+            return AccessibilityChannel.pressIfStillAuthorized(box.item, runtime: box.runtime).attempted
         }
         #expect(!(await task.value))
         #expect(presses.count == 0)
-        #expect(AccessibilityChannel.pressIfStillAuthorized(item, runtime: runtime.ax))
+        #expect(AccessibilityChannel.pressIfStillAuthorized(item, runtime: runtime.ax).attempted)
         #expect(presses.count == 1)
     }
 }
@@ -1033,16 +1014,6 @@ extension AccessibilityChannel.DuplicateRegionKey {
         #expect(!strict.coversWholePopulation)
     }
 
-    /// With the hidden-track view not shown, all_regions refuses before Select All.
-    @Test func hiddenTracksNotShownRefusesAllRegions() {
-        let r = Key(trackIndex: 0, startBar: 1, endBar: 2, x: 0, width: 100)
-        var before = Obs(regions: [r], selected: [], complete: true)
-        before.hiddenTracksShown = false
-        #expect(AccessibilityChannel.allRegionsGateFailure(before: before, afterSelectAll: nil) == "hidden_tracks_not_shown")
-        before.hiddenTracksShown = true
-        #expect(AccessibilityChannel.allRegionsGateFailure(before: before, afterSelectAll: nil) == nil)
-    }
-
     /// The deadline wins the race while the worker's cancellation flag is still false: the press
     /// claims the deadline effect and loses, so nothing is pressed.
     @Test func aDeadlineThatWonBeforeThePressStopsIt() {
@@ -1055,15 +1026,54 @@ extension AccessibilityChannel.DuplicateRegionKey {
                                                performActionHandler: { _, _ in presses.count += 1; return true })
         let lost = OperationTraceContext(claimDeadlineEffect: { _ in false })
         let pressed = OperationTraceContext.$current.withValue(lost) {
-            AccessibilityChannel.pressIfStillAuthorized(item, stage: "edit_duplicate_select_all", runtime: runtime.ax)
+            AccessibilityChannel.pressIfStillAuthorized(item, stage: "edit_duplicate_repeat_once", runtime: runtime.ax).attempted
         }
         #expect(!Task.isCancelled)
         #expect(!pressed)
         #expect(presses.count == 0)
         let won = OperationTraceContext(claimDeadlineEffect: { _ in true })
         #expect(OperationTraceContext.$current.withValue(won) {
-            AccessibilityChannel.pressIfStillAuthorized(item, stage: "edit_duplicate_repeat_once", runtime: runtime.ax)
+            AccessibilityChannel.pressIfStillAuthorized(item, stage: "edit_duplicate_repeat_once", runtime: runtime.ax).attempted
         })
         #expect(presses.count == 1)
+    }
+}
+
+
+@Suite("Issue1733 duplicate review witnesses") struct Issue1733DuplicateReviewTests {
+    private typealias Obs = AccessibilityChannel.DuplicateObservation
+    private typealias Key = AccessibilityChannel.DuplicateRegionKey
+    private func state(_ r: ChannelResult) -> String? {
+        (try? JSONSerialization.jsonObject(with: Data(r.message.utf8)) as? [String: Any])?["state"] as? String
+    }
+
+    /// DUP-MATCH: three narrow regions at 240, 244, 246; repeating the first lands a copy at 242.
+    /// Every order of the after read gives the same answer.
+    @Test func theMatchDoesNotDependOnReadOrder() {
+        let a = Key(trackIndex: 0, startBar: 1, endBar: 1, x: 240, width: 2)
+        let b = Key(trackIndex: 0, startBar: 1, endBar: 1, x: 244, width: 2)
+        let c = Key(trackIndex: 0, startBar: 1, endBar: 1, x: 246, width: 2)
+        let copy = Key(trackIndex: 0, startBar: 1, endBar: 1, x: 242, width: 2)
+        let before = Obs(regions: [a, b, c], selected: [a], complete: true)
+        for order in [[a, copy, b, c], [a, b, c, copy], [copy, c, b, a], [b, a, c, copy]] {
+            let verdict = AccessibilityChannel.duplicateVerdict(scope: .selection, before: before, pressedWith: before,
+                after: Obs(regions: order, selected: [], complete: true))
+            #expect(state(verdict) == "A", "order \(order.map(\.x))")
+        }
+    }
+
+    /// DUP-PRESS-STATUS: an AX error after the call was issued is still an attempt, with its status kept.
+    @Test func aPressThatReturnsAnErrorIsStillAnAttempt() {
+        let builder = FakeAXRuntimeBuilder()
+        let item = builder.element(7900)
+        builder.setAttribute(item, kAXEnabledAttribute as String, true)
+        let runtime = builder.makeLogicRuntime(appElement: item, attributeValueResultHandler: nil, setAttributeHandler: nil,
+                                               performActionHandler: { _, _ in false })
+        let press = AccessibilityChannel.pressIfStillAuthorized(item, runtime: runtime.ax)
+        #expect(press.attempted)
+        #expect(press.status != "pressed")
+        builder.setAttribute(item, kAXEnabledAttribute as String, false)
+        let disabled = AccessibilityChannel.pressIfStillAuthorized(item, runtime: runtime.ax)
+        #expect(!disabled.attempted && disabled.status == "disabled")
     }
 }

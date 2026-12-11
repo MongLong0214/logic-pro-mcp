@@ -100,13 +100,7 @@ extension AccessibilityChannel {
         var layoutTraversalIncomplete: Bool = false
 
         /// `coversWholeArrangement`, the layout-item walk read every child list and role, and every
-        /// layout item was classified: the evidence a claim about every region (duplicate
-        /// all_regions) needs before it writes.
-        /// #1728 round 2: the Arrange's hidden-track view is read and on, so a hidden track's
-        /// regions are in the population rather than silently out of it. Only a complete-walk read
-        /// sets it.
-        var hiddenTracksShown: Bool = false
-
+        /// layout item was classified: the evidence duplicate's readback needs.
         var coversWholePopulation: Bool {
             coversWholeArrangement && !layoutTraversalIncomplete && layoutItemsWithUnreadableHelp == 0
         }
@@ -208,9 +202,10 @@ extension AccessibilityChannel {
     /// `selectedRegionInfo`, and `lastRegionInfo`.
     static func enumerateRegionItems(
         runtime: AXLogicProElements.Runtime = .production,
-        requiringCompleteTraversal: Bool = false
+        requiringCompleteTraversal: Bool = false,
+        in boundWindow: AXUIElement? = nil
     ) -> Result<RegionEnumerationResult, RegionEnumerationError> {
-        guard let window = AXLogicProElements.mainWindow(runtime: runtime) else {
+        guard let window = boundWindow ?? AXLogicProElements.mainWindow(runtime: runtime) else {
             return .failure(RegionEnumerationError("Cannot locate Logic Pro main window"))
         }
         let candidates = AXHelpers.findAllDescendants(
@@ -351,9 +346,7 @@ extension AccessibilityChannel {
             regionItemsOutsideViewport: regionItemsOutsideViewport,
             trackHeadersWithStackVisibilityGaps: stackVisibilityGaps,
             layoutItemsWithUnreadableHelp: layoutItemsWithUnreadableHelp,
-            layoutTraversalIncomplete: layoutTraversalIncomplete,
-            hiddenTracksShown: requiringCompleteTraversal && !railIncomplete
-                && AXLogicProElements.hiddenTrackViewRead(headers: headers, in: window, runtime: runtime)?.shown == true
+            layoutTraversalIncomplete: layoutTraversalIncomplete
         ))
     }
 

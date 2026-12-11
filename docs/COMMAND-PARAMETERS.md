@@ -21,7 +21,7 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 | `copy` | none | none | closed | mutating | none | none | none | never_automatic | default_install |
 | `cut` | none | none | closed | mutating | none | none | none | never_automatic | default_install |
 | `delete` | none | none | closed | mutating | none | none | none | never_automatic | default_install |
-| `duplicate` | `scope`: string (selection, all_regions) | none | closed | mutating | none | none | readback_required | never_automatic | default_install |
+| `duplicate` | `scope`: string (selection) | none | closed | mutating | none | none | readback_required | never_automatic | default_install |
 | `join` | none | none | closed | mutating | none | none | none | never_automatic | default_install |
 | `move_to_playhead` | none | none | closed | mutating | none | none | readback_required | never_automatic | default_install |
 | `normalize` | none | none | closed | mutating | none | none | none | never_automatic | requires_key_binding |

@@ -2015,7 +2015,7 @@ actor AccessibilityChannel: Channel {
             guard let scope = AccessibilityChannel.DuplicateScope(rawValue: params["scope"] ?? "selection") else {
                 return .error(HonestContract.encodeStateC(
                     error: .invalidParams,
-                    hint: "edit.duplicate 'scope' must be selection or all_regions"
+                    hint: "edit.duplicate 'scope' must be selection"
                 ))
             }
             return await AccessibilityChannel.defaultDuplicateRegions(scope: scope, runtime: runtime.logicRuntime)

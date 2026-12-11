@@ -147,9 +147,12 @@ extension AccessibilityChannel {
     /// returned, not what the application did.
     static func openMenuAndConfirm(
         _ barItem: AXUIElement,
-        runtime: AXLogicProElements.Runtime
+        runtime: AXLogicProElements.Runtime,
+        stillAuthorized: @Sendable () -> Bool = { true }
     ) async -> Bool {
         for attempt in 0..<2 {
+            // #1733 review: a retry after a cancelled sleep must not press for an expired request.
+            guard stillAuthorized() else { return false }
             if !AXHelpers.getChildren(barItem, runtime: runtime.ax).contains(where: {
                 (AXHelpers.getRole($0, runtime: runtime.ax) ?? "") == (kAXMenuRole as String)
             }) {
