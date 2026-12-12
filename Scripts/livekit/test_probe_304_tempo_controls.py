@@ -14,9 +14,11 @@ class Fixture:
     app = "application"
     project = Path("/Fixtures/Tempo.logicx")
 
-    def __init__(self, hazard=None, after_action=False):
+    def __init__(self, hazard=None, after_action=False, drop_controls_at=None):
         self.hazard = hazard
         self.after_action = after_action
+        self.drop_controls_at = drop_controls_at
+        self.arrange_sheet_queries = 0
         self.actions = []
         self.tempo = 120
         self.reads = 0
@@ -35,6 +37,10 @@ class Fixture:
         if key == "AXWindows":
             return {"status": 0, "elements": ["arrange", "tempo_window"]}
         if key == "AXSheets":
+            if item == "arrange":
+                self.arrange_sheet_queries += 1
+                if self.arrange_sheet_queries == self.drop_controls_at:
+                    self.tree["segments"] = []
             return {"status": -25205, "elements": None}
         if key == "AXRows":
             self.reads += 1
@@ -88,6 +94,15 @@ class TempoGuardTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.run_probe(ax)
         self.assertEqual(ax.actions, [(3, "AXDecrement")])
+
+    def test_controls_lost_in_the_final_traversal_are_not_dispatched(self):
+        # The third and seventh Arrange sheet queries open the forward and inverse final traversals.
+        for drop_at, actions in ((3, []), (7, [(3, "AXDecrement")])):
+            with self.subTest(drop_at=drop_at):
+                ax = Fixture(drop_controls_at=drop_at)
+                with self.assertRaises(RuntimeError):
+                    self.run_probe(ax)
+                self.assertEqual(ax.actions, actions)
 
     def test_without_a_live_lane_there_is_no_action(self):
         ax = Fixture()

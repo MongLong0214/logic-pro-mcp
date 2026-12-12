@@ -122,8 +122,7 @@ def _measure(ax, path):
                            value(timecode, "AXDescription")])
         return events, group
 
-    def step(expected, action):
-        guard()
+    def bind(expected):
         first, _ = read()
         second, group = read()
         require(first == second == expected, "Map changed")
@@ -131,7 +130,15 @@ def _measure(ax, path):
         require(value(group, "AXRole") == "AXGroup" and len(sliders) == 7
                 and all(value(s, "AXRole") == "AXSlider" and value(s, "AXDescription") == f"Segment {i}"
                         for i, s in enumerate(sliders)), "Unexpected tempo control")
+        return group, sliders
+
+    def step(expected, action):
         guard()
+        group, sliders = bind(expected)
+        guard()
+        # The traversal outlasts the first binding. Dispatch only to that control, bound again.
+        again, current = bind(expected)
+        require(ax.same(group, again) and all(map(ax.same, sliders, current)), "Tempo control changed")
         start = time.monotonic()
         if control == "group":
             number = ax.cf.CFNumberCreate

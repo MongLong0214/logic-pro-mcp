@@ -136,10 +136,10 @@ enum TempoMapAX {
         case actionUnconfirmed(AXHelpers.AXActionError)
         case axWriteFailed
         case readFailed(ReadRefusal)
-        case didNotMove(previous: Double, observed: Double, target: Double)
         case movedAway(previous: Double, observed: Double, target: Double)
         case crossedTarget(previous: Double, observed: Double, target: Double)
         case unmeasuredStep(previous: Double, observed: Double, target: Double)
+        case unattributedChange(previous: Double, observed: Double, target: Double)
         case attemptBudgetExhausted(observed: Double, target: Double, budget: Int)
         case deadlineExceeded(observed: Double, target: Double)
         case cancelled
@@ -168,14 +168,14 @@ enum TempoMapAX {
                 return "Tempo List control action failed before a new value could be observed."
             case let .readFailed(refusal):
                 return "Tempo List read failed after a write: \(refusal.description)"
-            case let .didNotMove(previous, observed, target):
-                return "Tempo write did not move toward \(target): it stayed at \(observed) (previous \(previous))."
             case let .movedAway(previous, observed, target):
                 return "Tempo write moved away from \(target): \(previous) became \(observed)."
             case let .crossedTarget(previous, observed, target):
                 return "Tempo write crossed \(target): \(previous) became \(observed), so the measured integer walk is no longer authorized."
             case let .unmeasuredStep(previous, observed, target):
                 return "Tempo write observed an unmeasured transition while targeting \(target): \(previous) became \(observed), not one BPM."
+            case let .unattributedChange(previous, observed, target):
+                return "Tempo write toward \(target) read \(previous) unchanged twice before \(observed) appeared. That change may be a late render or another edit, so its effect is uncertain."
             case let .attemptBudgetExhausted(observed, target, budget):
                 return "Tempo write spent its bounded budget of \(budget) step(s) and stopped at \(observed), not \(target)."
             case let .deadlineExceeded(observed, target):
@@ -231,6 +231,9 @@ enum TempoMapAX {
             forward: ForwardWriteReceipt,
             rollback: RollbackOutcome
         )
+        /// An action may have had an effect this request cannot attribute to itself, so no
+        /// inverse was attempted. `forward.finalObserved` is only the last diagnostic reading.
+        case unresolved(failure: WriteFailure, forward: ForwardWriteReceipt)
     }
 
     /// The measured writer has only observed whole-BPM steps. Fractional target values therefore
@@ -438,11 +441,7 @@ enum TempoMapAX {
         case let .success(observed, writes):
             return .converged(initial: initial.tempo, observed: observed, writes: writes)
         case let .unresolved(failure, receipt):
-            return .refused(
-                failure: failure,
-                forward: receipt,
-                rollback: .failed(failure: failure, writes: 0, finalObserved: receipt.finalObserved)
-            )
+            return .unresolved(failure: failure, forward: receipt)
         case let .failure(failure, receipt):
             let rollback: RollbackOutcome
             if receipt.acceptedWrites == 0 {
@@ -987,9 +986,21 @@ enum TempoMapAX {
                 runtime: runtime,
                 deadline: min(deadline, Date().addingTimeInterval(postWriteSettleInterval))
             ) {
-            case let .success(observed):
+            case let .success(observed, late):
                 if case .failure(let error) = acknowledgement {
                     return .unresolved(.actionUnconfirmed(error), receipt: receipt(finalObserved: observed.tempo))
+                }
+                if late {
+                    // The old value was corroborated first, so this one can be a late render or
+                    // another edit. It may finish the walk but never authorizes another action.
+                    guard observed.tempo == target, distance(current.tempo, observed.tempo) == 1,
+                          !observesCancellation || !Task.isCancelled else {
+                        return .unresolved(
+                            .unattributedChange(previous: current.tempo, observed: observed.tempo, target: target),
+                            receipt: receipt(finalObserved: observed.tempo)
+                        )
+                    }
+                    return .success(observed: observed.tempo, writes: acceptedWrites)
                 }
                 next = observed
             case let .failure(failure, lastObserved):
@@ -1054,7 +1065,8 @@ enum TempoMapAX {
     }
 
     private enum SettleOutcome {
-        case success(Event)
+        /// `late` means two reads agreed on the old value before this one appeared.
+        case success(Event, late: Bool)
         case failure(WriteFailure, lastObserved: Double)
     }
 
@@ -1071,6 +1083,7 @@ enum TempoMapAX {
     ) -> SettleOutcome {
         var corroborationCandidate: Event?
         var lastObservedTempo = current.tempo
+        var late = false
         while Date() < deadline {
             do {
                 let reread = try read(
@@ -1120,8 +1133,9 @@ enum TempoMapAX {
                 }
                 // Logic can return several identical pre-action snapshots during a rebuild.
                 // Only a changed value seen twice can complete this step.
+                if observed.tempo == current.tempo, corroborationCandidate == observed { late = true }
                 if observed.tempo != current.tempo, corroborationCandidate == observed, Date() < deadline {
-                    return .success(observed)
+                    return .success(observed, late: late)
                 }
                 corroborationCandidate = observed
             } catch let refusal as ReadRefusal where refusal.isTransientDuringRebuild {
@@ -1140,12 +1154,7 @@ enum TempoMapAX {
             }
             if Date() < deadline { usleep(postWriteSettlePollMicros) }
         }
-        if corroborationCandidate?.tempo == current.tempo {
-            return .failure(
-                .didNotMove(previous: current.tempo, observed: lastObservedTempo, target: target),
-                lastObserved: lastObservedTempo
-            )
-        }
+        // An unchanged reading at the deadline can still be a late render, so it never proves no effect.
         return .failure(
             .deadlineExceeded(observed: lastObservedTempo, target: target),
             lastObserved: lastObservedTempo
