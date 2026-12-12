@@ -324,6 +324,22 @@ class Capture(unittest.TestCase):
         self.assertFalse(self.browser.actions)
         self.assertFalse(self.calls)
 
+    def test_both_separations_must_match_the_actual_source_clock(self):
+        bass, voice = waveform(47), waveform(77)
+        empty = self.asset(bass * 0)
+        for silent in (False, True):
+            with self.subTest(silent=silent):
+                full = empty if silent else self.asset(bass + voice)
+                def row(part, group, data):
+                    return dict(id=group + part, take=1, part=part, role="tonal", media=data,
+                                source_sha=full["sha256"], group=group, epoch="same")
+                banks = {p: self.asset(np.roll(x, 4320, axis=0))
+                         for p, x in [("bass", bass), ("vocals", voice)]}
+                entries = [row(p, "twelve", banks.get(p, empty)) for p in PARTS["twelve"]]
+                pair = [row("vocals", "two", banks["vocals"]), row("instrumental", "two", banks["bass"])]
+                with self.assertRaisesRegex(Unavailable, "reference_unresolved|version_mismatch"):
+                    mix_options(self.root, full, "same", entries, pair, [0, 48000])
+
     def test_studio_rendered_midi_voice_cut_silence_and_cache(self):
         self.source["instruments"] = {"lane-0": {"instrument": "keys", "harmonics": [1, .1]}}
         result = suno_capture(self.provider, "job", **self.source)
