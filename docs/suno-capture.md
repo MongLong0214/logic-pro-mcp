@@ -41,7 +41,7 @@ Use a stable job ID for resumption. The first eligible request binds the job to 
 
 ## Reference and observations
 
-The host verifies stereo WAV frame counts, finite PCM, format, ZIP64 membership, length and CRC before choosing parts. It does not trim, rescale or move audio. An active part retains its original identity and an inactive part remains in the manifest. Lost split responses use the same creation key within 24 hours. After a group ID is known only that group is polled. A second ID for identical paid input is rejected. The unattended path never accepts a credit challenge.
+The host verifies stereo WAV frame counts, finite PCM, format, ZIP64 membership, length and CRC before choosing parts. It does not trim, rescale or move audio. An active part retains its original identity and an inactive part remains in the manifest. The host stores a creation key before its single request. A separately recorded group ID allows recovery by lookup. A lost reply with no group ID returns `creation_unresolved`. Damaged spending records without a recoverable group fail closed. A second ID for identical paid input is rejected. The unattended path never accepts a credit challenge.
 
 | Target | Selection |
 | --- | --- |

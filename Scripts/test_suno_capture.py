@@ -150,6 +150,39 @@ class Capture(unittest.TestCase):
                 self.assertEqual([a["mode"] for name, a in self.calls if name == "audio_stems_create"],
                                  ["twelve"])
 
+    def test_lost_creation_or_damaged_ledger_never_creates_again(self):
+        clip = dict(id="mix", seconds=1, mix=True, stem=False)
+        def lost(args):
+            raise TimeoutError()
+        self.behavior["audio_stems_create"] = lost
+        with self.assertRaisesRegex(Unavailable, "response_lost"):
+            self.provider.split(clip, "epoch", "two")
+        ledger, = self.root.glob("stems-*.json")
+        original = ledger.read_bytes()
+        for contents in (original, b"{}", b"{", b'{"source":"mix"}', None):
+            with self.subTest(contents=contents is None):
+                if contents is None:
+                    ledger.unlink()
+                else:
+                    ledger.write_bytes(contents)
+                with self.assertRaisesRegex(Unavailable, "creation_unresolved|invalid_ledger"):
+                    self.provider.split(clip, "epoch", "two")
+        self.assertEqual(sum(n == "audio_stems_create" for n, _ in self.calls), 1)
+
+    def test_damaged_studio_and_asset_ledgers_do_not_repeat_actions(self):
+        self.behavior["audio_download"] = lambda args: {"reason": "requires_credit"}
+        with self.assertRaises(Unavailable):
+            self.provider.wav("asset")
+        next(self.root.glob("audio_download-*.json")).write_text("{}")
+        with self.assertRaisesRegex(Unavailable, "invalid_ledger"):
+            self.provider.wav("asset")
+        self.assertEqual(sum(n == "audio_download" for n, _ in self.calls), 1)
+        export(self.provider, self.browser, "job", self.source["version"], self.source["roles"])
+        next(self.root.glob("studio-*.json")).write_text("{}")
+        with self.assertRaisesRegex(Unavailable, "invalid_ledger"):
+            export(self.provider, self.browser, "job", self.source["version"], self.source["roles"])
+        self.assertEqual(len(self.browser.actions), 4)
+
     def test_studio_rendered_midi_voice_cut_silence_and_cache(self):
         self.source["instruments"] = {"lane-0": {"instrument": "keys", "harmonics": [1, .1]}}
         result = suno_capture(self.provider, "job", **self.source)
@@ -272,7 +305,7 @@ class Capture(unittest.TestCase):
             self.provider.split(clip, "epoch", "two")
         self.assertEqual(sum(name == "audio_stems_create" for name, _ in self.calls), 1)
 
-    def test_key_reuse_and_group_polling_are_distinct(self):
+    def test_recover_recorded_group_by_lookup_even_if_primary_state_is_lost(self):
         clip = dict(id="mix", seconds=1, mix=True, stem=False)
         requests, polls = [], []
 
@@ -280,8 +313,6 @@ class Capture(unittest.TestCase):
             intent = json.loads(next(self.root.glob("stems-*.json")).read_bytes())
             self.assertEqual(intent["key"], args["idempotency_key"])
             requests.append(args["idempotency_key"])
-            if len(requests) == 1:
-                raise ConnectionError()
             return dict(id="group")
 
         def retrieve(args):
@@ -297,13 +328,13 @@ class Capture(unittest.TestCase):
                                for p in PARTS["two"] for t in (1, 2)])
 
         self.behavior.update(audio_stems_create=create, audio_stems_retrieve=retrieve)
-        for _ in range(2):
-            with self.assertRaisesRegex(Unavailable, "response_lost"):
-                self.provider.split(clip, "epoch", "two")
+        with self.assertRaisesRegex(Unavailable, "response_lost"):
+            self.provider.split(clip, "epoch", "two")
+        next(self.root.glob("stems-*.json")).write_text("{}")
         entries = self.provider.split(clip, "epoch", "two")
         self.assertEqual(len(entries), 3)
         self.assertEqual(entries, self.provider.split(clip, "epoch", "two"))
-        self.assertEqual((len(requests), len(set(requests)), len(polls)), (2, 1, 3))
+        self.assertEqual((len(requests), len(set(requests)), len(polls)), (1, 1, 3))
         child = self.provider.clip("instrumental-1")
         self.assertTrue(child["stem"])
         with self.assertRaisesRegex(Unavailable, "split_unavailable"):

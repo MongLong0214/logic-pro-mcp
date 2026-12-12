@@ -62,8 +62,49 @@ class Provider:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
             require(not path.is_symlink(), "artifact_changed")
-            state = json.loads(path.read_bytes()) if path.exists() else {}
-            yield state, lambda: write_json(path, state)
+            guarded = operation in {"stems", "audio_download", "audio_midi", "binding", "studio"}
+            checkpoint = path.with_suffix(".checkpoint")
+            guard = {}
+            try:
+                if guarded and checkpoint.exists():
+                    require(not checkpoint.is_symlink(), "invalid_ledger")
+                    guard = json.loads(checkpoint.read_bytes())
+                    require(isinstance(guard, dict) and guard.get("target") == path.name
+                            and guard.get("digest"), "invalid_ledger")
+                try:
+                    state = json.loads(path.read_bytes()) if path.exists() else {}
+                except ValueError:
+                    state = None
+            except ValueError:
+                raise Unavailable("invalid_ledger") from None
+            if guard and identity(state) != guard["digest"]:
+                # Only a saved group can be recovered independently. This path
+                # permits read-only retrieval and never a creation or click.
+                state = guard.get("lookup")
+                require(operation == "stems" and isinstance(state, dict) and state.get("group")
+                        and state.get("source") == key["id"] and state.get("mode") == key["mode"],
+                        "invalid_ledger")
+            if path.exists() or guard:
+                require(isinstance(state, dict) and state, "invalid_ledger")
+                if operation == "studio":
+                    require("version" in state and isinstance(state.get("marks"), list)
+                            and (not state["marks"] or "full" in state), "invalid_ledger")
+                if operation in {"audio_download", "audio_midi"}:
+                    require(state.get("source") == key["id"] and
+                            ("started" in state or "asset" in state), "invalid_ledger")
+                if operation == "stems":
+                    require(state.get("source") == key["id"] and state.get("mode") == key["mode"]
+                            and state.get("source_sha") and (state.get("group") or state.get("key")),
+                            "invalid_ledger")
+
+            def commit():
+                if guarded:
+                    record = dict(target=path.name, digest=identity(state))
+                    if operation == "stems" and state.get("group") and not state.get("refusal"):
+                        record["lookup"] = {k: v for k, v in state.items() if k not in ("entries", "status")}
+                    write_json(checkpoint, record)
+                write_json(path, state)
+            yield state, commit
         finally:
             os.close(fd)
 
@@ -143,7 +184,7 @@ class Provider:
         self.bind_input(operation + "_pcm", pcm, audio_id)
 
     def split(self, clip, source_sha, mode):
-        """An ambiguous creation can only be retried with its original, unexpired key."""
+        """Record the creation once. Resume only by querying an identified group."""
         require(mode in PARTS and 0 < clip["seconds"] <= 960 and not clip["stem"] and
                 clip["mix"], "split_unavailable")
         self.bind_input(mode, source_sha, clip["id"])
@@ -156,6 +197,7 @@ class Provider:
                     raise Unavailable(state["refusal"])
                 if state.get("status") in ("complete", "partial"):
                     return state["entries"]
+                require(state.get("group"), "creation_unresolved")
             else:
                 cost = 10 if mode == "two" else 50
                 available = self.balance("generate.stems")
