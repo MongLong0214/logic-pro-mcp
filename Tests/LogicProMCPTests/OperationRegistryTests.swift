@@ -31,6 +31,7 @@ struct OperationRegistryTests {
         (.mixerSetMasterVolume, "set_master_volume"),
         (.mixerSetPluginParam, "set_plugin_param"),
         (.mixerInsertPlugin, "insert_plugin"),
+        (.mixerRemovePlugin, "remove_plugin"),
         (.mixerBank, "bank"),
         (.mixerSetOutputVerified, "set_output_verified"),
         (.mixerGetOutputVerified, "get_output_verified"),
@@ -193,7 +194,7 @@ struct OperationRegistryTests {
             #expect(spec.tool == .logicMixer)
             #expect(spec.command == command)
             #expect(spec.mutability == (["get_output_verified", "get_input_bus_verified", "get_send_destination_verified", "get_send_bypass_verified"].contains(command) ? .readOnly : .mutating))
-            #expect(spec.confirmation == (command == "insert_plugin" ? .l2 : .none))
+            #expect(spec.confirmation == (["insert_plugin", "remove_plugin"].contains(command) ? .l2 : .none))
             #expect(spec.target == (targetBearingCommands.contains(command) ? .acceptsStableTarget : .none))
             #expect(spec.verification == .readbackRequired)
             #expect(spec.retry == .neverAutomatic)
@@ -785,7 +786,7 @@ struct OperationRegistryTests {
         ("project.save", "save", .mutating, .medium, .readbackRequired),
         ("project.save_as", "save_as", .mutating, .long, .readbackRequired),
         ("project.close", "close", .mutating, .medium, .none),
-        ("project.bounce", "bounce", .mutating, .short, .none),
+        ("project.bounce", "bounce", .mutating, .long, .readbackRequired),
         ("project.is_running", "is_running", .readOnly, .short, .none),
         ("project.launch", "launch", .mutating, .short, .readbackRequired),
         ("project.quit", "quit", .mutating, .medium, .readbackRequired),
@@ -815,6 +816,7 @@ struct OperationRegistryTests {
         ("logic_project", "export_run", .l2),
         ("logic_project", "export_resume", .l2),
         ("logic_mixer", "insert_plugin", .l2),
+        ("logic_mixer", "remove_plugin", .l2),
         ("logic_system", "clear_traces", .l2),
         ("logic_tracks", "sort_verified", .l2),
         ("logic_project", "close", .l3),
@@ -854,9 +856,7 @@ struct OperationRegistryTests {
             // policy (defaultInstall only when tracing was enabled when the
             // registry was built); everything else stays defaultInstall.
             #expect(spec.availability == (
-                id == .projectBounce
-                    ? .unsupported
-                    : OperationRegistry.traceOperationIDs.contains(id)
+                OperationRegistry.traceOperationIDs.contains(id)
                     ? OperationRegistry.traceAvailability(
                         traceEnabled: OperationRegistry.traceEnabledAtRegistryBuild
                     )
@@ -885,9 +885,9 @@ struct OperationRegistryTests {
 
     @Test("project deadlines exactly match registry short medium and long tiers")
     func projectDeadlineParity() {
-        #expect(Self.projectCommands.filter { $0.deadline == .short }.count == 8)
+        #expect(Self.projectCommands.filter { $0.deadline == .short }.count == 7)
         #expect(Self.projectCommands.filter { $0.deadline == .medium }.count == 6)
-        #expect(Self.projectCommands.filter { $0.deadline == .long }.count == 4)
+        #expect(Self.projectCommands.filter { $0.deadline == .long }.count == 5)
         #expect(Self.projectCommands.filter { $0.deadline == .saga }.map(\.command) == ["apply_session_repair"])
 
         for entry in Self.projectCommands {
