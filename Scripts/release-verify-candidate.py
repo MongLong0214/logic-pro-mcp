@@ -193,16 +193,10 @@ def command_run(args):
     }, sort_keys=True, separators=(",", ":")))
 
 
-def command_tag(args):
-    require(args.object_type == "tag", "release tag must be annotated")
-    require(SHA.fullmatch(args.peeled_sha or "") is not None, "peeled tag target is malformed")
-    try:
-        text = Path(args.message_file).read_text(encoding="utf-8")
-    except (OSError, UnicodeError) as error:
-        raise VerificationError(f"cannot read tag message: {error}") from error
+def parse_tag(text, version, peeled_sha):
     require(text.endswith("\n"), "tag message must end with a newline")
     lines = text.splitlines()
-    require(lines and lines[0] == f"Release {args.version}", "tag release heading mismatch")
+    require(lines and lines[0] == f"Release {version}", "tag release heading mismatch")
     fields = {
         "Native-qualified": SHA,
         "Candidate-run-id": None,
@@ -228,17 +222,27 @@ def command_tag(args):
     run_id = canonical_decimal(values["Candidate-run-id"], "candidate run id")
     attempt = canonical_decimal(values["Candidate-run-attempt"], "candidate run attempt")
     artifact_id = canonical_decimal(values["Candidate-artifact-id"], "candidate artifact id")
-    require(values["Native-qualified"] == args.peeled_sha, "native-qualified SHA is not tag target")
-    require(values["Candidate-source"] == args.peeled_sha, "candidate source is not tag target")
-    result = {
+    require(values["Native-qualified"] == peeled_sha, "native-qualified SHA is not tag target")
+    require(values["Candidate-source"] == peeled_sha, "candidate source is not tag target")
+    return {
         "artifact_digest": values["Candidate-artifact-digest"],
         "artifact_id": artifact_id,
         "manifest_sha256": values["Candidate-manifest-sha256"],
         "run_attempt": attempt,
         "run_id": run_id,
-        "source_sha": args.peeled_sha,
-        "version": args.version,
+        "source_sha": peeled_sha,
+        "version": version,
     }
+
+
+def command_tag(args):
+    require(args.object_type == "tag", "release tag must be annotated")
+    require(SHA.fullmatch(args.peeled_sha or "") is not None, "peeled tag target is malformed")
+    try:
+        text = Path(args.message_file).read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as error:
+        raise VerificationError(f"cannot read tag message: {error}") from error
+    result = parse_tag(text, args.version, args.peeled_sha)
     expected = {
         "artifact_digest": args.expected_artifact_digest,
         "artifact_id": args.expected_artifact_id,
@@ -324,6 +328,74 @@ def verify_bundle(path, loose_binary, version):
         raise VerificationError(f"invalid Claude Desktop bundle {path}: {error}") from error
 
 
+def verify_payloads(root, version, source_sha, *, legacy=False):
+    metadata = read_json(root / "RELEASE-METADATA.json")
+    require(isinstance(metadata, dict), "release metadata must be an object")
+    require(set(metadata) == {"version", "source_sha", "signing", "architectures"},
+            "release metadata keys mismatch")
+    require(metadata["version"] == version, "release metadata version mismatch")
+    require(metadata["source_sha"] == source_sha, "release metadata source SHA mismatch")
+    modes = {"unsigned"} if legacy else SIGNING_MODES
+    require(isinstance(metadata["signing"], str) and metadata["signing"] in modes,
+            "release metadata signing mode mismatch")
+    architectures = metadata["architectures"]
+    require(isinstance(architectures, list) and len(architectures) == 2 and
+            all(isinstance(arch, str) for arch in architectures) and
+            set(architectures) == {"arm64", "x86_64"}, "release architectures mismatch")
+    inner = parse_manifest(root / "SHA256SUMS.txt", INNER_FILES[:-1] if legacy else INNER_FILES)
+    for name, digest in inner.items():
+        require(sha256(root / name) == digest, f"inner manifest hash mismatch: {name}")
+    loose_binary = (root / "LogicProMCP").read_bytes()
+    verify_archive(root / "LogicProMCP-macOS-universal.tar.gz", loose_binary)
+    verify_archive(root / "LogicProMCP-macOS-arm64.tar.gz", loose_binary)
+    if not legacy:
+        verify_bundle(root / "LogicProMCP.mcpb", loose_binary, version)
+
+
+def command_public(args):
+    """The pinned tag commits to the outer manifest, which is not a public asset."""
+    require(SHA.fullmatch(args.tag_object), "expected a full annotated tag object ID")
+    require(VERSION.fullmatch(args.version), "expected version is not strict SemVer")
+    regular_file(args.tag_file, "annotated tag")
+    try:
+        raw = Path(args.tag_file).read_bytes()
+        # The caller pins an independent Git object ID, including its type and byte length.
+        oid = hashlib.sha1(f"tag {len(raw)}\0".encode() + raw).hexdigest()
+        require(oid == args.tag_object, "annotated tag object ID mismatch")
+        header, separator, message = raw.decode("utf-8").partition("\n\n")
+    except (OSError, UnicodeError) as error:
+        raise VerificationError(f"cannot read annotated tag: {error}") from error
+    match = re.fullmatch(
+        rf"object ([0-9a-f]{{40}})\ntype commit\ntag {re.escape(args.version)}\ntagger [^\r\n]+",
+        header)
+    require(separator and match, "annotated tag target or version mismatch")
+    binding = parse_tag(message, args.version, match.group(1))
+
+    root = Path(args.directory)
+    require(root.is_dir() and not root.is_symlink(), "public download directory is invalid")
+    names = {entry.name for entry in root.iterdir()}
+    # Older releases predate the desktop bundle. Dropping it from a modern release
+    # still changes the reconstructed manifest and cannot satisfy the pinned tag.
+    legacy = "LogicProMCP.mcpb" not in names
+    assets = [name for name in PUBLIC_ASSETS if not (legacy and name == "LogicProMCP.mcpb")]
+    require(names == set(assets), "public download inventory mismatch")
+    for name in assets:
+        regular_file(root / name, name)
+    digests = {name: sha256(root / name) for name in assets}
+    manifest = "".join(f"{digests[name]}  {name}\n" for name in assets)
+    require(hashlib.sha256(manifest.encode()).hexdigest() == binding["manifest_sha256"],
+            "public downloads differ from the pinned tag manifest")
+    verify_payloads(root, args.version, binding["source_sha"], legacy=legacy)
+    print(json.dumps({
+        "tag_object": oid,
+        "version": args.version,
+        "source_sha": binding["source_sha"],
+        "manifest_sha256": binding["manifest_sha256"],
+        "executable_sha256": digests["LogicProMCP"],
+        "assets": assets,
+    }, sort_keys=True, separators=(",", ":")))
+
+
 def command_package(args):
     root = Path(args.directory)
     require(root.is_dir() and not root.is_symlink(), "candidate package directory is invalid")
@@ -334,20 +406,7 @@ def command_package(args):
     require(os.access(root / "LogicProMCP", os.X_OK), "candidate executable is not executable")
     require(VERSION.fullmatch(args.version or "") is not None, "expected version is not strict SemVer")
     require(SHA.fullmatch(args.source_sha or "") is not None, "expected source SHA is malformed")
-    metadata = read_json(root / "RELEASE-METADATA.json")
-    require(isinstance(metadata, dict), "release metadata must be an object")
-    require(set(metadata) == {"version", "source_sha", "signing", "architectures"},
-            "release metadata keys mismatch")
-    require(metadata["version"] == args.version, "release metadata version mismatch")
-    require(metadata["source_sha"] == args.source_sha, "release metadata source SHA mismatch")
-    require(metadata["signing"] in SIGNING_MODES, "release metadata signing mode mismatch")
-    architectures = metadata["architectures"]
-    require(isinstance(architectures, list) and len(architectures) == 2 and
-            set(architectures) == {"arm64", "x86_64"}, "release architectures mismatch")
-    inner = parse_manifest(root / "SHA256SUMS.txt", INNER_FILES)
     outer = parse_manifest(root / "release-artifacts.sha256", PUBLIC_ASSETS)
-    for name, digest in inner.items():
-        require(sha256(root / name) == digest, f"inner manifest hash mismatch: {name}")
     for name, digest in outer.items():
         require(sha256(root / name) == digest, f"outer manifest hash mismatch: {name}")
     manifest_digest = sha256(root / "release-artifacts.sha256")
@@ -355,10 +414,7 @@ def command_package(args):
         require(SHA256.fullmatch(args.expected_manifest_sha) is not None,
                 "expected manifest digest is malformed")
         require(manifest_digest == args.expected_manifest_sha, "outer manifest digest mismatch")
-    loose_binary = (root / "LogicProMCP").read_bytes()
-    verify_archive(root / "LogicProMCP-macOS-universal.tar.gz", loose_binary)
-    verify_archive(root / "LogicProMCP-macOS-arm64.tar.gz", loose_binary)
-    verify_bundle(root / "LogicProMCP.mcpb", loose_binary, args.version)
+    verify_payloads(root, args.version, args.source_sha)
     print(json.dumps({
         "manifest_sha256": manifest_digest,
         "source_sha": args.source_sha,
@@ -459,6 +515,14 @@ def parser():
     package.add_argument("--source-sha", required=True)
     package.add_argument("--expected-manifest-sha")
     package.set_defaults(handler=command_package)
+    public = commands.add_parser(
+        "public", help="verify downloaded bytes against an independently trusted annotated tag",
+        description="Check release file integrity only. This does not verify a native test run or a signature.")
+    public.add_argument("--directory", required=True, help="directory containing only the downloaded assets")
+    public.add_argument("--version", required=True)
+    public.add_argument("--tag-object", required=True, help="independently pinned Git tag object ID")
+    public.add_argument("--tag-file", required=True, help="raw output of git --no-replace-objects cat-file tag <ID>")
+    public.set_defaults(handler=command_public)
     assets = commands.add_parser("assets")
     assets.add_argument("--expected-directory", required=True)
     assets.add_argument("--actual-directory", required=True)

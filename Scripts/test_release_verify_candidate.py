@@ -246,6 +246,94 @@ class CandidateVerifierTests(unittest.TestCase):
         (root / "release-artifacts.sha256").write_text(
             "".join(f"{sha256(root / name)}  {name}\n" for name in outer), encoding="utf-8")
 
+    def public_args(self, root):
+        manifest = root / "release-artifacts.sha256"
+        raw = (f"object {SOURCE}\ntype commit\ntag {VERSION}\n"
+               "tagger Release <release@example.org> 1700000000 +0000\n\n"
+               + self.valid_tag_text(sha256(manifest))).encode()
+        manifest.unlink()
+        tag = self.temp / "raw-tag"
+        tag.write_bytes(raw)
+        oid = subprocess.check_output(["git", "hash-object", "-t", "tag", "--stdin"],
+                                      input=raw).decode().strip()
+        return ["public", "--directory", root, "--version", VERSION, "--tag-file", tag, "--tag-object", oid]
+
+    def test_public_downloads_use_an_independent_tag_pin(self):
+        root = self.make_package()
+        args = self.public_args(root)
+        (root / "LogicProMCP").chmod(0o644)  # HTTP downloads have no executable bit.
+        result = self.invoke(*args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["tag_object"], args[-1])
+        self.assertEqual(report["executable_sha256"], sha256(root / "LogicProMCP"))
+        self.assertEqual(report["source_sha"], SOURCE)
+        self.assertEqual(len(report["assets"]), 6)
+        self.assertFalse((root / "release-artifacts.sha256").exists())
+        for index, value in [(-1, SOURCE), (-1, args[-1][:12]), (4, "v3.19.1")]:
+            with self.subTest(index=index, value=value):
+                changed = list(args)
+                changed[index] = value
+                self.assertNotEqual(self.invoke(*changed).returncode, 0)
+        tag = self.temp / "raw-tag"
+        tag.write_bytes(tag.read_bytes().replace(b"tagger Release", b"tagger Other"))
+        self.assertIn("object ID mismatch", self.invoke(*args).stderr)
+
+    def test_public_substitution_with_matching_local_checksums_fails(self):
+        root = self.make_package()
+        args = self.public_args(root)
+        replacement = b"another-build"
+        (root / "LogicProMCP").write_bytes(replacement)
+        for archive in root.glob("*.tar.gz"):
+            self.write_archive(archive, binary=replacement)
+        self.write_bundle(root / "LogicProMCP.mcpb", binary=replacement)
+        self.refresh(root)
+        (root / "release-artifacts.sha256").unlink()
+        self.assertIn("differ from the pinned tag manifest", self.invoke(*args).stderr)
+
+    def test_public_inventory_and_each_payload_are_checked_even_for_a_pinned_manifest(self):
+        for case in ("extra", "missing", "drop-bundle", "symlink", "archive", "bundle", "source"):
+            with self.subTest(case=case):
+                root = self.make_package()
+                if case == "archive":
+                    self.write_archive(root / "LogicProMCP-macOS-arm64.tar.gz", binary=b"other")
+                if case == "bundle":
+                    self.write_bundle(root / "LogicProMCP.mcpb", binary=b"other")
+                if case == "source":
+                    meta = root / "RELEASE-METADATA.json"
+                    meta.write_text(meta.read_text().replace(SOURCE, "d" * 40))
+                self.refresh(root)
+                args = self.public_args(root)
+                if case == "extra":
+                    (root / "other").touch()
+                if case == "missing":
+                    (root / "SHA256SUMS.txt").unlink()
+                if case == "drop-bundle":
+                    (root / "LogicProMCP.mcpb").unlink()
+                if case == "symlink":
+                    binary = root / "LogicProMCP"
+                    moved = binary.rename(self.temp / "other-binary")
+                    binary.symlink_to(moved)
+                result = self.invoke(*args)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+
+    def test_pre_bundle_public_downloads_do_not_weaken_current_candidate_checks(self):
+        root = self.make_package()
+        (root / "LogicProMCP.mcpb").unlink()
+        meta = root / "RELEASE-METADATA.json"
+        meta.write_text(meta.read_text().replace("adhoc", "unsigned"))
+        inner = root / "SHA256SUMS.txt"
+        inner.write_text("".join(inner.read_text().splitlines(keepends=True)[:-1]))
+        outer = root / "release-artifacts.sha256"
+        names = ["LogicProMCP", "LogicProMCP-macOS-universal.tar.gz", "LogicProMCP-macOS-arm64.tar.gz",
+                 "RELEASE-METADATA.json", "SHA256SUMS.txt"]
+        outer.write_text("".join(f"{sha256(root / name)}  {name}\n" for name in names))
+        self.assertIn("inventory mismatch", self.invoke(*self.package_args(root, sha256(outer))).stderr)
+        result = self.invoke(*self.public_args(root))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["assets"], names)
+
     def package_args(self, root, expected):
         return ["package", "--directory", root, "--version", VERSION, "--source-sha", SOURCE,
                 "--expected-manifest-sha", expected]
