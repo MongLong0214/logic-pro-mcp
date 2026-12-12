@@ -225,6 +225,8 @@ class AX:
 
     def same(self, left, right):
         """Whether two live CF/AX references name the same accessibility element."""
+        if not left or not right:
+            return False
         return bool(self.cf.CFEqual(left, right))
 
     def element_at(self, path):
