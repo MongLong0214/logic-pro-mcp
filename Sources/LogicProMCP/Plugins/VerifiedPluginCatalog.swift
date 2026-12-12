@@ -75,6 +75,12 @@ enum VerifiedPluginCatalog {
             "lookahead": "lookahead",
             "sidechain_filter_mode": "sidechain_filter_mode",
         ],
+        "logic.stock.effect.tape_delay": [
+            "note": "note", "feedback": "feedback", "low_cut": "low_cut", "high_cut": "high_cut",
+            "flutter_rate": "flutter_rate", "flutter_intensity": "flutter_intensity",
+            "dry": "dry", "wet": "wet",
+        ],
+        "logic.stock.effect.overdrive": ["drive": "drive", "tone": "tone", "output": "output"],
         "logic.stock.effect.sample_delay": [
             "delay": "delay",
             "left_delay": "left_delay",

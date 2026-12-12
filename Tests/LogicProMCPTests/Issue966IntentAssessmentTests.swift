@@ -1038,6 +1038,7 @@ struct Issue966IntentAssessmentTests {
     // Mutation: drop the bus-number check in `observeMainOutput`.
     @Test func aBusNumberTwoNodesCarryIsUnverified() throws {
         let routing = graph(
+            coverage: sendsPartialCoverage,
             nodes: [trackNode(0), drumBus, busNode(3, id: "aux_other")],
             edges: [mainOutput(from: 0, to: drumBus.id)]
         )
@@ -1048,6 +1049,20 @@ struct Issue966IntentAssessmentTests {
         #expect(finding.reasons.map(\.rawValue) == ["output_destination_ambiguous"])
         #expect(finding.observed == nil)
         #expect(finding.coverage.outputEdgeObserved)
+    }
+
+    @Test func aCompleteGraphWithDuplicateBusNumbersFailsBeforeOutputObservation() throws {
+        let routing = graph(
+            nodes: [trackNode(0), drumBus, busNode(3, id: "aux_other")],
+            edges: [mainOutput(from: 0, to: drumBus.id)]
+        )
+        #expect(!routing.isConsistent)
+        let finding = try onlyFinding(Audit.assessIntent(
+            policy: try kickPolicy(bus: 3), capture: threeTrackCapture, graph: routing))
+        #expect(finding.status == .unverified)
+        #expect(finding.reasons == [.routingGraphInconsistent])
+        #expect(finding.observed == nil)
+        #expect(!finding.coverage.outputEdgeObserved)
     }
 
     @Test(arguments: [0, 257])
