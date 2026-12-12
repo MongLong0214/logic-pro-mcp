@@ -23,6 +23,7 @@ import json
 import os
 import plistlib
 import re
+import shlex
 import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -279,6 +280,19 @@ def unproven(records):
     return 0
 
 
+def reverify(doc):
+    """Pin old census commands when displaying the record, without rewriting its history."""
+    task = doc.get("reverify")
+    if not task:
+        return task
+    locale = (doc.get("host") or {}).get("locale")
+    command = task.get("command")
+    if command not in (f"Scripts/observations/locale-census.sh {locale}",
+                       f"Scripts/observations/nav-census.py {locale} --compare"):
+        return task
+    return dict(task, command=f"{command} --record {shlex.quote(doc['id'])}")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--stale", action="store_true", help="exit 1 when any record has drifted")
@@ -305,7 +319,7 @@ def main():
                                 "host": d.get("host"),
                                 "issues": d.get("issues"),
                                 "depends": d.get("depends") or [],
-                                "reverify": d.get("reverify")}
+                                "reverify": reverify(d)}
                                for r, s, w, d in rows]},
                   sys.stdout, indent=2, ensure_ascii=False)
         print()
@@ -332,7 +346,7 @@ def main():
                     print(f"      - {d}")
             else:
                 print("    no code declares a dependency on it")
-            rv = doc.get("reverify") or {}
+            rv = reverify(doc) or {}
             if rv.get("command"):
                 print(f"    re-run: {rv['command']}")
 

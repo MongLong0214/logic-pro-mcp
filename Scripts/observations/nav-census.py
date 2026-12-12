@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The navigation half of a locale census: open each surface the plan names, read it, put it back.
 
-    nav-census.py LOCALE [--write] [--confirm] [--steps a,b] [--list] [--compare]
+    nav-census.py LOCALE [--write] [--confirm] [--steps a,b] [--list] [--compare [--record ID]]
 
 `label-census.py` reads what is on screen without pressing anything, and that cannot reach a sheet, a dialog,
 a window or a popup that only an action opens. This does, one step at a time, through the product's own
@@ -177,7 +177,10 @@ def main(argv=None):
     parser.add_argument("--steps", default="")
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--compare", action="store_true")
+    parser.add_argument("--record", help="compare exactly this saved navigation record ID")
     args = parser.parse_args(argv)
+    if args.record is not None and (not args.compare or args.steps or args.list or args.write or args.confirm):
+        parser.error("--record requires --compare and takes its steps from the saved surface")
     with open(PLAN, encoding="utf-8") as handle:
         plan = json.load(handle)
     if args.list:
@@ -213,7 +216,11 @@ def _drive(args, plan):
                     raise ValueError("unknown navigation step")
                 selected = {surface: (ids & only if ids - only else None)
                             for surface, ids in available.items() if ids & only}
-            expected = records.saved_strings(REPO, args.locale, declared, "navigation", selected)
+            expected = records.saved_strings(REPO, args.locale, declared, "navigation", selected, args.record)
+            if args.record is not None:
+                only = {s["id"] for s in plan["steps"] if s["surface"] in expected}
+                if not only:
+                    raise ValueError("no navigation step for the requested record")
             census = probe.capture_for_comparison(args.locale, declared, labels_mod)
         except (RuntimeError, OSError, ValueError, TypeError, KeyError, IndexError) as error:
             print(f"PRECONDITION: {error}")

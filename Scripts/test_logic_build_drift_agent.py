@@ -56,7 +56,8 @@ CELLS = dict(current=8, superseded=0, unknown_version=0, unverified=0, derived=2
 
 def passed(locale, **changes):
     data = dict(locale=locale, commit="a" * 40, logic=RELEASE, mode="live-navigation", cells=CELLS,
-                holds={}, navigation_gaps=[], pushed=False, result="PASS")
+                holds={}, holds_sha256=agent.campaign.locale_holds.decision_digest({}),
+                navigation_gaps=[], pushed=False, result="PASS")
     return "RESULT: PASS " + json.dumps(dict(data, **changes))
 
 
@@ -97,7 +98,7 @@ rc = agent.agent(DECLARED, agent.parse_fake("13.1:7900"), dry_run=True, out=line
                  poster=spy.poster)
 text = "\n".join(lines)
 case("a faked drift is detected and the dry run executes nothing", rc == 0 and spy.ran == [] and spy.posted == [], text)
-case("it names a NEW branch, in its own worktree", "drift/logic-13.1-7900" in text and "worktree add -B" in text
+case("it names a NEW branch, in its own worktree", "drift/logic-13.1-7900" in text and "worktree add -b" in text and "worktree add -B" not in text
      and "origin/main" in text, text)
 case("it bumps the declaration, then re-ingests the canon, in that order",
      text.index("--bump 13.1 7900") < text.index("logic_canon.py build") < text.index("campaign:en-US"), text)
@@ -121,7 +122,8 @@ with tempfile.TemporaryDirectory() as gate_dir:
         child = subprocess.Popen(["/bin/bash", "-c", args[-1]], start_new_session=True)
         children.append(child)
         return subprocess.CompletedProcess(args, 0, str(child.pid), "")
-    assert live.acquire("detached campaign")
+    if not (live.acquire("detached campaign")):
+        raise AssertionError("could not establish the test lease")
     agent.subprocess.run = launch
     agent.live_lock.exclusive.pid_alive = lambda pid: children[-1].pid == pid and children[-1].poll() is None
     try:
@@ -137,10 +139,12 @@ with tempfile.TemporaryDirectory() as gate_dir:
     cmd = agent.shlex.split(gate["send"])[-1]
     case("a stale launch cannot begin work after a failed send", subprocess.run(["/bin/bash", "-c", cmd]).returncode != 0)
 
-assert live.acquire("drift")
+if not (live.acquire("drift")):
+    raise AssertionError("could not establish the test lease")
 with subprocess.Popen(["sleep", "10"], start_new_session=True) as pane:
     try:
-        assert live.delegate(pane.pid)
+        if not (live.delegate(pane.pid)):
+            raise AssertionError("could not establish the test lease")
         info = live.exclusive.read_lock(alive=lambda pid: pid == pane.pid)
         case("a detached pane outliving the agent prevents both stale recovery and early release",
              not info["stale"] and not live.exclusive.release(live._taken[live.lock_path()])["released"])
@@ -159,7 +163,8 @@ with tempfile.TemporaryDirectory() as scratch:
     with subprocess.Popen(["/bin/bash", "-c", 'while test -e "$1"; do sleep 0.05; done & read -r ready',
                            "pane", str(guard)], stdin=subprocess.PIPE, start_new_session=True) as pane:
         try:
-            assert live.acquire("guarded work") and live.delegate(pane.pid)
+            if not (live.acquire("guarded work") and live.delegate(pane.pid)):
+                raise AssertionError("could not establish the test lease")
             pane.communicate(b"go\n", timeout=3)
             case("losing the pane while its worker is alive cannot free the live lease",
                  live.exclusive.pane_alive(pane.pid) is True and
@@ -202,7 +207,8 @@ case("the agent retains the verifier's absolute path across launchd and tmux",
 
 holder = subprocess.Popen(["sleep", "30"])
 try:
-    assert live.acquire("another live run", pid=holder.pid)
+    if not (live.acquire("another live run", pid=holder.pid)):
+        raise AssertionError("could not establish the test lease")
     spy, lines = Spy(), []
     rc = agent.agent(DECLARED, ("13.1", "7900"), out=lines.append, runner=spy.runner, poster=spy.poster)
     case("another live run holds Logic: the agent defers (10), touches nothing, posts nothing",
@@ -286,8 +292,10 @@ class FakeRun:
         if argv[0] == "git":
             if self.git_failure in argv:
                 return done(128, err="cannot observe " + self.git_failure)
+            if "ls-files" in argv:
+                return done(out='{"files": null}')
             if "merge-base" in argv:
-                return done(out="base")
+                return done(out="1" * 40)
             if "status" in argv:
                 return done()
             if "--abbrev-ref" in argv:
@@ -336,7 +344,7 @@ case("the generated body passes the real citation checker and the pull request i
 fake = FakeRun(preflight=1)
 work, results = publish(fake)
 case("even a PR retry reruns the public preflight on the exact publication head",
-     work.get("unpublished") and any(c[-2:] == ["base", "a" * 40] for c in fake.calls)
+     work.get("unpublished") and any(c[-2:] == ["1" * 40, "a" * 40] for c in fake.calls)
      and not any(c[0] == "gh" for c in fake.calls), fake.calls)
 fake = FakeRun(checker=1)
 work, results = publish(fake)
@@ -370,6 +378,24 @@ work, results = publish(FakeRun(confirm=False))
 case("a successful create without a matching PR readback is not publication",
      work.get("unpublished") and "confirm" in results[-1], results)
 
+
+def test_pr_retry_bytes():
+    def missing_bytes(tree, commit):
+        raise ValueError("missing remote census bytes")
+
+    original = agent.campaign.verify_remote_evidence
+    try:
+        agent.campaign.verify_remote_evidence = missing_bytes
+        fake = FakeRun()
+        work, results = publish(fake)
+        case("a PR-only retry must check remote LFS before touching the PR",
+             work.get("unpublished") and "missing remote census bytes" in results[-1]
+             and not any(call[0] == "gh" for call in fake.calls), results)
+    finally:
+        agent.campaign.verify_remote_evidence = original
+
+
+test_pr_retry_bytes()
 
 for stage in ("lfs", "push", "readback"):
     spy = Spy()
@@ -462,7 +488,7 @@ with tempfile.TemporaryDirectory() as tmp:
     for i, gate in enumerate(gates):
         loc = agent.LOCALES[i]
         for surface, kind in (("arrange-menus", "navigation-free"), ("system-midi-navigated", "navigation")):
-            record = dict(host=dict(RELEASE, locale=loc, process=f"{i:064x}"), observations=[{"rows": 8}],
+            record = dict(host=dict(RELEASE, locale=loc, process=f"{i:064x}"),
                           evidence=[f"evidence/day-{loc}-{kind}.census.jsonl"])
             raw = docs / "observations" / record["evidence"][0]
             if kind == "navigation-free":
@@ -470,7 +496,7 @@ with tempfile.TemporaryDirectory() as tmp:
                              path=f"AXMenuBar/AXMenuItem[Read {n}]") for n in range(8)]
                 rows[0]["identifier"] = "openSetup:"
                 source = census = dict(host=record["host"], kind=kind,
-                                       census=rows + [{"surface": "arrange.window", "role": "AXWindow"}])
+                                       census=rows + [dict(surface="arrange.window", role="AXWindow", path="AXWindow[Fixture]")])
             else:
                 rows = [dict(surface="system.midi", role="AXButton", step="setup", title=f"Read {n}",
                              path=f"AXWindow[Setup]/AXButton[Read {n}]") for n in range(8)]
@@ -481,6 +507,10 @@ with tempfile.TemporaryDirectory() as tmp:
                 census = dict(host=record["host"], kind=kind, steps=[report], census=rows)
             raw.write_text(agent.census_evidence.dumps(census), encoding="utf-8")
             path = docs / "observations" / f"day-{loc}-{surface}-census.json"
+            identifiers = ["openSetup:"] if kind == "navigation-free" else []
+            record.update(id=path.stem, surface=rows[0]["surface"], observations=[
+                dict(rows=8, distinct_strings=8, distinct_identifiers=len(identifiers)),
+                dict(strings=[f"Read {n}" for n in range(8)]), dict(identifiers=identifiers)])
             path.write_text(json.dumps(record), encoding="utf-8")
         proof["coverage"][loc] = "measured"
         proof["coverage_roles"][loc] = "AXButton"
@@ -540,8 +570,20 @@ with tempfile.TemporaryDirectory() as tmp:
     earlier.write_text(original_line, encoding="utf-8")
     case("the last campaign proves a live pass on its own commit",
          agent.checked_result(work, last, fresh=True) == good)
-    for command in ("merge-base", "diff", "cat-file"):
+    g("switch", "-qc", "uncited")
+    bogus = path.with_name(f"day-{loc}-editor-step-navigated-census.json")
+    bogus.write_text(json.dumps(dict(record, id=bogus.stem, surface="editor.step")), encoding="utf-8")
+    g("add", "docs")
+    g("commit", "-q", "--amend", "--no-edit")
+    last_log.write_text(passed(loc, commit=g("rev-parse", "HEAD")), encoding="utf-8")
+    case("an uncited surface must still resolve to its claimed rows in the capture",
+         agent.checked_result(work, last, fresh=True).startswith("RESULT: FAIL"))
+    g("switch", "-q", work["branch"])
+    last_log.write_text(good, encoding="utf-8")
+    for command in ("merge-base", "diff", "cat-file", "invalid text"):
         def failed_read(argv, **kwargs):
+            if command == "invalid text" and "merge-base" in argv:
+                raise UnicodeDecodeError("utf8", b"\xff", 0, 1, "bad diagnostic")
             if argv[0] == "git" and command in argv and (command != "cat-file" or kwargs.get("input", "").find(":") >= 0
                                                          or "-e" in argv):
                 return subprocess.CompletedProcess(argv, 128, "", "read failed")
@@ -558,7 +600,9 @@ with tempfile.TemporaryDirectory() as tmp:
             agent.subprocess.run = real_run
         case(f"a failed git {command} observation cannot send a healthy gate back into Logic", refused)
 
-    hold = passed(loc, commit=commits[-1], result="HOLD", holds={"changed": 1}).replace("RESULT: PASS", "RESULT: HOLD")
+    held_section = {"changed": {"x": {}}}
+    hold = passed(loc, commit=commits[-1], result="HOLD", holds={"changed": 1},
+                  holds_sha256=agent.campaign.locale_holds.decision_digest(held_section)).replace("RESULT: PASS", "RESULT: HOLD")
     for invalid, code in ((hold, "0"), (hold.replace(loc, agent.LOCALES[0]), "10"), (hold, "10")):
         last_log.write_text(invalid, encoding="utf-8")
         last_exit.write_text(code, encoding="utf-8")
@@ -658,7 +702,8 @@ with tempfile.TemporaryDirectory() as tmp:
     old_worker.write_text("import os\np=os.environ['LPM_LIVE_LOCK']\nos.rename(p, p+'.old')\n", encoding="utf-8")
     attempt = dict(work, steps=[dict(last, gate=dict(last["gate"], send=agent.shlex.join(
         [sys.executable, str(old_worker)])))])
-    assert live.acquire("version transition")
+    if not (live.acquire("version transition")):
+        raise AssertionError("could not establish the test lease")
     lock = Path(live.lock_path())
     identity = lock.stat().st_ino, lock.read_bytes()
     try:
@@ -734,7 +779,7 @@ with tempfile.TemporaryDirectory() as tmp:
     g("checkout", "-q", "-b", "held", commits[-2])
     g("checkout", commits[-1], "--", "docs")
     (docs / "locale/holds.json").write_text(json.dumps({
-        "schema": 1, "holds": {loc: {"changed": {"x": {}}}}}), encoding="utf-8")
+        "schema": 1, "holds": {loc: held_section}}), encoding="utf-8")
     g("commit", "-qam", "held reading")
     held = hold.replace(commits[-1], g("rev-parse", "HEAD"))
     last_log.write_text(held, encoding="utf-8")
@@ -746,6 +791,10 @@ with tempfile.TemporaryDirectory() as tmp:
     del source["census"][0]["identifier"]
     menu_raw = docs / "observations" / f"evidence/day-{loc}-navigation-free.census.jsonl"
     menu_raw.write_text(agent.census_evidence.dumps(source), encoding="utf-8")
+    without_opener = json.loads(menu.read_text(encoding="utf-8"))
+    without_opener["observations"][0]["distinct_identifiers"] = 0
+    without_opener["observations"][2]["identifiers"] = []
+    menu.write_text(json.dumps(without_opener), encoding="utf-8")
     proof["coverage_roles"][loc] = "AXMenuItem"
     proof["coverage_paths"][loc] = "AXMenuBar"
     proof["coverage_records"][loc] = menu.stem

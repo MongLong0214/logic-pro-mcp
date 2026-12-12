@@ -179,5 +179,25 @@ def navigation_gaps(doc, plan, source, labels):
     return gaps
 
 
+def record_rows(record, doc, classify):
+    """Return only the rows whose capture and surface support every saved observation."""
+    host, surface = record["host"], record["surface"]
+    kind = "navigation" if record["id"].endswith("-navigated-census") else "navigation-free"
+    rel, = record["evidence"]
+    if (doc["host"] != host or doc["kind"] != kind or host.get("binding") == "unknown"
+            or not rel.endswith(tuple(f"-{host['locale']}-{kind}{ext}" for ext in EXTENSIONS))):
+        raise ValueError("wrong host, locale or capture kind")
+    rows = [row for row in doc["census"] if classify(row, host["locale"]) == surface]
+    strings = {value for row in rows for field in ("title", "description", "help", "value")
+               if (value := row.get(field))}
+    ids = {row["identifier"] for row in rows if row.get("identifier")}
+    counts, labels, identifiers = record["observations"]
+    if (not rows or counts["rows"] != len(rows) or counts["distinct_strings"] != len(strings)
+            or counts["distinct_identifiers"] != len(ids) or labels["strings"] != sorted(strings)
+            or identifiers["identifiers"] != sorted(ids)):
+        raise ValueError(f"rows, strings or identifiers do not match {surface}")
+    return rows, strings
+
+
 def is_census_file(name):
     return str(name).endswith(EXTENSIONS)

@@ -2,7 +2,7 @@
 """A census of the Logic that is running, for ONE locale, filed as observation records.
 
     label-census.py plan   [LOCALE] [--json]          what a census can and cannot reach (offline)
-    label-census.py compare LOCALE  [--dump]          recheck saved menu and main-window strings
+    label-census.py compare LOCALE [--record ID] [--dump]          recheck saved menu and main-window strings
     label-census.py run    LOCALE   [--write]         read the running Logic, file records
     label-census.py ingest LOCALE CENSUS.json [--write]   the same from a census already taken
 
@@ -323,16 +323,16 @@ def capture_for_comparison(locale, declared, labels_mod):
     return fresh
 
 
-def compare(locale, declared, labels_mod, dump):
+def compare(locale, declared, labels_mod, dump, record=None):
     try:
         records = _records()
-        expected = records.saved_strings(REPO, locale, declared, "navigation-free")
+        expected = records.saved_strings(REPO, locale, declared, "navigation-free", record_id=record)
         fresh = capture_for_comparison(locale, declared, labels_mod)
         if dump:
             with tempfile.NamedTemporaryFile("w", encoding="utf-8", prefix="lpm-locale-census.", delete=False) as output:
                 json.dump(fresh, output, ensure_ascii=False)
             print(f"fresh census: {output.name}")
-        return records.compare_strings(locale, expected, fresh["census"])
+        return records.compare_strings(locale, expected, fresh["census"], single_record=record is not None)
     except (RuntimeError, OSError, ValueError, TypeError, KeyError, IndexError) as error:
         print(f"PRECONDITION: {error}")
         return 2
@@ -347,6 +347,7 @@ def main(argv=None):
     p_compare = sub.add_parser("compare")
     p_compare.add_argument("locale")
     p_compare.add_argument("--dump", action="store_true")
+    p_compare.add_argument("--record", help="compare exactly this saved census record ID")
     p_run = sub.add_parser("run")
     p_run.add_argument("locale")
     p_run.add_argument("--write", action="store_true")
@@ -384,7 +385,7 @@ def main(argv=None):
             declared = labels_mod.declared_logic(os.path.join(
                 REPO, "Sources", "LogicProMCP", "Accessibility", "AXLocalePolicy.swift"))
             if args.cmd == "compare":
-                return compare(args.locale, declared, labels_mod, args.dump)
+                return compare(args.locale, declared, labels_mod, args.dump, args.record)
             census = capture()
             check_capture(census, declared)
         except RuntimeError as exc:

@@ -290,8 +290,8 @@ def _strings(rows):
             if (value := row.get(field))}
 
 
-def saved_strings(repo, locale, declared, kind, selected=None):
-    """Load the newest cited evidence for each surface on this release, before touching the UI."""
+def saved_strings(repo, locale, declared, kind, selected=None, record_id=None):
+    """A recheck must not let a newer capture answer for the requested record."""
     obs = os.path.join(repo, "docs", "observations")
     evidence = _module("census_evidence")
     records = {}
@@ -300,30 +300,46 @@ def saved_strings(repo, locale, declared, kind, selected=None):
             continue
         if name.endswith("-navigated-census.json") != (kind == "navigation"):
             continue
+        if record_id is not None and name != record_id + ".json":
+            continue
         with open(os.path.join(obs, name), encoding="utf-8") as handle:
             record = json.load(handle)
+        # Other probes also use the -census suffix. Their reports are not AX captures.
+        refs = record["evidence"]
+        if not any(evidence.is_census_file(rel) for rel in refs):
+            continue
+        surface = record["surface"]
+        if selected is not None and surface not in selected:
+            continue
+        if surface in records:
+            raise ValueError(f"multiple readings of {surface}; specify --record")
         host = record["host"]
         if host.get("locale") != locale or any(host.get(k) != declared[k] for k in ("version", "build")):
-            continue
-        if selected is None or record["surface"] in selected:
-            records[record["surface"]] = record
-    if not records:
-        raise ValueError(f"no {kind} records for {locale} on the declared release")
+            raise ValueError(f"{name} was filed on a different release or locale; specify a matching --record")
+        rel, = refs
+        filename = os.path.basename(rel)
+        match = evidence.EVIDENCE_NAME.fullmatch(filename)
+        if not match or rel != "evidence/" + filename or match.groups()[1:3] != (locale, kind):
+            raise ValueError(f"invalid evidence for {surface}")
+        date, _, sequence = match[1].partition(".")
+        suffix = f"-r{sequence}" if sequence else ""
+        action = "-navigated" if kind == "navigation" else ""
+        rid = f"{date}-{locale}-{surface.replace('.', '-')}{suffix}{action}-census"
+        if record["id"] != rid or record["date"] != date or name != rid + ".json":
+            raise ValueError(f"record and evidence name different readings for {surface}")
+        records[surface] = record
+    if not records or (selected is not None and set(records) != set(selected)):
+        raise ValueError(f"no matching {kind} records for {locale} on the declared release")
     readings = {}
     expected = {}
     for surface, record in records.items():
         rel, = record["evidence"]
-        if not rel.startswith("evidence/") or os.path.basename(rel) != rel[len("evidence/"):]:
-            raise ValueError(f"invalid evidence for {surface}")
         if rel not in readings:
             readings[rel] = evidence.load(os.path.join(obs, rel))
         saved = readings[rel]
-        if saved.get("kind") != kind or saved["host"] != record["host"] or saved["host"].get("binding") == "unknown":
-            raise ValueError(f"the capture does not match the host and kind of {surface}")
-        rows = [row for row in saved["census"] if classify(row, locale) == surface]
-        if (not rows or record["observations"][0]["rows"] != len(rows)
-                or record["observations"][1]["strings"] != sorted(_strings(rows))):
-            raise ValueError(f"the cited rows or strings no longer match the record for {surface}")
+        if saved.get("kind") != kind:
+            raise ValueError(f"wrong capture kind for {surface}")
+        rows, _ = evidence.record_rows(record, saved, classify)
         if selected is not None and selected[surface]:
             if not all(row.get("step") for row in rows):
                 raise ValueError(f"the saved {surface} rows cannot distinguish a subset of steps")
@@ -334,12 +350,12 @@ def saved_strings(repo, locale, declared, kind, selected=None):
     return expected
 
 
-def compare_strings(locale, expected, rows, out=print):
+def compare_strings(locale, expected, rows, out=print, *, single_record=False):
     """Exit 1 on changed strings, missing surfaces or a newly reached surface."""
     current = {}
     for row in rows:
         surface = classify(row, locale)
-        if surface:
+        if surface and (not single_record or surface in expected):
             current.setdefault(surface, set()).update(_strings([row]))
     different = False
     for surface in sorted(expected.keys() | current.keys()):
@@ -375,16 +391,28 @@ def capture_number(obs_dir, date, locale, kind):
     return latest + 1
 
 
-def create(path, text):
-    """Publish complete, new bytes. A concurrent capture cannot replace an existing reading."""
-    directory = os.path.dirname(path)
-    with tempfile.NamedTemporaryFile("w", dir=directory, encoding="utf-8", newline="\n") as pending:
-        pending.write(text)
-        pending.flush()
-        os.link(pending.name, path)
-    with open(path, encoding="utf-8") as saved:
-        if saved.read() != text:
-            raise OSError(f"saved census differs from the reading at {path}")
+def publish(files):
+    """Link the raw file last. Until then no reader can select this capture for pruning or navigation."""
+    linked = []
+    try:
+        for path, text in files:
+            with tempfile.NamedTemporaryFile("w", dir=os.path.dirname(path), encoding="utf-8", newline="\n") as pending:
+                pending.write(text)
+                pending.flush()
+                identity = os.fstat(pending.fileno())
+                os.link(pending.name, path)
+                linked.append((path, identity))
+            with open(path, encoding="utf-8") as saved:
+                if saved.read() != text:
+                    raise OSError(f"saved census differs from the reading at {path}")
+    except BaseException:
+        for path, identity in reversed(linked):
+            try:
+                if os.path.samestat(os.lstat(path), identity):
+                    os.unlink(path)
+            except FileNotFoundError:
+                pass
+        raise
 
 
 def main(census_path, repo, write, date=None, canon=None):
@@ -441,8 +469,9 @@ def main(census_path, repo, write, date=None, canon=None):
             "host": host,
             "reverify": {
                 "kind": "script",
-                "command": (f"Scripts/observations/nav-census.py {locale} --compare" if kind == "navigation"
-                            else f"Scripts/observations/locale-census.sh {locale}"),
+                "command": (f"Scripts/observations/nav-census.py {shlex.quote(locale)} --compare"
+                            if kind == "navigation" else f"Scripts/observations/locale-census.sh {shlex.quote(locale)}")
+                           + f" --record {shlex.quote(rid)}",
                 "expected": f"a census in {locale} whose {surface} rows carry the same {len(strings)} distinct strings; a differing set means Logic's labels moved and every provenance citing this record wants re-reading",
                 "cost": "~1 min with Logic open on the fixture project in that locale",
             },
@@ -518,10 +547,10 @@ def main(census_path, repo, write, date=None, canon=None):
     os.makedirs(os.path.dirname(ev_path), exist_ok=True)
     # Compact on disk: the evidence one row per line (`census_evidence`), a record with every leaf on one
     # line (`compact_json`). Their BYTES are what a reading's `record_sha256` binds.
-    create(ev_path, _module("census_evidence").dumps(dict(census, kind=kind)))
     compact = _module("compact_json")
-    for rid, rec in records.items():
-        create(os.path.join(obs_dir, f"{rid}.json"), compact.dumps(rec, 2))
+    files = [(os.path.join(obs_dir, f"{rid}.json"), compact.dumps(rec, 2)) for rid, rec in records.items()]
+    files.append((ev_path, _module("census_evidence").dumps(dict(census, kind=kind))))
+    publish(files)
     print(f"wrote {ev_rel} and {len(records)} record(s)")
     return 0
 

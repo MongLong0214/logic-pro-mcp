@@ -12,6 +12,7 @@ it: a hold that no longer applies disappears, and a hold that still applies is r
                         "role_undeclared": {label: reason}, "unconfirmed": {label: {...}}}}}
 """
 import fcntl
+import hashlib
 import json
 import stat
 import tempfile
@@ -65,7 +66,13 @@ def load(repo):
 
 def save(repo, doc):
     validate(doc)
+    doc = {"roles": {}, **doc}
     target = path(repo)
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    try:
+        mode = stat.S_IMODE(os.stat(target).st_mode)
+    except FileNotFoundError:
+        mode = 0o644
     text = _compact().dumps(json.loads(json.dumps(doc, sort_keys=True)), 1)
     pending = None
     try:
@@ -74,7 +81,7 @@ def save(repo, doc):
             pending = handle.name
             handle.write(text)
             handle.flush()
-            os.fchmod(handle.fileno(), stat.S_IMODE(os.stat(target).st_mode))
+            os.fchmod(handle.fileno(), mode)
             os.fsync(handle.fileno())
         os.replace(pending, target)
         pending = None
@@ -115,6 +122,12 @@ def _merge(doc, locale, sections, declared_roles, narrowed_roles):
         doc["roles_narrowed"] = dict(sorted(doc["roles_narrowed"].items()))
     doc["roles"] = dict(sorted(doc["roles"].items()))
     doc["holds"] = dict(sorted(doc["holds"].items()))
+
+
+def decision_digest(sections):
+    """Bind even a one-label substitution at the same count to the actual decision."""
+    kept = {kind: items for kind, items in sections.items() if items}
+    return hashlib.sha256(json.dumps(kept, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
 def counts(repo):

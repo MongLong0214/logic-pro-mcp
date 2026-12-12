@@ -34,6 +34,7 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import live_lock  # noqa: E402
 import locale_campaign as campaign  # noqa: E402
+import locale_campaign_records as records  # noqa: E402
 import census_evidence  # noqa: E402
 import locale_labels  # noqa: E402
 
@@ -171,7 +172,7 @@ def plan(installed, repo=REPO, agent_pid=None):
     q = shlex.quote
     steps = [
         {"step": "fetch", "run": f"git -C {q(repo)} fetch origin main"},
-        {"step": "worktree", "run": f"git -C {q(repo)} worktree add -B {q(branch)} {q(tree)} origin/main"},
+        {"step": "worktree", "run": f"git -C {q(repo)} worktree add -b {q(branch)} {q(tree)} origin/main"},
         {"step": "bump", "cwd": tree,
          "run": f"python3 Scripts/logic-build-drift.py --bump {q(version)} {q(build)}"},
         {"step": "canon", "cwd": tree, "run": "python3 Scripts/logic_canon.py build"},
@@ -255,7 +256,7 @@ class GitError(RuntimeError):
 def git_observation(argv, *, input_text=None, allow_negative=False):
     try:
         done = subprocess.run(["git", *argv], input=input_text, capture_output=True, text=True)
-    except OSError as error:
+    except (OSError, UnicodeError) as error:
         raise GitError(f"cannot run git {shlex.join(argv)}: {error}") from error
     if done.returncode and not (allow_negative and done.returncode == 1):
         raise GitError(f"git {shlex.join(argv)} exited {done.returncode}: {done.stderr.strip()[:300]}")
@@ -413,23 +414,20 @@ def committed_readings(tree, data, fresh):
         verify_cells(tree, locale, claimed["labels"])
     paths = git_out("-C", tree, "diff-tree", "--no-commit-id", "-r", "--name-only", "--diff-filter=AM",
                     commit, "--", f"docs/observations/*-{locale}-*-census.json")
-    evidence, hosts = {}, {}
+    evidence, filed = {}, {}
     for path in paths.splitlines():
         record = read(path)
-        host = record["host"]
-        if (host["locale"] != locale or any(host[key] != value for key, value in facts["logic"].items())
-                or host.get("binding") == "unknown" or record["observations"][0]["rows"] <= 0):
-            return False
+        rel, = record["evidence"]
         kind = "navigation" if path.endswith("-navigated-census.json") else "navigation-free"
-        for rel in record["evidence"]:
-            if re.fullmatch(rf"evidence/[^/]+-{locale}-{kind}\.census\.jsonl", rel):
-                evidence["docs/observations/" + rel] = kind
-                hosts.setdefault(kind, []).append(host)
+        if record["id"] != Path(path).stem or not re.fullmatch(rf"evidence/[^/]+-{locale}-{kind}\.census\.jsonl", rel):
+            return False
+        evidence["docs/observations/" + rel] = kind
+        filed.setdefault(kind, []).append(record)
     # With no resolved step the writer still files the complete step report, but
     # has no navigated surface record. Discover the changed raw files independently.
     raw = git_out("-C", tree, "diff-tree", "--no-commit-id", "-r", "--name-only", "--diff-filter=AM",
                   commit, "--", f"docs/observations/evidence/*-{locale}-*.census.jsonl").splitlines()
-    if data["navigation_gaps"] and "navigation" not in hosts:
+    if data["navigation_gaps"] and "navigation" not in filed:
         for path in raw:
             if path.endswith(f"-{locale}-navigation.census.jsonl"):
                 evidence[path] = "navigation"
@@ -442,10 +440,10 @@ def committed_readings(tree, data, fresh):
         if git_out("-C", tree, "cat-file", "--batch-check=%(objecttype)", input_text=f"{commit}:{path}\n") != "blob":
             return False
         census = census_evidence.load(os.path.join(tree, path))
-        if kind not in hosts and census["census"]:
+        if kind not in filed and census["census"]:
             return False
-        if any(h != census["host"] for h in hosts.get(kind, [])):
-            return False
+        for record in filed.get(kind, []):
+            census_evidence.record_rows(record, census, records.classify)
         readings[kind] = census
     # The gate starts clean and makes exactly one commit. Its verified parent
     # has the menu vocabulary at navigation time, before any new translations.
@@ -693,6 +691,9 @@ def _run_plan(work, out, results):
             stage = step["step"]
             try:
                 if stage == "pr":
+                    stage = "lfs"
+                    campaign.verify_remote_evidence(tree, checked_head)
+                    stage = "pr"
                     why = open_pr(step, results, checked_head)
                     if why:
                         raise GitError(why)
@@ -701,6 +702,7 @@ def _run_plan(work, out, results):
                     ref = f"refs/heads/{work['branch']}"
                     stage = "lfs"
                     git_out("-C", tree, "lfs", "push", "origin", checked_head)
+                    campaign.verify_remote_evidence(tree, checked_head)
                     stage = "push"
                     git_out("-C", tree, "push", "origin", f"{checked_head}:{ref}")
                     stage = "readback"

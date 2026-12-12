@@ -395,8 +395,8 @@ def main():
     # a citation (with its value) for each string Apple ships, and one absence proof for the rest.
     # The strings come from the committed ko-KR census record so the cited value is one the pinned
     # canon holds; the absent one is a string no corpus can hold.
-    committed = json.load(open(HERE.parent / "docs" / "observations"
-                               / "2026-11-18-ko-KR-mixer-channel_strips-census.json", encoding="utf-8"))
+    menus = (HERE.parent / "docs/observations").glob("*-ko-KR-arrange-menus-census.json")
+    committed = json.loads(max(menus).read_text(encoding="utf-8"))
     gspec_ = importlib.util.spec_from_file_location("canon_groups_for_test", HERE / "canon_groups.py")
     groups_ = importlib.util.module_from_spec(gspec_); gspec_.loader.exec_module(groups_)
     shipped = groups_.expand(committed)[0]

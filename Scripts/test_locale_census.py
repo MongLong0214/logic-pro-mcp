@@ -185,30 +185,60 @@ def same_day_readings():
     fixture = root / "input.json"
     labels_path = root / "docs/locale/ui-labels.json"
     labels_path.parent.mkdir(exist_ok=True)
-    first = dict(role="AXWindow", path="AXWindow[first]", title="first", surface="system.midi")
-    second = dict(role="AXWindow", path="AXWindow[second]", title="second", surface="editor.step")
+    first = dict(role="AXMenuItem", path="AXMenuBar/AXMenuItem[first]", title="first", surface="arrange.menus")
+    second = dict(role="AXButton", path="AXWindow/AXButton[second]", title="second",
+                  help="Track header", surface="arrange.window")
 
     def file(rows):
-        fixture.write_text(json.dumps(dict(census_doc(rows=rows), kind="navigation")), encoding="utf-8")
+        fixture.write_text(json.dumps(dict(census_doc(rows=rows), kind="navigation-free")), encoding="utf-8")
         rc = records_mod.main(fixture, root, True, day, KnownCanon)
         case("same-day capture accepted", rc == 0, rc)
 
     file([first, second])
     previous = {p: p.read_bytes() for p in obs.glob("*-census.json")}
-    cited = next(p for p in previous if "editor-step" in p.name)
+    cited = next(p for p in previous if "arrange-track_headers" in p.name)
     bound = obs / json.loads(previous[cited])["evidence"][0]
     raw = bound.read_bytes()
     labels_path.write_text(json.dumps({"labels": {"a": {"coverage": {"ko-KR": "measured"},
                                                         "coverage_records": {"ko-KR": cited.stem}}}}), encoding="utf-8")
+    # Interrupt each link. Neither a later raw file nor a partial record set may become the latest.
+    from unittest.mock import patch
+    real_link = os.link
+    for at in (2, 3):
+        linked = []
+        def interrupted(src, dst):
+            linked.append(dst)
+            if len(linked) == at:
+                raise OSError("interrupted")
+            real_link(src, dst)
+        with patch.object(os, "link", interrupted):
+            try:
+                file([dict(first, title="new reading"), second])
+            except OSError as exc:
+                case("interruption reaches the caller", str(exc) == "interrupted", exc)
+        case("a failed filing leaves the older complete capture selectable",
+             len(linked) == at and list((obs / "evidence").glob("*.census.jsonl")) == [bound]
+             and set(obs.glob("*-census.json")) == set(previous), linked)
+
+    orphan = bound.with_name(bound.name.replace(day, f"{day}.000001"))
+    orphan.write_bytes(raw)
+    ledger = labels_path.read_bytes()
+    try:
+        pack.prune(root, repoint=True)
+        refused = False
+    except ValueError:
+        refused = True
+    case("an interrupted prior writer cannot authorize pruning or release a cited cell",
+         refused and bound.exists() and cited.exists() and labels_path.read_bytes() == ledger)
+    orphan.unlink()
     file([dict(first, title="new reading")])
     case("a partial rerun leaves the previous raw capture and records intact",
          bound.read_bytes() == raw and all(p.read_bytes() == b for p, b in previous.items()))
     for p in obs.glob("*-census.json"):
         record = json.loads(p.read_text())
-        rows = ev.load(obs / record["evidence"][0])["census"]
+        _, strings = ev.record_rows(record, ev.load(obs / record["evidence"][0]), records_mod.classify)
         case("each retained record still resolves to its actual surface and strings",
-             record["observations"][1]["strings"] == sorted(row["title"] for row in rows
-                                                            if row["surface"] == record["surface"]), p)
+             record["observations"][1]["strings"] == sorted(strings), p)
     deleted, kept = pack.prune(root)
     case("pruning respects an earlier reading until its binding is released", kept and not deleted and bound.exists())
     deleted, kept = pack.prune(root, repoint=True)
@@ -256,7 +286,7 @@ def compare_readings():
     plan = {"steps": [dict(id="fixture", surface="system.midi", open=[{"identifier": "open:"}],
                             identity=dict(role="AXWindow", subrole="AXDialog", identifier="fixture",
                                           control=dict(role="AXButton", identifier="field")))]}
-    args = types.SimpleNamespace(locale="ko-KR", compare=True, write=False, confirm=False, steps="")
+    args = types.SimpleNamespace(locale="ko-KR", compare=True, write=False, confirm=False, steps="", record=None)
     nav.compile_probe = lambda _: "fake"
     pressed = []
     label.capture = lambda: fresh
@@ -281,6 +311,52 @@ def compare_readings():
                  status == expected and pressed == (["b" * 64] if expected != 2 else []), (status, pressed))
             status = label.compare("ko-KR", DECLARED, label._labels(), dump=False)
             case(f"menu and window comparison checks release and strings ({fault})", status == expected, status)
+        # Two recordings of the same surface on the same day. A successful
+        # comparison against the second one must not certify the first.
+        case("the first comparisons changed no files", stored == {
+            p: p.read_bytes() for p in obs.rglob("*") if p.is_file()})
+        fresh, now = copy.deepcopy(source), copy.deepcopy(rows)
+        fresh["host"]["process"] = "b" * 64
+        fresh["census"][0]["title"] = now[1]["title"] = "another reading"
+        for doc in (fresh, dict(fresh, census=now, kind="navigation")):
+            raw.write_text(json.dumps(doc), encoding="utf-8")
+            case("file a different same-day record", records_mod.main(raw, root, True, "2026-11-17", KnownCanon) == 0)
+        menus = sorted(obs.glob("*-arrange-menus*-census.json"))
+        panels = sorted(obs.glob("*-system-midi*-navigated-census.json"))
+        stored = {p: p.read_bytes() for p in obs.rglob("*") if p.is_file()}
+        for path in menus + panels:
+            command = json.loads(stored[path])["reverify"]["command"]
+            case("the command names the exact saved record", command.endswith(" --record " + path.stem), command)
+        pressed.clear()
+        case("a legacy navigation command cannot silently select a later capture",
+             nav._drive(args, plan) == 2 and not pressed)
+        case("a legacy menu command refuses an ambiguous recheck",
+             label.compare("ko-KR", DECLARED, label._labels(), dump=False) == 2)
+        for index, status in enumerate((1, 0)):
+            args.record = panels[index].stem
+            case("the selected panel record decides the result", nav._drive(args, plan) == status, args.record)
+            case("the selected menu record decides the result", label.compare(
+                "ko-KR", DECLARED, label._labels(), dump=False, record=menus[index].stem) == status)
+        for invalid in ("", "../" + menus[0].stem, "no-such-reading", panels[0].stem):
+            case("one menu command cannot borrow another kind of reading", label.compare(
+                "ko-KR", DECLARED, label._labels(), dump=False, record=invalid) == 2, invalid)
+        for path in (panels[0], menus[0]):
+            first = json.loads(stored[path])
+            first["host"]["build"] = "other"
+            path.write_text(json.dumps(first), encoding="utf-8")
+            pressed.clear()
+            if path in panels:
+                args.record = path.stem
+                status = nav._drive(args, plan)
+            else:
+                status = label.compare("ko-KR", DECLARED, label._labels(), dump=False, record=path.stem)
+            case("a later matching build cannot stand in for this record", status == 2 and not pressed)
+            path.write_bytes(stored[path])
+        args.record = panels[1].stem
+        plan["steps"].append(dict(plan["steps"][0], id="different", surface="system.other", open=[]))
+        pressed.clear()
+        case("no unrelated opener is needed to recheck a single panel",
+             nav._drive(args, plan) == 0 and len(pressed) == 1)
     finally:
         if old is None:
             os.environ.pop("LPM_CENSUS_PROCESS", None)

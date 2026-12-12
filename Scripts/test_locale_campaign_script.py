@@ -85,7 +85,9 @@ def fixture(fail_at=None, holds=None, dirty=False):
     plan = {}
     for step in STEPS:
         plan[step] = f"echo {step} >> {log}" + (" && false" if step == fail_at else "")
-    plan["regenerate"] += " && echo 'wrote 0 provenance block(s) and 0 coverage citation(s)'"
+    import hashlib
+    digest = hashlib.sha256(json.dumps(holds or {}, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    plan["regenerate"] += f" && echo 'wrote 0 provenance block(s) and 0 coverage citation(s)' && echo HOLDS_SHA256={digest}"
     # The real precheck shells out to macOS's pgrep; procps pgrep on Linux prints an error for a name over
     # 15 characters, which the precheck reads as a live dialog source. The fixture must not depend on the
     # host OS, so it stubs the step (the dedicated pre-check cases below put it back, behind a fake pgrep).
@@ -186,6 +188,16 @@ result, facts, _, _ = run(engine, root, plan)
 case("a missing decision cannot authorize a commit or push",
      result == "FAIL" and facts.get("failed_step") == "report" and "commit" not in logged(log), facts)
 
+for after in ({}, {"changed": {"b": {}}}, {"changed": {"a": {"reason": "other"}}}):
+    root, log, plan = fixture(holds={"changed": {"a": {}}})
+    plan["lock"] = "true"
+    rewritten = json.dumps({"schema": 1, "holds": {"ko-KR": after}})
+    plan["checks"] += f" && printf '%s' '{rewritten}' > docs/locale/holds.json"
+    result, facts, _, _ = run(engine, root, plan)
+    case("a changed hold decision cannot authorize a commit even with the same count",
+         result == "FAIL" and facts.get("failed_step") == "report" and "commit" not in logged(log), facts)
+
+
 def publication_readback():
     # All pushes are to disposable local bare repositories. The LFS sender is a fake.
     for fault in ("none", "advanced", "no_ref", "wrong_ref", "unreadable"):
@@ -230,6 +242,53 @@ def publication_readback():
 
 publication_readback()
 
+
+def remote_census_bytes():
+    """The remote ref and local LFS cache are both correct, even for a broken transfer."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "source"
+        origin = Path(tmp) / "remote.git"
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
+        subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
+
+        def git(*args):
+            return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
+
+        git("lfs", "install", "--local", "--skip-repo")
+        git("remote", "add", "origin", str(origin))
+        raw = root / "docs/observations/evidence/reading.census.jsonl"
+        raw.parent.mkdir(parents=True)
+        raw.write_bytes(b"a reading\n")
+        (root / ".gitattributes").write_text("*.census.jsonl filter=lfs diff=lfs merge=lfs -text\n")
+        git("add", "-A")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "reading")
+        commit, ref = git("rev-parse", "HEAD"), git("symbolic-ref", "HEAD")
+        oid = git("show", "HEAD:docs/observations/evidence/reading.census.jsonl").split("sha256:")[1].split()[0]
+        git("-C", str(origin), "fetch", "-q", str(root), commit + ":" + ref)
+        for fault in ("missing", "good", "changed", "truncated"):
+            if fault == "good":
+                git("lfs", "push", "--object-id", "origin", oid)
+            if fault in ("changed", "truncated"):
+                obj = origin / "lfs/objects" / oid[:2] / oid[2:4] / oid
+                alternate = obj.with_suffix(".bad")
+                alternate.write_bytes(b"a mistake\n" if fault == "changed" else b"a\n")
+                alternate.replace(obj)
+            # Pretend LFS reported a successful upload. No missing-byte case
+            # may use the complete object already present in the source cache.
+            writer = engine.Campaign("ko-KR", repo=str(root), plan={"lfs": None}, out=lambda _: None)
+            try:
+                writer.publish(commit, ref)
+                accepted = writer.facts["pushed"]
+            except engine.Refusal as exc:
+                accepted = False
+                case("remote object failure is reported at the LFS step", exc.step == "lfs", exc.step)
+            case(f"remote census bytes are independently readable ({fault})",
+                 accepted == (fault == "good") and git("ls-remote", "origin", ref).split()[0] == commit
+                 and raw.read_bytes() == b"a reading\n", (fault, accepted))
+
+
+remote_census_bytes()
+
 # ---- the happy path ---------------------------------------------------------------------------------
 root, log, plan = fixture()
 live = env_lock()
@@ -268,7 +327,7 @@ for label, corrupt in (
          result == "FAIL" and facts.get("failed_step") == "report" and "commit" not in logged(log), facts)
 
 root, log, plan = fixture()
-plan["checks"] += """ && sed 's/"current": 48/"current": 0/' docs/locale/ui-labels.json > projected && mv projected docs/locale/ui-labels.json"""
+plan["ratchet"] += """ && sed 's/"current": 48/"current": 0/' docs/locale/ui-labels.json > projected && mv projected docs/locale/ui-labels.json"""
 result, facts, _l, _last = run(engine, root, plan)
 case("a valid census without a current policy cell preserves its evidence as HOLD",
      result == "HOLD" and facts["cells"]["current"] == 0 and facts["pushed"], facts)
@@ -470,7 +529,7 @@ for gap in engine.GAPS:
     ledger = json.loads(path.read_text(encoding="utf-8"))
     cells = ledger["currency"]["ko-KR"]
     cells.update({gap: 1, "derived": 193})
-    plan["checks"] += f" && echo '{json.dumps(ledger)}' > docs/locale/ui-labels.json"
+    plan["ratchet"] += f" && echo '{json.dumps(ledger)}' > docs/locale/ui-labels.json"
     result, facts, _l, _last = run(engine, root, plan)
     case(f"one {gap} cell holds coverage even with an empty holds section",
          result == "HOLD" and facts["cells"][gap] == 1 and facts["pushed"], facts)
@@ -616,29 +675,107 @@ def porcelain(root):
     return subprocess.run(["git", "status", "--porcelain", "-uall"], cwd=root, capture_output=True, text=True).stdout.splitlines()
 
 
+def isolation_cases():
+    def g(root, *args):
+        return subprocess.check_output(["git", "-c", "user.name=Test", "-c", "user.email=t@example.invalid",
+                                        *args], cwd=root, text=True).strip()
+
+    for replay in (False, True):
+        for succeed in (False, True):
+            root, log, plan = writing_fixture()
+            initial = g(root, "rev-parse", "HEAD")
+            observation = root / "docs/observations"
+            plan["census"] = (f"echo outside > '{observation}/seed.json' && echo filed > '{observation}/other.json'"
+                              + (" && echo own > docs/observations/own.json" if succeed else " && false"))
+            plan["commit"] = "git add docs && git -c user.name=T -c user.email=t@t commit -qm readings"
+            result, facts, _, _ = run(engine, root, plan, evidence="read.json" if replay else None)
+            case(f"never recover or adopt another writer's observation (replay={replay}, filed={succeed})",
+                 result == "FAIL" and g(root, "rev-parse", "HEAD") == initial
+                 and (observation / "seed.json").read_text() == "outside\n"
+                 and (observation / "other.json").is_file()
+                 and (observation / "other.json").read_text() == "filed\n"
+                 and not (observation / "own.json").exists() and "push" not in logged(log), facts)
+            case("no failed campaign worktree is left", g(root, "worktree", "list", "--porcelain").count("worktree ") == 1)
+
+    for fault in ("switch", "new_head", "extra_commit", "rewrite_checked", "existing", "missing_base", "bad_base"):
+        root, log, plan = fixture()
+        initial = g(root, "rev-parse", "HEAD")
+        original_ref = g(root, "symbolic-ref", "HEAD")
+        branch = None
+        runner = load(ENGINE, "isolation_" + fault)
+        commit = "git -c user.name=T -c user.email=t@t commit -qm readings"
+        plan["census"] += " && echo own > docs/reading"
+        plan["commit"] = "git add docs && " + commit
+        if fault == "switch":
+            plan["checks"] += f" && git -C '{root}' checkout -qb switched"
+        if fault == "new_head":
+            plan["checks"] += f" && git -C '{root}' -c user.name=T -c user.email=t@t commit --allow-empty -qm later"
+        if fault == "extra_commit":
+            plan["commit"] += " && " + commit + " --allow-empty"
+        if fault == "rewrite_checked":
+            plan["commit"] = "echo altered > docs/reading && " + plan["commit"]
+        if fault == "existing":
+            branch = "other"
+            g(root, "checkout", "-qb", branch)
+            g(root, "commit", "--allow-empty", "-qm", "preserve")
+            unrelated = g(root, "rev-parse", branch)
+            g(root, "checkout", "-q", original_ref.removeprefix("refs/heads/"))
+        if fault in ("missing_base", "bad_base"):
+            del plan["preflight"]
+            runner.PREFLIGHT = "true"
+            if fault == "bad_base":
+                g(root, "branch", "origin/main", initial)
+                original = runner.sh
+
+                def bad_base(command, *args, **kw):
+                    if command.startswith("git merge-base"):
+                        return 128, initial
+                    return original(command, *args, **kw)
+
+                runner.sh = bad_base
+        result, facts, _, _ = run(runner, root, plan, branch=branch)
+        case(f"nothing goes to an unverified target ({fault})",
+             result == "FAIL" and "lfs" not in logged(log) and "push" not in logged(log), facts)
+        if fault == "existing":
+            case("never rewind an existing campaign branch", g(root, "rev-parse", branch) == unrelated)
+        if fault == "switch":
+            case("the other branch and original branch are unchanged",
+                 g(root, "rev-parse", "switched") == initial == g(root, "rev-parse", original_ref))
+
+    root, log, plan = fixture()
+    previous = g(root, "rev-parse", "HEAD")
+    plan["census"] += " && echo measured > docs/new.txt"
+    plan["commit"] = "git add docs && git -c user.name=T -c user.email=t@t commit -qm measured"
+    result, facts, _, _ = run(engine, root, plan, branch="measured", push=False)
+    case("a checked campaign fast-forwards exactly its own branch",
+         result == "PASS" and g(root, "branch", "--show-current") == "measured"
+         and g(root, "rev-parse", "HEAD") == facts.get("commit")
+         and g(root, "rev-parse", "HEAD^") == previous and not porcelain(root)
+         and (root / "docs/new.txt").read_text() == "measured\n", facts)
+
+
+isolation_cases()
+
 root, log, plan = writing_fixture()
 result, facts, _l, last = run(engine, root, plan)
 case("a FAIL restores tracked files, removes untracked ones it wrote and prints RESULT: FAIL",
-     result == "FAIL" and last.startswith("RESULT: FAIL {") and porcelain(root) == ["?? stray.txt"], (result, porcelain(root)))
+     result == "FAIL" and last.startswith("RESULT: FAIL {") and not porcelain(root), (result, porcelain(root)))
 case("a FAIL says how many files it put back", facts.get("restored") == 3, facts)
 case("a retry after a FAIL passes `clean`", not [x for x in porcelain(root) if "docs" in x])
 root, log, plan = writing_fixture(fail_at="push")
 run(engine, root, plan)
-case("a FAIL after the commit leaves a clean tree too", porcelain(root) == ["?? stray.txt"], porcelain(root))
+case("a FAIL after the commit leaves a clean tree too", not porcelain(root), porcelain(root))
 root, log, plan = writing_fixture(preexisting=True)
 run(engine, root, plan)
 case("a file that was dirty before the run is never touched",
      (root / "docs/locale/pre.txt").exists() and not (root / "docs/observations/new.json").exists(), porcelain(root))
-m = mutated('            if refusal.result == "FAIL":\n                self.restore()\n', "            pass\n", "mut_no_restore")
+m = mutated("            self.repo = tree\n", "            self.repo = source\n", "mut_no_isolation")
 root, log, plan = writing_fixture()
 run(m, root, plan)
-case("MUTANT: no restore leaves the run's files in the tree for the retry to trip on",
-     (root / "docs/observations/new.json").exists(), porcelain(root))
-m = mutated("            if path in self.baseline:\n                continue\n", "", "mut_restore_all")
-root, log, plan = writing_fixture(preexisting=True)
-run(m, root, plan)
-case("MUTANT: restoring without the baseline destroys a file the run did not write",
-     not (root / "docs/locale/pre.txt").exists(), porcelain(root))
+case("MUTANT: a failed capture in the original checkout leaks its files into the next run",
+     (root / "docs/observations/new.json").exists() and not (root / "docs/observations/seed.json").exists(),
+     porcelain(root))
+
 
 # ---- defect 1: superseded evidence is pruned and re-pointed before the canon is built -----------------------
 def dry_steps(module):
@@ -653,7 +790,7 @@ case("the campaign prunes superseded evidence after the censuses and before the 
      "prune" in names and names.index("navigate") < names.index("prune") < names.index("canon"), names)
 case("the prune step is `census_pack.py prune --repoint` (records re-pointed, not left citing a deleted file)",
      any("census_pack.py prune --repoint" in x for x in steps), steps)
-m = mutated('            self.step("prune", f"{py} Scripts/observations/census_pack.py prune --repoint")\n', "", "mut_no_prune")
+m = mutated('        self.step("prune", f"{py} Scripts/observations/census_pack.py prune --repoint")\n', "", "mut_no_prune")
 case("MUTANT: a campaign without the prune step leaves two evidence files for one locale, kind and build",
      "prune" not in [x.split(":")[0][3:] for x in dry_steps(m)])
 
@@ -668,8 +805,8 @@ order = [reclassify.find(part) for part in ("check-policy-literals-against-canon
                                             "logic_canon.py build", "locale_labels.py --write")]
 case("reclassify runs docs/canon/README.md's order: reclassify, build again, write",
      all(i >= 0 for i in order) and order == sorted(order), reclassify)
-m = mutated('            self.step("reclassify", f"{py} Scripts/check-policy-literals-against-canon.py --reclassify && "\n'
-            '                                    f"{py} Scripts/logic_canon.py build && {py} Scripts/locale_labels.py --write")\n',
+m = mutated('        self.step("reclassify", f"{py} Scripts/check-policy-literals-against-canon.py --reclassify && "\n'
+            '                                f"{py} Scripts/logic_canon.py build && {py} Scripts/locale_labels.py --write")\n',
             "", "mut_no_reclassify")
 case("MUTANT: a campaign without the reclassify step reaches the checks with an unclassified literal",
      "reclassify" not in [x.split(":")[0][3:] for x in dry_steps(m)])
@@ -720,7 +857,7 @@ try:
     case("MUTANT: nav-census.py without the lock goes on to drive Logic", rc == 99, (rc, out))
     lab = HERE.parent / "Scripts/observations/label-census.py"
     src = lab.read_text(encoding="utf-8")
-    old = 'ok, release = live_lock.take(f"label-census run {args.locale}")'
+    old = 'ok, release = live_lock.take(f"label-census {args.cmd} {args.locale}")'
     assert src.count(old) == 1 and src.count("census = capture()") == 1
     (shadow / "Scripts/observations/label-census.py").write_text(
         src.replace(old, "ok, release = True, lambda: None").replace("census = capture()", "return 99"), encoding="utf-8")

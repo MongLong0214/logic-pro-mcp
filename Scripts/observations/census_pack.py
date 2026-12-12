@@ -160,6 +160,21 @@ def prune(repo=REPO, dry_run=False, repoint=False):
     for rec_path, rec in _records(obs_dir):
         for rel in rec.get("evidence") or []:
             by_evidence.setdefault(os.path.normpath(os.path.join(obs_dir, rel)), []).append((rec_path, rec))
+    if superseded:
+        classify = _load("census_pack_records", "observations/locale_campaign_records.py").classify
+        for (locale, kind), files in groups.items():
+            if len(files) < 2:
+                continue
+            newest = files[-1][1]
+            capture = _ev.load(newest)
+            required = {classify(row, locale) for row in capture["census"]} - {None}
+            records = by_evidence.get(os.path.normpath(newest), [])
+            if (capture["host"]["locale"] != locale or capture.get("kind") != kind
+                    or {r["surface"] for _, r in records} != required
+                    or len(records) != len(required)):
+                raise ValueError(f"incomplete replacement capture: {newest}")
+            for _, record in records:
+                _ev.record_rows(record, capture, classify)
     cited = _cited_records(repo)
     deleted, kept = [], []
     if repoint and not dry_run:
