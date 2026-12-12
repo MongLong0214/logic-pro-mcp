@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""Measure one tempo control on an open disposable copy. Discard it unsaved.
+
+Open the separate Tempo List beside Arrange. The only event must be 120 BPM at
+bar one, optionally followed by another 120 BPM event at bar five. The last
+event is the target. Use a fresh copy for each control. No automatic retries.
+"""
+import ctypes
+import time
+import json
+import pathlib
+import sys
+import urllib.parse
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "verify"))
+from live import cfbridge
+
+
+def only(elements):
+    result = list(elements)
+    if len(result) != 1:
+        raise RuntimeError(f"Expected a unique element, found {len(result)}")
+    return result[0]
+
+
+def require(condition, reason):
+    if not condition:
+        raise RuntimeError(reason)
+
+
+def measure(ax, path):
+    def value(item, key):
+        return ax.value(item, key)["value"]
+
+    def children(item, key="AXChildren"):
+        actual = ax.elements(item, key)
+        require(actual["status"] == 0 and actual["elements"] is not None, f"Unreadable {key}")
+        return actual["elements"]
+
+    def walk(item, depth=0):
+        require(depth < 24, "Tree exceeds observation depth")
+        yield item
+        if value(item, "AXRole") in ("AXCell", "AXRow"):
+            return
+        for child in ax.elements(item, "AXChildren")["elements"] or []:
+            yield from walk(child, depth + 1)
+
+    def owned(window):
+        doc = urllib.parse.urlsplit(value(window, "AXDocument") or "")
+        return (doc.scheme == "file" and doc.netloc in ("", "localhost") and not doc.query
+                and not doc.fragment and urllib.parse.unquote(doc.path).rstrip("/") == str(path))
+
+    def windows():
+        return [w for w in children(ax.app, "AXWindows") if value(w, "AXRole") != "AXHelpTag"]
+
+    require(len(sys.argv) == 4 and sys.argv[2] == "--disposable", "Explicit disposable copy required")
+    control = sys.argv[3]
+    require(control in ["group", *map(str, range(7))], "Expected group or slider index 0 to 6")
+    pair = windows()
+    require(len(pair) == 2, "Expected Arrange and the Tempo List")
+
+    def clear(window):
+        sheets = ax.elements(window, "AXSheets")
+        return sheets["status"] in cfbridge.AX_ANSWERS and not sheets["elements"]
+
+    def guard():
+        current = windows()
+        require(value(ax.app, "AXFrontmost") and len(current) == 2
+                and all(owned(w) and any(ax.same(w, p) for p in pair)
+                        and clear(w) for w in current),
+                "Project or foreground context changed")
+
+    guard()
+    tempo = only(w for w in pair if any(value(e, "AXRole") == "AXStaticText"
+                 and value(e, "AXDescription") in ("항목 수", "Number of Items") for e in walk(w)))
+
+    def read():
+        nodes = list(walk(tempo))
+        table = only(e for e in nodes if value(e, "AXRole") == "AXTable")
+        count = only(value(e, "AXValue") for e in nodes if value(e, "AXRole") == "AXStaticText"
+                     and value(e, "AXDescription") in ("항목 수", "Number of Items"))
+        rows = children(table, "AXRows")
+        require(len(rows) in (1, 2) and int(count.split()[0].split("개")[0]) == len(rows),
+                "Unexpected row count")
+        events = []
+        for row in rows:
+            position, group, timecode = [only(children(c)) for c in children(row) if value(c, "AXRole") == "AXCell"]
+            events.append([value(position, "AXDescription").strip(), float(value(group, "AXDescription")),
+                           value(timecode, "AXDescription")])
+        return events, group
+
+    def step(expected, action):
+        guard()
+        first, _ = read()
+        second, group = read()
+        require(first == second == expected, "Map changed")
+        sliders = children(group)
+        require(value(group, "AXRole") == "AXGroup" and len(sliders) == 7
+                and all(value(s, "AXRole") == "AXSlider" and value(s, "AXDescription") == f"Segment {i}"
+                        for i, s in enumerate(sliders)), "Unexpected tempo control")
+        guard()
+        start = time.monotonic()
+        if control == "group":
+            number = ax.cf.CFNumberCreate
+            number.restype = ctypes.c_void_p
+            number.argtypes = (ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p)
+            setter = ax.ax.AXUIElementSetAttributeValue
+            setter.argtypes = (ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)
+            attr = cfbridge.cfstring("AXValue")
+            ref = number(None, 13, ctypes.byref(ctypes.c_double(119)))
+            try:
+                status = setter(group, attr, ref)
+            finally:
+                ax.cf.CFRelease(attr)
+                ax.cf.CFRelease(ref)
+        else:
+            status = ax.perform(sliders[int(control)], action)
+        pairs = []
+        for _ in range(9 if control == "group" else 2):
+            guard()
+            left, right = read()[0], read()[0]
+            pairs.append([round((time.monotonic() - start) * 1000, 2), left, right])
+            time.sleep(0.12)
+        return {"action": action, "status": status, "pairs": pairs}
+
+    baseline = read()[0]
+    require(baseline == [["1 1 1 1", 120, "01:00:00:00.00"],
+                         ["5 1 1 1", 120, "01:00:08:00.00"]][:len(baseline)], "Wrong fixture")
+    result = {"control": control, "before": baseline}
+    if control == "group":
+        result["setter"] = step(baseline, "AXValue")
+        return result
+    forward = step(baseline, "AXDecrement")
+    result["forward"] = forward
+    expected = [row[:] for row in baseline]
+    expected[-1][1] = [110, 110, 110, 119, 119.9, 119.99, 119.999][int(control)]
+    if forward["status"] == 0 and all(a == b == expected for _, a, b in forward["pairs"]):
+        result["inverse"] = step(expected, "AXIncrement")
+        result["restored"] = all(a == b == baseline for _, a, b in result["inverse"]["pairs"])
+    return result
+
+
+if __name__ == "__main__":
+    from AppKit import NSRunningApplication
+
+    project = pathlib.Path(sys.argv[1]).resolve(strict=True)
+    require(project.is_dir() and project.suffix == ".logicx", "Expected a saved project copy")
+    app = only(NSRunningApplication.runningApplicationsWithBundleIdentifier_("com.apple.logic10"))
+    client = cfbridge.AX(app.processIdentifier())
+    try:
+        print(json.dumps(measure(client, project), indent=2))
+    finally:
+        client.close()
