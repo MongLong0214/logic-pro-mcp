@@ -323,4 +323,64 @@ extension ScoreMeasurementTests {
         #expect(result.pass && result.bars[0].silent)
         #expect(result.bars[0].pitchCents == nil && result.bars[1].pitchCents == 0)
     }
+
+    private func withFiles(latency: Int = 0,
+                           _ check: (Measure.Reference, URL, URL) throws -> Void) throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let original = dir.appendingPathComponent("original.wav")
+        let bounce = dir.appendingPathComponent("bounce.wav")
+        try write(signal(), to: original)
+        let reference = try Measure.freeze(sourceDigest: "solo", referenceClass: .original,
+            boundaries: [0, 24_000, 48_000], latencyFrames: latency,
+            mix: .init(id: "M", file: original, tonal: false), stems: [.init(id: "S", file: original, tonal: true)])
+        try check(reference, original, bounce)
+    }
+
+    private func trial(_ reference: Measure.Reference, _ source: URL, _ render: URL) throws -> Measure.Report {
+        try Measure.measure(reference, digest: reference.digest(), sources: ["M": source, "S": source],
+                            renders: ["M": render, "S": render])
+    }
+
+    @Test func frozenDecodedHashMustMatch() throws {
+        try withFiles { reference, source, _ in
+            let encoded = String(decoding: try JSONEncoder().encode(reference), as: UTF8.self)
+            let altered = encoded.replacingOccurrences(of: reference.mix.pcmHash, with: String(repeating: "a", count: 64))
+            let forged = try JSONDecoder().decode(Measure.Reference.self, from: Data(altered.utf8))
+            #expect(throws: Measure.Failure.changed) { try trial(forged, source, source) }
+        }
+    }
+}
+
+extension ScoreMeasurementTests {
+    @Test func snapshotRejectsPathSwapDuringDecodeAndInPlaceEdits() throws {
+        try withFiles { _, source, bounce in
+            let fm = FileManager.default
+            try write(signal(hz: 330), to: bounce)
+            let original = try ScoreSnapshot(source)
+            let first = try original.hash()
+            let pcm = try original.decode(candidate: false)
+            let expected = try pcm.read(4800..<5800)
+            let backup = source.deletingLastPathComponent().appendingPathComponent("held.wav")
+            try fm.moveItem(at: source, to: backup)
+            try fm.moveItem(at: bounce, to: source)
+            #expect(try pcm.read(4800..<5800) == expected)
+            #expect(throws: Measure.Failure.changed) { try original.verify() }
+            #expect(throws: Measure.Failure.changed) { try original.decode(candidate: false) }
+            try fm.moveItem(at: source, to: bounce)
+            try fm.moveItem(at: backup, to: source)
+            #expect(throws: Measure.Failure.changed) { try original.verify() }
+
+            let held = try ScoreSnapshot(source)
+            #expect(try held.hash() == first)
+            let handle = try FileHandle(forWritingTo: source)
+            let end = try handle.seekToEnd()
+            try handle.seek(toOffset: end - 4)
+            try handle.write(contentsOf: Data([1, 0, 0, 0]))
+            try handle.close()
+            #expect(throws: Measure.Failure.changed) { try held.hash() }
+            #expect(throws: Measure.Failure.changed) { try held.binding.verifyPath() }
+        }
+    }
 }

@@ -108,25 +108,6 @@ public enum ScoreMeasurement {
         digest.map { String(format: "%02x", $0) }.joined()
     }
 
-    private static func local(_ url: URL) throws -> URL {
-        guard url.isFileURL else { throw Failure.invalidPCM }
-        let resolved = try AudioAnalyzer.validatedURL(url.path, policy: .default, runtime: .production)
-        let values = try resolved.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
-        guard values.isRegularFile == true, let size = values.fileSize,
-              size > 0, size <= AudioAnalyzer.defaultMaximumInputFileSizeBytes else { throw Failure.invalidPCM }
-        return resolved
-    }
-
-    private static func hash(_ url: URL) throws -> String {
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
-        var digest = SHA256()
-        while let data = try handle.read(upToCount: 1 << 18), !data.isEmpty {
-            digest.update(data: data)
-        }
-        return hex(digest.finalize())
-    }
-
     /// Native-rate channel samples, block-planar in 48,000-frame chunks.
     /// The file hash also binds all container metadata.
     private static func decodedHash(_ source: ScorePCM) throws -> String {
@@ -140,73 +121,78 @@ public enum ScoreMeasurement {
         return hex(digest.finalize())
     }
 
-    private static func validate(_ reference: Reference) throws {
-        let tracks = [reference.mix] + reference.stems
-        let bars = reference.boundaries
-        guard reference.scorerVersion == version, !reference.sourceDigest.isEmpty,
-              reference.latencyFrames >= 0, !reference.stems.isEmpty, !reference.mix.tonal,
-              Set(tracks.map(\.id)).count == tracks.count, tracks.allSatisfy({ !$0.id.isEmpty }),
+    private static func validate(sourceDigest: String, latency: Int, bars: [Int],
+                                 tonalMix: Bool, ids: [String]) throws {
+        guard ids.count <= 256, bars.count <= 100_000,
+              bars.count * ids.count <= 500_000 else { throw Failure.resource }
+        guard !sourceDigest.isEmpty, latency >= 0, ids.count > 1, !tonalMix,
+              Set(ids).count == ids.count, ids.allSatisfy({ !$0.isEmpty }),
               bars.count > 1, bars.first == 0, bars.last! <= 7200 * 48_000,
               zip(bars, bars.dropFirst()).allSatisfy({ $0 < $1 }) else { throw Failure.unresolved }
-        guard tracks.count <= 256, bars.count <= 100_000,
-              bars.count * tracks.count <= 500_000 else { throw Failure.resource }
     }
 
     /// The source digest binds the provider revision and provenance manifest.
     /// Boundaries include frame zero and the exclusive end on the 48 kHz clock.
     public static func freeze(sourceDigest: String, referenceClass: ReferenceClass, boundaries: [Int],
                               latencyFrames: Int, mix: Input, stems: [Input]) throws -> Reference {
+        try validate(sourceDigest: sourceDigest, latency: latencyFrames, bars: boundaries,
+                     tonalMix: mix.tonal, ids: [mix.id] + stems.map(\.id))
+        let ordered = stems.sorted { $0.id < $1.id }
+        var names = [ScoreSnapshot.Binding]()
         func track(_ input: Input) throws -> Reference.Track {
-            let url = try local(input.file)
-            let source = try ScorePCM.open(url, candidate: false)
+            let file = try ScoreSnapshot(input.file)
+            let source = try file.decode(candidate: false)
             let pcm = try source.converted()
             guard pcm.count == boundaries.last else { throw Failure.unresolved }
-            return Reference.Track(id: input.id, hash: try hash(url), pcmHash: try decodedHash(source),
-                                   tonal: input.tonal,
-                                   sampleRate: source.rate, frames: source.count)
+            let binding = try Reference.Track(id: input.id, hash: file.hash(), pcmHash: decodedHash(source),
+                                              tonal: input.tonal, sampleRate: source.rate, frames: source.count)
+            let control = try ScoreComparison.compare(pcm, pcm.control(), binding: binding,
+                                                      mix: binding.id == mix.id, bars: boundaries, hash: "")
+            try file.verify()
+            guard control.bars.contains(where: { !$0.silent }) else { throw Failure.unresolved }
+            guard control.pass else { throw Failure.floor }
+            names.append(file.binding)
+            return binding
         }
-        let ordered = stems.sorted { $0.id < $1.id }
         let reference = try Reference(
             scorerVersion: version, sourceDigest: sourceDigest, referenceClass: referenceClass,
             boundaries: boundaries, latencyFrames: latencyFrames, mix: track(mix),
             stems: ordered.map(track))
-        try validate(reference)
-        let inputs = [mix] + ordered
-        for (input, binding) in zip(inputs, [reference.mix] + reference.stems) {
-            let url = try local(input.file)
-            let pcm = try ScorePCM.open(url, candidate: false).converted()
-            let control = try ScoreComparison.compare(pcm, pcm.control(), binding: binding,
-                                                      mix: binding.id == mix.id, bars: boundaries, hash: "")
-            guard control.bars.contains(where: { !$0.silent }) else { throw Failure.unresolved }
-            guard control.pass else { throw Failure.floor }
-            guard try hash(url) == binding.hash else { throw Failure.changed }
-        }
+        for name in names { try name.verifyPath() }
         return reference
     }
 
     public static func measure(_ reference: Reference, digest: String, sources: [String: URL],
                                renders: [String: URL]) throws -> Report {
-        try validate(reference)
-        guard try reference.digest() == digest else { throw Failure.changed }
+        guard reference.scorerVersion == version else { throw Failure.unresolved }
         let tracks = [reference.mix] + reference.stems
+        try validate(sourceDigest: reference.sourceDigest, latency: reference.latencyFrames,
+                     bars: reference.boundaries, tonalMix: reference.mix.tonal, ids: tracks.map(\.id))
+        guard try reference.digest() == digest else { throw Failure.changed }
         let ids = Set(tracks.map(\.id))
         guard ids == Set(sources.keys), ids == Set(renders.keys) else { throw Failure.incomplete }
         var results = [Comparison]()
+        var names = [ScoreSnapshot.Binding]()
         for binding in tracks {
-            let url = try local(sources[binding.id]!)
-            let render = try local(renders[binding.id]!)
-            guard try hash(url) == binding.hash else { throw Failure.changed }
-            let fingerprint = try hash(render)
-            let source = try ScorePCM.open(url, candidate: false)
-            guard source.rate == binding.sampleRate, source.count == binding.frames else { throw Failure.changed }
+            let file = try ScoreSnapshot(sources[binding.id]!)
+            let render = try ScoreSnapshot(renders[binding.id]!)
+            guard try file.hash() == binding.hash else { throw Failure.changed }
+            let fingerprint = try render.hash()
+            let source = try file.decode(candidate: false)
+            guard source.rate == binding.sampleRate, source.count == binding.frames,
+                  try decodedHash(source) == binding.pcmHash else { throw Failure.changed }
             let pcm = try source.converted()
-            let y = try ScorePCM.open(render, candidate: true).converted().dropping(reference.latencyFrames)
+            let native = try render.decode(candidate: true)
+            let y = try native.converted().dropping(reference.latencyFrames)
             guard pcm.count == reference.boundaries.last, y.count >= pcm.count else { throw Failure.incomplete }
             let result = try ScoreComparison.compare(pcm, y, binding: binding, mix: binding.id == reference.mix.id,
                                                      bars: reference.boundaries, hash: fingerprint)
-            guard try hash(url) == binding.hash, try hash(render) == fingerprint else { throw Failure.changed }
+            try file.verify()
+            try render.verify()
+            names += [file.binding, render.binding]
             results.append(result)
         }
+        for name in names { try name.verifyPath() }
         let pass = results.allSatisfy(\.pass)
         let invalid = results.contains { $0.bars.contains { $0.failed.contains("invalid_measurement") } }
         let worst = results.flatMap { track in
