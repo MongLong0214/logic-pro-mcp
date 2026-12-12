@@ -2,7 +2,7 @@
 import numpy as np
 from scipy.signal import butter, lfilter, sosfilt
 
-from .model import FRAMES, LOOP, RATE, require, validate
+from .model import FRAMES, RATE, loop_for, require, validate
 
 
 def _attack(t, length):
@@ -73,7 +73,7 @@ def sample(model, index):
         signal = np.column_stack((left * np.sqrt(1 - z["pan"]), right * np.sqrt(1 + z["pan"])))
     if z["articulation"] == "sustain":
         # End on the exact pre-loop phase, even for an inharmonic voice.
-        start, stop = LOOP
+        start, stop = loop_for(z)
         n = min(start, RATE // 20)
         fade = np.sin(np.linspace(0, np.pi/2, n))[:, None]**2
         signal[stop-n:stop] *= 1 - fade

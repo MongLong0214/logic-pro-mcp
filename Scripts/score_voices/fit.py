@@ -73,11 +73,16 @@ def _envelope(samples, rate, sustained):
     return min(.5, start * hop / rate), decay, level, min(.8, .35*decay)
 
 
-def _estimate(row):
+def _observed(row):
     x = np.asarray(row["samples"], dtype=np.float64)
     rate = row["rate"]
     require(type(rate) is int and 8000 <= rate <= 192000 and x.ndim == 2 and x.shape[1] == 2
             and .04*rate <= len(x) <= 3*rate and np.isfinite(x).all(), "invalid_observation")
+    return x, rate
+
+
+def _estimate(row):
+    x, rate = _observed(row)
     sustained = row["articulation"] == "sustain"
     attack, decay, level, release = _envelope(x, rate, sustained)
     power = (x**2).mean(axis=0)
@@ -131,25 +136,33 @@ def _attribute(row, templates):
     keys = [(row["key"],row["velocity"]), *row["others"]]
     buckets = [_bucket(*item) for item in keys]
     require(all(b in templates for b in buckets), "unresolved_overlap")
-    # Use the union of partial frequencies. A shared peak is represented
-    # once, with its amplitude apportioned by the current template gains.
+    x, rate = _observed(row)
+    # Build the common harmonic grid only where the recording can supply
+    # evidence. A missing contributor cannot provide an extra rank.
     spectra = [templates[b] for b in buckets]
-    bins = [np.rint(_hz(key)*np.arange(1,len(s)+1)).astype(int)
-            for (key,_),s in zip(keys,spectra)]
+    harmonics = [_hz(key) * np.arange(1, len(s) + 1) for (key, _), s in zip(keys, spectra)]
+    bins = [np.round(h[h < rate / 2], 6) for h in harmonics]
+    require(all(len(f) for f in bins), "unresolved_overlap")
     grid = np.unique(np.concatenate(bins))
-    matrix = np.zeros((len(grid),len(keys)))
-    for j,indices in enumerate(bins):
-        matrix[np.searchsorted(grid,indices),j] = spectra[j]
-    require(np.linalg.matrix_rank(matrix) == len(keys), "unresolved_overlap")
-    x = np.asarray(row["samples"], dtype=np.float64)
-    require(x.ndim == 2 and x.shape[1] == 2 and .04*row["rate"] <= len(x) <= 3*row["rate"]
-            and np.isfinite(x).all(), "invalid_observation")
-    freq, amplitude = _spectrum(x[:,np.argmax(np.sum(x*x,axis=0))],row["rate"])
-    observed = np.interp(grid, freq, amplitude, right=0)
-    gains, _ = nnls(matrix, observed)
-    require(gains[0] > 1e-8, "unresolved_overlap")
-    residual = np.maximum(0., observed - matrix[:,1:] @ gains[1:])
-    return np.clip(residual[np.searchsorted(grid,bins[0])] / gains[0], 0, 1)
+    matrix = np.zeros((len(grid), len(keys)))
+    for j, indices in enumerate(bins):
+        matrix[np.searchsorted(grid, indices), j] = spectra[j][:len(indices)]
+
+    # A quiet part may be present only on the less energetic side. Fit
+    # each channel, then combine the magnitudes without phase cancellation.
+    observed = np.column_stack([np.interp(grid, *_spectrum(side, rate)) for side in x.T])
+    energy = np.linalg.norm(observed, axis=1)
+    supported = energy > max(1e-8, energy.max() * .001)
+    require(supported.sum() >= len(keys) and
+            np.linalg.matrix_rank(matrix[supported]) == len(keys), "unresolved_overlap")
+    gains = np.column_stack([nnls(matrix, side)[0] for side in observed.T])
+    strength = np.linalg.norm(gains, axis=1)
+    require(np.all(strength > max(1e-8, strength.max() * .001)), "unresolved_overlap")
+    residual = np.maximum(0., observed - matrix[:, 1:] @ gains[1:])
+    attributed = np.zeros(len(spectra[0]))
+    target = residual[np.searchsorted(grid, bins[0])]
+    attributed[:len(target)] = np.linalg.norm(target, axis=1) / strength[0]
+    return np.clip(attributed, 0, 1)
 
 
 def fit(observations, *, seed):
@@ -171,13 +184,18 @@ def fit(observations, *, seed):
                 values.extend(_attribute(r, templates) for r in rows if r.get("others"))
                 updates[b] = np.mean(values,axis=0)
             templates = updates
-        roots = {octave: int(np.median([r["key"] for b in by_key if b[0] == octave
-                                        for r in by_key[b]])) for octave,_ in by_key}
+        observed_keys = defaultdict(list)
+        for (register, _), rows in by_key.items():
+            observed_keys[register].extend(row["key"] for row in rows)
+        roots = {register: int(np.median(keys)) for register, keys in observed_keys.items()}
         registers = sorted(roots)
         zones, start = [], 0
-        for i,register in enumerate(registers):
-            root = roots[register]
-            end = (root + roots[registers[i+1]])//2 if i+1 < len(registers) else 127
+        for i, register in enumerate(registers):
+            root, end = roots[register], 127
+            if i+1 < len(registers):
+                other = registers[i+1]
+                midpoint = (root + roots[other]) // 2
+                end = min(min(observed_keys[other]) - 1, max(max(observed_keys[register]), midpoint))
             banks = sorted(b for b in by_key if b[0] == register)
             for b in banks:
                 velocities = ((96,127) if b[1] else (0,95)) if len(banks) > 1 else (0,127)

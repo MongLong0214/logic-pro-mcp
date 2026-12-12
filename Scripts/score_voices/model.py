@@ -1,6 +1,6 @@
 """The complete input vocabulary for a reusable voice. No song state is accepted."""
 import json
-from math import isfinite
+from math import ceil, isfinite
 
 
 RATE = 44100
@@ -24,6 +24,18 @@ def zone(*, root=69, keys=(0,127), velocities=(0,127), articulation="sustain", p
                 partials=list(partials), level=level, pan=pan, width=width, envelope=list(envelope),
                 sweep=list(sweep), stiffness=stiffness, modes=[list(row) for row in modes],
                 noise=[list(row) for row in noise], room=list(room))
+
+
+def loop_for(z):
+    """The end crossfade must borrow samples from beyond the attack too."""
+    if z["articulation"] != "sustain":
+        return 0, 0
+    attack, decay, sustain, _ = z["envelope"]
+    transient = max([attack] + [band[3] for band in z["noise"]])
+    if sustain < 1:
+        transient = max(transient, min(1.5, attack + 5 * decay))
+    start = max(LOOP[0], ceil(transient * RATE) + RATE // 20)
+    return start, LOOP[1]
 
 
 def number(value, low, high):

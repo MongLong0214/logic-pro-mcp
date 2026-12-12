@@ -2,7 +2,9 @@
 from hashlib import sha256
 from io import BytesIO
 import json
+import os
 from pathlib import Path
+import stat
 import struct
 import tempfile
 import wave
@@ -10,7 +12,7 @@ import wave
 import numpy as np
 
 from .generate import sample
-from .model import FRAMES, LOOP, RATE, InvalidInstrument, parameters, require
+from .model import FRAMES, RATE, InvalidInstrument, loop_for, parameters, require
 
 
 def _text(value, width):
@@ -60,7 +62,7 @@ def _zone(index, z):
     body[:2] = bytes((8, z["root"]))
     body[6:8], body[9:11] = bytes(z["keys"]), bytes(z["velocities"])
     sustain = z["articulation"] == "sustain"
-    struct.pack_into("<4I", body, 12, 0, FRAMES, *(LOOP if sustain else (0, 0)))
+    struct.pack_into("<4I", body, 12, 0, FRAMES, *loop_for(z))
     body[33], body[82] = int(sustain), 255
     struct.pack_into("<iI", body, 88, -1, index)
     return _block(1, index, f"Zone{index:03d}", body)
@@ -117,22 +119,65 @@ def generate(model, dest, *, named=False):
     return dest / (stem + ".exs")
 
 
-def verify(dest, model, *, named=False):
-    """Regenerate from trusted parameters. A sidecar cannot authorize other samples."""
+def _identity(info):
+    return (info.st_dev, info.st_ino, info.st_mode, info.st_nlink, info.st_size,
+            info.st_mtime_ns, info.st_ctime_ns)
+
+
+def _directory(dest):
+    info = os.stat(dest, follow_symlinks=False)
+    require(stat.S_ISDIR(info.st_mode), "missing_instrument")
+    return _identity(info)
+
+
+def _inventory(folder, names):
+    require(set(os.listdir(folder)) == names, "unexpected_file")
+    files = {}
+    for name in names:
+        info = os.stat(name, dir_fd=folder, follow_symlinks=False)
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, "unexpected_media")
+        files[name] = _identity(info)
+    return files
+
+
+def _read(folder, name, identity, expected):
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    fd = os.open(name, flags, dir_fd=folder)
+    with os.fdopen(fd, "rb") as source:
+        info = os.fstat(fd)
+        require(_identity(info) == identity and info.st_size == len(expected), "unexpected_media")
+        raw = source.read(len(expected) + 1)
+        require(raw == expected and _identity(os.fstat(fd)) == identity, "unexpected_media")
+        return raw
+
+
+def verified_media(dest, model, *, named=False):
+    """Bind the parameter snapshot and exact payloads to one pinned directory."""
     model = json.loads(parameters(model))
     stem = _stem(model, named)
+    names = {sample_name(stem, i) for i in range(len(model["zones"]))}
+    names.add(stem + ".exs")
+    media = {}
     dest = Path(dest)
-    require(dest.is_dir() and not dest.is_symlink(), "missing_instrument")
-    hashes = {}
     try:
-        for name, expected in _files(model, stem):
-            path = dest / name
-            require(path.is_file() and not path.is_symlink() and path.stat().st_size == len(expected),
-                    "missing_media")
-            raw = path.read_bytes()
-            require(raw == expected, "unexpected_media")
-            hashes[name] = sha256(raw).hexdigest()
-        require({p.name for p in dest.iterdir()} == set(hashes), "unexpected_file")
+        directory = _directory(dest)
+        folder = os.open(dest, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            require(_identity(os.fstat(folder)) == directory, "changed_instrument")
+            initial = _inventory(folder, names)
+            for name, expected in _files(model, stem):
+                media[name] = _read(folder, name, initial[name], expected)
+            require(set(media) == names and _inventory(folder, names) == initial
+                    and _identity(os.fstat(folder)) == directory == _directory(dest),
+                    "changed_instrument")
+        finally:
+            os.close(folder)
     except OSError:
         raise InvalidInstrument("missing_media") from None
-    return hashes
+    return model, stem, media
+
+
+def verify(dest, model, *, named=False):
+    """Regenerate from trusted parameters. A sidecar cannot authorize other samples."""
+    _, _, media = verified_media(dest, model, named=named)
+    return {name: sha256(raw).hexdigest() for name, raw in media.items()}

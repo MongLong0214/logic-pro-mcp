@@ -35,6 +35,178 @@ class Voices(unittest.TestCase):
         self.addCleanup(output.cleanup)
         self.root = Path(output.name)
 
+    def test_play_uses_the_verified_model_and_bytes(self):
+        import shutil
+        for named in (False, True):
+            with self.subTest(named=named):
+                model = two(True)
+                dest = self.root / str(named)
+                generate(model, dest, named=named)
+                left, right = sorted(dest.glob("*.wav"))
+
+                def swap():
+                    shutil.copyfile(right, left)
+                    model["zones"][0]["velocities"][1] = 87
+                    model["zones"][1]["velocities"][0] = 88
+                    yield 0, 69, 95, .3
+
+                playback = play(dest, model, swap(), .5, named=named)
+                self.assertGreater(np.abs(playback[:,0]).max(), .2)
+                self.assertFalse(playback[:,1].any())
+                with self.assertRaises(InvalidInstrument):
+                    verify(dest, two(True), named=named)
+
+    def test_verification_rejects_external_hard_links(self):
+        import os
+        model = two()
+        dest = self.root / "linked"
+        generate(model, dest)
+        os.link(dest/"Zone000.wav", self.root/"external.wav")
+        with self.assertRaises(InvalidInstrument):
+            verify(dest, model)
+
+    def test_changed_earlier_sample_cannot_pass_the_final_check(self):
+        from unittest.mock import patch
+        from .score_voices import exs
+        model = two()
+        dest = self.root / "raced"
+        generate(model, dest)
+        original = exs._files
+
+        def replace_earlier(*args):
+            for i, entry in enumerate(original(*args)):
+                if i == 1:
+                    (dest/"Zone000.wav").write_bytes((dest/"Zone001.wav").read_bytes())
+                yield entry
+
+        with patch.object(exs, "_files", replace_earlier), self.assertRaises(InvalidInstrument):
+            verify(dest, model)
+
+    def test_identical_copy_cannot_replace_the_verified_directory(self):
+        import shutil
+        from unittest.mock import patch
+        from .score_voices import exs
+        model = two()
+        dest = self.root / "package"
+        generate(model, dest, named=True)
+        original = exs._files
+
+        def swap_package(*args):
+            for i, entry in enumerate(original(*args)):
+                if i == 1:
+                    dest.rename(self.root / "initial")
+                    shutil.copytree(self.root / "initial", dest)
+                yield entry
+
+        with patch.object(exs, "_files", swap_package), self.assertRaises(InvalidInstrument):
+            verify(dest, model, named=True)
+
+    def test_same_bytes_replaced_after_first_read_are_detected(self):
+        from unittest.mock import patch
+        from .score_voices import exs
+        model = two()
+        dest = self.root / "package"
+        generate(model, dest)
+        original = exs._files
+
+        def replace_first(*args):
+            for i, entry in enumerate(original(*args)):
+                if i == 1:
+                    sample = dest / "Zone000.wav"
+                    replacement = self.root / "same.wav"
+                    replacement.write_bytes(sample.read_bytes())
+                    replacement.replace(sample)
+                yield entry
+
+        with patch.object(exs, "_files", replace_first), self.assertRaises(InvalidInstrument):
+            verify(dest, model)
+
+    def test_an_unobserved_contributor_does_not_establish_an_overlap(self):
+        from .score_voices.fit import fit
+        for rate, first, second in [(22050,120,127), (44100,69,71)]:
+            with self.subTest(rate=rate):
+                t = np.arange(rate)/rate
+                signal = .18*np.sin(2*np.pi*440*2**((first-69)/12)*t)
+                row = dict(key=first, velocity=88, rate=rate, articulation="sustain",
+                           samples=np.column_stack((signal, signal)))
+                with self.assertRaisesRegex(InvalidInstrument, "unresolved_overlap"):
+                    fit([row, dict(row, others=[(second,88)])], seed=147)
+
+    def test_stereo_mixture_contributes_information_absent_from_the_solos(self):
+        from .score_voices.fit import fit
+        from .score_voices.model import select
+
+        t = np.arange(RATE)/RATE
+        def tone(key, ratio):
+            phase = 2*np.pi*440*2**((key-69)/12)*t
+            return np.sin(phase)+ratio*np.sin(phase*3)
+
+        def row(key, left, right, others=()):
+            return dict(key=key, velocity=88, rate=RATE, articulation="sustain",
+                        samples=np.column_stack((left,right)), others=others)
+        bass = .4*tone(48,.28)
+        lead = .16*tone(69,.08)
+        solo = [row(48,bass,bass), row(69,lead,lead)]
+        combined = row(69,.16*tone(69,.54),bass,[(48,88)])
+        model = fit(solo + [combined]*4, seed=106)["sustain"]
+        partials = model["zones"][select(model,69,88)]["partials"]
+        self.assertAlmostEqual(partials[2]/partials[0], .45, delta=.05)
+
+    def test_register_boundary_preserves_every_observed_dynamic(self):
+        from .score_voices.fit import fit
+        from .score_voices.model import select
+        t = np.arange(RATE)/RATE
+        rows = []
+        for key, velocity, ratio in [(60,88,.05), (71,120,.77), (72,88,.08)]:
+            phase = 2*np.pi*440*2**((key-69)/12)*t
+            x = .14*(np.sin(phase) + ratio*np.sin(phase*2))
+            rows.append(dict(key=key, velocity=velocity, rate=RATE, articulation="sustain",
+                             samples=np.column_stack((x,x))))
+        model = fit(rows, seed=13)["sustain"]
+        patch = generate(model, self.root/"split")
+        for row, level in zip(rows, [.05,.77,.08]):
+            key, velocity = row["key"], row["velocity"]
+            index = select(model, key, velocity)
+            z = model["zones"][index]
+            self.assertAlmostEqual(z["partials"][1]/z["partials"][0], level, delta=.025)
+            start = 172 + index*(84+148) + 84
+            data = patch.read_bytes()
+            self.assertLessEqual(data[start+6], key)
+            self.assertGreaterEqual(data[start+7], key)
+            self.assertEqual(list(data[start+9:start+11]), z["velocities"])
+
+    def test_slow_attack_is_not_replayed_on_held_notes(self):
+        model = dict(seed=211, channels=1, zones=[zone(envelope=(.5,.15,1,.04))])
+        dest = self.root / "slow"
+        patch = generate(model, dest)
+        sound = play(dest, model, [(0,69,125,6)], 6.2)[:,0]
+        stable = sound[RATE:6*RATE].reshape(-1,RATE//20)
+        rms = np.sqrt(np.mean(stable**2, axis=1))
+        self.assertGreater(rms.min()/rms.max(), .98)
+        lo, hi = struct.unpack_from("<II",patch.read_bytes(),172+84+20)
+        self.assertGreaterEqual(lo, RATE//2)
+        self.assertGreater(hi, lo)
+
+    def test_fourfold_transposition_rejects_folded_partial(self):
+        model = dict(seed=212, channels=1, zones=[zone(partials=[1]+[0]*23+[.7])])
+        dest = self.root / "high"
+        generate(model, dest)
+        x = play(dest, model, [(0,93,123,1.3)], 1.5)[:,0]
+        power = np.abs(np.fft.rfft(x[RATE//10:RATE//10+RATE]*np.hanning(RATE)))
+        self.assertEqual(int(power.argmax()), 1760)
+        self.assertLess(power[100]/power[1760], .001)
+
+    def test_event_ending_on_the_last_frame_is_valid(self):
+        dest = self.root / "edge"
+        model = two(True)
+        generate(model, dest)
+        sound = play(dest, model, [(.8,69,88,.2)], 1.)
+        self.assertEqual(len(sound), RATE)
+        self.assertFalse(sound[:35280].any())
+        self.assertTrue(sound[-8820:].any())
+        with self.assertRaises(InvalidInstrument):
+            play(dest, model, [(.8,69,88,.2+1/RATE)], 1.)
+
     def test_collect_multiple_instruments_with_unique_files(self):
         # Logic can collect every instrument into one shared samples directory.
         seen = set()
@@ -52,7 +224,9 @@ class Voices(unittest.TestCase):
                 offset = 172 + 2 * 232 + index * 684 + 84 + 336
                 sample = raw[offset:offset+256].split(b"\0")[0].decode()
                 self.assertIn(sample, allowed)
-                self.assertTrue(sample.startswith(instrument.stem))
+                self.assertEqual(sample, f"{instrument.stem}_{index:03d}.wav")
+                zone_index = struct.unpack_from("<I", raw, 172 + index * 232 + 84 + 92)[0]
+                self.assertEqual(zone_index, index)
             again = self.root / (name + "Again")
             generate(model, again, named=True)
             self.assertEqual(verify(again, model, named=True), allowed)
