@@ -199,6 +199,18 @@ def validate_smf(data):
                 event = data[offset]
                 offset += 1
                 size = vlq()
+                require(offset + size <= end and event < 128, "invalid_midi")
+                fixed = {0x00:2, 0x20:1, 0x21:1, 0x2f:0, 0x51:3, 0x54:5, 0x58:4, 0x59:2}
+                require(size == fixed.get(event, size), "invalid_midi")
+                if event == 0x51:
+                    require(any(data[offset:offset+3]), "invalid_midi")
+                if event == 0x58:
+                    require(data[offset] > 0 and data[offset+1] < 8, "invalid_midi")
+                if event == 0x20:
+                    require(data[offset] < 16, "invalid_midi")
+                if event == 0x59:
+                    require(-7 <= int.from_bytes(data[offset:offset+1], "big", signed=True) <= 7
+                            and data[offset+1] < 2, "invalid_midi")
                 if event == 47:
                     require(size == 0 and offset == end, "invalid_midi")
                     break

@@ -597,6 +597,20 @@ class Capture(unittest.TestCase):
         self.assertEqual(suno_capture(self.provider, "unrelated", **self.source)["status"], "unavailable")
         self.assertEqual(len(self.browser.actions), 4)
 
+    def test_valid_notes_do_not_justify_malformed_conductor_metadata(self):
+        base = midi()
+        def add(meta):
+            track = b"\x00\xff" + meta + base[22:]
+            return copy_to_cache(BytesIO(base[:18]+len(track).to_bytes(4,"big")+track),
+                                 self.root, 2**20, ".mid")
+        for valid in (b"\x51\x03\x07\xa1\x20", b"\x58\x04\x04\x02\x18\x08"):
+            self.assertEqual(midi_observation(add(valid), [1])["counts"], [1])
+        for meta in (b"\x51\x04\x07\xa1\x20\x00", b"\x51\x03\x00\x00\x00",
+                     b"\x58\x04\x00\x02\x18\x08", b"\x58\x04\x04\x08\x18\x08",
+                     b"\x58\x05\x04\x02\x18\x08\x00"):
+            with self.subTest(event=meta.hex()), self.assertRaisesRegex(Unavailable, "invalid_midi"):
+                midi_observation(add(meta), [1])
+
     def test_studio_rendered_midi_voice_cut_silence_and_cache(self):
         self.source["instruments"] = {"lane-0": {"instrument": "keys", "harmonics": [1, .1]}}
         result = suno_capture(self.provider, "job", **self.source)
