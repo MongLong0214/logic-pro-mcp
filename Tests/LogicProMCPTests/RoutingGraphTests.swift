@@ -112,6 +112,43 @@ struct RoutingGraphTests {
         #expect(routingConnectionIntroducesCycle(from: "track-1", to: bus.id, in: candidate) == nil)
     }
 
+    @Test(arguments: [false, true])
+    func splitLogicalBusCannotHideAFeedbackPath(_ reversed: Bool) {
+        // Matching the requested bus by reference alone would miss its return via the other ID.
+        let alias = RoutingNode(id: "alias", kind: .bus, displayName: "Other",
+            busNumber: 1, targetRef: TargetReference(rawValue: "mix_alias"))
+        let nodes = reversed ? [alias, trackNode, busNode(1)] : [trackNode, busNode(1), alias]
+        let input = assignment(.inputAssignment, source: alias.id, destination: trackNode.id)
+        let candidate = graph(nodes: nodes, edges: [input])
+        let proposed = graph(nodes: nodes, edges: [
+            input, assignment(.mainOutput, source: trackNode.id, destination: "bus-1")
+        ])
+
+        #expect(!candidate.isConsistent)
+        #expect(routingConnectionIntroducesCycle(from: trackNode.id, to: "bus-1", in: candidate) == nil)
+        #expect(routingIntroducesCycle(before: candidate, after: proposed) == nil)
+        #expect(routingPath(from: sourceRef, to: alias.id, in: proposed) == .unverified)
+        let decision = evaluate(request(), against: candidate)
+        #expect(!decision.allowed)
+        #expect(!decision.writeAttempted)
+        #expect(decision.rejections.contains(.partialGraphUnsafe(reason: "routing graph is incomplete or inconsistent")))
+    }
+
+    @Test func oneLogicalBusCanStillFeedSeveralReceivers() throws {
+        let a = RoutingNode(id: "a", kind: .aux, displayName: "Return", busNumber: 1, targetRef: nil)
+        let b = RoutingNode(id: "b", kind: .aux, displayName: "Return", busNumber: 1, targetRef: nil)
+        let candidate = graph(nodes: [trackNode, busNode(1), a, b], edges: [
+            assignment(.inputAssignment, source: "bus-1", destination: a.id),
+            assignment(.inputAssignment, source: "bus-1", destination: b.id),
+            assignment(.mainOutput, source: trackNode.id, destination: "bus-1")
+        ])
+        #expect(candidate.isConsistent)
+        #expect(routingPath(from: sourceRef, to: a.id, in: candidate) == .connected)
+        #expect(routingPath(from: sourceRef, to: b.id, in: candidate) == .connected)
+        let cycle = try #require(routingConnectionIntroducesCycle(from: b.id, to: "bus-1", in: candidate))
+        #expect(cycle)
+    }
+
     @Test(arguments: [1, 256])
     func completeGraphsAcceptLogicalBusRangeBoundaries(_ number: Int) throws {
         let bus = busNode(number)

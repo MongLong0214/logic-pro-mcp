@@ -243,13 +243,14 @@ struct RoutingGraph: Codable, Equatable, Sendable {
             return partialReason?.isEmpty == false
         }
         guard partialReason == nil, edges.allSatisfy({ $0.observedSendOrdinal == nil }) else { return false }
-        // A complete logical bus must name a destination the routing API can address.
-        // Partial captures may retain an unresolved bus as display evidence only.
-        guard nodes.allSatisfy({ node in
-            guard node.kind == .bus else { return true }
-            guard let number = node.busNumber else { return false }
-            return OutputAssignment.busNumbers.contains(number)
-        }) else { return false }
+        // Reachability follows node IDs. Splitting one logical bus across IDs can
+        // hide its return path, even if a send names a unique destination ref.
+        // Several receivers may still take input from the same bus node.
+        var busNumbers = Set<Int>()
+        for node in nodes where node.kind == .bus {
+            guard let number = node.busNumber, OutputAssignment.busNumbers.contains(number),
+                  busNumbers.insert(number).inserted else { return false }
+        }
 
         let nodeIDs = Set(nodes.map(\.id))
         guard nodeIDs.count == nodes.count,
