@@ -21,6 +21,10 @@ import urllib.parse
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "verify"))
 from live import cfbridge as cb
+from logic_live_ax import matches
+
+FILE_SCHEME = "file"
+SCENARIOS = ("baseline", "create", "convert")
 
 
 def only(items, name):
@@ -37,7 +41,7 @@ def require(condition, reason):
 
 def owns_project(document, project):
     url = urllib.parse.urlsplit(document or "")
-    return (url.scheme == "file" and url.netloc in ("", "localhost") and not url.query
+    return (url.scheme == FILE_SCHEME and url.netloc in ("", "localhost") and not url.query
             and not url.fragment and urllib.parse.unquote(url.path).rstrip("/") == str(project))
 
 
@@ -80,7 +84,7 @@ def validate_events(lang, headers, rows):
 def probe(lang, project, scenario, out):
     from AppKit import NSRunningApplication
 
-    require(scenario in {"baseline", "create", "convert"}, "Unknown measurement")
+    require(scenario in SCENARIOS, "Unknown measurement")
     require(lang in {"ko", "en"}, "Unsupported language")
     app = only(NSRunningApplication.runningApplicationsWithBundleIdentifier_("com.apple.logic10"), "Logic")
     strings = (pathlib.Path(app.bundleURL().path()) / "Contents/Frameworks/Logic.framework/"
@@ -184,7 +188,7 @@ def probe(lang, project, scenario, out):
 
     def selected(visible=True, converted=False):
         group = only((e for e in walk(win) if role(e) == "AXGroup"
-                      and value(e, "AXDescription") in ("트랙 콘텐츠", "Tracks contents")), "track contents")
+                      and matches(value(e, "AXDescription"), "trackContentExplicit")), "track contents")
         nodes = children(group)
         # Show Automation adds a button after each of the four tracks.
         # The trailing empty drop area has no automation button.
@@ -235,10 +239,11 @@ def probe(lang, project, scenario, out):
             status = check(button, attr, ctypes.byref(flag))
         finally:
             ax.cf.CFRelease(attr)
+        mode_value = value(mode, "AXValue")
         require(status == 0 and value(parameter, "AXValue") == labels["Volume"]
-                and value(mode, "AXValue") == "Read" and value(button, "AXValueDescription"),
+                and matches(mode_value, "automationModeRead") and value(button, "AXValueDescription"),
                 "Expected a readable Volume lane in Read mode")
-        return {"parameter": labels["Volume"], "mode": "Read", "raw": value(button, "AXValue"),
+        return {"parameter": labels["Volume"], "mode": mode_value, "raw": value(button, "AXValue"),
                 "display": value(button, "AXValueDescription"), "settable": bool(flag.value)}
 
     def snapshot():
