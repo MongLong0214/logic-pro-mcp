@@ -40,11 +40,11 @@ struct SMFPerformanceTests {
             timeSignatures: [.init(tick: 0, numerator: 4, denominator: 4),
                              .init(tick: 3840, numerator: 6, denominator: 8)],
             ppq: 480, complete: true, partialReason: nil)
-        try ScoreReadback.verifyTempo(observed, in: timeline)
+        #expect(try ScoreReadback.compareTempo(observed, in: timeline) == .equalUnverified)
         let wrong = TempoMapSnapshot(events: observed.events, timeSignatures: observed.timeSignatures,
                                      ppq: 960, complete: true, partialReason: nil)
         #expect(throws: ScoreReadback.Failure.conductorMismatch) {
-            try ScoreReadback.verifyTempo(wrong, in: timeline)
+            _ = try ScoreReadback.compareTempo(wrong, in: timeline)
         }
     }
 
@@ -68,8 +68,21 @@ struct SMFPerformanceTests {
                 .init(tick: Int64($0.tick), numerator: $0.signature.numerator, denominator: $0.signature.denominator)
             }, ppq: 480, complete: true, partialReason: nil)
         #expect(throws: ScoreReadback.Failure.conductorMismatch) {
-            try ScoreReadback.verifyTempo(observed, in: timeline)
+            _ = try ScoreReadback.compareTempo(observed, in: timeline)
         }
+    }
+
+    @Test func validFileCannotWitnessItsOwnTempo() throws {
+        let file = SMFReader.Performance(format: 1, ticksPerQuarter: 960, tracks: [conductor, part])
+        let timeline = try SMFReader.parseDocument(SMFWriter.generatePerformance(file))
+        let copied = TempoMapSnapshot(
+            events: timeline.tempoChanges.map {
+                .init(tick: Int64($0.tick), bpm: 60_000_000 / Double($0.microsecondsPerQuarter))
+            },
+            timeSignatures: timeline.timeSignatures.map {
+                .init(tick: Int64($0.tick), numerator: $0.signature.numerator, denominator: $0.signature.denominator)
+            }, ppq: timeline.ticksPerQuarter, complete: true, partialReason: nil)
+        #expect(try ScoreReadback.compareTempo(copied, in: timeline) == .equalUnverified)
     }
 
     @Test func refusesUnownedOrAmbiguousEvents() {
@@ -88,17 +101,33 @@ struct SMFPerformanceTests {
     }
 
     #if FAULT_TEST_SEAM
+    @Test func copiedNotesCannotVerifyThemselves() throws {
+        let region = MIDIRegionReference(targetRef: TargetReference(rawValue: "fixture"), regionIndex: 2)
+        let item = MIDINoteEvent(pitch: 40, startTicks: 480, durationTicks: 720, velocity: 87, channel: 1)
+        let observed = MIDIRegionNoteSnapshot.makeCompleteForTesting(
+            regionReference: region, projectEpoch: 5, ppq: 480, notes: [item, item])
+        let comparison = try ScoreReadback.compareRegion(
+            observed, region: region, epoch: 5, expected: observed.notes, ppq: 480)
+        #expect(comparison == .equalUnverified)
+        guard case .incompleteCannotVerify = verifyRegion(observed: observed, expected: .unproven) else {
+            Issue.record("Copied notes must have no independent authority")
+            return
+        }
+    }
+
     @Test func identityAndMultiplicityAreRequired() throws {
         let region = MIDIRegionReference(targetRef: TargetReference(rawValue: "fixture"), regionIndex: 2)
         let item = MIDINoteEvent(pitch: 40, startTicks: 480, durationTicks: 720, velocity: 87, channel: 1)
         let read = MIDIRegionNoteSnapshot.makeCompleteForTesting(
             regionReference: region, projectEpoch: 5, ppq: 480, notes: [item, item])
-        try ScoreReadback.verifyRegion(read, region: region, epoch: 5, expected: [item, item], ppq: 480)
+        let comparison = try ScoreReadback.compareRegion(
+            read, region: region, epoch: 5, expected: [item, item], ppq: 480)
+        #expect(comparison == .equalUnverified)
         #expect(throws: ScoreReadback.Failure.noteMismatch) {
-            try ScoreReadback.verifyRegion(read, region: region, epoch: 5, expected: [item], ppq: 480)
+            _ = try ScoreReadback.compareRegion(read, region: region, epoch: 5, expected: [item], ppq: 480)
         }
         #expect(throws: ScoreReadback.Failure.staleRegion) {
-            try ScoreReadback.verifyRegion(read, region: region, epoch: 6, expected: [item, item], ppq: 480)
+            _ = try ScoreReadback.compareRegion(read, region: region, epoch: 6, expected: [item, item], ppq: 480)
         }
     }
     #endif

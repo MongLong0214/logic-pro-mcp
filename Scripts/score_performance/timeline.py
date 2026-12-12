@@ -4,17 +4,8 @@ from collections import Counter
 from fractions import Fraction as Q
 from math import isfinite
 
-
-class InvalidScore(ValueError):
-    def __init__(self, code, **detail):
-        super().__init__(code)
-        self.code = code
-        self.detail = detail
-
-
-def insist(ok, code, **detail):
-    if not ok:
-        raise InvalidScore(code, **detail)
+from . import InvalidScore, insist
+from .wire import source_tracks
 
 
 def rat(value):
@@ -55,16 +46,17 @@ class Tempo:
 
     @classmethod
     def source(cls, song):
-        insist(song.type in (0, 1) and song.ticks_per_beat > 0, "unsupported_clock")
+        return cls.from_tracks(*source_tracks(song))
+
+    @classmethod
+    def from_tracks(cls, ppq, tracks):
         changes = {}
-        for track in song.tracks:
-            at = 0
-            for message in track:
-                at += message.time
+        for track in tracks:
+            for at, message in track:
                 if message.type == "set_tempo":
                     insist(at not in changes or changes[at] == message.tempo, "ambiguous_tempo")
                     changes[at] = message.tempo
-        return cls((Q(t, song.ticks_per_beat), us) for t, us in changes.items())
+        return cls((Q(t, ppq), us) for t, us in changes.items())
 
 
 class Timeline:

@@ -17,7 +17,8 @@ def regions(samples, rate, *, percussive=False):
     strength, flux, active = [], [], []
     window = np.hanning(size)[:, None]
     boundaries = np.searchsorted(np.fft.rfftfreq(size, 1/rate), [0, 180, 1400, 5500])
-    prev = np.zeros((1, 4, 2))
+    boundaries = boundaries[boundaries < size//2 + 1]
+    prev = np.zeros((1, len(boundaries), 2))
     for start in range(0, len(samples), 128*hop):
         segment = samples[start:start+128*hop]
         idx = np.arange(0, len(segment), hop)
@@ -103,7 +104,11 @@ def harmonic_keys(block, rate, bass):
         overlap = np.sqrt(power[len(data)-lags] * (power[-1]-power[lags]))
         periodicity = auto[lags] / np.maximum(overlap, 1e-15)
         model = mid @ basis / np.maximum(np.linalg.norm(basis, axis=0)*np.linalg.norm(mid), 1e-12)
-        score = np.maximum(0, periodicity)*.45 + .55*model
+        # With only a single peak, cosine similarity ties a fundamental
+        # with its subharmonics. Integer sample lags then favor a lower
+        # octave at some rates. Include measured fundamental support.
+        fundamental = np.max(mid[:,None] * np.exp(-.5*distance[:,:,0]**2), axis=0)/mid.max()
+        score = np.maximum(0, periodicity)*.42 + .50*model + .08*fundamental
         best = int(np.argmax(score))
         return [(keys[best], float(min(1, score[best])))] if score[best] > .5 else []
     # Missing harmonics count against a candidate. Regularization discourages
@@ -132,7 +137,9 @@ def drum_keys(block, rate):
             return np.zeros(3)
         scale = 2**int(np.ceil(np.log2(max(64, len(samples)))))
         power = spectrum(samples, scale)**2 / (scale * len(samples))
-        return np.add.reduceat(power, np.searchsorted(np.fft.rfftfreq(scale, 1/rate), [0,250,5500]))
+        edges = np.searchsorted(np.fft.rfftfreq(scale, 1/rate), [0,250,5500])
+        # The top band is empty at low rates. Preserve its slot for the hat.
+        return np.diff(np.r_[0., power.cumsum()][np.r_[edges, len(power)]])
     hit = energies(block[:edge])
     release = energies(block[edge:round(.2*rate)])
     level = hit.sum()
@@ -170,7 +177,7 @@ def infer(samples, rate, part, role, epoch):
     """Independent pass over one isolated part. A missing fit stays unresolved."""
     samples = np.asarray(samples, dtype=np.float64)
     insist(role in ("drums", "bass", "tonal", "midi", "noise"), "unsupported_role")
-    insist(samples.ndim == 2 and samples.shape[1] == 2 and samples.shape[0] and rate >= 16000
+    insist(samples.ndim == 2 and samples.shape[1] == 2 and samples.shape[0] and 8000 <= rate <= 192000
             and np.isfinite(samples).all(), "invalid_audio")
     spans, attacks = regions(samples, rate, percussive=role == "drums")
     insist(spans, "silent_substitution", part=part)

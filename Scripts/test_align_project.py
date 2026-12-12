@@ -53,6 +53,123 @@ def run(data, samples, baseline):
 
 
 class Alignment(unittest.TestCase):
+    def test_conflicting_meters_with_padded_lengths(self):
+        data, samples, baseline = source()
+        index = data.index(b"MTrk") + 4
+        size = int.from_bytes(data[index:index+4], "big")
+        first = bytes.fromhex("00 FF 58 80 04 04 02 18 08")
+        for denominator in (2, 3):
+            second = bytes.fromhex("00 FF 58 80 04 04") + bytes([denominator, 24, 8])
+            chunk = first + second
+            raw = data[:index] + (size+len(chunk)).to_bytes(4, "big") + chunk + data[index+4:]
+            baseline["export"] = sha256(raw).hexdigest()
+            if denominator == 3:
+                with self.assertRaisesRegex(InvalidScore, "ambiguous_conductor"):
+                    run(raw, samples, baseline)
+            else:
+                self.assertTrue(run(raw, samples, baseline)[1]["complete"])
+
+    def test_controller_only_rebinding_invalidates_manifest(self):
+        from .score_performance import digest
+
+        data, samples, baseline = source()
+        song = mido.MidiFile(file=BytesIO(data))
+        lane = song.add_track("Pedal")
+        lane.append(mido.Message("control_change", control=64, value=127, time=2880))
+        buf = BytesIO()
+        song.save(file=buf)
+        raw = buf.getvalue()
+        baseline["export"] = sha256(raw).hexdigest()
+        binding = dict(baseline["tracks"][0], region="pedal", strip="s2", slot=2)
+        baseline["tracks"].append(binding)
+        out, first = run(raw, samples, baseline)
+        original = digest(first)
+        binding.update(region="different", strip="s3")
+        again, second = run(raw, samples, baseline)
+        self.assertEqual(out, again)
+        self.assertNotEqual(original, digest(second))
+        self.assertEqual(digest(first), original)
+        self.assertEqual(first["bindings"]["2"], dict(slot=2, output_slot=2, region="pedal",
+                         strip="s2", part="part-001", epoch=8, track="Pedal"))
+
+    def test_fractional_pickup_rounding_at_the_first_sample(self):
+        data, samples, baseline = source(first_us=500071)
+        out, plan = run(data, samples, baseline)
+        self.assertTrue(plan["complete"], plan["diagnostics"])
+        self.assertEqual(plan["timeline"]["origin"], "3")
+        self.assertEqual(min(n["start_frame"] for n in plan["voices"].values()), 0)
+        self.assertLessEqual(max(plan["timeline"]["evidence"]["beat_errors"]), 1)
+        self.assertEqual(inspect_song(out)["tracks"][1], inspect_song(data)["tracks"][1])
+
+    def test_zero_trigger_uses_only_the_matching_acoustic_decay_for_coverage(self):
+        data, samples, baseline = source()
+        song = mido.MidiFile(file=BytesIO(data))
+        lane = song.tracks[1]
+        lane[3].time += lane[2].time
+        lane[2].time = 0
+        buf = BytesIO()
+        song.save(file=buf)
+        raw = buf.getvalue()
+        baseline["export"] = sha256(raw).hexdigest()
+        out, report = run(raw, samples, baseline)
+        self.assertTrue(report["complete"], report["diagnostics"])
+        trigger = min(report["voices"].values(), key=lambda note: note["start"])
+        self.assertEqual(trigger["end_frame"], 0)
+        self.assertEqual(trigger["analysis_end_frame"], 4800)
+        self.assertEqual(inspect_song(out)["tracks"][1], inspect_song(raw)["tracks"][1])
+
+    def test_a_prefixed_named_rest_keeps_its_track(self):
+        data, samples, baseline = source()
+        song = mido.MidiFile(file=BytesIO(data))
+        song.tracks.insert(1, mido.MidiTrack([mido.MetaMessage("track_name", name="Rest"),
+                                              mido.MetaMessage("channel_prefix", channel=0)]))
+        buf = BytesIO()
+        song.save(file=buf)
+        raw = buf.getvalue()
+        baseline["tracks"][0]["slot"] = 2
+        baseline["export"] = sha256(raw).hexdigest()
+        out, report = run(raw, samples, baseline)
+        self.assertEqual(inspect_song(out)["tracks"][1:], inspect_song(raw)["tracks"][1:])
+        self.assertEqual({v["output_slot"] for v in report["voices"].values()}, {2})
+
+    def test_host_epoch_must_be_present_and_valid_on_both_sides(self):
+        data, samples, baseline = source()
+        for epoch in (None, False, -1, 1 << 64, "", 1.5):
+            baseline["epoch"] = baseline["tracks"][0]["epoch"] = epoch
+            with self.subTest(epoch=epoch), self.assertRaisesRegex(InvalidScore, "epoch_mismatch"):
+                run(data, samples, baseline)
+        baseline["epoch"] = 1
+        baseline["tracks"][0]["epoch"] = True
+        with self.assertRaisesRegex(InvalidScore, "epoch_mismatch"):
+            run(data, samples, baseline)
+
+    def test_excluded_wav_changed_between_analysis_and_exit_check(self):
+        from pathlib import Path
+        import tempfile
+        from unittest.mock import patch
+        import soundfile as sf
+        from .score_performance.align import align_folder
+        from .score_inputs import validate, InvalidInput
+
+        data, samples, baseline = source()
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            sf.write(folder / "mix.wav", samples, RATE)
+            sf.write(folder / "Piano.wav", .7*samples, RATE)
+            excluded = folder / "Vocals.wav"
+            sf.write(excluded, .1*samples, RATE)
+            retained = validate(folder)["digest"]
+
+            def change_after_analysis(*args):
+                result = align_project(*args)
+                sf.write(excluded, .2*samples, RATE)
+                return result
+
+            with patch("Scripts.score_performance.align.align_project", side_effect=change_after_analysis) as wrapped:
+                with self.assertRaisesRegex(InvalidInput, "input_changed"):
+                    align_folder(folder, retained, data, baseline, os.environ["SCORE_IO"])
+                wrapped.assert_called_once()
+
     def test_unknown_metadata_does_not_erase_delta(self):
         data, samples, baseline = source()
         slot = data.rindex(b"MTrk")

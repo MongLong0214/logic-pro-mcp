@@ -99,6 +99,101 @@ class TimelineTests(unittest.TestCase):
         with self.assertRaisesRegex(InvalidScore, "changed_event"):
             compare_export(original, other)
 
+    def test_raw_source_preserves_unknown_meta_time_for_tempo_and_controls(self):
+        from .score_performance.timeline import Tempo
+
+        chunk = bytes.fromhex("00 90 3C 40 60 FF 7E 01 41 00 B0 40 7F "
+                              "00 FF 51 03 09 27 C0 83 60 80 3C 11 00 FF 2F 00")
+        raw = (bytes.fromhex("4D546864 00000006 0000 0001 01E0 4D54726B")
+               + len(chunk).to_bytes(4, "big") + chunk)
+        decoded = mido.MidiFile(file=BytesIO(raw))
+        for read in (Tempo.source, lambda obj: source_notes(obj, 48000, "source")):
+            with self.subTest(reader=read.__name__), self.assertRaisesRegex(InvalidScore, "raw_smf_required"):
+                read(decoded)
+        self.assertEqual(Tempo.source(raw).qs, [0, Q(1, 5)])
+        note, = source_notes(raw, 48000, "source")
+        self.assertEqual((note.start, note.controls[0].frame, note.end), (0, 4800, 33600))
+
+    def test_standalone_control_stream_survives_reconciliation_and_export(self):
+        clock = Timeline(48000, 48000, [], [(0,4,4)])
+        song = mido.MidiFile(type=1, ticks_per_beat=480)
+        song.add_track().extend([mido.Message("note_on", note=60, velocity=80),
+                                 mido.Message("note_off", note=60, time=480)])
+        pedal = song.add_track()
+        pedal.extend([mido.Message("control_change", control=64, value=127, time=96, channel=8),
+                      mido.Message("pitchwheel", pitch=1023, channel=8),
+                      mido.Message("control_change", control=64, value=0, time=576, channel=8)])
+        events = source_notes(song, clock.rate, "take")
+        proof = Evidence("keys", "midi", "v1", "take", (events[0],), (0,), ((0,24000),))
+        both, rejected = reconcile(proof, events, clock.rate)
+        self.assertFalse(rejected)
+        out, plan = export_score(os.environ["SCORE_IO"], clock, "v1", ["keys"], [proof], dict(keys=both))
+        tracks = inspect_song(out)["tracks"]
+        self.assertEqual(len(tracks), 3)
+        self.assertEqual(len(plan["voices"]), 1)
+        self.assertEqual(plan["coverage"]["keys"]["events"], 1)
+        self.assertEqual([(e["tick"],e["bytes"]) for e in tracks[2]
+                          if e["bytes"][0] != 255 and e["bytes"][:2] != [184,11]],
+                         list(zip([192,192,1344], [m.bytes() for m in pedal])))
+
+    def test_instant_and_one_tick_source_releases_are_exact(self):
+        clock = Timeline(48000, 48000, [], [(0,4,4)])
+        for duration in (0, 1):
+            with self.subTest(ticks=duration):
+                song = mido.MidiFile(type=0, ticks_per_beat=960)
+                lane = song.add_track()
+                lane.extend([mido.Message("note_on", note=67, velocity=90, time=3),
+                             mido.Message("note_off", note=67, velocity=22, time=duration)])
+                events = source_notes(song, clock.rate, "take")
+                note, = events
+                self.assertEqual((note.start, note.end), (75, 75 + duration*25))
+                evidence = Evidence("keys", "midi", "v1", "take", (note,), (75,), ((75,100),))
+                played, _ = reconcile(evidence, events, clock.rate)
+                self.assertEqual(played[0].end, note.end)
+                out, plan = export_score(os.environ["SCORE_IO"], clock, "v1", ["keys"],
+                                         [evidence], dict(keys=played))
+                self.assertEqual(plan["voices"][note.uid]["end"], 3+duration)
+                self.assertEqual([(e["tick"],e["bytes"]) for e in inspect_song(out)["tracks"][1]
+                                  if e["bytes"][0] in (128,144)], [(3,lane[0].bytes()),(3+duration,lane[1].bytes())])
+
+    def test_close_but_collapsed_conductor_changes_are_rejected(self):
+        import copy
+
+        for kind in ("tempo", "meter"):
+            pair = ([[255,81,3,7,161,32], [255,81,3,9,39,192]] if kind == "tempo"
+                    else [[255,88,4,4,2,24,8], [255,88,4,6,3,24,8]])
+            end = dict(tick=480, bytes=[255,47,0])
+            meta = [dict(tick=t, bytes=row) for t,row in enumerate(pair)]
+            music = [dict(tick=12, bytes=[144,60,99]),dict(tick=46, bytes=[128,60,0])]
+            original = dict(format=1, ticksPerQuarter=480, tracks=[[*meta,end],[*music,end]])
+            merged = dict(format=0, ticksPerQuarter=480, tracks=[[*meta,*music,end]])
+            for layout in (original, merged):
+                self.assertEqual(compare_export(original, layout), 0)
+                collapsed = copy.deepcopy(layout)
+                collapsed["tracks"][0][1]["tick"] = 0
+                for left, right in [(original,collapsed), (collapsed,original)]:
+                    with self.subTest(kind=kind, layout=layout["format"]), self.assertRaisesRegex(
+                            InvalidScore, "ambiguous_conductor"):
+                        compare_export(left, right)
+
+    def test_low_rate_wav_bands_stay_inside_the_spectrum(self):
+        import numpy as np
+        from .score_performance.sound import infer, regions, drum_keys
+
+        for rate in (8000, 12000, 16000):
+            t = np.arange(rate//4)/rate
+            tone = .65*np.sin(2*np.pi*(440*2**(-28/12))*t)*np.exp(-t/.042)
+            stereo = np.stack((tone, -tone), axis=1)
+            with self.subTest(rate=rate, stage="flux"):
+                spans, hits = regions(stereo, rate, percussive=True)
+                self.assertTrue(spans and hits)
+            with self.subTest(rate=rate, stage="bands"):
+                self.assertEqual(drum_keys(stereo, rate)[0][0], 36)
+            with self.subTest(rate=rate, stage="notes"):
+                row = infer(stereo, rate, "kit", "drums", "v1")
+                self.assertEqual(row.notes[0].key, 36)
+                self.assertEqual(infer(stereo, rate, "bass", "bass", "v1").notes[0].key, 41)
+
     def test_source_channel_is_kept_for_every_channel_message(self):
         clock = Timeline(48000, 48000, [], [(0,4,4)])
         for channel in (0, 9, 15):
@@ -159,6 +254,14 @@ class TimelineTests(unittest.TestCase):
         self.assertEqual(notes(600000).end, 52800)
         self.assertEqual([p.value for p in notes(600000).controls], [-745, 127])
         self.assertEqual(notes(600000).release, 3)
+
+    def test_coverage_requires_a_valid_revision_or_host_epoch(self):
+        clock, evidence, score = phrase()
+        for epoch in (None, False, 1.0, -1, 2**64, "", "   "):
+            with self.subTest(epoch=epoch), self.assertRaisesRegex(InvalidScore, "epoch_mismatch"):
+                validate_coverage(clock, epoch, score, [replace(r, epoch=epoch) for r in evidence], score)
+        with self.assertRaisesRegex(InvalidScore, "epoch_mismatch"):
+            validate_coverage(clock, 1, score, [replace(r, epoch=True) for r in evidence], score)
 
     def test_unsupported_edits_and_incomplete_inputs_are_diagnosable(self):
         clock, proof, score = phrase()
@@ -303,6 +406,23 @@ class WithheldAudioTests(unittest.TestCase):
 
 
 class RenderBindingTests(unittest.TestCase):
+    def test_caller_cannot_drop_the_final_score_bar(self):
+        from .score_performance import digest, verify_render
+
+        clock, proof, score = phrase()
+        midi, plan = export_score(os.environ["SCORE_IO"], clock, "v1", score, proof, score)
+        plan.update(inputs="one", reference_class="matched_stem_sum")
+        hashes = {name: digest(name) for name in ("mix", *score)}
+        rows = [dict(id=k, renderHash=v, failed=[], bars=[dict(number=i, failed=[]) for i in range(1,5)])
+                for k,v in hashes.items()]
+        report = {"referenceHash":"r", "referenceClass":plan["reference_class"], "pass":True,
+                  "comparisons":rows}
+        receipt = dict(inputs="one", score=plan["sha256"], alignment=digest(plan), measurement=report)
+        self.assertEqual((clock.frame(clock.at(5)), clock.frames), (292800, 379200))
+        with self.assertRaisesRegex(InvalidScore, "missing_render"):
+            verify_render(plan, midi, receipt, expected_receipt=digest(receipt), reference="r",
+                          renders=hashes, bars=4)
+
     def test_only_bound_complete_sound_evidence_can_qualify(self):
         from hashlib import sha256
         from .score_performance import digest, verify_render
@@ -313,7 +433,7 @@ class RenderBindingTests(unittest.TestCase):
         hashes = {name: sha256(name.encode()).hexdigest() for name in ("mix","piano","sweep")}
         report = dict(referenceHash="frozen", referenceClass="matched_stem_sum", **{"pass": True},
                       comparisons=[dict(id=key, renderHash=value, failed=[],
-                                        bars=[dict(number=bar, failed=[]) for bar in range(1,5)])
+                                        bars=[dict(number=bar, failed=[]) for bar in range(1,6)])
                                    for key, value in hashes.items()])
         plan.update(project="owned")
         receipt = dict(inputs="take", score=plan["sha256"], alignment=digest(plan), measurement=report)
@@ -321,7 +441,7 @@ class RenderBindingTests(unittest.TestCase):
 
         def check(data=midi, manifest=plan, proof=receipt, expected=retained, recordings=hashes):
             return verify_render(manifest, data, proof, expected_receipt=expected, reference="frozen",
-                                 renders=recordings, bars=4)
+                                 renders=recordings, bars=5)
 
         self.assertTrue(check())
         for field in ("complete", "diagnostics"):

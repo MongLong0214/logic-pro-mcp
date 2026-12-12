@@ -1,14 +1,19 @@
 import Foundation
 
-/// File metadata alone cannot identify a project region. Require an independent
-/// target-bound note read and compare the complete observed conductor separately.
+/// Compare values for diagnostics only. Neither a caller's notes nor a
+/// TempoMapSnapshot proves an independent observation of a Logic project.
+/// A positive grant belongs to the host's independent ingestion boundary.
 enum ScoreReadback {
+    enum Comparison: Equatable {
+        case equalUnverified
+    }
+
     enum Failure: Error, Equatable {
         case staleRegion, incompleteObservation, noteMismatch, conductorMismatch
     }
 
-    static func verifyRegion(_ observed: MIDIRegionNoteSnapshot, region: MIDIRegionReference,
-                             epoch: UInt64, expected: [MIDINoteEvent], ppq: Int) throws {
+    static func compareRegion(_ observed: MIDIRegionNoteSnapshot, region: MIDIRegionReference,
+                              epoch: UInt64, expected: [MIDINoteEvent], ppq: Int) throws -> Comparison {
         guard observed.regionReference == region, observed.projectEpoch == epoch else {
             throw Failure.staleRegion
         }
@@ -19,9 +24,10 @@ enum ScoreReadback {
         guard ppq > 0, observed.ppq == ppq, !expected.isEmpty,
               midiRegionNoteDigest(expected, ppq: ppq) == midiRegionNoteDigest(observed.notes, ppq: ppq)
         else { throw Failure.noteMismatch }
+        return .equalUnverified
     }
 
-    static func verifyTempo(_ observed: TempoMapSnapshot, in file: SMFReader.Document) throws {
+    static func compareTempo(_ observed: TempoMapSnapshot, in file: SMFReader.Document) throws -> Comparison {
         guard observed.complete else { throw Failure.incompleteObservation }
         guard isValidTempoMap(observed), file.ticksPerQuarter > 0,
               SMFReader.validPositions(observed.timeSignatures.map(\.tick)),
@@ -46,5 +52,6 @@ enum ScoreReadback {
                   actual.numerator == expected.signature.numerator,
                   actual.denominator == expected.signature.denominator else { throw Failure.conductorMismatch }
         }
+        return .equalUnverified
     }
 }

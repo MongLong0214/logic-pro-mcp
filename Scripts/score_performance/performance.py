@@ -3,8 +3,10 @@ from bisect import bisect_left, bisect_right
 from collections import defaultdict, deque
 from dataclasses import dataclass, replace
 from fractions import Fraction as Q
+from typing import Union
 
 from .timeline import Tempo, insist
+from .wire import source_tracks
 
 
 @dataclass(frozen=True)
@@ -13,6 +15,14 @@ class Control:
     number: int  # -1 carries signed, 14-bit pitch wheel data
     value: int
     order: int = 0
+
+
+@dataclass(frozen=True)
+class ControlLane:
+    """A source track/channel with its own controls and no matching attack."""
+    uid: str
+    channel: int
+    controls: tuple
 
 
 @dataclass(frozen=True)
@@ -39,7 +49,7 @@ class Note:
 class Evidence:
     part: str
     role: str
-    epoch: str
+    epoch: Union[int, str]
     recording: str
     notes: tuple
     attacks: tuple
@@ -90,16 +100,15 @@ def ordered_pairs(left, right, radius, *, separate=True):
 
 def source_notes(song, rate, source, offset=0):
     """Integrate each file's own tempo map, preserving duplicate channel events."""
-    clock = Tempo.source(song)
-    result = []
-    for lane, track in enumerate(song.tracks):
-        tick = 0
+    ppq, tracks = source_tracks(song)
+    clock = Tempo.from_tracks(ppq, tracks)
+    result, standalone = [], []
+    for lane, track in enumerate(tracks):
         open_notes = defaultdict(deque)
         points = defaultdict(list)
         notes = []
-        for order, msg in enumerate(track):
-            tick += msg.time
-            at = offset + round(rate * clock.seconds(Q(tick, song.ticks_per_beat)))
+        for order, (tick, msg) in enumerate(track):
+            at = offset + round(rate * clock.seconds(Q(tick, ppq)))
             if msg.type in ("pitchwheel", "control_change"):
                 number, value = (-1, msg.pitch) if msg.type == "pitchwheel" else (msg.control, msg.value)
                 points[msg.channel].append(Control(at, number, value, order))
@@ -111,13 +120,21 @@ def source_notes(song, rate, source, offset=0):
                     insist(open_notes[key], "unpaired_release", lane=lane, key=msg.note)
                     start, rank, velocity = open_notes[key].popleft()
                     insist(at >= start, "negative_duration")
-                    notes.append(Note(f"{source}/{lane}/{rank}", start, max(at, start+1), msg.note,
+                    notes.append(Note(f"{source}/{lane}/{rank}", start, at, msg.note,
                                       velocity, source, channel=msg.channel, release=msg.velocity,
                                       zero_off=msg.type == "note_on", attack_order=rank, release_order=order))
         insist(not any(open_notes.values()), "hanging_note", lane=lane)
         streams = {channel: tuple(values) for channel, values in points.items()}
         result.extend(replace(note, controls=streams.get(note.channel, ())) for note in notes)
-    return sorted(result, key=lambda n: (n.start, n.key))
+        played = {note.channel for note in notes}
+        for channel, controls in streams.items():
+            if channel not in played:
+                standalone.append(ControlLane(f"{source}/{lane}/cc{channel}", channel, controls))
+    return sorted(result, key=lambda n: (n.start, n.key)) + standalone
+
+
+def _notes(events):
+    return [event for event in events if not isinstance(event, ControlLane)]
 
 
 def pitch_pairs(expected, observed, tolerance, *, separate=False):
@@ -131,6 +148,7 @@ def pitch_pairs(expected, observed, tolerance, *, separate=False):
 
 
 def accuracy(expected, observed, rate, *, drums=False):
+    expected, observed = _notes(expected), _notes(observed)
     matched = pitch_pairs(expected, observed, round(rate * (.02 if drums else .05)))
     return dict(matches=len(matched), expected=len(expected), inferred=len(observed),
                 precision=len(matched)/max(len(observed), 1), recall=len(matched)/max(len(expected), 1))
@@ -138,19 +156,20 @@ def accuracy(expected, observed, rate, *, drums=False):
 
 def reconcile(evidence, proposed, rate):
     """Retain source articulation only where it matches a distinct acoustic note."""
-    events = evidence.notes
+    events = _notes(evidence.notes)
     tolerance = round(rate * (.02 if evidence.role == "drums" else .04))
     seen = {}
     for note in proposed:
         insist(note.uid not in seen or note == seen[note.uid], "conflicting_observation", event=note.uid)
         seen[note.uid] = note
-    source = list(seen.values())
+    source = _notes(seen.values())
     pairs = dict(pitch_pairs(events, source, tolerance, separate=True))
     output = []
     for i, event in enumerate(events):
         if i in pairs:
             note = source[pairs[i]]
-            output.append(replace(note, start=event.start, end=max(event.start+1, note.end),
+            end = event.start if note.start == note.end else max(event.start, note.end)
+            output.append(replace(note, start=event.start, end=end,
                                   confidence=event.confidence, witnesses=(event.uid, note.uid)))
         else:
             output.append(replace(event, witnesses=(event.uid,)))
@@ -162,11 +181,16 @@ def reconcile(evidence, proposed, rate):
         octave = any(abs(item.start-note.start) <= tolerance and abs(item.key-note.key) == 12
                      for item in events)
         residual.append(dict(event=note.uid, reason="octave_disagreement" if octave else "unconfirmed_source"))
+    output.extend(item for item in seen.values() if isinstance(item, ControlLane))
     return output, residual
 
 
-def validate_coverage(clock, epoch, required, evidence, performances):
+def validate_coverage(clock, epoch, required, evidence, performances, *, analysis_ends=None):
     """Reject unsupported edits, incomplete observations and uncovered audible time."""
+    # Offline observations carry a nonempty revision, host observations
+    # an unsigned project epoch. Never equate booleans with those epochs.
+    insist((type(epoch) is int and 0 <= epoch < 2**64)
+            or (type(epoch) is str and epoch.strip()), "epoch_mismatch")
     required = list(required)
     insist(required and len(set(required)) == len(required), "duplicate_part")
     insist(len({row.part for row in evidence}) == len(evidence) and
@@ -176,17 +200,23 @@ def validate_coverage(clock, epoch, required, evidence, performances):
     by_part = {}
     for row in evidence:
         part = row.part
-        insist(row.epoch == epoch, "epoch_mismatch", part=part)
+        insist(type(row.epoch) is type(epoch) and row.epoch == epoch, "epoch_mismatch", part=part)
         insist(row.role in ("tonal", "bass", "drums", "midi", "noise"), "unsupported_role", part=part)
         insist(row.recording and row.spans, "silent_substitution", part=part)
-        insist(row.notes, "missing_attack" if row.attacks else "unaccounted_span", part=part)
+        observed = _notes(row.notes)
+        insist(observed, "missing_attack" if row.attacks else "unaccounted_span", part=part)
         insist(len(set(n.uid for n in row.notes)) == len(row.notes), "duplicate_observation", part=part)
-        notes = performances[part]
+        notes = _notes(performances[part])
+        for lane in performances[part]:
+            if isinstance(lane, ControlLane):
+                insist(lane.uid and lane.uid not in identifiers and lane.controls,
+                        "invalid_control_lane", part=part)
+                identifiers.add(lane.uid)
         primaries = {n.uid: n for n in notes if not n.parent}
         for note in notes:
             insist(note.uid and note.uid not in identifiers, "duplicate_note", event=note.uid)
             identifiers.add(note.uid)
-            insist(0 <= note.start < note.end <= clock.frames and 0 <= note.key < 128
+            insist(0 <= note.start <= note.end <= clock.frames and note.start < clock.frames and 0 <= note.key < 128
                     and 0 < note.velocity < 128 and 0 <= note.release < 128
                     and 0 < note.confidence <= 1 and note.origin, "invalid_note", event=note.uid)
             if note.parent:
@@ -201,9 +231,9 @@ def validate_coverage(clock, epoch, required, evidence, performances):
         for i, attack in enumerate(row.attacks):
             insist(0 <= attack < clock.frames and i in hits,
                     "missing_attack", part=part, frame=attack)
-        matched = pitch_pairs(row.notes, ordered, pad)
+        matched = pitch_pairs(observed, ordered, pad)
         supported = {i for i, _ in matched}
-        for i, note in enumerate(row.notes):
+        for i, note in enumerate(observed):
             if i not in supported:
                 octave = any(abs(n.key-note.key) == 12 and abs(n.start-note.start) <= pad for n in ordered)
                 insist(False, "octave_disagreement" if octave else "unaccounted_note",
@@ -211,12 +241,22 @@ def validate_coverage(clock, epoch, required, evidence, performances):
         insist(len(matched) == len(ordered), "unconfirmed_note", part=part)
         # Merge note intervals once, allowing only the measurement tolerance
         # for onset and release uncertainty. A new span cannot hide in a gap.
+        # Coverage may borrow the end of a separately measured, uniquely
+        # matched decay. The MIDI release itself stays at the source tick.
+        decays = {}
+        if any(n.start == n.end for n in ordered):
+            decays = {j: observed[i].end for i,j in pitch_pairs(observed, ordered, pad, separate=True)
+                      if (i,j) in matched and ordered[j].start == ordered[j].end
+                      and ordered[j].start < observed[i].end <= clock.frames}
         unions = []
-        for n in ordered:
+        for index, n in enumerate(ordered):
+            end = decays.get(index, max(n.start + 1, n.end))
+            if analysis_ends is not None:
+                analysis_ends[n.uid] = end
             if unions and unions[-1][1] + pad >= n.start:
-                unions[-1][1] = max(unions[-1][1], n.end)
+                unions[-1][1] = max(unions[-1][1], end)
             else:
-                unions.append([n.start, n.end])
+                unions.append([n.start, end])
         cursor = 0
         for a, b in sorted(row.spans):
             while cursor < len(unions) and unions[cursor][1] + pad < b:
