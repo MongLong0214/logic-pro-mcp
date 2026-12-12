@@ -16,7 +16,7 @@ from .suno_capture import Provider, suno_capture
 from .suno_capture.media import (Unavailable, copy_to_cache, identity, inspect_wav, midi_observation,
                                  unpack_lanes)
 from .suno_capture.provider import PARTS
-from .suno_capture.reference import aligned, compare, freeze, mix_options, reject_voice_copy
+from .suno_capture.reference import aligned, compare, freeze, mix_options, reject_voice_copy, studio_mix
 from .suno_capture.studio import export
 from .suno_capture.verify import verify
 
@@ -358,6 +358,26 @@ class Capture(unittest.TestCase):
         self.assertTrue(aligned(silent))
         self.assertEqual(silent["activity"], [[True, True], [False, False], [False, False]])
         self.assertFalse(aligned(compare(self.root, reference, self.asset(quiet), [0, len(t)])))
+
+    def test_distributed_vocal_copy_and_fallback_master_are_rejected(self):
+        x = waveform(60)[:, 0]
+        voice = np.stack([x, x], axis=1)
+        left = self.asset(voice * [1, 0])
+        right = self.asset(voice * [0, 1])
+        vocal, full = self.asset(voice), self.asset(2 * voice)
+        def part(label, recording):
+            return dict(id=label, part=label, take=1, media=recording, role="tonal",
+                        epoch="one", source_sha=full["sha256"], group="group")
+        observed = [part("guitar", left), part("bass", right)]
+        witness = dict(part("vocals", vocal), role="voice")
+        reject_voice_copy(self.root, [witness], observed)
+        with self.subTest(source="studio"), self.assertRaisesRegex(Unavailable, "reference_unresolved"):
+            studio_mix(self.root, full, observed + [witness], "one", [0, len(x)])
+        empty = self.asset(voice * 0)
+        rows = [part(name, empty) for name in PARTS["twelve"] if name not in ("guitar", "bass", "vocals")]
+        with self.subTest(source="split"), self.assertRaisesRegex(Unavailable, "reference_unresolved"):
+            mix_options(self.root, full, "one", rows + observed + [witness],
+                        [part("instrumental", self.asset(.99 * voice))], [0, len(x)])
 
     def test_studio_rendered_midi_voice_cut_silence_and_cache(self):
         self.source["instruments"] = {"lane-0": {"instrument": "keys", "harmonics": [1, .1]}}

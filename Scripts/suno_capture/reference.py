@@ -242,7 +242,7 @@ def reject_voice_copy(root, voices, parts):
                 normalized = block.reshape(len(inputs), -1) / np.sqrt(np.maximum(power[:, None], 1e-16))
                 cross = np.einsum("ij,kj->ik", normalized[:len(voices)], normalized[len(voices):])
                 both = live[:len(voices), None] & live[None, len(voices):]
-                require(not np.any(both & (np.abs(cross) > 0.95)))
+                require(not np.any(both & (np.abs(cross) >= 0.95)))
 
 
 def valid_parts(parts, epoch):
@@ -288,8 +288,8 @@ def mix_options(root, finished, epoch, entries, paired, limits, original=None):
             continue
         try:
             active = valid_parts(selected, epoch)
-            reject_voice_copy(root, voices, active)
             observation = aligned_sum(root, selected)
+            reject_voice_copy(root, voices, active + [{"media": observation}])
         except Unavailable as exc:
             if str(exc) not in ("reference_unresolved", "duplicate_source", "duplicate_part"):
                 raise
@@ -307,13 +307,15 @@ def mix_options(root, finished, epoch, entries, paired, limits, original=None):
                 continue
             # Use one vocal estimate. Sibling takes must never be layered.
             vocal = aligned_sum(root, independent or witnesses) if not original else None
-            if independent:
-                try:
-                    reject_voice_copy(root, independent, active + [{"media": master}])
-                except Unavailable as exc:
-                    if str(exc) == "reference_unresolved":
-                        continue
-                    raise
+            try:
+                # The selected sum can reproduce a voice distributed across
+                # several parts, even when every individual lane is distinct.
+                reject_voice_copy(root, witnesses + independent, [{"media": master}])
+                reject_voice_copy(root, independent, active + [{"media": observation}])
+            except Unavailable as exc:
+                if str(exc) == "reference_unresolved":
+                    continue
+                raise
             # Agreement between two shifted derivatives says nothing about
             # their origin. Reconstruct each full signal on the source clock.
             try:
@@ -348,8 +350,9 @@ def studio_mix(root, full, parts, epoch, limits, original=None):
     selected = [p for p in parts if p["role"] != "voice"]
     active = valid_parts(selected, epoch)
     require(all(p["epoch"] == epoch for p in parts), "version_mismatch")
-    reject_voice_copy(root, voices, active)
     observation = aligned_sum(root, selected)
+    targets = [observation] + ([original] if original else [])
+    reject_voice_copy(root, voices, active + [{"media": m} for m in targets])
     result = {}
     if full:
         rendered = aligned_sum(root, parts)
