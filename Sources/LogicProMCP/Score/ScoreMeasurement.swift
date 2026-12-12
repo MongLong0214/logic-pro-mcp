@@ -183,6 +183,7 @@ public enum ScoreMeasurement {
                   try decodedHash(source) == binding.pcmHash else { throw Failure.changed }
             let pcm = try source.converted()
             let native = try render.decode(candidate: true)
+            try native.validateAllFrames()
             let y = try native.converted().dropping(reference.latencyFrames)
             guard pcm.count == reference.boundaries.last, y.count >= pcm.count else { throw Failure.incomplete }
             let result = try ScoreComparison.compare(pcm, y, binding: binding, mix: binding.id == reference.mix.id,

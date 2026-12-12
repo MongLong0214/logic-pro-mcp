@@ -343,6 +343,20 @@ extension ScoreMeasurementTests {
                             renders: ["M": render, "S": render])
     }
 
+    @Test func nativeValidationIncludesCompensatedLatency() throws {
+        try withFiles(latency: 8192) { reference, source, bounce in
+            var samples = signal().map { Array(repeating: 0.0, count: 8192) + $0 }
+            try write(samples, to: bounce)
+            #expect(try trial(reference, source, bounce).pass)
+            samples[0][0] = 1
+            try write(samples, to: bounce)
+            #expect(throws: Measure.Failure.clipped) { try trial(reference, source, bounce) }
+            samples[0][0] = .nan
+            try write(samples, to: bounce)
+            #expect(throws: Measure.Failure.invalidPCM) { try trial(reference, source, bounce) }
+        }
+    }
+
     @Test func frozenDecodedHashMustMatch() throws {
         try withFiles { reference, source, _ in
             let encoded = String(decoding: try JSONEncoder().encode(reference), as: UTF8.self)

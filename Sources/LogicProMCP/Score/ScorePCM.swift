@@ -57,6 +57,15 @@ struct ScorePCM {
         Array(repeating: Array(repeating: 0, count: n), count: 2)
     }
 
+    /// Check native samples before either resampling or removing latency.
+    /// Even samples outside the retained output range must be finite and unclipped.
+    func validateAllFrames() throws {
+        for start in stride(from: 0, to: count, by: 48_000) {
+            try Task.checkCancellation()
+            _ = try read(start..<min(count, start + 48_000))
+        }
+    }
+
     /// No delay search. The host has already measured the output chain.
     func dropping(_ frames: Int) throws -> ScorePCM {
         guard frames >= 0, frames < count else { throw ScoreMeasurement.Failure.incomplete }
