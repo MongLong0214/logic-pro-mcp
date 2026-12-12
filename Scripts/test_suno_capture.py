@@ -151,12 +151,12 @@ class Capture(unittest.TestCase):
                                  ["twelve"])
 
     def test_lost_creation_or_damaged_ledger_never_creates_again(self):
-        clip = dict(id="mix", seconds=1, mix=True, stem=False)
+        clip, digest = self.split_inputs()
         def lost(args):
             raise TimeoutError()
         self.behavior["audio_stems_create"] = lost
         with self.assertRaisesRegex(Unavailable, "response_lost"):
-            self.provider.split(clip, "epoch", "two")
+            self.provider.split(clip, digest, "two")
         ledger, = self.root.glob("stems-*.json")
         original = ledger.read_bytes()
         for contents in (original, b"{}", b"{", b'{"source":"mix"}', None):
@@ -166,7 +166,7 @@ class Capture(unittest.TestCase):
                 else:
                     ledger.write_bytes(contents)
                 with self.assertRaisesRegex(Unavailable, "creation_unresolved|invalid_ledger"):
-                    self.provider.split(clip, "epoch", "two")
+                    self.provider.split(clip, digest, "two")
         self.assertEqual(sum(n == "audio_stems_create" for n, _ in self.calls), 1)
 
     def test_damaged_studio_and_asset_ledgers_do_not_repeat_actions(self):
@@ -182,6 +182,45 @@ class Capture(unittest.TestCase):
         with self.assertRaisesRegex(Unavailable, "invalid_ledger"):
             export(self.provider, self.browser, "job", self.source["version"], self.source["roles"])
         self.assertEqual(len(self.browser.actions), 4)
+
+    def split_inputs(self):
+        self.behavior["audio_retrieve"] = lambda args: dict(
+            id=args["id"], status="complete", metadata=dict(type="generate", duration=1,
+                model="test" if args["id"] in {"mix", "alias"} else None))
+        return self.provider.clip("mix"), self.provider.wav("mix")["sha256"]
+
+    def test_split_rechecks_authority_and_the_exact_verified_recording(self):
+        clip = dict(id="mix", seconds=1, mix=True, stem=False)
+        self.behavior["audio_stems_create"] = lambda args: {"status": "requires_credit"}
+        with self.assertRaisesRegex(Unavailable, "split_unavailable"):
+            self.provider.split(clip, "forged", "two")
+        clip, digest = self.split_inputs()
+        with self.assertRaisesRegex(Unavailable, "version_mismatch"):
+            self.provider.split(clip, "forged", "two")
+        (self.root / (digest + ".wav")).write_bytes(wave(waveform(80)))
+        with self.assertRaisesRegex(Unavailable, "artifact_changed"):
+            self.provider.split(clip, digest, "two")
+        self.assertFalse(any(n == "audio_stems_create" for n, _ in self.calls))
+
+    def test_split_binds_retagged_pcm_and_rejects_unverified_groups(self):
+        raw = wave(waveform())
+        tagged = raw[:4] + (len(raw)+4).to_bytes(4, "little") + raw[8:] + b"JUNK\x04\0\0\0meta"
+        def download(args):
+            url = "https://example.org/" + args["id"]
+            self.urls[url] = raw if args["id"] == "mix" else tagged
+            return dict(status="ok", format="wav", url=url)
+        self.behavior["audio_download"] = download
+        self.behavior["audio_stems_create"] = lambda args: {"id": "mismatched"}
+        self.behavior["audio_stems_retrieve"] = lambda args: {"source_audio_id": "other"}
+        clip, digest = self.split_inputs()
+        with self.assertRaisesRegex(Unavailable, "version_mismatch"):
+            self.provider.split(clip, digest, "twelve")
+        other = self.provider.clip("alias")
+        with self.assertRaisesRegex(Unavailable, "duplicate_source"):
+            self.provider.split(other, self.provider.wav("alias")["sha256"], "twelve")
+        del self.behavior["audio_retrieve"]
+        self.assertFalse(self.provider.clip("mix")["mix"])
+        self.assertEqual(sum(n == "audio_stems_create" for n, _ in self.calls), 1)
 
     def test_studio_rendered_midi_voice_cut_silence_and_cache(self):
         self.source["instruments"] = {"lane-0": {"instrument": "keys", "harmonics": [1, .1]}}
@@ -291,7 +330,7 @@ class Capture(unittest.TestCase):
             midi_observation(path, [1])
 
     def test_expired_ambiguous_split_cannot_charge_again(self):
-        clip = dict(id="mix", seconds=1, mix=True, stem=False)
+        clip, digest = self.split_inputs()
 
         def lost(args):
             self.assertTrue(list(self.root.glob("stems-*.json")))
@@ -299,14 +338,14 @@ class Capture(unittest.TestCase):
 
         self.behavior["audio_stems_create"] = lost
         with self.assertRaisesRegex(Unavailable, "response_lost"):
-            self.provider.split(clip, "epoch", "two")
+            self.provider.split(clip, digest, "two")
         self.clock += 86401
         with self.assertRaisesRegex(Unavailable, "creation_unresolved"):
-            self.provider.split(clip, "epoch", "two")
+            self.provider.split(clip, digest, "two")
         self.assertEqual(sum(name == "audio_stems_create" for name, _ in self.calls), 1)
 
     def test_recover_recorded_group_by_lookup_even_if_primary_state_is_lost(self):
-        clip = dict(id="mix", seconds=1, mix=True, stem=False)
+        clip, digest = self.split_inputs()
         requests, polls = [], []
 
         def create(args):
@@ -329,11 +368,11 @@ class Capture(unittest.TestCase):
 
         self.behavior.update(audio_stems_create=create, audio_stems_retrieve=retrieve)
         with self.assertRaisesRegex(Unavailable, "response_lost"):
-            self.provider.split(clip, "epoch", "two")
+            self.provider.split(clip, digest, "two")
         next(self.root.glob("stems-*.json")).write_text("{}")
-        entries = self.provider.split(clip, "epoch", "two")
+        entries = self.provider.split(clip, digest, "two")
         self.assertEqual(len(entries), 3)
-        self.assertEqual(entries, self.provider.split(clip, "epoch", "two"))
+        self.assertEqual(entries, self.provider.split(clip, digest, "two"))
         self.assertEqual((len(requests), len(set(requests)), len(polls)), (1, 1, 3))
         child = self.provider.clip("instrumental-1")
         self.assertTrue(child["stem"])

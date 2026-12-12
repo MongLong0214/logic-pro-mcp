@@ -11,7 +11,6 @@ __all__ = ["Provider", "suno_capture"]
 
 def _stem_media(provider, clip, full, mode):
     require(clip["mix"] and not clip["stem"] and clip["seconds"] <= 960, "split_unavailable")
-    provider.bind_recording(mode, full, clip["id"])
     entries = provider.split(clip, full["sha256"], mode)
     for item in entries:
         try:

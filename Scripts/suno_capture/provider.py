@@ -149,9 +149,25 @@ class Provider:
                 "invalid_duration")
         # audio_retrieve can call a real separated stem "generate". A generic
         # clip ID alone is insufficient authority to spend on separation.
-        history = [json.loads(p.read_bytes()) for p in self.root.glob("stems-*.json")]
-        member = any(e["id"] == clip_id for group in history for e in group.get("entries", []))
-        known_mix = any(group.get("source") == clip_id and group.get("group") for group in history)
+        history = []
+        for path in self.root.glob("stems-*.json"):
+            try:
+                state = json.loads(path.read_bytes())
+            except ValueError:
+                raise Unavailable("invalid_ledger") from None
+            require(isinstance(state, dict), "invalid_ledger")
+            if state.get("status") not in ("complete", "partial"):
+                continue
+            key = dict(id=state.get("source"), mode=state.get("mode"))
+            require(path.stem == "stems-" + identity(key), "invalid_ledger")
+            with self.transaction("stems", key) as (verified, _):
+                if verified.get("entries"):
+                    require(all(item["source"] == key["id"] and item["mode"] == key["mode"]
+                                and item["group"] == verified["group"] for item in verified["entries"]),
+                            "invalid_ledger")
+                    history.append(verified)
+        member = any(e["id"] == clip_id for group in history for e in group["entries"])
+        known_mix = any(group["source"] == clip_id for group in history)
         kind = metadata.get("type") or ""
         finished = known_mix or any(metadata.get(k) for k in
                                     ("concat_clip_ids", "cover_audio_id", "extend_audio_id",
@@ -187,6 +203,16 @@ class Provider:
         """Record the creation once. Resume only by querying an identified group."""
         require(mode in PARTS and 0 < clip["seconds"] <= 960 and not clip["stem"] and
                 clip["mix"], "split_unavailable")
+        current = self.clip(clip["id"])
+        require(current == clip and current["mix"] and not current["stem"], "split_unavailable")
+        with self.transaction("audio_download", dict(id=clip["id"], format="wav")) as (receipt, _):
+            media = receipt.get("asset")
+            require(media and receipt["source"] == clip["id"] and media.get("sha256") == source_sha
+                    and media["file"] == source_sha + ".wav" and Path(media["file"]).name == media["file"],
+                    "version_mismatch")
+            require(inspect_wav(self.root / media["file"]) == media, "artifact_changed")
+            require(not media["silent"] and media["frames"] <= 960 * media["rate"], "split_unavailable")
+        self.bind_recording(mode, media, clip["id"])
         self.bind_input(mode, source_sha, clip["id"])
         args = {"id": clip["id"], "mode": mode}
         with self.transaction("stems", args) as (state, commit):
