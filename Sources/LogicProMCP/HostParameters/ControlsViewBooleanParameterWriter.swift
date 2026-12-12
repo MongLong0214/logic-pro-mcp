@@ -1244,6 +1244,17 @@ enum ControlsViewBooleanParameterWriter {
         controlsTableEvidence(in: window, runtime: runtime).evidence
     }
 
+    // Allow room for a table and its nested control groups. A subtree
+    // extending past the bound cannot prove that there is only one table.
+    private static func controlsTableCensus(
+        in window: AXUIElement, runtime: AXHelpers.Runtime
+    ) -> Result<AXHelpers.Census, AXHelpers.AXStatusError> {
+        AXHelpers.censusDescendantResult(
+            of: window, role: kAXTableRole, maxDepth: 13, runtime: runtime,
+            requiresCompleteTraversal: true
+        )
+    }
+
     /// The table evidence, and whether it was read in full: the census, the one
     /// table's rows and every row's pair check all answered. Only an
     /// `.unconfirmed` answer read in full is a structure that may still settle.
@@ -1252,9 +1263,7 @@ enum ControlsViewBooleanParameterWriter {
         runtime: AXHelpers.Runtime
     ) -> (evidence: ControlsTableEvidence, readInFull: Bool) {
         let tables: [AXUIElement]
-        switch AXHelpers.censusDescendantResult(
-            of: window, role: kAXTableRole, maxDepth: 8, runtime: runtime
-        ) {
+        switch controlsTableCensus(in: window, runtime: runtime) {
         case let .success(census):
             tables = census.matches
         case .failure:
@@ -1308,12 +1317,7 @@ enum ControlsViewBooleanParameterWriter {
         runtime: AXHelpers.Runtime = .production
     ) -> Result<[AXUIElement], LocatorFailure> {
         let tables: [AXUIElement]
-        switch AXHelpers.censusDescendantResult(
-            of: window,
-            role: kAXTableRole,
-            maxDepth: 8,
-            runtime: runtime
-        ) {
+        switch controlsTableCensus(in: window, runtime: runtime) {
         case let .success(census):
             tables = census.matches
         case .failure:
@@ -1348,15 +1352,19 @@ enum ControlsViewBooleanParameterWriter {
             case .failure:
                 return .failure(.accessibilityReadFailed)
             }
-            guard rowRole == (kAXRowRole as String) else { continue }
+            guard rowRole == (kAXRowRole as String) else {
+                if requireExclusiveControls { return .failure(.rowStructureInvalid) }
+                continue
+            }
             let cells: [AXUIElement]
-            switch rowCells(in: row, runtime: runtime) {
+            switch rowCells(in: row, requireOnlyCells: requireExclusiveControls, runtime: runtime) {
             case let .success(observed):
                 cells = observed
-            case .failure:
-                return .failure(.accessibilityReadFailed)
+            case let .failure(error):
+                return .failure(error == .malformedAttribute ? .rowStructureInvalid : .accessibilityReadFailed)
             }
             guard !cells.isEmpty else {
+                if requireExclusiveControls { return .failure(.rowStructureInvalid) }
                 sawMissingLabel = true
                 continue
             }
@@ -1378,7 +1386,8 @@ enum ControlsViewBooleanParameterWriter {
             // the same AX control. Include cells with no usable label in
             // this census and compare elements, not their text or values.
             for cell in cells {
-                switch candidateControls(beside: label?.element, in: cell, runtime: runtime) {
+                let excludedLabel = requireExclusiveControls ? nil : label?.element
+                switch candidateControls(beside: excludedLabel, in: cell, runtime: runtime) {
                 case let .success(controls):
                     if matches {
                         matchingRows.append(controls)
@@ -1603,12 +1612,16 @@ enum ControlsViewBooleanParameterWriter {
 
     private static func rowCells(
         in row: AXUIElement,
+        requireOnlyCells: Bool = false,
         runtime: AXHelpers.Runtime
     ) -> Result<[AXUIElement], AXHelpers.AXStatusError> {
-        directChildrenWithRoles(of: row, runtime: runtime).map { children in
-            children.compactMap { element, role in
+        directChildrenWithRoles(of: row, runtime: runtime).flatMap { children in
+            let cells = children.compactMap { element, role in
                 role == (kAXCellRole as String) ? element : nil
             }
+            // A wrapper could hide a cell sharing the target's slider.
+            if requireOnlyCells, cells.count != children.count { return .failure(.malformedAttribute) }
+            return .success(cells)
         }
     }
 

@@ -4804,7 +4804,7 @@ private func compressorScalarReadFixture(
 
 private func expectNoScalarActions(_ fixture: LiveFixture) {
     let builder = fixture.builder
-    let controls = [299_601, 299_602, 299_604].map { builder.elementID(builder.element($0)) }
+    let controls = [299_601, 299_602, 299_604, 299_610, 299_624, 100_908].map { builder.elementID(builder.element($0)) }
     let actions = fixture.axActions.value.filter { controls.contains($0.element) }
     #expect(actions.isEmpty)
 }
@@ -5071,13 +5071,44 @@ func testIssue299CompressorMixRequiresItsOwnUnambiguousRow(_ status: String) asy
     #expect(fixture.controlsCheckboxPressCount.value == 0)
 }
 
-@Test(arguments: ["shared_row", "shared_slider", "deep_control"])
+@Test(arguments: ["shared_row", "shared_slider", "wrapped_row", "deep_control", "deep_table"])
 func testIssue299MixRefusesUnprovenControlOwnership(_ conflict: String) async throws {
     let fixture = compressorScalarReadFixture(label: "Mix", raw: 64, display: "250 ms", controls: true)
     let builder = fixture.builder
     let group = builder.element(299_603)
     let slider = builder.element(299_602)
-    if conflict == "deep_control" {
+    if conflict == "deep_table" {
+        let table = builder.element(299_620)
+        let row = builder.element(299_621)
+        let cell = builder.element(299_622)
+        let label = builder.element(299_623)
+        let other = builder.element(299_624)
+        builder.setRole(table, kAXTableRole as String)
+        builder.setRole(row, kAXRowRole as String)
+        builder.setRole(cell, kAXCellRole as String)
+        builder.setRole(label, kAXStaticTextRole as String)
+        builder.setRole(other, kAXSliderRole as String)
+        builder.setAttribute(label, kAXValueAttribute as String, "Mix:")
+        builder.setAttribute(other, kAXValueAttribute as String, 100.0)
+        builder.setAttribute(other, kAXValueDescriptionAttribute as String, "50.0 %")
+        builder.setChildren(cell, [label, other])
+        builder.setChildren(row, [cell])
+        builder.setChildren(table, [row])
+        builder.setAttribute(table, kAXRowsAttribute as String, [row])
+        var child = table
+        for id in 299_630...299_637 {
+            let wrapper = builder.element(id)
+            builder.setRole(wrapper, kAXGroupRole as String)
+            builder.setChildren(wrapper, [child])
+            child = wrapper
+        }
+        let window = builder.element(1004)
+        let visible = try AXHelpers.childrenResult(window, runtime: fixture.runtime.ax).get()
+        builder.setChildren(window, visible + [child])
+    } else if conflict == "deep_control" {
+        // A separate, intact pair proves Controls view independently of Mix.
+        builder.setAttribute(builder.element(100_912), kAXValueAttribute as String, "Limiter On:")
+        builder.setChildren(builder.element(100_911), [builder.element(100_912), builder.element(100_908)])
         var child = builder.element(299_610)
         builder.setRole(child, kAXSliderRole as String)
         builder.setAttribute(child, kAXValueAttribute as String, 64.0)
@@ -5094,13 +5125,22 @@ func testIssue299MixRefusesUnprovenControlOwnership(_ conflict: String) async th
         let release = builder.element(100_912)
         builder.setAttribute(release, kAXValueAttribute as String, "Release:")
         builder.setChildren(builder.element(100_911),
-                            conflict == "shared_row" ? [release, group, slider] : [release, slider])
+                            conflict == "shared_slider" ? [release, slider] : [release, group, slider])
+        if conflict == "wrapped_row" {
+            let wrapper = builder.element(299_616)
+            builder.setRole(wrapper, kAXGroupRole as String)
+            builder.setChildren(wrapper, [builder.element(100_911)])
+            builder.setChildren(builder.element(100_910), [wrapper])
+        }
     }
     let result = await AccessibilityChannel.defaultGetParamVerified(
         params: parameterReadParams("mix"), runtime: parameterReadRuntime(fixture)
     )
     let object = try #require(sharedJSONObject(result.message))
     #expect(object["state"] as? String == "C")
+    if conflict == "deep_control" || conflict == "wrapped_row" {
+        #expect(object["parameter_read_status"] as? String == "rowStructureInvalid")
+    }
     #expect(object["observed_raw"] == nil)
     #expect(object["observed_display"] == nil)
     #expect(!(try #require(object["write_attempted"] as? Bool)))
