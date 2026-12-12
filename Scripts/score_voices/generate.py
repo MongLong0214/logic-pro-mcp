@@ -47,9 +47,13 @@ def _reflections(signal, room, side):
         delay = n + side * (16 + 6 * index)
         feedback = 10 ** (-3 * delay / (seconds * RATE))
         # Delayed input followed by a stable train of decaying reflections.
-        den = np.zeros(delay + 1)
-        den[0], den[-1] = 1., -feedback
-        wet[delay:] += lfilter([1.], den, signal[:-delay])
+        # A comb filter has just one delayed tap. Computing a full period
+        # at a time keeps the recurrence without multiplying by zero taps.
+        echo = signal[:-delay].copy()
+        for start in range(delay, len(echo), delay):
+            block = echo[start:start+delay]
+            block += feedback * echo[start-delay:start-delay+len(block)]
+        wet[delay:] += echo
     return signal + amount * .25 * lfilter([.4], [1., -.6], wet)
 
 

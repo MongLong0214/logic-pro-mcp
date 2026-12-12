@@ -4,12 +4,13 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-from .exs import verify
+from .exs import _stem, sample_name, verify
 from .model import FRAMES, LOOP, RATE, number, require, select
 
 
-def play(dest, model, events, seconds):
-    verify(dest, model)
+def play(dest, model, events, seconds, *, named=False):
+    verify(dest, model, named=named)
+    stem = _stem(model, named)
     require(number(seconds, 1 / RATE, 120), "invalid_duration")
     result = np.zeros((round(seconds * RATE), model["channels"]))
     samples = {}
@@ -19,7 +20,7 @@ def play(dest, model, events, seconds):
         if velocity == 0:
             continue
         if index not in samples:
-            samples[index], rate = sf.read(Path(dest) / f"Zone{index:03d}.wav", always_2d=True)
+            samples[index], rate = sf.read(Path(dest) / sample_name(stem, index), always_2d=True)
             require(rate == RATE and samples[index].shape == (FRAMES, model["channels"]), "invalid_media")
         z = model["zones"][index]
         release = z["envelope"][3]

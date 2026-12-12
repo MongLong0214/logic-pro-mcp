@@ -35,6 +35,47 @@ class Voices(unittest.TestCase):
         self.addCleanup(output.cleanup)
         self.root = Path(output.name)
 
+    def test_collect_multiple_instruments_with_unique_files(self):
+        # Logic can collect every instrument into one shared samples directory.
+        seen = set()
+        for name, model in (("lead", two()), ("pad", two(True))):
+            dest = self.root / name
+            instrument = generate(model, dest, named=True)
+            allowed = verify(dest, model, named=True)
+            self.assertEqual(set(allowed), {f.name for f in dest.iterdir()})
+            self.assertTrue(seen.isdisjoint(path.casefold() for path in allowed))
+            seen.update(path.casefold() for path in allowed)
+            self.assertEqual(instrument.suffix, ".exs")
+            raw = instrument.read_bytes()
+            self.assertEqual(raw[20:84].split(b"\0")[0].decode(), instrument.stem)
+            for index in range(2):
+                offset = 172 + 2 * 232 + index * 684 + 84 + 336
+                sample = raw[offset:offset+256].split(b"\0")[0].decode()
+                self.assertIn(sample, allowed)
+                self.assertTrue(sample.startswith(instrument.stem))
+            again = self.root / (name + "Again")
+            generate(model, again, named=True)
+            self.assertEqual(verify(again, model, named=True), allowed)
+            self.assertTrue(play(dest, model, [(.1,69,90,.3)], 1, named=True).any())
+            with self.assertRaises(InvalidInstrument):
+                verify(dest, model)
+
+    def test_reflection_impulses_have_geometric_decay(self):
+        from .score_voices.generate import _reflections
+        from scipy.signal import lfilter
+        impulse = np.zeros(5100)
+        impulse[0] = 1.
+        for side in (0, 1):
+            wet = np.zeros_like(impulse)
+            for i, n in enumerate((557,811,1117,1543)):
+                delay = n + side * (16 + 6*i)
+                taps = np.zeros(delay+1)
+                taps[0], taps[-1] = 1., -10**(-3*delay / (.68 * RATE))
+                wet[delay:] += lfilter([1.], taps, impulse[:-delay])
+            expected = impulse + .3 * .25 * lfilter([.4], [1.,-.6], wet)
+            np.testing.assert_allclose(_reflections(impulse, (.68,.3), side), expected,
+                                       rtol=0., atol=1e-15)
+
     def test_zones_loop_and_reusable_key_release(self):
         model = two()
         dest = self.root / "first"

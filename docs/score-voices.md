@@ -22,6 +22,8 @@ instrument = generate(voice, destination)
 allowlist = verify(destination, voice)
 ```
 
+When collecting several instruments in one Logic package, use `named=True` in `generate`, `verify` and `play`. This derives the instrument name and sample prefix from the first 96 bits of the serialized model’s SHA-256 digest. Keep the returned file hashes as the allowlist. Reject conflicting hashes for the same filename before collection. The single-instrument fixture uses the original `Voice.exs` and `Zone000.wav` naming scheme.
+
 Use a new directory for each version. Verification regenerates every byte from the trusted parameters and rejects extra media, links and substitutions. The EXS writer uses the measured header, zone and sample subset with relative ASCII sample references. This is an empirical format. The diagnostic player reads only a verified generated package. It checks note timing, velocity selection, release and transposition offline. Actual instrument loading, packaged sample identity, key-off behavior and acoustic qualification must be measured in Logic.
 
 Run `python3 -m unittest Scripts.test_score_voices` with NumPy, SciPy and SoundFile installed. All fixtures are synthesized. The isolated regeneration test uses only the model, synthesis and file-writing modules and denies socket access.

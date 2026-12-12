@@ -235,6 +235,15 @@ jobs:
           bash Scripts/ci-forbid-dead-expect.sh
           bash Scripts/ci-forbid-hardcoded-menu-bar-item.sh
 
+      - name: Check synthetic Sampler instruments
+        if: ${{ needs.change-scope.outputs.full-validation == 'true' }}
+        run: |
+          set -euo pipefail
+          voice_dir="$(mktemp -d)"
+          /usr/bin/python3 -m venv "$voice_dir/env"
+          "$voice_dir/env/bin/python" -m pip install --only-binary=:all: -r Scripts/score_voices/requirements.txt
+          "$voice_dir/env/bin/python" -m unittest Scripts.test_score_voices
+
       - name: Run Python product tests in parallel
         if: ${{ needs.change-scope.outputs.full-validation == 'true' }}
         run: |
