@@ -1065,9 +1065,10 @@ enum AXLocalePolicy {
     /// #519: File > Bounce.
     static let bounceMenuItem = LabelSet(
         canonical: "Bounce",
-        variants: ["바운스", "バウンス", "Bouncen", "Renderizar", "并轨", "併軌"],
+        variants: ["바운스", "バウンス", "Bouncen", "Renderizar", "并轨", "併軌", "Esegui il bounce"],
         rationale: "File menu entry that opens the Bounce dialog; menu-only in the AppleScript bounce path. Japanese added 2026-09-07 by aligning the en-US and ja-JP navigation-free censuses of 2026-09-05 (#795): 1005 of 1031 rows align as matching blocks, and this label's element was read at File > Bounce. German read 2026-09-12 by aligning the en-US and de-DE navigation-free censuses of that day (#876): 1986 aligned pairs with 13 base and 2 target rows unplaced, and this label's string was read off a de-DE element whose AX role its own name requires."
-            + " Extended on 2026-09-16 to every locale Logic ships by reading the row Apple keys this control, keyed `StrToolbItemName` in Apple's own namespace; the strings this label already carried are each one of that row's own values, so nothing measured was dropped and nothing was typed. Checked offline by Scripts/check-labelsets-are-derived.py.",
+            + " Extended on 2026-09-16 to every locale Logic ships by reading the row Apple keys this control, keyed `StrToolbItemName` in Apple's own namespace; the strings this label already carried are each one of that row's own values, so nothing measured was dropped and nothing was typed. Checked offline by Scripts/check-labelsets-are-derived.py."
+            + " The Italian File submenu also uses Esegui il bounce, measured on the menu item itself.",
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/StrToolbItemName%7C%7C%7CBounce#value"
     )
 
@@ -2758,6 +2759,16 @@ enum AXLocalePolicy {
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAGUI.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/list#value"
     )
 
+    /// The item at the top of an OCCUPIED insert slot's plug-in menu that empties the slot (#1618).
+    static let pluginSlotNoPluginMenuItem = LabelSet(
+        canonical: "No Plug-in",
+        variants: ["플러그인 없음", "プラグインなし", "Kein Plug-in", "Ningún módulo", "Aucun module",
+                   "Nessun plugin", "Nenhum Plug-in", "没有插件", "沒有外掛模組"],
+        rationale: "Empties an occupied insert slot from its own plug-in menu (remove_plugin, #1618). "
+            + "Derived from Apple's own row in every locale Logic ships.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/No%20Plug-in#value"
+    )
+
     /// The word for a menu, as it appears INSIDE an AX action name.
     ///
     /// Logic localizes its custom action names. Measured 2026-09-18 on Logic 12.3 ko-KR: every
@@ -3509,6 +3520,70 @@ enum AXLocalePolicy {
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FBounce.strings/ko/bvc-ZG-Qju.title#value"
     )
 
+    /// #1695: The Bounce dialog's file-type popup, matched by its AX title (measured ko-KR 2026-12-08: `파일 유형:`).
+    static let bounceFileTypeLabel = LabelSet(
+        canonical: "File Type:",
+        variants: ["파일 유형:", "ファイルタイプ:", "Dateityp:", "Tipo de archivo:", "Type de fichier\u{00A0}:", "Tipo di file:", "Tipo de arquivo:", "文件类型：", "檔案類型："],
+        rationale: "The Bounce dialog's file-type popup, matched by its AX title (measured ko-KR 2026-12-08: `파일 유형:`). Every member is a value of the row Apple keys `100441.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko as for bounceRealtimeSetting.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FBounce.strings/ko/100441.title#value"
+    )
+
+    /// #1695: The Bounce dialog's bit-depth popup, matched by its AX title (measured ko-KR 2026-12-08: `비트 심도:`).
+    static let bounceBitDepthLabel = LabelSet(
+        canonical: "Bit Depth:",
+        variants: ["비트 심도:", "ビット数:", "Bit-Tiefe:", "Profundidad de bits:", "Profondeur de bit\u{00A0}:", "Profondità bit:", "Profundidade de bits:", "位深度：", "位元深度："],
+        rationale: "The Bounce dialog's bit-depth popup, matched by its AX title (measured ko-KR 2026-12-08: `비트 심도:`). Every member is a value of the row Apple keys `100463.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko as for bounceRealtimeSetting.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FBounce.strings/ko/100463.title#value"
+    )
+
+    /// #1695: The Bounce dialog's sample-rate popup, matched by its AX title (measured ko-KR 2026-12-08: `샘플률:`).
+    static let bounceSampleRateLabel = LabelSet(
+        canonical: "Sample Rate:",
+        variants: ["샘플률:", "サンプルレート:", "Abtastrate:", "Frecuencia de muestreo:", "Fréquence d’échantillonnage\u{00A0}:", "Campionamento:", "Taxa de amostragem:", "采样速率：", "取樣頻率："],
+        rationale: "The Bounce dialog's sample-rate popup, matched by its AX title (measured ko-KR 2026-12-08: `샘플률:`). Every member is a value of the row Apple keys `100453.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko as for bounceRealtimeSetting.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FBounce.strings/ko/100453.title#value"
+    )
+
+    /// #1695: The Bounce dialog's PCM destination row, matched by its checkbox's AXDescription (measured ko-KR 2026-12-08: `비압축`).
+    static let bounceUncompressedDestination = LabelSet(
+        canonical: "Uncompressed",
+        variants: ["비압축", "非圧縮", "Unkomprimiert", "Sin comprimir", "Sans compression", "Non compresso", "Não Comprimido", "未压缩", "未壓縮"],
+        rationale: "The Bounce dialog's PCM destination row, matched by its checkbox's AXDescription (measured ko-KR 2026-12-08: `비압축`). #1695 turns this row on and every other destination off. Every member is a value of the row Apple keys `300667.label` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko as for bounceRealtimeSetting.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FBounce.strings/ko/300667.label#value"
+    )
+
+    /// #1695: The Bounce dialog's Add to Project checkbox (measured ko-KR 2026-12-08: `프로젝트에 추가`, on by default).
+    static let bounceAddToProjectSetting = LabelSet(
+        canonical: "Add to Project",
+        variants: ["프로젝트에 추가", "プロジェクトに追加", "Zum Projekt hinzufügen", "Añadir al proyecto", "Ajouter au projet", "Aggiungi al progetto", "Adicionar ao Projeto", "添加到项目", "加入計畫案"],
+        rationale: "The Bounce dialog's Add to Project checkbox (measured ko-KR 2026-12-08: `프로젝트에 추가`, on by default). #1695 turns it off so a bounce writes a file and does not also change the project. Every member is a value of the row Apple keys `100445.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko as for bounceRealtimeSetting.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FBounce.strings/ko/100445.title#value"
+    )
+
+    /// #1695: A file-type popup item.
+    static let bounceFileTypeWave = LabelSet(
+        canonical: "WAVE",
+        variants: [],
+        rationale: "A file-type popup item. Apple ships it untranslated in every locale. Every member is a value of the row Apple keys `452.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko as for bounceRealtimeSetting.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FBounce.strings/ko/452.title#value"
+    )
+
+    /// #1695: A file-type popup item.
+    static let bounceFileTypeAiff = LabelSet(
+        canonical: "AIFF",
+        variants: [],
+        rationale: "A file-type popup item. Apple ships it untranslated in every locale. Every member is a value of the row Apple keys `451.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko as for bounceRealtimeSetting.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FBounce.strings/ko/451.title#value"
+    )
+
+    /// #1695: A file-type popup item.
+    static let bounceFileTypeCaf = LabelSet(
+        canonical: "CAF",
+        variants: [],
+        rationale: "A file-type popup item. Apple ships it untranslated in every locale. Every member is a value of the row Apple keys `742.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko as for bounceRealtimeSetting.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FBounce.strings/ko/742.title#value"
+    )
+
     static let regionHelpKeyword = LabelSet(
         canonical: "region",
         variants: ["리전", "リージョン", "Région", "Pasaje", "Regione", "Região", "片段", "區段"],
@@ -3981,6 +4056,7 @@ enum AXLocalePolicy {
         pluginEditorBypassControl,
         pluginSlotOpenControl,
         pluginSlotListControl,
+        pluginSlotNoPluginMenuItem,
         menuActionNameFragment,
         cycleRangeLabel,
         cycleRangeStart,
@@ -4031,6 +4107,14 @@ enum AXLocalePolicy {
         bounceNormalizeSetting,
         bounceOfflineSetting,
         bounceRealtimeSetting,
+        bounceFileTypeLabel,
+        bounceBitDepthLabel,
+        bounceSampleRateLabel,
+        bounceUncompressedDestination,
+        bounceAddToProjectSetting,
+        bounceFileTypeWave,
+        bounceFileTypeAiff,
+        bounceFileTypeCaf,
         eventListItemCountHelp,
         eventListRegionPathHelp,
         regionHelpKeyword,

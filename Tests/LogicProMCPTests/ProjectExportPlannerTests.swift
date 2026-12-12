@@ -137,7 +137,7 @@ struct ProjectExportPlannerTests {
             $0.detail.contains("MIDIKeyCommands") || $0.detail.contains("fallback route")
         })
         #expect(plan.executionPreconditions.contains {
-            $0.detail.contains("standalone project.bounce is unsupported")
+            $0.detail.contains("standalone project.bounce (#1695)")
         })
 
         // Round-trips back into the model unchanged.
