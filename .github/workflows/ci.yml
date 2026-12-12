@@ -641,6 +641,15 @@ jobs:
           triple_debug=$(readlink .build/debug)
           find .build -type d -name codecov -prune -exec rm -rf {} + 2>/dev/null || true
           mkdir -p ".build/$triple_debug/codecov"
+          # An empty input can disappear from a successful sparse merge.
+          # Each shard must have recorded at least one execution.
+          for profile in "${profiles[@]}"; do
+            if ! test -s "$profile" || ! llvm-profdata-20 show "$profile" |
+                grep -E '^Maximum function count: [1-9][0-9]*$' >/dev/null; then
+              echo "::error::No readable coverage counters in $profile"
+              exit 1
+            fi
+          done
           llvm-profdata-20 merge -sparse \
             "${profiles[@]}" \
             -o ".build/$triple_debug/codecov/default.profdata"

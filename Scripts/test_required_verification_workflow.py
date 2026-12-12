@@ -1243,6 +1243,56 @@ echo REACHED_THE_END_OF_THE_TAIL
         self.assertEqual(shard_problems(workflow), [])
         self.assertEqual(re.findall(r"^  TEST_SHARD_COUNT: '(\d+)'$", workflow, re.M), ["4"])
 
+    def test_product_validation_refuses_any_profile_without_counters(self):
+        # Execute the whole collector and the real union verifier. The stand-in
+        # merge deliberately ignores empty inputs and the floor would pass.
+        script = step_script(read(".github/workflows/ci.yml"), "product-validation",
+                             "Verify exact union and merge coverage")
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            runtime = root / "test-runtime"
+            shards = root / "test-shards"
+            for path in (runtime, shards, root / "Scripts", root / "Tests", root / "triple/debug"):
+                path.mkdir(parents=True)
+            shutil.copy(pathlib.Path(REPO, "Scripts/ci-test-shard-manifest.py"), root / "Scripts")
+            (root / "Tests/not-run-on-hosted.json").write_text('{"tests":[]}')
+            (root / "Scripts/ci-coverage-gate.sh").write_text('touch measured\n')
+            (runtime / "candidate-sha.txt").write_text("candidate\n")
+            (runtime / "build-root.txt").write_text("/builder\n")
+            (root / "debug").symlink_to("triple/debug")
+            with tarfile.open(runtime / "runtime.tar.gz", "w:gz") as archive:
+                for name in ("debug", "triple"):
+                    archive.add(root / name, arcname=".build/" + name)
+            tests = [f"LogicProMCPTests.Pair/t{i}()\n" for i in range(4)]
+            (runtime / "inventory.txt").write_text("".join(tests))
+            for i, test in enumerate(tests):
+                (shards / f"actual-shard-{i}.txt").write_text(test)
+            tool = root / "llvm-profdata-20"
+            tool.write_text("""#!/bin/bash
+if [[ $1 == show ]]; then
+    count=$(cat "$2")
+    [[ $count != corrupt ]] || exit 1
+    echo "Maximum function count: $count"
+else
+    touch merged
+fi
+""")
+            tool.chmod(0o755)
+            for bad, payload in [(None, ""), *[(i, "") for i in range(4)], (1, "0"), (2, "corrupt")]:
+                with self.subTest(shard=bad, payload=payload):
+                    for flag in ("measured", "merged"):
+                        (root / flag).unlink(missing_ok=True)
+                    for i in range(4):
+                        (shards / f"shard-{i}.profdata").write_text(payload if i == bad else "300")
+                    result = subprocess.run([BASH32, "-c", script], cwd=root, timeout=20, text=True,
+                                            capture_output=True, env=dict(
+                                                os.environ, PATH=directory + os.pathsep + os.environ["PATH"],
+                                                GITHUB_SHA="candidate", GITHUB_WORKSPACE=directory,
+                                                RUNNER_TEMP=directory, TEST_SHARD_COUNT="4"))
+                    self.assertEqual(result.returncode == 0, bad is None, result.stdout + result.stderr)
+                    self.assertEqual((root / "merged").exists(), bad is None)
+                    self.assertEqual((root / "measured").exists(), bad is None)
+
     def test_two_processes_produce_independent_evidence_and_either_failure_fails_the_pair(self):
         script = step_script(read(".github/workflows/ci.yml"), "test-shards", "Run this exact serial shard")
         # Execute the actual Bash step with a tiny runtime, real manifest verifier and a fake SwiftPM.

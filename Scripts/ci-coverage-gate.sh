@@ -57,7 +57,7 @@ PROFDATA=$(cat "$WORK/profs.txt")
 echo "Test binary: $BIN"
 echo "Profdata:    $PROFDATA"
 
-find "$SOURCES" -name '*.swift' | sort > "$WORK/sources.txt"
+find "$SOURCES" -type f -name '*.swift' -print0 | LC_ALL=C sort -z > "$WORK/sources.txt"
 if ! [ -s "$WORK/sources.txt" ]; then
   echo "::error::No .swift files under $SOURCES, so the report would measure nothing."
   exit 1
@@ -74,8 +74,12 @@ if [[ -n "${LPM_COVERAGE_BUILD_ROOT+x}" ]]; then
   fi
   report_args+=("-path-equivalence=$root,$PWD")
 fi
-# shellcheck disable=SC2086
-xargs $LLVM_COV "${report_args[@]}" < "$WORK/sources.txt" > "$REPORT"
+# Pass each path as one argument, in a single invocation with a single TOTAL.
+while IFS= read -r -d '' file; do
+  report_args+=("$file")
+done < "$WORK/sources.txt"
+read -r -a cov <<< "$LLVM_COV"
+"${cov[@]}" "${report_args[@]}" > "$REPORT"
 
 if ! [ -s "$REPORT" ]; then
   echo "::error::The coverage report is empty."
@@ -85,29 +89,54 @@ fi
 # One TOTAL line, not "at least one". Two of them make `$TOTAL_LINE` two lines, `awk` print two
 # fields, and the shape check below fail for a reason that reads as a column-order change rather
 # than as a report this gate cannot parse. Say which it is.
-TOTAL_COUNT=$(grep -cE "^TOTAL" "$REPORT" || true)
+TOTAL_COUNT=$(grep -cE "^TOTAL[[:space:]]" "$REPORT" || true)
 if [ "$TOTAL_COUNT" != "1" ]; then
   echo "::error::The coverage report has $TOTAL_COUNT TOTAL lines; this gate reads one."
   tail -5 "$REPORT"
   exit 1
 fi
 
-# llvm-cov strips the common directory prefix and omits files with no mapped
-# regions. Every row it does emit must name one of the requested product files.
+# A filter can silently drop just the uncovered files. Get the expected
+# identities from the unfiltered binary, including files with zero executions.
+# A Swift source that emitted no coverage regions is absent from this map.
 if [[ -n "${LPM_COVERAGE_BUILD_ROOT+x}" ]]; then
-  if ! awk -v prefix="$SOURCES/" '
-    NR == FNR { sources[$0] = 1; next }
-    FNR == 1 || /^-+$/ || /^TOTAL[[:space:]]/ { next }
-    !((prefix $1) in sources) { bad = 1 }
-    { rows++ }
-    END { exit (bad || !rows) }
-  ' "$WORK/sources.txt" "$REPORT"; then
-    echo "::error::Mapped coverage does not exclusively measure product sources."
+  "${cov[@]}" export -summary-only "$BIN" -instr-profile "$PROFDATA" > "$WORK/map.json"
+  if ! python3 - "$WORK/map.json" "$REPORT" "$root" "$SOURCES" <<'PY'
+import json
+import os
+import sys
+from pathlib import Path
+
+summary, report, root, sources = sys.argv[1:]
+data, = json.loads(Path(summary).read_text())["data"]
+directory = Path(sources).resolve()
+marker = "/" + directory.relative_to(Path.cwd()).as_posix() + "/"
+names = [entry["filename"] for entry in data["files"]]
+expected = [name for name in names if marker in name and name.endswith(".swift")]
+prefix = root + marker
+if not expected or any(not name.startswith(prefix) or not (directory / name[len(prefix):]).is_file()
+                       for name in expected):
+    sys.exit("Incomplete or mixed product checkouts in the coverage map")
+
+# LLVM abbreviates multiple filenames by their common directory, but
+# keeps the full path for one. Split from the right to preserve spaces.
+if len(expected) > 1:
+    shared = os.path.commonpath(expected)
+    expected = [os.path.relpath(name, shared) for name in expected]
+lines = Path(report).read_text().splitlines()[1:]
+total, = (line for line in lines if line.split()[:1] == ["TOTAL"])
+width = len(total.split()) - 1
+actual = [line.rsplit(None, width)[0] for line in lines if line != total and line.strip("-")]
+if sorted(actual) != sorted(expected) or len(set(actual)) != len(expected):
+    sys.exit(f"Expected {len(expected)} distinct product paths, measured {len(actual)}")
+PY
+  then
+    echo "::error::Mapped coverage does not exclusively measure all product sources."
     exit 1
   fi
 fi
 
-TOTAL_LINE=$(grep -E "^TOTAL" "$REPORT")
+TOTAL_LINE=$(grep -E "^TOTAL[[:space:]]" "$REPORT")
 # llvm-cov column order: regions, missed, cover%, functions, missed, cover%, lines, missed, cover%.
 # A future version that prepends a column would silently grab a different field, so the shape is
 # checked before the number is compared.
