@@ -742,6 +742,7 @@ private func nudgeResponsiveLogicRuntime(
 ) -> AXLogicProElements.Runtime {
     let dropper = ReadDropper(every: dropEveryNthSliderRead)
     let afterWrite = ReadsAfterValueWrite()
+    let recordAction = builder.makeAXRuntime().performAction
     let handler: @Sendable (AXUIElement, String) -> AnyObject?? = { element, attribute in
             guard attribute == (kAXValueAttribute as String),
                   (builder.attributeValue(element, kAXRoleAttribute as String) as? String)
@@ -775,6 +776,7 @@ private func nudgeResponsiveLogicRuntime(
             return true
         },
         performActionHandler: { element, action in
+            _ = recordAction(element, action)
             let number: @Sendable (String) -> Double? = { attr in
                 if let n = builder.attributeValue(element, attr) as? NSNumber { return n.doubleValue }
                 return builder.attributeValue(element, attr) as? Double
@@ -5602,17 +5604,32 @@ private func headerRaw(_ builder: FakeAXRuntimeBuilder, _ element: AXUIElement) 
         ?? (builder.attributeValue(element, kAXValueAttribute as String) as? Double) ?? -1
 }
 
+private func expectVolumeActions(
+    _ builder: FakeAXRuntimeBuilder, slider: AXUIElement, increasing: Bool,
+    nudges: Int, reversing: Bool = false
+) {
+    let up = kAXIncrementAction as String, down = kAXDecrementAction as String
+    var actions = Array(repeating: increasing ? up : down, count: nudges)
+    if reversing { actions.append(increasing ? down : up) }
+    #expect(builder.actionCalls.map(\.action) == actions)
+    let elements = Array(repeating: builder.elementID(slider), count: actions.count)
+    #expect(builder.actionCalls.map(\.elementID) == elements)
+}
+
 @Test(arguments: [
-    (start: 173.0, end: 149.0, nudges: 2, fine: 4),
-    (start: 149.0, end: 173.0, nudges: 2, fine: 4),
-    (start: 173.0, end: 147.0, nudges: 3, fine: 4),
-    (start: 149.0, end: 175.0, nudges: 3, fine: 4),
+    (start: 173.0, end: 149.0, nudges: 2, fine: 4, reversing: false),
+    (start: 149.0, end: 173.0, nudges: 2, fine: 4, reversing: false),
+    (start: 173.0, end: 147.0, nudges: 3, fine: 4, reversing: false),
+    (start: 149.0, end: 175.0, nudges: 3, fine: 4, reversing: false),
     // Clipping makes the next detent closer even within a half step.
-    (start: 13.0, end: 0.0, nudges: 2, fine: 0),
-    (start: 220.0, end: 233.0, nudges: 2, fine: 0),
+    (start: 13.0, end: 0.0, nudges: 2, fine: 0, reversing: false),
+    (start: 220.0, end: 233.0, nudges: 2, fine: 0, reversing: false),
+    // A first nudge can still cross. Its reversal is a separate action.
+    (start: 101.0, end: 98.0, nudges: 1, fine: 3, reversing: true),
+    (start: 95.0, end: 98.0, nudges: 1, fine: 3, reversing: true),
 ])
 func testMixerVolumeCrossesToTheNearestDetent(
-    start: Double, end: Double, nudges: Int, fine: Int
+    start: Double, end: Double, nudges: Int, fine: Int, reversing: Bool
 ) async throws {
     let builder = FakeAXRuntimeBuilder()
     let app = builder.element(1_606_410)
@@ -5638,6 +5655,8 @@ func testMixerVolumeCrossesToTheNearestDetent(
     #expect(headerRaw(builder, controls.pan) == 64)
     #expect(receipt["nudge_steps"] as? Int == nudges)
     #expect(receipt["fine_steps"] as? Int == fine)
+    expectVolumeActions(builder, slider: controls.volume, increasing: start < end,
+                        nudges: nudges, reversing: reversing)
 }
 
 @Test(arguments: ["dropped", "moving", "delayed", "contradicted", "returned"])
@@ -5707,6 +5726,7 @@ func testIssue1606StaleSampleCannotChooseTheFartherDetent(_ start: Double, _ sam
     let receipt = decodeAccessibilityJSON(result.message)
     #expect(receipt["state"] as? String == "A")
     #expect(receipt["nudge_steps"] as? Int == 1)
+    expectVolumeActions(builder, slider: controls.volume, increasing: start < 98, nudges: 1)
     let exact = try #require(receipt["reached_exact"] as? Bool)
     if sample == "lagging" {
         #expect(exact)
