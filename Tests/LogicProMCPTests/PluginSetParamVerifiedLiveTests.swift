@@ -4986,14 +4986,16 @@ func testIssue299CompressorKneeReadsVerbatimDisplayWithoutAuthorizingAWrite(_ co
     #expect(fixture.controlsCheckboxPressCount.value == 0)
 }
 
-@Test(arguments: ["release", "makeup"], [false, true])
+@Test(arguments: [
+    ("release", "Release", 64.0, "250 ms"),
+    ("makeup", "Make Up", 58.0, "+2.0 dB"),
+    ("mix", "Mix", 52.0, "73.0 %"),
+], [false, true])
 func testIssue299AdditionalCompressorScalarsPreserveVerbatimDisplayWithoutWrites(
-    _ param: String,
+    _ parameter: (String, String, Double, String),
     _ controls: Bool
 ) async throws {
-    let label = param == "release" ? "Release" : "Make Up"
-    let raw = param == "release" ? 64.0 : 58.0
-    let display = param == "release" ? "250 ms" : "+2.0 dB"
+    let (param, label, raw, display) = parameter
     let fixture = compressorScalarReadFixture(label: label, raw: raw, display: display, controls: controls)
     let originalView = fixture.currentPluginViewTitle
     let read = await AccessibilityChannel.defaultGetParamVerified(
@@ -5026,6 +5028,31 @@ func testIssue299AdditionalCompressorScalarsPreserveVerbatimDisplayWithoutWrites
     #expect(writeObject["what_was_observed"] as? String == "actuation_unmeasured")
     #expect(!(try #require(writeObject["write_attempted"] as? Bool)))
     #expect(fixture.axActions.value.count == actionCountBeforeWrite)
+    #expect(fixture.sliderWriteCount.value == 0)
+    #expect(fixture.controlsCheckboxPressCount.value == 0)
+}
+
+@Test(arguments: ["rowLabelNotFound", "ambiguous_display", "inconsistent_raw_values"])
+func testIssue299CompressorMixRequiresItsOwnUnambiguousRow(_ status: String) async throws {
+    let fixture = compressorScalarReadFixture(
+        label: status == "rowLabelNotFound" ? "Output Gain" : "Mix",
+        raw: 73, display: "73.0 %", controls: false
+    )
+    let builder = fixture.builder
+    if status == "ambiguous_display" {
+        builder.setAttribute(builder.element(299_602), kAXValueDescriptionAttribute as String, "73.0 %")
+    } else if status == "inconsistent_raw_values" {
+        builder.setAttribute(builder.element(299_604), kAXValueAttribute as String, 74.0)
+    }
+    let result = await AccessibilityChannel.defaultGetParamVerified(
+        params: parameterReadParams("mix"), runtime: parameterReadRuntime(fixture)
+    )
+    let object = try #require(sharedJSONObject(result.message))
+    #expect(object["state"] as? String == "B")
+    #expect(object["parameter_read_status"] as? String == status)
+    #expect(object["observed_raw"] == nil)
+    #expect(object["observed_display"] == nil)
+    #expect(try #require(object["plugin_view_restore_observed"] as? Bool))
     #expect(fixture.sliderWriteCount.value == 0)
     #expect(fixture.controlsCheckboxPressCount.value == 0)
 }
