@@ -32,6 +32,7 @@ from logic_bounce_ui import (
     OSA_TIMEOUT_SEC,
     bounce_dialog_present,
     bounce_focus_diagnostics,
+    bounce_owner_identity,
     bounce_project_identity,
     bounce_settings_present,
     click_bounce_settings_confirm,
@@ -375,11 +376,28 @@ def contract_bounce(args) -> int:
     deadline = time.monotonic() + args.budget_seconds
     result = {"target_path": target, "bounce_fired": False, "success": False}
 
+    cycle = {"before": None, "done": True}
+
+    def restore_cycle() -> None:
+        # Restore Cycle only on the project it was read from, and only once.
+        if cycle["done"]:
+            return
+        cycle["done"] = True
+        if bounce_project_identity() == project_identity:
+            set_cycle(cycle["before"])
+        else:
+            result["cycle_restore"] = "skipped_project_changed"
+
     def fail(error: str, **extra) -> int:
-        cancel_open_bounce_ui()
+        cancelled = cancel_open_bounce_ui()
+        restore_cycle()
         removed = _remove_partial(target)
-        result.update(extra, error=error, partial_removed=removed, target_present=os.path.lexists(target))
+        result.update(extra, error=error, dialog_cancelled=cancelled, partial_removed=removed,
+                      target_present=os.path.lexists(target))
         return _emit(result, 1)
+
+    def still_owned() -> bool:
+        return bounce_owner_identity() == project_identity
 
     if os.path.lexists(target):
         return _emit({**result, "error": "target_exists"}, 1)
@@ -396,7 +414,10 @@ def contract_bounce(args) -> int:
         set_cycle(cycle_before)
         return _emit({**result, "error": "cycle_state_not_set"}, 1)
     result["cycle_was"] = cycle_before
+    cycle.update(before=cycle_before, done=False)
     try:
+        if bounce_project_identity() != project_identity:
+            return fail("bounce_project_changed")
         dialog_up, strategies = open_bounce_dialog()
         result["dialog_open_strategies"] = strategies
         if not dialog_up:
@@ -407,6 +428,8 @@ def contract_bounce(args) -> int:
             return fail("bounce_setting_not_applied")
         if time.monotonic() >= deadline:
             return fail("bounce_timed_out")
+        if not still_owned():
+            return fail("bounce_project_changed")
         if not click_bounce_settings_confirm():
             return fail("bounce_confirm_button_not_found")
         for _ in range(20):
@@ -421,6 +444,8 @@ def contract_bounce(args) -> int:
             return fail("save_panel_destination_not_set")
         if time.monotonic() >= deadline:
             return fail("bounce_timed_out")
+        if not still_owned():
+            return fail("bounce_project_changed")
         if not click_save_panel_confirm():
             return fail("bounce_button_not_found")
         result["bounce_fired"] = True
@@ -436,12 +461,13 @@ def contract_bounce(args) -> int:
                     signature = None
             if signature is not None and signature[0] > 0 and signature == pending:
                 result.update(success=True, artifact=target, size_bytes=signature[0])
+                restore_cycle()
                 return _emit(result, 0)
             pending = signature
             time.sleep(0.5)
         return fail("bounce_timed_out")
     finally:
-        set_cycle(cycle_before)
+        restore_cycle()
 
 
 def _remove_partial(path: str) -> bool:

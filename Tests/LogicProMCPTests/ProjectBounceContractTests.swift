@@ -44,6 +44,8 @@ struct ProjectBounceContractTests {
             ["file_type": .string("mp3")], ["bit_depth": .string("20")], ["sample_rate": .int(22_050)],
             ["range": .string("selection")], ["overwrite": .string("maybe")], ["timeout_seconds": .int(1)],
             ["filename": .string("a/b")], ["output_dir": .string("relative")],
+            // BOUNCE-01: a double outside Int's range or with a fraction is refused, never trapped.
+            ["sample_rate": .double(1e20)], ["sample_rate": .double(48_000.5)],
         ] {
             let result = await ProjectBounce.run(params: Self.params(dir, bad), execute: { _ in
                 Issue.record("Logic was driven for \(bad)"); return .error("{}")
@@ -76,7 +78,7 @@ struct ProjectBounceContractTests {
         #expect(text.contains("\"bit_depth\":\"16\""))
         #expect(text.contains("\"state\":\"B\""))
         #expect(FileManager.default.fileExists(atPath: dir + "/mix.wav"))
-        let leftovers = try FileManager.default.contentsOfDirectory(atPath: dir).filter { $0.contains("--lpmcp-") }
+        let leftovers = try FileManager.default.contentsOfDirectory(atPath: dir).filter { $0.hasPrefix("lpmcp-bounce-") }
         #expect(leftovers.isEmpty)
     }
 
@@ -121,5 +123,62 @@ struct ProjectBounceContractTests {
         #expect(!result.isSuccess)
         #expect(result.message.contains("\"failure_stage\":\"bounce_timed_out\""))
         #expect(try FileManager.default.contentsOfDirectory(atPath: dir).isEmpty)
+    }
+
+    // BOUNCE-03: nothing this request did not create is deleted.
+    @Test func aForeignStagingFolderIsNeverTouched() async throws {
+        let dir = try Self.folder()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        try FileManager.default.createDirectory(atPath: dir + "/lpmcp-bounce-fixed", withIntermediateDirectories: false)
+        FileManager.default.createFile(atPath: dir + "/lpmcp-bounce-fixed/bounce.wav", contents: Data([7]))
+        let result = await ProjectBounce.run(params: Self.params(dir), execute: { _ in
+            Issue.record("Logic was driven although the staging folder was not ours"); return .error("{}")
+        }, stagedSuffix: { "fixed" })
+        #expect(result.message.contains("\"failure_stage\":\"staging_unavailable\""))
+        #expect(try Data(contentsOf: URL(fileURLWithPath: dir + "/lpmcp-bounce-fixed/bounce.wav")) == Data([7]))
+    }
+
+    @Test func aFileSomeoneElseDropsIntoStagingSurvivesTheFailureCleanup() async throws {
+        let dir = try Self.folder()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let result = await ProjectBounce.run(params: Self.params(dir), execute: { p in
+            let staging = (Self.stagedPath(p) as NSString).deletingLastPathComponent
+            FileManager.default.createFile(atPath: staging + "/other.txt", contents: Data([9]))
+            return .error(#"{"success":false,"error":"target_exists","bounce_fired":false}"#)
+        }, stagedSuffix: { "drop" })
+        #expect(!result.isSuccess)
+        #expect(try Data(contentsOf: URL(fileURLWithPath: dir + "/lpmcp-bounce-drop/other.txt")) == Data([9]))
+    }
+
+    // BOUNCE-05: a file that settles after the deadline is never published.
+    @Test func aLateSettlementIsATimeoutAndPublishesNothing() async throws {
+        let dir = try Self.folder()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        final class Clock: @unchecked Sendable {
+            let lock = NSLock(); var calls = 0; let base = Date()
+            func now() -> Date { lock.lock(); defer { lock.unlock() }; calls += 1; return calls <= 4 ? base : base.addingTimeInterval(1_000) }
+        }
+        let clock = Clock()
+        let result = await ProjectBounce.run(params: Self.params(dir), execute: { p in
+            Self.writePCM(Self.stagedPath(p), format: ["-f", "WAVE", "-d", "LEI24@48000"])
+            return .success(#"{"success":true,"bounce_fired":true}"#)
+        }, sleep: { _ in }, now: { clock.now() })
+        #expect(result.message.contains("\"failure_stage\":\"bounce_timed_out\""))
+        #expect(!FileManager.default.fileExists(atPath: dir + "/mix.wav"))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: dir).isEmpty)
+    }
+
+    @Test func aKilledHelperDoesNotClaimTheDialogWasCancelled() async throws {
+        let dir = try Self.folder()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let result = await ProjectBounce.run(params: Self.params(dir), execute: { _ in
+            .error(#"{"success":false,"error":"bounce_helper_timed_out","bounce_fired":true}"#)
+        })
+        #expect(result.message.contains("was not observed"))
+        #expect(!result.message.contains("The dialog was cancelled"))
+        let failed = await ProjectBounce.run(params: Self.params(dir), execute: { _ in
+            .error(#"{"success":false,"error":"bounce_timed_out","bounce_fired":true,"dialog_cancelled":false}"#)
+        })
+        #expect(failed.message.contains("was not confirmed"))
     }
 }

@@ -78,7 +78,7 @@ enum ProjectBounce {
         let rate: Int?
         switch params["sample_rate"] {
         case .int(let i)?: rate = i
-        case .double(let d)? where d == d.rounded(): rate = Int(d)
+        case .double(let d)?: rate = Int(exactly: d)
         default: rate = nil
         }
         guard let sampleRate = rate, sampleRates.contains(sampleRate) else {
@@ -140,7 +140,8 @@ enum ProjectBounce {
         params: [String: Value],
         execute: Execute,
         stagedSuffix: @Sendable () -> String = { String(UUID().uuidString.prefix(8)).lowercased() },
-        sleep: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }
+        sleep: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) },
+        now: @Sendable () -> Date = { Date() }
     ) async -> ChannelResult {
         let request: Request
         switch parse(params) {
@@ -156,9 +157,18 @@ enum ProjectBounce {
                 extras: stateCExtras(stage: "artifact_exists", fired: false).merging(["path": request.finalPath]) { $1 }
             ))
         }
-        let stagedName = "\(request.filename)--lpmcp-\(stagedSuffix())"
-        let stagedPath = (request.outputDir as NSString).appendingPathComponent("\(stagedName).\(request.fileType.fileExtension)")
-        let started = Date()
+        // The staging folder is created by THIS request (mkdir fails if the name exists), so its unique
+        // name is the save panel's positive destination identity, and everything cleaned up or published
+        // from it is something this request made. Nothing outside it is ever deleted.
+        let stagingDir = (request.outputDir as NSString).appendingPathComponent("lpmcp-bounce-\(stagedSuffix())")
+        guard mkdir(stagingDir, 0o755) == 0 else {
+            return .error(HonestContract.encodeStateC(
+                error: .axWriteFailed, hint: "Could not create a request-owned staging folder in output_dir; nothing was opened in Logic.",
+                extras: stateCExtras(stage: "staging_unavailable", fired: false).merging(["path": stagingDir]) { $1 }))
+        }
+        let stagedPath = (stagingDir as NSString).appendingPathComponent("bounce.\(request.fileType.fileExtension)")
+        let started = now()
+        let deadline = started.addingTimeInterval(request.timeoutSeconds)
         let answer = await execute([
             stagedPathKey: stagedPath,
             "file_type": request.fileType.rawValue,
@@ -167,59 +177,69 @@ enum ProjectBounce {
             "range": request.range.rawValue,
             "timeout_seconds": String(request.timeoutSeconds),
         ])
-        let elapsed = Date().timeIntervalSince(started)
         let helperJSON = answer.message.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         let timedOut = helperJSON?["error"] as? String == "bounce_timed_out" || helperJSON?["error"] as? String == "bounce_helper_timed_out"
         let fired = (helperJSON?["bounce_fired"] as? Bool) ?? timedOut
         let helperError = helperJSON?["error"] as? String
-        if timedOut || elapsed > request.timeoutSeconds {
-            let removed = removeStaged(stagedPath)
+        func timeoutAnswer() -> ChannelResult {
+            let cleanup = removeStaging(stagingDir, staged: stagedPath)
+            // Only what was observed: the helper's own cancel result (absent when it was killed) and the
+            // folder's state after our cleanup.
+            let cancelled = helperJSON?["dialog_cancelled"] as? Bool
+            let dialog = cancelled == true ? "The Bounce dialog was cancelled." :
+                cancelled == false ? "Cancelling the Bounce dialog was not confirmed; Logic may still show it." :
+                "Whether the Bounce dialog was cancelled was not observed."
+            let files = cleanup.leftBehind ? " The staging folder \(stagingDir) could not be removed." : " No file from this request was left behind."
             return .error(HonestContract.encodeStateC(
                 error: .operationTimeout,
-                hint: "The bounce did not finish within timeout_seconds=\(request.timeoutSeconds). The dialog was cancelled and no file was left behind.",
+                hint: "The bounce did not finish within timeout_seconds=\(request.timeoutSeconds). " + dialog + files,
                 extras: stateCExtras(stage: "bounce_timed_out", fired: fired).merging([
-                    "timeout_seconds": request.timeoutSeconds, "stray_file_removed": removed,
-                    "stray_file_present": FileManager.default.fileExists(atPath: stagedPath),
+                    "timeout_seconds": request.timeoutSeconds, "stray_file_removed": cleanup.removedFile,
+                    "staging_left_behind": cleanup.leftBehind, "dialog_cancelled": cancelled as Any,
                     "helper": helperJSON as Any,
                 ]) { $1 }
             ))
         }
+        if timedOut || now() > deadline { return timeoutAnswer() }
         guard answer.isSuccess, let json = helperJSON, (json["success"] as? Bool) == true else {
-            let removed = removeStaged(stagedPath)
+            let cleanup = removeStaging(stagingDir, staged: stagedPath)
             return .error(HonestContract.encodeStateC(
                 error: .axWriteFailed,
                 hint: "Logic did not produce the bounce: \(helperError ?? "helper returned no result")",
                 extras: stateCExtras(stage: helperError ?? "bounce_helper_failed", fired: fired).merging([
-                    "stray_file_removed": removed, "helper": helperJSON as Any,
+                    "stray_file_removed": cleanup.removedFile, "staging_left_behind": cleanup.leftBehind, "helper": helperJSON as Any,
                 ]) { $1 }
             ))
         }
-        // Completion: the staged file exists, its size is stable, and its header is valid and complete.
-        guard await waitForStableSize(stagedPath, deadline: started.addingTimeInterval(request.timeoutSeconds), sleep: sleep) else {
-            let removed = removeStaged(stagedPath)
-            return .error(HonestContract.encodeStateC(error: .operationTimeout, hint: "The bounced file did not settle before the timeout.",
-                                                      extras: stateCExtras(stage: "bounce_timed_out", fired: true)
-                                                          .merging(["stray_file_removed": removed]) { $1 }))
-        }
+        // Completion: the staged file exists, its size is stable, and its header is valid and complete,
+        // all within the one deadline; nothing is published after it.
+        guard await waitForStableSize(stagedPath, deadline: deadline, now: now, sleep: sleep) else { return timeoutAnswer() }
         let header: PCMFileHeader
         switch PCMFileHeader.read(path: stagedPath) {
         case .failure(let error):
-            let removed = removeStaged(stagedPath)
+            let cleanup = removeStaging(stagingDir, staged: stagedPath)
             return .error(HonestContract.encodeStateC(error: .axWriteFailed, hint: "The bounced file's header is not valid PCM: \(error)",
                                                       extras: stateCExtras(stage: "header_invalid", fired: true)
-                                                          .merging(["stray_file_removed": removed]) { $1 }))
+                                                          .merging(["stray_file_removed": cleanup.removedFile]) { $1 }))
         case .success(let h): header = h
         }
+        let readIdentity = fileIdentity(stagedPath)
+        if now() > deadline { return timeoutAnswer() }
         let replacing = request.overwrite == .replace && FileManager.default.fileExists(atPath: finalPath)
-        if let placeError = place(staged: stagedPath, final: finalPath, overwrite: request.overwrite) {
-            let removed = removeStaged(stagedPath)
+        // Publish only the file whose header was read: a replacement in between is refused.
+        let placeError = readIdentity != nil && fileIdentity(stagedPath) == readIdentity
+            ? place(staged: stagedPath, final: finalPath, overwrite: request.overwrite)
+            : "the staged file changed between its header read and placement; nothing was published"
+        if let placeError {
+            let cleanup = removeStaging(stagingDir, staged: stagedPath)
             return .error(HonestContract.encodeStateC(error: .axWriteFailed, hint: placeError,
                                                       extras: stateCExtras(stage: "artifact_place_failed", fired: true)
-                                                          .merging(["path": finalPath, "stray_file_removed": removed]) { $1 }))
+                                                          .merging(["path": finalPath, "stray_file_removed": cleanup.removedFile]) { $1 }))
         }
+        _ = removeStaging(stagingDir, staged: stagedPath)
         let size = (try? FileManager.default.attributesOfItem(atPath: finalPath)[.size] as? NSNumber)?.int64Value ?? 0
         let matches = header.fileType == request.fileType.rawValue && header.bitDepth == request.bitDepth.rawValue
-            && Int(header.sampleRate) == request.sampleRate
+            && header.sampleRate == Double(request.sampleRate)
         let extras: [String: Any] = [
             "operation": "project.bounce",
             "path": finalPath,
@@ -238,7 +258,7 @@ enum ProjectBounce {
             ],
             "matches_request": matches,
             "replaced_existing": replacing,
-            "elapsed_seconds": (elapsed * 10).rounded() / 10,
+            "elapsed_seconds": (now().timeIntervalSince(started) * 10).rounded() / 10,
         ]
         if matches { return .success(HonestContract.encodeStateA(extras: extras)) }
         return .success(HonestContract.encodeStateB(reason: .readbackMismatch, extras: extras))
@@ -282,15 +302,25 @@ enum ProjectBounce {
          "write_attempted": fired, "safe_to_retry": !fired]
     }
 
-    @discardableResult
-    static func removeStaged(_ path: String) -> Bool {
-        guard FileManager.default.fileExists(atPath: path) else { return false }
-        return (try? FileManager.default.removeItem(atPath: path)) != nil
+    /// Removes the request-owned staged file and the staging folder. `rmdir` refuses a folder that
+    /// holds anything else, so nothing this request did not create is deleted.
+    static func removeStaging(_ dir: String, staged: String) -> (removedFile: Bool, leftBehind: Bool) {
+        var info = stat()
+        let removed = lstat(staged, &info) == 0 && (info.st_mode & S_IFMT) == S_IFREG && unlink(staged) == 0
+        _ = rmdir(dir)
+        return (removed, FileManager.default.fileExists(atPath: dir))
     }
 
-    static func waitForStableSize(_ path: String, deadline: Date, sleep: @Sendable (TimeInterval) async -> Void) async -> Bool {
+    static func fileIdentity(_ path: String) -> [UInt64]? {
+        var info = stat()
+        guard lstat(path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return nil }
+        return [UInt64(info.st_dev), UInt64(info.st_ino), UInt64(info.st_size)]
+    }
+
+    static func waitForStableSize(_ path: String, deadline: Date, now: @Sendable () -> Date = { Date() },
+                                  sleep: @Sendable (TimeInterval) async -> Void) async -> Bool {
         var last: Int64 = -1
-        while Date() < deadline.addingTimeInterval(5) {
+        while now() < deadline {
             let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber)?.int64Value ?? -1
             if size > 0 && size == last { return true }
             last = size

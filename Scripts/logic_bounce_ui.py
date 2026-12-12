@@ -15,7 +15,7 @@ from logic_variants import (
     logic_process_osa_action_with_runner,
     logic_process_osa_with_runner,
 )
-from logic_ui_jxa import bounce_project_snapshot_source, parse_jxa_json_result, run_jxa, save_panel_snapshot_source
+from logic_ui_jxa import bounce_owner_document_source, bounce_project_snapshot_source, parse_jxa_json_result, run_jxa, save_panel_snapshot_source
 
 
 RunJxa = Callable[..., subprocess.CompletedProcess[str]]
@@ -357,6 +357,22 @@ def bounce_project_identity(run_jxa_fn: RunJxa = run_jxa) -> Optional[tuple[int,
             or snapshot.get("subrole") != "AXStandardWindow"
             or type(snapshot.get("sheet_count")) is not int or snapshot["sheet_count"] != 0
             or type(pid) is not int or pid <= 0
+            or not isinstance(document, str) or not document.startswith("file:///")):
+        return None
+    return pid, document
+
+
+def bounce_owner_identity(run_jxa_fn: RunJxa = run_jxa) -> Optional[tuple[int, str]]:
+    """(pid, document) of the project that owns the open Bounce UI, or None when it cannot be read."""
+    try:
+        result = run_jxa_fn(bounce_owner_document_source())
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode != 0:
+        return None
+    snapshot = parse_jxa_json_result(result)
+    pid, document = snapshot.get("process_id"), snapshot.get("document")
+    if (snapshot.get("status") != "ok" or type(pid) is not int or pid <= 0
             or not isinstance(document, str) or not document.startswith("file:///")):
         return None
     return pid, document
@@ -856,6 +872,17 @@ def _exists(ref: str, run_osa: RunOsa) -> bool:
     return _process_body(f"try\n    return exists {ref}\non error\n    return false\nend try", run_osa=run_osa) == "true"
 
 
+def where_names_folder(where: str, folder: str) -> bool:
+    """A positive, non-empty Where reading equal to the (unique, request-owned) folder's name."""
+    base = os.path.basename(folder.rstrip("/"))
+    return bool(where) and bool(base) and where == base
+
+
+def name_field_holds(value: str, name: str) -> bool:
+    """The literal stem, or the stem plus the expected extension; a dotted stem is never split."""
+    return value in (os.path.splitext(name)[0], name)
+
+
 def set_save_panel_destination(folder: str, name: str, run_osa: RunOsa = osa,
                                sleep_fn: Callable[[float], None] = time.sleep) -> tuple[bool, dict]:
     """Point the bounce save panel at `folder` through its Go To Folder sheet and name the file.
@@ -885,14 +912,17 @@ def set_save_panel_destination(folder: str, name: str, run_osa: RunOsa = osa,
         return False, report
     sleep_fn(0.5)
     report["where"] = _read(_by_id("pop up button", SAVE_PANEL_WHERE_POPUP_ID, _PANEL, run_osa), run_osa)
-    if report["where"] != os.path.basename(folder.rstrip("/")):
+    # `folder` is the request-owned staging folder with a unique name, so a positive, non-empty match of
+    # the Where popup identifies it; an unread or unrelated folder never matches.
+    if not where_names_folder(report["where"], folder):
         report["failed"] = "destination_not_selected"
         return False, report
     name_field = _by_id("text field", SAVE_PANEL_NAME_FIELD_ID, _PANEL, run_osa)
     _process_body(f"try\n    set value of {name_field} to {_as_quote(stem)}\nend try", run_osa=run_osa)
     sleep_fn(0.4)
     report["name_value"] = _read(name_field, run_osa)
-    if os.path.splitext(report["name_value"])[0] != stem:
+    # The literal stem, or the stem with the expected extension; never a split of a dotted name.
+    if not name_field_holds(report["name_value"], name):
         report["failed"] = "name_not_set"
         return False, report
     return True, report

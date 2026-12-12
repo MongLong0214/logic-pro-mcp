@@ -282,3 +282,48 @@ class PCMContractItemMatchingTests(unittest.TestCase):
                 self.assertEqual(logic_bounce.contract_bounce(args), 1)
             identity.assert_not_called()
             self.assertEqual(json.loads(printed.call_args[0][0])["error"], "target_exists")
+
+
+    def test_where_must_name_the_request_owned_folder(self):  # BOUNCE-02
+        from logic_bounce_ui import where_names_folder, name_field_holds
+        self.assertFalse(where_names_folder("Exports", "/wanted/lpmcp-bounce-ab12cd34"))
+        self.assertFalse(where_names_folder("", "/"))
+        self.assertFalse(where_names_folder("", "/wanted/lpmcp-bounce-ab12cd34"))
+        self.assertTrue(where_names_folder("lpmcp-bounce-ab12cd34", "/wanted/lpmcp-bounce-ab12cd34/"))
+        self.assertTrue(name_field_holds("Mix.v2", "Mix.v2.wav"))
+        self.assertTrue(name_field_holds("Mix.v2.wav", "Mix.v2.wav"))
+        self.assertFalse(name_field_holds("Mix", "Mix.v2.wav"))
+
+    def _contract(self, tmp, owner, identities):
+        args = mock.Mock(target_path=os.path.join(tmp, "bounce.wav"), budget_seconds=30, range="project",
+                         file_type="wav", bit_depth="24", sample_rate=48000)
+        seq = list(identities)
+        patches = {
+            "bounce_project_identity": mock.Mock(side_effect=lambda: seq.pop(0) if len(seq) > 1 else seq[0]),
+            "bounce_owner_identity": mock.Mock(return_value=owner),
+            "set_input_abc": mock.Mock(return_value=True), "cycle_state": mock.Mock(return_value=False),
+            "set_cycle": mock.Mock(side_effect=lambda want: want),
+            "open_bounce_dialog": mock.Mock(return_value=(True, [])),
+            "configure_pcm_settings": mock.Mock(return_value=(True, {})),
+            "click_bounce_settings_confirm": mock.Mock(return_value=True),
+            "cancel_open_bounce_ui": mock.Mock(return_value=False),
+        }
+        with mock.patch.multiple(logic_bounce, **patches), mock.patch("builtins.print") as printed:
+            code = logic_bounce.contract_bounce(args)
+        return code, json.loads(printed.call_args[0][0]), patches
+
+    def test_a_project_switch_before_confirm_stops_without_pressing(self):  # BOUNCE-04
+        a, b = (1, "file:///A.logicx"), (1, "file:///B.logicx")
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, p = self._contract(tmp, owner=b, identities=[a, a, b])
+        self.assertEqual((code, out["error"]), (1, "bounce_project_changed"))
+        p["click_bounce_settings_confirm"].assert_not_called()
+        # B is frontmost at restore time: Cycle read from A is not written onto B.
+        self.assertEqual(out["cycle_restore"], "skipped_project_changed")
+        self.assertEqual([c.args for c in p["set_cycle"].call_args_list], [(False,)])
+
+    def test_a_failed_cancel_is_reported_as_not_cancelled(self):  # BOUNCE-05
+        a = (1, "file:///A.logicx")
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, _ = self._contract(tmp, owner=(1, "file:///B.logicx"), identities=[a])
+        self.assertIs(out["dialog_cancelled"], False)
