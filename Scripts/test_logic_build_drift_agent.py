@@ -662,6 +662,31 @@ with tempfile.TemporaryDirectory() as tmp:
     # that none of the final gates actually checked.
     agent.remember_gate(tree, commits[-2], passed(loc, commit=middle), work["logic"])
     case("superseded receipts cannot introduce extra readings", not owns(tip, replay))
+    # The earlier walk also filed an uncited header. An eight-menu-only
+    # replacement cannot remove the header or split the original capture.
+    g("switch", "-qc", "partial-retry", commits[-2])
+    old = "2026-11-16"
+    folder = docs / "observations"
+    rel = f"evidence/{old}-{loc}-navigation-free.census.jsonl"
+    old_rows = [dict(role="AXMenuItem", surface="arrange.menus", path="AXMenuBar/AXMenuItem[File]", title="File"),
+                dict(role="AXButton", surface="arrange.window", path="AXWindow/AXButton", help="Track header")]
+    (folder / rel).write_text(agent.census_evidence.dumps(dict(source, census=old_rows)), encoding="utf-8")
+    for surface, title in (("arrange.menus", "File"), ("arrange.track_headers", "Track header")):
+        rid = f"{old}-{loc}-{surface.replace('.', '-')}-census"
+        predecessor = dict(id=rid, date=old, surface=surface, evidence=[rel], host=source["host"], observations=[
+            dict(rows=1, distinct_strings=1, distinct_identifiers=0), dict(strings=[title]), dict(identifiers=[])])
+        (folder / (rid + ".json")).write_text(json.dumps(predecessor), encoding="utf-8")
+    g("add", "docs")
+    g("commit", "-qm", "initial walk includes another surface")
+    first = g("rev-parse", "HEAD")
+    g("cherry-pick", commits[-1])
+    tip = g("rev-parse", "HEAD")
+    retried = lines[:-1] + [passed(loc, commit=tip)]
+    case("a retained reading still needs its own original receipt", not owns(tip, retried))
+    agent.remember_gate(tree, commits[-2], passed(agent.LOCALES[0], commit=first), work["logic"])
+    case("another language cannot vouch for a partial predecessor", not owns(tip, retried))
+    agent.remember_gate(tree, commits[-2], passed(loc, commit=first), work["logic"])
+    case("the exact verified partial walk and its complete owner set can stay", owns(tip, retried))
     g("switch", "-qc", "retry-history", commits[-1])
     # Give the retried gate a different serialization of the same two
     # captures and their records. No path left by the first run is omitted.

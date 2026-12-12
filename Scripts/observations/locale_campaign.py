@@ -460,7 +460,9 @@ class Campaign:
             raise Refusal("regenerate", "the ledger did not settle after three passes")
         # After the last step that writes Swift literals: classify them against the installed Logic, then
         # the build and the write that read the classification, in docs/canon/README.md's order.
-        self.step("reclassify", f"{py} Scripts/check-policy-literals-against-canon.py --reclassify && "
+        # An accepted replacement can release the last citation to an older walk.
+        self.step("reclassify", f"{py} Scripts/observations/census_pack.py prune --repoint && "
+                                f"{py} Scripts/check-policy-literals-against-canon.py --reclassify && "
                                 f"{py} Scripts/logic_canon.py build && {py} Scripts/locale_labels.py --write")
         self.step("ratchet", f"{py} Scripts/check-observation-ratchets.py --rebaseline "
                              + shlex.quote(f"{self.locale} re-read on the declared Logic: readings "

@@ -35,6 +35,7 @@ sys.path.insert(0, HERE)
 import live_lock  # noqa: E402
 import locale_campaign as campaign  # noqa: E402
 import locale_campaign_records as records  # noqa: E402
+import census_pack  # noqa: E402
 import census_evidence  # noqa: E402
 import locale_labels  # noqa: E402
 
@@ -644,6 +645,20 @@ def remember_gate(tree, before, result, logic):
     path.write_text(before + " " + data["locale"] + "\n", encoding="utf-8")
 
 
+def retained_readings(tree):
+    """Only earlier complete captures the final readings cannot replace."""
+    _, kept = census_pack.prune(tree, dry_run=True, repoint=True)
+    if not kept:
+        return set()
+    owners = census_evidence.owners(os.path.join(tree, "docs", "observations"))
+    result = set()
+    for rel, required in kept:
+        if required:
+            result.add(rel)
+            result.update(os.path.relpath(path, tree) for path, _ in owners[os.path.join(tree, rel)])
+    return result
+
+
 def check_publication(work, head, results):
     """Every intervening commit needs a gate. Old retries may not add unverified records."""
     tree = work["worktree"]
@@ -676,7 +691,7 @@ def check_publication(work, head, results):
 
     history = git_out("-C", tree, "rev-list", "--parents", "--reverse", declared + ".." + head)
     previous = declared
-    verified = set()
+    verified, prior = set(), []
     for edge in history.splitlines():
         commit, *parents = edge.split()
         if parents != [previous]:
@@ -690,11 +705,23 @@ def check_publication(work, head, results):
                 verified.add(name)
         else:
             proof = logs / ("verified-" + commit)
-            if not proof.is_file() or proof.read_text(encoding="utf-8") not in {
-                    previous + " " + locale + "\n" for locale in LOCALES}:
+            receipt = proof.read_text(encoding="utf-8") if proof.is_file() else ""
+            locale = next((loc for loc in LOCALES if receipt == previous + " " + loc + "\n"), None)
+            if not locale:
                 raise GitError(f"unowned campaign commit {commit}")
+            prior.append((previous, commit, locale))
         previous = commit
-    if current or previous != head or additions(declared, head) - verified:
+    outside = additions(declared, head) - verified
+    if outside and prior:
+        # A partial retry can lawfully retain a different opener or an
+        # unchanged citation. Do not extend that permission to other edits.
+        needed = retained_readings(tree)
+        for parent, commit, locale in prior:
+            for name in outside & needed & additions(parent, commit):
+                if (f"-{locale}-" in Path(name).name
+                        and git_matches("-C", tree, "diff", "--quiet", commit, head, "--", name)):
+                    outside.remove(name)
+    if current or previous != head or outside:
         raise GitError("publication includes readings outside the final verified gates")
 
 

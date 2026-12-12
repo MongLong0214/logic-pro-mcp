@@ -940,11 +940,13 @@ reclassify = next((x for x in steps if x.startswith("== reclassify:")), "")
 case("the campaign reclassifies the policy literals after the apply and before the ratchet and the checks",
      "reclassify" in names and names.index("regenerate") < names.index("reclassify") < names.index("ratchet")
      < names.index("checks"), names)
-order = [reclassify.find(part) for part in ("check-policy-literals-against-canon.py --reclassify",
+order = [reclassify.find(part) for part in ("census_pack.py prune --repoint",
+                                            "check-policy-literals-against-canon.py --reclassify",
                                             "logic_canon.py build", "locale_labels.py --write")]
 case("reclassify runs docs/canon/README.md's order: reclassify, build again, write",
      all(i >= 0 for i in order) and order == sorted(order), reclassify)
-m = mutated('        self.step("reclassify", f"{py} Scripts/check-policy-literals-against-canon.py --reclassify && "\n'
+m = mutated('        self.step("reclassify", f"{py} Scripts/observations/census_pack.py prune --repoint && "\n'
+            '                                f"{py} Scripts/check-policy-literals-against-canon.py --reclassify && "\n'
             '                                f"{py} Scripts/logic_canon.py build && {py} Scripts/locale_labels.py --write")\n',
             "", "mut_no_reclassify")
 case("MUTANT: a campaign without the reclassify step reaches the checks with an unclassified literal",
