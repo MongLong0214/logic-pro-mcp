@@ -1304,6 +1304,7 @@ enum ControlsViewBooleanParameterWriter {
     static func rowControls(
         label requestedLabel: String,
         in window: AXUIElement,
+        requireExclusiveControls: Bool = false,
         runtime: AXHelpers.Runtime = .production
     ) -> Result<[AXUIElement], LocatorFailure> {
         let tables: [AXUIElement]
@@ -1336,6 +1337,7 @@ enum ControlsViewBooleanParameterWriter {
 
         let target = normalizedLabel(requestedLabel)
         var matchingRows: [[AXUIElement]] = []
+        var otherControls: [AXUIElement] = []
         var sawMissingLabel = false
         var sawAmbiguousLabel = false
         for row in rows {
@@ -1365,27 +1367,27 @@ enum ControlsViewBooleanParameterWriter {
             case .failure:
                 return .failure(.accessibilityReadFailed)
             }
-            guard labels.count == 1, let label = labels.first else {
-                sawMissingLabel = sawMissingLabel || labels.isEmpty
-                sawAmbiguousLabel = sawAmbiguousLabel || labels.count > 1
-                continue
-            }
-            if normalizedLabel(label.value) == target {
-                guard cells.count == 1 else {
-                    return .failure(.rowStructureInvalid)
+            let label = labels.count == 1 ? labels.first : nil
+            sawMissingLabel = sawMissingLabel || labels.isEmpty
+            sawAmbiguousLabel = sawAmbiguousLabel || labels.count > 1
+            let matches = label.map { normalizedLabel($0.value) == target } ?? false
+            if matches, cells.count != 1 { return .failure(.rowStructureInvalid) }
+            guard matches || requireExclusiveControls else { continue }
+
+            // A stable value is still the wrong value if two rows point at
+            // the same AX control. Include cells with no usable label in
+            // this census and compare elements, not their text or values.
+            for cell in cells {
+                switch candidateControls(beside: label?.element, in: cell, runtime: runtime) {
+                case let .success(controls):
+                    if matches {
+                        matchingRows.append(controls)
+                    } else {
+                        otherControls.append(contentsOf: controls)
+                    }
+                case let .failure(error):
+                    return .failure(error == .malformedAttribute ? .rowStructureInvalid : .accessibilityReadFailed)
                 }
-                let controls: [AXUIElement]
-                switch candidateControls(
-                    beside: label.element,
-                    in: label.cell,
-                    runtime: runtime
-                ) {
-                case let .success(observed):
-                    controls = observed
-                case .failure:
-                    return .failure(.accessibilityReadFailed)
-                }
-                matchingRows.append(controls)
             }
         }
 
@@ -1396,6 +1398,14 @@ enum ControlsViewBooleanParameterWriter {
             if sawAmbiguousLabel { return .failure(.rowLabelAmbiguous) }
             if sawMissingLabel { return .failure(.rowLabelMissing) }
             return .failure(.rowLabelNotFound)
+        }
+        if requireExclusiveControls {
+            for control in controls {
+                guard !otherControls.contains(where: { CFEqual($0, control) }) else {
+                    return .failure(.controlAmbiguous)
+                }
+                otherControls.append(control)
+            }
         }
         return .success(controls)
     }
@@ -1633,7 +1643,7 @@ enum ControlsViewBooleanParameterWriter {
     }
 
     private static func candidateControls(
-        beside label: AXUIElement,
+        beside label: AXUIElement?,
         in cell: AXUIElement,
         runtime: AXHelpers.Runtime
     ) -> Result<[AXUIElement], AXHelpers.AXStatusError> {
@@ -1645,7 +1655,8 @@ enum ControlsViewBooleanParameterWriter {
             return .failure(error)
         }
         var controls: [AXUIElement] = []
-        for sibling in siblings where !CFEqual(sibling.element, label) {
+        for sibling in siblings {
+            if let label, CFEqual(sibling.element, label) { continue }
             switch collectCandidateControls(
                 from: sibling.element,
                 knownRole: sibling.role,
@@ -1837,7 +1848,9 @@ enum ControlsViewBooleanParameterWriter {
         runtime: AXHelpers.Runtime,
         into controls: inout [AXUIElement]
     ) -> Result<Void, AXHelpers.AXStatusError> {
-        guard remainingDepth > 0 else { return .success(()) }
+        // We only recurse for a real child. At the limit this element
+        // would be omitted, so its parent's control count is unproven.
+        guard remainingDepth > 0 else { return .failure(.malformedAttribute) }
         if interactiveControlRoles.contains(knownRole ?? "") {
             controls.append(element)
         }
