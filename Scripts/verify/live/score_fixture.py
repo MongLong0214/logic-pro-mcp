@@ -1,0 +1,106 @@
+"""Generate an original two-part SMF and validate the note deltas exported by Logic."""
+from fractions import Fraction
+from pathlib import Path
+import struct
+
+
+def vlq(value):
+    assert 0 <= value < 1 << 28
+    groups = [value & 127]
+    while value > 127:
+        value >>= 7
+        groups.append(128 | (value & 127))
+    return bytes(reversed(groups))
+
+
+def track(events):
+    body = bytearray()
+    previous = 0
+    for tick, data in events:
+        body += vlq(tick - previous) + data
+        previous = tick
+    body += b"\x00\xff\x2f\x00"
+    return b"MTrk" + struct.pack(">I", len(body)) + body
+
+
+def part(name, notes, start_bar, end_bar, channel):
+    events = [(0, b"\xff\x03" + vlq(len(name)) + name),
+              (start_bar * 3840, bytes([176 + channel, 11, 110]))]
+    for start, key, velocity, length in notes:
+        events.extend([(start, bytes([144 + channel, key, velocity])),
+                       (start + length, bytes([128 + channel, key, 0]))])
+    events.append((end_bar * 3840 - 2, bytes([176 + channel, 11, 110])))
+    return track(events)
+
+
+def generate(path):
+    # At 125 BPM, 60 ticks at 960 PPQ are exactly 30 ms.
+    conductor = track([(0, b"\xff\x51\x03" + (480000).to_bytes(3, "big")),
+                       (0, b"\xff\x58\x04\x04\x02\x18\x08")])
+    # The importer coalesces same-channel tracks. Keep the two channels distinct.
+    # All lead events occupy just bar 2. Muting that strip removes one bar.
+    # The bass covers the session from its first tick to the end of bar 4.
+    lead = part(b"QA1750Lead", [(4320, 69, 96, 1440)], 1, 2, 0)
+    bass = part(b"QA1750Bass", [(480, 43, 82, 1080), (2160, 48, 88, 960),
+                               (8160, 45, 92, 1200), (10080, 48, 80, 960)], 0, 4, 1)
+    with Path(path).open("xb") as stream:
+        stream.write(struct.pack(">4sIHHH", b"MThd", 6, 1, 3, 960) + conductor + lead + bass)
+
+
+def verify_midi(path, change, *, exported=False):
+    """Independent qualification parser, used only with generated exports."""
+    import mido
+    document = mido.MidiFile(path)
+    if document.ticks_per_beat != (480 if exported else 960):
+        raise ValueError("unexpected MIDI resolution")
+    scale = Fraction(960, document.ticks_per_beat)
+    sounding = []
+    tempo = set()
+    metre = set()
+    parts = []
+    for lane in document.tracks:
+        active = {}
+        tick = 0
+        count = 0
+        expression = []
+        for event in lane:
+            tick += event.time
+            frame = tick * scale
+            if event.type == "control_change" and event.control == 11:
+                expression.append((frame, event.value))
+            elif event.type == "set_tempo":
+                tempo.add((frame, event.tempo))
+            elif event.type == "time_signature":
+                metre.add((frame, event.numerator, event.denominator))
+            elif event.type == "note_on" and event.velocity:
+                if event.note in active:
+                    raise ValueError("duplicate Note On")
+                active[event.note] = (frame, event.velocity)
+                count += 1
+            elif event.type in ("note_off", "note_on"):
+                start, velocity = active.pop(event.note)
+                sounding.append((start, event.note, velocity, frame - start))
+        if active:
+            raise ValueError("hanging note")
+        if count:
+            lead = count == 1
+            if lane.name != ("QA1750Lead" if lead else "QA1750Bass"):
+                raise ValueError("part assignment changed")
+            if exported:
+                lead_patch = "Solid Soul Electric Bass" if change == "instrument" else "Studio Grand"
+                names = [message.name for message in lane if message.type == "instrument_name"]
+                if names != [lead_patch if lead else "Epic Cloud Formation"]:
+                    raise ValueError("instrument assignment changed")
+            first, end = (3840, 7680) if count == 1 else (0, 15360)
+            if expression != [(first, 110), (end - 2, 110)]:
+                raise ValueError("part boundaries changed")
+            parts.append(count)
+    if tempo != {(0, 480000)} or metre != {(0, 4, 4)} or sorted(parts) != [1, 4]:
+        raise ValueError("unexpected tempo map or note lanes")
+    expected = [(480, 43, 82, 1080), (2160, 48, 88, 960),
+                (8160, 45, 92, 1200), (10080, 48, 80, 960)]
+    expected.append((4380 if change == "timing" else 4320, 70 if change == "pitch" else 69,
+                     76 if change == "velocity" else 96, 1440))
+    if sorted(sounding) != sorted(expected):
+        raise ValueError("unexpected note export")
+    return sorted(expected)
