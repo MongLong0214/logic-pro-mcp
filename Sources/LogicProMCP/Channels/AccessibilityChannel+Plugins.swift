@@ -338,11 +338,26 @@ extension AccessibilityChannel {
             // strip, so only now may the editor it opened be closed. The editor is matched by the
             // REQUESTED plug-in's full name, never by what a slot read back, and only while this
             // ordinal still names the same strip in an unchanged Mixer strip list.
+            // The ordinal may remain stable even when the editor title
+            // could identify a sibling. Only editor and focus actions need
+            // the extra uniqueness proof.
+            func stillOwnsEditor() -> Bool {
+                guard let stripName,
+                      stripStillTheTarget(track: track, name: stripName, names: stripNames, runtime: runtime),
+                      stripNames.filter({
+                          $0?.trimmingCharacters(in: .whitespacesAndNewlines) ==
+                              stripName.trimmingCharacters(in: .whitespacesAndNewlines)
+                      }).count == 1,
+                      let chain = pluginSlotSnapshot(track: track, runtime: runtime),
+                      chain.indices.contains(slotIndex), chain[slotIndex].name.map(spec.matches) == true,
+                      chain.allSatisfy(\.proves) else { return false }
+                return chain.filter { $0.name.map(spec.matches) == true }.count == 1
+            }
             if stripStillTheTarget(track: track, name: stripName, names: stripNames, runtime: runtime) {
                 extras.merge(closeEditorsOpenedByInsert(
                     since: preInsertWindows, pluginID: spec.canonicalName,
                     trackName: stripName, observedPluginName: spec.canonicalName,
-                    targetIsCurrent: { stripStillTheTarget(track: track, name: stripName, names: stripNames, runtime: runtime) },
+                    targetIsCurrent: stillOwnsEditor,
                     runtime: runtime
                 )) { $1 }
             } else {
@@ -477,11 +492,18 @@ extension AccessibilityChannel {
     private static func stripStillTheTarget(
         track: Int, name: String?, names: [String?], runtime: AXLogicProElements.Runtime
     ) -> Bool {
-        guard let name, track < names.count, names[track] == name,
+        guard let name, names.indices.contains(track), names[track]?.utf8.elementsEqual(name.utf8) == true,
               let mixer = AXLogicProElements.getMixerArea(runtime: runtime),
-              let strips = AXLogicProElements.mixerChannelStrips(in: mixer, runtime: runtime.ax)
-        else { return false }
-        return strips.map { AXHelpers.getDescription($0, runtime: runtime.ax) } == names
+              let census = AXLogicProElements.stripEnumeration(in: mixer, runtime: runtime.ax),
+              census.unreadableChildren == 0, census.strips.count == names.count else { return false }
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return false }
+        for (index, strip) in census.strips.enumerated() {
+            guard let observed = AXHelpers.getDescription(strip, runtime: runtime.ax),
+                  names[index]?.utf8.elementsEqual(observed.utf8) == true
+            else { return false }
+        }
+        return true
     }
 
     /// The build the trailing row was measured on (Logic Pro 13.0, ko). It is a measured fact, not

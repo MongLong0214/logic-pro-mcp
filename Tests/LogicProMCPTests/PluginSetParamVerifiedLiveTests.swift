@@ -1423,6 +1423,7 @@ func testIssue862DuplicateInsertRejectsEquivalentEditorTitles(_ alreadyVisible: 
     #expect(!(try #require(result["write_attempted"] as? Bool)))
     if !alreadyVisible {
         #expect(try #require(result["editor_cleanup_unobserved"] as? Bool))
+        #expect(result["newly_observed_editor_count"] as? Int == 2)
         #expect(fixture.pluginCloseControlPressCount.value == 0)
     }
 }
@@ -1501,17 +1502,140 @@ func testIssue862NormalizedOnlyEditorMustNotToggleTheInsert(_ read: Bool) async 
     #expect(fixture.sliderWriteCount.value == 0)
 }
 
-@Test func testIssue862SliderRefusesRetitleDuringInitialSampling() async throws {
-    let changed = MutableBox(false)
-    let fixture = LiveFixture(onSliderAttributeRead: { builder, _, attribute, writes in
-        guard writes == 0, attribute == kAXValueAttribute as String else { return }
-        changed.value = true
-        builder.setAttribute(builder.element(1004), kAXTitleAttribute as String, "Other track")
-    })
-    let result = await runLive(fixture: fixture, params: thresholdParams())
-    #expect(changed.value)
+@Test(arguments: [false, true])
+func testIssue862HiddenDuplicateCannotAuthorizeAnEditorAction(_ switcher: Bool) async throws {
+    let fixture = LiveFixture(controlsViewRowLabel: "Limiter On", controlsViewInitiallySelected: false,
+                              viewSettleDelay: 0)
+    let b = fixture.builder
+    let duplicate = b.element(86_230)
+    b.setRole(duplicate, switcher ? kAXMenuButtonRole as String : kAXSliderRole as String)
+    b.setAttribute(duplicate, kAXDescriptionAttribute as String, switcher ? "보기" : "Threshold")
+    var child = duplicate
+    for id in 86_231...86_236 {
+        let group = b.element(id)
+        b.setRole(group, kAXGroupRole as String)
+        b.setChildren(group, [child])
+        child = group
+    }
+    let window = b.element(1004)
+    let direct = try AXHelpers.childrenResult(window, runtime: fixture.runtime.ax).get()
+    b.setChildren(window, direct + [child])
+    let result = await runLive(fixture: fixture, params: switcher ? controlsBooleanParams() : thresholdParams())
     #expect(result["state"] as? String == "C")
     #expect(fixture.sliderWriteCount.value == 0)
+    #expect(fixture.controlsViewMenuPressCount.value == 0)
+    #expect(fixture.controlsCheckboxPressCount.value == 0)
+}
+
+private func stockEditorRequest() -> [String: String] {
+    var params = parameterReadParams()
+    params["param"] = nil
+    params["expected_build_fingerprint"] = "unverified-build"
+    return params
+}
+
+@Test func testIssue862StockDuplicateDuringAcquisitionInvalidatesTheEditorBinding() async throws {
+    let fixture = LiveFixture(
+        controlsViewRowLabel: "Limiter On", controlsViewInitiallySelected: true, viewSettleDelay: 0
+    )
+    let builder = fixture.builder
+    builder.setAttribute(builder.element(1001), kAXDocumentAttribute as String,
+                         URL(fileURLWithPath: expectedPath).absoluteString)
+    let changed = MutableBox(false)
+    let runtime = parameterReadRuntime(fixture, onScreenWindowList: {
+        builder.setAttribute(builder.element(1300), kAXDescriptionAttribute as String, "Compressor")
+        changed.value = true
+        return []
+    })
+    let result = await AccessibilityChannel.defaultGetHostParameterManifest(params: stockEditorRequest(), runtime: runtime)
+    let object = try #require(sharedJSONObject(result.message))
+    #expect(changed.value)
+    #expect(object["state"] as? String == "C")
+    #expect(object["row_observations"] == nil)
+    #expect(fixture.axActions.value.isEmpty)
+}
+
+@Test func testIssue862CallerEditorIsNeverOwnedByAnOpenerThatOnlyRaisedIt() async throws {
+    // Replay an appearance at each census up to the first slot press. The caller
+    // retains ownership regardless of whether the opener tries a raise.
+    func read(appearAt: Int?) async throws -> Int {
+        let fixture = LiveFixture(
+            pluginWindowPresent: false, openWindowOnSlotPress: true,
+            controlsViewRowLabel: "Limiter On", controlsViewInitiallySelected: true, viewSettleDelay: 0
+        )
+        let builder = fixture.builder
+        builder.setAttribute(builder.element(1001), kAXDocumentAttribute as String,
+                             URL(fileURLWithPath: expectedPath).absoluteString)
+        let censuses = MutableBox(0)
+        let runtime = parameterReadRuntime(fixture, attributeRead: { element, attribute in
+            let editor = builder.element(1004)
+            if CFEqual(element, fixture.app), attribute == kAXWindowsAttribute as String,
+               fixture.targetOpenControlPressCount.value == 0 {
+                censuses.value += 1
+                if censuses.value == appearAt {
+                    builder.setAttribute(fixture.app, attribute, [builder.element(1001), editor])
+                    builder.setAttribute(editor, kAXMainAttribute as String, true)
+                }
+            }
+            if CFEqual(element, editor), attribute == kAXMainAttribute as String,
+               fixture.axActions.value.contains(where: {
+                   $0.element == builder.elementID(editor) && $0.name == kAXRaiseAction as String
+               }) {
+                return .success(NSNumber(value: true))
+            }
+            return nil
+        }, legacyAttributeRead: true)
+        let result = await AccessibilityChannel.defaultGetHostParameterManifest(
+            params: stockEditorRequest(), runtime: runtime
+        )
+        let object = try #require(sharedJSONObject(result.message))
+        if let appearAt {
+            #expect(censuses.value >= appearAt)
+            #expect(fixture.targetOpenControlPressCount.value == 0)
+            #expect(fixture.pluginCloseControlPressCount.value == 0)
+            #expect(object["editor_close_attempted"] == nil)
+        } else {
+            #expect(object["state"] as? String == "A")
+            #expect(fixture.targetOpenControlPressCount.value == 1)
+            #expect(fixture.pluginCloseControlPressCount.value == 1)
+        }
+        return censuses.value
+    }
+    let beforePress = try await read(appearAt: nil)
+    try #require(beforePress >= 3)
+    for position in 1...beforePress {
+        _ = try await read(appearAt: position)
+    }
+}
+
+@Test func testIssue862SliderRefusesRetitleDuringInitialSampling() async throws {
+    func exercise(retitleAt: Int?) async throws -> Int {
+        let reads = MutableBox(0)
+        let fixture = LiveFixture(onSliderAttributeRead: { builder, _, attribute, writes in
+            guard writes == 0, attribute == kAXValueAttribute as String else { return }
+            reads.value += 1
+            if reads.value == retitleAt {
+                builder.setAttribute(builder.element(1004), kAXTitleAttribute as String, "Other track")
+            }
+        })
+        let result = await runLive(fixture: fixture, params: thresholdParams())
+        if let retitleAt {
+            #expect(reads.value >= retitleAt)
+            #expect(result["state"] as? String == "C")
+            #expect(fixture.sliderWriteCount.value == 0)
+        } else {
+            #expect(result["state"] as? String == "A")
+            #expect(fixture.sliderWriteCount.value == 1)
+        }
+        return reads.value
+    }
+    // Include the final read just before actuation, irrespective of how many
+    // earlier observations the provider needed to establish the baseline.
+    let count = try await exercise(retitleAt: nil)
+    try #require(count > 0)
+    for position in 1...count {
+        _ = try await exercise(retitleAt: position)
+    }
 }
 
 @Test func testIssue862RollbackRefusalCannotCloseARetargetedEditor() async throws {
