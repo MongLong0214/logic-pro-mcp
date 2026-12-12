@@ -1,5 +1,11 @@
 """Offline tests for the disposable track-colour experiment."""
+import os
+from pathlib import Path
+import tempfile
 import unittest
+from unittest.mock import Mock, patch
+
+import probe_970_same_coloured as probe
 
 from probe_970_same_coloured import ProbeError, measure
 
@@ -76,6 +82,93 @@ class ProbeTests(unittest.TestCase):
         with self.assertRaises(ProbeError):
             measure(fx)
         self.assertEqual(fx.current, (2,))
+
+
+class AdapterTests(unittest.TestCase):
+    def setUp(self):
+        fx = self.fx = object.__new__(probe.Fixture)
+        fx.running = Mock()
+        fx.app, fx.window, fx.mixer = "app", "window", "mixer"
+        fx.path = Path.cwd()
+        fx.rows, fx.strips = list(range(4)), list(range(10, 16))
+        fx.names = ["a", "b", "c", "d"]
+        fx.ax = Mock()
+        self.values = {
+            ("app", "AXFocusedWindow"): "window", ("window", "AXModal"): False,
+            ("window", "AXDocument"): fx.path.as_uri(),
+            ("app", "AXFocusedUIElement"): "focus", ("focus", "AXRole"): "AXGroup",
+            ("mixer", "AXSelectedChildren"): [12],
+        }
+        fx.ax.value.side_effect = lambda e, name: self.values.get((e, name))
+        fx.ax.f = {"AXUIElementCopyAttributeValue": lambda *args: (-25205, None)}
+
+    def assert_no_write(self):
+        with self.assertRaises(ProbeError):
+            self.fx.select(2)
+        self.fx.ax.set.assert_not_called()
+        self.fx.ax.perform.assert_not_called()
+
+    def test_blocking_sheet_or_incomplete_scan_prevents_writes(self):
+        for result in ({"sheet": True}, {"cannot_tell": True}):
+            with patch.object(probe, "blocking_modal", return_value=result):
+                self.assert_no_write()
+
+    def test_unreadable_or_editing_focus_prevents_writes(self):
+        with patch.object(probe, "blocking_modal", return_value=None):
+            for role in (None, "AXTextField", "AXTextArea", "AXComboBox"):
+                self.values["focus", "AXRole"] = role
+                self.assert_no_write()
+            self.values["focus", "AXRole"] = "AXGroup"
+            self.fx.ax.f["AXUIElementCopyAttributeValue"] = lambda *args: (-25204, None)
+            self.assert_no_write()
+
+    def test_mixer_selection_must_independently_confirm_header(self):
+        fx = self.fx
+        fx.check_binding = Mock()
+        for i in fx.rows:
+            self.values[i, "AXSelected"] = i == 2
+        self.assertEqual(fx.selection(), (2,))
+        for children in ([14], [10], [12, 15], None):
+            self.values["mixer", "AXSelectedChildren"] = children
+            with self.assertRaises(ProbeError):
+                measure(fx)
+        fx.ax.set.assert_not_called()
+        fx.ax.perform.assert_not_called()
+
+    def test_stale_descriptions_do_not_remap_a_strip(self):
+        fx = self.fx
+        fx.check_window = Mock()
+        fx.inventory = Mock(return_value=(fx.rows, fx.strips))
+        fx.check_layout = Mock()
+        fx.ax.children.side_effect = lambda row: [row + 20]
+        for i, name in enumerate(fx.names):
+            self.values[i + 20, "AXRole"] = self.values[i + 30, "AXRole"] = "AXTextField"
+            self.values[i + 20, "AXDescription"] = self.values[i + 30, "AXValue"] = name
+            self.values[i + 10, "AXDescription"] = fx.names[3-i]
+        fx.check_binding()
+        self.values[30, "AXValue"], self.values[31, "AXValue"] = "b", "a"
+        self.assert_no_write()
+
+    def test_foreign_live_lock_prevents_fixture_construction(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {
+            "LPM_LIVE_LOCK": str(Path(tmp) / "LIVE.lock"), "LPM_LIVE_LOCK_INHERITED": ""
+        }), patch.object(probe, "Fixture") as fixture:
+            held, release = probe.live_lock.take("other-probe")
+            self.assertTrue(held)
+            try:
+                with self.assertRaises(ProbeError):
+                    probe.run(Path(tmp))
+            finally:
+                release()
+            fixture.assert_not_called()
+
+    def test_release_even_if_fixture_fails(self):
+        release = Mock()
+        with patch.object(probe.live_lock, "take", return_value=(True, release)), \
+                patch.object(probe, "Fixture", side_effect=ProbeError("bad fixture")):
+            with self.assertRaises(ProbeError):
+                probe.run(Path.cwd())
+        release.assert_called_once_with()
 
 
 if __name__ == "__main__":

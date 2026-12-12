@@ -67,6 +67,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import evidence as E  # noqa: E402
+from logic_live_ax import label  # noqa: E402
 
 WT = sys.argv[1] if len(sys.argv) > 1 else ""
 HEAD = sys.argv[2] if len(sys.argv) > 2 else ""
@@ -179,9 +180,12 @@ def disclosure_candidates():
     """
     banned = [name for name in structural_stack_commands() if name]
     out = {"accepted": {}, "rejected": {}}
+    # This English Undo/Redo filter only accepts the canonical spelling. Matching
+    # translated fragments here would widen the set of actions it may click.
+    stack_title = label("mixerTrackStackSwitch")[1][0]
     for verb in ("Undo", "Redo"):
         for title in menu_item_names("Edit"):
-            if not title.startswith(verb) or "Track Stack" not in title:
+            if not title.startswith(verb) or not stack_title or stack_title not in title:
                 continue
             action = title[len(verb):].strip().rstrip("\u2026.").strip()
             hit = next((b for b in banned if action == b or action.endswith(b)), None)
