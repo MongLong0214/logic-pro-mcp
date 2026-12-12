@@ -1,6 +1,6 @@
 # ADR-027 — A fixed verifier: completion is judged by the repository, from Apple's data, in ten locales
 
-**Status:** Accepted by owner directive, 2026-09-27: "내가 개입하지않아도 시스템적으로 완벽하게 돌아가게 구현해". The oracle catalogue (D3) is filled from the Apple data census completed the same day (`/Users/isaac/lpm-evidence/apple-census/synthesis/SYNTHESIS.md`).
+**Status:** Accepted by owner directive, 2026-09-27: "내가 개입하지않아도 시스템적으로 완벽하게 돌아가게 구현해". The oracle catalogue (D3) is filled from the Apple data census completed the same day (`~/lpm-evidence/apple-census/synthesis/SYNTHESIS.md`).
 **Related:** ADR-019 (observation ledger), #308 (ADR programme), `Scripts/livekit/`, `Scripts/logic_canon.py`, `docs/locale/ui-labels.json`
 **Date:** 2026-09-27
 **Owner directive:**
@@ -10,7 +10,7 @@
 
 ## Context
 
-Audits on origin/main d81c7e5b, 2026-09-27. Reports and commands are in `/Users/isaac/lpm-evidence/apple-census/audit-{A,B}-report.md`; the coordinator spot-checked the claims below and corrected two.
+Audits on origin/main d81c7e5b, 2026-09-27. Reports and commands are in `~/lpm-evidence/apple-census/audit-{A,B}-report.md`; the coordinator spot-checked the claims below and corrected two.
 
 ```
 live harnesses                        65 files, 18,613 lines; 9.7% shared code (evidence.py 1,991 lines)
