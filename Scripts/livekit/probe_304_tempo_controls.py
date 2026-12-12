@@ -14,6 +14,9 @@ import urllib.parse
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "verify"))
 from live import cfbridge
+from logic_live_ax import matches
+
+FILE_SCHEME = "file"
 
 
 def only(elements):
@@ -55,7 +58,7 @@ def measure(ax, path):
 
     def owned(window):
         doc = urllib.parse.urlsplit(value(window, "AXDocument") or "")
-        return (doc.scheme == "file" and doc.netloc in ("", "localhost") and not doc.query
+        return (doc.scheme == FILE_SCHEME and doc.netloc in ("", "localhost") and not doc.query
                 and not doc.fragment and urllib.parse.unquote(doc.path).rstrip("/") == str(path))
 
     def windows():
@@ -87,7 +90,7 @@ def measure(ax, path):
         rows = children(tables[0], "AXRows")
         return (len(rows) in (1, 2) and all(len(children(row)) == 3 for row in rows)
                 and any(value(e, "AXRole") == "AXStaticText"
-                        and value(e, "AXDescription") in ("항목 수", "Number of Items") for e in nodes))
+                        and matches(value(e, "AXDescription"), "tempoListNumberOfItemsLabel") for e in nodes))
 
     tempo = only(w for w in pair if candidate(w))
 
@@ -95,7 +98,7 @@ def measure(ax, path):
         nodes = list(walk(tempo))
         table = only(e for e in nodes if value(e, "AXRole") == "AXTable")
         count = only(value(e, "AXValue") for e in nodes if value(e, "AXRole") == "AXStaticText"
-                     and value(e, "AXDescription") in ("항목 수", "Number of Items"))
+                     and matches(value(e, "AXDescription"), "tempoListNumberOfItemsLabel"))
         rows = children(table, "AXRows")
         require(len(rows) in (1, 2) and int(count.split()[0].split("개")[0]) == len(rows),
                 "Unexpected row count")
