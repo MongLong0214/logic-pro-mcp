@@ -2,7 +2,7 @@
 
 ## Where to start
 
-Scheduling for the ADR programme is [#308](https://github.com/MongLong0214/logic-pro-mcp/issues/308) (START HERE). It selects work and points to one owning issue per implementation contract; each ADR's owning issue, linked in the tables below, is that contract. This file is navigation and technical history, not a second schedule (#308 §1). Where this file and an owning issue disagree, the issue is right.
+Start with the [roadmap](../roadmap/README.md) for design decisions and open work. The tables below link each ADR to the issue that defines its implementation and acceptance criteria. If this history differs from the owning issue, follow the issue.
 
 The `Status` column is a closed vocabulary that `Scripts/adr-index-matches-github.py` compares with issue state. The sections under *Implementation status* are dated records of what each increment merged; their headings carry the status at the time they were written unless a correction below says otherwise.
 
