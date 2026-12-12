@@ -1374,8 +1374,8 @@ struct ControlsViewBooleanParameterWriterTests {
             entry: .controls,
             title: "[100%]",
             behavior: .becomesUnconfirmedThenControlsRestores,
-            // Observe the empty structure before restoring. A deferred
-            // update can otherwise leave the original Controls tree visible.
+            // A rowless table proves neither view. Without a table the
+            // structure would identify Editor, even with no sliders.
             menuRevealAfterPolls: 0,
             viewSettleDelay: 0
         )
@@ -1392,7 +1392,8 @@ struct ControlsViewBooleanParameterWriterTests {
             return
         }
         #expect(fixture.editorSelections.value == 1)
-        #expect(missing.tableCount == 0)
+        #expect(missing.tableCount == 1)
+        #expect(missing.rowCount == 0)
         #expect(missing.describedSliderCount == 0)
         #expect(restoration.attempted)
         #expect(restoration.confirmed)
@@ -1483,6 +1484,7 @@ struct ControlsViewBooleanParameterWriterTests {
         let refreshedWindow = builder.element(918)
         let refreshedSwitcher = builder.element(919)
         let deadlineSnapshotTable = builder.element(920)
+        let unsettledTable = builder.element(921)
         let controlsTable = builder.element(907)
         let controlsRow = builder.element(908)
         let controlsLabelCell = builder.element(909)
@@ -1518,6 +1520,9 @@ struct ControlsViewBooleanParameterWriterTests {
         builder.setAttribute(refreshedSwitcher, kAXDescriptionAttribute as String, "보기")
         builder.setAttribute(refreshedSwitcher, kAXTitleAttribute as String, title)
         builder.setRole(deadlineSnapshotTable, kAXTableRole as String)
+        builder.setRole(unsettledTable, kAXTableRole as String)
+        builder.setChildren(unsettledTable, [])
+        builder.setAttribute(unsettledTable, kAXRowsAttribute as String, [AXUIElement]())
         if additionalSwitcherDescriptionFailure {
             builder.setRole(additionalSwitcher, kAXMenuButtonRole as String)
         }
@@ -1744,7 +1749,7 @@ struct ControlsViewBooleanParameterWriterTests {
                         break
                     case .becomesUnconfirmedThenControlsRestores:
                         pendingWindowChildren.value = (
-                            children: [switcher],
+                            children: [switcher, unsettledTable],
                             settlesAt: Date().addingTimeInterval(max(0, viewSettleDelay))
                         )
                     }
