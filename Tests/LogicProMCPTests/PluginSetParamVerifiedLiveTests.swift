@@ -1772,6 +1772,10 @@ func testIssue299CompressorMixRejectsSharedControls(_ neighbor: String) throws {
     b.setChildren(b.element(100_911), neighbor == "distinct"
         ? [b.element(100_912), other]
         : [b.element(100_912), b.element(299_603), b.element(299_602)])
+    let column = b.element(100_990)
+    b.setRole(column, kAXColumnRole as String)
+    b.setChildren(column, [])
+    b.setChildren(b.element(100_903), [b.element(100_910), b.element(100_904), column])
     if neighbor == "omitted" {
         b.setAttribute(b.element(100_903), kAXRowsAttribute as String, [b.element(100_904)])
     }
@@ -1798,7 +1802,16 @@ func testIssue299CompressorMixRejectsSharedControls(_ neighbor: String) throws {
         )
     }
     #expect(manifest() != nil)
+    let column = b.element(100_990)
+    b.setRole(column, kAXColumnRole as String)
+    let rows = [b.element(100_910), b.element(100_904)]
+    b.setChildren(table, rows + [column])
+    b.setChildren(column, [])
+    #expect(manifest() != nil)
     b.setAttribute(table, kAXRowsAttribute as String, [b.element(100_904)])
+    #expect(manifest() == nil)
+    b.setChildren(table, [b.element(100_904), column])
+    b.setChildren(column, [b.element(100_910)])
     #expect(manifest() == nil)
 }
 

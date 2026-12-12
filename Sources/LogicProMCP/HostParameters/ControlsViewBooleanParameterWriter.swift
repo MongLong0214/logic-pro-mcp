@@ -1550,10 +1550,25 @@ enum ControlsViewBooleanParameterWriter {
     ) -> Result<[AXUIElement], AXHelpers.AXStatusError> {
         func directRows() -> Result<[AXUIElement], AXHelpers.AXStatusError> {
             directChildrenWithRoles(of: table, runtime: runtime).flatMap { children in
-                guard children.allSatisfy({ $0.role == (kAXRowRole as String) }) else {
-                    return .failure(.malformedAttribute)
+                var rows: [AXUIElement] = []
+                for child in children {
+                    if child.role == (kAXRowRole as String) {
+                        rows.append(child.element)
+                        continue
+                    }
+                    // Compressor and ChromaVerb expose an empty AXColumn beside
+                    // the rows. A wrapper with children could hide a competing row.
+                    guard child.role == (kAXColumnRole as String) else {
+                        return .failure(.malformedAttribute)
+                    }
+                    switch AXHelpers.childrenResult(child.element, runtime: runtime) {
+                    case let .success(cells) where cells.isEmpty: continue
+                    case let .failure(error) where error.isDefinitiveAbsence: continue
+                    case let .failure(error): return .failure(error)
+                    case .success: return .failure(.malformedAttribute)
+                    }
                 }
-                return .success(children.map(\.element))
+                return .success(rows)
             }
         }
         switch AXHelpers.getAXUIElementArrayRead(table, kAXRowsAttribute as String, runtime: runtime) {
