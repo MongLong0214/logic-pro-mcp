@@ -1,4 +1,5 @@
 import Accelerate
+import AudioToolbox
 import AVFoundation
 import Foundation
 
@@ -10,16 +11,17 @@ struct ScorePCM {
     let count: Int
     let read: (Range<Int>) throws -> Block
 
-    static func open(_ url: URL, candidate: Bool) throws -> ScorePCM {
-        let file = try AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat64, interleaved: false)
-        let format = file.fileFormat
-        let description = format.streamDescription.pointee
-        let rate = format.sampleRate
-        guard description.mFormatID == kAudioFormatLinearPCM, format.channelCount == 2,
+    static func open(_ bytes: NSData, candidate: Bool) throws -> ScorePCM {
+        let file = try MemoryAudioFile(bytes)
+        let description = file.description
+        let rate = description.mSampleRate
+        guard description.mFormatID == kAudioFormatLinearPCM, description.mChannelsPerFrame == 2,
               (8_000...192_000).contains(rate), rate.rounded() == rate,
-              file.length > 0, Double(file.length) <= rate * 7200 else {
-            throw ScoreMeasurement.Failure.invalidPCM
-        }
+              file.length > 0, Double(file.length) <= rate * 7200,
+              let format = AVAudioFormat(commonFormat: .pcmFormatFloat64, sampleRate: rate,
+                                         channels: 2, interleaved: false)
+        else { throw ScoreMeasurement.Failure.invalidPCM }
+        try file.setFormat(format)
         let floating = description.mFormatFlags & kAudioFormatFlagIsFloat != 0
         let rail = floating ? 1.0 : 1 - exp2(1 - Double(description.mBitsPerChannel))
         let count = Int(file.length)
@@ -29,10 +31,9 @@ struct ScorePCM {
             var result = Self.empty(range.count)
             guard end > start else { return result }
             let size = AVAudioFrameCount(end - start)
-            guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: size)
+            guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: size)
             else { throw ScoreMeasurement.Failure.invalidPCM }
-            file.framePosition = AVAudioFramePosition(start)
-            try file.read(into: buffer, frameCount: size)
+            try file.read(into: buffer, start: start, count: size)
             guard buffer.frameLength == size else {
                 throw ScoreMeasurement.Failure.incomplete
             }
@@ -131,6 +132,76 @@ struct ScorePCM {
             }
             return values
         }
+    }
+}
+
+/// Core Audio calls these two read-only callbacks for the lifetime of the
+/// decoder. Its closure retains the owner even after ScoreSnapshot is gone.
+private final class MemoryAudioFile {
+    private let bytes: NSData
+    private let source: AudioFileID
+    private let decoder: ExtAudioFileRef
+    let description: AudioStreamBasicDescription
+    let length: Int64
+
+    init(_ bytes: NSData) throws {
+        self.bytes = bytes
+        let context = Unmanaged.passUnretained(bytes).toOpaque()
+        var handle: AudioFileID?
+        let status = AudioFileOpenWithCallbacks(context, { raw, position, requested, output, actual in
+            let data = Unmanaged<NSData>.fromOpaque(raw).takeUnretainedValue()
+            actual.pointee = 0
+            guard position >= 0 else { return kAudioFilePositionError }
+            guard position < data.length else { return noErr }
+            let n = min(Int(requested), data.length - Int(position))
+            output.copyMemory(from: data.bytes.advanced(by: Int(position)), byteCount: n)
+            actual.pointee = UInt32(n)
+            return noErr
+        }, nil, { raw in
+            Int64(Unmanaged<NSData>.fromOpaque(raw).takeUnretainedValue().length)
+        }, nil, 0, &handle)
+        guard status == noErr, let source = handle else { throw ScoreMeasurement.Failure.invalidPCM }
+        var wrapped: ExtAudioFileRef?
+        guard ExtAudioFileWrapAudioFileID(source, false, &wrapped) == noErr, let decoder = wrapped else {
+            AudioFileClose(source)
+            throw ScoreMeasurement.Failure.invalidPCM
+        }
+        var info = AudioStreamBasicDescription()
+        var frames: Int64 = 0
+        var formatSize = UInt32(MemoryLayout.size(ofValue: info))
+        var lengthSize = UInt32(MemoryLayout.size(ofValue: frames))
+        guard ExtAudioFileGetProperty(decoder, kExtAudioFileProperty_FileDataFormat,
+                                      &formatSize, &info) == noErr,
+              ExtAudioFileGetProperty(decoder, kExtAudioFileProperty_FileLengthFrames,
+                                      &lengthSize, &frames) == noErr else {
+            ExtAudioFileDispose(decoder)
+            AudioFileClose(source)
+            throw ScoreMeasurement.Failure.invalidPCM
+        }
+        self.source = source
+        self.decoder = decoder
+        description = info
+        length = frames
+    }
+
+    deinit {
+        ExtAudioFileDispose(decoder)
+        AudioFileClose(source)
+    }
+
+    func setFormat(_ format: AVAudioFormat) throws {
+        let size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+        guard ExtAudioFileSetProperty(decoder, kExtAudioFileProperty_ClientDataFormat,
+                                      size, format.streamDescription) == noErr
+        else { throw ScoreMeasurement.Failure.invalidPCM }
+    }
+
+    func read(into buffer: AVAudioPCMBuffer, start: Int, count: UInt32) throws {
+        buffer.frameLength = count
+        var frames = count
+        guard ExtAudioFileSeek(decoder, Int64(start)) == noErr,
+              ExtAudioFileRead(decoder, &frames, buffer.mutableAudioBufferList) == noErr,
+              frames == count else { throw ScoreMeasurement.Failure.incomplete }
     }
 }
 

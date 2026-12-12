@@ -456,4 +456,30 @@ extension ScoreMeasurementTests {
         #expect(result.pass && result.bars[0].silent && result.bars[0].pitchCents == nil)
         #expect(result.bars[1].pitchCents == 0)
     }
+
+    @Test func deferredDecodeUsesHashedBytesEvenWithEqualMetadata() throws {
+        try withFiles { _, source, bounce in
+            try write(signal(hz: 330), to: bounce)
+            let snapshot = try ScoreSnapshot(source)
+            let fingerprint = try snapshot.hash()
+            let decoded = try snapshot.decode(candidate: true)
+            let range = 35_000..<36_000
+            let expected = try ScoreSnapshot(source).decode(candidate: true).read(range)
+            let replacement = try Data(contentsOf: bounce)
+            let handle = try FileHandle(forWritingTo: source)
+            try handle.write(contentsOf: replacement)
+            try handle.close()
+            // Model a filesystem whose two stat calls round to the same tick.
+            // Deliberately avoid asking the real clock to detect this change.
+            let changed = try ScoreSnapshot(source)
+            var coarse = changed.binding.original
+            coarse.st_mtimespec = snapshot.binding.original.st_mtimespec
+            coarse.st_ctimespec = snapshot.binding.original.st_ctimespec
+            try snapshot.binding.verify(coarse)
+            #expect(try changed.hash() != fingerprint)
+            #expect(try changed.decode(candidate: true).read(range) != expected)
+            let actual = try decoded.read(range)
+            #expect(actual == expected)
+        }
+    }
 }

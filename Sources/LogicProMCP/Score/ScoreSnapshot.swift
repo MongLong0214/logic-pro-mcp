@@ -2,8 +2,8 @@ import CryptoKit
 import Darwin
 import Foundation
 
-/// Bind hashing and AVAudioFile to the same open file description. Keep the
-/// original name too, since the caller must still be able to find that file.
+/// Pin the exact file bytes once. Descriptor and path checks detect visible
+/// edits, but neither an inode nor its timestamps identify the bytes.
 final class ScoreSnapshot {
     typealias Failure = ScoreMeasurement.Failure
 
@@ -30,6 +30,7 @@ final class ScoreSnapshot {
 
     let binding: Binding
     private let descriptor: Int32
+    private let bytes: NSData
 
     init(_ url: URL) throws {
         let path = url.path
@@ -50,11 +51,34 @@ final class ScoreSnapshot {
             close(fd)
             throw Failure.invalidPCM
         }
+        let identity = Binding(url: url, original: info)
+        do {
+            try identity.verifyPath()
+            bytes = try Self.copyBytes(fd, count: Int(info.st_size))
+            try identity.verifyPath()
+        } catch {
+            close(fd)
+            throw error
+        }
         descriptor = fd
-        binding = Binding(url: url, original: info)
+        binding = identity
     }
 
     deinit { close(descriptor) }
+
+    private static func copyBytes(_ fd: Int32, count: Int) throws -> NSData {
+        guard let memory = malloc(count) else { throw Failure.resource }
+        let snapshot = NSData(bytesNoCopy: memory, length: count, freeWhenDone: true)
+        var offset = 0
+        while offset < count {
+            try Task.checkCancellation()
+            let n = pread(fd, memory.advanced(by: offset), min(count - offset, 1 << 20), off_t(offset))
+            if n < 0 && errno == EINTR { continue }
+            guard n > 0 else { throw Failure.changed }
+            offset += n
+        }
+        return snapshot
+    }
 
     func verify() throws {
         try binding.verifyPath()
@@ -65,23 +89,18 @@ final class ScoreSnapshot {
 
     func decode(candidate: Bool) throws -> ScorePCM {
         try verify()
-        let pcm = try ScorePCM.open(URL(fileURLWithPath: "/dev/fd/\(descriptor)"), candidate: candidate)
+        let pcm = try ScorePCM.open(bytes, candidate: candidate)
         try verify()
         return pcm
     }
 
     func hash() throws -> String {
         var digest = SHA256()
-        var buffer = [UInt8](repeating: 0, count: 65_536)
-        var offset: off_t = 0
-        while offset < binding.original.st_size {
+        for offset in stride(from: 0, to: bytes.length, by: 1 << 20) {
             try Task.checkCancellation()
-            let wanted = min(buffer.count, Int(binding.original.st_size - offset))
-            let n = buffer.withUnsafeMutableBytes { pread(descriptor, $0.baseAddress, wanted, offset) }
-            if n < 0 && errno == EINTR { continue }
-            guard n > 0 else { throw Failure.changed }
-            buffer.withUnsafeBytes { digest.update(bufferPointer: UnsafeRawBufferPointer(rebasing: $0.prefix(n))) }
-            offset += off_t(n)
+            let block = UnsafeRawBufferPointer(start: bytes.bytes.advanced(by: offset),
+                                              count: min(bytes.length - offset, 1 << 20))
+            digest.update(bufferPointer: block)
         }
         try verify()
         return digest.finalize().map { String(format: "%02x", $0) }.joined()
