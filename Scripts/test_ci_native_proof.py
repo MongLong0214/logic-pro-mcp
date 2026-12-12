@@ -19,7 +19,7 @@ def at(minute):
     return f"2026-12-01T00:{minute:02d}:00Z"
 
 
-IMAGE = ["com.apple.logic10", "13.0", "7801", "plist-hash", 1, 2, 3]
+IMAGE = ["com.apple.logic10", "98.7", "65432", "plist-hash", 1, 2, 3]
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml"
 SHARDS = proof.protected_shards(WORKFLOW.read_text())
 
@@ -49,7 +49,7 @@ def fixture(sha, head, base, digest, shards=len(SHARDS)):
         jobs.append(job)
     jobs.append(dict(next(j for j in jobs if j["name"] == "release-build"), run_attempt=2))
     return dict(run=run, previous=previous, jobs=[dict(total_count=len(jobs), jobs=jobs)],
-                artifact={"id": 9, "digest": "sha256:" + digest}, manifest={"logic": {"version": "13.0", "build": "7801"}},
+                artifact={"id": 9, "digest": "sha256:" + digest}, manifest={"logic": {"version": IMAGE[1], "build": IMAGE[2]}},
                 combined=dict(sha=sha, repository=run["repository"], statuses=[status]),
                 statuses=[dict(status, creator=creator), start])
 
@@ -144,7 +144,7 @@ class NativeProof(unittest.TestCase):
             ("statuses.0.id", 999), ("statuses.0.state", "failure"), ("statuses.0.context", "other"),
             ("statuses.0.description", "Native PASS"), ("statuses.0.target_url", "wrong"),
             ("artifact.id", 10), ("artifact.digest", "sha256:" + "1" * 64),
-            ("jobs.0.total_count", 101), ("manifest.logic.version", "13.1"), ("manifest.logic.build", "7900"),
+            ("jobs.0.total_count", 101), ("manifest.logic.version", "98.8"), ("manifest.logic.build", "65433"),
         ):
             with self.subTest(path=path, value=value), self.assertRaises(ValueError):
                 data = copy.deepcopy(self.data)
