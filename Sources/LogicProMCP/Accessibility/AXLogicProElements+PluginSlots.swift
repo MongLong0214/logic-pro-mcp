@@ -1168,6 +1168,33 @@ extension AXLogicProElements {
         )
     }
 
+    /// A native knob may expose its noninteractive inner graphic as another
+    /// AXSlider. Only the matched control's own passive leaf is accounted for.
+    /// An unreadable sibling or a leaf with its own value remains a competitor.
+    private static func isPassiveSliderChild(
+        _ child: AXUIElement, of slider: AXUIElement, runtime: AXHelpers.Runtime
+    ) -> Bool {
+        guard !CFEqual(child, slider),
+              let children = childrenIfRead(slider, runtime: runtime),
+              children.count == 1, CFEqual(children[0], child),
+              case let .success(.some(parent)) = AXHelpers.getAttributeResult(
+                child, kAXParentAttribute as String, runtime: runtime
+              ) as Result<AnyObject?, AXHelpers.AXStatusError>,
+              CFGetTypeID(parent) == AXUIElementGetTypeID(), CFEqual(parent, slider),
+              childrenIfRead(child, runtime: runtime)?.isEmpty == true,
+              let outer = elementFrame(slider, runtime: runtime),
+              let inner = elementFrame(child, runtime: runtime), outer.contains(inner),
+              AXHelpers.isAttributeSettable(slider, kAXValueAttribute as String, runtime: runtime) == true,
+              AXHelpers.isAttributeSettable(child, kAXValueAttribute as String, runtime: runtime) == false,
+              case let .success(actions) = AXHelpers.getActionNamesResult(child, runtime: runtime),
+              actions.isEmpty,
+              case let .failure(status) = AXHelpers.getAttributeResult(
+                child, kAXValueAttribute as String, runtime: runtime
+              ) as Result<AnyObject?, AXHelpers.AXStatusError>,
+              status.raw == AXError.noValue.rawValue else { return false }
+        return true
+    }
+
     private static func pluginWindowSliderMatchResult(
         in window: AXUIElement,
         axDescription: String,
@@ -1183,7 +1210,7 @@ extension AXLogicProElements {
             return .failure(error)
         }
         var matches: [AXUIElement] = []
-        var firstDescriptionReadFailure: AXHelpers.AXStatusError?
+        var unreadable: [(control: AXUIElement, error: AXHelpers.AXStatusError)] = []
         for slider in sliders {
             let description: String?
             switch AXHelpers.getAttributeResult(
@@ -1196,7 +1223,7 @@ extension AXLogicProElements {
             case let .failure(error) where error.isDefinitiveAbsence:
                 description = nil
             case let .failure(error):
-                firstDescriptionReadFailure = firstDescriptionReadFailure ?? error
+                unreadable.append((slider, error))
                 continue
             }
             let trimmed = (description ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1205,7 +1232,11 @@ extension AXLogicProElements {
             }
         }
         if matches.count > 1 { return .success(.ambiguous) }
-        if let firstDescriptionReadFailure { return .failure(firstDescriptionReadFailure) }
+        if let failed = unreadable.first {
+            guard unreadable.count == 1, let owner = matches.first,
+                  isPassiveSliderChild(failed.control, of: owner, runtime: runtime)
+            else { return .failure(failed.error) }
+        }
         if let first = matches.first { return .success(.unique(first)) }
         return .success(.none)
     }

@@ -4659,6 +4659,63 @@ func testSliderInverseReceiptUsesIndependentStateNotAttemptStatus(_ state: Strin
 
 // MARK: - State C: slider not found → param_control_not_found
 
+@Test(arguments: ["passive", "value", "settable", "action", "actionFailure", "unreadable",
+                  "wrongParent", "sibling", "secondChild", "outside", "secondLabel"])
+func testIssue862OnlyAProvenPassiveSliderChildCanBeExcluded(_ shape: String) async throws {
+    let f = LiveFixture(beforeValue: 51)
+    let b = f.builder, parent = b.element(1005), child = b.element(32_105)
+    let observedFailure = MutableBox(false)
+    b.setRole(child, kAXSliderRole as String)
+    b.setAttribute(parent, kAXPositionAttribute as String, axPoint(20, 20))
+    b.setAttribute(parent, kAXSizeAttribute as String, axSize(100, 100))
+    b.setAttribute(child, kAXPositionAttribute as String, axPoint(shape == "outside" ? 110 : 40, 40))
+    b.setAttribute(child, kAXSizeAttribute as String, axSize(60, 60))
+    b.setAttributeSettable(parent, kAXValueAttribute as String, true)
+    b.setAttributeSettable(child, kAXValueAttribute as String, shape == "settable")
+    b.setChildren(parent, [child])
+    if shape == "action" { b.setActionNames(child, [kAXIncrementAction as String]) }
+    if shape == "wrongParent" { b.setAttribute(child, kAXParentAttribute as String, b.element(1004)) }
+    if shape == "secondChild" {
+        let peer = b.element(32_106)
+        b.setRole(peer, kAXStaticTextRole as String)
+        b.setChildren(parent, [child, peer])
+    }
+    if shape == "sibling" {
+        let window = b.element(1004)
+        b.setChildren(parent, [])
+        b.setChildren(window, f.runtime.ax.children(window) + [child])
+    }
+    let runtime = parameterReadRuntime(f, actionNamesRead: { element in
+        guard shape == "actionFailure", CFEqual(element, child) else { return nil }
+        return .failure(.init(raw: AXError.cannotComplete.rawValue))
+    }, attributeRead: { element, attribute in
+        guard CFEqual(element, child) else { return nil }
+        if attribute == kAXDescriptionAttribute as String {
+            if shape == "secondLabel" { return .success("Threshold" as NSString) }
+            observedFailure.value = true
+            return .failure(.init(raw: AXError.failure.rawValue))
+        }
+        if attribute == kAXValueAttribute as String {
+            if shape == "value" { return .success(NSNumber(value: 51)) }
+            let status = shape == "unreadable" ? AXError.cannotComplete : AXError.noValue
+            return .failure(.init(raw: status.rawValue))
+        }
+        return nil
+    })
+    let result = await runLive(fixture: f, params: thresholdParams(), runtime: runtime)
+    if shape != "secondLabel" { #expect(observedFailure.value) }
+    let writes = f.axActions.value.filter { $0.name == kAXValueAttribute as String }.map(\.element)
+    if shape == "passive" {
+        #expect(result["state"] as? String == "A")
+        #expect(writes == [b.elementID(parent)])
+        #expect(f.currentSliderValue == 60)
+    } else {
+        #expect(result["state"] as? String == "C")
+        #expect(writes.isEmpty)
+        #expect(f.currentSliderValue == 51)
+    }
+}
+
 @Test func testMatchingSliderDescriptionCannotExcludeAnUnreadableCompetitor() async throws {
     let descriptionStatuses = MutableBox<[Int: AXHelpers.AXStatusError]>([:])
     let fixture = LiveFixture(
