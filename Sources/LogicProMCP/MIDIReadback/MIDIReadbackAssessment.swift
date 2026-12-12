@@ -144,6 +144,7 @@ private func evaluate(_ e: EventListReadbackEvidence) -> AssessmentOutcome {
         return .incomplete(.wrongRegion)
     }
 
+    guard let origin = observed.startTick else { return .incomplete(.timingUnproven) }
     guard e.ppq > 0 else {
         return .incomplete(.invalidPPQ)
     }
@@ -217,7 +218,7 @@ private func evaluate(_ e: EventListReadbackEvidence) -> AssessmentOutcome {
         guard let row = e.harvest.passA[key] else {
             return .incomplete(.harvestNotContiguous)
         }
-        switch parseNote(row: row, roles: roles, regionStartTick: observed.startTick) {
+        switch parseNote(row: row, roles: roles, regionStartTick: origin) {
         case let .some(note):
             parsed.append(note)
         case .none:

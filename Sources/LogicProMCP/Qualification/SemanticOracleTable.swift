@@ -1800,9 +1800,8 @@ enum SemanticOracleTable {
             && responseDestinations == readbackDestinations
     }
 
-    // SelectedRegionEventListReader.responseJSON intentionally reports only a stable Arrange
-    // selection plus unbound raw Event List observations. This validates that partial protocol;
-    // it must never turn those same-host observations into independent semantic credit.
+    // Both scoped and unbound raw reads are partial. A reference issued by this same
+    // observation does not supply independent semantic credit.
     static let midiReadSelectedRegionEvents = OperationOracle(
         custom: .midiReadSelectedRegionEvents,
         reason: "The State-B response contains nested region identity and per-cell union shapes, plus an end_bar >= start_bar relationship that flat constraints cannot express. This validates the partial observation protocol only.",
@@ -1835,14 +1834,14 @@ enum SemanticOracleTable {
               exactBoolean(object["success"], true),
               exactBoolean(object["verified"], false),
               object["state"] as? String == "B",
-              object["reason"] as? String == "identity_timing_and_traversal_unproven",
-              object["scope"] as? String == "selected_region_and_unbound_event_list_observation",
               nonEmptyString(object["event_list_item_count_text"]) != nil,
               nonEmptyString(object["event_list_region_path"]) != nil,
               exactBoolean(object["observed_rows_content_stable"], true),
-              exactBoolean(object["event_list_owner_proven"], false),
               exactBoolean(object["canonical_notes_complete"], false),
-              exactBoolean(object["write_attempted"], false),
+              let attempted = object["write_attempted"] as? Bool,
+              exactBoolean(object["write_attempted"], attempted),
+              exactBoolean(object["row_selection_write_attempted"], attempted),
+              exactBoolean(object["row_selection_restored"], true),
               object["region"] == nil,
               let region = object["selected_region_observation"] as? [String: Any],
               nonEmptyString(region["name"]) != nil,
@@ -1854,6 +1853,22 @@ enum SemanticOracleTable {
               let headers = object["live_header_titles"] as? [String],
               headers.allSatisfy({ nonEmptyString($0) != nil })
         else { return false }
+
+        if exactBoolean(object["event_list_owner_proven"], true) {
+            guard object["scope"] as? String == "selected_region_event_list_observation",
+                  object["reason"] as? String == "timing_and_traversal_unproven",
+                  object["region_ref_scope"] as? String == "observation_only",
+                  let reference = object["region_ref"] as? String, reference.hasPrefix("rgn_"),
+                  UUID(uuidString: String(reference.dropFirst(4))) != nil,
+                  region["kind"] as? String == "midi",
+                  region["name"] as? String == object["event_list_region_path"] as? String
+            else { return false }
+        } else {
+            guard !attempted, exactBoolean(object["event_list_owner_proven"], false),
+                  object["reason"] as? String == "identity_timing_and_traversal_unproven",
+                  object["scope"] as? String == "selected_region_and_unbound_event_list_observation",
+                  object["region_ref"] == nil, object["region_ref_scope"] == nil else { return false }
+        }
 
         let allowedCellKeys: Set<String> = [
             "slider_value", "value_description", "group_slider_values",

@@ -241,6 +241,16 @@ extension AccessibilityChannel {
             ))
         }
 
+        return enumerateRegionItems(
+            in: window, content: content, requiringCompleteTraversal: requiringCompleteTraversal, runtime: runtime
+        )
+    }
+
+    /// An owner-bound observation must enumerate the exact workspace its uniqueness check retained.
+    static func enumerateRegionItems(
+        in window: AXUIElement, content: AXUIElement, requiringCompleteTraversal: Bool,
+        runtime: AXLogicProElements.Runtime
+    ) -> Result<RegionEnumerationResult, RegionEnumerationError> {
         // #1728 review: a population claim reads the rail with the status-preserving reader bound
         // to this window. The best-effort reader drops a row whose role read failed (a collapsed
         // stack header, say) and the stack check would then pass on the rows that survived.
@@ -408,7 +418,7 @@ extension AccessibilityChannel {
     static func selectedRegionObservation(
         runtime: AXLogicProElements.Runtime = .production
     ) -> SelectedRegionEventListReader.SelectionObservation? {
-        guard case .success(let result) = enumerateRegionItems(runtime: runtime) else {
+        guard case .success(let result) = enumerateRegionItems(runtime: runtime, requiringCompleteTraversal: true) else {
             return nil
         }
         return selectedRegionObservation(from: result, runtime: runtime.ax)
@@ -424,23 +434,23 @@ extension AccessibilityChannel {
                 entry.item, kAXSelectedAttribute, runtime: runtime
             )
             switch read {
-            case .success(.some(let flag)) where flag.boolValue:
+            case .success(.some(let flag)) where flag == 1:
                 selected.append(.init(
                     name: entry.info.name,
                     trackIndex: entry.info.trackIndex,
                     startBar: entry.info.startBar,
                     endBar: entry.info.endBar,
-                    kind: entry.info.kind
+                    // The editable display name remains useful for inventory search,
+                    // but cannot supply the type of a selected MIDI target.
+                    kind: classifyRegionKind(name: "", help: entry.info.rawHelp ?? "")
                 ))
-            case .success:
+            case .success(.some(let flag)) where flag == 0:
                 continue
-            case .failure(let error) where error.isDefinitiveAbsence:
-                continue
-            case .failure:
+            default:
                 return nil
             }
         }
-        return .init(scopeComplete: result.coversWholeArrangement, selected: selected)
+        return .init(scopeComplete: result.coversWholePopulation, selected: selected)
     }
 
     /// Currently selected region (AXLayoutItem with AXSelected=true) inside

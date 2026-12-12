@@ -22,8 +22,8 @@ enum SelectedRegionEventListReader {
     }
 
     struct PartialRead: Equatable, Sendable {
-        /// The stable Arrange selection observed before and after collection. This is deliberately
-        /// not named `region`: the current Event List pane's owner is still unproven.
+        /// A raw observation is distinct from a resolved region with known canonical timing.
+        fileprivate var binding: RegistryResolvedIdentityProof?
         let selectedRegionObservation: RegionIdentity
         let rawRows: [RawEventRow]
         let liveHeaderTitles: [String]
@@ -72,6 +72,8 @@ enum SelectedRegionEventListReader {
         case noRegionSelected
         case selectedRegionCount(Int)
         case selectionChanged
+        case regionBindingUnavailable
+        case eventListContextChanged
         case eventRowsChanged
         case eventListObservationUnavailable
     }
@@ -85,15 +87,16 @@ enum SelectedRegionEventListReader {
     static func readProduction(
         runtime: AXLogicProElements.Runtime = .production
     ) throws -> PartialRead {
-        try read(
-            selection: {
-                guard let observation = AccessibilityChannel.selectedRegionObservation(runtime: runtime) else {
-                    throw Refusal.selectionUnreadable
-                }
-                return observation
-            },
-            collectAttempt: { EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime) }
-        )
+        let observation = try SelectedMIDIRegion.read(runtime: runtime)
+        var result = observation.read
+        result.binding = observation.binding
+        return result
+    }
+
+    static func collect(
+        target: SelectedMIDIRegion?, runtime: AXLogicProElements.Runtime
+    ) -> EventListReadbackCollector.PartialProbeAttempt {
+        EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime, target: target)
     }
 
     static func read(
@@ -175,7 +178,8 @@ enum SelectedRegionEventListReader {
             observation = try attempt.result.get()
         } catch {
             throw ReadAttemptFailure(
-                refusal: .eventListObservationUnavailable,
+                refusal: (error as? EventListProbeRefusal) == .contextChanged
+                    ? .eventListContextChanged : .eventListObservationUnavailable,
                 rowSelectionWriteAttempted: attempt.rowSelectionWriteAttempted,
                 rowSelectionRestored: attempt.rowSelectionRestored
             )
@@ -217,7 +221,7 @@ enum SelectedRegionEventListReader {
                 output[entry.key.id] = cell
             }
         }
-        return HonestContract.jsonString([
+        var response: [String: Any] = [
             "success": true,
             "verified": false,
             "state": "B",
@@ -240,7 +244,15 @@ enum SelectedRegionEventListReader {
             "write_attempted": result.writeAttempted,
             "row_selection_write_attempted": result.rowSelectionWriteAttempted,
             "row_selection_restored": result.rowSelectionRestored,
-        ])
+        ]
+        if let binding = result.binding {
+            response["scope"] = "selected_region_event_list_observation"
+            response["reason"] = "timing_and_traversal_unproven"
+            response["event_list_owner_proven"] = true
+            response["region_ref"] = binding.boundRegion.targetRef.rawValue
+            response["region_ref_scope"] = "observation_only"
+        }
+        return HonestContract.jsonString(response)
     }
 
     static func refusalJSON(_ error: Error) -> String {
@@ -258,6 +270,10 @@ enum SelectedRegionEventListReader {
             reason = "selected_region_count_not_one"
         case Refusal.selectionChanged:
             reason = "selection_changed_during_collection"
+        case Refusal.regionBindingUnavailable:
+            reason = "selected_region_binding_unavailable"
+        case Refusal.eventListContextChanged:
+            reason = "event_list_context_changed"
         case Refusal.eventRowsChanged:
             reason = "event_rows_changed_during_collection"
         case Refusal.eventListObservationUnavailable:
