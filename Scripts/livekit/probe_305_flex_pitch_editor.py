@@ -9,12 +9,13 @@ import collections
 import ctypes
 import json
 import pathlib
+import re
 import sys
 import urllib.parse
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "verify"))
 from live import cfbridge as cb
-from logic_live_ax import matches
+from logic_live_ax import label, matches
 
 FILE_SCHEME = "file"
 Node = collections.namedtuple("Node", "item role status children attributes")
@@ -35,6 +36,16 @@ def project_url(text, path):
     parsed = urllib.parse.urlsplit(text or "")
     return (parsed.scheme == FILE_SCHEME and parsed.netloc in ("", "localhost") and not parsed.query
             and not parsed.fragment and urllib.parse.unquote(parsed.path).rstrip("/") == str(path))
+
+
+def has_position(sentence):
+    # This Korean fixture reports whole bars or bars and beats. Require
+    # both endpoints and the complete measured sentence, including its end.
+    endpoint = r"[0-9]+\s+마디\s+(?:[0-9]+\s+비트\s+)?"
+    for template in label("regionBarsSentence")[1]:
+        if template.count("%@") == 2 and re.fullmatch(re.escape(template).replace("%@", endpoint), sentence):
+            return True
+    return False
 
 
 def children_result(result):
@@ -121,13 +132,18 @@ def observe(ax, project, region_name):
 
         def region(entries, scope=None):
             candidates = []
+            lane_labels = {}
             for path, node in entries.items():
                 if node.role != "AXLayoutItem" or len(path) < 2:
                     continue
                 if scope is not None and path[:-2] != scope:
                     continue
                 lane = entries[path[:-1]]
-                if lane.role != "AXLayoutArea" or value(lane.item, "AXDescription") != label:
+                if lane.role != "AXLayoutArea":
+                    continue
+                if lane.item not in lane_labels:
+                    lane_labels[lane.item] = value(lane.item, "AXDescription")
+                if lane_labels[lane.item] != label:
                     continue
                 if value(node.item, "AXDescription") != region_name or value(node.item, "AXSelected") is not True:
                     continue
@@ -142,7 +158,8 @@ def observe(ax, project, region_name):
 
         _, source, source_position = region(tracks, contents)
         path, clip, editor_position = region(tree)
-        require(source_position and source_position == editor_position, "Missing or conflicting region positions")
+        require(has_position(source_position) and source_position == editor_position,
+                "Missing or conflicting region positions")
         popups = ((n.item, value(n.item, "AXValue")) for n in tree.values() if n.role == "AXPopUpButton")
         mode, mode_value = only(((e, v) for e, v in popups if v == "Flex Pitch"), "Flex Pitch mode")
         show = only((n.item for n in tree.values() if n.role == "AXCheckBox"

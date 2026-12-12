@@ -1,7 +1,7 @@
 import pathlib
 import unittest
 from collections import Counter
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import probe_305_flex_pitch_editor as probe
 
@@ -39,8 +39,19 @@ class Fixture:
         self.pass_number = 0
         self.reads = Counter()
         self.swap = False
+        self.swap_attributes = False
         self.editor_selected = True
         self.start = 12
+        self.help_override = None
+        self.ax = Mock()
+        self.cf = Mock()
+        self.ax.AXUIElementCopyAttributeNames.side_effect = self.copy_names
+
+    def copy_names(self, item, pointer):
+        # The bridge converts this synthetic reference to one of two attribute sets.
+        special = "left" if self.swap_attributes and self.pass_number == 2 else "right"
+        pointer._obj.value = 2 if self.swap_attributes and item == special else 1
+        return 0
 
     @staticmethod
     def same(a, b):
@@ -58,7 +69,7 @@ class Fixture:
         if item == "edit_window":
             self.pass_number += 1
         empty = "left" if self.swap and self.pass_number == 2 else "right"
-        if item == empty:
+        if self.swap and item == empty:
             return {"status": -25212, "elements": None}
         return {"status": 0, "elements": self.nodes.get(item, [])}
 
@@ -70,7 +81,7 @@ class Fixture:
         names = dict(rail="트랙 헤더", contents="트랙 콘텐츠", h1="track-one", lane="track-one",
                      detail="track-one", clip=self.name, source=self.name, strip=self.name, twin=self.name)
         start = 12 if item == "source" else self.start
-        help_text = f"리전은 {start} 마디 에서 시작하여 13 마디 에서 끝납니다., 오디오 리전."
+        help_text = self.help_override or f"리전은 {start} 마디 에서 시작하여 13 마디 에서 끝납니다., 오디오 리전."
         data = {"AXRole": roles.get(item, "AXLayoutItem"), "AXDescription": names.get(item, item),
                 "AXDocument": self.project.as_uri(), "AXMain": item == "edit_window",
                 "AXSelected": True if item == "source" else self.editor_selected,
@@ -84,7 +95,8 @@ class EditorTests(unittest.TestCase):
         self.ax = Fixture()
 
     def capture(self):
-        with patch.object(probe, "attribute_names", return_value=["AXRole"]):
+        names = {1: ["AXRole"], 2: ["AXRole", "AXHelp"]}
+        with patch.object(probe.cb, "to_python", side_effect=names.__getitem__):
             return probe.observe(self.ax, self.ax.project, self.ax.name)
 
     def test_same_named_mixer_strip_does_not_hide_the_region(self):
@@ -125,6 +137,40 @@ class EditorTests(unittest.TestCase):
     def test_different_region_positions(self):
         self.ax.start = 8
         with self.assertRaises(RuntimeError):
+            self.capture()
+
+    def test_unstable_lane_must_not_hide_a_selected_twin(self):
+        for lane in ("lane", "detail"):
+            with self.subTest(lane=lane):
+                self.ax = Fixture()
+                self.ax.nodes[lane].append("twin")
+                original = self.ax.value
+
+                def read(item, key):
+                    result = original(item, key)
+                    if item == lane and key == "AXDescription" and self.ax.reads[item, key] % 2 == 0:
+                        return {"status": -25212, "value": None}
+                    return result
+
+                self.ax.value = read
+                with self.assertRaisesRegex(RuntimeError, "found 2"):
+                    self.capture()
+                self.assertEqual(self.ax.reads[lane, "AXDescription"], 1)
+
+    def test_equal_prefixes_without_a_position_are_rejected(self):
+        for prefix in ("선택됨", "리전은 12 마디 에서 시작하여", "리전은 여기에서 시작하여 거기에서 끝납니다."):
+            with self.subTest(prefix=prefix):
+                self.ax.help_override = prefix + ", 오디오 리전."
+                with self.assertRaises(RuntimeError):
+                    self.capture()
+
+    def test_measured_bar_and_beat_format(self):
+        self.ax.help_override = "리전은 12 마디 에서 시작하여 13 마디 3 비트 에서 끝납니다., 오디오 리전."
+        self.assertTrue(self.capture()["editor"]["matching_position_text"])
+
+    def test_swapped_attribute_sets_with_equal_totals(self):
+        self.ax.swap_attributes = True
+        with self.assertRaisesRegex(RuntimeError, "Changing editor"):
             self.capture()
 
     def test_duplicate_selected_editor_regions(self):
