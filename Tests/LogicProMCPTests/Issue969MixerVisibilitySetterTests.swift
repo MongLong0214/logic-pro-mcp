@@ -654,6 +654,42 @@ struct Issue969MixerVisibilitySetterTests {
         #expect(fixture.events.isEmpty, "repeating the desired state sends no AX events")
     }
 
+    @Test(arguments: [true, false])
+    func mixerDiscoveryDoesNotMoveTracksFocusToARegion(showing: Bool) async throws {
+        let fixture = Fixture(showing: showing)
+        let tracks = fixture.builder.element(969_500)
+        let area = fixture.builder.element(969_501)
+        let region = fixture.builder.element(969_502)
+        let name = fixture.builder.element(969_503)
+        let handles = (504...506).map { fixture.builder.element(969_000 + $0) }
+        fixture.builder.setRole(tracks, kAXGroupRole as String)
+        fixture.builder.setRole(area, kAXLayoutAreaRole as String)
+        fixture.builder.setRole(region, kAXLayoutItemRole as String)
+        fixture.builder.setRole(name, kAXTextFieldRole as String)
+        for handle in handles {
+            fixture.builder.setRole(handle, kAXHandleRole as String)
+            fixture.builder.setChildren(handle, [])
+        }
+        fixture.builder.setChildren(name, [])
+        fixture.builder.setChildren(region, [name] + handles)
+        fixture.builder.setChildren(area, [region])
+        fixture.builder.setChildren(tracks, [area])
+        fixture.extraWindowChildren = [tracks]
+        fixture.updateVisibility()
+        fixture.builder.setAttribute(fixture.app, kAXFocusedUIElementAttribute as String, tracks)
+        fixture.attributeReadObserver = { [fixture] element, attribute in
+            if CFEqual(element, region), attribute == kAXHelpAttribute as String {
+                fixture.builder.setAttribute(fixture.app, kAXFocusedUIElementAttribute as String, region)
+            }
+        }
+
+        let body = try await set(fixture, visible: !showing)
+        #expect(body["state"] as? String == "A")
+        let after = try #require(body["after_visible"] as? Bool)
+        if showing { #expect(!after) } else { #expect(after) }
+        #expect(fixture.events == ["open_view", showing ? "hide_mixer" : "show_mixer"])
+    }
+
     @Test("the own dynamic Mixer action keeps its shipped French direction", arguments: [false, true])
     func frenchMixerDirectionsReachTheRegisteredSetter(desired: Bool) async throws {
         let fixture = Fixture(showing: !desired)

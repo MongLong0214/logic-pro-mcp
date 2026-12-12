@@ -712,10 +712,12 @@ extension AXLogicProElements {
         // candidate identity, children and traversal bounds remain strict.
         // A completely observed forest of leaf controls (including a slider's
         // leaf readout/knob) contains no eligible Mixer container or strip.
+        // Reading a region's Help can move focus from Tracks to that region.
+        // Its resize and loop handles qualify only when observed as leaves.
         // Legacy IDs, unknown reads, other roles and deeper subtrees retain Help.
         let controlRoles = [kAXRadioButtonRole, kAXSplitterRole, kAXDisclosureTriangleRole,
                             kAXCheckBoxRole, kAXButtonRole, kAXSliderRole,
-                            kAXTextFieldRole, kAXStaticTextRole, kAXValueIndicatorRole] as [String]
+                            kAXTextFieldRole, kAXStaticTextRole, kAXValueIndicatorRole, kAXHandleRole] as [String]
         let scalarLeafRoles = [kAXValueIndicatorRole, kAXSliderRole, kAXStaticTextRole] as [String]
         var hasOnlyControlLeaves = false
         if requiresCompleteAbsence, !sawIncompleteAbsence, !canBeEmptyLegacyMixer, depth < maximumDepth,
