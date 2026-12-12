@@ -5295,6 +5295,85 @@ func testIssue299CompressorCircuitUncertainCurrentValueRemainsUnknown(_ kind: St
     #expect(!fixture.axActions.value.contains { (299_701...299_702).contains($0.element) })
 }
 
+// 2026-12-12 en: a Controls read that lost target custody returned
+// window_identity_unresolved with its own editor still open; the next reads
+// then bound that stale editor. The read closes only the editor it opened.
+@Test func testControlsReadClosesItsOwnEditorWhenTargetIdentityIsLost() async throws {
+    let fixture = LiveFixture(
+        pluginWindowPresent: false,
+        openWindowOnSlotPress: true,
+        controlsViewRowLabel: "Circuit Type",
+        controlsViewInitiallySelected: true,
+        viewSettleDelay: 0
+    )
+    let b = fixture.builder
+    b.setAttribute(b.element(1001), kAXDocumentAttribute as String, URL(fileURLWithPath: expectedPath).absoluteString)
+    let popup = b.element(299_701)
+    b.setRole(popup, kAXPopUpButtonRole as String)
+    b.setAttribute(popup, kAXValueAttribute as String, "Platinum Digital")
+    b.setChildren(b.element(100_905), [b.element(100_907), popup])
+    let runtime = parameterReadRuntime(fixture, attributeRead: { element, attribute in
+        if CFEqual(element, popup), attribute == kAXValueAttribute as String {
+            // The insert changes identity while the read samples the row.
+            b.setAttribute(b.element(1306), kAXDescriptionAttribute as String, "Noise Gate")
+        }
+        return nil
+    })
+    let result = await AccessibilityChannel.defaultGetParamVerified(
+        params: parameterReadParams("circuit_type"), runtime: runtime)
+    let object = try #require(sharedJSONObject(result.message))
+    #expect(object["state"] as? String == "C", "\(object)")
+    #expect(object["error"] as? String == "window_identity_unresolved")
+    #expect(object["observed_raw"] == nil)
+    #expect(try #require(object["editor_closed"] as? Bool), "\(object)")
+    #expect(fixture.pluginCloseControlPressCount.value == 1)
+    let remaining = try #require(b.attributeValue(fixture.app, kAXWindowsAttribute as String) as? [AXUIElement])
+    #expect(!remaining.contains { CFEqual($0, b.element(1004)) })
+}
+
+@Test func testControlsReadWithUnreadableTableIsStateBWithoutValue() async throws {
+    let fixture = compressorCircuitReadFixture(controls: true)
+    let b = fixture.builder
+    let runtime = parameterReadRuntime(fixture, attributeRead: { element, attribute in
+        guard CFEqual(element, b.element(100_903)),
+              attribute == kAXRowsAttribute as String || attribute == kAXChildrenAttribute as String else { return nil }
+        return .failure(AXHelpers.AXStatusError(raw: AXError.cannotComplete.rawValue))
+    })
+    let result = await AccessibilityChannel.defaultGetParamVerified(
+        params: parameterReadParams("circuit_type"), runtime: runtime)
+    let object = try #require(sharedJSONObject(result.message))
+    #expect(object["state"] as? String == "B", "\(object)")
+    #expect(object["parameter_read_status"] as? String == "unreadable")
+    #expect(object["observed_raw"] == nil)
+    #expect(object["observed_display"] == nil)
+    #expect(!fixture.axActions.value.contains { $0.element == 299_701 })
+}
+
+@Test func testControlsReadRefusesAMalformedSecondRowBearingTheSameLabel() async throws {
+    let fixture = compressorCircuitReadFixture(controls: true)
+    let b = fixture.builder
+    let row = b.element(299_710), cell = b.element(299_711)
+    let first = b.element(299_712), second = b.element(299_713)
+    b.setRole(row, kAXRowRole as String)
+    b.setRole(cell, kAXCellRole as String)
+    for (label, value) in [(first, "Circuit Type"), (second, "Other")] {
+        b.setRole(label, kAXStaticTextRole as String)
+        b.setAttribute(label, kAXValueAttribute as String, value)
+    }
+    b.setChildren(cell, [first, second])
+    b.setChildren(row, [cell])
+    let rows = [b.element(100_904), row]
+    b.setChildren(b.element(100_903), rows)
+    b.setAttribute(b.element(100_903), kAXRowsAttribute as String, rows)
+    let result = await AccessibilityChannel.defaultGetParamVerified(
+        params: parameterReadParams("circuit_type"), runtime: parameterReadRuntime(fixture))
+    let object = try #require(sharedJSONObject(result.message))
+    #expect(object["state"] as? String == "B", "\(object)")
+    #expect(object["parameter_read_status"] as? String == "rowLabelAmbiguous")
+    #expect(object["observed_raw"] == nil)
+    #expect(object["observed_display"] == nil)
+}
+
 // #1396: measured Gain Controls view has a display-bearing slider, a raw-only
 // sibling slider and its value indicator. Boolean rows contain two named radio
 // buttons. These reads must not borrow the writer's single-control authority.
@@ -7265,6 +7344,14 @@ func testIssue955ReadDoesNotCloseAnEditorAfterOwnershipEnds(_ changed: String) a
     let object = try #require(sharedJSONObject(result.message))
     #expect(object["state"] as? String == "C")
     #expect(object["observed_raw"] == nil)
+    if changed != "editor" {
+        // The read's own editor still shows this track and plug-in: close it
+        // so it cannot be bound by the next read.
+        #expect(try #require(object["editor_closed"] as? Bool), "\(object)")
+        #expect(fixture.pluginCloseControlPressCount.value == 1)
+        return
+    }
+    #expect(!(try #require(object["editor_closed"] as? Bool)))
     #expect(!(try #require(object["editor_close_attempted"] as? Bool)))
     #expect(!(try #require(object["editor_close_observed"] as? Bool)))
     #expect(try #require(object["editor_cleanup_unobserved"] as? Bool))
