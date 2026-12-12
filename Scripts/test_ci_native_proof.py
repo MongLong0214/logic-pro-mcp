@@ -479,6 +479,8 @@ git() {
         write(self.root, {"run": alternate["run"], "previous": alternate["previous"],
                           "jobpage": alternate["jobs"][0], "combined": alternate["combined"],
                           "statuses": alternate["statuses"],
+                          "published": [dict(alternate["statuses"][0], target_url=target, id=41,
+                                             description=f"Native PASS a=2 id=9 d={alternate_digest}")],
                           "artifacts": {"artifacts": [dict(alternate["artifact"], name="release-runtime-7-1",
                                                            expired=False)]}})
         self.assertEqual(invoke(merge=other).returncode, 76)
