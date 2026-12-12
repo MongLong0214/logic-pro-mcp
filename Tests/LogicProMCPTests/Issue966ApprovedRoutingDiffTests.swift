@@ -23,6 +23,9 @@ struct Issue966ApprovedRoutingDiffTests {
         ]
         let references = requestedReferences ?? [source, other]
         precondition(tracks.count == references.count)
+        let issued: [TargetReference?] = zip(tracks, references).map { row, reference in
+            TrackReferenceIssuance.isEligible(row) ? reference : nil
+        }
         let boundary = StateCache.CaptureBoundary(versions: [
             .tracks: StateCache.SectionVersion(projectEpoch: 3, sectionRevision: 7),
             .mixer: StateCache.SectionVersion(projectEpoch: 3, sectionRevision: 2),
@@ -35,8 +38,8 @@ struct Issue966ApprovedRoutingDiffTests {
             tracksFetchedAt: now.addingTimeInterval(-1), channelStrips: [], mixerFetchedAt: now.addingTimeInterval(-1),
             fileTrackCount: tracks.count, projectFileNotBound: false, requestedProjectMatches: nil,
             referencesEnabled: true, targetSnapshot: TargetRegistrySnapshot(projectEpoch: 3, topologyGeneration: 0),
-            issued: IssuedTrackReferences(byRow: references,
-                byTrackIndex: Dictionary(uniqueKeysWithValues: zip(tracks.map(\.id), references)),
+            issued: IssuedTrackReferences(byRow: issued,
+                byTrackIndex: Dictionary(uniqueKeysWithValues: zip(tracks.map(\.id), issued)).compactMapValues { $0 },
                 ambiguousTrackIndices: []),
             projectIssuance: .issued(project), beganAt: now.addingTimeInterval(-0.01), endedAt: now,
             captureID: "proposal_fixture"
@@ -465,6 +468,51 @@ struct Issue966ApprovedRoutingDiffTests {
         #expect(repeated["steps"] == body["steps"])
     }
 
+    @Test(arguments: ["unreadable", "genuine", "inspector", "placeholder"])
+    func sortBlockersRequireObservedEvidence(_ scenario: String) throws {
+        let inspector = scenario == "inspector"
+        let name = inspector ? "Volume:" : "Untitled"
+        var rows = [TrackState(id: 0, name: name, type: .audio),
+                    TrackState(id: 1, name: name, type: .audio)]
+        var references = [source, other]
+        switch scenario {
+        case "unreadable":
+            rows[1].liveIdentityBacked = false
+            rows[1].isStackHeader = true
+        case "placeholder":
+            rows[1].placeholder = true
+        case "inspector":
+            rows[0].isStackHeader = true
+            rows.append(TrackState(id: 2, name: "Pan:", type: .audio))
+            references.append(TargetReference(rawValue: "trk_inspector"))
+        default: break
+        }
+        let presentation: Value = .object(["sort": .object([
+            "criterion": .string("track_name"),
+            "expected_order": .array([.string(source.rawValue)]),
+            "inverse_criterion": .string("creation_date"),
+        ])])
+        let body = try plan(graph(), policyExtras: ["presentation": presentation],
+                            captureOverride: capture(tracks: rows, references: references))
+        let steps = try #require(body["steps"]?.arrayValue)
+        let sort = try #require(steps.first { $0.objectValue?["kind"] == .string("track_sort") }?.objectValue)
+        let blockers = try #require(sort["blocked_reasons"]?.arrayValue)
+        if scenario == "genuine" {
+            #expect(blockers.contains(.string("sort_requires_unique_names")))
+        } else {
+            #expect(!blockers.contains(.string("sort_requires_unique_names")))
+        }
+        if scenario == "unreadable" {
+            #expect(blockers.contains(.string("sort_track_references_unavailable")))
+            #expect(blockers.contains(.string("sort_requires_flat_tracks")))
+        } else {
+            #expect(!blockers.contains(.string("sort_requires_flat_tracks")))
+        }
+        if inspector {
+            #expect(sort["before"]?.objectValue?["order"] == .array([]))
+        }
+    }
+
     /// This is the representable routing/track census of the shared #971 F1 fixture, not
     /// hidden/stack/shared-strip native evidence or F1 delivery.
     @Test func sharedF1RoutingAndTrackManifestRetainsEveryBlockedEffectAndNewObject() throws {
@@ -652,6 +700,7 @@ struct Issue966ApprovedRoutingDiffTests {
             .string("sort_coupled_footprint_unavailable"),
             .string("sort_locale_measurement_unavailable"),
             .string("sort_preservation_adapter_unavailable"),
+            .string("sort_requires_unique_names"),
             .string("track_population_incomplete"),
             .string("transport_state_unobserved"),
         ]))
