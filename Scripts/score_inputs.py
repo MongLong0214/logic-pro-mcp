@@ -160,6 +160,7 @@ def validate(folder, *, mix="mix.wav", exclude_vocals=(), instrumental_mix=False
         initial = _stamp(os.fstat(directory))
         files = _inventory(directory)
         names = sorted(files)
+        require(len({stamp[:2] for stamp in files.values()}) == len(files), "duplicate_input")
         require(len({unicodedata.normalize("NFC", n).casefold() for n in names}) == len(names),
                 "duplicate_input")
         require(mix in files, "missing_mix")

@@ -163,6 +163,12 @@ class Inputs(unittest.TestCase):
         self.bass.write_bytes(audio(size=8, floating=True, peak=.5 + 2**-40))
         self.assertEqual(len(inputs.validate(self.root)["parts"]), 1)
 
+    def test_one_file_cannot_have_two_roles_even_for_an_instrumental_master(self):
+        import os
+        self.bass.unlink()
+        os.link(self.mix, self.bass)
+        self.check("duplicate_input", instrumental_mix=True)
+
     def test_cli_exposes_counts_and_a_digest_without_filenames(self):
         def call():
             return subprocess.run([sys.executable, "-B", "-m", "Scripts.score_inputs", str(self.root)],
