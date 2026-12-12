@@ -195,14 +195,14 @@ def menu_bar_scores(menu_bar, locales, labels_mod):
 def resolve_locale(census, requested, labels_mod):
     """`(locale, why)`; `locale` is None when the census does not prove the requested one.
 
-    The probe's own answer is honoured when it gives one, and must equal the request. When it says
-    `unknown` (six of the ten) the menu bar is scored against every supported locale's corpus and the
-    request must be the UNIQUE best, with at least three titles matched -- a tie, or a weak match, is
+    A previously filed census carries the locale it proved. For a new capture every menu bar
+    is scored against every supported locale's corpus. The request must be the UNIQUE best,
+    with at least three titles matched. A tie or a weak match is
     an inconclusive reading and refuses.
     """
     said = (census.get("host") or {}).get("locale")
     if said and said != "unknown":
-        return (requested, "the probe named it from the Edit menu") if said == requested else (
+        return (requested, "the filed census names this locale") if said == requested else (
             None, f"the running Logic reads as {said}, not {requested}")
     scores = menu_bar_scores(census.get("menu_bar") or [], labels_mod.SUPPORTED_LOCALES, labels_mod)
     if not scores:
@@ -283,11 +283,25 @@ def ingest(locale, census, repo, write, date=None, labels_mod=None, records_mod=
     return rc
 
 
+def check_capture(census, declared):
+    host = census["host"]
+    if not declared or any(host.get(k) != declared[k] for k in ("version", "build")):
+        raise RuntimeError("the running Logic does not match the declared release")
+    if not re.fullmatch("[0-9a-f]{64}", str(host.get("process", ""))):
+        raise RuntimeError("the running Logic process could not be identified")
+    surfaces = {row.get("surface") for row in census["census"]}
+    if not {"arrange.menus", "arrange.window"} <= surfaces:
+        raise RuntimeError("the navigation-free probe must read both menus and the main window")
+
+
 def capture():
     """Run the read-only probe against the running Logic and return its census, or raise."""
     with tempfile.TemporaryDirectory() as scratch:
         binary = os.path.join(scratch, "census")
-        built = subprocess.run(["swiftc", "-O", PROBE, "-o", binary], capture_output=True, text=True)
+        main = os.path.join(scratch, "main.swift")
+        os.symlink(PROBE, main)
+        built = subprocess.run(["swiftc", "-O", main, os.path.join(HERE, "locale_probe_identity.swift"),
+                                "-o", binary], capture_output=True, text=True)
         if built.returncode != 0:
             raise RuntimeError(f"cannot compile the census probe: {built.stderr.strip()[:300]}")
         ran = subprocess.run([binary], capture_output=True, text=True)
@@ -338,6 +352,8 @@ def main(argv=None):
             return 2
         try:
             census = capture()
+            check_capture(census, labels_mod.declared_logic(os.path.join(
+                REPO, "Sources", "LogicProMCP", "Accessibility", "AXLocalePolicy.swift")))
         except RuntimeError as exc:
             print(f"REFUSED: {exc}")
             return 2

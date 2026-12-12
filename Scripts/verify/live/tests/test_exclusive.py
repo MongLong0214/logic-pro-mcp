@@ -37,6 +37,13 @@ class Lock(unittest.TestCase):
         # Kills: lock_path() ignoring LPM_LIVE_LOCK (the tests would then touch the real lane).
         self.assertEqual(exclusive.lock_path(), self.path)
 
+    def test_a_shell_can_hold_the_same_lock_through_a_short_lived_helper(self):
+        taken = exclusive.acquire("switch", owner_pid=os.getppid())
+        self.assertTrue(taken["acquired"])
+        self.assertEqual(exclusive.read_lock()["pid"], os.getppid())
+        self.assertFalse(exclusive.acquire("another")["acquired"])
+        self.assertTrue(exclusive.release(taken)["released"])
+
     def test_the_first_taker_wins_and_the_second_is_told_who(self):
         # Kills: O_EXCL dropped from the open flags (a second create would succeed).
         first = exclusive.acquire("first")
