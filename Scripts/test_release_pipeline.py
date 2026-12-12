@@ -776,12 +776,19 @@ class LandTests(unittest.TestCase):
 
 
 class LogicTests(unittest.TestCase):
-    def prepare(self, fronts, **env):
+    def prepare(self, fronts, *, first_focus_fails=False, **env):
         calls = []
-        base = {"LPM_QUAL_FIXTURE": "/fixture/Q.logicx", "LPM_FOCUS_BIN": "/bin/focus", "LPM_FIXTURE_DIR": tempfile.mkdtemp()}
+        base = {"LPM_QUAL_FIXTURE": "/fixture/Q.logicx", "LPM_FOCUS_BIN": "fixture-focus", "LPM_FIXTURE_DIR": tempfile.mkdtemp()}
+
+        def run(argv, **kw):
+            calls.append([str(a) for a in argv])
+            if first_focus_fails and argv == [base["LPM_FOCUS_BIN"]] and calls.count(argv) == 1:
+                return cp(1)
+            return cp(0)
+
         with mock.patch.dict(os.environ, {**base, **env}), mock.patch.object(P, "sleep", lambda s: None), \
                 mock.patch.object(P, "front_document_path", side_effect=fronts), \
-                mock.patch.object(P, "run", side_effect=lambda argv, **kw: calls.append([str(a) for a in argv]) or cp(0)):
+                mock.patch.object(P, "run", side_effect=run):
             try:
                 P.prepare_logic()
                 error = None
@@ -807,7 +814,7 @@ class LogicTests(unittest.TestCase):
         directory = tempfile.mkdtemp()
         own = str(Path(directory, "fx-release-pipeline.logicx"))
         Path(directory, "fx-release-pipeline.logicx.owned").write_text("created by the pipeline")
-        calls, error, _ = self.prepare([own, own], LPM_FIXTURE_DIR=directory)
+        calls, error, _ = self.prepare([own, own, own], LPM_FIXTURE_DIR=directory)
         self.assertIsNone(error)
         closes = [c for c in calls if c[0] == "osascript"]
         self.assertEqual(len(closes), 1)
@@ -817,6 +824,20 @@ class LogicTests(unittest.TestCase):
         self.assertTrue([c for c in calls if c[0] == "ditto"])
         calls, error, _ = self.prepare([None, "/Users/x/Other.logicx"], LPM_FIXTURE_DIR=directory)
         self.assertIn("fixture-not-front-document", error.detail)
+        self.assertNotIn(["fixture-focus"], calls)
+
+    def test_tracks_focus_retry_is_limited_to_the_reopened_fixture(self):
+        with tempfile.TemporaryDirectory() as directory:
+            own = str(Path(directory, "fx-release-pipeline.logicx"))
+            calls, error, _ = self.prepare([None, own, own, own], first_focus_fails=True, LPM_FIXTURE_DIR=directory)
+            self.assertIsNone(error)
+            self.assertEqual([c[0] for c in calls], ["ditto", "open", "fixture-focus", "fixture-focus"])
+            calls, error, _ = self.prepare([None, own, "Other.logicx"], first_focus_fails=True, LPM_FIXTURE_DIR=directory)
+            self.assertEqual(calls.count(["fixture-focus"]), 1)
+            self.assertIn("fixture-not-front-document", error.detail)
+            calls, error, _ = self.prepare([None, own, "Other.logicx"], LPM_FIXTURE_DIR=directory)
+            self.assertEqual(calls.count(["fixture-focus"]), 1)
+            self.assertIn("fixture-not-front-document", error.detail)
 
     def test_an_unrelated_project_at_the_fixed_path_without_the_ownership_marker_is_left_alone(self):
         directory = tempfile.mkdtemp()

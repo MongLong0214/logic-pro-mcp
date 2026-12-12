@@ -680,13 +680,20 @@ def prepare_logic():
     run(["ditto", fixture, str(copy)])
     own_marker().write_text("created by Scripts/release-pipeline.sh\n", encoding="utf-8")
     run(["open", "-a", "Logic Pro", str(copy)])
+
+    def require_fixture_front():
+        opened = front_document_path()
+        if opened is None or Path(opened).resolve() != copy.resolve():
+            raise Stop("failed", "fixture-not-front-document: the fixture copy is not Logic's front document")
+
+    # Setup owns Tracks focus. The native preflight only observes it.
     sleep(15)
+    require_fixture_front()
     if run([focus], check=False).returncode != 0:
         sleep(5)
+        require_fixture_front()
         run([focus])
-    opened = front_document_path()
-    if opened is None or Path(opened).resolve() != copy.resolve():
-        raise Stop("failed", "fixture-not-front-document: the fixture copy is not Logic's front document")
+    require_fixture_front()
 
 
 def classify_native(output):
