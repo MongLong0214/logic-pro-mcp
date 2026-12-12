@@ -3909,14 +3909,6 @@
   },
   {
    "enabled": true,
-   "identifier": "makeKeyAndOrderFront:",
-   "path": "AXMenuBar/AXMenuBarItem[ウインドウ]/AXMenu/AXMenuItem[lpm-locale-campaign - トラック]",
-   "role": "AXMenuItem",
-   "surface": "arrange.menus",
-   "title": "lpm-locale-campaign - トラック"
-  },
-  {
-   "enabled": true,
    "path": "AXMenuBar/AXMenuBarItem[1]",
    "role": "AXMenuBarItem",
    "surface": "arrange.menus",

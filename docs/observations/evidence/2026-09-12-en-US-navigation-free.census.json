@@ -5118,14 +5118,6 @@
   },
   {
    "enabled": true,
-   "identifier": "makeKeyAndOrderFront:",
-   "path": "AXMenuBar/AXMenuBarItem[Window]/AXMenu/AXMenuItem[lpm-locale-campaign - Tracks]",
-   "role": "AXMenuItem",
-   "surface": "arrange.menus",
-   "title": "lpm-locale-campaign - Tracks"
-  },
-  {
-   "enabled": true,
    "path": "AXMenuBar/AXMenuBarItem[1]",
    "role": "AXMenuBarItem",
    "surface": "arrange.menus",

@@ -179,7 +179,8 @@ class AbsentCanon(UnconfirmedCanon):
 
 
 #: What a live capture reads off this machine rather than Logic, and must never reach a published file.
-MACHINE_STATE = ("Jane 로그아웃…", "Move to ACME Display 27", "private-song", "SecretApp", "/Users/jane")
+MACHINE_STATE = ("Jane 로그아웃…", "Move to ACME Display 27", "private-song", "SecretApp", "/Users/jane",
+                 "draft-mix")
 
 
 def published_leaks(module):
@@ -196,6 +197,7 @@ def published_leaks(module):
             item(f"{apple}/AXMenu/AXMenuItem[최근 사용 항목]/AXMenu/AXMenuItem", "Finder에서 ‘SecretApp’ 보기",
                  "_recentItemRequested:"),
             item(window, "Move to ACME Display 27", "_moveToDisplay:"),
+            item(window, "draft-mix - 트랙", "makeKeyAndOrderFront:"),
             item("AXMenuBar/AXMenuBarItem[파일]/AXMenu/AXMenuItem", "최근 사용"),
             item(f"{recent}/AXMenu/AXMenuItem", "private-song", "_openRecentDocument:"),
             item(f"{recent}/AXMenu/AXMenuItem", "메뉴 지우기", "clearRecentDocuments:"),
@@ -216,8 +218,8 @@ def published_leaks(module):
 def main():
     # ---- a published census carries Logic, never this machine ------------------------------------
     leaks = published_leaks(records_mod)
-    case("the account, a display, an Open Recent entry, an app in Finder and a home path never reach "
-         "the filed evidence or records", leaks == [], leaks)
+    case("the account, a display, an Open Recent entry, an app in Finder, an open window and a home path "
+         "never reach the filed evidence or records", leaks == [], leaks)
     unprojected = mutant(RECORDS_PY, '_module("census_evidence").publishable(json.load(open(census_path, '
                          'encoding="utf-8")))', 'json.load(open(census_path, encoding="utf-8"))',
                          "locale_campaign_records_mut_publish")

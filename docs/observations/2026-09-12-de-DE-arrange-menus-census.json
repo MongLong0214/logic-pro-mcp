@@ -20,7 +20,7 @@
   "reverify": {
     "kind": "script",
     "command": "Scripts/observations/locale-census.sh de-DE",
-    "expected": "a census in de-DE whose arrange.menus rows carry the same 539 distinct strings; a differing set means Logic's labels moved and every provenance citing this record wants re-reading",
+    "expected": "a census in de-DE whose arrange.menus rows carry the same 538 distinct strings; a differing set means Logic's labels moved and every provenance citing this record wants re-reading",
     "cost": "~1 min with Logic open on the fixture project in that locale"
   },
   "depends": [
@@ -33,9 +33,9 @@
   "observations": [
     {
       "what": "rows on arrange.menus",
-      "rows": 692,
-      "distinct_strings": 539,
-      "distinct_identifiers": 62
+      "rows": 691,
+      "distinct_strings": 538,
+      "distinct_identifiers": 61
     },
     {
       "what": "the strings, verbatim",
@@ -569,7 +569,6 @@
         "Zwischen ausgewähltem Regions- und Projektstart wechseln, wenn gestoppt",
         "Zwischen den Locator-Punkten",
         "Zwischen letzter Locator-Position und Projekt-Start wechseln, wenn gestoppt",
-        "lpm-locale-campaign - Spuren",
         "Ähnliche Regionen",
         "Ändern …",
         "Öffnen …",
@@ -625,7 +624,6 @@
         "hideOtherApplications:",
         "invertSelection:",
         "localMenuItemAction:",
-        "makeKeyAndOrderFront:",
         "miniaturizeAll:",
         "newDocument:",
         "openAboutPanel:",
@@ -649,7 +647,7 @@
       ]
     }
   ],
-  "conclusion": "On this host in de-DE, arrange.menus exposes 692 elements carrying 539 distinct strings. Every string is in the evidence file verbatim, which is what lets a label variant cite this record: the guard requires the string to occur in the observations or evidence, and here it does or it does not.",
+  "conclusion": "On this host in de-DE, arrange.menus exposes 691 elements carrying 538 distinct strings. Every string is in the evidence file verbatim, which is what lets a label variant cite this record: the guard requires the string to occur in the observations or evidence, and here it does or it does not.",
   "limits": [
     "Navigation-free surfaces only: nothing behind a menu press or a button was opened, so this says nothing about the mixer, plug-in editors or the editors.",
     "315 window rows matched no surface rule and are not filed under any record; they are in the evidence file and can be re-classified when a rule exists.",

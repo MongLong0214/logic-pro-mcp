@@ -20,7 +20,7 @@
   "reverify": {
     "kind": "script",
     "command": "Scripts/observations/locale-census.sh ko-KR",
-    "expected": "a census in ko-KR whose arrange.menus rows carry the same 407 distinct strings; a differing set means Logic's labels moved and every provenance citing this record wants re-reading",
+    "expected": "a census in ko-KR whose arrange.menus rows carry the same 406 distinct strings; a differing set means Logic's labels moved and every provenance citing this record wants re-reading",
     "cost": "~1 min with Logic open on the fixture project in that locale"
   },
   "depends": [
@@ -33,9 +33,9 @@
   "observations": [
     {
       "what": "rows on arrange.menus",
-      "rows": 536,
-      "distinct_strings": 407,
-      "distinct_identifiers": 62
+      "rows": 535,
+      "distinct_strings": 406,
+      "distinct_identifiers": 61
     },
     {
       "what": "the strings, verbatim",
@@ -86,7 +86,6 @@
         "Smart Controls",
         "Smart Controls 열기",
         "Track Stack 생성…",
-        "lpm-locale-campaign - 트랙",
         "가져오기",
         "겹쳐지는 MIDI 녹음",
         "겹쳐지는 오디오 녹음",
@@ -493,7 +492,6 @@
         "hideOtherApplications:",
         "invertSelection:",
         "localMenuItemAction:",
-        "makeKeyAndOrderFront:",
         "miniaturizeAll:",
         "newDocument:",
         "openAboutPanel:",
@@ -517,7 +515,7 @@
       ]
     }
   ],
-  "conclusion": "On this host in ko-KR, arrange.menus exposes 536 elements carrying 407 distinct strings. Every string is in the evidence file verbatim, which is what lets a label variant cite this record: the guard requires the string to occur in the observations or evidence, and here it does or it does not.",
+  "conclusion": "On this host in ko-KR, arrange.menus exposes 535 elements carrying 406 distinct strings. Every string is in the evidence file verbatim, which is what lets a label variant cite this record: the guard requires the string to occur in the observations or evidence, and here it does or it does not.",
   "limits": [
     "Navigation-free surfaces only: nothing behind a menu press or a button was opened, so this says nothing about the mixer, plug-in editors or the editors.",
     "102 window rows matched no surface rule and are not filed under any record; they are in the evidence file and can be re-classified when a rule exists.",

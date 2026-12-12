@@ -34,10 +34,11 @@ EXTENSIONS = (".census.jsonl", ".census.json")
 #: and servers, and the App Store's update count. None of it is a Logic label (`locale-align.py`).
 SYSTEM_MENU = "AXMenuBar/AXMenuBarItem[Apple]"
 #: Items AppKit fills from this machine's state: recent documents and items with their Finder entries,
-#: a display's model name, the account name. Dropped with everything under them.
+#: a display's model name, the account name, the Window menu's list of open windows and documents.
+#: Dropped with everything under them.
 MACHINE_STATE_IDENTIFIERS = frozenset({
     "_openRecentDocument:", "_recentItemRequested:", "_moveToDisplay:", "_logOutRequested:",
-    "_logOutNowRequested:"})
+    "_logOutNowRequested:", "makeKeyAndOrderFront:"})
 #: An absolute path under a home directory names the account; the rest of the path is kept.
 HOME = re.compile(r"/Users/[^/\s\"'\[\]]+")
 HOME_PLACEHOLDER = "/Users/user"

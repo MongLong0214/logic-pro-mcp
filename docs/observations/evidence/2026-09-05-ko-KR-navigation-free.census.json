@@ -3909,14 +3909,6 @@
   },
   {
    "enabled": true,
-   "identifier": "makeKeyAndOrderFront:",
-   "path": "AXMenuBar/AXMenuBarItem[윈도우]/AXMenu/AXMenuItem[lpm-locale-campaign - 트랙]",
-   "role": "AXMenuItem",
-   "surface": "arrange.menus",
-   "title": "lpm-locale-campaign - 트랙"
-  },
-  {
-   "enabled": true,
    "path": "AXMenuBar/AXMenuBarItem[1]",
    "role": "AXMenuBarItem",
    "surface": "arrange.menus",
