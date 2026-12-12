@@ -80,10 +80,6 @@ struct TrackSortExpectedTrack: Codable, Equatable, Sendable {
 /// the two independently read arrangement orders and the menu actuation result;
 /// keeping those seams here makes every no-live-project safety branch testable.
 enum TrackSortVerifier {
-    /// Session-only physical custody must never be reconstructed from the wire order.
-    @TaskLocal static var physicalBindings: [Int: AXTrackBinding.Binding] = [:]
-    static let layoutChangedReason = "flat_track_layout_unverified"
-
     enum OrderRead: Equatable, Sendable {
         case read([String])
         case unavailable
@@ -98,7 +94,6 @@ enum TrackSortVerifier {
 
     enum Actuation: Equatable, Sendable {
         case cancelled
-        case layoutChanged
         /// The action call was sent. AX's Boolean return is not used as an
         /// effect witness; both cases require post-write order readback.
         case actuated(ActuatedMenuItem)
@@ -114,7 +109,6 @@ enum TrackSortVerifier {
 
     enum Refusal: Equatable, Sendable {
         case cancelled
-        case layoutChanged
         case beforeOrderUnreadable
         case expectedOrderIsNotBeforeOrder
         case unmeasuredLocale(String)
@@ -164,8 +158,6 @@ enum TrackSortVerifier {
         switch actuate() {
         case .cancelled:
             return .refused(.cancelled)
-        case .layoutChanged:
-            return .refused(.layoutChanged)
         case .actuated(let item), .pressReportedFailure(let item):
             guard item.criterion == criterion else {
                 return .refused(.criterionMismatch(

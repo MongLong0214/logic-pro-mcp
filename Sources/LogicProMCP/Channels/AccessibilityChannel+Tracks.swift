@@ -1456,12 +1456,54 @@ extension AccessibilityChannel {
         var settled: (order: [String], tracks: [TrackState])?
         var actuatedMenuItem: TrackSortVerifier.ActuatedMenuItem?
         var menuPressReportedSuccess: Bool?
+        // Resolve the menu before acquiring the one complete pre-sort census.
+        // The action still verifies the exact leaf and approval at the press.
+        func refuse(_ reason: TrackSortVerifier.Refusal) -> ChannelResult {
+            trackSortRefusal(reason, criterion: criterion, extras: [:])
+        }
+        let locale: String
+        switch AXLogicProElements.logicUILocaleIdentifierRead(runtime: runtime) {
+        case .locale(let observed):
+            locale = observed
+        case .absent:
+            return refuse(.unmeasuredLocale("unknown"))
+        case .unreadable(let stage, let status):
+            return refuse(.menuReadFailed(stage: stage, status: status))
+        }
+        guard let measuredLabel = criterion.measuredLabel(for: locale) else {
+            return refuse(.unmeasuredLocale(locale))
+        }
+        let item: AXUIElement
+        switch AXLogicProElements.menuItemRead(
+            labelPath: [
+                AXLocalePolicy.sortTracksMenuPath.bar,
+                AXLocalePolicy.sortTracksMenuPath.item,
+                criterion.label,
+            ],
+            runtime: runtime
+        ) {
+        case .found(let found):
+            item = found
+        case .absent:
+            return refuse(.criterionLabelMissing(measuredLabel))
+        case .unreadable(let stage, let status):
+            return refuse(.menuReadFailed(stage: stage, status: status))
+        }
+        switch AXHelpers.getAttributeResult(
+            item, kAXEnabledAttribute as String, runtime: runtime.ax
+        ) as Result<Bool?, AXHelpers.AXStatusError> {
+        case .success(.some(true)): break
+        case .success(.some(false)): return refuse(.disabledMenuItem(measuredLabel))
+        case .failure(let error) where !error.isDefinitiveAbsence:
+            return refuse(.menuReadFailed(stage: "AXMenuItem.AXEnabled", status: error.diagnosticLabel))
+        default: return refuse(.enabledStateUnavailable(measuredLabel))
+        }
+        guard !Task.isCancelled else { return refuse(.cancelled) }
+
         let beforeRead: TrackSortStateRead
-        switch strictTrackSortStateRead(runtime: runtime, checkingBindings: true) {
+        switch strictTrackSortStateRead(runtime: runtime) {
         case .read(let read):
             beforeRead = read
-        case .layoutChanged:
-            return trackSortRefusal(.layoutChanged, criterion: criterion, extras: [:])
         case .unavailable:
             return trackSortStateC(
                 .readbackUnavailable,
@@ -1536,34 +1578,6 @@ extension AccessibilityChannel {
                 .read(beforeReferences)
             },
             actuate: {
-                let locale: String
-                switch AXLogicProElements.logicUILocaleIdentifierRead(runtime: runtime) {
-                case .locale(let observed):
-                    locale = observed
-                case .absent:
-                    return .unmeasuredLocale("unknown")
-                case .unreadable(let stage, let status):
-                    return .menuReadFailed(stage: stage, status: status)
-                }
-                guard let measuredLabel = criterion.measuredLabel(for: locale) else {
-                    return .unmeasuredLocale(locale)
-                }
-                let item: AXUIElement
-                switch AXLogicProElements.menuItemRead(
-                    labelPath: [
-                        AXLocalePolicy.sortTracksMenuPath.bar,
-                        AXLocalePolicy.sortTracksMenuPath.item,
-                        criterion.label,
-                    ],
-                    runtime: runtime
-                ) {
-                case .found(let found):
-                    item = found
-                case .absent:
-                    return .criterionLabelMissing(measuredLabel)
-                case .unreadable(let stage, let status):
-                    return .menuReadFailed(stage: stage, status: status)
-                }
                 let observedLabel: String
                 switch AXHelpers.getAttributeResult(
                     item, kAXTitleAttribute as String, runtime: runtime.ax
@@ -1608,36 +1622,13 @@ extension AccessibilityChannel {
                 if let approval = ApprovedSessionRepair.current, !approval.permitsSortLeaf() {
                     return .menuReadFailed(stage: "approved_sort_scope", status: "unavailable")
                 }
-                // Approval and menu discovery can both outlive the original rail.
-                // Close the passive layout read before re-resolving the exact leaf.
-                guard case .found(let window) = AXLogicProElements.arrangeWindowVerifiedRead(runtime: runtime),
-                      CFEqual(window, beforeRead.window),
-                      case .read = closeFlatSortRead(beforeRead, runtime: runtime, atPress: true)
-                else { return .layoutChanged }
-                guard !Task.isCancelled else { return .cancelled }
-                guard case .locale(let currentLocale) = AXLogicProElements.logicUILocaleIdentifierRead(runtime: runtime),
-                      currentLocale == locale,
-                      case .found(let leaf) = AXLogicProElements.menuItemRead(
-                        labelPath: [AXLocalePolicy.sortTracksMenuPath.bar,
-                                    AXLocalePolicy.sortTracksMenuPath.item, criterion.label], runtime: runtime),
-                      CFEqual(item, leaf),
-                      case .success(.some(let finalLabel)) = AXHelpers.getAttributeResult(
-                        leaf, kAXTitleAttribute as String, runtime: runtime.ax
-                      ) as Result<String?, AXHelpers.AXStatusError>,
-                      finalLabel.utf8.elementsEqual(observedLabel.utf8)
-                else { return .criterionUnverified(observedLabel) }
-                guard case .success(.some(let enabled)) = AXHelpers.getAttributeResult(
-                    leaf, kAXEnabledAttribute as String, runtime: runtime.ax
-                ) as Result<Bool?, AXHelpers.AXStatusError> else { return .enabledStateUnavailable(observedLabel) }
-                guard enabled else { return .disabledMenuItem(observedLabel) }
-                guard !Task.isCancelled else { return .cancelled }
                 // The menu leaf does not expose a persistent "selected sort"
                 // attribute. Its own title is therefore the only trustworthy
                 // criterion witness: we record the title and its measured mapping
                 // from this exact element before sending AXPress.
                 actuatedMenuItem = observedItem
                 let pressSucceeded = AXHelpers.performAction(
-                    leaf, kAXPressAction as String, runtime: runtime.ax
+                    item, kAXPressAction as String, runtime: runtime.ax
                 )
                 menuPressReportedSuccess = pressSucceeded
                 return pressSucceeded ? .actuated(observedItem) : .pressReportedFailure(observedItem)
@@ -1663,8 +1654,9 @@ extension AccessibilityChannel {
                 var alwaysUnchanged = true
                 for attempt in 1...trackSortSettleAttempts {
                     usleep(trackSortSettlePollMicroseconds)
-                    guard case .read(let read) = strictTrackSortStateRead(runtime: runtime, checkingBindings: false),
+                    guard case .read(let read) = strictTrackSortStateRead(runtime: runtime),
                           CFEqual(read.window, beforeRead.window),
+                          read.document.utf8.elementsEqual(beforeRead.document.utf8),
                           let order = trackSortAfterOrder(
                             afterNames: read.tracks.map(\.name),
                             beforeNames: beforeRead.tracks.map(\.name),
@@ -1708,13 +1700,12 @@ extension AccessibilityChannel {
     /// rail reader and requires every row's identity to be readable.
     private struct TrackSortStateRead {
         let window: AXUIElement
-        let headers: [AXUIElement]
+        let document: String
         let tracks: [TrackState]
     }
 
     private enum StrictTrackSortStateRead {
         case read(TrackSortStateRead)
-        case layoutChanged
         case unavailable
         case unreadable(stage: String, status: String)
         case stackStateUnreadable(index: Int, name: String)
@@ -1728,9 +1719,7 @@ extension AccessibilityChannel {
         case ambiguous([String])
     }
 
-    private static func strictTrackSortStateRead(
-        runtime: AXLogicProElements.Runtime, checkingBindings: Bool
-    ) -> StrictTrackSortStateRead {
+    private static func strictTrackSortStateRead(runtime: AXLogicProElements.Runtime) -> StrictTrackSortStateRead {
         let window: AXUIElement
         switch AXLogicProElements.arrangeWindowVerifiedRead(runtime: runtime) {
         case .found(let resolved):
@@ -1740,8 +1729,10 @@ extension AccessibilityChannel {
         case .unreadable(let stage, let status):
             return .unreadable(stage: stage, status: status)
         }
+        guard case .success(.some(let document)) = AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime),
+              !document.isEmpty else { return .unavailable }
         let headers: [AXUIElement]
-        switch AXLogicProElements.allTrackHeadersVerifiedRead(in: window, runtime: runtime) {
+        switch AXLogicProElements.allTrackHeadersVerifiedRead(in: window, runtime: runtime, requiringUniqueRail: true) {
         case .read(let read):
             headers = read
         case .unavailable:
@@ -1749,23 +1740,27 @@ extension AccessibilityChannel {
         case .unreadable(let stage, let status):
             return .unreadable(stage: stage, status: status)
         }
-        var tracks: [TrackState] = []
-        for (index, header) in headers.enumerated() {
+        // Read each name once. The page witness compares the raw children to
+        // these handles, so filtered or virtualized rows cannot form a census.
+        var names: [String] = []
+        for header in headers.reversed() {
             guard isSortHeader(header, runtime: runtime.ax),
                   case .success(.some(let name)) = AXValueExtractors.extractTrackNameResult(from: header, runtime: runtime.ax),
                   !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 return .unreadable(stage: "track_identity", status: "unreadable")
             }
+            names.append(name)
+        }
+        guard AXLogicProElements.hiddenTrackViewRead(headers: headers, in: window, runtime: runtime)?.shown == true,
+              singlePageEnd(headers, in: window, runtime: runtime, checking: {}, permittingRead: { !Task.isCancelled }) != nil
+        else { return .unavailable }
+
+        names.reverse()
+        var tracks: [TrackState] = []
+        for (index, header) in headers.enumerated() {
+            let name = names[index]
             let stack = AXValueExtractors.extractTrackStackState(from: header, runtime: runtime.ax)
             guard let isStack = stack.isStackHeader else { return .stackStateUnreadable(index: index, name: name) }
-            if checkingBindings, let held = TrackSortVerifier.physicalBindings[index] {
-                guard CFEqual(window, held.window), CFEqual(header, held.header),
-                      held.currentWindowAndDocumentMatch() else { return .layoutChanged }
-                let observed = AXTrackBinding.Binding(window: window, header: header, document: held.document,
-                    runtime: runtime, exposure: held.exposure, observedStackHeader: isStack, observedHeaders: headers)
-                held.observeNewerBinding(observed)
-                guard held.matches(observed) else { return .layoutChanged }
-            }
             if isStack {
                 guard let collapsed = stack.collapsed else { return .stackStateUnreadable(index: index, name: name) }
                 return collapsed ? .collapsedStack(index: index, name: name) : .expandedStack(index: index, name: name)
@@ -1773,38 +1768,9 @@ extension AccessibilityChannel {
             // Type help can move focus in Logic. The receipt only needs identity and shape.
             tracks.append(TrackState(id: index, name: name, type: .unknown, isStackHeader: false))
         }
-        let read = TrackSortStateRead(window: window, headers: headers, tracks: tracks)
-        return closeFlatSortRead(read, runtime: runtime, atPress: false)
-    }
-
-    /// Read the names in both directions, then close shape and membership after
-    /// the last name. The visibility witness compares the raw rail children to
-    /// the supplied handles, so filtering an unclassified row cannot prove coverage.
-    private static func closeFlatSortRead(
-        _ read: TrackSortStateRead, runtime: AXLogicProElements.Runtime, atPress: Bool
-    ) -> StrictTrackSortStateRead {
-        if atPress {
-            for (index, held) in TrackSortVerifier.physicalBindings {
-                guard read.headers.indices.contains(index), CFEqual(held.header, read.headers[index]),
-                      CFEqual(held.window, read.window), held.currentWindowAndDocumentMatch(),
-                      held.exposure?.isCurrent ?? true else { return .layoutChanged }
-            }
-        }
-        func nameMatches(_ index: Int) -> Bool {
-            guard case .success(.some(let name)) = AXValueExtractors.extractTrackNameResult(
-                from: read.headers[index], runtime: runtime.ax) else { return false }
-            return name.utf8.elementsEqual(read.tracks[index].name.utf8)
-        }
-        if atPress, !read.headers.indices.allSatisfy(nameMatches) { return .layoutChanged }
-        guard read.headers.indices.reversed().allSatisfy(nameMatches),
-              read.headers.allSatisfy({ header in
-                  isSortHeader(header, runtime: runtime.ax)
-                    && AXValueExtractors.extractTrackStackState(from: header, runtime: runtime.ax).isStackHeader == false
-              }) else { return .layoutChanged }
-        guard AXLogicProElements.hiddenTrackViewRead(
-            headers: read.headers, in: read.window, runtime: runtime
-        )?.shown == true else { return .unavailable }
-        return .read(read)
+        guard case .success(.some(let current)) = AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime),
+              current.utf8.elementsEqual(document.utf8) else { return .unavailable }
+        return .read(.init(window: window, document: document, tracks: tracks))
     }
 
     private static func isSortHeader(_ header: AXUIElement, runtime: AXHelpers.Runtime) -> Bool {
@@ -1910,7 +1876,7 @@ extension AccessibilityChannel {
         var order: [String] = []
         order.reserveCapacity(afterNames.count)
         for name in afterNames {
-            guard let reference = referenceByName[Data(name.utf8)] else {
+            guard let reference = referenceByName.removeValue(forKey: Data(name.utf8)) else {
                 return nil
             }
             order.append(reference)
@@ -1993,14 +1959,6 @@ extension AccessibilityChannel {
                 criterion: criterion.rawValue,
                 reason: "cancelled",
                 hint: "sort_verified cancelled before the criterion menu action; no AXPress was sent.",
-                extras: extras
-            )
-        case .layoutChanged:
-            return trackSortStateC(
-                .readbackUnavailable,
-                criterion: criterion.rawValue,
-                reason: TrackSortVerifier.layoutChangedReason,
-                hint: "sort_verified could not confirm the original flat track order before pressing the sort menu item.",
                 extras: extras
             )
         case .beforeOrderUnreadable:

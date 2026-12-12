@@ -1058,7 +1058,8 @@ extension AXLogicProElements {
     static func allTrackHeadersVerifiedRead(
         in window: AXUIElement,
         runtime: Runtime = .production,
-        observingExposure: AXTrackBinding.Exposure? = nil
+        observingExposure: AXTrackBinding.Exposure? = nil,
+        requiringUniqueRail: Bool = false
     ) -> VerifiedTrackHeaderRead {
         guard !projectPickerPreventsTrackRead(window, runtime: runtime) else {
             return .unavailable
@@ -1066,6 +1067,10 @@ extension AXLogicProElements {
         switch verifiedTrackHeaderCandidates(in: window, maxDepth: 32, runtime: runtime.ax,
                                              observingExposure: observingExposure) {
         case .complete(let candidates):
+            if requiringUniqueRail,
+               candidates.lists.count + candidates.scrollAreas.count + candidates.groups.count != 1 {
+                return .unavailable
+            }
             switch readTrackHeaderCandidates(candidates, runtime: runtime.ax) {
             case .read(let headers):
                 return .read(headers)

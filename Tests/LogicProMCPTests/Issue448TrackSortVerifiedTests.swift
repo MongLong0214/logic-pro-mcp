@@ -94,7 +94,9 @@ private struct TrackSortAXFixture: @unchecked Sendable {
     enum Drift: Sendable {
         case stackDuringNames, stackDuringSecondPoll, retitle, disable, replace, rename
         case missingRole, malformedRole, missingRoleAfterPress, malformedRoleAfterPress
-        case hiddenStack, disabledAtLookup
+        case hiddenStack, disabledAtLookup, scrollable, competingRail, transientWindowFailure
+        case stackDuringVisibility, stackDuringSecondVisibility, documentAfterPress, duplicateAfterPress
+        case recordingDuringNames
     }
     enum StackAppearance: Sendable { case initial, menuValidation, afterPress }
 
@@ -154,7 +156,22 @@ private struct TrackSortAXFixture: @unchecked Sendable {
         for (element, role) in [(scroll, kAXScrollAreaRole), (headerSplit, kAXSplitGroupRole),
             (split, kAXSplitGroupRole), (legendSplit, kAXSplitGroupRole), (legend, kAXGroupRole),
             (showHidden, kAXCheckBoxRole)] { builder.setRole(element, role as String) }
-        builder.setChildren(scroll, [rail]); builder.setChildren(headerSplit, [scroll])
+        builder.setAttribute(arrange, kAXDocumentAttribute as String, "file:///tmp/SortFixture.logicx")
+        let workspace = builder.element(969_050), content = builder.element(969_051), vertical = builder.element(969_052)
+        builder.setRole(workspace, kAXScrollAreaRole as String)
+        builder.setRole(content, kAXGroupRole as String)
+        builder.setAttribute(content, kAXDescriptionAttribute as String, AXLocalePolicy.trackContentExplicit.canonical)
+        builder.setRole(vertical, kAXScrollBarRole as String)
+        builder.setAttribute(vertical, kAXOrientationAttribute as String, kAXVerticalOrientationValue as String)
+        builder.setAttribute(vertical, kAXWindowAttribute as String, arrange)
+        builder.setAttribute(vertical, kAXEnabledAttribute as String, drift == .scrollable)
+        builder.setAttribute(vertical, kAXValueAttribute as String, 0)
+        builder.setChildren(content, [])
+        builder.setChildren(vertical, [])
+        builder.setChildren(workspace, [content, vertical])
+        builder.setFrame(scroll, x: 0, y: 0, width: 220, height: CGFloat(names.count * 44))
+        builder.setChildren(scroll, [rail])
+        builder.setChildren(headerSplit, [scroll, workspace])
         builder.setChildren(split, [headerSplit, legendSplit]); builder.setChildren(legendSplit, [legend])
         builder.setChildren(legend, [showHidden]); builder.setChildren(showHidden, [])
         builder.setAttribute(showHidden, kAXDescriptionAttribute as String, AXLocalePolicy.trackHiddenViewControl.canonical)
@@ -191,7 +208,13 @@ private struct TrackSortAXFixture: @unchecked Sendable {
         }
         // The extra folder exists outside the exposed rail in the hidden case.
         if drift == .hiddenStack { builder.setAttribute(showHidden, kAXValueAttribute as String, 0) }
-        builder.setChildren(rail, headers)
+        @Sendable func display(_ rows: [AXUIElement]) {
+            for (index, row) in rows.enumerated() {
+                builder.setFrame(row, x: 0, y: CGFloat(index * 44), width: 220, height: 44)
+            }
+            builder.setChildren(rail, rows)
+        }
+        display(headers)
         headerRail = rail
         initialHeaders = headers
         initialNames = names
@@ -235,6 +258,8 @@ private struct TrackSortAXFixture: @unchecked Sendable {
                     switch drift {
                     case .stackDuringNames where probe.poll == 0, .stackDuringSecondPoll where probe.poll == 2:
                         builder.setChildren(headers[0], [disclosure])
+                    case .recordingDuringNames:
+                        builder.setAttribute(builder.element(969_012), kAXValueAttribute as String, 1)
                     case .retitle:
                         builder.setAttribute(sortByName, kAXTitleAttribute as String, TrackSortCriterion.creationDate.measuredLabel(for: "ko-KR")!)
                     case .disable:
@@ -256,11 +281,28 @@ private struct TrackSortAXFixture: @unchecked Sendable {
             },
             attributeValueResultHandler: { element, attribute in
                 if attribute == kAXHelpAttribute as String { probe.recordHelpRead() }
+                if probe.menuRead, CFEqual(element, app), attribute == kAXWindowsAttribute as String,
+                   drift == .transientWindowFailure, !probe.driftInjected {
+                    probe.driftInjected = true
+                    return .failure(.init(raw: AXError.cannotComplete.rawValue))
+                }
+                if CFEqual(element, showHidden), attribute == kAXValueAttribute as String,
+                   (drift == .stackDuringVisibility && probe.menuRead && probe.poll == 0)
+                    || (drift == .stackDuringSecondVisibility && probe.poll == 2) {
+                    probe.driftInjected = true
+                    builder.setChildren(headers[0], [disclosure])
+                }
                 if probe.pressCount > 0, CFEqual(element, app), attribute == kAXWindowsAttribute as String {
+                    if drift == .documentAfterPress {
+                        builder.setAttribute(arrange, kAXDocumentAttribute as String, "file:///tmp/Other.logicx")
+                    }
+                    if drift == .duplicateAfterPress {
+                        builder.setAttribute(headers[0], kAXTitleAttribute as String, names[1])
+                    }
                     probe.beginPoll()
                     if let postPressOrders, !postPressOrders.isEmpty {
                         let observation = min(probe.poll - 1, postPressOrders.count - 1)
-                        builder.setChildren(rail, postPressOrders[observation].map { headers[$0] })
+                        display(postPressOrders[observation].map { headers[$0] })
                     }
                 }
                 if CFEqual(element, extra), attribute == kAXRoleAttribute as String,
@@ -269,6 +311,15 @@ private struct TrackSortAXFixture: @unchecked Sendable {
                 }
                 if CFEqual(element, sortByName), attribute == kAXEnabledAttribute as String {
                     probe.menuRead = true
+                    if drift == .competingRail {
+                        let other = builder.element(969_053)
+                        builder.setRole(other, kAXGroupRole as String)
+                        builder.setAttribute(other, kAXDescriptionAttribute as String, "Track Headers")
+                        builder.setRole(extra, kAXLayoutItemRole as String)
+                        builder.setChildren(other, [extra])
+                        builder.setChildren(arrange, [other, split])
+                        probe.driftInjected = true
+                    }
                     if drift == .missingRole || drift == .malformedRole {
                         builder.setChildren(rail, headers + [extra])
                     }
@@ -351,7 +402,7 @@ private struct TrackSortAXFixture: @unchecked Sendable {
                 if drift == .missingRoleAfterPress || drift == .malformedRoleAfterPress {
                     builder.setChildren(rail, next + [extra])
                 } else {
-                    builder.setChildren(rail, next)
+                    display(next)
                 }
                 return pressReturnsSuccess
             }, executeAppleScript: { _ in Issue.record("AppleScript forbidden in the injected sort fixture"); return .error("forbidden") }
@@ -548,15 +599,22 @@ struct Issue448TrackSortVerifiedTests {
         try await canonicalSort(cancelAfterSort: false, composedMode: "forward", matchingMode: mode)
     }
 
+    @Test(arguments: ["recording", "stack"])
+    func approvedSortRefusesChangesDuringMenuPreparation(mode: String) async throws {
+        try await canonicalSort(cancelAfterSort: false, menuChange: mode)
+    }
+
     private func canonicalSort(cancelAfterSort: Bool, composedMode: String? = nil,
                                matchingMode: String? = nil,
-                               capturedSoloPresentation: Bool = false) async throws {
+                               capturedSoloPresentation: Bool = false, menuChange: String? = nil) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 // Logic's physical header CFs can stay at their rail indexes
                 // while contents move. The existing unique-name tier must decide order.
                 let f = TrackSortAXFixture(orderAfterPress: [0, 1, 2], expectedReferenceOrder: [1, 0, 2],
-                    namesAfterPress: ["Bass", "Kick", "Piano"], includingMixerView: composedMode != nil)
+                    namesAfterPress: ["Bass", "Kick", "Piano"],
+                    expandedStack: menuChange == "stack" ? .menuValidation : nil,
+                    drift: menuChange == "recording" ? .recordingDuringNames : nil, includingMixerView: composedMode != nil)
                 let project = ProjectInfo(name: "SortFixture", filePath: "/tmp/SortFixture.logicx")
                 f.builder.setAttribute(f.arrangeWindow, kAXTitleAttribute as String, "SortFixture")
                 f.builder.setAttribute(f.arrangeWindow, kAXDocumentAttribute as String, "file:///tmp/SortFixture.logicx")
@@ -708,6 +766,14 @@ struct Issue448TrackSortVerifiedTests {
                         }
                     }, sagaLiveReadback: .unavailable, approvedSessionRepair: approval)
                 let body = try #require(sharedJSONObject(sharedToolText(result)))
+                if let menuChange {
+                    #expect(f.actionProbe.menuRead)
+                    if menuChange == "recording" { #expect(f.actionProbe.driftInjected) }
+                    #expect(f.actionProbe.pressCount == 0)
+                    #expect(body["state"] as? String != "A")
+                    #expect(await registry.currentTopologyGeneration == generation)
+                    return
+                }
                 if let matchingMode {
                     let succeeds = matchingMode == "clean"
                     #expect(body["state"] as? String == (succeeds ? "A" : "C"))
@@ -1098,17 +1164,13 @@ struct Issue448TrackSortVerifiedTests {
                 #expect(!attempted)
                 #expect(fixture.actionProbe.pressCount == 0)
                 #expect(body["state"] as? String == "C")
-                if timing == .initial {
-                    #expect(body["reason"] as? String == "expanded_track_stack")
-                } else {
-                    #expect(body["reason"] as? String == "flat_track_layout_unverified")
-                }
+                #expect(body["reason"] as? String == "expanded_track_stack")
             }
         }
     }
 
     @Test(arguments: [TrackSortAXFixture.Drift.stackDuringNames, .retitle, .disable, .replace, .rename,
-                      .missingRole, .malformedRole])
+                      .missingRole, .malformedRole, .stackDuringVisibility, .competingRail])
     private func sortRefusesDriftDuringValidation(drift: TrackSortAXFixture.Drift) throws {
         let f = TrackSortAXFixture(orderAfterPress: [1, 0, 2], drift: drift)
         let result = AccessibilityChannel.defaultSortTracks(
@@ -1125,14 +1187,14 @@ struct Issue448TrackSortVerifiedTests {
     }
 
     @Test(arguments: [TrackSortAXFixture.Drift.stackDuringSecondPoll, .missingRoleAfterPress,
-                      .malformedRoleAfterPress])
+                      .malformedRoleAfterPress, .stackDuringSecondVisibility, .documentAfterPress, .duplicateAfterPress])
     private func sortDiscardsInvalidatedReadback(drift: TrackSortAXFixture.Drift) throws {
         let f = TrackSortAXFixture(orderAfterPress: [1, 0, 2], drift: drift)
         let result = AccessibilityChannel.defaultSortTracks(
             params: ["criterion": "track_name", "expected_order_json": f.expectedOrderJSON],
             runtime: f.runtime)
         let body = try #require(sharedJSONObject(result.message))
-        if drift == .stackDuringSecondPoll {
+        if drift == .stackDuringSecondPoll || drift == .stackDuringSecondVisibility {
             #expect(f.actionProbe.driftInjected)
             #expect(f.actionProbe.poll == 2)
         }
@@ -1158,12 +1220,15 @@ struct Issue448TrackSortVerifiedTests {
         #expect(body["after_track_count"] is NSNull)
     }
 
-    @Test(arguments: ["replacement", "hidden", "disabled"])
-    func sortDispatcherRetiresContradictedReferencesOnly(mode: String) async throws {
+    @Test(arguments: ["replacement", "hidden", "disabled", "scrollable", "transient", "missing", "malformed"])
+    func sortDispatcherRetainsReferencesOnRefusal(mode: String) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
+            let drift: [String: TrackSortAXFixture.Drift] = [
+                "hidden": .hiddenStack, "disabled": .disabledAtLookup, "scrollable": .scrollable,
+                "transient": .transientWindowFailure, "missing": .missingRole, "malformed": .malformedRole,
+            ]
             let f = TrackSortAXFixture(orderAfterPress: [1, 0, 2],
-                expandedStack: mode == "replacement" ? .menuValidation : nil,
-                drift: mode == "hidden" ? .hiddenStack : mode == "disabled" ? .disabledAtLookup : nil)
+                expandedStack: mode == "replacement" ? .menuValidation : nil, drift: drift[mode])
             let document = "file:///tmp/SortFixture.logicx"
             f.builder.setAttribute(f.app, kAXWindowsAttribute as String, [f.arrangeWindow])
             f.builder.setAttribute(f.arrangeWindow, kAXDocumentAttribute as String, document)
@@ -1180,24 +1245,16 @@ struct Issue448TrackSortVerifiedTests {
             }
             let params: [String: Value] = ["criterion": .string("track_name"),
                 "expected_order": .array([1, 0, 2].map { .string(refs[$0].rawValue) }), "confirmed": .bool(true)]
+            let generation = await registry.currentTopologyGeneration
             let result = await TrackDispatcher.handle(command: "sort_verified", params: params,
                 router: router, cache: StateCache(), targetRegistry: registry)
             let body = try #require(sharedJSONObject(sharedToolText(result)))
             #expect(body["state"] as? String == "C")
             #expect(f.actionProbe.pressCount == 0)
-            if mode == "replacement" {
-                #expect(body["reason"] as? String == "flat_track_layout_unverified")
-                f.builder.setChildren(f.initialHeaders[0], [])
-                #expect(await registry.resolve(refs[0]) == nil)
-                let retry = await TrackDispatcher.handle(command: "sort_verified", params: params,
-                    router: router, cache: StateCache(), targetRegistry: registry)
-                let refused = try #require(sharedJSONObject(sharedToolText(retry)))
-                #expect(refused["reason"] as? String == "expected_order_unknown_track_refs")
-            } else {
-                if mode == "hidden" { #expect(!f.actionProbe.menuRead) }
-                if mode == "disabled" { #expect(f.actionProbe.menuRead) }
-                let retained = await registry.resolve(refs[0])
-                #expect(retained?.physicalTrack?.currentIndex() == 0)
+            if mode == "transient" { #expect(f.actionProbe.driftInjected) }
+            #expect(await registry.currentTopologyGeneration == generation)
+            for ref in refs {
+                #expect(await registry.resolve(ref) != nil)
             }
         }
     }
