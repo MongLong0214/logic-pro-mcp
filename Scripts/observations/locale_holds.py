@@ -13,6 +13,10 @@ it: a hold that no longer applies disappears, and a hold that still applies is r
 """
 import json
 import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from locale_labels import SUPPORTED_LOCALES  # noqa: E402
 
 KINDS = ("changed", "new_variant", "role_undeclared", "unconfirmed")
 
@@ -30,21 +34,34 @@ def path(repo):
     return os.path.join(repo, "docs", "locale", "holds.json")
 
 
+def validate(doc):
+    """A damaged ledger must not look like zero holds, or be overwritten on the next apply."""
+    if (not isinstance(doc, dict) or type(doc.get("schema")) is not int or doc["schema"] != 1
+            or not isinstance(doc.get("holds"), dict) or not isinstance(doc.get("roles", {}), dict)):
+        raise ValueError("expected a schema 1 holds ledger")
+    for locale, section in doc["holds"].items():
+        if locale not in SUPPORTED_LOCALES or not isinstance(section, dict) or any(
+                kind not in KINDS or not isinstance(items, dict) for kind, items in section.items()):
+            raise ValueError(f"invalid holds for {locale}")
+    return doc
+
+
+def unique_keys(pairs):
+    doc = dict(pairs)
+    if len(doc) != len(pairs):
+        raise ValueError("duplicate key in campaign data")
+    return doc
+
+
 def load(repo):
-    try:
-        with open(path(repo), encoding="utf-8") as handle:
-            doc = json.load(handle)
-    except (OSError, ValueError):
-        doc = {}
-    doc.setdefault("schema", 1)
-    doc.setdefault("note", "Written by Scripts/observations/locale_holds.py; never by hand. A hold is a "
-                           "reading a campaign declined to apply, and why.")
+    with open(path(repo), encoding="utf-8") as handle:
+        doc = validate(json.load(handle, object_pairs_hook=unique_keys))
     doc.setdefault("roles", {})
-    doc.setdefault("holds", {})
     return doc
 
 
 def save(repo, doc):
+    validate(doc)
     target = path(repo)
     os.makedirs(os.path.dirname(target), exist_ok=True)
     text = _compact().dumps(json.loads(json.dumps(doc, sort_keys=True)), 1)
@@ -54,6 +71,8 @@ def save(repo, doc):
 
 def record(repo, locale, sections, declared_roles=None, narrowed_roles=None):
     """Replace `locale`'s section with `sections` (`{kind: {label: detail}}`); merge declared roles."""
+    if locale not in SUPPORTED_LOCALES:
+        raise ValueError(f"unknown locale {locale!r}")
     for kind in sections:
         if kind not in KINDS:
             raise ValueError(f"unknown hold kind {kind!r}; known: {KINDS}")

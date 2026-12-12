@@ -30,6 +30,8 @@ struct Row: Encodable {
     let value: String?
     let identifier: String?
     let enabled: Bool?
+    let shortcut: String?
+    let modifiers: Int?
 }
 
 var rows: [Row] = []
@@ -45,10 +47,13 @@ func record(_ e: AXUIElement, surface: String, path: String) {
     let enabled = attr(e, kAXEnabledAttribute as String) as? Bool
     // Only elements that carry SOME string are worth a row; a bare group is structure, not a label.
     if title != nil || desc != nil || help != nil || value != nil || ident != nil {
+        let key = role == "AXMenuItem" ? str(e, "AXMenuItemCmdChar") : nil
+        let shortcut = key?.isEmpty == false ? key : nil
         rows.append(Row(surface: surface, path: path, role: role,
                         subrole: str(e, kAXSubroleAttribute as String),
                         title: title, description: desc, help: help, value: value,
-                        identifier: ident, enabled: enabled))
+                        identifier: ident, enabled: enabled, shortcut: shortcut,
+                        modifiers: shortcut == nil ? nil : attr(e, "AXMenuItemCmdModifiers") as? Int))
     }
 }
 
@@ -83,9 +88,8 @@ func walkWindow(_ e: AXUIElement, path: String, depth: Int, maxDepth: Int) {
 
 let args = CommandLine.arguments
 let maxDepth = args.firstIndex(of: "--depth").flatMap { Int(args[$0 + 1]) } ?? 8
-guard let app = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == "com.apple.logic10" }) else {
-    FileHandle.standardError.write("Logic Pro is not running\n".data(using: .utf8)!); exit(2)
-}
+let app = LogicProbeIdentity.running()
+let identity = LogicProbeIdentity.read(app)
 let ax = AXUIElementCreateApplication(app.processIdentifier)
 
 // 1. menu bar and every menu — reachable in any locale without a single label
@@ -113,28 +117,21 @@ if let wins = attr(ax, kAXWindowsAttribute as String) as? [AXUIElement],
 func plist(_ path: String) -> [String: Any] {
     (try? PropertyListSerialization.propertyList(from: Data(contentsOf: URL(fileURLWithPath: path)), format: nil) as? [String: Any]) ?? [:]
 }
-let lp = plist("/Applications/Logic Pro.app/Contents/Info.plist")
+identity.confirm(app)
 let os = plist("/System/Library/CoreServices/SystemVersion.plist")
 // Collected directly in the bar loop: a path filter on "/AXMenu" also matched "AXMenuBarItem".
 let menuTitles = barTitles
-// The Edit menu's own spelling identifies the UI language, because it is the one menu that exists
-// in every locale and whose title nothing else in the bar shares. German is checked before English
-// for no reason other than order — `Bearbeiten` and `Edit` do not collide — but a future Latin-
-// script locale whose Edit menu IS a prefix of another bar title would need a stronger signal than
-// this, and this line is where that would be found out.
-let locale: String = menuTitles.contains("편집") ? "ko-KR"
-    : menuTitles.contains("編集") ? "ja-JP"
-    : menuTitles.contains("Bearbeiten") ? "de-DE"
-    : menuTitles.contains("Edit") ? "en-US" : "unknown"
+// The caller identifies the locale by comparing this bar against all ten shipped corpora.
 struct Out: Encodable {
     let host: [String: String]
     let menu_bar: [String]
     let census: [Row]
 }
 let out = Out(host: ["app": "Logic Pro",
-                     "version": lp["CFBundleShortVersionString"] as? String ?? "?",
-                     "build": lp["CFBundleVersion"] as? String ?? "?",
-                     "locale": locale,
+                     "version": identity.version,
+                     "build": identity.build,
+                     "process": identity.process,
+                     "locale": "unknown",
                      "os": "macOS \(os["ProductVersion"] as? String ?? "?") (\(os["ProductBuildVersion"] as? String ?? "?"))"],
               menu_bar: menuTitles, census: rows)
 let enc = JSONEncoder(); enc.outputFormatting = [.sortedKeys]

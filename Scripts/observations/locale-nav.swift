@@ -99,8 +99,10 @@ func walk(_ e: AXUIElement, surface: String, path: String, depth: Int, maxDepth:
     }
 }
 
-guard let app = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == "com.apple.logic10" }) else {
-    FileHandle.standardError.write("Logic Pro is not running\n".data(using: .utf8)!); exit(2)
+let app = LogicProbeIdentity.running()
+let identity = LogicProbeIdentity.read(app)
+if let expected = ProcessInfo.processInfo.environment["LPM_CENSUS_PROCESS"], expected != identity.process {
+    LogicProbeIdentity.refuse("Logic Pro has changed since the navigation-free census")
 }
 let ax = AXUIElementCreateApplication(app.processIdentifier)
 
@@ -157,17 +159,20 @@ func menuBarRoot() -> AXUIElement? { attr(ax, kAXMenuBarAttribute as String).map
 func resolveMenuPath(_ path: String) -> AXUIElement? {
     let steps = parsePath(path)
     guard steps.first?.0 == "AXMenuBar", var current = menuBarRoot() else { return nil }
-    for (r, name) in steps.dropFirst() {
+    guard steps.last?.0 == "AXMenuItem" else { return nil }
+    for (index, part) in steps.enumerated().dropFirst() {
+        let (r, name) = part
         let candidates: [AXUIElement]
         if r == "AXMenu" {
             candidates = kids(current).filter { role($0) == "AXMenu" }
         } else {
             candidates = kids(current).filter { role($0) == r && (name == nil || str($0, kAXTitleAttribute as String) == name) }
         }
-        guard let next = candidates.first else { return nil }
-        if r == "AXMenuBarItem" || r == "AXMenuItem" {
-            // Opening the parent is what makes the child present itself in some Logic menus.
-            if next != candidates.last || true { _ = AXUIElementPerformAction(next, kAXPressAction as CFString) }
+        guard candidates.count == 1, let next = candidates.first else { return nil }
+        // Only open ancestors here. The caller actuates the resolved leaf exactly once.
+        if index < steps.count - 1 && (r == "AXMenuBarItem" || r == "AXMenuItem") {
+            identity.confirm(app)
+            guard AXUIElementPerformAction(next, kAXPressAction as CFString) == .success else { return nil }
             sleepFor(0.15)
         }
         current = next
@@ -176,19 +181,26 @@ func resolveMenuPath(_ path: String) -> AXUIElement? {
 }
 
 /// Find a menu item by its key equivalent: language-free, because `Save As…` is ⇧⌘S in every locale.
-func findMenuItemByShortcut(char: String, mods: Int) -> AXUIElement? {
-    func scan(_ e: AXUIElement, depth: Int) -> AXUIElement? {
-        if depth > 5 { return nil }
-        for k in kids(e) {
-            if role(k) == "AXMenuItem",
-               let c = str(k, "AXMenuItemCmdChar"), c.lowercased() == char.lowercased(),
-               let m = attr(k, "AXMenuItemCmdModifiers") as? Int, m == mods { return k }
-            if let hit = scan(k, depth: depth + 1) { return hit }
-        }
-        return nil
-    }
+func findMenuItemByShortcut(char: String, mods: Int, expectedPath: String) -> AXUIElement? {
     guard let bar = menuBarRoot() else { return nil }
-    return scan(bar, depth: 0)
+    var found: AXUIElement?
+    func unique(_ e: AXUIElement, path: String, depth: Int) -> Bool {
+        guard depth <= 32 else { return false }
+        for k in kids(e) {
+            let r = role(k)
+            let title = str(k, kAXTitleAttribute as String).map { "[\($0)]" } ?? ""
+            let next = "\(path)/\(r)\(title)"
+            if r == "AXMenuItem",
+               let c = str(k, "AXMenuItemCmdChar"), c.lowercased() == char.lowercased(),
+               let m = attr(k, "AXMenuItemCmdModifiers") as? Int, m == mods {
+                guard found == nil, next == expectedPath else { return false }
+                found = k
+            }
+            if !unique(k, path: next, depth: depth + 1) { return false }
+        }
+        return true
+    }
+    return unique(bar, path: "AXMenuBar", depth: 0) ? found : nil
 }
 
 /// First element, in document order, of `role` whose `attribute` equals `equals`, below `scope`.
@@ -340,7 +352,9 @@ if arguments.contains("--shortcuts") {
     exit(0)
 }
 if arguments.contains("--windows") {
-    print(String(data: try! enc.encode(windowSet()), encoding: .utf8)!)
+    let windows = windowSet()
+    identity.confirm(app)
+    print(String(data: try! enc.encode(windows), encoding: .utf8)!)
     exit(0)
 }
 guard arguments.count > 1, let data = FileManager.default.contents(atPath: arguments[1]),
@@ -357,12 +371,16 @@ var opened = false
 var target: AXUIElement? = nil
 switch spec.open.kind {
 case "menu-path": target = spec.open.path.flatMap(resolveMenuPath)
-case "menu-shortcut": target = spec.open.char.flatMap { findMenuItemByShortcut(char: $0, mods: spec.open.mods ?? 0) }
+case "menu-shortcut":
+    if let char = spec.open.char, let mods = spec.open.mods, let path = spec.open.path {
+        target = findMenuItemByShortcut(char: char, mods: mods, expectedPath: path)
+    }
 case "element": target = findElement(role: spec.open.role ?? "", attribute: spec.open.attribute ?? "", equals: spec.open.equals ?? "", scope: spec.open.scope)
 default: error = "unknown open kind \(spec.open.kind)"
 }
 if target == nil && error == nil { error = "the element to open was not found (\(spec.open.kind))" }
 if let t = target {
+    identity.confirm(app)
     let action = spec.open.action ?? kAXPressAction as String
     let result = AXUIElementPerformAction(t, action as CFString)
     if result != .success { error = "the opening action \(action) returned \(result.rawValue)" }
@@ -379,6 +397,7 @@ sleepFor(0.8)
 // read the restored set seconds later). Wait, bounded to 5 s, for the set to come back; equality is unchanged.
 var after = windowSet()
 for _ in 0..<10 where after != before { sleepFor(0.5); after = windowSet() }
+identity.confirm(app)
 let restored = (after == before)
 let result = Result(opened: opened, restored: restored, error: error, before: before, after: after,
                     appeared: appeared, closed_by: closedBy, census: rows)
