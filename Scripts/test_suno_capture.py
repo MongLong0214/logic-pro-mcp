@@ -646,6 +646,32 @@ class Capture(unittest.TestCase):
             mix_options(self.root, full, "one", voices+empty+[independent],
                         [entry("instrumental", .99*pair, "tonal")], [0,len(x)])
 
+    def test_synchronous_derivatives_must_not_move_the_source_clock(self):
+        x = np.zeros((3 * 48000, 2))
+        for start in range(0, len(x), 48000):
+            x[start+4800] = x[start+9120] = .4
+        source, silent = self.asset(x), self.asset(x * 0)
+        for shift in (4320, -4320, 0):
+            with self.subTest(shift=shift):
+                y = np.roll(x, shift, axis=0)
+                report = compare(self.root, source, self.asset(.97 * y), [0, len(x)])
+                self.assertEqual(report["thirds"], [.5 if shift else 1.] * 3)
+                def row(part, group, data):
+                    return dict(id=group + part, take=1, part=part, role="tonal", media=data,
+                                source_sha=source["sha256"], group=group, epoch="same")
+                banks = dict(bass=self.asset(y * [1, 0]), vocals=self.asset(y * [0, 1]))
+                entries = [row(p, "twelve", banks.get(p, silent)) for p in PARTS["twelve"]]
+                pair = [row("vocals", "two", banks["vocals"]), row("instrumental", "two", banks["bass"])]
+                if shift:
+                    with self.subTest(check="choice"), self.assertRaises(Unavailable):
+                        mix_options(self.root, source, "same", entries, pair, [0, len(x)])
+                    self.assertFalse(aligned(report))
+                    self.assertEqual(report["offsets"], [{"offset_frames": shift, "f1": 1.}] * 3)
+                else:
+                    self.assertTrue(aligned(report))
+                    self.assertTrue(mix_options(self.root, source, "same", entries, pair, [0, len(x)]))
+
+
     def test_studio_rendered_midi_voice_cut_silence_and_cache(self):
         self.source["instruments"] = {"lane-0": {"instrument": "keys", "harmonics": [1, .1]}}
         result = suno_capture(self.provider, "job", **self.source)

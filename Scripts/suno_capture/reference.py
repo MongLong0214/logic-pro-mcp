@@ -115,6 +115,28 @@ def pairing(a, b, tolerance):
     return matched
 
 
+def clock_offset(a, b, hits, rate, hop):
+    """Look for a better clock without changing either waveform or its score."""
+    total = len(a) + len(b)
+    if not total or 2 * hits == total:
+        return None
+    tolerance = round(rate * .020)
+    # Both attack sequences lie on the native analysis grid. Check all
+    # plausible local delays, using the same one-to-one matching as at zero.
+    best = (hits, 0, 0)
+    for lag in range(hop, round(rate * .250) + 1, hop):
+        if lag <= tolerance:
+            continue
+        for delta in (-lag, lag):
+            matched = pairing(a, b - delta, tolerance)
+            residual = sum(abs(x-y) for x, y in matched)
+            if (len(matched), -residual) > best[:2]:
+                best = (len(matched), -residual, delta)
+    if 2 * (best[0] - hits) >= .2 * total:
+        return {"offset_frames": best[2], "f1": 2 * best[0] / total}
+    return None
+
+
 def third_activity(source, start, end, rate):
     return next(active_windows(source, start, end, rate), None) is not None
 
@@ -172,14 +194,16 @@ def compare(root, master, observation, limits, voice=None):
     pairs = pairing(a, b, round(rate * 0.020))
     missing = len(a) + len(b) - 2 * len(pairs)
     # Detect a version or origin change in any third, not just a global shift.
-    thirds = []
+    thirds, offsets = [], []
     for i in range(3):
         lo, hi = frames * i // 3, frames * (i + 1) // 3
-        counts = [int(((x >= lo) & (x < hi)).sum()) for x in (a, b)]
-        hits = sum(lo <= x < hi and lo <= y < hi for x, y in pairs)
-        thirds.append(2 * hits / sum(counts) if sum(counts) else None)
+        left, right = (x[(x >= lo) & (x < hi)] for x in (a, b))
+        total = len(left) + len(right)
+        hits = len(pairing(left, right, round(rate * .020)))
+        thirds.append(2 * hits / total if total else None)
+        offsets.append(clock_offset(left, right, hits, rate, hop))
     return dict(unmatched=missing, attacks=[len(a), len(b)], thirds=thirds,
-                activity=activity, third_db=third_db,
+                activity=activity, third_db=third_db, offsets=offsets,
                 leakage=leakage / max(energy, 1e-18), short_db=reports[0], long_db=reports[1])
 
 
@@ -187,6 +211,8 @@ def aligned(audit, exact=False):
     if exact:
         return True
     if len(audit.get("activity", [])) != 3 or len(audit["thirds"]) != 3 or audit["leakage"] >= .01:
+        return False
+    if audit.get("offsets") != [None, None, None]:
         return False
     anchor = False
     for i, (active, hits) in enumerate(zip(audit["activity"], audit["thirds"])):
