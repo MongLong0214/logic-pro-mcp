@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The launchd trigger: what the agent writes, what it does on drift, and that it never starts while Logic is busy.
 
-Nothing here touches launchd, Logic, git or Buzz: the agent takes its collaborators (lock, runner, poster) as
+Nothing here touches launchd, Logic, remote services or Buzz: the agent takes its collaborators (lock, runner, poster) as
 arguments, and `install(load=False)` only writes a file. Each guard is shown with a MUTANT: the source with the
 line that enforces it neutralised, run through the same scenario, which must then go wrong.
 """
@@ -56,7 +56,7 @@ CELLS = dict(current=8, superseded=0, unknown_version=0, unverified=0, derived=2
 
 def passed(locale, **changes):
     data = dict(locale=locale, commit="a" * 40, logic=RELEASE, mode="live-navigation", cells=CELLS,
-                holds={}, pushed=False, result="PASS")
+                holds={}, navigation_gaps=[], pushed=False, result="PASS")
     return "RESULT: PASS " + json.dumps(dict(data, **changes))
 
 
@@ -103,10 +103,34 @@ case("it bumps the declaration, then re-ingests the canon, in that order",
      text.index("--bump 13.1 7900") < text.index("logic_canon.py build") < text.index("campaign:en-US"), text)
 case("all ten locales are campaigned through the Aqua tmux gate",
      all(f"campaign:{l}" in text for l in agent.LOCALES) and text.count("tmux -L logic-aqua new-window -d -t gate") == 10, text)
+case("a complete sweep returns to the runbook language", agent.LOCALES[-1] == "ko-KR")
 case("the live lock is handed down to each campaign", text.count("LPM_LIVE_LOCK_INHERITED=") == 10)
 case("it uploads LFS objects before it pushes", text.index("git lfs push origin HEAD") < text.index("git push -u origin HEAD"))
 case("the Buzz post is the documented one",
      "BUZZ_IDENTITY=cto-logic-pro-mcp buzz messages send --channel 6dcb2a67-b130-4c3c-8280-c32756a1c26a --content" in text, text)
+
+# The stubbed launcher exposes a real shell PID. The command must not start until the PID is acknowledged.
+with tempfile.TemporaryDirectory() as gate_dir:
+    gate = agent.gate_command("echo captured; exit 10", "isolated", gate_dir)
+    original_run, original_alive = agent.subprocess.run, agent.live_lock.exclusive.pid_alive
+    children = []
+    def launch(args, **_kwargs):
+        child = subprocess.Popen(["/bin/bash", "-c", args[-1]])
+        children.append(child)
+        return subprocess.CompletedProcess(args, 0, str(child.pid), "")
+    agent.subprocess.run = launch
+    agent.live_lock.exclusive.pid_alive = lambda pid: children[-1].pid == pid and children[-1].poll() is None
+    try:
+        finished = agent.run_gate(gate)
+    finally:
+        agent.subprocess.run = original_run
+        agent.live_lock.exclusive.pid_alive = original_alive
+    case("the owner waits through detached work and keeps the actual exit and log",
+         finished and children[0].returncode == 0 and Path(gate["exit"]).read_text().strip() == "10"
+         and Path(gate["log"]).read_text().strip() == "captured")
+    Path(gate["exit"] + ".start").write_text("unacknowledged", encoding="utf-8")
+    cmd = agent.shlex.split(gate["send"])[-1]
+    case("a stale launch cannot begin work after a failed send", subprocess.run(["/bin/bash", "-c", cmd]).returncode != 0)
 
 # ---- a real run: lock, runner, post -------------------------------------------------------------------
 spy, lines = Spy(), []
@@ -116,6 +140,25 @@ case("drift: the plan runs once and the RESULT lines are posted to the channel",
      and spy.posted[0][0][4] == agent.BUZZ_CHANNEL and spy.posted[0][1] == {"BUZZ_IDENTITY": "cto-logic-pro-mcp"}
      and spy.posted[0][0][-1].count("RESULT: PASS") == 10, (rc, spy.ran, spy.posted[:1]))
 case("the lock is released afterwards", live.holder() is None, live.holder())
+
+taken = live.exclusive.acquire("trusted verifier")
+try:
+    spy = Spy()
+    rc = agent.agent(DECLARED, ("13.1", "7900"), out=lambda _l: None, runner=spy.runner, poster=spy.poster)
+    case("a verifier file excludes every campaign and is never renamed",
+         rc == 10 and not spy.ran and live.exclusive.read_lock()["holder"] == taken["holder"])
+finally:
+    live.exclusive.release(taken)
+Path(live.lock_path()).write_text("", encoding="utf-8")
+case("an incomplete exclusive-create cannot be mistaken for a dead owner",
+     not live.acquire("concurrent") and Path(live.lock_path()).read_text(encoding="utf-8") == "")
+Path(live.lock_path()).unlink()
+saved_lock = os.environ.pop("LPM_LIVE_LOCK")
+case("an unconfigured campaign cannot drive Logic", not live.acquire("orphan"))
+os.environ["LPM_LIVE_LOCK"] = saved_lock
+case("the agent retains the verifier's absolute path across launchd and tmux",
+     plistlib.loads(agent.plist_text().encode())["EnvironmentVariables"]["LPM_LIVE_LOCK"] == saved_lock
+     and text.count(f"LPM_LIVE_LOCK={saved_lock}") == 10)
 
 holder = subprocess.Popen(["sleep", "30"])
 try:
@@ -189,14 +232,21 @@ RECORD = next(rel for rel in sorted(p.relative_to(REPO_ROOT).as_posix() for p in
 class FakeRun:
     """`subprocess.run` for open_pr: git answers from a script, gh is recorded, the checker runs for real."""
 
-    def __init__(self, gh_create=0, checker=None, existing="", head="abc", remote="abc"):
+    def __init__(self, gh_create=0, checker=None, existing="", head="abc", remote="abc", preflight=0):
+        self.preflight = preflight
         self.calls, self.gh_create, self.checker, self.existing = [], gh_create, checker, existing
         self.head, self.remote = head, remote
 
     def __call__(self, argv, **kw):
         self.calls.append(argv)
         done = lambda rc=0, out="", err="": subprocess.CompletedProcess(argv, rc, out, err)
+        if argv[0] == agent.campaign.PREFLIGHT:
+            return done(self.preflight)
         if argv[0] == "git":
+            if "merge-base" in argv:
+                return done(out="base")
+            if "status" in argv:
+                return done()
             if "--abbrev-ref" in argv:
                 return done(out="drift/logic-13.0.1-7900\n")
             if "diff" in argv:
@@ -238,6 +288,11 @@ work, results = publish(fake)
 created = [c for c in fake.calls if c[:3] == ["gh", "pr", "create"]]
 case("the generated body passes the real citation checker and the pull request is created",
      not work.get("unpublished") and len(created) == 1, (results, fake.calls[-3:]))
+fake = FakeRun(preflight=1)
+work, results = publish(fake)
+case("even a PR retry reruns the public preflight on the exact publication head",
+     work.get("unpublished") and any(c[-2:] == ["base", "abc"] for c in fake.calls)
+     and not any(c[0] == "gh" for c in fake.calls), fake.calls)
 fake = FakeRun(checker=1)
 work, results = publish(fake)
 case("a checker failure with no output still fails publication and opens no pull request",
@@ -286,21 +341,41 @@ with tempfile.TemporaryDirectory() as tmp:
     docs = Path(tree, "docs")
     (docs / "locale").mkdir(parents=True)
     (docs / "observations/evidence").mkdir(parents=True)
-    projection = dict(logic=RELEASE, canon_logic=RELEASE, currency={loc: CELLS for loc in agent.LOCALES})
+    plan = {"steps": [{"id": "setup", "surface": "system.midi"}]}
+    (Path(tree) / "Scripts/observations").mkdir(parents=True)
+    (Path(tree) / "Scripts/observations/nav-plan.json").write_text(json.dumps(plan), encoding="utf-8")
+    Path(tree + ".logs/declared").write_text(g("rev-parse", "HEAD"), encoding="utf-8")
+    proof = {key: {} for key in ("coverage", "coverage_records", "coverage_record_sha256",
+                                "coverage_logic_version", "coverage_logic_build")}
+    projection = dict(logic=RELEASE, canon_logic=RELEASE, currency={loc: CELLS for loc in agent.LOCALES},
+                      labels={str(n): proof for n in range(8)})
+    projection["labels"].update({f"derived-{n}": {"coverage": {l: "derived" for l in agent.LOCALES}}
+                                 for n in range(2)})
     (docs / "locale/ui-labels.json").write_text(json.dumps(projection), encoding="utf-8")
     (docs / "locale/holds.json").write_text('{"schema":1,"holds":{}}', encoding="utf-8")
     commits = []
     for i, gate in enumerate(gates):
         loc = agent.LOCALES[i]
         for surface, kind in (("arrange-menus", "navigation-free"), ("system-midi-navigated", "navigation")):
-            record = dict(host=dict(RELEASE, locale=loc), observations=[{"rows": 1}],
+            record = dict(host=dict(RELEASE, locale=loc, process=f"{i:064x}"), observations=[{"rows": 1}],
                           evidence=[f"evidence/day-{loc}-{kind}.census.jsonl"])
             raw = docs / "observations" / record["evidence"][0]
-            census = dict(host=record["host"], kind=kind, census=[{"surface": surface, "role": "AXButton"}])
+            census = dict(host=record["host"], kind=kind, census=[{"surface": "arrange.menus", "role": "AXMenuItem"},
+                                                                 {"surface": "arrange.window", "role": "AXWindow"}])
+            if kind == "navigation":
+                census["census"] = [{"surface": "system.midi", "role": "AXButton", "step": "setup", "path": "AXButton"}]
+                census["steps"] = [dict(plan["steps"][0], status="OPENED", rows=1,
+                                        restored=True, project_untouched=True)]
             raw.write_text(agent.census_evidence.dumps(census), encoding="utf-8")
             path = docs / "observations" / f"day-{loc}-{surface}-census.json"
             path.write_text(json.dumps(record), encoding="utf-8")
-        g("add", "docs")
+        proof["coverage"][loc] = "measured"
+        proof["coverage_records"][loc] = path.stem
+        proof["coverage_record_sha256"][loc] = agent.locale_labels.record_facts(path.stem, str(path.parent))["sha256"]
+        proof["coverage_logic_version"][loc] = RELEASE["version"]
+        proof["coverage_logic_build"][loc] = RELEASE["build"]
+        (docs / "locale/ui-labels.json").write_text(json.dumps(projection), encoding="utf-8")
+        g("add", "docs", "Scripts")
         g("commit", "-q", "-m", loc)
         commits.append(g("rev-parse", "HEAD"))
         Path(gate["exit"]).write_text("0\n", encoding="utf-8")
@@ -319,6 +394,22 @@ with tempfile.TemporaryDirectory() as tmp:
     last_log.write_text(good, encoding="utf-8")
     case("the last campaign proves a live pass on its own commit",
          agent.checked_result(work, last, fresh=True) == good)
+    for name, filename, change in (
+        ("a later hold", "holds.json", lambda doc: doc["holds"].update({loc: {"changed": {"x": {}}}})),
+        ("a lost binding with unchanged totals", "ui-labels.json",
+         lambda doc: doc["labels"]["0"]["coverage"].update({loc: "unmeasured"})),
+        ("a stale hash with unchanged totals", "ui-labels.json",
+         lambda doc: doc["labels"]["0"]["coverage_record_sha256"].update({loc: "0" * 64})),
+    ):
+        file = docs / "locale" / filename
+        value = json.loads(file.read_text(encoding="utf-8"))
+        change(value)
+        file.write_text(json.dumps(value), encoding="utf-8")
+        g("commit", "-qam", name)
+        case(f"publication rechecks {name} on the final commit",
+             agent.checked_result(work, last).startswith("RESULT: FAIL"))
+        g("restore", "--source", commits[-1], "--", str(file))
+        g("commit", "-qam", "restore")
     original = raw.read_text(encoding="utf-8")
     for broken in (original.splitlines()[0], original.replace(loc, agent.LOCALES[0]), original.replace("7900", "7999"),
                    original.replace("AXButton", "AXWindow")):
@@ -346,10 +437,14 @@ with tempfile.TemporaryDirectory() as tmp:
             case(f"{why} cannot pass (fresh={fresh_gate})",
                  agent.checked_result(work, last, fresh=fresh_gate).startswith("RESULT: FAIL"))
     last_log.write_text(good, encoding="utf-8")
-    fresh = dict(work, steps=[dict(last, gate=dict(last["gate"], send="false", wait="true"))])
+    fresh = dict(work, steps=[dict(last, gate=dict(last["gate"], send="false"))])
     results = agent.run_plan(fresh, lambda _l: None)
     case("a failed Aqua launch never consumes a previous successful log or waits for a missing runner",
          fresh.get("unpublished") and results[0].startswith("RESULT: FAIL") and not last_log.exists())
+    retry = agent.resume(work, "incomplete")
+    case("the next run keeps its worktree and resumes only the missing gate",
+         agent.pending(work) == "incomplete"
+         and [s["step"] for s in retry["steps"]] == [last["step"], "push", "pr"])
     last_log.write_text(good, encoding="utf-8")
     last_exit.write_text("0", encoding="utf-8")
     g("push", "-q", "origin", work["branch"])
@@ -359,6 +454,17 @@ with tempfile.TemporaryDirectory() as tmp:
     case("another branch checked out in the worktree is not resumed", agent.pending(work) is None)
     g("checkout", "-q", work["branch"])
 
+    fake_push = dict(work, steps=[dict(step, run="touch should-not-push") for step in work["steps"] if step["step"] == "push"])
+    saved_first, saved_preflight = agent.first_citation, agent.campaign.PREFLIGHT
+    agent.first_citation, agent.campaign.PREFLIGHT = lambda _tree: cited, "false"
+    g("branch", "origin/main", "HEAD")
+    try:
+        refused = agent.run_plan(fake_push, lambda _l: None)
+    finally:
+        agent.first_citation, agent.campaign.PREFLIGHT = saved_first, saved_preflight
+    case("a refused preflight blocks the agent's push and leaves the commits local",
+         fake_push.get("unpublished") and not Path(tree, "should-not-push").exists()
+         and "preflight" in refused[-1] and g("rev-parse", "HEAD"))
     # No citable evidence: nothing is pushed, the run fails, and the tree is dropped so a retry starts over.
     fresh = dict(work, steps=[s_ for s_ in work["steps"] if s_["step"] == "push"], repo=tree)
     saved_first = agent.first_citation
@@ -404,7 +510,7 @@ case("ten campaigns report separate live and canon coverage",
      "all 10 locales PASS, 80 cells measured live, 20 derived" in agent.verdict(ten, "13.0.1 (7900)"))
 for bad in ({"result": "FAIL"}, {"logic": dict(RELEASE, build="7999")}, {"logic": dict(RELEASE, version="13.1")},
             {"mode": "replay"}, {"mode": "dry-run"}, {"mode": "live"}, {"holds": {"changed": 3}},
-            {"commit": "HEAD"}, {"failed_step": "switch"}, {"cells": {}}, {"cells": dict(CELLS, current=0)},
+            {"navigation_gaps": ["save_as"]}, {"commit": "HEAD"}, {"failed_step": "switch"}, {"cells": {}}, {"cells": dict(CELLS, current=0)},
             {"cells": dict(CELLS, unmeasured=1, derived=1)}):
     case(f"invalid campaign cannot complete the set: {bad}",
          "NOT fully verified: 9/10" in agent.verdict(nine + [passed(agent.LOCALES[-1], **bad)], "13.0.1 (7900)"))

@@ -19,7 +19,8 @@ A step whose menu item the locale's census cannot resolve (or resolves twice) is
 skipped; the label it would have measured stays unmeasured, and that is the honest answer. With `--write` the
 rows are filed as a `navigation` census through `label-census.py ingest` (records, evidence, canon citations).
 
-Exit: 0 every step ran and restored; 2 a precondition failed; 3 a step could not be undone.
+Exit: 0 every requested step was read and restored, 10 partial readings, 2 a precondition failed,
+3 a step could not be undone.
 """
 import argparse
 import datetime
@@ -133,7 +134,10 @@ def project_mtime(fixture=FIXTURE):
 
 def compile_probe(out_dir):
     binary = os.path.join(out_dir, "locale-nav")
-    built = subprocess.run(["swiftc", "-O", PROBE, "-o", binary], capture_output=True, text=True)
+    main = os.path.join(out_dir, "main.swift")
+    os.symlink(PROBE, main)
+    built = subprocess.run(["swiftc", "-O", main, os.path.join(HERE, "locale_probe_identity.swift"),
+                            "-o", binary], capture_output=True, text=True)
     if built.returncode != 0:
         raise RuntimeError(f"cannot compile the navigation probe: {built.stderr.strip()[:300]}")
     return binary
@@ -158,6 +162,8 @@ def run_step(binary, spec, scratch, fixture=FIXTURE, runner=subprocess.run):
     done = runner([binary, path], capture_output=True, text=True)
     try:
         result = json.loads(done.stdout)
+        if done.returncode != 0:
+            result["restored"] = False
     except ValueError:
         result = {"opened": False, "restored": False, "error": f"the probe printed no result ({done.returncode}): "
                   f"{done.stderr.strip()[:200]}", "census": [], "appeared": [], "closed_by": []}
@@ -186,7 +192,8 @@ def newest_census(repo, locale, declared, census_evidence):
                                               f"*-{locale}-navigation-free.census.json*"))):
         doc = census_evidence.load(path)
         host = doc.get("host") or {}
-        if (host.get("version"), host.get("build")) == (declared["version"], declared["build"]):
+        if (host.get("locale") == locale and doc.get("kind") == "navigation-free"
+                and (host.get("version"), host.get("build")) == (declared["version"], declared["build"])):
             best = doc
     return best
 
@@ -199,12 +206,13 @@ def run(locale, plan, census, labels, binary, scratch, only=None, fixture=FIXTUR
             continue
         spec, why = open_spec(step, census, labels)
         if spec is None:
-            reports.append({"id": step["id"], "status": "UNRESOLVED", "why": why})
+            reports.append({"id": step["id"], "surface": step["surface"], "status": "UNRESOLVED", "rows": 0})
             out(f"  UNRESOLVED {step['id']}: {why}")
             continue
         result = run_step(binary, spec, scratch, fixture, runner)
-        status = ("OPENED" if result.get("opened") else "NOT OPENED")
-        report = {"id": step["id"], "surface": step["surface"], "status": status, "rows": len(result["census"]),
+        opened = result.get("opened") is True and not result.get("error")
+        status = "OPENED" if opened else "NOT OPENED"
+        report = {"id": step["id"], "surface": step["surface"], "status": status, "rows": len(result["census"]) if opened else 0,
                   "restored": result["restored"], "project_untouched": result["project_untouched"],
                   "closed_by": result.get("closed_by"), "error": result.get("error")}
         reports.append(report)
@@ -216,7 +224,8 @@ def run(locale, plan, census, labels, binary, scratch, only=None, fixture=FIXTUR
                 f"after={json.dumps(result.get('windows_after'), ensure_ascii=False)} "
                 f"closed_by={json.dumps(result.get('closed_by'), ensure_ascii=False)}")
             return rows, reports, False
-        rows += result["census"]
+        if opened:
+            rows.extend(dict(row, step=step["id"]) for row in result["census"])
     return rows, reports, True
 
 
@@ -256,6 +265,12 @@ def _drive(args, plan):
         print(f"PRECONDITION: no navigation-free census of {args.locale} on Logic {declared['version']} "
               f"({declared['build']}); `label-census.py run {args.locale} --write` first -- the menu paths come from it")
         return 2
+    process = census["host"].get("process", "")
+    if not re.fullmatch("[0-9a-f]{64}", process):
+        print("PRECONDITION: first capture the current Logic process with label-census.py run")
+        return 2
+    # Every probe, including both window reads around each action, checks this before it can press.
+    os.environ["LPM_CENSUS_PROCESS"] = process
     if not os.path.isdir(FIXTURE):
         print(f"PRECONDITION: fixture {FIXTURE} does not exist")
         return 2
@@ -272,17 +287,25 @@ def _drive(args, plan):
     if not ok:
         print("A STEP WAS NOT UNDONE: nothing is filed. Restore Logic by hand before anything else runs.")
         return 3
-    doc = {"kind": "navigation", "host": dict(census["host"]), "menu_bar": [], "census": rows}
+    fields = ("id", "surface", "status", "rows", "restored", "project_untouched")
+    doc = {"kind": "navigation", "host": dict(census["host"]), "menu_bar": [], "census": rows,
+           "steps": [{k: r[k] for k in fields if k in r} for r in reports]}
+    selected = {"steps": [s for s in plan["steps"] if not only or s["id"] in only]}
+    gaps = evidence.navigation_gaps(doc, selected)
+    if gaps:
+        print("HOLD: no reading for " + ", ".join(gaps))
+    status = 10 if gaps else 0
     if args.compare or not args.write:
         print(f"{len(rows)} rows from {sum(1 for r in reports if r['status'] == 'OPENED')} surface(s); "
               f"{'compared' if args.compare else 'not filed (no --write)'}")
-        return 0
-    path = os.path.join(tempfile.mkdtemp(), "navigation.census.json")
-    with open(path, "w", encoding="utf-8") as handle:
-        json.dump(doc, handle, ensure_ascii=False)
-    done = subprocess.run([sys.executable, os.path.join(HERE, "label-census.py"), "ingest", args.locale, path,
-                           "--write"] + (["--confirm"] if args.confirm else []))
-    return done.returncode
+        return status
+    with tempfile.TemporaryDirectory() as scratch:
+        path = os.path.join(scratch, "navigation.census.json")
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(doc, handle, ensure_ascii=False)
+        done = subprocess.run([sys.executable, os.path.join(HERE, "label-census.py"), "ingest", args.locale, path,
+                               "--write"] + (["--confirm"] if args.confirm else []))
+    return done.returncode or status
 
 
 if __name__ == "__main__":

@@ -99,8 +99,10 @@ func walk(_ e: AXUIElement, surface: String, path: String, depth: Int, maxDepth:
     }
 }
 
-guard let app = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == "com.apple.logic10" }) else {
-    FileHandle.standardError.write("Logic Pro is not running\n".data(using: .utf8)!); exit(2)
+let app = LogicProbeIdentity.running()
+let identity = LogicProbeIdentity.read(app)
+if let expected = ProcessInfo.processInfo.environment["LPM_CENSUS_PROCESS"], expected != identity.process {
+    LogicProbeIdentity.refuse("Logic Pro has changed since the navigation-free census")
 }
 let ax = AXUIElementCreateApplication(app.processIdentifier)
 
@@ -340,7 +342,9 @@ if arguments.contains("--shortcuts") {
     exit(0)
 }
 if arguments.contains("--windows") {
-    print(String(data: try! enc.encode(windowSet()), encoding: .utf8)!)
+    let windows = windowSet()
+    identity.confirm(app)
+    print(String(data: try! enc.encode(windows), encoding: .utf8)!)
     exit(0)
 }
 guard arguments.count > 1, let data = FileManager.default.contents(atPath: arguments[1]),
@@ -379,6 +383,7 @@ sleepFor(0.8)
 // read the restored set seconds later). Wait, bounded to 5 s, for the set to come back; equality is unchanged.
 var after = windowSet()
 for _ in 0..<10 where after != before { sleepFor(0.5); after = windowSet() }
+identity.confirm(app)
 let restored = (after == before)
 let result = Result(opened: opened, restored: restored, error: error, before: before, after: after,
                     appeared: appeared, closed_by: closedBy, census: rows)

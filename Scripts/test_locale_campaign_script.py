@@ -131,7 +131,6 @@ for label, corrupt in (
     ("missing holds", "rm docs/locale/holds.json"),
     ("invalid hold section", """echo '{"schema":1,"holds":{"ko-KR":[]}}' > docs/locale/holds.json"""),
     ("missing locale", """sed 's/ko-KR/ja-JP/'"""),
-    ("no current readings", """sed 's/"current": 48/"current": 0/'"""),
     ("boolean count", """sed 's/"current": 48/"current": true/'"""),
     ("bad count total", """sed 's/"derived": 194/"derived": 193/'"""),
     ("canon on another build", """sed 's/65432/65433/'"""),
@@ -143,6 +142,12 @@ for label, corrupt in (
     result, facts, _l, _last = run(engine, root, plan)
     case(f"{label} cannot become a PASS or a commit",
          result == "FAIL" and facts.get("failed_step") == "report" and "commit" not in logged(log), facts)
+
+root, log, plan = fixture()
+plan["checks"] += """ && sed 's/"current": 48/"current": 0/' docs/locale/ui-labels.json > projected && mv projected docs/locale/ui-labels.json"""
+result, facts, _l, _last = run(engine, root, plan)
+case("a valid census without a current policy cell preserves its evidence as HOLD",
+     result == "HOLD" and facts["cells"]["current"] == 0 and facts["pushed"], facts)
 
 root, log, plan = fixture()
 plan["regenerate"] = f"echo regenerate >> {log} && echo 'wrote 1 provenance block(s) and 0 coverage citation(s)'"
@@ -224,18 +229,20 @@ case("MUTANT: skipping the clean check runs over somebody's uncommitted work",
 # ---- the pre-check ----------------------------------------------------------------------------------
 os.environ["LPM_CAMPAIGN_PRECHECK_WAIT"] = "0"
 fake = Path(tempfile.mkdtemp())
-for name, body in (("pgrep", 'echo "999 UserNotificationCenter"\nexit 0\n'),
+for name, body in (("pgrep", 'if [ "$1" = -x ]; then exit "$DIALOG"; else exit "$CRAWLER"; fi\n'),
                    ("pkill", f"touch {fake}/killed\n")):
     (fake / name).write_text("#!/bin/sh\n" + body, encoding="utf-8")
     (fake / name).chmod(0o755)
 old_path = os.environ["PATH"]
 os.environ["PATH"] = f"{fake}:{old_path}"
-root, log, plan = fixture()
-plan = {k: v for k, v in plan.items() if k != "precheck"}
-result, facts, _l, _last = run(engine, root, plan)
+for dialog, crawler in (("1", "0"), ("2", "1"), ("1", "2"), ("0", "1")):
+    os.environ.update(DIALOG=dialog, CRAWLER=crawler)
+    root, log, plan = fixture()
+    plan.pop("precheck")
+    result, facts, _l, _last = run(engine, root, plan)
+    case(f"precheck stops without a signal, dialog rc={dialog} crawler rc={crawler}", result == "FAIL"
+         and facts.get("failed_step") == "precheck" and logged(log) == [] and not (fake / "killed").exists(), facts)
 os.environ["PATH"] = old_path
-case("a system dialog source stops the campaign without a signal", result == "FAIL"
-     and facts.get("failed_step") == "precheck" and logged(log) == [] and not (fake / "killed").exists(), (result, facts))
 m = mutated("        if not unc and not crawler:\n            return\n",
             "        return\n", "mut_precheck")
 os.environ["PATH"] = f"{fake}:{old_path}"
@@ -276,6 +283,49 @@ except ValueError:
     refused = True
 case("regeneration cannot silently replace a damaged ledger and drop other locales",
      refused and ledger_path.read_text(encoding="utf-8") == "{")
+
+for broken in (None, '{"schema":1,"holds":{"ko_KR":{}}}', '{"schema":1,"holds":{"ko-KR":{},"ko-KR":{}}}'):
+    if broken is None:
+        ledger_path.unlink()
+    else:
+        ledger_path.write_text(broken, encoding="utf-8")
+    try:
+        engine.locale_holds.record(str(root), "ja-JP", {})
+        refused = False
+    except (OSError, ValueError):
+        refused = True
+    case("the writer cannot reinitialize missing, misspelled or duplicate holds",
+         refused and (ledger_path.read_text(encoding="utf-8") if ledger_path.exists() else None) == broken, broken)
+
+# Navigated campaigns reread both filed censuses. One unresolved step is a HOLD even without cell gaps.
+for second in ("missing", "read", "relaunched"):
+    root, log, plan = fixture()
+    host = dict(version="98.7", build="65432", locale="ko-KR", process="a" * 64)
+    source = dict(host=host, kind="navigation-free", census=[{"surface": "arrange.menus"}, {"surface": "arrange.window"}])
+    steps = [dict(id="one", surface="s"), dict(id="two", surface="s")]
+    nav = dict(host=host, kind="navigation", steps=[], census=[])
+    for step in steps:
+        if second == "missing" and step["id"] == "two":
+            nav["steps"].append(dict(step, rows=0, status="UNRESOLVED"))
+        else:
+            nav["steps"].append(dict(step, rows=1, status="OPENED", restored=True, project_untouched=True))
+            nav["census"].append(dict(surface="s", step=step["id"], role="AXButton", path="p"))
+    if second == "relaunched":
+        nav["host"] = dict(host, process="b" * 64)
+    (root / "Scripts/observations").mkdir(parents=True)
+    (root / "Scripts/observations/nav-plan.json").write_text(json.dumps(dict(steps=steps)), encoding="utf-8")
+    subprocess.run(["git", "add", "Scripts"], cwd=root, check=True)
+    subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "plan"], cwd=root, check=True)
+    plan["navigate"] = "mkdir -p docs/observations/evidence"
+    for doc in (source, nav):
+        path = f"docs/observations/evidence/day-ko-KR-{doc['kind']}.census.jsonl"
+        plan["navigate"] += f" && printf '%s' '{engine.census_evidence.dumps(doc)}' > {path}"
+    if second == "missing":
+        plan["navigate"] += " && exit 10"
+    result, facts, _l, _last = run(engine, root, plan, navigate=True)
+    case(f"navigation with second step {second} gives an honest verdict",
+         {"read": "PASS", "missing": "HOLD", "relaunched": "FAIL"}[second] == result
+         and ("commit" in logged(log)) == (second != "relaunched"), (result, facts))
 
 # ---- --no-push --------------------------------------------------------------------------------------
 root, log, plan = fixture()
@@ -397,7 +447,8 @@ case("MUTANT: a campaign without the reclassify step reaches the checks with an 
 
 # ---- concurrency: every entry point that drives Logic refuses while another holds the lock -----------------
 tools = Path(tempfile.mkdtemp())
-for name, body in (("defaults", "exit 1\n"),):
+for name, body in (("defaults", "exit 1\n"), ("pgrep", "exit 1\n"), ("osascript", "exit 1\n"),
+                   ("sleep", "exit 0\n"), ("open", "exit 1\n")):
     (tools / name).write_text("#!/bin/sh\n" + body, encoding="utf-8")
     (tools / name).chmod(0o755)
 shadow = Path(tempfile.mkdtemp())
@@ -425,6 +476,7 @@ try:
     env["LPM_LIVE_LOCK_INHERITED"] = str(other.pid)
     rc, out = tool(HERE, "/bin/bash", at(HERE.parent, "locale-switch.sh"), "ja-JP")
     case("a child of the lock's holder is let through (defaults stub ends it at exit 3)", rc == 3, (rc, out))
+    case("an inherited switch leaves the parent lock intact", live.holder().get("pid") == other.pid)
     env.pop("LPM_LIVE_LOCK_INHERITED")
     # mutants: the same entry points with their lock lines removed go on to do their work
     nav = (HERE.parent / "Scripts/observations/nav-census.py")
@@ -445,7 +497,7 @@ try:
     case("MUTANT: label-census.py run without the lock goes on to read Logic", rc == 99, (rc, out))
     sw = HERE.parent / "Scripts/observations/locale-switch.sh"
     src = sw.read_text(encoding="utf-8")
-    old = 'python3 "$HERE/live_lock.py" acquire "locale-switch $LOCALE" >/dev/null ||'
+    old = 'LOCK_TOKEN=$(python3 "$HERE/live_lock.py" acquire "locale-switch $LOCALE") ||'
     assert src.count(old) == 1
     (shadow / "Scripts/observations/locale-switch.sh").write_text(src.replace(old, "true ||"), encoding="utf-8")
     rc, out = tool(shadow, "/bin/bash", at(shadow, "locale-switch.sh"), "ja-JP")
@@ -457,6 +509,29 @@ finally:
     live.release(pid=other.pid)
     other.kill()
     other.wait()
+
+# All system commands are stubs. The script may not change settings until the document is known.
+marker = tools / "writes"
+for name, body in (
+    ("pgrep", 'if [ "$2" = UserNotificationCenter ]; then exit "$DIALOG"; fi; exit "$RUNNING"'),
+    ("defaults", 'echo "$1" >> "$MARKER"; if [ "$1" = read ]; then echo "$PREF"; fi'),
+    ("osascript", 'if [ "$1" = -e ]; then echo 1; elif [ "$3" = verify ]; then exit "$FIXTURE"; else exit 1; fi'),
+    ("open", 'echo open >> "$MARKER"'),
+):
+    (tools / name).write_text("#!/bin/sh\n" + body + "\n", encoding="utf-8")
+for dialog, running, preference, verified, expected, writes in (
+    ("0", "1", "(ja-JP)", "0", 4, []),
+    ("1", "2", "(ja-JP)", "0", 4, []),
+    ("1", "0", "(ja-JP)", "0", 4, []),
+    ("1", "1", "(ko-KR)", "0", 3, ["write", "read"]),
+    ("1", "1", "(ja-JP)", "1", 5, ["write", "read", "open"]),
+    ("1", "1", '("ja-JP")', "0", 0, ["write", "read", "open"]),
+):
+    marker.write_text("", encoding="utf-8")
+    env.update(DIALOG=dialog, RUNNING=running, PREF=preference, FIXTURE=verified, MARKER=str(marker))
+    rc, out = tool(HERE, "/bin/bash", at(HERE.parent, "locale-switch.sh"), "ja-JP")
+    case("the switch requires permission to quit and reads back preference and project before success",
+         rc == expected and marker.read_text().split() == writes and live.holder() is None, (rc, out, writes))
     shutil.rmtree(shadow, ignore_errors=True)
 
 # ---- the real script: the last line ------------------------------------------------------------------

@@ -155,7 +155,7 @@ def _recover_stale(path, found, alive):
         os.close(fd)
 
 
-def acquire(purpose, path=None, break_stale=True, alive=pid_alive):
+def acquire(purpose, path=None, break_stale=True, alive=pid_alive, *, owner_pid=None):
     """Take the lock once, or say who has it. Never waits beyond the bounded recovery flock.
 
     A stale lock (see `read_lock`) is moved aside to `<path>.stale-<pid>-<ns>` by
@@ -167,7 +167,8 @@ def acquire(purpose, path=None, break_stale=True, alive=pid_alive):
     """
     path = path or lock_path()
     token = f"{os.getpid()}-{time.time_ns()}"
-    holder = {"pid": os.getpid(), "host": socket.gethostname(), "purpose": purpose,
+    # A short-lived CLI can hold the file for the shell that launched it.
+    holder = {"pid": os.getpid() if owner_pid is None else owner_pid, "host": socket.gethostname(), "purpose": purpose,
               "token": token, "created_unix": time.time()}
     body = json.dumps(holder, sort_keys=True).encode("utf-8")
     broken = None

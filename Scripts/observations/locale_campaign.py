@@ -63,6 +63,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 sys.path.insert(1, os.path.dirname(HERE))
+import census_evidence  # noqa: E402
 import live_lock  # noqa: E402
 import locale_holds  # noqa: E402
 from locale_labels import CURRENCY_CLASSES, SUPPORTED_LOCALES as LOCALES  # noqa: E402
@@ -78,7 +79,7 @@ GAPS = tuple(k for k in CURRENCY_CLASSES if k not in ("current", "derived", "ret
 
 def valid_cells(cells):
     return (isinstance(cells, dict) and set(cells) == {*GAPS, "current", "derived", "retired", "not_measured_on_current"}
-            and all(type(n) is int and n >= 0 for n in cells.values()) and cells["current"] > 0
+            and all(type(n) is int and n >= 0 for n in cells.values())
             and cells["not_measured_on_current"] == cells["derived"] + sum(cells[k] for k in GAPS))
 
 
@@ -90,9 +91,21 @@ def summary(locale, labels, ledger):
         raise ValueError("the declared Logic and the canon must name the same version and build")
     cells = labels["currency"][locale]
     if not valid_cells(cells):
-        raise ValueError(f"{locale} has no current readings or invalid coverage counts")
+        raise ValueError(f"{locale} has invalid coverage counts")
     section = locale_holds.validate(ledger)["holds"].get(locale, {})
     return {"logic": release, "cells": cells, "holds": {k: len(v) for k, v in section.items()}}
+
+
+def check_pair(readings, locale, logic, plan):
+    """A navigation never inherits a different app launch or a different language's menu paths."""
+    source = readings["navigation-free"]
+    host = source["host"]
+    if (not re.fullmatch("[0-9a-f]{64}", str(host.get("process", "")))
+            or host.get("locale") != locale or any(host.get(k) != v for k, v in logic.items())
+            or not {"arrange.menus", "arrange.window"} <= {row["surface"] for row in source["census"]}
+            or any(doc["host"] != host or doc["kind"] != kind for kind, doc in readings.items())):
+        raise ValueError("mismatched census process, release, locale or surfaces")
+    return census_evidence.navigation_gaps(readings["navigation"], plan)
 
 
 class Refusal(Exception):
@@ -172,7 +185,7 @@ class Campaign:
             return
         inherited = os.environ.get("LPM_LIVE_LOCK_INHERITED", "")
         holder = live_lock.holder()
-        if inherited.isdigit() and holder and holder.get("pid") == int(inherited) and not holder.get("stale"):
+        if live_lock.inherited() and holder:
             # The drift agent holds the lock for its whole run and hands it down; this run neither takes
             # nor releases it. A lock held by anybody else is still a HOLD.
             self.out(f"   held by {holder.get('owner')} (pid {inherited}), which started this run")
@@ -246,7 +259,7 @@ class Campaign:
                 self.step("switch", f"Scripts/observations/locale-switch.sh {loc}")
                 self.step("census", f"{py} Scripts/observations/label-census.py run {loc} --write --confirm")
             if self.navigate:
-                self.step("navigate", f"{py} Scripts/observations/nav-census.py {loc} --write --confirm")
+                self.step("navigate", f"{py} Scripts/observations/nav-census.py {loc} --write --confirm", ok=(0, 10))
             self.step("prune", f"{py} Scripts/observations/census_pack.py prune --repoint")
             self.step("canon", f"{py} Scripts/logic_canon.py build")
             replaced = self.records_replaced() if not self.dry_run and "rebind" not in self.plan else False
@@ -289,6 +302,12 @@ class Campaign:
             return "FAIL"
         finally:
             self.unlock()
+        if self.facts.get("navigation_gaps"):
+            self.facts["reason"] = "no reading for " + ", ".join(self.facts["navigation_gaps"])
+            return "HOLD"
+        if self.facts.get("cells", {}).get("current") == 0:
+            self.facts["reason"] = "no policy cell has a current live reading"
+            return "HOLD"
         held = sum(self.facts.get("holds", {}).values())
         if held:
             self.facts["reason"] = f"{held} reading(s) held; see docs/locale/holds.json"
@@ -306,14 +325,29 @@ class Campaign:
             raise Refusal("commit", "cannot identify the campaign commit")
         return head.strip()
 
+    def navigation(self):
+        """Reread this run's two filed censuses before signing off on a navigated campaign."""
+        readings = {}
+        dirty = self.dirty()
+        for kind in ("navigation-free", "navigation"):
+            paths = [p for p in dirty if p.startswith("docs/observations/evidence/")
+                     and p.endswith(f"-{self.locale}-{kind}.census.jsonl") and "D" not in dirty[p]]
+            if len(paths) != 1:
+                raise ValueError(f"expected one new {kind} census")
+            readings[kind] = census_evidence.load(os.path.join(self.repo, paths[0]))
+        with open(os.path.join(self.repo, "Scripts/observations/nav-plan.json"), encoding="utf-8") as plan:
+            return check_pair(readings, self.locale, self.facts["logic"], json.load(plan))
+
     def gather(self):
         """What the run says about itself: this locale's cell counts and the readings it held."""
         if self.dry_run:
             return
         try:
-            with open(os.path.join(self.repo, "docs", "locale", "ui-labels.json"), encoding="utf-8") as labels, \
-                    open(locale_holds.path(self.repo), encoding="utf-8") as holds:
-                self.facts.update(summary(self.locale, json.load(labels), json.load(holds)))
+            with open(os.path.join(self.repo, "docs", "locale", "ui-labels.json"), encoding="utf-8") as labels:
+                self.facts.update(summary(self.locale, json.load(labels, object_pairs_hook=locale_holds.unique_keys),
+                                          locale_holds.load(self.repo)))
+            if self.navigate:
+                self.facts["navigation_gaps"] = self.navigation()
         except (OSError, ValueError, KeyError, TypeError) as error:
             raise Refusal("report", f"cannot verify the campaign result: {error}") from error
 

@@ -7,8 +7,9 @@ Goal: re-read Logic's UI labels in ONE language and commit the result. One comma
 2. You are in the tmux window that owns Logic (`tmux -L logic-aqua`, window `gate:0`). Logic needs that
    session's Accessibility permission. If you are not in it, send the command there with
    `tmux -L logic-aqua send-keys -t gate:0 '<command>' Enter`.
-3. Nobody else is using Logic. The script checks this itself (the live-run lock); if it says
-   `HOLD ... another live run holds Logic`, wait and run it again later. Do nothing else.
+3. Use the coordinator's absolute `LPM_LIVE_LOCK` path, shared with live verification. A missing path
+   or another holder blocks the run. Leave other projects closed. A switch refuses to quit Logic when
+   it cannot identify the open document as the campaign fixture.
 
 ## The command
 ```
@@ -34,7 +35,10 @@ The LAST LINE is the answer. Read only that line.
 | `RESULT: FAIL {` | a step failed and the campaign stopped | copy the line and read `failed_step` and `reason` |
 
 Only `live-navigation` can count towards a drift campaign. The agent checks the gate's exit status,
-the installed version and build, the commit and the observation records before counting a PASS.
+the version and build of the running app, the commit and the observation records before counting a PASS.
+Every step in `nav-plan.json` must supply its own rows and leave the window set and the project unchanged.
+A missed step appears in `navigation_gaps` and keeps the valid readings as HOLD. The agent checks
+the final branch's holds and cell bindings again before publication. It runs Korean last.
 The result separates live readings (`cells.current`) from labels supported by Apple's data
 (`cells.derived`). With `--no-push` the commit stays local. A dry run only prints the plan.
 
@@ -43,10 +47,9 @@ Coverage gaps appear separately in `cells` under `superseded`, `unknown_version`
 and `unmeasured`. Leave the evidence intact.
 
 ## If it fails
-A FAIL is cleaned up by the script: every tracked file it changed is restored and every untracked file it
-wrote is removed (only its own; a file that was dirty before it started is never touched), so the tree ends
-clean and the retry passes `clean`. Do not run `git checkout` or `git clean` yourself. The one exception is
-a `clean` failure: that is somebody else's uncommitted work, and the script leaves it alone.
+Before a commit, a FAIL restores every tracked file the script changed and removes every untracked file it
+wrote. A failed preflight leaves the commit local for inspection. A failed `clean` check leaves existing
+work intact. Do not run `git checkout` or `git clean` yourself.
 
 | `failed_step` | usual cause | what to do |
 |---|---|---|

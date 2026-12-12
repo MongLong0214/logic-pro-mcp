@@ -6,102 +6,68 @@ while another job reads the Korean menu bar does not fail loudly; it reads the w
 it as a measurement. So whoever is about to touch Logic takes this lock first, and whoever finds it held
 does not start -- it reports who holds it and exits.
 
-    live_lock.py acquire OWNER [--wait SECONDS]   exit 0 and print the lock path; exit 1 if held
-    live_lock.py release                          release a lock this process tree owns (pid in file)
+    live_lock.py acquire OWNER [--wait SECONDS]   exit 0 and print the lock token; exit 1 if held
+    live_lock.py release TOKEN                    release a lock this process tree owns (pid in file)
     live_lock.py holder                           print the holder as JSON, or `free`; exit 0 if free
 
-The lock is a directory (`mkdir` is atomic) holding `owner.json` with the pid and a start time. A lock
-whose pid is gone is STALE and is taken over, because a crashed run must not strand Logic for good; a
-lock whose pid is alive is never broken, however old.
+The verifier and the campaigns use the same absolute LPM_LIVE_LOCK, O_EXCL, recovery and release
+protocol. An unreadable file is busy. In particular a partial write is never permission to start.
 """
 import json
 import os
 import sys
-import tempfile
 import time
 
-def lock_path():
-    """Where the lock lives, read at CALL time so a test (or a second job) can point it elsewhere."""
-    return os.environ.get("LPM_LIVE_LOCK") or os.path.join(tempfile.gettempdir(), "lpm-logic-live.lock")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from verify.live import exclusive  # noqa: E402
 
-
-LOCK = lock_path()
-
-
-def _alive(pid):
-    try:
-        os.kill(int(pid), 0)
-    except (ProcessLookupError, ValueError, TypeError):
-        return False
-    except PermissionError:
-        return True
-    return True
+lock_path = exclusive.lock_path
+_taken = {}
 
 
 def holder(path=None):
-    """The lock's holder as a dict, or None when the lock is free or stale."""
-    path = path or lock_path()
+    """Treat an unconfigured, unreadable or foreign lock as busy."""
     try:
-        with open(os.path.join(path, "owner.json"), encoding="utf-8") as handle:
-            info = json.load(handle)
-    except (OSError, ValueError):
-        # A lock directory with no readable owner is one a crashed acquirer left half-made.
-        return {"owner": "unknown", "pid": None, "stale": True} if os.path.isdir(path) else None
-    info["stale"] = not _alive(info.get("pid"))
-    return info
+        found = exclusive.read_lock(path)
+    except exclusive.LockPathUnset as exc:
+        return {"owner": str(exc), "pid": None, "stale": False}
+    if found["exists"] is False:
+        return None
+    info = found.get("holder") or {}
+    return {"owner": info.get("purpose", "unknown"), "pid": found.get("pid"),
+            "stale": found.get("stale", False), "live": found.get("pid_alive") is True}
 
 
 def acquire(owner, pid=None, path=None, wait=0):
-    """True when the lock is now held by `owner` (process `pid`), False when someone alive holds it."""
-    path = path or lock_path()
-    pid = pid or os.getpid()
-    deadline = time.time() + wait
-    while True:
-        try:
-            os.mkdir(path)
-        except FileExistsError:
-            info = holder(path)
-            if info is not None and not info.get("stale"):
-                if time.time() >= deadline:
-                    return False
-                time.sleep(2)
-                continue
-            # Stale: its owner is gone. Take over -- but through a rename so two takers cannot both win.
-            try:
-                os.rename(path, f"{path}.stale.{os.getpid()}")
-            except OSError:
-                continue
-            _discard(f"{path}.stale.{os.getpid()}")
-            continue
-        with open(os.path.join(path, "owner.json"), "w", encoding="utf-8") as handle:
-            json.dump({"owner": owner, "pid": pid, "started": time.strftime("%Y-%m-%dT%H:%M:%S%z")}, handle)
-        return True
-
-
-def _discard(path):
     try:
-        for name in os.listdir(path):
-            os.unlink(os.path.join(path, name))
-        os.rmdir(path)
-    except OSError:
-        pass
+        path = path or lock_path()
+    except exclusive.LockPathUnset:
+        return False
+    deadline = time.monotonic() + wait
+    while True:
+        taken = exclusive.acquire(owner, path=path, owner_pid=pid)
+        if taken["acquired"]:
+            _taken[path] = taken
+            return True
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        time.sleep(min(2, remaining))
 
 
 def release(pid=None, path=None):
-    """Release the lock if `pid` holds it. Returns True when it was released."""
     path = path or lock_path()
-    info = holder(path)
-    if info is None or (pid is not None and info.get("pid") != pid):
+    taken = _taken.get(path)
+    if not taken or taken["holder"]["pid"] != (pid or os.getpid()):
         return False
-    _discard(path)
-    return True
+    return exclusive.release(_taken.pop(path))["released"]
 
 
 def inherited(path=None):
     """True when a live holder started this process and handed the lock down (`LPM_LIVE_LOCK_INHERITED`)."""
     value = os.environ.get("LPM_LIVE_LOCK_INHERITED", "")
     info = holder(path)
-    return bool(value.isdigit() and info and not info.get("stale") and info.get("pid") == int(value))
+    return bool(value.isdigit() and info and info.get("live") and info.get("pid") == int(value))
 
 
 def take(owner):
@@ -136,15 +102,21 @@ def main(argv):
         # The PARENT's pid: this process exits at once, and a lock held by a dead pid is stale by rule.
         owner_pid = os.getppid()
         if inherited():
-            print(lock_path())
+            print("inherited")
             return 0
         if acquire(argv[1] if len(argv) > 1 else "unknown", pid=owner_pid, wait=wait):
-            print(lock_path())
+            print(_taken[lock_path()]["holder"]["token"])
             return 0
         print(json.dumps(holder()))
         return 1
     if cmd == "release":
-        return 0 if release(pid=os.getppid()) else 1
+        token = argv[1] if len(argv) == 2 else None
+        if token == "inherited":
+            return 0
+        if not token or (holder() or {}).get("pid") != os.getppid():
+            return 1
+        taken = {"acquired": True, "path": lock_path(), "holder": {"token": token}}
+        return 0 if exclusive.release(taken)["released"] else 1
     print(f"unknown command {cmd!r}")
     return 2
 

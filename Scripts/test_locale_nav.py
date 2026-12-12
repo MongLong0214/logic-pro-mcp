@@ -154,6 +154,41 @@ stepper(m, [bad, fine])
 rows, reports, ok = m.run("ko-KR", plan, CENSUS, LABELS, "bin", "scratch", out=lambda _l: None)
 case("MUTANT: without the stop a run goes on past a window it could not close", ok is True and calls == ["A", "B"])
 
+# The evidence must say which step supplied each row, even with two dialogs on the same surface.
+evidence = load(HERE / "census_evidence.py", "navigation_evidence")
+valid = dict(fine, census=[{"surface": "s", "role": "AXButton", "path": "p"}])
+
+
+def projected(steps, results):
+    nav3 = load(NAV, "nav_reports")
+    stepper(nav3, results)
+    rows, reports, ok = nav3.run("ko-KR", steps, CENSUS, LABELS, "bin", "scratch", out=lambda _l: None)
+    assert ok
+    return evidence.loads(evidence.dumps({"host": CENSUS["host"], "kind": "navigation",
+                                          "steps": reports, "census": rows}))
+
+
+full = projected(plan, [valid, valid])
+case("two restored steps each prove their own read", evidence.navigation_gaps(full, plan) == [])
+for missed in (dict(valid, opened=False), dict(valid, census=[]), dict(valid, error="action failed")):
+    partial = projected(plan, [valid, missed])
+    case("a missed step preserves only the other step's valid rows and prevents PASS",
+         len(partial["census"]) == 1 and evidence.navigation_gaps(partial, plan) == ["b"], partial)
+unresolved = {"steps": [plan["steps"][0], dict(plan["steps"][1], open=[{"label": "noSuchLabel"}])]}
+partial = projected(unresolved, [valid])
+case("an unresolved menu path cannot count", evidence.navigation_gaps(partial, plan) == ["b"])
+for mutation in (lambda d: d["steps"].pop(), lambda d: d["census"].reverse(),
+                 lambda d: d["steps"][0].update(restored=False), lambda d: d["steps"][0].update(project_untouched=False),
+                 lambda d: d["steps"][0].update(rows=True), lambda d: d["census"][0].update(surface="other")):
+    broken = evidence.loads(evidence.dumps(full))
+    mutation(broken)
+    try:
+        evidence.navigation_gaps(broken, plan)
+        refused = False
+    except ValueError:
+        refused = True
+    case("the filed step reports must match the plan, restoration, and raw rows", refused, broken)
+
 # ---- filing ------------------------------------------------------------------------------------------
 nav_row = {"surface": "project.lifecycle", "path": "AXWindow[저장]/AXButton", "role": "AXButton", "title": "취소",
            "description": None, "help": None, "value": None, "identifier": "CancelButton"}

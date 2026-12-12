@@ -24,15 +24,18 @@ import re
 import shlex
 import subprocess
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import live_lock  # noqa: E402
 import locale_campaign as campaign  # noqa: E402
-from locale_campaign import LOCALES  # noqa: E402
 import census_evidence  # noqa: E402
+import locale_labels  # noqa: E402
 
+# Finish the sweep in the runbook's normal working language without an eleventh relaunch.
+LOCALES = tuple(sorted(campaign.LOCALES, key=lambda loc: loc == "ko-KR"))
 AGENT_LABEL = "ai.lpm.logic-build-drift"
 AGENT_PLIST = os.path.expanduser(f"~/Library/LaunchAgents/{AGENT_LABEL}.plist")
 LOGIC_PLIST = "/Applications/Logic Pro.app/Contents/Info.plist"
@@ -54,16 +57,18 @@ def plist_text(repo=REPO, python=None):
         "WorkingDirectory": repo,
         "StandardOutPath": os.path.expanduser("~/Library/Logs/logic-build-drift.log"),
         "StandardErrorPath": os.path.expanduser("~/Library/Logs/logic-build-drift.log"),
-        "EnvironmentVariables": {"PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:" + os.path.expanduser("~/.local/bin")},
+        "EnvironmentVariables": {"LPM_LIVE_LOCK": live_lock.lock_path(),
+                                 "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:" + os.path.expanduser("~/.local/bin")},
     }
     return plistlib.dumps(payload).decode("utf-8")
 
 
 def install(repo=REPO, plist_path=AGENT_PLIST, load=True):
     """Write the plist and load it. Returns the launchctl commands (run, or only listed with load=False)."""
+    content = plist_text(repo)
     os.makedirs(os.path.dirname(plist_path), exist_ok=True)
     with open(plist_path, "w", encoding="utf-8") as handle:
-        handle.write(plist_text(repo))
+        handle.write(content)
     domain = f"gui/{os.getuid()}"
     commands = [["launchctl", "bootout", f"{domain}/{AGENT_LABEL}"], ["launchctl", "bootstrap", domain, plist_path]]
     if load:
@@ -105,14 +110,36 @@ def branch_for(version, build):
 
 
 def gate_command(inner, tag, log_dir):
-    """`inner` run in the Aqua tmux gate, and the command that waits for it."""
+    """Ask tmux for the exact shell PID. A separate wait client can fail while the shell is still live."""
     log, exit_file = os.path.join(log_dir, f"{tag}.log"), os.path.join(log_dir, f"{tag}.exit")
-    channel = f"lpm-drift-{os.getpid()}-{tag}"
-    typed = (f"( {inner} ) > {shlex.quote(log)} 2>&1; echo $? > {shlex.quote(exit_file)}; "
-             f"{' '.join(GATE)} wait-for -S {channel}")
-    send = " ".join(shlex.quote(a) for a in (*GATE, "new-window", "-d", "-t", "gate", "-n", tag, typed))
-    return {"send": send, "wait": " ".join(shlex.quote(a) for a in (*GATE, "wait-for", channel)),
-            "log": log, "exit": exit_file}
+    # If the launch response is lost, the pane must never begin a campaign without a waiting owner.
+    start = shlex.quote(exit_file + ".start")
+    typed = (f'for i in {{1..30}}; do [ -s {start} ] && break; sleep 1; done; '
+             f'[ "$(cat {start})" = "$$" ] || exit 1; '
+             f"( {inner} ) > {shlex.quote(log)} 2>&1; echo $? > {shlex.quote(exit_file)}")
+    send = shlex.join((*GATE, "new-window", "-d", "-t", "gate", "-n", tag, "-P", "-F", "#{pane_pid}", typed))
+    return {"send": send, "log": log, "exit": exit_file}
+
+
+def run_gate(gate):
+    """Keep the live lock until the detached shell finishes. Never signal a process or close its pane."""
+    os.makedirs(os.path.dirname(gate["log"]), exist_ok=True)
+    for path in (gate["log"], gate["exit"], gate["exit"] + ".start"):
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+    sent = subprocess.run(shlex.split(gate["send"]), capture_output=True, text=True)
+    pid = sent.stdout.strip()
+    if sent.returncode or not pid.isdigit() or int(pid) <= 1:
+        return False
+    try:
+        with open(gate["exit"] + ".start", "x", encoding="utf-8") as handle:
+            handle.write(pid)
+    finally:
+        while live_lock.exclusive.pid_alive(int(pid)) is not False:
+            time.sleep(1)
+    return os.path.isfile(gate["exit"])
 
 
 def plan(installed, repo=REPO, agent_pid=None):
@@ -122,9 +149,9 @@ def plan(installed, repo=REPO, agent_pid=None):
     tree = os.path.join(WORKTREES, f"drift-{version}-{build}")
     # Beside the checkout, not in it: a campaign starts by refusing any `git status --porcelain` output.
     log_dir = tree + ".logs"
+    # No real campaign can acquire a missing lock. Keep a dry plan printable.
+    lock = os.environ.get("LPM_LIVE_LOCK") or "<absolute path required>"
     q = shlex.quote
-    # Navigation is part of a campaign once the navigation census exists in the tree being driven.
-    navigate = " --navigate" if os.path.exists(os.path.join(repo, "Scripts", "observations", "nav-census.py")) else ""
     steps = [
         {"step": "fetch", "run": f"git -C {q(repo)} fetch origin main"},
         {"step": "worktree", "run": f"git -C {q(repo)} worktree add -B {q(branch)} {q(tree)} origin/main"},
@@ -136,9 +163,9 @@ def plan(installed, repo=REPO, agent_pid=None):
     ]
     for locale in LOCALES:
         steps.append({"step": f"campaign:{locale}", "locale": locale, "gate": gate_command(
-            f"cd {q(tree)} && LPM_LIVE_LOCK={q(live_lock.lock_path())} LPM_LIVE_LOCK_INHERITED={agent_pid or os.getpid()} "
+            f"cd {q(tree)} && LPM_LIVE_LOCK={q(lock)} LPM_LIVE_LOCK_INHERITED={agent_pid or os.getpid()} "
             f"Scripts/observations/locale-campaign.sh {locale} "
-            f"{navigate.strip()} --no-push", f"campaign-{locale}", log_dir)})
+            f"--navigate --no-push", f"campaign-{locale}", log_dir)})
     steps.append({"step": "push", "cwd": tree, "run": "git lfs push origin HEAD && git push -u origin HEAD"})
     body = os.path.join(log_dir, "pr-body.md")
     title = f"feat(locale): declare Logic {version} ({build}) and re-ingest the canon"
@@ -170,7 +197,7 @@ def agent(declared, installed_now, dry_run=False, repo=REPO, out=print, runner=N
         for step in work["steps"]:
             if "gate" in step:
                 out(f"  {step['step']}: {step['gate']['send']}")
-                out(f"      then: {step['gate']['wait']}   (its RESULT line is the last line of {step['gate']['log']})")
+                out(f"      wait for that pane PID, then read the last line of {step['gate']['log']}")
             else:
                 out(f"  {step['step']}: {step['run']}" + (f"   [in {step['cwd']}]" if step.get("cwd") else ""))
         out("  live lock: " + (f"HELD by {holder.get('owner')} -- a real run would defer (exit 10)" if busy else "free"))
@@ -186,7 +213,7 @@ def agent(declared, installed_now, dry_run=False, repo=REPO, out=print, runner=N
         if runner is None:
             state = pending(work)
             if state:
-                out(f"agent: {work['branch']} was {state}; resuming at the " + ("pull request" if state == "pushed" else "push"))
+                out(f"agent: resuming {work['branch']} ({state})")
                 work = resume(work, state)
         results = (runner or run_plan)(work, out)
     finally:
@@ -212,10 +239,7 @@ def logged_result(step):
 
 
 def pending(work):
-    """`pushed` (only the PR is left), `unpushed` (every campaign ran, the push did not land), or None.
-
-    Only the planned branch checked out in the planned worktree counts; anything else starts over.
-    """
+    """Resume only the planned branch in its own worktree, never reset a partially completed sweep."""
     tree = work["worktree"]
     if not os.path.isdir(tree) or git_out("-C", tree, "rev-parse", "--abbrev-ref", "HEAD") != work["branch"]:
         return None
@@ -223,9 +247,20 @@ def pending(work):
     remote = git_out("-C", tree, "ls-remote", "origin", f"refs/heads/{work['branch']}").split("\t")[0]
     if head and head == remote:
         return "pushed"
-    if head and all(logged_result(s) for s in work["steps"] if "gate" in s):
+    if head and all(completed(s) for s in work["steps"] if "gate" in s):
         return "unpushed"
+    if head and os.path.exists(tree + ".logs/declared"):
+        with open(tree + ".logs/declared", encoding="utf-8") as handle:
+            declared = handle.read().strip()
+        if (re.fullmatch("[a-f0-9]{40}", declared)
+                and not subprocess.run(["git", "-C", tree, "merge-base", "--is-ancestor", declared, head]).returncode):
+            return "incomplete"
     return None
+
+
+def completed(step):
+    line = logged_result(step)
+    return line and line.startswith(("RESULT: PASS ", "RESULT: HOLD ")) and os.path.isfile(step["gate"]["exit"])
 
 
 def pass_payload(line, logic):
@@ -233,13 +268,14 @@ def pass_payload(line, logic):
     if not line or not line.startswith("RESULT: PASS "):
         return None
     try:
-        data = json.loads(line[len("RESULT: PASS "):])
+        data = json.loads(line[len("RESULT: PASS "):], object_pairs_hook=campaign.locale_holds.unique_keys)
         release, cells = data["logic"], data["cells"]
         if (data["result"] == "PASS" and data["locale"] in LOCALES and data["mode"] == "live-navigation"
                 and f"{release['version']} ({release['build']})" == logic
                 and data["pushed"] is False and not data.get("failed_step")
                 and re.fullmatch(r"[0-9a-f]{40}", data["commit"])
-                and data["holds"] == {} and campaign.valid_cells(cells) and not any(cells[k] for k in campaign.GAPS)):
+                and data["holds"] == {} and data["navigation_gaps"] == [] and campaign.valid_cells(cells)
+                and cells["current"] > 0 and not any(cells[k] for k in campaign.GAPS)):
             return data
     except (KeyError, TypeError, ValueError):
         pass
@@ -256,15 +292,24 @@ def committed_readings(tree, data, fresh):
                         capture_output=True).returncode:
         return False
 
-    def read(path):
-        return json.loads(git_out("-C", tree, "show", f"{commit}:{path}"))
+    def read(path, rev=commit):
+        return json.loads(git_out("-C", tree, "show", f"{rev}:{path}"),
+                          object_pairs_hook=campaign.locale_holds.unique_keys)
 
-    facts = campaign.summary(locale, read("docs/locale/ui-labels.json"), read("docs/locale/holds.json"))
-    if any(data[key] != value for key, value in facts.items()):
+    # A later locale may narrow a shared role or invalidate an earlier reading.
+    # Check both what the gate claimed and what is actually about to be published.
+    labels = "docs/locale/ui-labels.json"
+    ledger = "docs/locale/holds.json"
+    facts = campaign.summary(locale, read(labels), read(ledger))
+    latest = read(labels, "HEAD")
+    if (any(data[key] != value for key, value in facts.items())
+            or campaign.summary(locale, latest, read(ledger, "HEAD")) != facts
+            or locale_labels.currency_summary(latest["labels"], [locale], facts["logic"],
+                                              os.path.join(tree, "docs/observations"))[locale] != facts["cells"]):
         return False
     paths = git_out("-C", tree, "diff-tree", "--no-commit-id", "-r", "--name-only", "--diff-filter=AM",
                     commit, "--", f"docs/observations/*-{locale}-*-census.json")
-    evidence = {}
+    evidence, hosts = {}, {}
     for path in paths.splitlines():
         record = read(path)
         host = record["host"]
@@ -275,18 +320,21 @@ def committed_readings(tree, data, fresh):
         for rel in record["evidence"]:
             if re.fullmatch(rf"evidence/[^/]+-{locale}-{kind}\.census\.jsonl", rel):
                 evidence["docs/observations/" + rel] = kind
-    if set(evidence.values()) != {"navigation-free", "navigation"}:
+                hosts.setdefault(kind, []).append(host)
+    if len(evidence) != 2 or set(evidence.values()) != {"navigation-free", "navigation"}:
         return False
     # Read the materialized LFS rows. A record alone cannot tell whether a census was
     # truncated, filed under the wrong language, or replaced after the reported commit.
+    readings = {}
     for path, kind in evidence.items():
         if subprocess.run(["git", "-C", tree, "cat-file", "-e", f"{commit}:{path}"], capture_output=True).returncode:
             return False
         census = census_evidence.load(os.path.join(tree, path))
-        host = census["host"]
-        if (not census["census"] or census["kind"] != kind or host["locale"] != locale
-                or any(host[key] != value for key, value in facts["logic"].items())):
+        if any(h != census["host"] for h in hosts[kind]):
             return False
+        readings[kind] = census
+    if campaign.check_pair(readings, locale, facts["logic"], read("Scripts/observations/nav-plan.json", "HEAD")):
+        return False
     return subprocess.run(["git", "-C", tree, "diff", "--quiet", commit, "--", *paths.splitlines(), *evidence],
                           capture_output=True).returncode == 0
 
@@ -314,9 +362,12 @@ def checked_result(work, step, fresh=False):
 
 def resume(work, state="pushed"):
     """The publication steps left, with the checked RESULT lines the campaigns logged."""
-    logged = [checked_result(work, s) for s in work["steps"] if "gate" in s]
+    gates = [s for s in work["steps"] if "gate" in s]
+    remaining = [s for s in gates if state == "incomplete" and not completed(s)]
+    logged = [checked_result(work, s) for s in gates if s not in remaining]
     keep = ("pr",) if state == "pushed" else ("push", "pr")
-    return dict(work, steps=[s for s in work["steps"] if s["step"] in keep], logged=logged)
+    return dict(work, steps=remaining + [s for s in work["steps"] if s["step"] in keep],
+                logged=logged, gates=gates)
 
 
 def verdict(results, logic):
@@ -424,30 +475,53 @@ def open_pr(step, results):
 def run_plan(work, out):
     """Execute the plan; return each campaign's RESULT line (a FAIL line stands in for one that left none)."""
     results = list(work.get("logged") or [])
+    gates = work.get("gates") or [s for s in work["steps"] if "gate" in s]
+    checked_head = None
     for step in work["steps"]:
         out(f"agent: {step['step']}")
         if "gate" in step:
-            gate = step["gate"]
-            os.makedirs(os.path.dirname(gate["log"]), exist_ok=True)
-            for path in (gate["log"], gate["exit"]):
-                try:
-                    os.remove(path)
-                except FileNotFoundError:
-                    pass
-            if subprocess.run(gate["send"], shell=True).returncode or subprocess.run(gate["wait"], shell=True).returncode:
+            if not run_gate(step["gate"]):
                 results.append(campaign.result_line("FAIL", {"locale": step["locale"], "reason": "Aqua gate failed"}))
                 work["unpublished"] = True
                 break
-            results.append(checked_result(work, step, fresh=True))
+            result = checked_result(work, step, fresh=True)
+            results.append(result)
+            if result.startswith("RESULT: FAIL "):
+                try:
+                    failed = json.loads(result.split(" ", 2)[2])["failed_step"]
+                except (KeyError, TypeError, ValueError):
+                    failed = None
+                if failed in ("precheck", "clean", "lock", "switch", "navigate", "preflight", "engine", None):
+                    work["unpublished"] = True
+                    break
             continue
         if step["step"] == "push" and not first_citation(step["cwd"]):
             # Nothing citable means no campaign produced evidence: publish nothing, and drop the tree so
             # the next run starts over instead of resuming a branch with only a declaration on it.
             work["unpublished"] = True
             results.append('RESULT: FAIL {"failed_step":"push","reason":"no campaign produced citable evidence; nothing was pushed"}')
-            subprocess.run(["git", "-C", work.get("repo", REPO), "worktree", "remove", "--force", step["cwd"]],
+            subprocess.run(["git", "-C", work.get("repo", REPO), "worktree", "remove", step["cwd"]],
                            capture_output=True, text=True)
             break
+        if step["step"] in ("push", "pr"):
+            tree = step["cwd"]
+            head = git_out("-C", tree, "rev-parse", "HEAD")
+            if checked_head is None:
+                if gates:
+                    results = [checked_result(work, s) for s in gates]
+                base = git_out("-C", tree, "merge-base", head, "origin/main")
+                if (not base or git_out("-C", tree, "status", "--porcelain")
+                        or subprocess.run([campaign.PREFLIGHT, tree, base, head], cwd=tree).returncode):
+                    work["unpublished"] = True
+                    results.append(campaign.result_line("FAIL", {"failed_step": "preflight",
+                                                                  "reason": "publication preflight refused"}))
+                    break
+                checked_head = head
+            if (git_out("-C", tree, "rev-parse", "HEAD") != checked_head
+                    or git_out("-C", tree, "rev-parse", "--abbrev-ref", "HEAD") != work["branch"]):
+                work["unpublished"] = True
+                results.append(campaign.result_line("FAIL", {"failed_step": step["step"], "reason": "HEAD changed"}))
+                break
         if step["step"] == "pr":
             why = open_pr(step, results)
             if why:
@@ -455,6 +529,17 @@ def run_plan(work, out):
                 results.append('RESULT: FAIL {"failed_step":"pr","reason":%s}' % json.dumps(why))
             continue
         done = subprocess.run(step["run"], shell=True, cwd=step.get("cwd"), capture_output=True, text=True)
+        if step["step"] == "declare" and done.returncode == 0:
+            tree = step["cwd"]
+            os.makedirs(tree + ".logs", exist_ok=True)
+            for gate_step in gates:
+                for key in ("log", "exit"):
+                    try:
+                        os.remove(gate_step["gate"][key])
+                    except FileNotFoundError:
+                        pass
+            with open(tree + ".logs/declared", "w", encoding="utf-8") as handle:
+                handle.write(git_out("-C", tree, "rev-parse", "HEAD"))
         if done.returncode != 0:
             results.append('RESULT: FAIL {"failed_step":"%s","reason":%s}' % (step["step"], json.dumps(done.stderr.strip()[:300])))
             if step["step"] in ("fetch", "worktree", "bump", "canon", "declare", "push"):
