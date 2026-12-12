@@ -245,6 +245,7 @@ jobs:
             Scripts/test_logic_session_bootstrap.py
             Scripts/test_logic_session_bootstrap_action.py
             Scripts/test_bounce_modules.py
+            Scripts/test_score_inputs.py
             Scripts/test_logic_key_event.py
             Scripts/test_logic_controller_learn_mode.py
             Scripts/test_logic_free_tempo_modal.py
