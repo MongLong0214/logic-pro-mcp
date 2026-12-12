@@ -499,6 +499,8 @@ actor MCUChannel: Channel {
             return await sendTransport(.record)
         case "transport.toggle_cycle":
             return await sendTransport(.cycle)
+        case "transport.toggle_metronome":
+            return await sendTransport(.click)
         // #1692: the shuttle. Logic keeps winding after the press until a stop.
         case "transport.rewind_continuous":
             return await sendTransport(.rewind)
