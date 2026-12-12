@@ -5,6 +5,7 @@ from pathlib import Path
 import stat
 import tempfile
 import unittest
+from unittest.mock import patch
 from uuid import uuid4
 import zipfile
 
@@ -399,6 +400,23 @@ class Capture(unittest.TestCase):
             receipt.write_text(json.dumps(dict(plan=plan, digest=identity(plan))))
             with self.subTest(replay=path.stem[:8]), self.assertRaises(Unavailable):
                 verify(receipt)
+
+    def test_frozen_selection_survives_changed_optional_analysis_on_resume(self):
+        self.behavior["audio_analysis"] = lambda a: {"status": "unavailable"}
+        with patch("Scripts.suno_capture.observe", side_effect=Unavailable("interrupted")):
+            result = suno_capture(self.provider, "interrupted", **self.source)
+        self.assertEqual(result.get("reason"), "interrupted")
+        count = len(self.calls)
+        del self.behavior["audio_analysis"]
+        restart = Provider(self.root, self.call, self.provider.download, sleep=self.sleep, now=lambda: self.clock)
+        result = suno_capture(restart, "interrupted", **self.source)
+        self.assertEqual(result["status"], "ok", result.get("reason"))
+        self.assertEqual(result["manifest"]["analysis"], {})
+        self.assertEqual(count, len(self.calls))
+        self.assertEqual(len(self.browser.actions), 4)
+        selection = json.loads(next(self.root.glob("selection-*.json")).read_bytes())
+        self.assertEqual(selection["key"], identity(selection["plan"]))
+        self.assertNotIn("observation", selection["plan"]["parts"][0])
 
     def test_studio_rendered_midi_voice_cut_silence_and_cache(self):
         self.source["instruments"] = {"lane-0": {"instrument": "keys", "harmonics": [1, .1]}}

@@ -59,44 +59,8 @@ def _reuse(provider, job, request):
         return {"digest": state["digest"], **plan}
 
 
-def _capture(provider, job, *, clip_id=None, browser=None, version=None, roles=None,
-             instrumental=False, master_id=None, instruments=None):
-    require(bool(job) and bool(clip_id) != bool(browser), "invalid_source")
-    require(not (instrumental and master_id), "invalid_source")
-    models = instruments or {}
-    binding = None
-    if browser:
-        with provider.transaction("studio", job) as (state, commit):
-            current = observe_arrangement(browser, state, commit)
-            binding = arrangement(browser, current)
-    request = identity([clip_id, version, roles, instrumental, master_id, models, binding])
-    with provider.transaction("intent", job) as (prior, _):
-        require(not prior or prior["request"] == request, "reference_changed")
-    if browser:
-        require(version and roles, "version_mismatch")
-        require(identity(current) == version, "version_mismatch")
-        observed = lane_roles(current["names"], roles)
-        eligible = {f"lane-{i}" for i, role in enumerate(observed) if role != "voice"}
-        require(not instrumental or "voice" not in observed)
-    else:
-        require(roles is None and version is None, "invalid_source")
-        eligible = set(PARTS["twelve"]) - VOICE
-    require(isinstance(models, dict) and set(models).issubset(eligible), "invalid_instrument_model")
-    for model in models.values():
-        require(isinstance(model, dict) and isinstance(model.get("instrument"), str)
-                and model["instrument"].strip() and isinstance(model.get("harmonics"), list),
-                "invalid_instrument_model")
-        # Refuse malformed models before any browser action or paid split.
-        dictionary(48000, 8192, model["harmonics"])
-    with provider.transaction("intent", job) as (prior, commit):
-        if prior:
-            require(prior["request"] == request, "reference_changed")
-        else:
-            prior["request"] = request
-            commit()
-    cached = _reuse(provider, job, request)
-    if cached:
-        return cached
+def _select(provider, job, request, clip_id, browser, version, roles, instrumental,
+            master_id, models, eligible):
     grid = {}
     archive = None
     if browser:
@@ -138,19 +102,71 @@ def _capture(provider, job, *, clip_id=None, browser=None, version=None, roles=N
     parts = selection["parts"]
     require(set(models).issubset({p["part"] for p in parts if not p["media"]["silent"]}),
             "invalid_instrument_model")
-    plan = dict(selection, source=source, request=request, epoch=epoch, full=full,
+    return dict(selection, source=source, request=request, epoch=epoch, full=full,
                 provider_seconds=clip["seconds"], over_unity=selection["mix"]["peak"] > 1,
                 master_id=master_id, archive=archive, analysis=analysis, grid=grid,
                 audit_boundaries=limits, origin=0)
-    # Lock the targets before local fitting or transcription. Resume only
-    # against the same source and exact same reference class and observations.
-    with provider.transaction("selection", job) as (saved, commit):
-        key = identity(plan)
-        if saved:
-            require(saved["key"] == key, "reference_changed")
+
+
+def _capture(provider, job, *, clip_id=None, browser=None, version=None, roles=None,
+             instrumental=False, master_id=None, instruments=None):
+    require(bool(job) and bool(clip_id) != bool(browser), "invalid_source")
+    require(not (instrumental and master_id), "invalid_source")
+    models = instruments or {}
+    binding = None
+    if browser:
+        with provider.transaction("studio", job) as (state, commit):
+            current = observe_arrangement(browser, state, commit)
+            binding = arrangement(browser, current)
+    request = identity([clip_id, version, roles, instrumental, master_id, models, binding])
+    with provider.transaction("intent", job) as (prior, _):
+        require(not prior or prior["request"] == request, "reference_changed")
+    if browser:
+        require(version and roles, "version_mismatch")
+        require(identity(current) == version, "version_mismatch")
+        observed = lane_roles(current["names"], roles)
+        eligible = {f"lane-{i}" for i, role in enumerate(observed) if role != "voice"}
+        require(not instrumental or "voice" not in observed)
+    else:
+        require(roles is None and version is None, "invalid_source")
+        eligible = set(PARTS["twelve"]) - VOICE
+    require(isinstance(models, dict) and set(models).issubset(eligible), "invalid_instrument_model")
+    for model in models.values():
+        require(isinstance(model, dict) and isinstance(model.get("instrument"), str)
+                and model["instrument"].strip() and isinstance(model.get("harmonics"), list),
+                "invalid_instrument_model")
+        # Refuse malformed models before any browser action or paid split.
+        dictionary(48000, 8192, model["harmonics"])
+    with provider.transaction("intent", job) as (prior, commit):
+        if prior:
+            require(prior["request"] == request, "reference_changed")
         else:
-            saved.update(key=key)
+            prior["request"] = request
             commit()
+    cached = _reuse(provider, job, request)
+    if cached:
+        return cached
+    # Commit the complete selection before starting any transcription.
+    # Later optional analysis cannot alter a frozen version or its boundaries.
+    with provider.transaction("selection", job) as (saved, commit):
+        if saved:
+            plan = saved["plan"]
+            require(saved.get("key") == identity(plan) and plan["request"] == request,
+                    "reference_changed")
+            for media in _artifacts(plan):
+                path = provider.root / media["file"]
+                require(path.parent == provider.root and path.name == media["sha256"] + ".wav"
+                        and file_hash(path) == media["sha256"], "artifact_changed")
+            if plan["archive"]:
+                archive = provider.root / (plan["archive"] + ".zip")
+                require(archive.parent == provider.root and file_hash(archive) == plan["archive"],
+                        "artifact_changed")
+        else:
+            plan = _select(provider, job, request, clip_id, browser, version, roles, instrumental,
+                           master_id, models, eligible)
+            saved.update(key=identity(plan), plan=plan)
+            commit()
+    parts = plan["parts"]
     for part in parts:
         if part["media"]["silent"]:
             continue
