@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Measure a selected region's automation lane on a disposable R11 copy.
 
-    python3 Scripts/livekit/probe_1723_automation_lane.py <binary> <ko|en> <copy.logicx> <baseline|create|convert> <out.json>
+    python3 Scripts/livekit/probe_1723_automation_lane.py <ko|en> <copy.logicx> <baseline|create|convert> <out.json>
 
 Run with only that copy open in Logic, automation hidden, one MIDI region selected.
-Each run inserts Gain and opens an Event List. The create and convert runs create
+Each run opens an Event List. The create and convert runs create
 track automation at region borders. Only convert moves visible automation into the
 region. Use a fresh copy for each run and discard it unsaved.
 """
 import ctypes
+import hashlib
 import json
+import os
 import pathlib
 import plistlib
 import subprocess
@@ -18,7 +20,7 @@ import time
 import urllib.parse
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "verify"))
-from live import cfbridge as cb, mcp
+from live import cfbridge as cb
 
 
 def only(items, name):
@@ -39,12 +41,43 @@ def owns_project(document, project):
             and not url.fragment and urllib.parse.unquote(url.path).rstrip("/") == str(project))
 
 
-def rows_of(read):
-    require(read["status"] == 0 and read["elements"] is not None, "Event List rows unreadable")
+def check_process(pids, expected, override):
+    require(pids == [expected] and override in (None, "", "com.apple.logic10"),
+            "Conflicting Logic process selection")
+
+
+def answer(read, key):
+    require(read["status"] in (cb.AX_SUCCESS, *cb.AX_ANSWERS), f"Unreadable {key} ({read['status']})")
+    return read["value"]
+
+
+def array(read, key):
+    require(read["status"] == 0 and read["elements"] is not None, f"Unreadable {key} ({read['status']})")
     return read["elements"]
 
 
-def probe(binary, lang, project, scenario, out):
+def rows_of(read):
+    return array(read, "AXRows")
+
+
+def undo_title(entries, expected=None):
+    title, enabled = only(((title, enabled) for key, mods, title, enabled in entries
+                           if isinstance(key, str) and key.upper() == "Z" and mods == 0), "Cmd-Z")
+    require(isinstance(title, str) and title.strip() and isinstance(enabled, bool), "Unreadable Undo")
+    if expected is not None:
+        require(enabled and title == expected, "Unexpected Undo operation")
+    return title
+
+
+def validate_events(lang, headers, rows):
+    names = {"ko": ["위치", "상태", "채널", "번호", "값", "길이/정보"],
+             "en": ["Position", "Status", "Ch", "Num", "Val", "Length/Info"]}
+    require(headers == ["L", "M", *names[lang]], "Expected event-level columns")
+    require(rows and all(len(row) == 6 and all(isinstance(v, str) and v.strip() for v in row)
+                         for row in rows), "Unreadable event cells")
+
+
+def probe(lang, project, scenario, out):
     from AppKit import NSRunningApplication
 
     require(scenario in {"baseline", "create", "convert"}, "Unknown measurement")
@@ -53,28 +86,49 @@ def probe(binary, lang, project, scenario, out):
     strings = (pathlib.Path(app.bundleURL().path()) / "Contents/Frameworks/Logic.framework/"
                "Versions/A/Resources" / f"{lang}.lproj/Localizable.strings")
     labels = plistlib.loads(subprocess.check_output(["plutil", "-convert", "xml1", "-o", "-", strings]))
-    config = labels["Stereo"]
     mix = labels["Mix#mti"]
     path = pathlib.Path(project).resolve(strict=True)
     require(path.suffix == ".logicx" and path.is_dir(), "Expected a disposable Logic project")
     ax = cb.AX(app.processIdentifier())
-    server = mcp.Server(binary)
+    pid = app.processIdentifier()
+
+    def check_pid():
+        instances = NSRunningApplication.runningApplicationsWithBundleIdentifier_("com.apple.logic10")
+        check_process([instance.processIdentifier() for instance in instances], pid, os.getenv("LOGIC_PRO_BUNDLE_ID"))
 
     def value(item, key):
-        return ax.value(item, key)["value"]
+        return answer(ax.value(item, key), key)
 
     def children(item, key="AXChildren"):
-        return ax.elements(item, key)["elements"] or []
+        return array(ax.elements(item, key), key)
 
     def walk(item, depth=0):
         if depth > 25:
             raise RuntimeError("Tree exceeds observation depth")
+        kind = role(item)
+        require(kind not in ("AXSheet", "AXDialog"), "Unexpected sheet or dialog")
         yield item
-        for child in children(item):
+        # Table rows are acquired through AXRows in events(). Empty flag cells
+        # have no content tree and are outside the Arrange observation.
+        if kind in ("AXTable", "AXRow", "AXCell"):
+            return
+        read = ax.elements(item, "AXChildren")
+        if read["status"] == -25212 and kind == "AXLayoutArea":
+            require(not children(item, "AXSelectedChildren"), "Empty lane with selected items")
+            return
+        if read["status"] in (-25205, -25212) and kind in {
+            "AXButton", "AXStaticText", "AXTextField", "AXCheckBox", "AXSlider", "AXImage",
+            "AXRadioButton", "AXMenuButton", "AXPopUpButton", "AXValueIndicator", "AXIncrementor",
+            "AXLayoutItem", "AXSplitter", "AXHandle", "AXColumn", "AXSortButton"
+        }:
+            return
+        for child in array(read, f"{kind} AXChildren"):
             yield from walk(child, depth + 1)
 
     def role(item):
-        return value(item, "AXRole")
+        kind = value(item, "AXRole")
+        require(kind, "Missing AXRole")
+        return kind
 
     def owned(window):
         return owns_project(value(window, "AXDocument"), path)
@@ -84,27 +138,16 @@ def probe(binary, lang, project, scenario, out):
         return [w for w in children(ax.app, "AXWindows") if role(w) != "AXHelpTag"]
 
     def guard():
+        check_pid()
         windows = project_windows()
-        require(len(windows) == 1 and ax.same(windows[0], win)
-                and owned(win) and value(win, "AXMain") and not children(win, "AXSheets"),
-                "Expected only the disposable Arrange window")
-        subprocess.run(["osascript", "-e", '''on run argv
-            tell application id "com.apple.logic10"
-                if (count of documents) is not 1 then error "Wrong document count"
-                set p to path of front document
-                set wanted to item 1 of argv
-                considering case
-                    if p is not wanted and p is not (wanted & "/") then error "Wrong document"
-                end considering
-            end tell
-        end run''', str(path)], check=True, timeout=8)
-        if not value(ax.app, "AXFrontmost"):
-            subprocess.run(["osascript", "-e", 'tell application id "com.apple.logic10" to activate'],
-                           check=True, timeout=8)
-            time.sleep(0.6)
-        require(value(ax.app, "AXFrontmost") and owned(win) and value(win, "AXMain")
-                and len(project_windows()) == 1 and not children(win, "AXSheets"),
-                "Disposable Arrange window lost focus")
+        require(len(windows) == 1 and ax.same(windows[0], win) and owned(win)
+                and value(win, "AXMain") and value(ax.app, "AXFrontmost"), "Wrong project or focus")
+        # A missing AXSheets attribute does not exclude sheets in Logic.
+        for _ in walk(win):
+            pass
+        check_pid()
+        require(owned(win) and value(win, "AXMain") and value(ax.app, "AXFrontmost")
+                and ax.same(only(project_windows(), "front window"), win), "Project changed during the walk")
 
     def menu(*trail):
         current = ax.copy(ax.app, "AXMenuBar")[1]
@@ -116,29 +159,58 @@ def probe(binary, lang, project, scenario, out):
 
     def press(*trail):
         guard()
+        if len(trail) > 1 and trail[0] == mix and trail[-1] != labels["Show Automation"]:
+            read_lane()
         item = menu(*trail)
+        check_pid()
+        require(owned(win) and value(win, "AXMain") and value(ax.app, "AXFrontmost"), "Project changed")
         require(value(item, "AXEnabled") and ax.perform(item, "AXPress") == 0, "Menu action unavailable")
         time.sleep(1)
 
-    def undo():
+    def undo(operation=None):
         guard()
         root = menu(labels["Edit"])
         require(ax.perform(root, "AXPress") == 0, "Edit menu unavailable")
         time.sleep(0.4)
         edit = only(children(root), "Edit menu")
         try:
-            return value(children(edit)[0], "AXTitle")
+            entries = [(value(item, "AXMenuItemCmdChar"), value(item, "AXMenuItemCmdModifiers"),
+                        value(item, "AXTitle"), value(item, "AXEnabled")) for item in children(edit)]
+            expected = labels["Undo %@"].replace("%@", labels[operation]) if operation else None
+            return undo_title(entries, expected)
         finally:
             require(ax.perform(edit, "AXCancel") == 0, "Edit menu could not close")
             time.sleep(0.4)
 
-    def selected():
-        region = only((item for item in walk(win) if role(item) == "AXLayoutItem"
-                       and value(item, "AXSelected") and role(ax.copy(item, "AXParent")[1]) == "AXLayoutArea"),
-                      "selected region")
+    def selected(visible=True, converted=False):
+        group = only((e for e in walk(win) if role(e) == "AXGroup"
+                      and value(e, "AXDescription") in ("트랙 콘텐츠", "Tracks contents")), "track contents")
+        nodes = children(group)
+        # Show Automation adds a button after each of the four tracks.
+        # The trailing empty drop area has no automation button.
+        pattern = ["AXLayoutArea", "AXButton"] if visible else ["AXLayoutArea"]
+        roles = [role(c) for c in nodes]
+        expected = pattern * 4 + ["AXLayoutArea"]
+        # Conversion can remove the fourth automation button. The same
+        # region and owner must still be present after the change.
+        require(roles == expected or (converted and roles == pattern * 3 + ["AXLayoutArea"] * 2),
+                "Unexpected lanes")
+        areas = [c for c, kind in zip(nodes, roles) if kind == "AXLayoutArea"]
+
+        def items(lane):
+            read = ax.elements(lane, "AXChildren")
+            if read["status"] == -25212 and not children(lane, "AXSelectedChildren"):
+                return []
+            return array(read, "lane children")
+
+        region = only((item for lane in areas for item in items(lane)), "fixture region")
+        selection = only((item for lane in areas for item in children(lane, "AXSelectedChildren")),
+                         "selected region")
+        require(ax.same(selection, region) and value(region, "AXSelected") is True
+                and "MIDI" in (value(region, "AXHelp") or ""), "Selection disagrees")
         lane = ax.copy(region, "AXParent")[1]
-        require(ax.same(only(children(lane, "AXSelectedChildren"), "selected lane item"), region),
-                "Selection disagrees")
+        require(lane and ax.same(lane, areas[3]) and ax.same(only(children(lane, "AXSelectedChildren"),
+                "owner selection"), region), "Expected the only region on track four")
         return region, lane
 
     def find_header(title):
@@ -146,15 +218,15 @@ def probe(binary, lang, project, scenario, out):
         return only((item for item in walk(win) if role(item) == "AXLayoutItem"
                      and value(item, "AXDescription") == title), "track header")
 
-    def lane_controls():
-        current, lane = selected()
+    def lane_controls(converted):
+        current, lane = selected(converted=converted)
         require(ax.same(region, current) and ax.same(owner, lane), "Region changed")
         header = find_header(owner_title)
         return [only((c for c in children(header) if value(c, "AXDescription") == labels[name]), name)
                 for name in ("Automation Parameter", "Automation Mode", "Automation Value")]
 
-    def read_lane():
-        parameter, mode, button = lane_controls()
+    def read_lane(converted=False):
+        parameter, mode, button = lane_controls(converted)
         attr = cb.cfstring("AXValue")
         flag = ctypes.c_ubyte()
         check = ax.ax.AXUIElementIsAttributeSettable
@@ -163,84 +235,101 @@ def probe(binary, lang, project, scenario, out):
             status = check(button, attr, ctypes.byref(flag))
         finally:
             ax.cf.CFRelease(attr)
-        return {"parameter": value(parameter, "AXValue"), "mode": value(mode, "AXValue"),
-                "raw": value(button, "AXValue"), "display": value(button, "AXValueDescription"),
-                "settable": bool(flag.value) if status == 0 else None}
+        require(status == 0 and value(parameter, "AXValue") == labels["Volume"]
+                and value(mode, "AXValue") == "Read" and value(button, "AXValueDescription"),
+                "Expected a readable Volume lane in Read mode")
+        return {"parameter": labels["Volume"], "mode": "Read", "raw": value(button, "AXValue"),
+                "display": value(button, "AXValueDescription"), "settable": bool(flag.value)}
 
     def snapshot():
         keys = ["AXRole", "AXDescription", "AXValue", "AXValueDescription", "AXSelected", "AXHelp"]
-        return [[value(el, key) for key in keys] for el in walk(win)]
+        current, lane = selected()
+        require(ax.same(current, region) and ax.same(lane, owner), "Region changed during observation")
+        header = find_header(owner_title)
+        values = [[value(el, key) for key in keys] for root in (header, current) for el in walk(root)]
+        encoded = json.dumps(values, sort_keys=True, ensure_ascii=False).encode()
+        return {"nodes": len(values), "sha256": hashlib.sha256(encoded).hexdigest()}
 
 
     try:
         win = only(project_windows(), "initial window")
         guard()
         menu(mix, labels["Show Automation"])
-        original, area = selected()
+        for name in ("Undo %@", "Create 2 Track Automation Points at Region Borders",
+                     "Convert Track Automation#und", "Volume"):
+            require(labels.get(name), f"Missing label for {name}")
+        original, area = selected(visible=False)
         owner_title = value(area, "AXDescription")
         original_name = value(original, "AXDescription")
         header = find_header(owner_title)
         rail = ax.copy(header, "AXParent")[1]
         headers = [h for h in children(rail) if role(h) == "AXLayoutItem"]
         index = only((i for i, h in enumerate(headers) if ax.same(h, header)), "track index")
-        out["before"] = {"track": owner_title, "region": original_name, "index": index}
-        server.start()
-        guard()
-        reply = server.tool("logic_mixer", "insert_plugin", {
-            "track": index, "plugin_name": "Gain", "configuration": config, "confirmed": True
-        })["body"] or {}
-        out["insert"] = {k: reply.get(k) for k in ("verified", "observed_plugin_name", "track", "error")}
-        require(reply.get("verified") and reply.get("observed_plugin_name") == "Gain", "Gain unverified")
-        check_region, check_area = selected()
-        require(value(check_region, "AXDescription") == original_name
-                and value(check_area, "AXDescription") == owner_title, "Selection changed after insert")
+        out["before"] = {"index": index}
+        require(len(headers) == len(children(rail)) == 4 and index == 3 and original_name, "Expected the four-track fixture")
         press(mix, labels["Show Automation"])
         region, owner = selected()
-        require(value(region, "AXDescription") == original_name, "Selected region name changed")
-        out["same_region_element"] = ax.same(check_region, region)
-        require(out["same_region_element"], "Lost selected region during view change")
-        out["selection"] = {"track": value(owner, "AXDescription"), "region": value(region, "AXDescription")}
+        require(ax.same(original, region) and value(region, "AXDescription") == original_name,
+                "Selected region changed while showing automation")
+        out["same_region_element"] = True
         out["lane"] = read_lane()
         out["undo_before"] = undo()
         if scenario != "baseline":
             before = snapshot()
             press(mix, labels["Create Track Automation"], labels["Create 2 Automation Points at Region Borders"])
             guard()
-            out["undo_create"] = undo()
+            out["undo_create"] = undo("Create 2 Track Automation Points at Region Borders")
             out["after_create"] = read_lane()
             after = snapshot()
-            out["census"] = {"before": len(before), "after": len(after), "identical": before == after}
+            out["census"] = {"before": before, "after": after, "identical": before == after}
             require(out["undo_create"] and out["undo_create"] != out["undo_before"], "No new undo entry")
         if scenario == "convert":
             press(mix, labels["Convert Automation"], labels["Convert Visible Track Automation to Region Automation"])
             guard()
-            out["undo_convert"] = undo()
-            out["after_conversion"] = read_lane()
+            out["undo_convert"] = undo("Convert Track Automation#und")
+            out["after_conversion"] = read_lane(converted=True)
             require(out["undo_convert"] and out["undo_convert"] != out["undo_create"], "No conversion entry")
         press(labels["Window"], labels["Open Event List"])
         event_window = only((w for w in project_windows() if not ax.same(w, win)), "new window")
         out["event_document_matches"] = owned(event_window)
         require(out["event_document_matches"], "Event List owner unproven")
-        def events():
-            require(owned(event_window), "Event List window changed")
-            table = only((t for t in walk(event_window) if role(t) == "AXTable"), "Event List table")
-            return [[[value(el, key) for key in ("AXDescription", "AXValueDescription")]
-                     for cell in children(row) for el in children(cell)]
-                    for row in rows_of(ax.elements(table, "AXRows"))]
 
-        out["events"] = events()
-        out["stable"] = events() == out["events"]
-        require(out["stable"], "Changing event rows")
+        def events():
+            check_pid()
+            require(owned(win) and owned(event_window) and len(project_windows()) == 2
+                    and ax.same(only((w for w in project_windows() if not ax.same(w, win)), "Event List"), event_window),
+                    "Event List window changed")
+            table = only((t for t in walk(event_window) if role(t) == "AXTable"), "Event List table")
+            header = ax.copy(table, "AXHeader")[1]
+            require(header, "Missing event header")
+            titles = []
+            for button in children(header):
+                require(role(button) == "AXButton" and value(button, "AXSubrole") == "AXSortButton",
+                        "Unexpected header element")
+                titles.append(value(button, "AXTitle"))
+            result = []
+            for row in rows_of(ax.elements(table, "AXRows")):
+                cells = children(row)
+                require(len(cells) == 8 and all(role(cell) == "AXCell" for cell in cells),
+                        "Incomplete event row")
+                fields = [only(children(cell), "event field") for cell in cells[2:]]
+                result.append([value(el, "AXDescription") or value(el, "AXValueDescription") for el in fields])
+            validate_events(lang, titles, result)
+            return {"headers": titles, "rows": result}
+
+        out["first"] = events()
+        out["second"] = events()
+        require(out["first"] == out["second"] and owned(event_window), "Changing event rows")
+        out["stable"] = True
     finally:
-        server.stop()
         ax.close()
 
 
 if __name__ == "__main__":
-    binary, language, fixture, scenario, output = sys.argv[1:]
+    language, fixture, scenario, output = sys.argv[1:]
     result = {"locale": language, "scenario": scenario}
     try:
-        probe(binary, language, fixture, scenario, result)
+        probe(language, fixture, scenario, result)
     except Exception as error:
         result["error"] = str(error) if isinstance(error, RuntimeError) else type(error).__name
         raise
