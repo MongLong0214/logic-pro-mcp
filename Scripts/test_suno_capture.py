@@ -713,6 +713,62 @@ class Capture(unittest.TestCase):
         self.assertEqual(len(self.calls), call_count)
 
 
+    def test_interrupted_publication_preserves_the_chosen_missing_midi(self):
+        from .suno_capture.media import write_json
+        self.prepare_finished_mix()
+        # A lost reply may give a different result next time.
+        transcribe = self.behavior["audio_midi"]
+        def lost(args):
+            if args["id"].startswith("bass"):
+                raise TimeoutError()
+            return transcribe(args)
+        self.behavior["audio_midi"] = lost
+        def interrupt(path, data):
+            if path.name.startswith("reference-"):
+                raise OSError("interrupted before the receipt")
+            write_json(path, data)
+        with patch("Scripts.suno_capture.provider.write_json", side_effect=interrupt):
+            result = suno_capture(self.provider, "publication", clip_id="mix")
+        self.assertEqual(result["status"], "unavailable")
+        intent = json.loads(next(self.root.glob("intent-*.json")).read_bytes())
+        self.assertIn("complete", intent)
+        self.assertFalse(list(self.root.glob("reference-*.json")))
+        count = len(self.calls)
+        self.behavior["audio_midi"] = transcribe
+        restarted = suno_capture(self.provider, "publication", clip_id="mix")
+        self.assertEqual(restarted["status"], "ok", restarted.get("reason"))
+        self.assertEqual(restarted["manifest"]["digest"], intent["complete"])
+        part = next(p for p in restarted["manifest"]["parts"] if p["part"] == "bass")
+        self.assertEqual(part["midi_failure"], "response_lost")
+        self.assertEqual(verify(next(self.root.glob("reference-*.json")))["provider_notes"], 0)
+        self.assertEqual(len(self.calls), count)
+
+
+    def test_interrupted_checkpoint_finishes_only_the_exact_saved_operation(self):
+        from .suno_capture.media import write_json
+        self.behavior["audio_download"] = lambda args: {"reason": "requires_credit"}
+        def interrupt(path, data):
+            if path.suffix == ".json" and ("refusal" in data or "archive" in data):
+                raise OSError("interrupted after checkpoint")
+            write_json(path, data)
+        provider = Provider(self.root, self.fail, self.fail, now=lambda: self.clock)
+        with patch("Scripts.suno_capture.provider.write_json", side_effect=interrupt):
+            with self.assertRaises(OSError):
+                self.provider.wav("asset")
+            with self.assertRaises(OSError):
+                export(self.provider, self.browser, "restart", self.source["version"], self.source["roles"])
+        with self.subTest(operation="refused"), self.assertRaisesRegex(Unavailable, "requires_credit"):
+            provider.wav("asset")
+        with self.subTest(operation="downloaded"):
+            export(self.provider, self.browser, "restart", self.source["version"], self.source["roles"])
+            self.assertEqual(len(self.browser.actions), 4)
+        self.assertEqual(sum(n == "audio_download" for n, _ in self.calls), 1)
+        # A damaged primary after the commit is not an interruption.
+        next(self.root.glob("audio_download-*.json")).write_text("{}")
+        with self.assertRaisesRegex(Unavailable, "invalid_ledger"):
+            provider.wav("asset")
+
+
     def test_studio_rendered_midi_voice_cut_silence_and_cache(self):
         self.source["instruments"] = {"lane-0": {"instrument": "keys", "harmonics": [1, .1]}}
         result = suno_capture(self.provider, "job", **self.source)

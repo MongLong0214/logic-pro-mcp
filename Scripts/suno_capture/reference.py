@@ -413,7 +413,8 @@ def read_record(path):
     sig = stable_file(path)
     record = json.loads(path.read_bytes())
     marker = checkpoint_for(path)
-    require(isinstance(record, dict) and record and marker and marker["digest"] == identity(record)
+    require(isinstance(record, dict) and record and marker and "pending" not in marker
+            and marker["digest"] == identity(record)
             and stable_file(path) == sig, "artifact_changed")
     return record
 

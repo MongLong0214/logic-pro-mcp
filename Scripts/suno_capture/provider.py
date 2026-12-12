@@ -57,6 +57,9 @@ def checkpoint_for(path):
         raise Unavailable("invalid_ledger") from None
     require(isinstance(guard, dict) and guard.get("target") == path.name
             and guard.get("digest"), "invalid_ledger")
+    if "pending" in guard:
+        require(isinstance(guard["pending"], dict) and guard["pending"]
+                and identity(guard["pending"]) == guard["digest"], "invalid_ledger")
     return guard
 
 
@@ -80,6 +83,11 @@ class Provider:
             checkpoint = path.with_suffix(".checkpoint")
             guard = checkpoint_for(path) if guarded else None
             require(not guarded or not path.exists() or guard, "invalid_ledger")
+            if guard and "pending" in guard:
+                # Complete exactly the interrupted local write while holding
+                # its original lock. Never turn a torn record into a new job.
+                write_json(path, guard.pop("pending"))
+                write_json(checkpoint, guard)
             try:
                 state = json.loads(path.read_bytes()) if path.exists() else {}
             except ValueError:
@@ -109,8 +117,10 @@ class Provider:
                     record = dict(target=path.name, digest=identity(state))
                     if operation == "stems" and state.get("group") and not state.get("refusal"):
                         record["lookup"] = {k: v for k, v in state.items() if k not in ("entries", "status")}
-                    write_json(checkpoint, record)
+                    write_json(checkpoint, dict(record, pending=state))
                 write_json(path, state)
+                if guarded:
+                    write_json(checkpoint, record)
             yield state, commit
         finally:
             os.close(fd)
@@ -166,7 +176,12 @@ class Provider:
             marker = checkpoint_for(path)
             require(marker, "invalid_ledger")
             try:
-                state = json.loads(path.read_bytes()) if path.is_file() and not path.is_symlink() else None
+                if "pending" in marker:
+                    # Derive the original key before taking the operation lock.
+                    # transaction() then validates and completes the write.
+                    state = marker["pending"]
+                else:
+                    state = json.loads(path.read_bytes()) if path.is_file() and not path.is_symlink() else None
             except ValueError:
                 state = None
             if identity(state) != marker["digest"]:
