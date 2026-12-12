@@ -53,15 +53,25 @@ enum EventListReadbackCollector {
         let population: [AXUIElement]
         var permitsMaterialization = true
         var writeAttempted = false
-        var lastWrite: AXUIElement?
+        var lastConfirmed: AXUIElement?
+        var lostAuthority = false
 
-        func ownsSelection(in table: AXUIElement, runtime: AXHelpers.Runtime) -> Bool {
-            guard let rows: [AXUIElement] = AXHelpers.getAttribute(table, "AXRows", runtime: runtime),
+        mutating func ownsSelection(
+            in table: AXUIElement, runtime: AXHelpers.Runtime, confirming requested: AXUIElement? = nil
+        ) -> Bool {
+            guard !lostAuthority,
+                  let rows: [AXUIElement] = AXHelpers.getAttribute(table, "AXRows", runtime: runtime),
                   rowSelectionsMatch(rows, population),
                   original.allSatisfy({ selected in rows.filter { CFEqual(selected, $0) }.count == 1 }),
-                  let selection: [AXUIElement] = AXHelpers.getAttribute(table, kAXSelectedRowsAttribute, runtime: runtime)
-            else { return false }
-            return rowSelectionsMatch(selection, lastWrite.map { [$0] } ?? original)
+                  let selection: [AXUIElement] = AXHelpers.getAttribute(table, kAXSelectedRowsAttribute, runtime: runtime),
+                  rowSelectionsMatch(selection, (requested ?? lastConfirmed).map { [$0] } ?? original)
+            else {
+                // A later match may be the user's own selection. Never reacquire it for cleanup.
+                lostAuthority = true
+                return false
+            }
+            if let requested { lastConfirmed = requested }
+            return true
         }
     }
 
@@ -579,8 +589,17 @@ enum EventListReadbackCollector {
             guard try checkedState(of: eventTab, runtime: runtime.ax) == eventTabWasSelected else {
                 throw EventListProbeRefusal.contextChanged
             }
-            try selectEventTabIfNeeded(eventTab, wasSelected: eventTabWasSelected, runtime: runtime.ax)
-            activatedTab = !eventTabWasSelected
+            if !eventTabWasSelected {
+                guard AXHelpers.performAction(eventTab, kAXPressAction, runtime: runtime.ax) else {
+                    throw EventListReadbackCollectorError.eventTabActivationFailed
+                }
+                // A transient read failure must not erase an acknowledged press. The deferred
+                // cleanup checks the pane, tab identity and current state again before pressing.
+                activatedTab = true
+                guard try checkedState(of: eventTab, runtime: runtime.ax) else {
+                    throw EventListReadbackCollectorError.eventTabActivationFailed
+                }
+            }
             guard stillCurrent() else { throw EventListProbeRefusal.contextChanged }
 
             let headers = try readHeaders(of: paneAndTable.table, runtime: runtime.ax)
@@ -841,19 +860,6 @@ enum EventListReadbackCollector {
         return value
     }
 
-    private static func selectEventTabIfNeeded(
-        _ tab: AXUIElement,
-        wasSelected: Bool,
-        runtime: AXHelpers.Runtime
-    ) throws {
-        guard !wasSelected else { return }
-        guard AXHelpers.performAction(tab, kAXPressAction, runtime: runtime),
-              try checkedState(of: tab, runtime: runtime)
-        else {
-            throw EventListReadbackCollectorError.eventTabActivationFailed
-        }
-    }
-
     private static func restoreEventTab(
         _ tab: AXUIElement,
         wasSelected: Bool,
@@ -872,7 +878,7 @@ enum EventListReadbackCollector {
         telemetry: inout RowSelectionTelemetry
     ) -> Bool {
         guard telemetry.ownsSelection(in: table, runtime: runtime) else { return false }
-        guard let last = telemetry.lastWrite else { return !telemetry.writeAttempted }
+        guard let last = telemetry.lastConfirmed else { return !telemetry.writeAttempted }
         if rowSelectionsMatch([last], originalRows) { return true }
         guard rowSelectionRestorationWritePermitted() else { return false }
         guard AXHelpers.setAttribute(
@@ -887,7 +893,7 @@ enum EventListReadbackCollector {
             runtime: runtime
         ) else { return false }
         guard rowSelectionsMatch(restoredRows, originalRows) else { return false }
-        telemetry.lastWrite = nil
+        telemetry.lastConfirmed = nil
         return true
     }
 
@@ -1044,7 +1050,10 @@ enum EventListReadbackCollector {
             runtime: runtime,
             telemetry: &telemetry, stillCurrent: stillCurrent
         )
-        guard stillCurrent() else { throw EventListProbeRefusal.contextChanged }
+        guard stillCurrent() else {
+            telemetry.lostAuthority = true
+            throw EventListProbeRefusal.contextChanged
+        }
         let passB = try harvestVirtualWindowPass(
             rows: rows,
             table: table,
@@ -1090,6 +1099,7 @@ enum EventListReadbackCollector {
                 )
             }
             guard stillCurrent(), telemetry.ownsSelection(in: table, runtime: runtime) else {
+                telemetry.lostAuthority = true
                 throw EventListProbeRefusal.contextChanged
             }
             guard telemetry.permitsMaterialization, rowSelectionForwardWritePermitted() else {
@@ -1104,8 +1114,7 @@ enum EventListReadbackCollector {
             ) else {
                 throw EventListReadbackCollectorError.rowSelectionFailed(index: nextIndex)
             }
-            telemetry.lastWrite = rows[nextIndex]
-            guard telemetry.ownsSelection(in: table, runtime: runtime) else {
+            guard telemetry.ownsSelection(in: table, runtime: runtime, confirming: rows[nextIndex]) else {
                 throw EventListProbeRefusal.contextChanged
             }
             selections += 1

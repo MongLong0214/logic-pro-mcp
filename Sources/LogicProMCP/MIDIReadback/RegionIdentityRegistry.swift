@@ -71,60 +71,94 @@ struct SelectedMIDIRegion {
 
     private static func observe(runtime: AXLogicProElements.Runtime) throws -> (Reader.SelectionObservation, Self?) {
         guard case .found(let window) = AXLogicProElements.arrangeWindowVerifiedRead(runtime: runtime),
-              case .success(let inventory) = AccessibilityChannel.enumerateRegionItems(
-                runtime: runtime, requiringCompleteTraversal: true, in: window
-              ),
-              let selection = AccessibilityChannel.selectedRegionObservation(from: inventory, runtime: runtime.ax),
               let content = uniqueContent(window: window, runtime: runtime.ax),
-              aggregateMatches(content: content, inventory: inventory, expected: selection.selected.count, ax: runtime.ax)
+              case .success(let inventory) = AccessibilityChannel.enumerateRegionItems(
+                in: window, content: content, requiringCompleteTraversal: true, runtime: runtime
+              ),
+              let selection = AccessibilityChannel.selectedRegionObservation(from: inventory, runtime: runtime.ax)
         else { throw Reader.Refusal.selectionUnreadable }
-        guard selection.scopeComplete, selection.selected.count == 1, let region = selection.selected.first
-        else { return (selection, nil) }
-
+        // The lane aggregate includes offscreen children that the visible inventory omits.
+        guard selection.scopeComplete else { throw Reader.Refusal.selectionScopeIncomplete }
+        guard case .read(let headers) = AXLogicProElements.allTrackHeadersVerifiedRead(in: window, runtime: runtime),
+              case .success(let lanes) = AXHelpers.childrenResult(content, runtime: runtime.ax),
+              aggregateMatches(lanes: lanes, inventory: inventory, expected: selection.selected.count, ax: runtime.ax)
+        else { throw Reader.Refusal.selectionUnreadable }
+        let rail = headers.compactMap { AXHelpers.getDescription($0, runtime: runtime.ax) }
+        guard headers.count == inventory.trackHeaderCount, rail.count == headers.count,
+              laneLabels(lanes, ax: runtime.ax) == rail else {
+            if selection.selected.isEmpty { throw Reader.Refusal.selectionScopeIncomplete }
+            throw Reader.Refusal.regionBindingUnavailable
+        }
+        guard selection.selected.count == 1, let region = selection.selected.first else { return (selection, nil) }
         guard let document: String = AXHelpers.getAttribute(window, kAXDocumentAttribute, runtime: runtime.ax),
               let url = URL(string: document), url.isFileURL, !url.path.isEmpty,
-              case .read(let headers) = AXLogicProElements.allTrackHeadersVerifiedRead(in: window, runtime: runtime),
-              let binding = bind(region: region, inventory: inventory, headers: headers, window: window, content: content,
-                                 document: document, runtime: runtime)
+              let binding = bind(region: region, inventory: inventory, headers: headers, rail: rail,
+                                 window: window, content: content, document: document, runtime: runtime)
         else { throw Reader.Refusal.regionBindingUnavailable }
         return (selection, binding)
     }
 
-    // Search only structural containers. A table's cells and a track's controls
-    // cannot contain a competing Arrange workspace.
+    // Walk every structural role, including tab groups. Table data cannot
+    // contain an Arrange workspace and can have independently unreadable cells.
     private static func uniqueContent(window: AXUIElement, runtime: AXHelpers.Runtime) -> AXUIElement? {
-        var groups: [AXUIElement] = []
+        var seen = AXHelpers.ElementIdentitySet()
+        var content: AXUIElement?
         func scan(_ node: AXUIElement, depth: Int) -> Bool {
-            guard depth < 32, case .success(let children) = AXHelpers.childrenResult(node, runtime: runtime)
-            else { return false }
+            guard depth <= 32 else { return false }
+            guard seen.insert(node) else { return true }
+            let children: [AXUIElement]
+            switch AXHelpers.childrenResult(node, runtime: runtime) {
+            case .success(let values): children = values
+            case .failure(let error): return error.isDefinitiveAbsence
+            }
             for child in children {
                 guard let role = AXHelpers.getRole(child, runtime: runtime) else { return false }
+                if AXHelpers.contentTableRoles.contains(role) { continue }
                 if role == kAXGroupRole as String {
                     let read: Result<String?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
                         child, kAXDescriptionAttribute, runtime: runtime
                     )
                     if case .failure(let error) = read, !error.isDefinitiveAbsence { return false }
                     if AXLocalePolicy.trackContentExplicit.containsNormalized((try? read.get()) ?? "") {
-                        groups.append(child)
-                        continue
+                        guard content == nil else { return false }
+                        content = child
                     }
                 }
-                if [kAXGroupRole, kAXScrollAreaRole, kAXSplitGroupRole, kAXListRole].contains(where: { $0 as String == role }),
-                   !scan(child, depth: depth + 1) { return false }
+                guard scan(child, depth: depth + 1) else { return false }
             }
             return true
         }
-        guard scan(window, depth: 0), groups.count == 1 else { return nil }
-        return groups.first
+        return scan(window, depth: 0) ? content : nil
+    }
+
+    private static func laneLabels(_ lanes: [AXUIElement], ax: AXHelpers.Runtime) -> [String]? {
+        var labels: [String] = []
+        for lane in lanes {
+            let read: Result<String?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
+                lane, kAXDescriptionAttribute, runtime: ax
+            )
+            if case .failure(let error) = read, !error.isDefinitiveAbsence { return nil }
+            if let label = try? read.get(), !label.isEmpty {
+                labels.append(label)
+                continue
+            }
+            // An unlabeled spacer may be skipped only if it is conclusively empty.
+            switch AXHelpers.childrenResult(lane, runtime: ax) {
+            case .success(let children) where children.isEmpty: continue
+            case .failure(let error) where error.isDefinitiveAbsence: continue
+            default: return nil
+            }
+        }
+        return labels
     }
 
     // Check membership even for an empty set of flags. A selected child
     // outside its reported lane is an unreadable selection, never an empty one.
     private static func aggregateMatches(
-        content: AXUIElement, inventory: AccessibilityChannel.RegionEnumerationResult, expected: Int,
+        lanes: [AXUIElement], inventory: AccessibilityChannel.RegionEnumerationResult, expected: Int,
         ax: AXHelpers.Runtime
     ) -> Bool {
-        guard case .success(let lanes) = AXHelpers.childrenResult(content, runtime: ax), !lanes.isEmpty else { return false }
+        guard !lanes.isEmpty else { return false }
         var count = 0
         var items: [AXUIElement] = []
         for lane in lanes {
@@ -194,7 +228,7 @@ struct SelectedMIDIRegion {
     // corroborate its complete track description against the rail, independently of geometry.
     private static func bind(
         region: Reader.RegionIdentity, inventory: AccessibilityChannel.RegionEnumerationResult,
-        headers: [AXUIElement], window: AXUIElement, content: AXUIElement,
+        headers: [AXUIElement], rail: [String], window: AXUIElement, content: AXUIElement,
         document: String, runtime: AXLogicProElements.Runtime
     ) -> Self? {
         let ax = runtime.ax
@@ -224,17 +258,7 @@ struct SelectedMIDIRegion {
               let ordinal = children.firstIndex(where: { CFEqual($0, entry.item) })
         else { return nil }
 
-        var labels: [String] = []
-        for lane in areas {
-            if let label = AXHelpers.getDescription(lane, runtime: ax), !label.isEmpty {
-                labels.append(label)
-            } else if !AXHelpers.getChildren(lane, runtime: ax).isEmpty {
-                return nil
-            }
-        }
-        let rail = headers.compactMap { AXHelpers.getDescription($0, runtime: ax) }
-        guard rail.count == headers.count, labels == rail,
-              rail.filter({ $0 == title }).count == 1, rail[region.trackIndex] == title else { return nil }
+        guard rail.filter({ $0 == title }).count == 1, rail[region.trackIndex] == title else { return nil }
         return Self(window: window, document: document, header: headers[region.trackIndex],
                     area: area, item: entry.item, region: region, ordinal: ordinal,
                     populationProven: AXLogicProElements.hiddenTrackViewRead(

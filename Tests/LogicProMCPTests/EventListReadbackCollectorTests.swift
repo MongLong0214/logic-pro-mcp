@@ -620,9 +620,203 @@ import Testing
         #expect(b.setCalls.isEmpty)
     }
 
-    @Test func competingWorkspaceOrVirtualizedPopulationCannotMintAnOwner() throws {
+    @Test(arguments: [false, true])
+    func tabbedWorkspaceWithSameNamedRegionCannotAuthorizeRead(hollow: Bool) throws {
+        let f = try Self.arrangeFixture(hollow: hollow)
+        let b = f.builder
+        let tabs = b.element(5020), content = b.element(5021), lane = b.element(5022), item = b.element(5023)
+        b.setRole(tabs, kAXTabGroupRole as String)
+        b.setNamedContainer(content, role: kAXGroupRole, description: "Tracks contents",
+                            x: 0, y: 200, width: 600, height: 60)
+        b.setNamedContainer(lane, role: kAXLayoutAreaRole, description: "Piano",
+                            x: 0, y: 200, width: 600, height: 60)
+        b.setNamedContainer(item, role: kAXLayoutItemRole, description: "Region 1",
+                            x: 10, y: 200, width: 80, height: 40)
+        b.setAttribute(item, kAXHelpAttribute as String, "Region starts at 3 bars and ends at 4 bars, MIDI region.")
+        b.setAttribute(item, kAXSelectedAttribute as String, false)
+        b.setAttribute(lane, kAXSelectedChildrenAttribute as String, [AXUIElement]())
+        b.setChildren(lane, [item])
+        b.setChildren(content, [lane])
+        b.setChildren(tabs, [content])
+        let window = b.element(2)
+        b.setChildren(window, b.makeAXRuntime().children(window) + [tabs])
+        let runtime = b.makeLogicRuntime(appElement: f.app)
+        #expect(throws: SelectedRegionEventListReader.Refusal.selectionUnreadable) {
+            _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        }
+        #expect(b.setCalls.isEmpty)
+    }
+
+    @Test func emptyFlagsRequireEveryHeaderLane() throws {
+        let f = try Self.arrangeFixture(hollow: true)
+        let b = f.builder
+        b.setAttribute(b.element(5004), kAXSelectedAttribute as String, false)
+        b.setAttribute(b.element(5003), kAXSelectedChildrenAttribute as String, [AXUIElement]())
+        let runtime = b.makeLogicRuntime(appElement: f.app)
+        #expect(throws: SelectedRegionEventListReader.Refusal.noRegionSelected) {
+            _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        }
+        let second = b.element(5020)
+        b.setNamedContainer(second, role: kAXLayoutItemRole, description: "Bass",
+                            x: 10, y: 180, width: 80, height: 40)
+        b.setChildren(b.element(5000), [b.element(5001), second])
+        #expect(throws: SelectedRegionEventListReader.Refusal.selectionScopeIncomplete) {
+            _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        }
+        #expect(b.setCalls.isEmpty)
+    }
+
+    @Test func offscreenUnselectedRegionPreservesIncompleteScope() throws {
+        let f = try Self.arrangeFixture(hollow: true)
+        let b = f.builder
+        let item = b.element(5020)
+        b.setNamedContainer(item, role: kAXLayoutItemRole, description: "Other",
+                            x: 1600, y: 100, width: 80, height: 40)
+        b.setAttribute(item, kAXHelpAttribute as String, "Region starts at 8 bars and ends at 9 bars, MIDI region.")
+        b.setAttribute(item, kAXSelectedAttribute as String, false)
+        b.setChildren(b.element(5003), [b.element(5004), item])
+        let runtime = b.makeLogicRuntime(appElement: f.app)
+        #expect(throws: SelectedRegionEventListReader.Refusal.selectionScopeIncomplete) {
+            _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        }
+        #expect(b.setCalls.isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func tableCellFailuresDoNotEraseTheArrangeWorkspace(failed: Bool) throws {
+        let f = try Self.arrangeFixture()
+        let b = f.builder
+        let row = b.element(5050), cell = b.element(5051)
+        b.setRole(row, kAXRowRole as String)
+        b.setRole(cell, kAXCellRole as String)
+        b.setChildren(f.table, [row])
+        b.setChildren(row, [cell])
+        let runtime = b.makeLogicRuntime(appElement: f.app, childrenResultHandler: { element in
+            guard CFEqual(element, cell) else { return nil }
+            return .failure(.init(raw: (failed ? AXError.failure : .noValue).rawValue))
+        }, setAttributeHandler: nil, performActionHandler: nil)
+        if failed {
+            // Workspace discovery excludes table contents. The independent header census
+            // still reports incomplete coverage on a genuine traversal failure.
+            #expect(throws: SelectedRegionEventListReader.Refusal.selectionScopeIncomplete) {
+                _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+            }
+        } else {
+            let result = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+            let body = try #require(sharedJSONObject(SelectedRegionEventListReader.responseJSON(result)))
+            #expect(try #require(body["event_list_owner_proven"] as? Bool))
+        }
+        #expect(b.setCalls.isEmpty)
+    }
+
+    @Test func childlessStructuralGroupDiffersFromUnreadableWorkspace() throws {
+        let f = try Self.arrangeFixture()
+        let b = f.builder
+        let group = b.element(5020), window = b.element(2)
+        b.setRole(group, kAXGroupRole as String)
+        b.setChildren(window, b.makeAXRuntime().children(window) + [group])
+        func read(_ status: AXError) throws -> SelectedRegionEventListReader.PartialRead {
+            let runtime = b.makeLogicRuntime(appElement: f.app, childrenResultHandler: { element in
+                guard CFEqual(element, group) else { return nil }
+                return .failure(.init(raw: status.rawValue))
+            }, setAttributeHandler: nil, performActionHandler: nil)
+            return try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        }
+        #expect(throws: SelectedRegionEventListReader.Refusal.selectionUnreadable) {
+            _ = try read(.cannotComplete)
+        }
+        for status in [AXError.noValue, .attributeUnsupported] {
+            let result = try read(status)
+            let body = try #require(sharedJSONObject(SelectedRegionEventListReader.responseJSON(result)))
+            #expect(try #require(body["event_list_owner_proven"] as? Bool))
+        }
+        #expect(b.setCalls.isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func failedConfirmationCannotClaimALaterUserSelection(legacy: Bool) throws {
+        let f = try Self.arrangeFixture(hollow: true)
+        let b = f.builder
+        let counter = SelectionCounter()
+        let runtime = b.makeLogicRuntime(appElement: f.app, attributeValueHandler: { element, key in
+            if element == f.table, key == kAXSelectedRowsAttribute as String,
+               counter.writes == 1, counter.selectedIndices.isEmpty {
+                // The setter did nothing. After this failed confirmation the user selects row 1.
+                counter.selectedIndices.append(0)
+                b.setAttribute(f.table, key, [f.rows[1]])
+                return .some([f.rows[0]] as NSArray)
+            }
+            return nil
+        }, setAttributeHandler: { element, key, value in
+            counter.writes += 1
+            if counter.writes > 1 { b.setAttribute(element, key, value) }
+            return true
+        }, performActionHandler: { _, _ in true })
+        if legacy {
+            #expect(throws: EventListReadbackCollectorError.rowSelectionRestorationFailed(primary: nil)) {
+                _ = try Self.collect(f, runtime: runtime)
+            }
+        } else {
+            let failure = try #require(throws: SelectedRegionEventListReader.ReadAttemptFailure.self) {
+                _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+            }
+            #expect(failure.refusal == .eventListObservationUnavailable)
+            #expect(failure.rowSelectionWriteAttempted)
+            #expect(!failure.rowSelectionRestored)
+        }
+        #expect(counter.selectedIndices == [0])
+        #expect(counter.writes == 1)
+        let selected = try #require(b.attributeValue(f.table, kAXSelectedRowsAttribute as String) as? [AXUIElement])
+        #expect(selected == [f.rows[1]])
+    }
+
+    @Test func unboundReadCannotQualifyEvenRestoredSelectionWrites() throws {
+        let f = try Self.arrangeFixture()
+        let b = f.builder
+        b.setAttribute(b.element(5010), kAXValueAttribute as String, 0)
+        let result = try SelectedRegionEventListReader.readProduction(runtime: b.makeLogicRuntime(appElement: f.app))
+        var body = try #require(sharedJSONObject(SelectedRegionEventListReader.responseJSON(result)))
+        #expect(!(try #require(body["event_list_owner_proven"] as? Bool)))
+        #expect(try #require(body["row_selection_restored"] as? Bool))
+        let oracle = try #require(SemanticOracleTable.byOperationID[.midiReadSelectedRegionEvents])
+        let empty = Data("{}".utf8)
+        for attempted in [false, true] {
+            body["write_attempted"] = attempted
+            body["row_selection_write_attempted"] = attempted
+            let data = try JSONSerialization.data(withJSONObject: body)
+            let accepted = try #require(oracle.evaluate(responseData: data, readbackData: empty) as Bool?)
+            #expect(accepted == !attempted)
+        }
+    }
+
+    @Test func acknowledgedTabPressIsRestoredAfterTransientConfirmationFailure() throws {
+        let f = Self.fixture()
+        let b = f.builder
+        let counter = SelectionCounter()
+        let runtime = b.makeLogicRuntime(appElement: f.app, attributeValueResultHandler: { element, key in
+            guard element == f.eventTab, key == kAXValueAttribute as String, counter.writes == 1,
+                  counter.selectedIndices.isEmpty else { return nil }
+            counter.selectedIndices.append(1)
+            return .failure(.init(raw: AXError.cannotComplete.rawValue))
+        }, setAttributeHandler: nil, performActionHandler: { element, action in
+            guard element == f.eventTab, action == kAXPressAction as String else { return false }
+            counter.writes += 1
+            b.setAttribute(element, kAXValueAttribute as String, counter.writes % 2)
+            return true
+        })
+        #expect(throws: EventListReadbackCollectorError.eventTabStateUnavailable) {
+            _ = try Self.collect(f, runtime: runtime)
+        }
+        #expect(counter.selectedIndices == [1])
+        #expect(counter.writes == 2)
+        #expect(b.attributeValue(f.eventTab, kAXValueAttribute as String) as? Int == 0)
+        #expect(b.setCalls.isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func competingWorkspaceOrVirtualizedPopulationCannotMintAnOwner(hollow: Bool) throws {
         for id in [5013, 5014, 5020] {
-            let f = try Self.arrangeFixture()
+            let f = try Self.arrangeFixture(hollow: hollow)
             let b = f.builder
             if id == 5020 {
                 let extra = b.element(id)
@@ -634,10 +828,24 @@ import Testing
                 b.setAttribute(b.element(id), kAXEnabledAttribute as String, true)
             }
             let runtime = b.makeLogicRuntime(appElement: f.app)
-            if let result = try? SelectedRegionEventListReader.readProduction(runtime: runtime) {
+            if id == 5020 {
+                #expect(throws: SelectedRegionEventListReader.Refusal.selectionUnreadable) {
+                    _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+                }
+            } else if hollow {
+                let failure = try #require(throws: SelectedRegionEventListReader.ReadAttemptFailure.self) {
+                    _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+                }
+                #expect(failure.refusal == .eventListObservationUnavailable)
+                #expect(!failure.rowSelectionWriteAttempted)
+                #expect(failure.rowSelectionRestored)
+            } else {
+                let result = try SelectedRegionEventListReader.readProduction(runtime: runtime)
                 let body = try #require(sharedJSONObject(SelectedRegionEventListReader.responseJSON(result)))
+                #expect((body["raw_rows"] as? [Any])?.count == 2)
                 #expect(body["region_ref"] == nil)
                 #expect(!(try #require(body["event_list_owner_proven"] as? Bool)))
+                #expect(!(try #require(body["row_selection_write_attempted"] as? Bool)))
             }
             #expect(b.setCalls.isEmpty)
         }
@@ -811,9 +1019,10 @@ import Testing
         #expect(fixture.builder.setCalls.isEmpty)
     }
 
-    @Test func productionReaderRejectsForeignOrAmbiguousOwnerBeforeSelectionWrite() throws {
+    @Test(arguments: [false, true])
+    func productionReaderRejectsForeignOrAmbiguousOwnerBeforeSelectionWrite(hollow: Bool) throws {
         for fault in ["header", "aggregate", "path", "duplicate", "notMIDI"] {
-            let fixture = try Self.arrangeFixture()
+            let fixture = try Self.arrangeFixture(hollow: hollow)
             let b = fixture.builder
             let item = b.element(5004)
             let area = b.element(5003)
@@ -833,8 +1042,18 @@ import Testing
                 try Self.rename(fixture, to: "MIDI")
             }
             let runtime = b.makeLogicRuntime(appElement: fixture.app)
-            #expect(throws: (any Error).self) {
-                _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+            if fault == "path" {
+                let failure = try #require(throws: SelectedRegionEventListReader.ReadAttemptFailure.self) {
+                    _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+                }
+                #expect(failure.refusal == .eventListContextChanged)
+                #expect(!failure.rowSelectionWriteAttempted)
+            } else {
+                let expected: SelectedRegionEventListReader.Refusal =
+                    fault == "aggregate" ? .selectionUnreadable : .regionBindingUnavailable
+                #expect(throws: expected) {
+                    _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+                }
             }
             #expect(b.setCalls.isEmpty)
         }
@@ -859,9 +1078,11 @@ import Testing
             setAttributeHandler: { _, _, _ in counter.writes += 1; return false },
             performActionHandler: { _, _ in true }
         )
-        #expect(throws: (any Error).self) {
+        let failure = try #require(throws: SelectedRegionEventListReader.ReadAttemptFailure.self) {
             _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
         }
+        #expect(failure.refusal == .selectionChanged)
+        #expect(!failure.rowSelectionWriteAttempted)
         #expect(reads.writes > 0)
         #expect(counter.writes == 0)
     }

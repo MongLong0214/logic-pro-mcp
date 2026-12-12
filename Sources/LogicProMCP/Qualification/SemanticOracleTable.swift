@@ -1861,7 +1861,7 @@ enum SemanticOracleTable {
                   region["name"] as? String == object["event_list_region_path"] as? String
             else { return false }
         } else {
-            guard exactBoolean(object["event_list_owner_proven"], false),
+            guard !attempted, exactBoolean(object["event_list_owner_proven"], false),
                   object["reason"] as? String == "identity_timing_and_traversal_unproven",
                   object["scope"] as? String == "selected_region_and_unbound_event_list_observation",
                   object["region_ref"] == nil, object["region_ref_scope"] == nil else { return false }

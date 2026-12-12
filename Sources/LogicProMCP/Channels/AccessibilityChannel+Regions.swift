@@ -241,6 +241,16 @@ extension AccessibilityChannel {
             ))
         }
 
+        return enumerateRegionItems(
+            in: window, content: content, requiringCompleteTraversal: requiringCompleteTraversal, runtime: runtime
+        )
+    }
+
+    /// An owner-bound observation must enumerate the exact workspace its uniqueness check retained.
+    static func enumerateRegionItems(
+        in window: AXUIElement, content: AXUIElement, requiringCompleteTraversal: Bool,
+        runtime: AXLogicProElements.Runtime
+    ) -> Result<RegionEnumerationResult, RegionEnumerationError> {
         // #1728 review: a population claim reads the rail with the status-preserving reader bound
         // to this window. The best-effort reader drops a row whose role read failed (a collapsed
         // stack header, say) and the stack check would then pass on the rows that survived.
