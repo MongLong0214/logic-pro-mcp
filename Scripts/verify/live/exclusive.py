@@ -360,31 +360,24 @@ def _isolated_parent(rivals, selector):
     if parent["pid"] != os.getppid() or parent["kind"] != "test bundle":
         return False
     argv = _parent_argv()
-    if not argv or os.getppid() != parent["pid"]:
+    if not argv or len(argv) != 11 or os.getppid() != parent["pid"]:
         return False
-    # ps joins arguments using spaces. Only exact argv entries can establish
-    # which tests were requested, including any additional filter forms.
-    switches = [i for i, arg in enumerate(argv) if arg.startswith(("--filter", "--skip"))]
-    if len(switches) != 1 or argv[switches[0]:switches[0]+2] != ["--filter", selector]:
-        return False
-    name = "LogicProMCPPackageTests"
-    bundle = (Path(__file__).resolve().parents[3] / ".build/debug" / (name + ".xctest")).resolve()
-    binary = bundle / "Contents/MacOS" / name
+    # Match the entire counted vector from release-qualify.sh. Configuration
+    # files can append filters, and even an unfamiliar switch may select tests.
     runner = Path(parent["comm"])
-    if runner.name not in TEST_RUNNERS and runner.resolve() != binary:
+    if not runner.is_absolute() or runner.name != "swiftpm-testing-helper":
         return False
-    if Path(argv[0]).name != runner.name:
+    root = Path(__file__).resolve().parents[3] / ".build"
+    name = "LogicProMCPPackageTests"
+    binary = str((root / "debug" / (name + ".xctest") / "Contents/MacOS" / name).resolve())
+    directory = Path(argv[7]).parent.name
+    if not re.fullmatch(r"release\.[A-Za-z0-9]{6}", directory):
         return False
-    # The helper can pass the executable twice, as both the value of
-    # --test-bundle-path and a positional argument. Check the flag itself
-    # even if its value does not look like an XCTest path.
-    paths = [Path(arg).resolve() for arg in argv if ".xctest" in arg or Path(arg).name == name]
-    flags = [i for i, arg in enumerate(argv) if arg.startswith("--test-bundle-path")]
-    if not flags:
-        return len(paths) == 1 and paths[0] in (bundle, binary)
-    i = flags[0]
-    return (len(flags) == 1 and argv[i] == "--test-bundle-path" and i+1 < len(argv)
-            and Path(argv[i+1]).resolve() == binary and paths in ([binary], [binary, binary]))
+    output = str(root / "live-tests" / directory / "results.xml")
+    return argv == [
+        str(runner), "--test-bundle-path", binary, "--no-parallel", "--filter", selector,
+        "--xunit-output", output, binary, "--testing-library", "swift-testing",
+    ]
 
 
 def still_exclusive(record, *, parent_test_filter=None):

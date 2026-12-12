@@ -80,8 +80,11 @@ class DriverTests(unittest.TestCase):
         job.project.mkdir()
         job.active = Mock()
         job.existing = [21]
-        job.windows = Mock(return_value=[21, 24])
-        job.value = lambda w, key: job.project.as_uri() if (w, key) == (24, "Document") else None
+        job.ax.elements.return_value = dict(status=0, elements=[21, 24])
+        job.value = lambda w, key: {
+            "Role": "AXWindow", "Subrole": "AXStandardWindow", "Main": int(w == 21),
+            "Document": job.project.as_uri() if w == 24 else "file:///other.logicx",
+        }.get(key)
         job.close_project = Mock()
         with patch.object(live.subprocess, "run"), patch.object(live, "wait", side_effect=TimeoutError):
             with self.assertRaises(TimeoutError):
@@ -117,7 +120,7 @@ class DriverTests(unittest.TestCase):
         job.policy = "original"
         job.new_project = Mock()
         job.settings = Mock()
-        job.windows = Mock(return_value=[])
+        job.ax.elements.return_value = dict(status=0, elements=[])
         with patch.object(live.subprocess, "run", side_effect=live.subprocess.TimeoutExpired("open", 15)) as call:
             with self.assertRaises((live.subprocess.TimeoutExpired, RuntimeError)):
                 job.run()
@@ -268,6 +271,187 @@ class DriverTests(unittest.TestCase):
         self.assertIsNone(job.owned)
         self.assertIsNone(job.document)
 
+    def test_inventory_cannot_turn_the_termination_deadline_into_an_empty_list(self):
+        job = self.job
+        job.owned, job.document = 34, job.project.as_uri()
+        job.tracks = job.project_front = Mock(return_value=34)
+        job.menu = job.active = Mock()
+        empty = dict(status=0, elements=[])
+        job.ax.elements.side_effect = [TimeoutError("deadline"), empty, empty]
+        with patch.object(live.time, "sleep"), self.assertRaisesRegex(TimeoutError, "deadline"):
+            job.close_project()
+        self.assertEqual(job.ax.elements.call_count, 1)
+        self.assertEqual((job.owned, job.document), (34, job.project.as_uri()))
+
+    def test_stale_main_cannot_authorize_panel_confirmation_or_output_restoration(self):
+        job = self.job
+        job.owned, job.document, job.existing = 22, job.project.as_uri(), [33]
+        job.active, job.press, job.set = Mock(), Mock(), Mock()
+        job.bounce_dialog = job.dialog = Mock(return_value=11)
+        job.bounce_defaults, job.last_stage = {"295": "initial"}, "test"
+        attrs = {(11, "Subrole"): "AXDialog", (11, "Modal"): 1, (22, "Main"): 1, (33, "Main"): 0,
+                 (22, "Document"): job.document, (33, "Document"): "file:///other.logicx",
+                 ("where", "Value"): job.root.name, ("name", "Value"): "first-mix"}
+        job.value = lambda w, key: attrs.get((w, key), {
+            "Role": "AXWindow", "Subrole": "AXStandardWindow",
+        }.get(key))
+        windows = dict(status=0, elements=[11, 22, 33])
+        job.ax.elements.return_value = windows
+
+        def other_first(*args):
+            windows["elements"] = [11, 33, 22]
+
+        def control(w, role, *args, ident=None):
+            if ident == "OKButton":
+                other_first()
+            return {"where popup": "where", "saveAsNameTextField": "name"}.get(ident, "button")
+
+        job.one, job.configure = control, Mock(side_effect=other_first)
+        with patch.object(live.time, "sleep"), self.assertRaisesRegex(RuntimeError, "owner"):
+            job.panel(job.root / "first-mix.wav", "바운스")
+        job.set.assert_called_once()
+        job.press.assert_not_called()
+        windows["elements"] = [11, 22, 33]
+        with self.assertRaisesRegex(RuntimeError, "owner"):
+            job.restore_output()
+        job.configure.assert_called_once_with(11, True)
+        job.press.assert_not_called()
+        self.assertTrue(job.bounce_defaults)
+
+    def test_an_unidentified_remaining_window_does_not_prove_closure(self):
+        job = self.job
+        job.tracks = job.project_front = Mock(return_value=34)
+        job.menu = job.active = Mock()
+        job.existing = [44]
+        job.ax.elements.return_value = dict(status=0, elements=[44])
+        for role, subrole, document in [
+            ("AXButton", "AXStandardWindow", "file:///other.logicx"),
+            ("AXWindow", None, "file:///other.logicx"),
+            ("AXWindow", "AXStandardWindow", None),
+            ("AXWindow", "AXStandardWindow", "not a document"),
+            ("AXWindow", "AXStandardWindow", "file:///"),
+            ("AXWindow", "AXStandardWindow", "file://remote/other.logicx"),
+            ("AXWindow", "AXStandardWindow", "file:///other.logicx%00"),
+            ("AXWindow", "AXStandardWindow", "file:///other.logicx?query"),
+            ("AXWindow", "AXStandardWindow", "file:///bad-%zz.logicx"),
+            ("AXWindow", "AXStandardWindow", 3),
+        ]:
+            with self.subTest(role=role, subrole=subrole, doc=document), patch.object(live.time, "sleep"):
+                job.owned, job.document = 34, job.project.as_uri()
+                attrs = {"Role": role, "Subrole": subrole, "Document": document, "Main": 0}
+                job.value = lambda element, key: attrs.get(key)
+                with self.assertRaisesRegex(RuntimeError, "Windows|document"):
+                    job.close_project()
+                self.assertEqual((job.owned, job.document), (34, job.project.as_uri()))
+                self.assertLessEqual(job.ax.elements.call_count, 4)
+                job.ax.elements.reset_mock()
+        attrs.update(Role="AXWindow", Subrole="AXStandardWindow", Document="file:///other.logicx")
+        job.owned, job.document = 34, job.project.as_uri()
+        job.close_project()
+        self.assertEqual((job.owned, job.document), (None, None))
+
+    def test_dialog_belongs_to_first_standard_document_even_when_main_lags(self):
+        job = self.job
+        job.active, job.press = Mock(), Mock()
+        job.owned, job.document, job.existing = 22, job.project.as_uri(), [33]
+        values = {(22, "Main"): 1, (33, "Main"): 0, (22, "Document"): job.document,
+                  (33, "Document"): "file:///other.logicx", (11, "Identifier"): "save-panel",
+                  (11, "Modal"): 1, (11, "Subrole"): "AXDialog"}
+        def value(w, key):
+            return values.get((w, key), {"Role": "AXWindow", "Subrole": "AXStandardWindow"}.get(key))
+        job.value = value
+        job.one = Mock(return_value=81)
+        job.project_front = Mock(return_value=22)
+        answer = dict(status=0, elements=[11, 22, 33])
+        job.ax.elements.return_value = answer
+        with self.subTest("owner in front"):
+            job.modal_owner(11)
+        answer["elements"] = [11, 33, 22]
+        with self.subTest("unrelated document behind dialog"):
+            with self.assertRaisesRegex(RuntimeError, "owner"):
+                job.modal_owner(11)
+        with self.subTest("recovery cannot press cancel on the other document"):
+            with self.assertRaisesRegex(RuntimeError, "owner"):
+                job.cancel_bounce(11)
+        job.press.assert_not_called()
+        answer["elements"] = [11, 22, 33]
+        values[22, "Document"] = "file:///changed.logicx"
+        with self.assertRaisesRegex(RuntimeError, "owner"):
+            job.cancel_bounce(11)
+        job.press.assert_not_called()
+
+    def test_untitled_owner_can_import_and_save_before_it_has_a_document(self):
+        job = self.job
+        job.active = Mock()
+        job.owned, job.document, job.existing = 22, None, []
+        answer = dict(status=0, elements=[11, 22])
+        job.ax.elements.return_value = answer
+        attrs = {(11, "Subrole"): "AXDialog", (11, "Modal"): 1,
+                 (22, "Main"): 0, (22, "Title"): "무제 7 - 트랙",
+                 (33, "Main"): 0, (33, "Document"): "file:///other.logicx"}
+        def value(w, key):
+            return attrs.get((w, key), {"Role": "AXWindow", "Subrole": "AXStandardWindow"}.get(key))
+        job.value = value
+        for kind in ("open-panel", "save-panel"):
+            with self.subTest(panel=kind):
+                attrs[11, "Identifier"] = kind
+                job.modal_owner(11)
+        for windows, title in [([11, 22, 33], "무제 7 - 트랙"), ([11, 22], "Another")]:
+            with self.subTest(windows=windows, title=title), patch.object(live.time, "sleep"):
+                answer["elements"] = windows
+                attrs[22, "Title"] = title
+                with self.assertRaisesRegex(RuntimeError, "owner|Windows|document"):
+                    job.modal_owner(11)
+
+    def test_save_does_not_reread_the_document_after_matching_the_package(self):
+        job = self.job
+        job.active, job.lanes, job.menu, job.press = Mock(), Mock(), Mock(), Mock()
+        job.saved, job.tracks = Mock(return_value=True), Mock(return_value=22)
+        job.export, job.close_project = Mock(), Mock()
+        job.existing, job.existing_documents = [], set()
+        job.ax.elements.return_value = dict(status=0, elements=[22])
+        docs = Mock(side_effect=[job.project.as_uri(), "file:///different.logicx"])
+        state = {"sheet": True, "saved": False}
+        def value(w, key):
+            if key == "Document":
+                return docs() if state["saved"] else None
+            return {"Title": "무제 7 - 트랙", "Main": 1, "Role": "AXWindow",
+                    "Subrole": "AXStandardWindow", "Value": 1,
+                    "Description": "MIDI, 소프트웨어 악기, 선택됨"}.get(key)
+        job.value = value
+        job.find = lambda w, role, *a, **kw: [55] if role == "Group" or state["sheet"] else []
+        job.one = lambda w, role, *a, **kw: 66 if role == "Button" else 55
+        job.press.side_effect = lambda button: state.update(sheet=False)
+        job.panel = lambda path, *a, **kw: state.update(saved=path == job.project)
+        with patch.object(live.time, "sleep"):
+            job.new_project()
+        self.assertEqual((job.owned, job.document), (22, job.project.as_uri()))
+        self.assertEqual(docs.call_count, 1)
+        job.export.assert_called_once_with("saved")
+        job.close_project.assert_called_once_with(clean_only=True)
+
+    def test_reopen_and_recovery_bind_the_document_that_passed_verification(self):
+        job = self.job
+        job.project.mkdir()
+        job.active, job.lanes, job.close_project = Mock(), Mock(), Mock()
+        job.existing = []
+        job.ax.elements.return_value = dict(status=0, elements=[22])
+        for recovery in (False, True):
+            with self.subTest(recovery=recovery), patch.object(live.subprocess, "run"), patch.object(live.time, "sleep"):
+                job.owned, job.document, job.open_pending = None, None, recovery
+                docs = Mock(side_effect=[job.project.as_uri(), "file:///unrelated.logicx"])
+                def value(w, key):
+                    if key == "Document":
+                        return docs()
+                    return {"Role": "AXWindow", "Subrole": "AXStandardWindow", "Main": 1}.get(key)
+                job.value = value
+                if recovery:
+                    job.cleanup()
+                else:
+                    job.open_project()
+                self.assertEqual((job.owned, job.document), (22, job.project.as_uri()))
+                self.assertEqual(docs.call_count, 1)
+
     def test_missing_solo_flag_is_not_proof_of_solo_off(self):
         job = self.job
         job.tracks = Mock(return_value="window")
@@ -287,13 +471,19 @@ class DriverTests(unittest.TestCase):
                 job.existing = [33]
                 job.owned = 22
                 job.document = job.project.as_uri()
-                job.windows = Mock(return_value=[11, 22, 33])
+                job.ax.elements.return_value = dict(status=0, elements=[11, 22, 33])
                 job.dialog = job.bounce_dialog = Mock(return_value=11)
                 job.press = Mock(side_effect=AssertionError("wrong document"))
                 switched = phase == "configuration"
 
                 def value(element, key):
                     nonlocal switched
+                    if key == "Role":
+                        return "AXWindow"
+                    if key == "Subrole":
+                        return "AXDialog" if element == 11 else "AXStandardWindow"
+                    if key == "Modal":
+                        return int(element == 11)
                     if key == "Main":
                         return int(element == (33 if switched else 22))
                     if key == "Document":
@@ -337,9 +527,13 @@ class DriverTests(unittest.TestCase):
         job.existing = []
         job.owned = 22
         job.document = job.project.as_uri()
-        job.windows = Mock(return_value=[11, 22])
+        job.ax.elements.return_value = dict(status=0, elements=[11, 22])
         values = {(22, "Document"): job.document, (22, "Main"): 0,
-                  (11, "Modal"): 1, (11, "Identifier"): "save-panel"}
+                  (11, "Modal"): 1, (11, "Identifier"): "save-panel",
+                  (33, "Document"): "file:///other.logicx"}
+        for w in (11, 22, 33):
+            values[w, "Role"] = "AXWindow"
+            values[w, "Subrole"] = "AXDialog" if w == 11 else "AXStandardWindow"
         job.value = lambda w, key: values.get((w, key))
         with self.subTest("only owned project"):
             job.modal_owner(11)
@@ -351,8 +545,8 @@ class DriverTests(unittest.TestCase):
             ([11, 22, 33], {(22, "Main"): 1, (33, "Main"): 1}),
             ([11, 22, 33], {(22, "Main"): 1, (33, "Document"): "file:///other.logicx"}),
         ]:
-            with self.subTest(windows=windows, changes=changes):
-                job.windows.return_value = windows
+            with self.subTest(windows=windows, changes=changes), patch.object(live.time, "sleep"):
+                job.ax.elements.return_value = dict(status=0, elements=windows)
                 job.value = lambda w, key: {**values, **changes}.get((w, key))
                 with self.assertRaisesRegex(RuntimeError, "owner|unreadable"):
                     job.modal_owner(11)
@@ -392,7 +586,7 @@ class DriverTests(unittest.TestCase):
               patch.object(live.exclusive, "still_exclusive", return_value=False),
               patch.object(live, "NSRunningApplication") as hosts,
               patch.object(live, "installed_host"), patch.object(live.cfbridge, "AX"),
-              patch.object(live.Host, "windows", return_value=[]),
+              patch.object(live.Host, "inventory", return_value=[]),
               patch.object(live.Host, "value", return_value=True),
               patch.object(live.Qualification, "run", side_effect=AssertionError("entered capture")),
               patch.object(sys, "argv", ["fixture", "--output-root", str(self.root)])):
@@ -463,22 +657,34 @@ class DriverTests(unittest.TestCase):
 
 
 class ExclusiveTests(unittest.TestCase):
+    @staticmethod
+    def release_arguments(requested):
+        from Scripts.verify.live import exclusive
+
+        root = Path(exclusive.__file__).resolve().parents[3]
+        bundle = root / ".build/debug/LogicProMCPPackageTests.xctest"
+        binary = str((bundle / "Contents/MacOS/LogicProMCPPackageTests").resolve())
+        output = root / ".build/live-tests/release.X1j8zB/results.xml"
+        return ["/fixture/swiftpm-testing-helper", "--test-bundle-path", binary, "--no-parallel",
+                "--filter", requested, "--xunit-output", str(output), binary,
+                "--testing-library", "swift-testing"]
+
     def test_only_the_exact_parent_bundle_may_wait_for_its_driver(self):
         import os
         from Scripts.verify.live import exclusive
 
         wanted = "anchored-filter"
-        runner = "/fixture/swiftpm-testing-helper"
-        bundle = str(Path(exclusive.__file__).resolve().parents[3] / ".build/debug/LogicProMCPPackageTests.xctest")
-        argv = [runner, bundle, "--filter", wanted]
+        argv = self.release_arguments(wanted)
+        runner, bundle = argv[0], argv[2]
         row = dict(pid=os.getpid(), kind="test bundle", comm=runner, args=" ".join(argv))
         server = dict(row, kind="LogicProMCP server")
         stranger = dict(row, pid=row["pid"] + 10)
         cases = [([], argv, False), ([row], argv, True), ([stranger], argv, False), ([server], argv, False),
                  ([row, stranger], argv, False), ([row, server], argv, False), ([row], None, False)]
         for args in [argv + ["--filter", "another"], argv + ["--filter=.*"],
-                     argv[:-1] + [wanted + "extended"], argv[:-1] + [wanted + " |.*"],
-                     argv[:-1] + [wanted + "  "], argv + ["--skip", "x"],
+                     argv[:5] + [wanted + "extended"] + argv[6:],
+                     argv[:5] + [wanted + " |.*"] + argv[6:],
+                     argv[:5] + [wanted + "  "] + argv[6:], argv + ["--skip", "x"],
                      [runner, bundle + ".extra", "--filter", wanted],
                      [runner, "/fixture/Other.xctest", "--filter", wanted, bundle],
                      [runner, bundle, "--filter=" + wanted, "--filter", wanted]]:
@@ -502,12 +708,9 @@ class ExclusiveTests(unittest.TestCase):
         import os
         from Scripts.verify.live import exclusive
 
-        runner = "/fixture/swiftpm-testing-helper"
-        bundle = Path(exclusive.__file__).resolve().parents[3] / ".build/debug/LogicProMCPPackageTests.xctest"
-        binary = str(bundle / "Contents/MacOS/LogicProMCPPackageTests")
         requested = "exact-suite"
-        argv = [runner, "--test-bundle-path", binary, "--no-parallel", "--filter", requested,
-                "--xunit-output", "results.xml", binary, "--testing-library", "swift-testing"]
+        argv = self.release_arguments(requested)
+        runner, binary = argv[0], argv[2]
         row = dict(pid=os.getppid(), kind="test bundle", comm=runner)
         for extra, valid in [
             (argv, True), (argv + ["--filter", "another"], False),
@@ -520,6 +723,33 @@ class ExclusiveTests(unittest.TestCase):
         ]:
             with self.subTest(args=extra), patch.object(exclusive, "_parent_argv", return_value=extra):
                 self.assertEqual(exclusive._isolated_parent([row], requested), valid)
+
+    def test_only_the_measured_release_invocation_can_select_the_parent(self):
+        import os
+        from Scripts.verify.live import exclusive
+
+        requested = "exact-suite"
+        argv = self.release_arguments(requested)
+        runner, binary = argv[0], argv[2]
+        row = dict(pid=os.getppid(), kind="test bundle", comm=runner)
+        for addition in [
+            ["--configuration-path", "selection.json"],
+            ["--experimental-configuration-path", "selection.json"],
+            ["--configuration-path=selection.json"], ["--repetitions", "2"],
+            ["--repeat-until", "pass"], ["--future-option"], ["--filter", ".*"],
+            ["-j", "2"], ["--skip-build"], ["--parallel"], ["--"],
+        ]:
+            for where in (3, len(argv)):
+                actual = argv[:where] + addition + argv[where:]
+                with self.subTest(args=actual), patch.object(exclusive, "_parent_argv", return_value=actual):
+                    self.assertFalse(exclusive._isolated_parent([row], requested))
+        for actual in (argv[:3] + argv[4:], argv[:-2], argv + [binary],
+                       [runner, binary, "--filter", requested],
+                       argv[:7] + ["results.xml"] + argv[8:],
+                       argv[:7] + [argv[7].replace("release.", "debug.")] + argv[8:],
+                       argv[:-1] + ["xctest"], ["/other/swiftpm-testing-helper"] + argv[1:]):
+            with self.subTest(args=actual), patch.object(exclusive, "_parent_argv", return_value=actual):
+                self.assertFalse(exclusive._isolated_parent([row], requested))
 
     def test_competitor_or_replaced_lock_during_capture_is_refused(self):
         from Scripts.verify.live import exclusive

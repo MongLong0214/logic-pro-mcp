@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 import unicodedata
+from typing import NamedTuple, Optional
 from urllib.parse import unquote, urlsplit
 
 from AppKit import NSRunningApplication, NSApplicationActivateIgnoringOtherApps
@@ -88,6 +89,28 @@ def snapshot(path):
     return data
 
 
+class Window(NamedTuple):
+    element: int
+    subrole: str
+    document: Optional[str]
+    path: Optional[Path]
+
+
+def document_path(document):
+    """Only a local, identifiable document can prove that a package is absent."""
+    check(isinstance(document, str) and document and not any(ord(c) < 32 for c in document),
+          "unreadable document")
+    if document.startswith("/"):
+        path = document
+    else:
+        check(document.startswith(("file:///", "file://localhost/"))
+              and not re.search(r"[%](?![0-9A-Fa-f]{2})|[?#]", document), "invalid document URL")
+        path = unquote(urlsplit(document).path, errors="strict")
+    check(path.startswith("/") and not path.startswith("//") and "\0" not in path
+          and Path(path).name not in ("", ".."), "invalid document path")
+    return Path(path).resolve()
+
+
 class Host:
     bundle = "com.apple.logic10"
 
@@ -106,8 +129,9 @@ class Host:
         self.hit.restype = ctypes.c_int
         self.ax.ax.AXUIElementCreateSystemWide.argtypes = []
         self.ax.ax.AXUIElementCreateSystemWide.restype = vp
-        self.existing = self.windows()
-        self.existing_documents = {self.value(w, "Document") for w in self.existing}
+        initial = self.inventory()
+        self.existing = [v.element for v in initial]
+        self.existing_documents = {v.path for v in initial if v.path}
         check(all(self.value(w, "Identifier") != "newProjectDialog" for w in self.existing), "existing chooser")
         check(all(self.value(w, "Modal") == 0 and not self.find(w, "Sheet", depth=1)
                   and self.value(w, "Identifier") not in ("open-panel", "save-panel", "_NS:1217")
@@ -130,19 +154,56 @@ class Host:
         check(item["status"] in (0, *cfbridge.AX_ANSWERS), f"list {name} {item['status']}")
         return item["elements"] or []
 
-    def windows(self):
-        # The only proof of absence is a successfully read array. A value
-        # missing during a transition cannot serve as an empty inventory.
+    def untitled(self, window):
+        return bool(re.fullmatch(r"무제(?: \d+)? - 트랙", self.value(window, "Title") or ""))
+
+    def window(self, w):
+        check(type(w) is int and w > 0, "window handle")
+        role = self.value(w, "Role")
+        if role == "AXHelpTag":
+            check(not self.owned or not self.ax.same(w, self.owned), "owner role")
+            return None
+        check(role == "AXWindow", "invalid window member")
+        kind = self.value(w, "Subrole")
+        if kind in ("AXDialog", "AXSystemDialog", "AXFloatingWindow"):
+            return Window(w, kind, None, None)
+        check(kind == "AXStandardWindow", "unknown window type")
+        doc = self.value(w, "Document")
+        if doc is not None:
+            return Window(w, kind, doc, document_path(doc))
+
+        # Only the expected chooser, settings or a fresh untitled document
+        # may lack a URL. None of those can prove the saved package is gone.
+        chooser = self.creating and self.value(w, "Identifier") == "newProjectDialog"
+        settings = self.in_settings and self.value(w, "Title") == "설정"
+        bound = self.owned and self.ax.same(w, self.owned) and self.document is None
+        check(chooser or settings or ((self.creating or bound) and self.fresh(w) and self.untitled(w)),
+              "unidentified standard window")
+        return Window(w, kind, None, None)
+
+    def inventory(self):
+        """Missing, malformed or unidentified windows never establish disappearance."""
         for attempt in range(4):
-            answer = self.ax.elements(self.ax.app, "AXWindows")
-            windows = answer.get("elements")
-            if answer.get("status") == 0 and isinstance(windows, list) and all(windows):
-                roles = [self.value(w, "Role") for w in windows]
-                if all(isinstance(role, str) and role for role in roles):
-                    return [w for w, role in zip(windows, roles) if role != "AXHelpTag"]
-            if attempt < 3:
+            try:
+                answer = self.ax.elements(self.ax.app, "AXWindows")
+                windows = answer.get("elements")
+                check(answer.get("status") == 0 and isinstance(windows, list), "window list")
+                views = []
+                for w in windows:
+                    view = self.window(w)
+                    if view is not None:
+                        check(not any(self.ax.same(w, v.element) for v in views), "duplicate window")
+                        views.append(view)
+                return views
+            except TimeoutError:
+                raise  # A termination or live deadline must unwind through cleanup.
+            except (RuntimeError, ValueError, OSError) as error:
+                if attempt == 3:
+                    raise RuntimeError("unreadable AXWindows inventory or document") from error
                 time.sleep(.15)
-        raise RuntimeError("unreadable AXWindows inventory")
+
+    def windows(self):
+        return [v.element for v in self.inventory()]
 
     def flag(self, element, key="Value"):
         value = self.value(element, key)
@@ -150,31 +211,33 @@ class Host:
         return bool(value)
 
     def modal_owner(self, dialog):
-        """Bind a modal and the main document behind it to the generated window."""
+        """AXMain can lag a focus switch. Check the first document behind the dialog too."""
         self.active()
-        windows = self.windows()
-        check(self.owned and windows and self.ax.same(windows[0], dialog)
-              and self.fresh(dialog) and self.fresh(self.owned)
-              and not self.ax.same(dialog, self.owned)
-              and sum(self.ax.same(w, self.owned) for w in windows[1:]) == 1
-              and self.value(self.owned, "Document") == self.document, "modal owner changed")
-        if self.flag(self.owned, "Main"):
-            check(all(not self.flag(w, "Main") for w in windows[1:] if not self.ax.same(w, self.owned)),
+        views = self.inventory()
+        owner = next((v for v in views[1:] if v.subrole == "AXStandardWindow"), None)
+        check(self.owned and owner and self.ax.same(owner.element, self.owned)
+              and owner.document == self.document and self.fresh(self.owned)
+              and views[0].subrole in ("AXDialog", "AXSystemDialog")
+              and self.ax.same(views[0].element, dialog) and self.fresh(dialog)
+              and self.flag(dialog, "Modal"), "modal owner changed")
+        if owner.document is None:
+            check(len(views) == 2 and self.untitled(self.owned), "untitled owner changed")
+        if self.flag(owner.element, "Main"):
+            check(all(not self.flag(v.element, "Main") for v in views[1:] if v is not owner),
                   "competing modal owner")
         else:
-            # A native file panel temporarily clears AXMain on the project.
-            # Only the same document alone behind that panel is unambiguous.
-            check(self.document and len(windows) == 2 and self.flag(dialog, "Modal")
-                  and self.value(dialog, "Identifier") in ("open-panel", "save-panel"),
+            # Opening and saving can clear AXMain even before the first save.
+            check(len(views) == 2 and self.value(dialog, "Identifier") in ("open-panel", "save-panel"),
                   "ambiguous panel owner")
-        if not self.document:
-            check(re.fullmatch(r"무제(?: \d+)? - 트랙", self.value(self.owned, "Title") or ""),
-                  "untitled owner changed")
+
+    def front_view(self):
+        self.active()
+        views = self.inventory()
+        return views[0] if views else None
 
     def front(self):
-        self.active()
-        w = self.windows()
-        return w[0] if w else None
+        view = self.front_view()
+        return view.element if view else None
 
     def current(self, target):
         w = self.front()
@@ -358,6 +421,7 @@ class Qualification(Host):
         self.document = None
         self.open_pending = False
         self.creating = False
+        self.in_settings = False
         self.restores = 0
         self.validated = {}
         self.check_lane = check_lane
@@ -365,8 +429,10 @@ class Qualification(Host):
 
     def settings(self, restore=False, verify=False):
         self.menu("Logic Pro", "설정", "일반…")
-        w = self.dialog(title="설정")
+        self.in_settings = True
+        w = None
         try:
+            w = self.dialog(title="설정")
             time.sleep(0.4)
             if not self.find(w, "PopUpButton", ident="_NS:844"):
                 self.press(self.one(w, "RadioButton", "프로젝트 제반"))
@@ -384,13 +450,18 @@ class Qualification(Host):
                 (self.root / "initial-policy.json").write_text(json.dumps(actual))
                 self.popup(w, control, self.keep)
         finally:
-            self.close_window(w)
+            try:
+                if w is not None:
+                    self.close_window(w)
+            finally:
+                self.in_settings = False
 
     def tracks(self):
         w = self.owned
         check(w and self.fresh(w), "no generated project")
-        self.current(w)
-        check(self.value(w, "Main") and self.value(w, "Document") == self.document, "project changed")
+        view = self.front_view()
+        check(view and view.subrole == "AXStandardWindow" and self.ax.same(w, view.element)
+              and view.document == self.document and self.flag(w, "Main"), "project changed")
         check(not self.find(w, "Sheet", depth=1), "unexpected sheet")
         return w
 
@@ -402,23 +473,25 @@ class Qualification(Host):
         self.creating = True
         self.menu("파일", "신규")
         def new():
-            w = self.front()
-            if self.fresh(w) and (self.value(w, "Identifier") == "newProjectDialog"
-                                  or self.find(w, "Sheet", "새로운 트랙", depth=1)):
-                return w
-        w = wait(new, "empty project", 25)
+            view = self.front_view()
+            if view and self.fresh(view.element) and (
+                    self.value(view.element, "Identifier") == "newProjectDialog"
+                    or self.find(view.element, "Sheet", "새로운 트랙", depth=1)):
+                return view
+        view = wait(new, "empty project", 25)
+        w = view.element
         if self.value(w, "Identifier") == "newProjectDialog":
             check(any(self.value(t, "Value") == "비어 있는 프로젝트 생성"
                       for t in self.find(w, "StaticText", depth=3)), "template")
             self.current(w)
             self.press(self.one(w, "Button", "선택"))
             wait(lambda: all(not self.ax.same(w, other) for other in self.windows()), "chooser closed")
-            w = wait(new, "new track creation", 20)
-        check(re.fullmatch(r"무제(?: \d+)? - 트랙", self.value(w, "Title")), "untitled project")
-        self.owned = w
+            view = wait(new, "new track creation", 20)
+            w = view.element
+        check(view.subrole == "AXStandardWindow" and self.untitled(w), "untitled project")
+        check(not view.path or view.path not in self.existing_documents, "document already existed")
+        self.owned, self.document = w, view.document
         self.creating = False
-        self.document = self.value(w, "Document")
-        check(not self.document or self.document not in self.existing_documents, "document already existed")
         sheet = self.one(w, "Sheet", "새로운 트랙", depth=1)
         def midi():
             return unique([g for g in self.find(sheet, "Group")
@@ -449,22 +522,28 @@ class Qualification(Host):
         self.lanes()
         self.menu("파일", "별도 저장…", window=self.tracks())
         self.panel(self.project, "저장", package=True)
-        saved = wait(self.project_front, "saved package", 30)
-        check(self.ax.same(w, saved), "saved owner changed")
-        self.owned = saved
-        self.document = self.value(self.owned, "Document")
+        self.bind_package(wait(self.package_view, "saved package", 30))
         wait(lambda: self.saved(self.owned), "saved state")
         self.export("saved")
         self.close_project(clean_only=True)
 
-    def shows_package(self, window):
-        path = unquote(urlsplit(self.value(window, "Document") or "").path)
-        return bool(path and Path(path).resolve() == self.project)
+    def package_view(self):
+        view = self.front_view()
+        if (view and view.path == self.project and self.fresh(view.element)
+                and self.flag(view.element, "Main")):
+            return view
+
+    def bind_package(self, view):
+        check(view and view.path == self.project, "package not confirmed")
+        check(not self.owned or self.ax.same(self.owned, view.element), "saved owner changed")
+        self.owned, self.document = view.element, view.document
+        self.open_pending = False
 
     def project_front(self):
-        w = self.front()
-        if self.fresh(w) and self.value(w, "Main") and self.shows_package(w):
-            return w
+        view = self.package_view()
+        if (view and self.owned and self.ax.same(view.element, self.owned)
+                and view.document == self.document):
+            return view.element
 
     def open_project(self):
         check(self.owned is None and not self.open_pending and self.project.is_dir()
@@ -474,9 +553,7 @@ class Qualification(Host):
         # another launch until we have accounted for the first one.
         self.open_pending = True
         subprocess.run(["open", "-b", self.bundle, str(self.project)], check=True, timeout=15)
-        self.owned = wait(self.project_front, "reopened", 40)
-        self.document = self.value(self.owned, "Document")
-        self.open_pending = False
+        self.bind_package(wait(self.package_view, "reopened", 40))
         time.sleep(1.5)
         self.lanes()
 
@@ -491,10 +568,17 @@ class Qualification(Host):
         if clean_only:
             check(self.saved(w), "unexpected edits")
         self.menu("파일", "프로젝트 닫기", window=w)
+
+        def absent(views):
+            return all(v.path and v.path != self.project and not self.ax.same(w, v.element)
+                       for v in views)
+
         def closed():
-            if all(not self.ax.same(w, other) for other in self.windows()):
+            self.active()
+            views = self.inventory()
+            if absent(views):
                 return True
-            front = self.front()
+            front = views[0].element
             if self.fresh(front) and "경고" in (self.value(front, "Title"), self.value(front, "Description")):
                 return front
         status = wait(closed, "project close", 20)
@@ -505,9 +589,8 @@ class Qualification(Host):
                   "only discard the generated project")
             self.modal_owner(status)
             self.press(self.one(status, "Button", "저장하지 않음"))
-            wait(lambda: all(not self.ax.same(w, other) for other in self.windows()), "discarded", 20)
-        wait(lambda: not any(self.shows_package(other) for other in self.windows()),
-             "generated package still open", 20)
+            wait(lambda: absent(self.inventory()), "discarded", 20)
+        wait(lambda: absent(self.inventory()), "generated package still open", 20)
         self.owned = None
         self.document = None
 
@@ -726,8 +809,7 @@ class Qualification(Host):
 
     def note_controls(self, w):
         self.current(w)
-        check(self.project == Path(unquote(urlsplit(self.value(w, "Document") or "").path)).resolve(),
-              "event list project")
+        check(self.project == document_path(self.value(w, "Document")), "event list project")
         matches = []
         for table in self.find(w, "Table"):
             for row in self.children(table, "Rows"):
@@ -845,11 +927,7 @@ class Qualification(Host):
                 residual.append(name)
 
         def recover_pending():
-            front = self.project_front()
-            check(front, "reopen not confirmed")
-            self.document = self.value(front, "Document")
-            self.owned = front
-            self.open_pending = False
+            self.bind_package(self.package_view())
 
         def restore_output():
             # Recovery may reopen only this run's saved package.
