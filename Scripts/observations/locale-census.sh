@@ -13,21 +13,34 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
 LOCALE="${1:-}"
 [ -n "$LOCALE" ] || { echo "usage: $0 <locale> [--dump]"; exit 2; }
-BIN="${TMPDIR:-/tmp}/lpm-locale-census-$$"
-FRESH="${TMPDIR:-/tmp}/lpm-locale-census-$$.json"
-trap 'rm -f "$BIN" "$FRESH"' EXIT
-
-swiftc -O "$HERE/locale-census.swift" -o "$BIN" 2>/dev/null || { echo "cannot compile the census probe"; exit 2; }
-"$BIN" > "$FRESH" 2>/dev/null || { echo "census failed — is Logic Pro running?"; exit 2; }
-
+FRESH=$(mktemp "${TMPDIR:-/tmp}/lpm-locale-census.XXXXXX") || exit 2
+trap 'rm -f "$FRESH"' EXIT
 python3 - "$REPO" "$LOCALE" "$FRESH" "${2:-}" <<'PY'
-import json, glob, os, sys
+import json, glob, os, runpy, sys
 repo, want, fresh_path, flag = sys.argv[1:5]
-fresh = json.load(open(fresh_path, encoding="utf-8"))
-got = fresh["host"]["locale"]
-if got != want:
-    print(f"PRECONDITION: the running Logic is in {got!r}, not {want!r} — switch it and relaunch first")
+tools = os.path.join(repo, "Scripts", "observations")
+sys.path.insert(0, tools)
+import live_lock
+probe = runpy.run_path(os.path.join(tools, "label-census.py"))
+ok, release = live_lock.take(f"locale-census {want}")
+if not ok:
+    print(f"PRECONDITION: {release}")
     sys.exit(2)
+try:
+    fresh = probe["capture"]()
+except RuntimeError as error:
+    print(f"PRECONDITION: {error}")
+    sys.exit(2)
+finally:
+    release()
+labels = probe["_labels"]()
+got, why = probe["resolve_locale"](fresh, want, labels)
+if got != want:
+    print(f"PRECONDITION: {why}")
+    sys.exit(2)
+fresh["host"]["locale"] = got
+with open(fresh_path, "w", encoding="utf-8") as output:
+    json.dump(fresh, output, ensure_ascii=False)
 if flag == "--dump":
     print(f"fresh census: {fresh_path}")
 obs = os.path.join(repo, "docs", "observations")
@@ -35,7 +48,8 @@ obs = os.path.join(repo, "docs", "observations")
 records = {}
 for p in sorted(glob.glob(os.path.join(obs, "*-census.json"))):
     d = json.load(open(p, encoding="utf-8"))
-    if (d.get("host") or {}).get("locale") == want and d.get("evidence"):
+    if ((d.get("host") or {}).get("locale") == want and d.get("evidence")
+            and not p.endswith("-navigated-census.json")):
         records[d["surface"]] = d
 if not records:
     print(f"PRECONDITION: no census record for {want} to compare against — run the campaign first")
