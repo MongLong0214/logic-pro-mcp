@@ -123,9 +123,19 @@ struct SelectedMIDIRegion {
         var directItems: [AXUIElement] = []
         for lane in areas {
             guard AXHelpers.getRole(lane, runtime: ax) == kAXLayoutAreaRole as String,
-                  let selected: [AXUIElement] = AXHelpers.getAttribute(lane, kAXSelectedChildrenAttribute, runtime: ax),
-                  case .success(let items) = AXHelpers.childrenResult(lane, runtime: ax)
+                  let selected: [AXUIElement] = AXHelpers.getAttribute(lane, kAXSelectedChildrenAttribute, runtime: ax)
             else { return nil }
+            let items: [AXUIElement]
+            switch AXHelpers.childrenResult(lane, runtime: ax) {
+            case .success(let children):
+                items = children
+            case .failure(let error) where error == .init(raw: AXError.noValue.rawValue)
+                && selected.isEmpty && !CFEqual(lane, area):
+                // Empty lanes report no value. The independent census and rail still have to agree.
+                items = []
+            case .failure:
+                return nil
+            }
             aggregate.append(contentsOf: selected)
             directItems.append(contentsOf: items)
             if let label = AXHelpers.getDescription(lane, runtime: ax), !label.isEmpty {

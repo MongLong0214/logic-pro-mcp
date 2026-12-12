@@ -578,6 +578,33 @@ import Testing
         return fixture
     }
 
+    @Test func emptyLaneWithoutChildrenDiffersFromAReadFailure() throws {
+        let fixture = try Self.arrangeFixture()
+        let b = fixture.builder
+        let empty = b.element(5011)
+        b.setRole(empty, kAXLayoutAreaRole as String)
+        b.setAttribute(empty, kAXSelectedChildrenAttribute as String, [AXUIElement]())
+        b.setChildren(b.element(5002), [b.element(5003), empty])
+        func read(_ failure: AXError) throws -> SelectedRegionEventListReader.PartialRead {
+            let runtime = b.makeLogicRuntime(
+                appElement: fixture.app,
+                childrenResultHandler: { element in
+                    guard CFEqual(element, b.element(5011)) else { return nil }
+                    return .failure(.init(raw: failure.rawValue))
+                },
+                setAttributeHandler: nil, performActionHandler: nil
+            )
+            return try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        }
+        let result = try read(.noValue)
+        let body = try #require(sharedJSONObject(SelectedRegionEventListReader.responseJSON(result)))
+        let owner = try #require(body["event_list_owner_proven"] as? Bool)
+        #expect(owner)
+        #expect(throws: (any Error).self) { _ = try read(.cannotComplete) }
+        b.setAttribute(empty, kAXSelectedChildrenAttribute as String, [b.element(5004)])
+        #expect(throws: (any Error).self) { _ = try read(.noValue) }
+    }
+
     @Test func productionReaderIssuesOnlyObservationScopedReferences() throws {
         let fixture = try Self.arrangeFixture()
         let runtime = fixture.builder.makeLogicRuntime(appElement: fixture.app)

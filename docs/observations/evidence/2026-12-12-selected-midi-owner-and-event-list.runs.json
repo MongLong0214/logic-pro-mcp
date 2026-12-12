@@ -1,0 +1,172 @@
+{
+  "header_flags_on_initial_selection": [
+    false,
+    false,
+    true,
+    false
+  ],
+  "views": [
+    {
+      "view": "initial",
+      "rail_child_counts": [
+        9,
+        9,
+        9,
+        9
+      ],
+      "areas": [
+        {
+          "header": 1,
+          "item_count": 0,
+          "selected_children_status": 0,
+          "selected_count": 0
+        },
+        {
+          "header": 2,
+          "item_count": 0,
+          "selected_children_status": 0,
+          "selected_count": 0
+        },
+        {
+          "header": 3,
+          "item_count": 0,
+          "selected_children_status": 0,
+          "selected_count": 0
+        },
+        {
+          "header": 4,
+          "item_count": 1,
+          "selected_children_status": 0,
+          "selected_count": 1
+        },
+        {
+          "header": null,
+          "item_count": 0,
+          "selected_children_status": 0,
+          "selected_count": 0
+        }
+      ],
+      "path_matched": true,
+      "path_empty": false,
+      "item_count_value": "4개의 이벤트",
+      "first_velocity_display": "100"
+    },
+    {
+      "view": "after_showing_hidden_tracks",
+      "rail_child_counts": [
+        10,
+        10,
+        10,
+        10
+      ],
+      "areas": [
+        {
+          "header": 1,
+          "item_count": 0,
+          "selected_children_status": 0,
+          "selected_count": 0
+        },
+        {
+          "header": 2,
+          "item_count": 0,
+          "selected_children_status": 0,
+          "selected_count": 0
+        },
+        {
+          "header": 3,
+          "item_count": 0,
+          "selected_children_status": 0,
+          "selected_count": 0
+        },
+        {
+          "header": 4,
+          "item_count": 1,
+          "selected_children_status": 0,
+          "selected_count": 0
+        },
+        {
+          "header": null,
+          "item_count": 0,
+          "selected_children_status": 0,
+          "selected_count": 0
+        }
+      ],
+      "path_matched": false,
+      "path_empty": true,
+      "item_count_value": "1개의 이벤트",
+      "first_velocity_display": null
+    },
+    {
+      "view": "after_reselecting",
+      "rail_child_counts": [
+        10,
+        10,
+        10,
+        10
+      ],
+      "areas": [
+        {
+          "header": 1,
+          "item_count": 0,
+          "selected_children_status": 0,
+          "selected_count": 0
+        },
+        {
+          "header": 2,
+          "item_count": 0,
+          "selected_children_status": 0,
+          "selected_count": 0
+        },
+        {
+          "header": 3,
+          "item_count": 0,
+          "selected_children_status": 0,
+          "selected_count": 0
+        },
+        {
+          "header": 4,
+          "item_count": 1,
+          "selected_children_status": 0,
+          "selected_count": 1
+        },
+        {
+          "header": null,
+          "item_count": 0,
+          "selected_children_status": 0,
+          "selected_count": 0
+        }
+      ],
+      "path_matched": true,
+      "path_empty": false,
+      "item_count_value": "4개의 이벤트",
+      "first_velocity_display": "100"
+    }
+  ],
+  "reselected_lane_attributes": [
+    {
+      "has_label": true,
+      "children_status": -25212,
+      "selected_children_status": 0
+    },
+    {
+      "has_label": true,
+      "children_status": -25212,
+      "selected_children_status": 0
+    },
+    {
+      "has_label": true,
+      "children_status": -25212,
+      "selected_children_status": 0
+    },
+    {
+      "has_label": true,
+      "children_status": 0,
+      "selected_children_status": 0
+    },
+    {
+      "has_label": false,
+      "children_status": -25212,
+      "selected_children_status": 0
+    }
+  ]
+}

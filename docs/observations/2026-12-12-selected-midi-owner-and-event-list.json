@@ -15,17 +15,21 @@
   "surface": "editor.event_list",
   "verdict": "partial",
   "supersedes": null,
-  "evidence": [],
+  "evidence": [
+    "evidence/2026-12-12-selected-midi-owner-and-event-list.runs.json"
+  ],
   "subject": "Selected MIDI region, track header and Event List ownership",
   "question": "Does the selected track header identify the owner of the selected MIDI region?",
   "reverify": {
-    "kind": "manual",
-    "command": "Open an unsaved working copy of a saved four-track project with one MIDI region on the last track. Select the third track and keep the region selected. Open the note-level Event List. Read the header selections, the region parent and selected children of every content area, then the Event List region path and rows. Show hidden tracks, reselect that region if needed and repeat. Restore the view and discard the copy.",
-    "expected": "The selected header can differ from the region owner. The region parent and the area reporting the selected child agree on the owner. The note-level path equals the region name."
+    "kind": "script",
+    "command": "python3 Scripts/livekit/probe_302_midi_owner.py <copy.logicx>",
+    "expected": "The selected header can differ from the region owner. The region parent and the area reporting the selected child agree on the owner. The note-level path equals the region name.",
+    "cost": "Read-only on the saved four-track Korean fixture with the note-level Event List visible in Arrange. Run with header three and the only MIDI region on track four selected. Repeat after showing hidden tracks, then after reselecting the original region. Discard the copy."
   },
   "depends": [
     "Sources/LogicProMCP/MIDIReadback/RegionIdentityRegistry.swift",
-    "Sources/LogicProMCP/MIDIReadback/EventListReadbackCollector.swift"
+    "Sources/LogicProMCP/MIDIReadback/EventListReadbackCollector.swift",
+    "Scripts/livekit/probe_302_midi_owner.py"
   ],
   "method": "Walked the Arrange accessibility tree on disposable copies of a saved project. Compared the selected track header with the parent of the selected layout item, the per-area selection and the visible note table. Recorded track numbers in display order and omitted names.",
   "observations": [
@@ -57,10 +61,24 @@
         0
       ],
       "event_list_path_matches_region": true,
-      "event_count": 4
+      "event_count": 4,
+      "children_status_by_area": [
+        -25212,
+        -25212,
+        -25212,
+        0,
+        -25212
+      ],
+      "selected_children_status_by_area": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
     }
   ],
-  "conclusion": "The selected header differed from the region owner. The parent of the selected region and the track area reporting that selection agreed. Showing hidden tracks could clear the selection.",
+  "conclusion": "The selected header differed from the region owner. The parent of the selected region and the track area reporting that selection agreed. Showing hidden tracks could clear the selection. Empty lanes returned no value for their children and readable empty selections. The one occupied lane returned both arrays.",
   "limits": [
     "One visible, uniquely named MIDI region. The path alone cannot disambiguate repeated names.",
     "This does not establish absolute tick origin, complete traversal, cross-request identity or editing authority."
