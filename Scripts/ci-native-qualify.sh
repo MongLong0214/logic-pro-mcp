@@ -16,9 +16,11 @@ TRUSTED_ROOT="$(cd "$(dirname "$0")/.." && pwd -P)"
 readonly API_SOCKET_TIMEOUT_SECONDS=120
 readonly API_CALL_DEADLINE_SECONDS=600
 
-if [ "$#" -ne 3 ] || ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || ! [[ "$RUN_ID" =~ ^[1-9][0-9]*$ ]] \
+reuse_only=0
+if [ "$#" -eq 4 ] && [ "$4" = --reuse-only ]; then reuse_only=1; fi
+if { [ "$#" -ne 3 ] && [ "$reuse_only" != 1 ]; } || ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || ! [[ "$RUN_ID" =~ ^[1-9][0-9]*$ ]] \
     || [ ! -d "$CANDIDATE_ROOT" ]; then
-  echo "Usage: $0 EXACT_CANDIDATE_SHA CI_RUN_ID /path/to/clean-candidate-worktree" >&2
+  echo "Usage: $0 EXACT_CANDIDATE_SHA CI_RUN_ID /path/to/clean-candidate-worktree [--reuse-only]" >&2
   exit 1
 fi
 command -v python3 >/dev/null
@@ -147,11 +149,14 @@ import json, sys
 rows = json.load(open(sys.argv[1], encoding="utf-8"))
 context, target, receipt = sys.argv[2:5]
 for row in rows if isinstance(rows, list) else []:
+    if str(row.get("context")).casefold() != context:
+        continue
     creator = row.get("creator") or {}
     if (row.get("context") == context and row.get("target_url") == target
             and row.get("state") == "success" and row.get("description") == receipt
             and creator.get("login") == "MongLong0214" and creator.get("id") == 97578200):
         raise SystemExit(0)
+    break
 raise SystemExit(1)
 PY
 }
@@ -398,8 +403,23 @@ artifact_hash="${artifact_digest#sha256:}"
 target_url="https://github.com/$REPO/actions/runs/$RUN_ID/attempts/$run_attempt"
 receipt="Native PASS a=$run_attempt id=$artifact_id d=$artifact_hash"
 test "${#receipt}" -le 140
-identity_confirmed=1
-post_status pending "Native RUN a=$run_attempt id=$artifact_id d=$artifact_hash"
+# A failed-only retry can carry an identical runtime forward. Only protected main
+# can reissue a trusted result. Exit 76 asks the train to perform a full live run.
+verify_prior_success() {
+  [ "$artifact_attempt" -lt "$run_attempt" ] || return 76
+  [ "$(git -C "$CANDIDATE_ROOT" rev-parse "$SHA^1")" = "$(git -C "$TRUSTED_ROOT" rev-parse HEAD)" ] || return 76
+  git -C "$CANDIDATE_ROOT" show "$SHA:docs/canon/MANIFEST.json" > "$work/manifest.json" || return 76
+  trusted_api GET "repos/$REPO/actions/runs/$RUN_ID/attempts/$((run_attempt - 1))" > "$work/previous.json" || return 76
+  trusted_api GET "repos/$REPO/commits/$SHA/status?per_page=100" > "$work/combined.json" || return 76
+  trusted_api GET "repos/$REPO/commits/$SHA/statuses?per_page=100" > "$work/statuses.json" || return 76
+  python3 -I "$TRUSTED_ROOT/Scripts/ci_native_proof.py" "$work" "$SHA" "$RUN_ID" "$run_attempt" || return 76
+}
+if [ "$reuse_only" = 1 ]; then
+  verify_prior_success
+else
+  identity_confirmed=1
+  post_status pending "Native RUN a=$run_attempt id=$artifact_id d=$artifact_hash"
+fi
 
 mkdir "$work/runtime"
 trusted_api GET "repos/$REPO/actions/artifacts/$artifact_id/zip" > "$work/runtime.zip"
@@ -446,14 +466,14 @@ with zipfile.ZipFile(archive_path, "r") as archive:
             shutil.copyfileobj(source, output)
 PY
 test "$(cat "$work/runtime/candidate-sha.txt")" = "$SHA"
-chmod 0755 "$work/runtime/LogicProMCP"
-
-# Control flow comes from protected main. The candidate tree supplies the implementation/tests but
-# receives neither the status token nor the gh config used by this publisher.
-env -u GH_TOKEN -u GITHUB_TOKEN -u LOGIC_NATIVE_STATUS_TOKEN -u status_token \
-  GH_CONFIG_DIR="$work/candidate-gh-empty" \
-  bash "$TRUSTED_ROOT/Scripts/release-qualify.sh" \
-    "$work/runtime/LogicProMCP" "$CANDIDATE_ROOT" < /dev/null
+if [ "$reuse_only" = 0 ]; then
+  chmod 0755 "$work/runtime/LogicProMCP"
+  # The candidate receives neither the status token nor the publisher's gh config.
+  env -u GH_TOKEN -u GITHUB_TOKEN -u LOGIC_NATIVE_STATUS_TOKEN -u status_token \
+    GH_CONFIG_DIR="$work/candidate-gh-empty" \
+    bash "$TRUSTED_ROOT/Scripts/release-qualify.sh" \
+      "$work/runtime/LogicProMCP" "$CANDIDATE_ROOT" < /dev/null
+fi
 test "$(cat "$work/runtime/candidate-sha.txt")" = "$SHA"
 test "$(shasum -a 256 "$work/runtime.zip" | awk '{print $1}')" = "$artifact_hash"
 test "$(git -C "$TRUSTED_ROOT" rev-parse HEAD)" = \
@@ -467,6 +487,7 @@ fetch_run_jobs
 test "$(select_artifact_attempt "$work/jobs.json")" = "$artifact_attempt"
 validate_artifacts "$work/artifacts-success.json" "$artifact_attempt" "$work/artifact-success.json"
 cmp -s "$work/artifact.json" "$work/artifact-success.json"
+if [ "$reuse_only" = 1 ]; then verify_prior_success; fi
 # Liveness is judged LAST: after the final artifact, job and fork pull request calls and
 # immediately before the success POST, so a run cancelled while those calls were made is seen. The
 # fork identity is looked up first and applied to the final read without another call. What remains is the gap
@@ -480,6 +501,11 @@ validate_run "$work/run-success.json" "$work/run-success-attempt.txt" "$run_atte
   || { validate_status="$?"; [ "$validate_status" -ne 75 ] || run_ended=1; exit "$validate_status"; }
 post_status success "$receipt"
 succeeded=1
+success_already_published || { echo "Could not confirm the exact native status" >&2; exit 1; }
 trap - EXIT INT TERM
 rm -rf "$work"
-echo "Native Logic qualification passed and exact-SHA status was published."
+if [ "$reuse_only" = 1 ]; then
+  echo "Reused the prior exact-merge native success after an unassigned runner cancellation."
+else
+  echo "Native Logic qualification passed and exact-SHA status was published."
+fi
