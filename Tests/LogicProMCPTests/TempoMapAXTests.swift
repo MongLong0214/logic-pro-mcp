@@ -233,6 +233,29 @@ struct TempoMapAXTests {
         }
     }
 
+    @Test("a change first seen after unchanged reads during rollback authorizes no further inverse")
+    func lateExternalChangeDuringRollbackStopsTheInverse() throws {
+        let fixture = TempoListFixture(
+            tempo: 122, steps: [.toward, .toward, .invalidSlider, .stuck],
+            targetDriftPhase: .rollbackSettleAfterThirdAcceptedWrite
+        )
+        let outcome = TempoMapAX.setExistingTempo(
+            at: 0, to: 118, in: fixture.window, localeIdentifier: "ko-KR", runtime: fixture.runtime()
+        )
+        #expect(outcome == .refused(
+            failure: .axWriteFailed,
+            forward: .init(attempts: 3, acceptedWrites: 2, finalObserved: 120),
+            rollback: .failed(
+                failure: .unattributedChange(previous: 120, observed: 121, target: 122),
+                writes: 1,
+                finalObserved: 121
+            )
+        ))
+        let decrement = kAXDecrementAction as String
+        #expect(fixture.unitActions == [decrement, decrement, decrement, kAXIncrementAction as String])
+        #expect(fixture.currentTempo == 121)
+    }
+
     @Test("one-BPM writes converge and report the actual number of writes")
     func writeConvergesInDistanceDerivedSteps() {
         let fixture = TempoListFixture(tempo: 118, steps: [.toward, .toward])
@@ -1373,6 +1396,7 @@ private final class TempoListFixture: @unchecked Sendable {
         case beforeSecondFreshWrite
         case firstSettleAfterFirstAcceptedWrite
         case rollbackEntryAfterRejectedSecondStep
+        case rollbackSettleAfterThirdAcceptedWrite
     }
 
     struct WitnessPair {
@@ -1869,6 +1893,9 @@ private final class TempoListFixture: @unchecked Sendable {
                 && inventoryPassesSinceLastAcceptedWrite == 0
         case .rollbackEntryAfterRejectedSecondStep:
             shouldDrift = writeElementIDs.count == 2 && acceptedWriteCount == 1
+        case .rollbackSettleAfterThirdAcceptedWrite:
+            shouldDrift = acceptedWriteCount == 3
+                && inventoryPassesSinceLastAcceptedWrite >= 4
         }
         guard shouldDrift else { return }
 
