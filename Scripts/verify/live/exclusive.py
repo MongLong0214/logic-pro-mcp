@@ -311,7 +311,8 @@ def competing_now(own_pids=()):
 
 
 @contextlib.contextmanager
-def claim(purpose, timeout_s, record, interval_s=5.0, path=None, break_stale=True):
+def claim(purpose, timeout_s, record, interval_s=5.0, path=None, break_stale=True,
+          *, parent_test_filter=None):
     """Hold the live lane for the body of a `with`; always release.
 
     `record` is a dict the caller keeps: `lock`, `competing` and `release` are written into it, so
@@ -339,7 +340,20 @@ def claim(purpose, timeout_s, record, interval_s=5.0, path=None, break_stale=Tru
             record["refused"] = "the process table could not be read"
             yield False
             return
-        if rivals["value"]:
+        if parent_test_filter is not None:
+            # A single-test Swift parent can await its own live driver. It
+            # cannot authorize any other process, including a second bundle.
+            parents = [row for row in rivals["value"] if row["pid"] == os.getppid()
+                       and row["kind"] == "test bundle"
+                       and "LogicProMCPPackageTests" in row["args"]
+                       and row["args"].split().count("--filter") == 1
+                       and ("--filter " + parent_test_filter + " ") in row["args"] + " "]
+            if len(parents) != 1:
+                record["refused"] = "missing isolated parent test"
+                yield False
+                return
+            record["parent_test_pid"] = parents[0]["pid"]
+        if len(rivals["value"]) > int(parent_test_filter is not None):
             record["refused"] = "a LogicProMCP server or test bundle is running"
             yield False
             return
