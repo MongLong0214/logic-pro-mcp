@@ -3083,6 +3083,144 @@ extension AccessibilityChannel {
         ]
     }
 
+    /// Display identity confers no authority to operate an editor. Keep this
+    /// path synchronous and independent of the opener and view lifecycle.
+    private static func passiveHostManifest(
+        target: AXPluginTrackBinding.Binding, insert: Int, pluginID: String,
+        params: [String: String], operation: String, identity: [String: Any],
+        buildFingerprint: String, contextIsCurrent: () -> Bool, runtime: AXLogicProElements.Runtime
+    ) -> ChannelResult {
+        func refuse(_ detail: String, error: HonestContract.FailureError = .windowIdentityUnresolved,
+                    names: [String]? = nil) -> ChannelResult {
+            var extras: [String: Any] = [
+                "operation": operation, "target_identity": identity,
+                "what_was_attempted": "read one existing Controls editor for the occupied insert",
+                "what_was_observed": detail, "opener_action_attempted": false,
+                "write_attempted": false, "safe_to_retry": false,
+            ]
+            if let names { extras["observed_plugin_window_static_texts"] = names }
+            return .error(HonestContract.encodeV2StateC(error: error, extras: extras))
+        }
+
+        func editor() -> AXLogicProElements.PluginWindowMatch {
+            AXLogicProElements.pluginWindowMatch(
+                forTrackName: target.trackName, matchingPluginID: pluginID,
+                matchingObservedPluginName: pluginID, matchingSliderDescription: nil,
+                requiringMatchingSlider: false, runtime: runtime
+            )
+        }
+
+        // The window matcher compares trimmed titles. A second track with
+        // that same visible title makes even a byte-exact header ambiguous.
+        func uniqueTrack() -> Bool {
+            let label = target.trackName.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !label.isEmpty, AXPluginTrackBinding.isStable(target, runtime: runtime),
+                  case let .read(headers) = AXLogicProElements.allTrackHeadersVerifiedRead(
+                    in: target.window, runtime: runtime
+                  ) else { return false }
+            for header in headers where !CFEqual(header, target.header) {
+                guard case let .success(.some(name)) = AXValueExtractors.extractTrackNameResult(
+                    from: header, runtime: runtime.ax
+                ), name.trimmingCharacters(in: .whitespacesAndNewlines) != label else { return false }
+            }
+            let failed = AXPluginInstanceIdentity.FailedReads()
+            let ax = AXPluginInstanceIdentity.noting(failed, over: runtime.ax)
+            guard let census = AXLogicProElements.stripEnumeration(in: target.mixer, runtime: ax),
+                  census.unreadableChildren == 0, !failed.any else { return false }
+            for strip in census.strips where !CFEqual(strip, target.strip) {
+                guard case let .success(.some(name)) = AXPluginInstanceIdentity.stripNameResult(
+                    strip, runtime: runtime.ax
+                ), name.trimmingCharacters(in: .whitespacesAndNewlines) != label else { return false }
+            }
+            return true
+        }
+
+        func inventory() -> [AXLogicProElements.PluginInsertSlot]? {
+            // Slot classification skips unrelated groups. A failed AXChildren
+            // read on an occupied group must never look like an absent slot.
+            let failed = AXPluginInstanceIdentity.FailedReads()
+            let ax = AXPluginInstanceIdentity.noting(failed, over: runtime.ax)
+            guard uniqueTrack(),
+                  let slots = AXLogicProElements.audioPluginInsertSlots(in: target.strip, runtime: ax),
+                  !failed.any, slots.indices.contains(insert),
+                  slots[insert].name?.utf8.elementsEqual(pluginID.utf8) == true,
+                  AXHelpers.getDescription(slots[insert].element, runtime: ax)?.utf8.elementsEqual(pluginID.utf8) == true,
+                  slots.allSatisfy({ slot in
+                      slot.isEmpty || (slot.readStatus == .occupiedReadable && slot.name != nil
+                          && (slot.index == insert || slot.name != pluginID))
+                  }) else { return nil }
+            return slots
+        }
+
+        guard params["plugin"]?.utf8.elementsEqual(pluginID.utf8) == true,
+              params["expected_plugin_identity"]?.utf8.elementsEqual(pluginID.utf8) == true,
+              contextIsCurrent(), let original = inventory() else {
+            return refuse("the target and its complete insert inventory did not identify one display name")
+        }
+        let window: AXUIElement
+        switch editor() {
+        case let .unique(candidate):
+            window = candidate
+        case let .pluginIdentityMismatch(names):
+            return refuse("the observed editor header did not match the insert",
+                          error: .pluginWindowPluginMismatch, names: names)
+        default:
+            return refuse("no unique matching editor was already open")
+        }
+        func current() -> Bool {
+            guard contextIsCurrent(), case let .unique(live) = editor(), CFEqual(live, window),
+                  ControlsViewParameterEnumerator.identityEvidence(
+                    for: window, expectedWindowTitle: target.trackName, exactPluginName: pluginID, runtime: runtime.ax
+                  ) != nil,
+                  let slots = inventory(), original.count == slots.count else { return false }
+            return zip(original, slots).allSatisfy { before, after in
+                CFEqual(before.element, after.element) && before.readStatus == after.readStatus
+                    && before.name == after.name
+            }
+        }
+        // A native editor can contain a table too. A described slider,
+        // another table or an incomplete census rules out a passive read.
+        func controlsVisible() -> Bool {
+            guard case let .success(tables) = AXHelpers.censusDescendantResult(
+                of: window, role: kAXTableRole, maxDepth: 13, runtime: runtime.ax,
+                requiresCompleteTraversal: true
+            ), tables.matches.count == 1,
+                  case let .success(sliders) = AXHelpers.censusDescendantResult(
+                    of: window, role: kAXSliderRole, maxDepth: 13, runtime: runtime.ax,
+                    requiresCompleteTraversal: true
+                  ) else { return false }
+            for slider in sliders.matches {
+                let read: Result<String?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
+                    slider, kAXDescriptionAttribute as String, runtime: runtime.ax
+                )
+                switch read {
+                case let .success(value):
+                    if let value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return false }
+                case let .failure(error) where error.isDefinitiveAbsence: continue
+                case .failure: return false
+                }
+            }
+            return true
+        }
+        guard current(), logicOwnedPopupMenuWindowCount(runtime: runtime) == 0, current() else {
+            return refuse("the editor or its occupied insert could not be confirmed before enumeration")
+        }
+        guard controlsVisible(), let observation = ControlsViewParameterEnumerator.enumerate(
+            in: window, buildFingerprint: buildFingerprint, expectedWindowTitle: target.trackName,
+            exactPluginName: pluginID, runtime: runtime.ax
+        ) else {
+            return refuse("one existing Controls table could not be verified", error: .pluginViewNotConfirmed)
+        }
+        guard logicOwnedPopupMenuWindowCount(runtime: runtime) == 0, controlsVisible(), current() else {
+            return refuse("the editor or its occupied insert changed during enumeration")
+        }
+        var extras = hostParameterManifestEnvelope(observation, operation: operation, targetIdentity: identity)
+        extras["opener_action_attempted"] = false
+        extras["plugin_view_restore_attempted"] = false
+        extras["plugin_view_restore_observed"] = true
+        return .success(HonestContract.encodeV2StateA(extras: extras))
+    }
+
     /// Shared exact occupied-insert acquisition, observed parameter access and
     /// owned UI cleanup. Reads return before every setter/walker branch. Writes
     /// retain their established requested-versus-observed verification contract.
@@ -3197,6 +3335,15 @@ extension AccessibilityChannel {
         if let refusal = pluginReferenceBindingGuard(
             params: referenceParams, target: target, operation: operation, identity: identity
         ) { return refusal }
+
+        if matchesTargetBoundObservedPluginName,
+           case let .readManifest(buildFingerprint, contextIsCurrent, _) = access {
+            return passiveHostManifest(
+                target: target, insert: insert, pluginID: pluginID, params: referenceParams,
+                operation: operation, identity: identity, buildFingerprint: buildFingerprint,
+                contextIsCurrent: contextIsCurrent, runtime: runtime
+            )
+        }
 
         // Step 6 — track verified select. Drive the AX-native selection ladder,
         // then confirm the target header reads back as selected (a write that the
@@ -4066,6 +4213,7 @@ extension AccessibilityChannel {
             guard let observation = ControlsViewParameterEnumerator.enumerate(
                 in: window,
                 buildFingerprint: buildFingerprint,
+                expectedWindowTitle: trackName,
                 runtime: runtime.ax
             ) else {
                 return .error(HonestContract.encodeV2StateC(
@@ -4079,7 +4227,8 @@ extension AccessibilityChannel {
                     ]
                 ))
             }
-            guard currentInstance() else {
+            guard currentInstance(),
+                  VerifiedPluginCatalog.pluginID(forObservedName: observation.identityEvidence.pluginName) == pluginID else {
                 readContextEnded = true
                 return .error(windowIdentityUnresolvedStateC(
                     operation,
@@ -4087,13 +4236,39 @@ extension AccessibilityChannel {
                     "the acquired target/editor context ended during its Controls-view manifest read"
                 ))
             }
+            // A manifest describes the result of the whole read. Keep the
+            // cleanup receipt separate until the temporary view and any
+            // editor we opened have both been accounted for.
+            var cleanup: [String: Any] = [:]
+            appendPluginViewRestoration(to: &cleanup)
+            // The State C funnel must not replace this receipt with the
+            // result of a second, no-op restore.
+            restorePluginViewOnExit = nil
+            let mustClose = !constructedWindowsNeedingCleanup.isEmpty
+            if !mustClose, !currentInstance() {
+                cleanup["plugin_view_restore_observed"] = false
+            }
+            appendOwnedEditorCleanup(to: &cleanup)
+            let restored = cleanup["plugin_view_restore_observed"] as? Bool == true
+            guard restored, !mustClose || cleanup["editor_close_observed"] as? Bool == true else {
+                cleanup["operation"] = operation
+                cleanup["target_identity"] = identity
+                cleanup["write_attempted"] = false
+                cleanup["safe_to_retry"] = false
+                cleanup["what_was_attempted"] = "restore the original view and close any editor opened for the manifest"
+                cleanup["what_was_observed"] = restored
+                    ? "closure of the acquired editor was not confirmed"
+                    : "restoration of the original plug-in view was not confirmed"
+                return .error(HonestContract.encodeV2StateC(
+                    error: restored ? .readbackUnavailable : .pluginViewNotConfirmed, extras: cleanup
+                ))
+            }
             var extras = hostParameterManifestEnvelope(
                 observation,
                 operation: operation,
                 targetIdentity: identity
             )
-            appendPluginViewRestoration(to: &extras)
-            appendOwnedEditorCleanup(to: &extras)
+            extras.merge(cleanup) { _, observed in observed }
             return .success(HonestContract.encodeV2StateA(extras: extras))
         }
         if let controlsReadKind, let controlsViewRowLabel,
