@@ -1,0 +1,167 @@
+{
+  "id": "2026-12-12-issue-1723-automation-lane",
+  "schema": 3,
+  "date": "2026-12-12",
+  "issues": [
+    1723,
+    884
+  ],
+  "surface": "arrange.track_headers",
+  "subject": "Comparing volume automation before creation, after creation and after conversion",
+  "question": "Can the selected region and the visible track lane reveal individual points or a reversible relative trim?",
+  "verdict": "partial",
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "ko-KR",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "reverify": {
+    "kind": "script",
+    "command": "python3 Scripts/livekit/probe_1723_automation_lane.py <binary> <ko|en> <copy.logicx> <baseline|create|convert> <out.json>",
+    "expected": "Four note rows in baseline and create. Conversion preserves those notes and adds three volume fader rows on this fixture.",
+    "cost": "Mutating. Use a fresh saved disposable copy of the four-track R11 qualification fixture for each scenario with the only MIDI region selected and automation hidden. Discard every copy without saving."
+  },
+  "depends": [
+    "Scripts/livekit/probe_1723_automation_lane.py"
+  ],
+  "evidence": [
+    "evidence/2026-12-12-issue-1723-automation-lane.runs.json"
+  ],
+  "method": "Compared fresh copies in Korean and English. Bound the selected region to its parent and matching header before changing the view. Verified the plug-in slot on that track, then observed the displayed volume parameter. Compared the Arrange accessibility tree before and after the region-border command and checked distinct undo entries. Only the conversion scenario moved visible track automation into the region. Read the document-bound Event List twice per scenario. Each stored cell uses its nonempty accessibility description or falls back to the displayed value description. Track numbers in the evidence start at zero.",
+  "observations": [
+    {
+      "locale": "ko-KR",
+      "region_owner_track_one_based": 4,
+      "original_region_retained_after_showing_automation": true,
+      "gain_slot_verified_on_region_owner": true,
+      "displayed_parameter_is_volume": true,
+      "automation_value_settable": false,
+      "value_display_db": 0.0,
+      "before_and_after_point_creation": {
+        "before": 619,
+        "after": 619,
+        "identical": true
+      },
+      "creation_command_point_count": 2,
+      "event_rows_by_scenario": {
+        "baseline": 4,
+        "create": 4,
+        "convert": 7
+      },
+      "original_note_rows_preserved": true,
+      "additional_volume_fader_rows": 3,
+      "displayed_positions": [
+        [
+          1,
+          1,
+          1,
+          1
+        ],
+        [
+          1,
+          4,
+          4,
+          240
+        ],
+        [
+          2,
+          1,
+          1,
+          1
+        ]
+      ],
+      "number_and_value": [
+        [
+          7,
+          90
+        ],
+        [
+          7,
+          90
+        ],
+        [
+          7,
+          90
+        ]
+      ],
+      "two_observations_agree_each_scenario": true
+    },
+    {
+      "locale": "en-US",
+      "region_owner_track_one_based": 4,
+      "original_region_retained_after_showing_automation": true,
+      "gain_slot_verified_on_region_owner": true,
+      "displayed_parameter_is_volume": true,
+      "automation_value_settable": false,
+      "value_display_db": 0.0,
+      "before_and_after_point_creation": {
+        "before": 611,
+        "after": 611,
+        "identical": true
+      },
+      "creation_command_point_count": 2,
+      "event_rows_by_scenario": {
+        "baseline": 4,
+        "create": 4,
+        "convert": 7
+      },
+      "original_note_rows_preserved": true,
+      "additional_volume_fader_rows": 3,
+      "displayed_positions": [
+        [
+          1,
+          1,
+          1,
+          1
+        ],
+        [
+          1,
+          4,
+          4,
+          240
+        ],
+        [
+          2,
+          1,
+          1,
+          1
+        ]
+      ],
+      "number_and_value": [
+        [
+          7,
+          90
+        ],
+        [
+          7,
+          90
+        ],
+        [
+          7,
+          90
+        ]
+      ],
+      "two_observations_agree_each_scenario": true
+    },
+    {
+      "separate_selector_trial": "The two advertised menu actions on the Korean parameter selector returned success. Neither exposed a menu under the selector or as a direct application child. The displayed lane stayed on volume.",
+      "menus_observed_per_action": [
+        0,
+        0
+      ]
+    }
+  ],
+  "conclusion": "The command for 2 points left the displayed lane value and the note list unchanged. Converting track automation into region automation exposed 3 additional fader rows. The conversion changes the project, so these rows cannot serve as a read-only inventory or identify the original points individually.",
+  "limits": [
+    "The measurement covers volume on a single MIDI region. A plug-in slot does not establish selection of its automation parameter.",
+    "The header value was not settable. Relative trim, independent point values in decibels and a reversible mapping to the original track data remain unproven.",
+    "No playback, recording, mode change, multi-track edit or marker-range offset was attempted. The two readings compare exposed rows only.",
+    "The selector trial was separate from the three scenarios. Reopening that popup interfered with document queries, so the repeatable probe only reads the parameter. The English selector was not actuated."
+  ],
+  "canon_not_applicable": {
+    "reason": "Selection identity across a view change, census differences and the event rows produced by a conversion are runtime behaviors."
+  },
+  "supersedes": null
+}

@@ -1,0 +1,549 @@
+{
+ "runs": {
+  "ko-KR": {
+   "baseline": {
+    "locale": "ko",
+    "scenario": "baseline",
+    "before": {
+     "track": "4개의 ‘Studio Grand’ 트랙",
+     "region": "MIDI 리전",
+     "index": 3
+    },
+    "insert": {
+     "verified": true,
+     "observed_plugin_name": "Gain",
+     "track": 3,
+     "error": null
+    },
+    "same_region_element": true,
+    "selection": {
+     "track": null,
+     "region": "MIDI 리전"
+    },
+    "lane": {
+     "parameter": "볼륨",
+     "mode": "Read",
+     "raw": 1509949440,
+     "display": "+0.0 dB",
+     "settable": false
+    },
+    "undo_before": "채널 스트립의 플러그인 삽입 실행 취소",
+    "event_document_matches": true,
+    "events": [
+     [
+      "1 1 1 1 ",
+      "노트",
+      "1",
+      "C3",
+      "100",
+      "0 0 3 48"
+     ],
+     [
+      "1 2 1 1 ",
+      "노트",
+      "1",
+      "D3",
+      "100",
+      "0 0 3 48"
+     ],
+     [
+      "1 3 1 1 ",
+      "노트",
+      "1",
+      "E3",
+      "100",
+      "0 0 3 48"
+     ],
+     [
+      "1 4 1 1 ",
+      "노트",
+      "1",
+      "F3",
+      "100",
+      "0 0 3 48"
+     ]
+    ],
+    "stable": true
+   },
+   "create": {
+    "locale": "ko",
+    "scenario": "create",
+    "before": {
+     "track": "4개의 ‘Studio Grand’ 트랙",
+     "region": "MIDI 리전",
+     "index": 3
+    },
+    "insert": {
+     "verified": true,
+     "observed_plugin_name": "Gain",
+     "track": 3,
+     "error": null
+    },
+    "same_region_element": true,
+    "selection": {
+     "track": null,
+     "region": "MIDI 리전"
+    },
+    "lane": {
+     "parameter": "볼륨",
+     "mode": "Read",
+     "raw": 1509949440,
+     "display": "+0.0 dB",
+     "settable": false
+    },
+    "undo_before": "채널 스트립의 플러그인 삽입 실행 취소",
+    "undo_create": "리전 경계에 2개의 트랙 오토메이션 포인트 생성 실행 취소",
+    "after_create": {
+     "parameter": "볼륨",
+     "mode": "Read",
+     "raw": 1509949440,
+     "display": "+0.0 dB",
+     "settable": false
+    },
+    "census": {
+     "before": 619,
+     "after": 619,
+     "identical": true
+    },
+    "event_document_matches": true,
+    "events": [
+     [
+      "1 1 1 1 ",
+      "노트",
+      "1",
+      "C3",
+      "100",
+      "0 0 3 48"
+     ],
+     [
+      "1 2 1 1 ",
+      "노트",
+      "1",
+      "D3",
+      "100",
+      "0 0 3 48"
+     ],
+     [
+      "1 3 1 1 ",
+      "노트",
+      "1",
+      "E3",
+      "100",
+      "0 0 3 48"
+     ],
+     [
+      "1 4 1 1 ",
+      "노트",
+      "1",
+      "F3",
+      "100",
+      "0 0 3 48"
+     ]
+    ],
+    "stable": true
+   },
+   "convert": {
+    "locale": "ko",
+    "scenario": "convert",
+    "before": {
+     "track": "4개의 ‘Studio Grand’ 트랙",
+     "region": "MIDI 리전",
+     "index": 3
+    },
+    "insert": {
+     "verified": true,
+     "observed_plugin_name": "Gain",
+     "track": 3,
+     "error": null
+    },
+    "same_region_element": true,
+    "selection": {
+     "track": null,
+     "region": "MIDI 리전"
+    },
+    "lane": {
+     "parameter": "볼륨",
+     "mode": "Read",
+     "raw": 1509949440,
+     "display": "+0.0 dB",
+     "settable": false
+    },
+    "undo_before": "채널 스트립의 플러그인 삽입 실행 취소",
+    "undo_create": "리전 경계에 2개의 트랙 오토메이션 포인트 생성 실행 취소",
+    "after_create": {
+     "parameter": "볼륨",
+     "mode": "Read",
+     "raw": 1509949440,
+     "display": "+0.0 dB",
+     "settable": false
+    },
+    "census": {
+     "before": 619,
+     "after": 619,
+     "identical": true
+    },
+    "undo_convert": "트랙 오토메이션 변환 실행 취소",
+    "after_conversion": {
+     "parameter": "볼륨",
+     "mode": "Read",
+     "raw": 1509949440,
+     "display": "+0.0 dB",
+     "settable": false
+    },
+    "event_document_matches": true,
+    "events": [
+     [
+      "1 1 1 1 ",
+      "페이더",
+      "1",
+      "7",
+      "90",
+      "볼륨"
+     ],
+     [
+      "1 1 1 1 ",
+      "노트",
+      "1",
+      "C3",
+      "100",
+      "0 0 3 48"
+     ],
+     [
+      "1 2 1 1 ",
+      "노트",
+      "1",
+      "D3",
+      "100",
+      "0 0 3 48"
+     ],
+     [
+      "1 3 1 1 ",
+      "노트",
+      "1",
+      "E3",
+      "100",
+      "0 0 3 48"
+     ],
+     [
+      "1 4 1 1 ",
+      "노트",
+      "1",
+      "F3",
+      "100",
+      "0 0 3 48"
+     ],
+     [
+      "1 4 4 240 ",
+      "페이더",
+      "1",
+      "7",
+      "90",
+      "볼륨"
+     ],
+     [
+      "2 1 1 1 ",
+      "페이더",
+      "1",
+      "7",
+      "90",
+      "볼륨"
+     ]
+    ],
+    "stable": true
+   }
+  },
+  "en-US": {
+   "baseline": {
+    "locale": "en",
+    "scenario": "baseline",
+    "before": {
+     "track": "Track 4 “Studio Grand”",
+     "region": "MIDI 리전",
+     "index": 3
+    },
+    "insert": {
+     "verified": true,
+     "observed_plugin_name": "Gain",
+     "track": 3,
+     "error": null
+    },
+    "same_region_element": true,
+    "selection": {
+     "track": null,
+     "region": "MIDI 리전"
+    },
+    "lane": {
+     "parameter": "Volume",
+     "mode": "Read",
+     "raw": 1509949440,
+     "display": "+0.0 dB",
+     "settable": false
+    },
+    "undo_before": "Undo Insert Plug-in in Channel Strip",
+    "event_document_matches": true,
+    "events": [
+     [
+      "1 1 1 1 ",
+      "Note",
+      "1",
+      "C3",
+      "100",
+      "0 0 3 48"
+     ],
+     [
+      "1 2 1 1 ",
+      "Note",
+      "1",
+      "D3",
+      "100",
+      "0 0 3 48"
+     ],
+     [
+      "1 3 1 1 ",
+      "Note",
+      "1",
+      "E3",
+      "100",
+      "0 0 3 48"
+     ],
+     [
+      "1 4 1 1 ",
+      "Note",
+      "1",
+      "F3",
+      "100",
+      "0 0 3 48"
+     ]
+    ],
+    "stable": true
+   },
+   "create": {
+    "locale": "en",
+    "scenario": "create",
+    "before": {
+     "track": "Track 4 “Studio Grand”",
+     "region": "MIDI 리전",
+     "index": 3
+    },
+    "insert": {
+     "verified": true,
+     "observed_plugin_name": "Gain",
+     "track": 3,
+     "error": null
+    },
+    "same_region_element": true,
+    "selection": {
+     "track": null,
+     "region": "MIDI 리전"
+    },
+    "lane": {
+     "parameter": "Volume",
+     "mode": "Read",
+     "raw": 1509949440,
+     "display": "+0.0 dB",
+     "settable": false
+    },
+    "undo_before": "Undo Insert Plug-in in Channel Strip",
+    "undo_create": "Undo Create 2 Track Automation Points at Region Borders",
+    "after_create": {
+     "parameter": "Volume",
+     "mode": "Read",
+     "raw": 1509949440,
+     "display": "+0.0 dB",
+     "settable": false
+    },
+    "census": {
+     "before": 611,
+     "after": 611,
+     "identical": true
+    },
+    "event_document_matches": true,
+    "events": [
+     [
+      "1 1 1 1 ",
+      "Note",
+      "1",
+      "C3",
+      "100",
+      "0 0 3 48"
+     ],
+     [
+      "1 2 1 1 ",
+      "Note",
+      "1",
+      "D3",
+      "100",
+      "0 0 3 48"
+     ],
+     [
+      "1 3 1 1 ",
+      "Note",
+      "1",
+      "E3",
+      "100",
+      "0 0 3 48"
+     ],
+     [
+      "1 4 1 1 ",
+      "Note",
+      "1",
+      "F3",
+      "100",
+      "0 0 3 48"
+     ]
+    ],
+    "stable": true
+   },
+   "convert": {
+    "locale": "en",
+    "scenario": "convert",
+    "before": {
+     "track": "Track 4 “Studio Grand”",
+     "region": "MIDI 리전",
+     "index": 3
+    },
+    "insert": {
+     "verified": true,
+     "observed_plugin_name": "Gain",
+     "track": 3,
+     "error": null
+    },
+    "same_region_element": true,
+    "selection": {
+     "track": null,
+     "region": "MIDI 리전"
+    },
+    "lane": {
+     "parameter": "Volume",
+     "mode": "Read",
+     "raw": 1509949440,
+     "display": "+0.0 dB",
+     "settable": false
+    },
+    "undo_before": "Undo Insert Plug-in in Channel Strip",
+    "undo_create": "Undo Create 2 Track Automation Points at Region Borders",
+    "after_create": {
+     "parameter": "Volume",
+     "mode": "Read",
+     "raw": 1509949440,
+     "display": "+0.0 dB",
+     "settable": false
+    },
+    "census": {
+     "before": 611,
+     "after": 611,
+     "identical": true
+    },
+    "undo_convert": "Undo Convert Track Automation",
+    "after_conversion": {
+     "parameter": "Volume",
+     "mode": "Read",
+     "raw": 1509949440,
+     "display": "+0.0 dB",
+     "settable": false
+    },
+    "event_document_matches": true,
+    "events": [
+     [
+      "1 1 1 1 ",
+      "Fader",
+      "1",
+      "7",
+      "90",
+      "Volume"
+     ],
+     [
+      "1 1 1 1 ",
+      "Note",
+      "1",
+      "C3",
+      "100",
+      "0 0 3 48"
+     ],
+     [
+      "1 2 1 1 ",
+      "Note",
+      "1",
+      "D3",
+      "100",
+      "0 0 3 48"
+     ],
+     [
+      "1 3 1 1 ",
+      "Note",
+      "1",
+      "E3",
+      "100",
+      "0 0 3 48"
+     ],
+     [
+      "1 4 1 1 ",
+      "Note",
+      "1",
+      "F3",
+      "100",
+      "0 0 3 48"
+     ],
+     [
+      "1 4 4 240 ",
+      "Fader",
+      "1",
+      "7",
+      "90",
+      "Volume"
+     ],
+     [
+      "2 1 1 1 ",
+      "Fader",
+      "1",
+      "7",
+      "90",
+      "Volume"
+     ]
+    ],
+    "stable": true
+   }
+  }
+ },
+ "separate_selector_trial": {
+  "locale": "ko",
+  "before": {
+   "track": "4개의 ‘Studio Grand’ 트랙",
+   "region": "MIDI 리전",
+   "index": 3
+  },
+  "insert": {
+   "verified": true,
+   "observed_plugin_name": "Gain",
+   "track": 3,
+   "error": null
+  },
+  "lane": {
+   "parameter": "볼륨",
+   "mode": "Read",
+   "raw": 1509949440,
+   "display": "+0.0 dB",
+   "settable": false
+  },
+  "popup": [
+   {
+    "action": "AXPress",
+    "status": 0,
+    "menus": 0
+   },
+   {
+    "action": "AXShowMenu",
+    "status": 0,
+    "menus": 0
+   }
+  ],
+  "after_popup": {
+   "parameter": "볼륨",
+   "mode": "Read",
+   "raw": 1509949440,
+   "display": "+0.0 dB",
+   "settable": false
+  },
+  "limit": "No new undo entry observed in this trial. Excluded from the three-way comparison."
+ }
+}
