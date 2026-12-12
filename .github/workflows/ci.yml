@@ -266,6 +266,21 @@ jobs:
           done
           test "$failed" -eq 0
 
+      - name: Select Python for the offline capture fixtures
+        if: ${{ needs.change-scope.outputs.full-validation == 'true' }}
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+
+      - name: Run offline capture fixtures
+        if: ${{ needs.change-scope.outputs.full-validation == 'true' }}
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/capture-tests"
+          source "$RUNNER_TEMP/capture-tests/bin/activate"
+          python3 -m pip install --only-binary=:all: -r Scripts/suno_capture/requirements.txt
+          python3 -m unittest -v Scripts.test_suno_capture
+
   # #1690: the listing build must compile on Linux and serve exactly the macOS server's lists.
   linux-listing:
     name: linux-listing

@@ -295,6 +295,12 @@ def runner_problems(workflow):
 
 
 class RequiredVerificationWorkflow(unittest.TestCase):
+    def test_capture_suite_runs_as_a_module_with_pinned_dependencies(self):
+        script = step_script(read(".github/workflows/ci.yml"), "release-build",
+                             "Run offline capture fixtures")
+        self.assertIn("-r Scripts/suno_capture/requirements.txt", script)
+        self.assertIn("python3 -m unittest -v Scripts.test_suno_capture", script)
+
     def test_real_workflow_is_fail_closed(self):
         self.assertEqual(workflow_problems(read(".github/workflows/ci.yml")), [])
 
