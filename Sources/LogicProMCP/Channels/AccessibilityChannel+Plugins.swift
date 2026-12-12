@@ -339,6 +339,12 @@ extension AccessibilityChannel {
             // REQUESTED plug-in's full name, never by what a slot read back, and only while this
             // ordinal still names the same strip in an unchanged Mixer strip list.
             if stripStillTheTarget(track: track, name: stripName, names: stripNames, runtime: runtime) {
+                // #1618 — the call that undoes this insert, only while the ordinal still names the strip.
+                extras["inverse"] = [
+                    "tool": "logic_mixer", "command": "remove_plugin",
+                    "params": ["track": track, "slot": slotIndex, "plugin_name": spec.canonicalName,
+                               "confirmed": true] as [String: Any],
+                ] as [String: Any]
                 extras.merge(closeEditorsOpenedByInsert(
                     since: preInsertWindows, pluginID: spec.canonicalName,
                     trackName: stripName, observedPluginName: spec.canonicalName,
@@ -455,7 +461,7 @@ extension AccessibilityChannel {
 
     /// Every audio insert row on one strip with its read status; nil when the strip did not read or
     /// any row could not be classified.
-    private static func pluginSlotSnapshot(
+    static func pluginSlotSnapshot(
         track: Int, runtime: AXLogicProElements.Runtime
     ) -> [InsertSlotSnapshot]? {
         guard let mixer = AXLogicProElements.getMixerArea(runtime: runtime),
@@ -474,7 +480,7 @@ extension AccessibilityChannel {
     /// (measured, Logic 13.0 ko). The strip is the target while the whole Mixer strip list reads as
     /// it did at the press: nothing added, removed or reordered, and the ordinal names the strip. The
     /// AX element cannot be the proof: the first insert on a strip replaces it (measured, ko).
-    private static func stripStillTheTarget(
+    static func stripStillTheTarget(
         track: Int, name: String?, names: [String?], runtime: AXLogicProElements.Runtime
     ) -> Bool {
         guard let name, track < names.count, names[track] == name,
@@ -709,7 +715,7 @@ extension AccessibilityChannel {
             : .pressRefused(leaf: wanted)
     }
 
-    private static func menuItem(
+    static func menuItem(
         named title: String,
         in menu: AXUIElement,
         runtime: AXHelpers.Runtime
@@ -744,7 +750,7 @@ extension AccessibilityChannel {
             && hasStockCategory
     }
 
-    private static func findAudioPluginRootMenu(
+    static func findAudioPluginRootMenu(
         in element: AXUIElement,
         runtime: AXHelpers.Runtime,
         depth: Int = 0

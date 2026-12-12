@@ -28,6 +28,15 @@ import Testing
         #expect(kept == [.cgEvent])
     }
 
+    /// #1516: the metronome's MCU Click rung comes before CGEvent, so a fallback past
+    /// Accessibility does not bring Logic to the front.
+    @Test func metronomeTriesMCUBeforeCGEvent() throws {
+        let chain = try #require(Router.routingTable["transport.toggle_metronome"])
+        let mcu = try #require(chain.firstIndex(of: .mcu))
+        let cg = try #require(chain.firstIndex(of: .cgEvent))
+        #expect(mcu < cg)
+    }
+
     @Test func unrestrictedKeepsTheTableChain() throws {
         let chain = try #require(Router.routingTable["transport.toggle_cycle"])
         #expect(try Router.effectiveChain(chain, operation: "transport.toggle_cycle", restriction: .unrestricted).get() == chain)

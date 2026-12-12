@@ -57,7 +57,9 @@ extension ChannelRouter {
         // fast-forward running (15.4 then 16.2 bars 400 ms apart).
         "transport.stop_wind":               [.mcu],
         "transport.toggle_cycle":     [.accessibility, .midiKeyCommands, .cgEvent, .mcu],
-        "transport.toggle_metronome": [.accessibility, .midiKeyCommands, .cgEvent],
+        // #1516: MCU Click toggled `Metronome Click` with TextEdit frontmost (ko, Logic 13, 2026-12-12);
+        // CGEvent postToPid did not. MCU goes before CGEvent so the fallback does not take focus.
+        "transport.toggle_metronome": [.accessibility, .midiKeyCommands, .mcu, .cgEvent],
         // AX only — MIDIKeyCommands / CGEvent can't convey the tempo value
         // (MCU set_tempo CC fires blindly, no shortcut actually sets value).
         // Router fallback just obscures the real AX error message.
@@ -291,6 +293,9 @@ extension ChannelRouter {
         "project.get_info":           [.accessibility],
         "project.get_tempo_map":      [.accessibility],
         "project.bounce":             [.accessibility, .midiKeyCommands, .cgEvent],
+        // #1695: the PCM-contract helper. Accessibility only: a key-command fallback would open the
+        // dialog without the contract's settings.
+        "project.bounce_pcm":         [.accessibility],
         "project.is_running":         [],
         "project.launch":             [.appleScript],
         "project.quit":               [.appleScript],
@@ -328,6 +333,7 @@ extension ChannelRouter {
         // Plugins — bypass/remove intentionally omitted from the routing
         // table: no channel has a deterministic implementation. insert is
         // reintroduced only through an allowlisted AX mixer-slot path.
+        "plugin.remove":              [.accessibility],  // #1618 slot menu "No Plug-in", chain readback
         "plugin.set_param":           [.scripter],  // deterministic plugin parameter path
         "plugin.scan_presets":        [.accessibility],  // F2 — AX-only ladder (AXShowMenu→AXPress); ADR-001 removed the CGEvent popup last-resort
 

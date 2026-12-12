@@ -149,7 +149,7 @@ extension ProjectExportPlanner {
     /// is honest about what the run needs instead of only reporting
     /// `validation_status: valid`. The default export path drives Logic's Bounce
     /// dialog out-of-process with the bundled `logic_bounce.py` helper. This is
-    /// an internal phase of confirmed export_run, not standalone project.bounce.
+    /// an internal phase of confirmed export_run, separate from standalone project.bounce.
     static func executionPreconditions(artifactKinds: [String]) -> [ProjectExportPrecondition] {
         var preconditions: [ProjectExportPrecondition] = []
         if artifactKinds.contains(where: { $0 != "stem" }) {
@@ -161,8 +161,8 @@ extension ProjectExportPlanner {
                     + "Logic's default Bounce command (Cmd+B, or File > Bounce > Project or Section) and confirms "
                     + "the settings and save panel through System Events, so Automation approval for BOTH System "
                     + "Events and Logic Pro is required or the run fails at the bounce step. This dialog-driven "
-                    + "phase belongs only to confirmed logic_project export_run; standalone project.bounce is "
-                    + "unsupported and never reaches it.",
+                    + "phase is export_run's own; standalone project.bounce (#1695) drives the same dialog "
+                    + "with an explicit PCM contract and is not part of this plan.",
                 verifyWith: "LogicProMCP --check-permissions"
             ),
             ProjectExportPrecondition(

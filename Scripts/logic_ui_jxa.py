@@ -33,6 +33,24 @@ def bounce_project_snapshot_source() -> str:
     ])
 
 
+def bounce_owner_document_source() -> str:
+    """AXDocument of the topmost standard window: the project that owns an open Bounce dialog."""
+    find_process = jxa_find_process_snippet(se_binding="se", proc_var="proc")
+    return "\n".join([
+        'const se = Application("System Events");',
+        find_process,
+        'try {',
+        '  if (proc === null) throw new Error("logic_not_running");',
+        '  const owner = proc.windows().find(w => w.subrole() === "AXStandardWindow");',
+        '  if (!owner) throw new Error("no_standard_window");',
+        '  JSON.stringify({status: "ok", process_id: proc.unixId(),',
+        '    document: owner.attributes.byName("AXDocument").value()});',
+        '} catch (error) {',
+        '  JSON.stringify({status: "error", reason: String(error)});',
+        '}',
+    ])
+
+
 def save_panel_snapshot_source() -> str:
     find_process = jxa_find_process_snippet(se_binding="se", proc_var="proc")
     return "\n".join([
