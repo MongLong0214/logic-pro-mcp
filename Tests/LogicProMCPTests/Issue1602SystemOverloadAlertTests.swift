@@ -203,3 +203,22 @@ private final class ReadCounter: @unchecked Sendable { var reads = 0 }
         #expect(changing.childrenReads == 1, "\(entry): the refusal must not read the screen again")
     }
 }
+
+@Test func testIssue1602WritesGoAheadOnceTheAlertIsDismissed() throws {
+    // The same server session: refused while the overload alert is open, allowed on the very next
+    // call after it is dismissed (nothing about the alert is cached between calls).
+    let open = census(dialogTexts: [appleRows[0].heading, appleRows[0].message])
+    let dismissed = census(dialogTexts: nil)
+    let alertOpen = AlertState()
+    let gate: @Sendable () -> Bool = {
+        AXLogicProElements.dialogPresent(runtime: alertOpen.value ? open : dismissed)
+    }
+    let refused = try #require(LogicProServer.preWriteBlockingDialogRefusal(
+        tool: "logic_mixer", command: "set_volume", dialogPresent: gate))
+    #expect(overloadObject(sharedToolText(refused))?["blocking_alert"] as? String == "system_overload")
+    alertOpen.value = false
+    #expect(LogicProServer.preWriteBlockingDialogRefusal(
+        tool: "logic_mixer", command: "set_volume", dialogPresent: gate) == nil)
+}
+
+private final class AlertState: @unchecked Sendable { var value = true }
