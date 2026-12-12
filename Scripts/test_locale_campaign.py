@@ -393,15 +393,16 @@ def main():
 
     # 8b. A generated record carries what check-canon-citations demands of a record joining the tree:
     # a citation (with its value) for each string Apple ships, and one absence proof for the rest.
-    # The strings come from the committed ko-KR census record so the cited value is one the pinned
-    # canon holds; the absent one is a string no corpus can hold.
-    menus = (HERE.parent / "docs/observations").glob("*-ko-KR-arrange-menus-census.json")
-    committed = json.loads(max(menus).read_text(encoding="utf-8"))
+    # Read the pinned ledger directly. A newer capture can supersede the
+    # unsuffixed file on the same day, and old records predate citations.
+    canon = records._load_canon()
+    shipped = next(text for (source, locale, text), (exact, _) in canon.load_presence_ledger().items()
+                   if locale == "ko" and exact == canon.SHIPS and not text.isascii() and text.isalpha()
+                   and (locale, canon.short_digest(text)) in canon.load_value_index(source))
     gspec_ = importlib.util.spec_from_file_location("canon_groups_for_test", HERE / "canon_groups.py")
     groups_ = importlib.util.module_from_spec(gspec_); gspec_.loader.exec_module(groups_)
-    shipped = groups_.expand(committed)[0]
     absent_text = "Spur-zzq 4711 Fixture Track"
-    json.dump(census([row("AXMenuItem", "AXMenuBar/AXMenuBarItem[a]/AXMenu/AXMenuItem[x]", title=shipped["value"]),
+    json.dump(census([row("AXMenuItem", "AXMenuBar/AXMenuBarItem[a]/AXMenu/AXMenuItem[x]", title=shipped),
                       row("AXMenuItem", "AXMenuBar/AXMenuBarItem[a]/AXMenu/AXMenuItem[y]", title=absent_text)]),
               open(cpath, "w"))
     gspec = importlib.util.spec_from_file_location("canon_guard_for_records", HERE / "check-canon-citations.py")
@@ -426,7 +427,7 @@ def main():
     rc, found, rec = guard_failures()
     case("a generated census record passes check-canon-citations", rc == 0 and not found, (rc, found[:3]))
     case("it cites the shipped string and proves the other absent",
-         rec and [c["value"] for c in groups_.expand(rec)] == [shipped["value"]]
+         rec and [c["value"] for c in groups_.expand(rec)] == [shipped]
          and rec["canon_absent"][0]["strings"] == [absent_text], rec and (rec.get("canon_groups"), rec.get("canon_absent")))
     # MUTANT: drop the citation emission. The record must then be refused, or the case above proves nothing.
     rc, found, _ = guard_failures(lambda strings, loc, canon: ({}, [], []))

@@ -20,7 +20,10 @@ single row, or the header, changes `record_sha256` and every reading resting on 
     dumps(doc)             the JSONL text of a census document
     EXTENSIONS             the suffixes that name census evidence
 """
+from contextlib import contextmanager
+import fcntl
 import json
+import os
 import re
 
 FORMAT = "census-jsonl/1"
@@ -40,10 +43,14 @@ def dumps(doc):
     return "\n".join(lines) + "\n"
 
 
+class UnhydratedCensus(ValueError):
+    """The local checkout has a Git LFS reference instead of the saved reading."""
+
+
 def loads(text):
     if text.startswith("version https://git-lfs.github.com/spec/"):
-        raise ValueError("this census evidence is a Git LFS pointer, not the rows: the checkout did not fetch LFS "
-                         "(`git lfs pull`, or `lfs: true` on actions/checkout)")
+        raise UnhydratedCensus("this census evidence is a Git LFS pointer, not the rows: the checkout did not "
+                               "fetch LFS (`git lfs pull`, or `lfs: true` on actions/checkout)")
     lines = text.split("\n")
     if lines and lines[-1] == "":
         lines.pop()
@@ -66,6 +73,61 @@ def load(path):
     if str(path).endswith(".jsonl"):
         return loads(text)
     return json.loads(text)
+
+
+PENDING = ".census-pending"
+
+
+@contextmanager
+def capture_lock(obs_dir, *, write=False, filing=False):
+    """Readers must see all or none of a filing, including its readback."""
+    directory = os.open(obs_dir, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        mode = fcntl.LOCK_EX if write else fcntl.LOCK_SH
+        fcntl.flock(directory, mode | fcntl.LOCK_NB)
+        if not filing and os.path.lexists(os.path.join(obs_dir, PENDING)):
+            raise ValueError("interrupted census filing: retry the filing before using its readings")
+        yield
+    finally:
+        os.close(directory)
+
+
+def observation_records(obs_dir):
+    """Fail closed on a failed directory read or unreadable owner."""
+    for name in sorted(os.listdir(obs_dir)):
+        if name.startswith("20") and name.endswith(".json"):
+            path = os.path.join(obs_dir, name)
+            with open(path, encoding="utf-8") as handle:
+                yield path, json.load(handle)
+
+
+def owners(obs_dir):
+    by_evidence = {}
+    for path, record in observation_records(obs_dir):
+        for rel in record.get("evidence") or []:
+            if is_census_file(rel):
+                key = os.path.normpath(os.path.join(obs_dir, rel))
+                by_evidence.setdefault(key, []).append((path, record))
+    return by_evidence
+
+
+def complete_capture(path, doc, records, classify):
+    """A raw file alone is not proof that its surface records were filed."""
+    match = EVIDENCE_NAME.fullmatch(os.path.basename(path))
+    stamp, locale, kind = match.group(1, 2, 3)
+    day, _, seq = stamp.partition(".")
+    suffix = ("-r" + seq if seq else "") + ("-navigated" if kind == "navigation" else "")
+    required = {classify(row, locale) for row in doc["census"]} - {None}
+    if (doc["host"]["locale"] != locale or doc.get("kind") != kind
+            or {r["surface"] for _, r in records} != required or len(records) != len(required)):
+        raise ValueError(f"incomplete capture: {path}")
+    for name, record in records:
+        rid = f"{day}-{locale}-{record['surface'].replace('.', '-')}{suffix}-census"
+        if (record["id"] != rid or record["date"] != day or os.path.basename(name) != rid + ".json"
+                or record["evidence"] != ["evidence/" + os.path.basename(path)]):
+            raise ValueError(f"wrong census owner: {name}")
+        record_rows(record, doc, classify)
+    return required
 
 
 def fold(text):

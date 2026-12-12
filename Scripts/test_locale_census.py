@@ -220,6 +220,9 @@ def same_day_readings():
              len(linked) == at and list((obs / "evidence").glob("*.census.jsonl")) == [bound]
              and set(obs.glob("*-census.json")) == set(previous), linked)
 
+    nav = load(OBS_TOOLS / "nav-census.py", "nav_multiple_readings")
+    newest = lambda: nav.newest_census(root, "ko-KR", DECLARED, ev)
+    case("navigation can read a complete filing", newest()["census"] == [first, second])
     orphan = bound.with_name(bound.name.replace(day, f"{day}.000001"))
     orphan.write_bytes(raw)
     ledger = labels_path.read_bytes()
@@ -230,8 +233,41 @@ def same_day_readings():
         refused = True
     case("an interrupted prior writer cannot authorize pruning or release a cited cell",
          refused and bound.exists() and cited.exists() and labels_path.read_bytes() == ledger)
+    try:
+        newest()
+        refused = False
+    except ValueError:
+        refused = True
+    case("navigation refuses raw evidence missing its records", refused)
     orphan.unlink()
-    file([dict(first, title="new reading")])
+
+    # Stop the writer without unwinding its stack after it links a record.
+    import subprocess
+    child = """
+import os, sys
+sys.path.insert(0,sys.argv[1])
+import locale_campaign_records as r
+class Known:
+    SHIPS, ABSENT, UNCONFIRMED = 'ships', 'absent', 'unconfirmed'
+    load_manifest = staticmethod(lambda: {'sources': {'strings': {'locales': ['ko']}}})
+    presence = staticmethod(lambda *a: 'ships')
+link = os.link
+def stopped(src, dst):
+    link(src, dst)
+    os._exit(69)
+os.link = stopped
+r.main(sys.argv[2], sys.argv[3], True, sys.argv[4], Known)
+"""
+    stopped = subprocess.run([sys.executable, "-B", "-c", child, OBS_TOOLS, fixture, root, day])
+    case("a hard stop left just the first new record linked",
+         stopped.returncode == 69 and len(list(obs.glob("*-census.json"))) == len(previous) + 1)
+    try:
+        file([dict(first, title="new reading")])
+    except FileExistsError:
+        case("a killed writer must not block a changed retry", False)
+        return
+    case("retry removes only the interrupted writer's record",
+         len(list(obs.glob("*-census.json"))) == len(previous) + 1 and len(newest()["census"]) == 1)
     case("a partial rerun leaves the previous raw capture and records intact",
          bound.read_bytes() == raw and all(p.read_bytes() == b for p, b in previous.items()))
     for p in obs.glob("*-census.json"):
@@ -242,11 +278,49 @@ def same_day_readings():
     deleted, kept = pack.prune(root)
     case("pruning respects an earlier reading until its binding is released", kept and not deleted and bound.exists())
     deleted, kept = pack.prune(root, repoint=True)
+    case("a menu-only capture cannot release a cited track header, even with --repoint",
+         kept and not deleted and bound.read_bytes() == raw and cited.is_file()
+         and labels_path.read_bytes() == ledger)
+
+    # Race prune and selection precisely between the raw link and its readback.
+    blocked = []
+    def interleave(src, dst):
+        real_link(src, dst)
+        if str(dst).endswith(".census.jsonl"):
+            for action in (lambda: pack.prune(root, repoint=True), newest):
+                try:
+                    action()
+                except (ValueError, OSError):
+                    blocked.append(True)
+            raise OSError("readback unavailable")
+
+    with patch.object(os, "link", interleave):
+        try:
+            file([dict(first, title="interleaved"), second])
+        except OSError as exc:
+            case("final readback failed", str(exc) == "readback unavailable", exc)
+    case("no reader or pruner uses an unfinished capture",
+         len(blocked) == 2 and bound.is_file() and cited.is_file() and labels_path.read_bytes() == ledger)
+    file([dict(first, title="complete replacement"), second])
+    real_open = open
+    def unavailable(path, *args, **kwargs):
+        if Path(path) == cited:
+            raise OSError("cannot read owner")
+        return real_open(path, *args, **kwargs)
+    with patch("builtins.open", unavailable):
+        try:
+            pack.prune(root, repoint=True)
+            refused = False
+        except OSError:
+            refused = True
+    case("an unreadable owner stops retirement before any deletion",
+         refused and bound.is_file() and cited.is_file() and labels_path.read_bytes() == ledger)
+    deleted, kept = pack.prune(root, repoint=True)
     entry = json.loads(labels_path.read_text())["labels"]["a"]
     case("explicit retirement drops the older files and releases the exact coverage cell",
          deleted and not kept and not bound.exists() and not cited.exists()
          and entry["coverage"]["ko-KR"] == "unmeasured" and "ko-KR" not in entry["coverage_records"])
-    file([dict(first, title="third reading")])
+    file([dict(first, title="third reading"), second])
     pack.prune(root)
     latest = list((obs / "evidence").glob("*.census.jsonl"))
     case("a third capture after pruning still sorts after the second",
@@ -357,6 +431,39 @@ def compare_readings():
         pressed.clear()
         case("no unrelated opener is needed to recheck a single panel",
              nav._drive(args, plan) == 0 and len(pressed) == 1)
+        sibling = dict(plan["steps"][0], id="second-dialog")
+        shared = {"steps": [plan["steps"][0], sibling]}
+        pressed.clear()
+        case("a different action sharing a surface is not part of the selected reading",
+             nav._drive(args, shared) == 0 and len(pressed) == 1, pressed)
+        pressed.clear()
+        case("a removed opener cannot be replaced by a sibling",
+             nav._drive(args, {"steps": [sibling]}) == 2 and not pressed, pressed)
+
+        # Both dialogs have the same surface. Swapping their titles preserves the union.
+        other = [dict(row, step=sibling["id"]) for row in now]
+        other[1]["title"] = "other dialog"
+        reports = [dict(id=s["id"], surface=s["surface"], plan=s, status="OPENED", rows=2)
+                   for s in shared["steps"]]
+        raw.write_text(json.dumps(dict(fresh, kind="navigation", census=now + other, steps=reports)))
+        case("file two dialogs on one surface", records_mod.main(raw, root, True, "2026-11-18", KnownCanon) == 0)
+        args.record = next(obs.glob("2026-11-18-*-system-midi-navigated-census.json")).stem
+        stored = {p: p.read_bytes() for p in obs.rglob("*") if p.is_file()}
+        changed = copy.deepcopy(shared)
+        changed["steps"][1]["open"] = []
+        pressed.clear()
+        case("a changed action is refused before any dialog opens",
+             nav._drive(args, changed) == 2 and not pressed, pressed)
+        original = now
+        for readings, expected in (([original, other], 0), ([other, original], 1)):
+            order = iter(readings)
+            def dialog(*a, **kw):
+                nonlocal now
+                now = next(order)
+                return step(*a, **kw)
+            nav.run_step = dialog
+            status = nav._drive(args, shared)
+            case("compare strings separately for each saved opener", status == expected, (status, expected))
     finally:
         if old is None:
             os.environ.pop("LPM_CENSUS_PROCESS", None)
@@ -461,6 +568,13 @@ def main():
              problems)
         case("and its evidence is the census it was filed from",
              rec["evidence"] and (repo / "docs/observations" / rec["evidence"][0]).exists(), rec["evidence"])
+    for version, build in (("98.6", "65432"), ("98.7", "65431")):
+        wrong = repo_with_swift()
+        old = census_doc(version=version, build=build)
+        rc = census.ingest("ko-KR", old, str(wrong), True, labels_mod=labels, records_mod=records_mod,
+                           require_current=True)
+        case(f"the campaign cannot re-file a different release ({version}, {build})",
+             rc == 2 and not list((wrong / "docs/observations").glob("*.json")), rc)
     for version, build in (("?", "65432"), ("98.7", "?"), ("", "65432"), (None, None)):
         empty = repo_with_swift()
         rc = census.ingest("ko-KR", census_doc(version=version, build=build), str(empty), True,

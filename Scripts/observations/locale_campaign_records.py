@@ -19,7 +19,7 @@ import os
 import re
 import shlex
 import sys
-import tempfile
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -290,10 +290,15 @@ def _strings(rows):
             if (value := row.get(field))}
 
 
-def saved_strings(repo, locale, declared, kind, selected=None, record_id=None):
+def saved_strings(repo, locale, declared, kind, selected=None, record_id=None, steps=None):
     """A recheck must not let a newer capture answer for the requested record."""
     obs = os.path.join(repo, "docs", "observations")
     evidence = _module("census_evidence")
+    with evidence.capture_lock(obs):
+        return _saved_strings(obs, evidence, locale, declared, kind, selected, record_id, steps)
+
+
+def _saved_strings(obs, evidence, locale, declared, kind, selected, record_id, steps):
     records = {}
     for name in sorted(os.listdir(obs)):
         if not name.endswith("-census.json") or f"-{locale}-" not in name:
@@ -340,23 +345,39 @@ def saved_strings(repo, locale, declared, kind, selected=None, record_id=None):
         if saved.get("kind") != kind:
             raise ValueError(f"wrong capture kind for {surface}")
         rows, _ = evidence.record_rows(record, saved, classify)
-        if selected is not None and selected[surface]:
-            if not all(row.get("step") for row in rows):
-                raise ValueError(f"the saved {surface} rows cannot distinguish a subset of steps")
-            rows = [row for row in rows if row["step"] in selected[surface]]
-            if not rows:
-                raise ValueError(f"no rows for the selected steps on {surface}")
-        expected[surface] = _strings(rows)
+        if kind != "navigation":
+            expected[surface] = _strings(rows)
+            continue
+        per_step = {}
+        for row in rows:
+            name = row.get("step")
+            if not isinstance(name, str) or not name:
+                raise ValueError(f"the saved {surface} rows do not identify their navigation step")
+            per_step.setdefault(name, []).append(row)
+        wanted = selected[surface] if selected is not None else set(per_step)
+        if not wanted <= per_step.keys():
+            raise ValueError(f"no rows for the selected steps on {surface}")
+        for name in wanted:
+            current, = [s for s in steps if s["id"] == name]
+            if current["surface"] != surface:
+                raise ValueError(f"changed surface for {name}")
+            if "steps" in saved:
+                report, = [s for s in saved["steps"] if s["id"] == name]
+                if (report["plan"] != current or report["surface"] != surface or report["status"] != "OPENED"
+                        or report["rows"] != len(per_step[name])):
+                    raise ValueError(f"changed navigation step or incomplete reading for {name}")
+            expected[surface, name] = _strings(per_step[name])
     return expected
 
 
-def compare_strings(locale, expected, rows, out=print, *, single_record=False):
+def compare_strings(locale, expected, rows, out=print, *, single_record=False, by_step=False):
     """Exit 1 on changed strings, missing surfaces or a newly reached surface."""
     current = {}
     for row in rows:
         surface = classify(row, locale)
         if surface and (not single_record or surface in expected):
-            current.setdefault(surface, set()).update(_strings([row]))
+            key = (surface, row["step"]) if by_step else surface
+            current.setdefault(key, set()).update(_strings([row]))
     different = False
     for surface in sorted(expected.keys() | current.keys()):
         before, after = expected.get(surface), current.get(surface)
@@ -391,31 +412,76 @@ def capture_number(obs_dir, date, locale, kind):
     return latest + 1
 
 
-def publish(files):
-    """Link the raw file last. Until then no reader can select this capture for pruning or navigation."""
-    linked = []
+def finish_filing(obs, pending):
+    """Recover a killed writer. Only undo links still owned by its staging directory."""
+    if pending.is_symlink():
+        raise ValueError("unsafe census staging directory")
+    try:
+        entries = list(pending.iterdir())
+    except FileNotFoundError:
+        return
+    committed = pending / "verified"
+    evidence = _module("census_evidence")
+    pairs = []
+    for staged in entries:
+        if staged.is_symlink() or not staged.is_file():
+            raise ValueError(f"unexpected census staging entry: {staged}")
+        if staged == committed:
+            continue
+        if evidence.EVIDENCE_NAME.fullmatch(staged.name):
+            path = obs / "evidence" / staged.name
+        elif re.fullmatch(r"\d{4}-\d\d-\d\d-.+-census\.json", staged.name):
+            path = obs / staged.name
+        else:
+            raise ValueError(f"unexpected census staging entry: {staged}")
+        pairs.append((staged, path))
+    if committed not in entries:
+        for staged, path in pairs:
+            try:
+                if os.path.samestat(staged.stat(), path.lstat()):
+                    path.unlink()
+            except FileNotFoundError:
+                pass
+    for staged, _ in pairs:
+        staged.unlink()
+    # Keep the receipt through cleanup. Interruption here cannot roll back a verified capture.
+    if committed in entries:
+        committed.unlink()
+    pending.rmdir()
+
+
+def publish(files, obs, pending):
+    """Keep a private hard link to every new file until the entire set reads back."""
+    pending.mkdir(mode=0o700)
     try:
         for path, text in files:
-            with tempfile.NamedTemporaryFile("w", dir=os.path.dirname(path), encoding="utf-8", newline="\n") as pending:
-                pending.write(text)
-                pending.flush()
-                identity = os.fstat(pending.fileno())
-                os.link(pending.name, path)
-                linked.append((path, identity))
+            staged = pending / os.path.basename(path)
+            with staged.open("x", encoding="utf-8", newline="\n") as handle:
+                handle.write(text)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.link(staged, path)
             with open(path, encoding="utf-8") as saved:
                 if saved.read() != text:
                     raise OSError(f"saved census differs from the reading at {path}")
-    except BaseException:
-        for path, identity in reversed(linked):
-            try:
-                if os.path.samestat(os.lstat(path), identity):
-                    os.unlink(path)
-            except FileNotFoundError:
-                pass
-        raise
+        (pending / "verified").touch(exist_ok=False)
+    finally:
+        finish_filing(obs, pending)
 
 
 def main(census_path, repo, write, date=None, canon=None):
+    if not write:
+        return _file(census_path, repo, write, date, canon)
+    evidence = _module("census_evidence")
+    obs = Path(repo) / "docs/observations"
+    obs.mkdir(parents=True, exist_ok=True)
+    pending = obs / evidence.PENDING
+    with evidence.capture_lock(obs, write=True, filing=True):
+        finish_filing(obs, pending)
+        return _file(census_path, repo, write, date, canon, pending)
+
+
+def _file(census_path, repo, write, date, canon, pending=None):
     census = json.load(open(census_path, encoding="utf-8"))
     host = census["host"]
     locale = host["locale"]
@@ -550,7 +616,7 @@ def main(census_path, repo, write, date=None, canon=None):
     compact = _module("compact_json")
     files = [(os.path.join(obs_dir, f"{rid}.json"), compact.dumps(rec, 2)) for rid, rec in records.items()]
     files.append((ev_path, _module("census_evidence").dumps(dict(census, kind=kind))))
-    publish(files)
+    publish(files, Path(obs_dir), pending)
     print(f"wrote {ev_rel} and {len(records)} record(s)")
     return 0
 

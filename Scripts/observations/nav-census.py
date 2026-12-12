@@ -24,7 +24,6 @@ Exit: 0 every requested step was read and restored, 10 partial readings, 2 a pre
 """
 import argparse
 import datetime
-import glob
 import importlib.util
 import json
 import time
@@ -126,15 +125,25 @@ def run_step(binary, spec, scratch, fixture=FIXTURE, runner=subprocess.run):
 # --------------------------------------------------------------------------------------------------
 def newest_census(repo, locale, declared, census_evidence):
     """The newest navigation-free census of `locale` on the declared release."""
-    best = None
-    for path in sorted(glob.glob(os.path.join(repo, "docs", "observations", "evidence",
-                                              f"*-{locale}-navigation-free.census.json*"))):
-        doc = census_evidence.load(path)
-        host = doc.get("host") or {}
-        if (host.get("locale") == locale and doc.get("kind") == "navigation-free"
-                and (host.get("version"), host.get("build")) == (declared["version"], declared["build"])):
-            best = doc
-    return best
+    obs = os.path.join(repo, "docs", "observations")
+    folder = os.path.join(obs, "evidence")
+    with census_evidence.capture_lock(obs):
+        records = _load("nav_records", os.path.join(HERE, "locale_campaign_records.py"))
+        for name in sorted(os.listdir(folder), reverse=True):
+            match = census_evidence.EVIDENCE_NAME.fullmatch(name)
+            if not match or match.group(2, 3) != (locale, "navigation-free"):
+                continue
+            path = os.path.join(folder, name)
+            doc = census_evidence.load(path)
+            host = doc["host"]
+            if (host["version"], host["build"]) != (declared["version"], declared["build"]):
+                continue
+            owners = census_evidence.owners(obs).get(os.path.normpath(path), [])
+            surfaces = census_evidence.complete_capture(path, doc, owners, records.classify)
+            if "arrange.menus" not in surfaces:
+                raise ValueError("no filed menu reading to navigate from")
+            return doc
+    return None
 
 
 def run(locale, plan, census, labels, binary, scratch, only=None, fixture=FIXTURE, out=print, runner=subprocess.run):
@@ -180,7 +189,7 @@ def main(argv=None):
     parser.add_argument("--record", help="compare exactly this saved navigation record ID")
     args = parser.parse_args(argv)
     if args.record is not None and (not args.compare or args.steps or args.list or args.write or args.confirm):
-        parser.error("--record requires --compare and takes its steps from the saved surface")
+        parser.error("--record requires --compare and takes its steps from the saved rows")
     with open(PLAN, encoding="utf-8") as handle:
         plan = json.load(handle)
     if args.list:
@@ -214,19 +223,21 @@ def _drive(args, plan):
                     available.setdefault(step["surface"], set()).add(step["id"])
                 if only - set().union(*available.values()):
                     raise ValueError("unknown navigation step")
-                selected = {surface: (ids & only if ids - only else None)
-                            for surface, ids in available.items() if ids & only}
-            expected = records.saved_strings(REPO, args.locale, declared, "navigation", selected, args.record)
+                selected = {surface: ids & only for surface, ids in available.items() if ids & only}
+            expected = records.saved_strings(REPO, args.locale, declared, "navigation", selected, args.record,
+                                             steps=plan["steps"])
             if args.record is not None:
-                only = {s["id"] for s in plan["steps"] if s["surface"] in expected}
-                if not only:
-                    raise ValueError("no navigation step for the requested record")
+                only = {name for _, name in expected}
             census = probe.capture_for_comparison(args.locale, declared, labels_mod)
         except (RuntimeError, OSError, ValueError, TypeError, KeyError, IndexError) as error:
             print(f"PRECONDITION: {error}")
             return 2
     else:
-        census = newest_census(REPO, args.locale, declared, evidence)
+        try:
+            census = newest_census(REPO, args.locale, declared, evidence)
+        except (OSError, ValueError, TypeError, KeyError, IndexError) as error:
+            print(f"PRECONDITION: {error}")
+            return 2
     if census is None:
         print(f"PRECONDITION: no navigation-free census of {args.locale} on Logic {declared['version']} "
               f"({declared['build']}); `label-census.py run {args.locale} --write` first -- the menu paths come from it")
@@ -261,7 +272,7 @@ def _drive(args, plan):
         print("HOLD: no reading for " + ", ".join(gaps))
     status = 10 if gaps else 0
     if args.compare:
-        result = records.compare_strings(args.locale, expected, rows)
+        result = records.compare_strings(args.locale, expected, rows, by_step=True)
         return result or (2 if gaps else 0)
     if not args.write:
         print(f"{len(rows)} rows from {sum(1 for r in reports if r['status'] == 'OPENED')} surface(s); not filed (no --write)")

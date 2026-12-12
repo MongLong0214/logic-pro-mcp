@@ -22,6 +22,7 @@ import importlib.util
 import json
 import os
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.dirname(HERE)
@@ -41,15 +42,6 @@ def _tools():
             _load("census_pack_labels", "locale_labels.py"))
 
 
-def _records(obs_dir):
-    for path in sorted(glob.glob(os.path.join(obs_dir, "20*.json"))):
-        try:
-            with open(path, encoding="utf-8") as handle:
-                yield path, json.load(handle)
-        except (OSError, ValueError):
-            continue
-
-
 def _on_declared(doc, declared):
     host = doc.get("host") or {}
     return (str(host.get("version")), str(host.get("build"))) == (declared["version"], declared["build"])
@@ -60,6 +52,11 @@ def repack(repo=REPO):
     census_evidence, compact, labels = _tools()
     obs_dir = os.path.join(repo, "docs", "observations")
     declared = labels.declared_logic(os.path.join(repo, "Sources", "LogicProMCP", "Accessibility", "AXLocalePolicy.swift"))
+    with census_evidence.capture_lock(obs_dir, write=True):
+        return _repack(obs_dir, declared, census_evidence, compact)
+
+
+def _repack(obs_dir, declared, census_evidence, compact):
     moved = rewritten = 0
     renames = {}
     for path in sorted(glob.glob(os.path.join(obs_dir, "evidence", "*.census.json"))):
@@ -77,7 +74,7 @@ def repack(repo=REPO):
         os.remove(path)
         renames[f"evidence/{os.path.basename(path)}"] = f"evidence/{os.path.basename(target)}"
         moved += 1
-    for path, rec in _records(obs_dir):
+    for path, rec in census_evidence.observation_records(obs_dir):
         if not rec.get("id", "").endswith("-census") or not _on_declared(rec, declared):
             continue
         rec["evidence"] = [renames.get(rel, rel) for rel in rec.get("evidence") or []]
@@ -127,13 +124,22 @@ def _release_readings(repo, doomed):
                             "coverage_record_sha256", "coverage_currency", "coverage_absent"):
                     (entry.get(key) or {}).pop(loc, None)
                 released += 1
-    with open(path, "w", encoding="utf-8", newline="\n") as handle:
-        handle.write(labels.render(doc))
+    if released:
+        pending = tempfile.NamedTemporaryFile("w", dir=os.path.dirname(path), delete=False, encoding="utf-8")
+        try:
+            with pending:
+                pending.write(labels.render(doc))
+                pending.flush()
+                os.fsync(pending.fileno())
+            os.replace(pending.name, path)
+        finally:
+            if os.path.exists(pending.name):
+                os.unlink(pending.name)
     return released
 
 
 def prune(repo=REPO, dry_run=False, repoint=False):
-    """Delete superseded evidence of the declared release. Returns `(deleted files, kept-because-cited)`.
+    """Delete superseded evidence of the declared release. Returns `(deleted files, retained readings)`.
 
     A record a ledger cell still cites is KEPT, unless `repoint`: then the readings that cite it are
     released first, so that the next `locale-regenerate.py --apply` writes them again against the newer
@@ -142,8 +148,15 @@ def prune(repo=REPO, dry_run=False, repoint=False):
     _ev, _compact, labels = _tools()
     obs_dir = os.path.join(repo, "docs", "observations")
     declared = labels.declared_logic(os.path.join(repo, "Sources", "LogicProMCP", "Accessibility", "AXLocalePolicy.swift"))
+    with _ev.capture_lock(obs_dir, write=True):
+        return _prune(repo, dry_run, repoint, _ev, obs_dir, declared)
+
+
+def _prune(repo, dry_run, repoint, _ev, obs_dir, declared):
     groups = {}
-    for path in glob.glob(os.path.join(obs_dir, "evidence", "*.census.json*")):
+    folder = os.path.join(obs_dir, "evidence")
+    for name in os.listdir(folder):
+        path = os.path.join(folder, name)
         match = _ev.EVIDENCE_NAME.match(os.path.basename(path))
         if not match:
             continue
@@ -152,32 +165,29 @@ def prune(repo=REPO, dry_run=False, repoint=False):
             continue
         key = (match.group(2), match.group(3))
         groups.setdefault(key, []).append((match.group(1), path))
-    superseded = set()
+    by_evidence = _ev.owners(obs_dir)
+    classify = _load("census_pack_records", "observations/locale_campaign_records.py").classify
+    superseded, partial = set(), []
+
+    def surfaces(path):
+        owners = by_evidence.get(os.path.normpath(path), [])
+        return _ev.complete_capture(path, _ev.load(path), owners, classify)
+
     for files in groups.values():
+        if len(files) < 2:
+            continue
         files.sort()
-        superseded |= {path for _date, path in files[:-1]}
-    by_evidence = {}
-    for rec_path, rec in _records(obs_dir):
-        for rel in rec.get("evidence") or []:
-            by_evidence.setdefault(os.path.normpath(os.path.join(obs_dir, rel)), []).append((rec_path, rec))
-    if superseded:
-        classify = _load("census_pack_records", "observations/locale_campaign_records.py").classify
-        for (locale, kind), files in groups.items():
-            if len(files) < 2:
-                continue
-            newest = files[-1][1]
-            capture = _ev.load(newest)
-            required = {classify(row, locale) for row in capture["census"]} - {None}
-            records = by_evidence.get(os.path.normpath(newest), [])
-            if (capture["host"]["locale"] != locale or capture.get("kind") != kind
-                    or {r["surface"] for _, r in records} != required
-                    or len(records) != len(required)):
-                raise ValueError(f"incomplete replacement capture: {newest}")
-            for _, record in records:
-                _ev.record_rows(record, capture, classify)
+        newest = surfaces(files[-1][1])
+        for _, path in files[:-1]:
+            missing = surfaces(path) - newest
+            if missing:
+                owners = by_evidence[os.path.normpath(path)]
+                partial.append((os.path.relpath(path, repo), [r["id"] for _, r in owners if r["surface"] in missing]))
+            else:
+                superseded.add(path)
     cited = _cited_records(repo)
-    deleted, kept = [], []
-    if repoint and not dry_run:
+    deleted, kept = [], partial
+    if repoint and not dry_run and superseded:
         doomed = {r["id"] for path in superseded for _p, r in by_evidence.get(os.path.normpath(path), [])}
         _release_readings(repo, doomed & cited)
         cited = _cited_records(repo)
@@ -206,7 +216,7 @@ def main(argv):
         for name in deleted:
             print(f"deleted {name}")
         for name, why in kept:
-            print(f"KEPT {name}: still cited by {', '.join(why)}")
+            print(f"KEPT {name}: needed by {', '.join(why)}")
         return 0
     obs_dir = os.path.join(REPO, "docs", "observations", "evidence")
     for path in sorted(glob.glob(os.path.join(obs_dir, "*.census.json*"))):

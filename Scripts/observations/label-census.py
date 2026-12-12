@@ -236,7 +236,8 @@ def _run_confirm(records_mod, repo, locale, date, kind="navigation-free"):
     return subprocess.run(command, shell=True).returncode == 0
 
 
-def ingest(locale, census, repo, write, date=None, labels_mod=None, records_mod=None, confirm=False):
+def ingest(locale, census, repo, write, date=None, labels_mod=None, records_mod=None, confirm=False,
+           require_current=False):
     """File one census as observation records. Returns an exit code (0 filed, 2 refused).
 
     With `confirm`, a census refused for strings the canon cannot place is confirmed against the
@@ -258,6 +259,9 @@ def ingest(locale, census, repo, write, date=None, labels_mod=None, records_mod=
     census = dict(census, host=host)
     declared = labels_mod.declared_logic(os.path.join(repo, "Sources", "LogicProMCP", "Accessibility",
                                                       "AXLocalePolicy.swift"))
+    if require_current and (not declared or any(host.get(k) != declared.get(k) for k in ("version", "build"))):
+        print("REFUSED: a campaign must file the declared release, including its build.")
+        return 2
     if declared and (host["version"], host["build"]) != (declared["version"], declared["build"]):
         print(f"NOTE: this Logic is {host['version']} ({host['build']}) and the declared current "
               f"release is {declared['version']} ({declared['build']}); the records are filed truthfully "
@@ -358,6 +362,9 @@ def main(argv=None):
     p_ing.add_argument("--confirm", action="store_true",
                        help="confirm strings the canon cannot place against the installed Logic, then file")
     p_run.add_argument("--confirm", action="store_true")
+    for command in (p_run, p_ing):
+        command.add_argument("--require-current", action="store_true",
+                             help="refuse before filing if the declared version or build differs")
     args = parser.parse_args(argv)
     labels_mod = _labels()
 
@@ -395,7 +402,8 @@ def main(argv=None):
             release()
     else:
         census = _read_census(args.census)
-    return ingest(args.locale, census, REPO, args.write, labels_mod=labels_mod, confirm=args.confirm)
+    return ingest(args.locale, census, REPO, args.write, labels_mod=labels_mod, confirm=args.confirm,
+                  require_current=args.require_current)
 
 
 if __name__ == "__main__":
