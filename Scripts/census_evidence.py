@@ -21,6 +21,7 @@ single row, or the header, changes `record_sha256` and every reading resting on 
     EXTENSIONS             the suffixes that name census evidence
 """
 import json
+import re
 
 FORMAT = "census-jsonl/1"
 EXTENSIONS = (".census.jsonl", ".census.json")
@@ -66,7 +67,79 @@ def load(path):
     return json.loads(text)
 
 
-def navigation_gaps(doc, plan):
+def fold(text):
+    """Compare menu titles the way the policy does: case, no-break spaces and the three-dot ellipsis."""
+    return (text or "").replace(" ", " ").replace("...", "…").replace(" …", "…").strip().casefold()
+
+
+# --------------------------------------------------------------------------------------------------
+# RESOLVING a step's menu item from the locale's own census
+# --------------------------------------------------------------------------------------------------
+def label_strings(labels, name):
+    entry = (labels.get("labels") or {}).get(name)
+    if not entry:
+        return set()
+    return {fold(s) for s in [entry["canonical"]] + list(entry.get("variants") or []) if s}
+
+
+def _titles(path):
+    """The bracketed titles of a menu path, outermost first (names may contain `/`)."""
+    return [m.group(2) for m in re.finditer(r"(AX[A-Za-z]+)\[(.*?)\](?=/AX|$)", path)]
+
+
+def menu_rows(census):
+    return [r for r in census["census"] if r.get("surface") == "arrange.menus" and r.get("role") == "AXMenuItem"]
+
+
+def resolve(strategy, census, labels):
+    """`(path, why)`: the unique menu path a strategy names in this census, else None and the reason."""
+    rows = menu_rows(census)
+    if "identifier" in strategy:
+        hits = [r["path"] for r in rows if r.get("identifier") == strategy["identifier"]]
+    elif "label" in strategy:
+        wanted = label_strings(labels, strategy["label"])
+        if not wanted:
+            return None, f"no label set named {strategy['label']}"
+        parents = label_strings(labels, strategy["under"]) if strategy.get("under") else None
+        hits = []
+        for r in rows:
+            titles = _titles(r["path"])
+            if not titles or fold(titles[-1]) not in wanted:
+                continue
+            if parents is not None and not any(fold(t) in parents for t in titles[:-1]):
+                continue
+            hits.append(r["path"])
+    else:
+        return None, "a strategy names a label, an identifier or a shortcut"
+    if len(hits) == 1:
+        return hits[0], ""
+    return None, f"{len(hits)} menu items match {json.dumps(strategy, ensure_ascii=False)}"
+
+
+def open_spec(step, census, labels):
+    """Bind the first resolving strategy to one concrete item in this launch’s menu tree."""
+    reasons = []
+    for strategy in step["open"]:
+        if "shortcut" in strategy:
+            shortcut = strategy["shortcut"]
+            matches = [r["path"] for r in menu_rows(census)
+                       if (r.get("shortcut") or "").casefold() == shortcut["char"].casefold()
+                       and r.get("modifiers") == shortcut["mods"]]
+            if len(matches) != 1:
+                reasons.append(f"{len(matches)} items for shortcut {shortcut}")
+                continue
+            return {"surface": step["surface"], "settle": step.get("settle", 1.5), "depth": step.get("depth", 10),
+                    "open": {"kind": "menu-shortcut", "path": matches[0], "char": shortcut["char"],
+                             "mods": shortcut["mods"]}}, ""
+        path, why = resolve(strategy, census, labels)
+        if path:
+            return {"surface": step["surface"], "settle": step.get("settle", 1.5), "depth": step.get("depth", 10),
+                    "open": {"kind": "menu-path", "path": path}}, ""
+        reasons.append(why)
+    return None, "; ".join(reasons)
+
+
+def navigation_gaps(doc, plan, source, labels):
     """Match each planned step to its own consecutive rows, including steps sharing a surface."""
     reports = doc.get("steps", [])
     steps = plan["steps"]
@@ -77,6 +150,13 @@ def navigation_gaps(doc, plan):
     rows = doc["census"]
     for step, report in zip(steps, reports):
         name = step["id"]
+        # Re-resolve the current strategy against the source menu, independently
+        # of the report. Two actions can legitimately share a surface.
+        target, _ = open_spec(step, source, labels)
+        if (report.get("plan") != step or report.get("target") != target or "target" not in report
+                or (report["status"] == "UNRESOLVED") != (target is None)
+                or report["status"] not in ("UNRESOLVED", "NOT OPENED", "OPENED")):
+            raise ValueError(f"changed action or target for {name}")
         count = report["rows"]
         if type(count) is not int or count < 0 or report["surface"] != step["surface"]:
             raise ValueError(f"invalid navigation report for {name}")

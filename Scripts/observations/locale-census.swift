@@ -30,6 +30,8 @@ struct Row: Encodable {
     let value: String?
     let identifier: String?
     let enabled: Bool?
+    let shortcut: String?
+    let modifiers: Int?
 }
 
 var rows: [Row] = []
@@ -45,10 +47,13 @@ func record(_ e: AXUIElement, surface: String, path: String) {
     let enabled = attr(e, kAXEnabledAttribute as String) as? Bool
     // Only elements that carry SOME string are worth a row; a bare group is structure, not a label.
     if title != nil || desc != nil || help != nil || value != nil || ident != nil {
+        let key = role == "AXMenuItem" ? str(e, "AXMenuItemCmdChar") : nil
+        let shortcut = key?.isEmpty == false ? key : nil
         rows.append(Row(surface: surface, path: path, role: role,
                         subrole: str(e, kAXSubroleAttribute as String),
                         title: title, description: desc, help: help, value: value,
-                        identifier: ident, enabled: enabled))
+                        identifier: ident, enabled: enabled, shortcut: shortcut,
+                        modifiers: shortcut == nil ? nil : attr(e, "AXMenuItemCmdModifiers") as? Int))
     }
 }
 

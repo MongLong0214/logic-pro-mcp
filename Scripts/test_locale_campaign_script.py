@@ -121,7 +121,7 @@ case("the JSON names the locale, the result, the commit flag and the cells",
      and payload["cells"]["current"] == 48, payload)
 case("the lock is released after a run", live.holder() is None, live.holder())
 case("a result identifies the measured Logic, the scope and the full commit",
-     payload.get("logic") == {"version": "98.7", "build": "65432"} and payload.get("mode") == "live"
+     payload.get("logic") == {"version": "98.7", "build": "65432"} and payload.get("mode") == "substituted"
      and re.fullmatch(r"[a-f0-9]{40}", payload["commit"]), payload)
 
 # The same structured output checked by the locale guards is what the campaign must publish.
@@ -301,14 +301,20 @@ for broken in (None, '{"schema":1,"holds":{"ko_KR":{}}}', '{"schema":1,"holds":{
 for second in ("missing", "read", "relaunched"):
     root, log, plan = fixture()
     host = dict(version="98.7", build="65432", locale="ko-KR", process="a" * 64)
-    source = dict(host=host, kind="navigation-free", census=[{"surface": "arrange.menus"}, {"surface": "arrange.window"}])
-    steps = [dict(id="one", surface="s"), dict(id="two", surface="s")]
+    source = dict(host=host, kind="navigation-free", census=[
+        dict(surface="arrange.menus", role="AXMenuItem", path=key, shortcut=key, modifiers=0)
+        for key in ("A", "B")] + [{"surface": "arrange.window"}])
+    steps = [dict(id="one", surface="s", open=[{"shortcut": {"char": "A", "mods": 0}}]),
+             dict(id="two", surface="s", open=[{"identifier": "missing"}] if second == "missing"
+                  else [{"shortcut": {"char": "B", "mods": 0}}])]
     nav = dict(host=host, kind="navigation", steps=[], census=[])
     for step in steps:
+        target, _ = engine.census_evidence.open_spec(step, source, {})
+        report = dict(id=step["id"], surface="s", plan=step, target=target)
         if second == "missing" and step["id"] == "two":
-            nav["steps"].append(dict(step, rows=0, status="UNRESOLVED"))
+            nav["steps"].append(dict(report, rows=0, status="UNRESOLVED"))
         else:
-            nav["steps"].append(dict(step, rows=1, status="OPENED", restored=True, project_untouched=True))
+            nav["steps"].append(dict(report, rows=1, status="OPENED", restored=True, project_untouched=True))
             nav["census"].append(dict(surface="s", step=step["id"], role="AXButton", path="p"))
     if second == "relaunched":
         nav["host"] = dict(host, process="b" * 64)
@@ -322,7 +328,13 @@ for second in ("missing", "read", "relaunched"):
         plan["navigate"] += f" && printf '%s' '{engine.census_evidence.dumps(doc)}' > {path}"
     if second == "missing":
         plan["navigate"] += " && exit 10"
-    result, facts, _l, _last = run(engine, root, plan, navigate=True)
+    previous = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+    if second == "read":
+        plan["commit"] += " && git add docs && git -c user.name=test -c user.email=t@t commit -qm readings"
+    result, facts, _l, _last = run(engine, root, plan, navigate=True, push=False)
+    if second == "read":
+        case("a substituted navigation with a real new commit never claims live evidence",
+             result == "PASS" and facts.get("commit") != previous and facts["mode"] == "substituted", facts)
     case(f"navigation with second step {second} gives an honest verdict",
          {"read": "PASS", "missing": "HOLD", "relaunched": "FAIL"}[second] == result
          and ("commit" in logged(log)) == (second != "relaunched"), (result, facts))

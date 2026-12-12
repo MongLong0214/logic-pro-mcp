@@ -51,70 +51,9 @@ def _load(name, path):
     return module
 
 
-def fold(text):
-    """Compare menu titles the way the policy does: case, no-break spaces and the three-dot ellipsis."""
-    return (text or "").replace(" ", " ").replace("...", "…").replace(" …", "…").strip().casefold()
-
-
-# --------------------------------------------------------------------------------------------------
-# RESOLVING a step's menu item from the locale's own census
-# --------------------------------------------------------------------------------------------------
-def label_strings(labels, name):
-    entry = (labels.get("labels") or {}).get(name)
-    if not entry:
-        return set()
-    return {fold(s) for s in [entry["canonical"]] + list(entry.get("variants") or []) if s}
-
-
-def _titles(path):
-    """The bracketed titles of a menu path, outermost first (names may contain `/`)."""
-    return [m.group(2) for m in re.finditer(r"(AX[A-Za-z]+)\[(.*?)\](?=/AX|$)", path)]
-
-
-def menu_rows(census):
-    return [r for r in census["census"] if r.get("surface") == "arrange.menus" and r.get("role") == "AXMenuItem"]
-
-
-def resolve(strategy, census, labels):
-    """`(path, why)`: the unique menu path a strategy names in this census, else None and the reason."""
-    rows = menu_rows(census)
-    if "identifier" in strategy:
-        hits = [r["path"] for r in rows if r.get("identifier") == strategy["identifier"]]
-    elif "label" in strategy:
-        wanted = label_strings(labels, strategy["label"])
-        if not wanted:
-            return None, f"no label set named {strategy['label']}"
-        parents = label_strings(labels, strategy["under"]) if strategy.get("under") else None
-        hits = []
-        for r in rows:
-            titles = _titles(r["path"])
-            if fold(titles[-1]) not in wanted:
-                continue
-            if parents is not None and not any(fold(t) in parents for t in titles[:-1]):
-                continue
-            hits.append(r["path"])
-    else:
-        return None, "a strategy names a label, an identifier or a shortcut"
-    hits = sorted(set(hits))
-    if len(hits) == 1:
-        return hits[0], ""
-    return None, f"{len(hits)} menu items match {json.dumps(strategy, ensure_ascii=False)}"
-
-
-def open_spec(step, census, labels):
-    """`(spec, why)` for the first strategy that resolves; a shortcut needs no census."""
-    reasons = []
-    for strategy in step["open"]:
-        if "shortcut" in strategy:
-            return {"surface": step["surface"], "settle": step.get("settle", 1.5), "depth": step.get("depth", 10),
-                    "open": {"kind": "menu-shortcut", "char": strategy["shortcut"]["char"],
-                             "mods": strategy["shortcut"]["mods"]}}, ""
-        path, why = resolve(strategy, census, labels)
-        if path:
-            return {"surface": step["surface"], "settle": step.get("settle", 1.5), "depth": step.get("depth", 10),
-                    "open": {"kind": "menu-path", "path": path}}, ""
-        reasons.append(why)
-    return None, "; ".join(reasons)
+# The publishing agent must resolve the same action again without touching Logic.
+evidence = _load("nav_evidence", os.path.join(SCRIPTS, "census_evidence.py"))
+fold, resolve, open_spec = evidence.fold, evidence.resolve, evidence.open_spec
 
 
 # --------------------------------------------------------------------------------------------------
@@ -205,14 +144,15 @@ def run(locale, plan, census, labels, binary, scratch, only=None, fixture=FIXTUR
         if only and step["id"] not in only:
             continue
         spec, why = open_spec(step, census, labels)
+        action = {"id": step["id"], "surface": step["surface"], "plan": step, "target": spec}
         if spec is None:
-            reports.append({"id": step["id"], "surface": step["surface"], "status": "UNRESOLVED", "rows": 0})
+            reports.append(dict(action, status="UNRESOLVED", rows=0))
             out(f"  UNRESOLVED {step['id']}: {why}")
             continue
         result = run_step(binary, spec, scratch, fixture, runner)
         opened = result.get("opened") is True and not result.get("error")
         status = "OPENED" if opened else "NOT OPENED"
-        report = {"id": step["id"], "surface": step["surface"], "status": status, "rows": len(result["census"]) if opened else 0,
+        report = {**action, "status": status, "rows": len(result["census"]) if opened else 0,
                   "restored": result["restored"], "project_untouched": result["project_untouched"],
                   "closed_by": result.get("closed_by"), "error": result.get("error")}
         reports.append(report)
@@ -258,7 +198,6 @@ def main(argv=None):
 
 def _drive(args, plan):
     labels_mod = _load("nav_labels", os.path.join(SCRIPTS, "locale_labels.py"))
-    evidence = _load("nav_evidence", os.path.join(SCRIPTS, "census_evidence.py"))
     declared = labels_mod.declared_logic(os.path.join(REPO, "Sources", "LogicProMCP", "Accessibility", "AXLocalePolicy.swift"))
     census = newest_census(REPO, args.locale, declared, evidence)
     if census is None:
@@ -287,11 +226,11 @@ def _drive(args, plan):
     if not ok:
         print("A STEP WAS NOT UNDONE: nothing is filed. Restore Logic by hand before anything else runs.")
         return 3
-    fields = ("id", "surface", "status", "rows", "restored", "project_untouched")
+    fields = ("id", "surface", "plan", "target", "status", "rows", "restored", "project_untouched")
     doc = {"kind": "navigation", "host": dict(census["host"]), "menu_bar": [], "census": rows,
            "steps": [{k: r[k] for k in fields if k in r} for r in reports]}
     selected = {"steps": [s for s in plan["steps"] if not only or s["id"] in only]}
-    gaps = evidence.navigation_gaps(doc, selected)
+    gaps = evidence.navigation_gaps(doc, selected, census, labels)
     if gaps:
         print("HOLD: no reading for " + ", ".join(gaps))
     status = 10 if gaps else 0

@@ -96,7 +96,7 @@ def summary(locale, labels, ledger):
     return {"logic": release, "cells": cells, "holds": {k: len(v) for k, v in section.items()}}
 
 
-def check_pair(readings, locale, logic, plan):
+def check_pair(readings, locale, logic, plan, labels):
     """A navigation never inherits a different app launch or a different language's menu paths."""
     source = readings["navigation-free"]
     host = source["host"]
@@ -105,7 +105,7 @@ def check_pair(readings, locale, logic, plan):
             or not {"arrange.menus", "arrange.window"} <= {row["surface"] for row in source["census"]}
             or any(doc["host"] != host or doc["kind"] != kind for kind, doc in readings.items())):
         raise ValueError("mismatched census process, release, locale or surfaces")
-    return census_evidence.navigation_gaps(readings["navigation"], plan)
+    return census_evidence.navigation_gaps(readings["navigation"], plan, source, labels)
 
 
 class Refusal(Exception):
@@ -133,6 +133,8 @@ class Campaign:
         self.plan = plan if plan is not None else _plan_from_env()
         self.out = out
         mode = "replay" if evidence else "live-navigation" if navigate else "live"
+        if self.plan or os.environ.get("LPM_CAMPAIGN_REPO"):
+            mode = "substituted"
         self.facts = {"locale": locale, "mode": "dry-run" if dry_run else mode}
         self.locked = False
         self.baseline = None
@@ -325,7 +327,7 @@ class Campaign:
             raise Refusal("commit", "cannot identify the campaign commit")
         return head.strip()
 
-    def navigation(self):
+    def navigation(self, labels):
         """Reread this run's two filed censuses before signing off on a navigated campaign."""
         readings = {}
         dirty = self.dirty()
@@ -336,7 +338,7 @@ class Campaign:
                 raise ValueError(f"expected one new {kind} census")
             readings[kind] = census_evidence.load(os.path.join(self.repo, paths[0]))
         with open(os.path.join(self.repo, "Scripts/observations/nav-plan.json"), encoding="utf-8") as plan:
-            return check_pair(readings, self.locale, self.facts["logic"], json.load(plan))
+            return check_pair(readings, self.locale, self.facts["logic"], json.load(plan), labels)
 
     def gather(self):
         """What the run says about itself: this locale's cell counts and the readings it held."""
@@ -344,10 +346,10 @@ class Campaign:
             return
         try:
             with open(os.path.join(self.repo, "docs", "locale", "ui-labels.json"), encoding="utf-8") as labels:
-                self.facts.update(summary(self.locale, json.load(labels, object_pairs_hook=locale_holds.unique_keys),
-                                          locale_holds.load(self.repo)))
+                projection = json.load(labels, object_pairs_hook=locale_holds.unique_keys)
+                self.facts.update(summary(self.locale, projection, locale_holds.load(self.repo)))
             if self.navigate:
-                self.facts["navigation_gaps"] = self.navigation()
+                self.facts["navigation_gaps"] = self.navigation(projection)
         except (OSError, ValueError, KeyError, TypeError) as error:
             raise Refusal("report", f"cannot verify the campaign result: {error}") from error
 

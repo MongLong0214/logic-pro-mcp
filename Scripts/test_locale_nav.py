@@ -64,6 +64,8 @@ ROWS = [
     {"surface": "arrange.menus", "role": "AXMenuItem", "title": "MIDI 파일…", "identifier": None,
      "path": "AXMenuBar/AXMenuBarItem[파일]/AXMenu/AXMenuItem[내보내기]/AXMenu/AXMenuItem[MIDI 파일…]"},
 ]
+for row, key, mods in zip(ROWS, ("N", "A", "B"), (2, 0, 0)):
+    row.update(shortcut=key, modifiers=mods)
 CENSUS = {"census": ROWS, "host": {"locale": "ko-KR"}}
 LABELS = {"labels": {"saveAsMenuItem": {"canonical": "Save As…", "variants": ["별도 저장…", "Speichern unter …"]},
                      "midiFileMenuItem": {"canonical": "MIDI File…", "variants": ["MIDI 파일…"]},
@@ -81,7 +83,12 @@ case("`under` names the parent menu and makes it one", path and "[가져오기]"
 case("a label with no set is refused", nav.resolve({"label": "nope"}, CENSUS, LABELS)[0] is None)
 case("an ellipsis spelt three dots is the same title", nav.fold("Save As...") == nav.fold("Save As…"))
 spec, why = nav.open_spec({"id": "s", "surface": "x", "open": [{"label": "nope"}, {"shortcut": {"char": "N", "mods": 2}}]}, CENSUS, LABELS)
-case("the next strategy is tried when one does not resolve", spec and spec["open"]["kind"] == "menu-shortcut", (spec, why))
+case("the next strategy resolves to an exact menu item",
+     spec and spec["open"]["kind"] == "menu-shortcut" and spec["open"]["path"] == ROWS[0]["path"], (spec, why))
+ambiguous = dict(CENSUS, census=ROWS + [dict(ROWS[0], path="another command")])
+case("a duplicate shortcut is never pressed", nav.open_spec(
+    {"id": "duplicate", "surface": "x", "open": [{"shortcut": {"char": "n", "mods": 2}}]},
+    ambiguous, LABELS)[0] is None)
 spec, why = nav.open_spec({"id": "s", "surface": "x", "open": [{"label": "nope"}]}, CENSUS, LABELS)
 case("no strategy resolving is UNRESOLVED, with the reason", spec is None and why, why)
 
@@ -169,21 +176,38 @@ def projected(steps, results):
 
 
 full = projected(plan, [valid, valid])
-case("two restored steps each prove their own read", evidence.navigation_gaps(full, plan) == [])
+case("two restored steps each prove their own read", evidence.navigation_gaps(full, plan, CENSUS, LABELS) == [])
 for missed in (dict(valid, opened=False), dict(valid, census=[]), dict(valid, error="action failed")):
     partial = projected(plan, [valid, missed])
     case("a missed step preserves only the other step's valid rows and prevents PASS",
-         len(partial["census"]) == 1 and evidence.navigation_gaps(partial, plan) == ["b"], partial)
+         len(partial["census"]) == 1 and evidence.navigation_gaps(partial, plan, CENSUS, LABELS) == ["b"], partial)
 unresolved = {"steps": [plan["steps"][0], dict(plan["steps"][1], open=[{"label": "noSuchLabel"}])]}
 partial = projected(unresolved, [valid])
-case("an unresolved menu path cannot count", evidence.navigation_gaps(partial, plan) == ["b"])
+case("an unresolved menu path cannot count", evidence.navigation_gaps(partial, unresolved, CENSUS, LABELS) == ["b"])
+changed_menu = dict(CENSUS, census=[dict(row, path="changed") for row in ROWS])
+try:
+    evidence.navigation_gaps(full, plan, changed_menu, LABELS)
+    refused = False
+except ValueError:
+    refused = True
+case("a shortcut resolving to a different item invalidates the earlier report", refused)
+for strategy in ([{"shortcut": {"char": "C", "mods": 0}}],
+                 [{"label": "noSuchLabel"}, *plan["steps"][0]["open"]]):
+    changed = {"steps": [dict(plan["steps"][0], open=strategy), plan["steps"][1]]}
+    try:
+        evidence.navigation_gaps(full, changed, CENSUS, LABELS)
+        refused = False
+    except ValueError:
+        refused = True
+    case("changing only the opener invalidates a saved result, even with the same fallback", refused)
 for mutation in (lambda d: d["steps"].pop(), lambda d: d["census"].reverse(),
+                 lambda d: d["steps"][0]["target"]["open"].update(char="Z"),
                  lambda d: d["steps"][0].update(restored=False), lambda d: d["steps"][0].update(project_untouched=False),
                  lambda d: d["steps"][0].update(rows=True), lambda d: d["census"][0].update(surface="other")):
     broken = evidence.loads(evidence.dumps(full))
     mutation(broken)
     try:
-        evidence.navigation_gaps(broken, plan)
+        evidence.navigation_gaps(broken, plan, CENSUS, LABELS)
         refused = False
     except ValueError:
         refused = True

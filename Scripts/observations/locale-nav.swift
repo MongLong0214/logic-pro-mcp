@@ -181,19 +181,26 @@ func resolveMenuPath(_ path: String) -> AXUIElement? {
 }
 
 /// Find a menu item by its key equivalent: language-free, because `Save As…` is ⇧⌘S in every locale.
-func findMenuItemByShortcut(char: String, mods: Int) -> AXUIElement? {
-    func scan(_ e: AXUIElement, depth: Int) -> AXUIElement? {
-        if depth > 5 { return nil }
-        for k in kids(e) {
-            if role(k) == "AXMenuItem",
-               let c = str(k, "AXMenuItemCmdChar"), c.lowercased() == char.lowercased(),
-               let m = attr(k, "AXMenuItemCmdModifiers") as? Int, m == mods { return k }
-            if let hit = scan(k, depth: depth + 1) { return hit }
-        }
-        return nil
-    }
+func findMenuItemByShortcut(char: String, mods: Int, expectedPath: String) -> AXUIElement? {
     guard let bar = menuBarRoot() else { return nil }
-    return scan(bar, depth: 0)
+    var found: AXUIElement?
+    func unique(_ e: AXUIElement, path: String, depth: Int) -> Bool {
+        guard depth <= 32 else { return false }
+        for k in kids(e) {
+            let r = role(k)
+            let title = str(k, kAXTitleAttribute as String).map { "[\($0)]" } ?? ""
+            let next = "\(path)/\(r)\(title)"
+            if r == "AXMenuItem",
+               let c = str(k, "AXMenuItemCmdChar"), c.lowercased() == char.lowercased(),
+               let m = attr(k, "AXMenuItemCmdModifiers") as? Int, m == mods {
+                guard found == nil, next == expectedPath else { return false }
+                found = k
+            }
+            if !unique(k, path: next, depth: depth + 1) { return false }
+        }
+        return true
+    }
+    return unique(bar, path: "AXMenuBar", depth: 0) ? found : nil
 }
 
 /// First element, in document order, of `role` whose `attribute` equals `equals`, below `scope`.
@@ -364,7 +371,10 @@ var opened = false
 var target: AXUIElement? = nil
 switch spec.open.kind {
 case "menu-path": target = spec.open.path.flatMap(resolveMenuPath)
-case "menu-shortcut": target = spec.open.char.flatMap { findMenuItemByShortcut(char: $0, mods: spec.open.mods ?? 0) }
+case "menu-shortcut":
+    if let char = spec.open.char, let mods = spec.open.mods, let path = spec.open.path {
+        target = findMenuItemByShortcut(char: char, mods: mods, expectedPath: path)
+    }
 case "element": target = findElement(role: spec.open.role ?? "", attribute: spec.open.attribute ?? "", equals: spec.open.equals ?? "", scope: spec.open.scope)
 default: error = "unknown open kind \(spec.open.kind)"
 }
