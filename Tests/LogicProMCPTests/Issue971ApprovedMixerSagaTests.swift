@@ -1832,8 +1832,16 @@ struct Issue971ApprovedMixerSagaTests {
                 let steps = try #require(plan["steps"] as? [[String: Any]])
                 try #require(steps.compactMap { $0["kind"] as? String } == ["track_sort", "mixer_visibility"])
                 let blocked = try #require(steps[0]["blocked_reasons"] as? [String])
-                #expect(blocked.contains("sort_requires_flat_tracks") == stacked)
-                #expect(blocked.contains("sort_requires_unique_names") == (layout == "duplicates"))
+                if stacked {
+                    #expect(blocked.contains("sort_requires_flat_tracks"))
+                } else {
+                    #expect(!blocked.contains("sort_requires_flat_tracks"))
+                }
+                if layout == "duplicates" {
+                    #expect(blocked.contains("sort_requires_unique_names"))
+                } else {
+                    #expect(!blocked.contains("sort_requires_unique_names"))
+                }
                 #expect(blocked.contains("track_population_incomplete"))
                 #expect(steps[1]["dependencies"] as? [String] == ["track_sort"])
                 let key = "unsupported-layout-\(layout)"
