@@ -46,6 +46,11 @@ func children(_ e: AXUIElement) -> [AXUIElement]? {
     }
 }
 
+func menuChildren(_ parent: AXUIElement) -> [AXUIElement]? {
+    guard let items = children(parent) else { return nil }
+    return role(parent) == "AXMenuBar" ? items : LogicProbeIdentity.menuEntries(items)
+}
+
 let app = LogicProbeIdentity.running()
 let identity = LogicProbeIdentity.read(app)
 let environment = ProcessInfo.processInfo.environment
@@ -146,7 +151,7 @@ func menuTitle(_ item: AXUIElement) -> String? {
 /// A shortcut must still be unique and lead to the same leaf as the earlier menu census.
 func menuPath(_ command: Spec.Open) -> [AXUIElement]? {
     guard let bar = menuBarRoot(),
-          let chain = resolveMenuPath(command.path, bar: bar, children: children, role: role, title: menuTitle),
+          let chain = resolveMenuPath(command.path, bar: bar, children: menuChildren, role: role, title: menuTitle),
           let leaf = chain.last else { return nil }
     let selector = str(leaf, kAXIdentifierAttribute as String)
     guard selector != "makeKeyAndOrderFront:", selector != "_openRecentDocument:",
@@ -155,7 +160,7 @@ func menuPath(_ command: Spec.Open) -> [AXUIElement]? {
     guard command.kind == "menu-shortcut", let char = command.char, let mods = command.mods else { return nil }
     var found = false
     func unique(_ e: AXUIElement, depth: Int) -> Bool {
-        guard depth <= 32, let entries = children(e) else { return false }
+        guard depth <= 32, let entries = menuChildren(e) else { return false }
         for item in entries {
             let kind = role(item)
             guard kind != "?" else { return false }
@@ -285,7 +290,8 @@ if arguments.contains("--shortcuts") {
     var found: [Shortcut] = []
     func scan(_ e: AXUIElement, path: String, depth: Int) {
         if depth > 6 { return }
-        for k in children(e) ?? [] {
+        guard let entries = menuChildren(e) else { LogicProbeIdentity.refuse("Cannot establish the menu inventory") }
+        for k in entries {
             let r = role(k)
             let p = "\(path)/\(r)" + ((r == "AXMenuItem" || r == "AXMenuBarItem") ? LogicProbeIdentity.pathTitle(menuTitle(k)) : "")
             if r == "AXMenuItem", let c = str(k, "AXMenuItemCmdChar"), !c.isEmpty {

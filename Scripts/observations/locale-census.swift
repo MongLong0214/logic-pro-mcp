@@ -65,8 +65,13 @@ func record(_ e: AXUIElement, surface: String, path: String) {
 
 func walkMenu(_ e: AXUIElement, path: String, depth: Int) {
     if depth > 6 { return }
-    for k in kids(e) {
-        let role = str(k, kAXRoleAttribute as String) ?? "?"
+    guard let items = LogicProbeIdentity.menuEntries(kids(e)) else {
+        LogicProbeIdentity.refuse("Cannot establish the menu inventory")
+    }
+    for k in items {
+        guard let role = str(k, kAXRoleAttribute as String) else {
+            LogicProbeIdentity.refuse("A menu role changed during the census")
+        }
         let label = LogicProbeIdentity.pathTitle(str(k, kAXTitleAttribute as String))
         let p = "\(path)/\(role)\(label)"
         record(k, surface: "arrange.menus", path: p)

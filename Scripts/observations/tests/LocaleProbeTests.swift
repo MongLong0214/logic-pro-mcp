@@ -13,6 +13,7 @@ struct LocaleProbeTests {
             return
         }
         actionTests()
+        menuInventoryTests()
         try surfaceTests()
         try lookalikes()
         print("Checked surface identity, close ownership and baseline restoration.")
@@ -20,6 +21,47 @@ struct LocaleProbeTests {
         print("The loaded executable survived a path replacement and the probe rejected it.")
     }
 
+
+    static func menuInventoryTests() {
+        // One role-less entry between two real commands. A blank entry must
+        // have a readable, empty child list. Missing evidence is not enough.
+        func inventory(_ changed: String = "", status: AXError = .success, value: CFTypeRef? = nil) -> [Int]? {
+            var roles = 0
+            return LogicProbeIdentity.menuEntries([1, 2, 3]) { item, key, out in
+                if item != 2 {
+                    precondition(key == "AXRole")
+                    out = "AXMenuItem" as NSString
+                    return .success
+                }
+                if key == "AXRole" { roles += 1 }
+                if key == changed || (changed == "late role" && key == "AXRole" && roles == 2) {
+                    out = value
+                    return status
+                }
+                if key == "AXChildren" { out = NSArray(); return .success }
+                return ["AXRole", "AXIdentifier", "AXTitle", "AXDescription", "AXHelp", "AXEnabled"].contains(key)
+                    ? .noValue : .attributeUnsupported
+            }
+        }
+        precondition(inventory() == [1, 3])
+        precondition(inventory("AXRole", value: "AXMenuItem" as NSString) == [1, 2, 3])
+        for field in ["AXTitle", "AXDescription", "AXHelp", "AXValue", "AXIdentifier", "AXSubrole", "AXEnabled",
+                      "AXMenuItemCmdChar", "AXMenuItemCmdModifiers", "AXMenuItemCmdGlyph", "AXMenuItemCmdVirtualKey",
+                      "AXMenuItemMarkChar"] {
+            precondition(inventory(field, value: "present" as NSString) == nil)
+            precondition(inventory(field, status: .cannotComplete) == nil)
+        }
+        for status in [AXError.failure, .cannotComplete, .attributeUnsupported, .success] {
+            precondition(inventory("AXRole", status: status) == nil)
+            precondition(inventory("AXChildren", status: status) == nil)
+        }
+        precondition(inventory("AXChildren", status: .noValue) == nil)
+        precondition(inventory("AXChildren", value: "not an inventory" as NSString) == nil)
+        precondition(inventory("AXRole", status: .noValue, value: "AXMenu" as NSString) == nil)
+        precondition(inventory("late role", value: "AXMenuItem" as NSString) == nil)
+        precondition(inventory("AXMenuItemCmdChar", status: .noValue, value: "N" as NSString) == nil)
+        precondition(LogicProbeIdentity.children(inventory: false) { _ in .failure } == nil)
+    }
 
     static func actionTests() {
         let project = URL(fileURLWithPath: "/tmp/Our Fixture.logicx", isDirectory: true)

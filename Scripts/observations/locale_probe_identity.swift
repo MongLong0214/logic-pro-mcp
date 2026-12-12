@@ -67,6 +67,41 @@ struct LogicProbeIdentity: Equatable {
         }
     }
 
+    // An AX menu can contain an unnamed leaf with no role. It contributes
+    // neither a reading nor a command only if every relevant field is absent
+    // and the child inventory is explicitly empty. Never filter project UI.
+    static func menuEntries<Item>(
+        _ items: [Item], read: (Item, String, inout CFTypeRef?) -> AXError
+    ) -> [Item]? {
+        var result: [Item] = []
+        for item in items {
+            var role: CFTypeRef?
+            switch read(item, "AXRole", &role) {
+            case .success:
+                guard let name = role as? String, !name.isEmpty, name != "?" else { return nil }
+                result.append(item)
+            case .noValue:
+                guard role == nil else { return nil }
+                for field in ["AXTitle", "AXDescription", "AXHelp", "AXValue", "AXIdentifier",
+                              "AXEnabled", "AXSubrole", "AXMenuItemCmdChar", "AXMenuItemCmdModifiers",
+                              "AXMenuItemCmdVirtualKey", "AXMenuItemCmdGlyph", "AXMenuItemMarkChar"] {
+                    var value: CFTypeRef?
+                    let status = read(item, field, &value)
+                    guard (status == .noValue || status == .attributeUnsupported), value == nil else { return nil }
+                }
+                let descendants = children(inventory: true) { read(item, "AXChildren", &$0) }
+                guard descendants?.isEmpty == true, read(item, "AXRole", &role) == .noValue,
+                      role == nil else { return nil }
+            default: return nil
+            }
+        }
+        return result
+    }
+
+    static func menuEntries(_ items: [AXUIElement]) -> [AXUIElement]? {
+        menuEntries(items) { AXUIElementCopyAttributeValue($0, $1 as CFString, &$2) }
+    }
+
     static func isSurface(_ role: String) -> Bool {
         ["AXWindow", "AXSheet", "AXMenu", "AXAlert", "AXDialog", "AXPopover"].contains(role)
     }
