@@ -244,6 +244,32 @@ class Capture(unittest.TestCase):
         receipt = json.loads(next(self.root.glob("audio_midi-*.json")).read_bytes())
         self.assertEqual(receipt["maximum_cost"], 0)
 
+    def test_identical_display_metadata_in_another_tab_is_not_a_cache_key(self):
+        self.assertEqual(suno_capture(self.provider, "tab", **self.source)["status"], "ok")
+        other = Browser(self.root)
+        other.zipped.write_bytes(archive([("0 Notes.wav", wave(waveform(74))),
+                                         ("1 Vocal Cuts.wav", wave(waveform(72))),
+                                         ("2 Empty.wav", wave(waveform()*0))]))
+        self.assertEqual(self.browser.snapshot(), other.snapshot())
+        result = suno_capture(self.provider, "tab", **dict(self.source, browser=other))
+        self.assertEqual(result.get("reason"), "reference_changed")
+        self.assertEqual(other.actions, [])
+        with self.assertRaisesRegex(Unavailable, "version_mismatch"):
+            export(self.provider, other, "tab", self.source["version"], self.source["roles"])
+
+    def test_stable_project_revision_survives_reconnection(self):
+        self.browser.data.update(project_id="arrangement", revision="one")
+        self.source["version"] = identity(self.browser.snapshot())
+        original = suno_capture(self.provider, "stable", **self.source)
+        self.assertEqual(original["status"], "ok")
+        other = Browser(self.root)
+        other.data.update(project_id="arrangement", revision="one")
+        self.assertEqual(suno_capture(self.provider, "stable", **dict(self.source, browser=other)), original)
+        other.data["revision"] = "two"
+        self.assertEqual(suno_capture(self.provider, "stable", **dict(self.source, browser=other))["status"],
+                         "unavailable")
+        self.assertFalse(other.actions)
+
     def test_studio_rendered_midi_voice_cut_silence_and_cache(self):
         self.source["instruments"] = {"lane-0": {"instrument": "keys", "harmonics": [1, .1]}}
         result = suno_capture(self.provider, "job", **self.source)

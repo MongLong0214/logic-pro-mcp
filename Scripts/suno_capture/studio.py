@@ -3,7 +3,8 @@ from datetime import datetime
 from pathlib import Path
 import re
 from urllib.parse import urlsplit
-from uuid import UUID
+from uuid import UUID, uuid4
+from weakref import WeakKeyDictionary
 
 from .media import Unavailable, copy_to_cache, file_hash, identity, require, stable_file, unpack_lanes
 
@@ -32,6 +33,21 @@ def snapshot(browser):
     return data
 
 
+_sessions = WeakKeyDictionary()
+
+
+def arrangement(browser, data):
+    project, revision = data.get("project_id"), data.get("revision")
+    if all(isinstance(value, str) and value.strip() for value in (project, revision)):
+        return identity(["revision", project, revision])
+    # With no durable revision the adapter lifetime is a single pinned tab.
+    # Never serialize an object address or reuse display metadata across tabs.
+    try:
+        return _sessions.setdefault(browser, uuid4().hex)
+    except TypeError:
+        raise Unavailable("version_mismatch") from None
+
+
 def song_id(href):
     parsed = urlsplit(href)
     require(parsed.scheme == "https" and parsed.netloc == "suno.com"
@@ -53,12 +69,14 @@ def export(provider, browser, job, expected, role_evidence):
     The same job can recover a notification or a finished download without
     clicking either export again. A second version requires a new job.
     """
-    require(job and identity(snapshot(browser)) == expected, "version_mismatch")
+    current = snapshot(browser)
+    require(job and identity(current) == expected, "version_mismatch")
+    binding = arrangement(browser, current)
     with provider.transaction("studio", job) as (state, commit):
         if not state:
-            state.update(version=expected, marks=[])
+            state.update(version=expected, arrangement=binding, marks=[])
             commit()
-        require(state["version"] == expected, "version_mismatch")
+        require(state["version"] == expected and state.get("arrangement") == binding, "version_mismatch")
 
         def observe():
             data = snapshot(browser)

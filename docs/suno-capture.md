@@ -26,7 +26,7 @@ result = suno_capture(provider, job_id, browser=tab, version=revision,
                       roles=observed_types, instruments=measured_models)
 ```
 
-The browser adapter exposes these operations.
+Bind a browser adapter instance to a single Studio tab for its lifetime. Supply stable `project_id` and `revision` strings from independent arrangement evidence when available. Without both, only that same adapter session can resume the job. The browser adapter exposes these operations.
 
 | Operation | Required observation |
 | --- | --- |
