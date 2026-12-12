@@ -364,8 +364,8 @@
     },
     {
       "operation": "project.bounce",
-      "reason": "unsupported_by_contract",
-      "detail": "registry availability .unsupported: the production contract answers a typed unsupported refusal; probing it with valid params is a later milestone (DESIGN 6a)"
+      "reason": "unknown_param_probe_only",
+      "detail": "only the unknown-parameter zero-write probe ran; a real bounce needs an output folder and the PCM contract parameters on a fixture project (#1695)"
     },
     {
       "operation": "project.cleanup_apply",

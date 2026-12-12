@@ -2253,6 +2253,10 @@ actor AccessibilityChannel: Channel {
                 return .error("Missing 'path' parameter for project.save_as")
             }
             return await AccessibilityChannel.saveAsViaAXDialog(path: path, runtime: runtime.logicRuntime)
+        case "project.bounce_pcm":
+            // #1695: the dispatcher's PCM contract, run by the dialog-driving helper.
+            let channelParams = params
+            return await Task.detached { ProjectBounce.runHelper(channelParams) }.value
         case "project.bounce":
             return await AccessibilityChannel.openBounceDialogViaMenu()
 

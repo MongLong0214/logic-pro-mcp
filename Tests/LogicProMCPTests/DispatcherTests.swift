@@ -3540,7 +3540,7 @@ func testEditDispatcherQuantizeCarriesTheExactValidAlias(_ input: String) async 
     }
 }
 
-@Test func testProjectDispatcherStandaloneBounceTerminatesWithoutConfirmationOrRouting() async throws {
+@Test func testProjectDispatcherStandaloneBounceWithoutTheContractIsRefusedBeforeLogic() async throws {
     let router = ChannelRouter()
     let accessibility = MockChannel(id: .accessibility)
     await router.register(accessibility)
@@ -3551,25 +3551,17 @@ func testEditDispatcherQuantizeCarriesTheExactValidAlias(_ input: String) async 
         router: router,
         cache: StateCache(),
         dialogPresent: {
-            Issue.record("standalone bounce must not inspect or mutate native UI")
+            Issue.record("a refused bounce must not inspect native UI")
             return true
         }
     )
 
     #expect(try #require(result.isError))
     let object = try #require(parseDispatcherObject(dispatcherText(result)))
-    #expect(object["error"] as? String == "unsupported_state")
+    #expect(object["error"] as? String == "invalid_params")
     #expect(object["operation"] as? String == "project.bounce")
-    #expect(object["failure_stage"] as? String == "standalone_bounce_unattended_unavailable")
-    #expect(object["automated_alternative"] as? String == "logic_project.export_run")
-    let verified = try #require(object["verified"] as? Bool)
-    let writeAttempted = try #require(object["write_attempted"] as? Bool)
-    let terminal = try #require(object["terminal"] as? Bool)
-    #expect(!verified)
-    #expect(!writeAttempted)
-    #expect(terminal)
-    #expect(object["human_intervention_requests"] as? Int == 0)
-    #expect(object["human_dependent_transitions"] as? Int == 0)
+    let fired = try #require(object["bounce_fired"] as? Bool)
+    #expect(!fired)
     #expect(await accessibility.executedOps.isEmpty)
 }
 
