@@ -1327,6 +1327,35 @@ func testSagaMatchingApprovedBeforeReachesItsActualParameterMutation(_ param: St
     #expect(fixture.sliderWriteCount.value == 1)
     let identity = obj["target_identity"] as? [String: Any]
     #expect(identity?["track_index"] as? Int == 9)
+    #expect(identity?["acquired_mixer_strip_index"] as? Int == 11)
+    #expect(identity?["strip_binding_source"] as? String == "ax_unique_track_and_strip_name")
+}
+
+@Test func testIssue862SameRelativeStripDoesNotSubstituteForTheReferencedInsert() async throws {
+    let fixture = LiveFixture(
+        track: 11, insert: 0, trackDisplayName: "Guitar B",
+        pluginSlotNamesByTrack: [3: [0: "Compressor"], 11: [0: "Compressor"]]
+    )
+    let builder = fixture.builder
+    builder.setAttribute(builder.element(1103), kAXDescriptionAttribute as String, "1개의 ‘Guitar A’ 트랙")
+    builder.setAttribute(builder.element(150_003), kAXValueAttribute as String, "Guitar A")
+    var params = thresholdParams(track: 11, insert: 0)
+    params["expected_track_name"] = "Guitar A"
+    params["expected_slot_read_status"] = "ok"
+    params["expected_plugin_identity"] = "logic.stock.effect.compressor"
+    let refusal = await runLive(fixture: fixture, params: params)
+    #expect(refusal["state"] as? String == "C")
+    #expect(!(try #require(refusal["write_attempted"] as? Bool)))
+    #expect(fixture.sliderWriteCount.value == 0)
+
+    params["expected_track_name"] = "Guitar B"
+    let result = await runLive(fixture: fixture, params: params)
+    let identity = try #require(result["target_identity"] as? [String: Any])
+    #expect(result["state"] as? String == "A")
+    #expect(identity["track_index"] as? Int == 11)
+    #expect(identity["acquired_mixer_strip_index"] as? Int == 11)
+    #expect(identity["insert"] as? Int == 0)
+    #expect(fixture.sliderWriteCount.value == 1)
 }
 
 @Test func testThresholdPercentAliasKeepsRawHalfPercentAndReportsRoundedDisplay() async {

@@ -3103,7 +3103,7 @@ extension AccessibilityChannel {
         pluginWindowOpener: PluginWindowOpener,
         pluginPopupMenuCleaner: PluginPopupMenuCleaner
     ) async -> ChannelResult {
-        let identity = resolvedIdentity(track: track, insert: insert, pluginID: pluginID)
+        let requestedIdentity = resolvedIdentity(track: track, insert: insert, pluginID: pluginID)
         // Read metadata selects its plane without borrowing write qualification.
         let controlsViewCheckbox = access.isRead ? readsControlsCheckbox
             : writeMethod == "ax_controls_view_checkbox_press"
@@ -3146,7 +3146,7 @@ extension AccessibilityChannel {
                     error: .unsupportedParamReadback,
                     extras: [
                         "operation": operation,
-                        "target_identity": identity,
+                        "target_identity": requestedIdentity,
                         "param": paramAlias,
                         "what_was_attempted": "resolve the AX control matcher for \(pluginID).\(paramAlias)",
                         "what_was_observed": "parameter declares no AX description matcher",
@@ -3166,7 +3166,7 @@ extension AccessibilityChannel {
                 error: .unsupportedParamReadback,
                 extras: [
                     "operation": operation,
-                    "target_identity": identity,
+                    "target_identity": requestedIdentity,
                     "param": paramAlias,
                     "what_was_attempted": "resolve the Controls-view AXRow label for \(pluginID).\(paramAlias)",
                     "what_was_observed": "parameter declares no measured Controls-view row label",
@@ -3186,17 +3186,24 @@ extension AccessibilityChannel {
         let mixerLookup = AXLogicProElements.mixerAreaLookup(runtime: runtime)
         guard let mixer = mixerLookup.mixer else {
             return .error(incompleteInventoryStateC(
-                operation, identity,
+                operation, requestedIdentity,
                 mixerLookup.childrenUnread ? "the mixer's children did not read" : "mixer area was not locatable"
             ))
         }
         guard let target = AXPluginTrackBinding.resolve(track: track, mixer: mixer, runtime: runtime) else {
-            return .error(incompleteInventoryStateC(operation, identity,
+            return .error(incompleteInventoryStateC(operation, requestedIdentity,
                 pluginTrackBindingFailureDetail(mixer: mixer, runtime: runtime)))
         }
         if let refusal = pluginReferenceBindingGuard(
-            params: referenceParams, target: target, operation: operation, identity: identity
+            params: referenceParams, target: target, operation: operation, identity: requestedIdentity
         ) { return refusal }
+
+        // This index describes the AX join at acquisition. The retained strip
+        // may move during selection, so never use the ordinal to reacquire it.
+        let identity = requestedIdentity.merging([
+            "acquired_mixer_strip_index": target.mixerStripIndex,
+            "strip_binding_source": "ax_unique_track_and_strip_name",
+        ]) { _, observed in observed }
 
         // Step 6 — track verified select. Drive the AX-native selection ladder,
         // then confirm the target header reads back as selected (a write that the
