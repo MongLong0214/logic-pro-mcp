@@ -702,12 +702,38 @@ private final class ReadsAfterValueWrite: @unchecked Sendable {
     }
 }
 
+/// After the first nudge only, show transient readings while the real
+/// slider stays at its starting point. Later nudges move it normally.
+private final class FirstNudgeReadback: @unchecked Sendable {
+    private let lock = NSLock()
+    private var armed = false
+    private var values: [Double?]
+
+    init(_ values: [Double?]) { self.values = values }
+
+    func interceptNudge() -> Bool {
+        lock.withLock {
+            guard !armed else { return false }
+            armed = true
+            return true
+        }
+    }
+
+    func read() -> AnyObject?? {
+        lock.withLock {
+            guard armed, !values.isEmpty else { return nil }
+            return .some(values.removeFirst().map { NSNumber(value: $0) })
+        }
+    }
+}
+
 private func nudgeResponsiveLogicRuntime(
     _ builder: FakeAXRuntimeBuilder,
     app: AXUIElement,
     dropEveryNthSliderRead: Int = 0,
     valueWrites: FakeSliderValueWrite = .oneRawTowardWritten,
-    sliderReadsFailAfterValueWrite: Bool = false
+    sliderReadsFailAfterValueWrite: Bool = false,
+    transient: FirstNudgeReadback? = nil
 ) -> AXLogicProElements.Runtime {
     let dropper = ReadDropper(every: dropEveryNthSliderRead)
     let afterWrite = ReadsAfterValueWrite()
@@ -717,11 +743,12 @@ private func nudgeResponsiveLogicRuntime(
                       == (kAXSliderRole as String) else { return AnyObject??.none }
             // `.some(nil)` is "handled, and the answer is nil" — an AX read that failed, not an
             // element without a value.
+            if let scripted = transient?.read() { return .some(scripted) }
             if sliderReadsFailAfterValueWrite, afterWrite.shouldFail() { return .some(nil) }
             return dropper.shouldDrop() ? .some(nil) : AnyObject??.none
     }
     let dropReads: (@Sendable (AXUIElement, String) -> AnyObject??)? =
-        dropEveryNthSliderRead == 0 && !sliderReadsFailAfterValueWrite ? nil : handler
+        dropEveryNthSliderRead == 0 && !sliderReadsFailAfterValueWrite && transient == nil ? nil : handler
     return builder.makeLogicRuntime(
         appElement: app,
         attributeValueHandler: dropReads,
@@ -750,6 +777,7 @@ private func nudgeResponsiveLogicRuntime(
             let delta: Double = (action == (kAXIncrementAction as String)) ? 10
                 : ((action == (kAXDecrementAction as String)) ? -10 : 0)
             guard delta != 0, let cur = number(kAXValueAttribute as String) else { return true }
+            if transient?.interceptNudge() == true { return true }
             let lo = number(kAXMinValueAttribute as String) ?? -1e9
             let hi = number(kAXMaxValueAttribute as String) ?? 1e9
             builder.setAttribute(element, kAXValueAttribute as String, Swift.min(Swift.max(cur + delta, lo), hi))
@@ -5602,6 +5630,68 @@ func testMixerVolumeAvoidsAnExtraDetentAndReversal(
     #expect(headerRaw(builder, controls.pan) == 64)
     #expect(receipt["nudge_steps"] as? Int == nudges)
     #expect(receipt["fine_steps"] as? Int == fine)
+}
+
+@Test(arguments: ["dropped", "moving", "delayed", "contradicted"])
+func testIssue1606FirstNudgeMustSettleBeforeSkippingCoarseMovement(_ sample: String) async throws {
+    let values: [Double?]
+    switch sample {
+    case "dropped": values = [102, nil, nil, nil, nil]
+    case "moving": values = (103...115).map { Double($0) } + [102]
+    case "delayed": values = Array(repeating: 112, count: 14) + [102]
+    default: values = [102, 102] // The fresh fine-phase read returns 112.
+    }
+    let builder = FakeAXRuntimeBuilder()
+    let app = builder.element(1_606_510)
+    let window = builder.element(1_606_511)
+    builder.setAttribute(app, kAXMainWindowAttribute as String, window)
+    let controls = attachTrackHeaderRail(
+        builder, window: window, siblings: [], baseID: 1_606_520,
+        volume: (value: 112, min: 0, max: 233),
+        pan: (value: 64, min: 0, max: 127)
+    )
+    let runtime = nudgeResponsiveLogicRuntime(builder, app: app, transient: FirstNudgeReadback(values))
+    let channel = makeAXBackedAccessibilityChannel(builder: builder, app: app, logicRuntime: runtime)
+    let result = await channel.execute(
+        operation: "mixer.set_volume", params: ["index": "0", "value": "0.5"]
+    )
+    let receipt = decodeAccessibilityJSON(result.message)
+    #expect(receipt["state"] as? String == "A")
+    #expect(try #require(receipt["reached_exact"] as? Bool))
+    #expect(receipt["fine_steps"] as? Int == 4)
+    #expect(headerRaw(builder, controls.volume) == 98)
+}
+
+@Test(arguments: ["creation", "interruption", "early", "elapsed"])
+func testIssue1606FaderWaitHonorsTheMonotonicDeadline(_ mode: String) {
+    var now: UInt64 = 13
+    var waits: [UInt32] = []
+    var attempted = false
+    MixerSettle.waitForFaderSample(
+        2_000, now: { now },
+        makeQueue: { mode == "creation" ? -1 : kqueue() },
+        timer: { _, _ in
+            attempted = true
+            now += mode == "elapsed" ? 2_000_000 : 500_001
+            return mode == "early" || mode == "elapsed"
+        },
+        fallback: { requested in
+            waits.append(requested)
+            // First fallback sleep is interrupted after only 250 microseconds.
+            now += waits.count == 1 ? 250_000 : UInt64(requested) * 1_000
+        }
+    )
+    if mode == "creation" {
+        #expect(!attempted)
+    } else {
+        #expect(attempted)
+    }
+    #expect(now >= 2_000_013)
+    switch mode {
+    case "creation": #expect(waits == [2_000, 1_750])
+    case "elapsed": #expect(waits.isEmpty)
+    default: #expect(waits == [1_500, 1_250])
+    }
 }
 
 @Test func testMixerWriteLandsExactlyBetweenDetents() async throws {

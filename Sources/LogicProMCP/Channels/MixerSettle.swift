@@ -5,10 +5,29 @@ enum MixerSettle {
     /// A 2 ms usleep between fader samples can be coalesced to about 9 ms.
     /// Use a one-shot timer for only these short waits. The readback still
     /// needs the full interval even if the timer cannot be armed or is interrupted.
-    static func waitForFaderSample(_ microseconds: UInt32) {
-        let queue = kqueue()
-        guard queue >= 0 else { usleep(microseconds); return }
-        defer { close(queue) }
+    static func waitForFaderSample(
+        _ microseconds: UInt32,
+        now: () -> UInt64 = { DispatchTime.now().uptimeNanoseconds },
+        makeQueue: () -> Int32 = { kqueue() },
+        timer: (Int32, UInt32) -> Bool = waitOnce,
+        fallback: (UInt32) -> Void = { usleep($0) }
+    ) {
+        let deadline = now() + UInt64(microseconds) * 1_000
+        let queue = makeQueue()
+        if queue >= 0 {
+            defer { close(queue) }
+            if timer(queue, microseconds), now() >= deadline { return }
+        }
+        // Both kevent and the fallback sleep can return early. Only time
+        // actually elapsed on the monotonic clock counts toward this sample.
+        while true {
+            let current = now()
+            guard current < deadline else { return }
+            fallback(UInt32((deadline - current + 999) / 1_000))
+        }
+    }
+
+    private static func waitOnce(_ queue: Int32, _ microseconds: UInt32) -> Bool {
         var timer = kevent64_s()
         timer.filter = Int16(EVFILT_TIMER)
         timer.flags = UInt16(EV_ADD | EV_ONESHOT)
@@ -16,11 +35,8 @@ enum MixerSettle {
         timer.data = Int64(microseconds)
         var event = kevent64_s()
         var timeout = timespec(tv_sec: 0, tv_nsec: 25_000_000)
-        guard kevent64(queue, &timer, 1, &event, 1, 0, &timeout) == 1,
-              event.filter == timer.filter, event.flags & UInt16(EV_ERROR) == 0 else {
-            usleep(microseconds)
-            return
-        }
+        return kevent64(queue, &timer, 1, &event, 1, 0, &timeout) == 1
+            && event.filter == timer.filter && event.flags & UInt16(EV_ERROR) == 0
     }
 
     /// Read `read()` now; while it still equals `previous`, wait `step` and read again, for at most
@@ -37,6 +53,18 @@ enum MixerSettle {
         sleep: (UInt32) -> Void = { usleep($0) },
         read: () -> Double?
     ) -> Double? {
+        sample(after: previous, step: step, bound: bound, sleep: sleep, read: read).value
+    }
+
+    /// A last observation is useful to the ordinary nudge loop. Only two
+    /// equal samples of a changed value establish a measured step.
+    static func sample(
+        after previous: Double?,
+        step: UInt32 = 2_000,
+        bound: UInt32 = 25_000,
+        sleep: (UInt32) -> Void,
+        read: () -> Double?
+    ) -> (value: Double?, confirmedMovement: Bool) {
         var waited: UInt32 = 0
         var latest = read()
         while let value = latest, value == previous, waited < bound {
@@ -44,14 +72,14 @@ enum MixerSettle {
             waited += step
             latest = read()
         }
-        guard var candidate = latest, candidate != previous else { return latest }
+        guard var candidate = latest, candidate != previous else { return (latest, false) }
         while true {
             sleep(step)
             waited += step
-            guard let next = read() else { return candidate }
-            if next == candidate { return next }
+            guard let next = read() else { return (candidate, false) }
+            if next == candidate { return (next, true) }
             candidate = next
-            if waited >= bound { return candidate }
+            if waited >= bound { return (candidate, false) }
         }
     }
 }

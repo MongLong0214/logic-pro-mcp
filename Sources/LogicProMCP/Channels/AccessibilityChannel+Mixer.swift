@@ -674,6 +674,7 @@ extension AccessibilityChannel {
         }
 
         let startRaw = readSlider()
+        var firstFineRead: Double?
         var current = startRaw
         var steps = 0
         var stagnant = 0
@@ -684,7 +685,8 @@ extension AccessibilityChannel {
             guard controlIsCurrent() else { break }
             _ = AXHelpers.performAction(slider, goingUp ? kAXIncrementAction : kAXDecrementAction, runtime: runtime.ax)
             steps += 1
-            guard var next = settledValue(after: cur) else { break }
+            let movement = MixerSettle.sample(after: cur, sleep: sampleWait, read: readSlider)
+            guard var next = movement.value else { break }
             if next == cur {
                 usleep(150_000)
                 next = readSlider() ?? next
@@ -703,10 +705,20 @@ extension AccessibilityChannel {
             // and need reversing if the current position is already nearer.
             // Keep the normal crossing logic for a step that could hit a rail.
             let step = Double(detentRawStep)
-            if headerVolume, next - cur == (goingUp ? step : -step),
+            if headerVolume, movement.confirmedMovement,
+               next - cur == (goingUp ? step : -step),
                abs(next - targetRaw) < step / 2,
-               (goingUp ? range.max - next : next - range.min) >= step {
-                break
+               (goingUp ? range.max - next : next - range.min) >= step,
+               let fresh = readSlider() {
+                // Take the fine phase's first read before giving up the
+                // coarse budget. If it disagrees, resume from that position.
+                if fresh == next {
+                    firstFineRead = fresh
+                    break
+                }
+                current = fresh
+                stagnant = 0
+                continue
             }
             if next == cur { stagnant += 1; if stagnant >= 2 { break } } else { stagnant = 0 }
             current = next
@@ -720,7 +732,9 @@ extension AccessibilityChannel {
         var lastFineWriteFrom: Double?
         var fineWriteReadMovingAway = false
         let maxFineSteps = detentRawStep
-        while rawUnitRange, fineSteps < maxFineSteps, let cur = readSlider(), cur.rounded() != targetRaw.rounded() {
+        while rawUnitRange, fineSteps < maxFineSteps,
+              let cur = firstFineRead ?? readSlider(), cur.rounded() != targetRaw.rounded() {
+            firstFineRead = nil
             guard controlIsCurrent() else { break }
             guard AXHelpers.setAttribute(
                 slider, kAXValueAttribute as String, NSNumber(value: targetRaw), runtime: runtime.ax
