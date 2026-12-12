@@ -1,4 +1,7 @@
 """Read synthetic SMFs and simulate the Logic driver without opening a DAW."""
+import contextlib
+import io
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -71,3 +74,71 @@ class DriverTests(unittest.TestCase):
         job.value = lambda element, attr: element if attr == "Description" else 0
         with self.assertRaisesRegex(RuntimeError, "generated regions"):
             job.lanes()
+
+    def test_failure_between_projects_cannot_skip_output_restoration(self):
+        job = self.job
+        job.settings = Mock()
+        job.new_project = Mock()
+        job.open_project = Mock(side_effect=RuntimeError("reopening failed"))
+        job.bounce_defaults = {"295": "original", "710": "original"}
+        job.project_front = Mock(return_value=False)
+        with self.assertRaises(RuntimeError):
+            job.run()
+        self.assertGreaterEqual(job.open_project.call_count, 2)
+        report = json.loads((self.root / "cleanup.json").read_text())
+        self.assertIn("bounce_defaults", report["residual"])
+
+    def test_failed_driver_never_announces_evidence(self):
+        def claim(*args):
+            return contextlib.nullcontext(True)
+        output = io.StringIO()
+        self.job.run = Mock(side_effect=RuntimeError("restoration failed"))
+        with (patch.object(live.exclusive, "claim", claim),
+              patch.object(live, "Qualification", return_value=self.job),
+              patch.object(sys, "argv", ["fixture", "--output-root", str(self.root)]),
+              contextlib.redirect_stdout(output), self.assertRaises(RuntimeError)):
+            live.main()
+        self.assertNotIn("LOGIC_SCORE_E2E_DIR=", output.getvalue())
+        self.assertEqual(list(self.root.rglob("complete.json")), [])
+
+    def test_verify_output_in_a_second_dialog_before_forgetting_defaults(self):
+        job = self.job
+        job.last_stage = "timing"
+        job.bounce_defaults = {"295": "initial", "710": "initial"}
+        job.bounce = Mock()
+        job.bounce_dialog = Mock(return_value="new dialog")
+        job.configure = Mock(side_effect=RuntimeError("readback mismatch"))
+        job.cancel_bounce = Mock()
+        with self.assertRaisesRegex(RuntimeError, "readback mismatch"):
+            job.restore_output()
+        job.configure.assert_called_once_with("new dialog", verify=True)
+        job.cancel_bounce.assert_called_once_with("new dialog")
+        self.assertTrue(job.bounce_defaults)
+        job.configure.side_effect = None
+        job.restore_output()
+        self.assertFalse(job.bounce_defaults)
+
+    def test_policy_readback_failure_blocks_receipt(self):
+        job = self.job
+        job.policy = "initial"
+        job.settings = Mock(side_effect=[None, RuntimeError("changed")])
+        with self.assertRaisesRegex(RuntimeError, "project_policy"):
+            job.cleanup()
+        job.settings.assert_called_with(verify=True)
+        with self.assertRaisesRegex(RuntimeError, "unverified cleanup"):
+            live.seal(self.root)
+        self.assertFalse((self.root / "complete.json").exists())
+
+    def test_recovered_output_does_not_hide_original_failure(self):
+        job = self.job
+        job.settings = Mock()
+        job.new_project = Mock()
+        job.open_project = Mock(side_effect=[RuntimeError("reopen"), None])
+        job.project_front = Mock(return_value=True)
+        job.bounce_defaults = {"295": "initial", "710": "initial"}
+        job.restore_output = Mock(side_effect=job.bounce_defaults.clear)
+        with self.assertRaisesRegex(RuntimeError, "reopen"):
+            job.run()
+        job.restore_output.assert_called_once_with()
+        self.assertEqual(json.loads((self.root / "cleanup.json").read_text())["residual"], [])
+        self.assertFalse((self.root / "complete.json").exists())

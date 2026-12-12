@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import time
 import unicodedata
@@ -260,7 +261,7 @@ class Qualification(Host):
         self.document = None
         super().__init__()
 
-    def settings(self, restore=False):
+    def settings(self, restore=False, verify=False):
         self.menu("Logic Pro", "설정", "일반…")
         w = self.dialog(title="설정")
         try:
@@ -270,7 +271,9 @@ class Qualification(Host):
             control = self.one(w, "PopUpButton", ident="_NS:844")
             actual = self.value(control, "Value")
             check(isinstance(actual, str) and actual, "project policy")
-            if restore:
+            if verify:
+                check(actual == self.policy, "project policy not restored")
+            elif restore:
                 check(actual in (self.keep, self.policy), "project setting changed externally")
                 if actual == self.keep:
                     self.popup(w, control, self.policy)
@@ -367,6 +370,10 @@ class Qualification(Host):
     def close_project(self, clean_only=False):
         w = self.tracks()
         check(self.project_front(), "only close the generated project")
+        # Never carry changed defaults through the gap between projects.
+        if self.bounce_defaults:
+            self.restore_output()
+            w = self.tracks()
         if clean_only:
             check(self.saved(w), "unexpected edits")
         self.menu("파일", "프로젝트 닫기", window=w)
@@ -439,7 +446,7 @@ class Qualification(Host):
         check(all(self.value(region, "Selected") for _, region in self.lanes().values()), "bounce selection")
 
 
-    def configure(self, dialog, restore):
+    def configure(self, dialog, restore=False, verify=False):
         def control(role, code):
             return self.one(dialog, role, ident="_NS:" + code)
 
@@ -464,10 +471,17 @@ class Qualification(Host):
             check(self.value(control("PopUpButton", key), "Value") == expected, "PCM setting " + key)
         settings = {"295": "오프라인", "710": "끔"}
         actual = {key: self.value(control("PopUpButton", key), "Value") for key in settings}
+        if verify:
+            check(actual == self.bounce_defaults, "bounce defaults not restored")
+            return
         if not self.bounce_defaults:
-            check(all(isinstance(v, str) and v for v in actual.values()), "bounce defaults")
+            check(not restore and all(isinstance(v, str) and v for v in actual.values()), "bounce defaults")
+            initial = self.root / "initial-output.json"
+            if initial.exists():
+                check(actual == json.loads(initial.read_text()), "bounce defaults changed between projects")
+            else:
+                initial.write_text(json.dumps(actual))
             self.bounce_defaults = actual
-            (self.root / "initial-output.json").write_text(json.dumps(actual))
         desired = self.bounce_defaults if restore else settings
         for key, target in desired.items():
             check(actual[key] in (self.bounce_defaults[key], settings[key]), "external setting change")
@@ -475,13 +489,37 @@ class Qualification(Host):
         for key, target in desired.items():
             check(self.value(control("PopUpButton", key), "Value") == target, "bounce readback")
 
-    def bounce(self, label, restore=False):
-        path = self.root / (label + ".wav")
+    def bounce_dialog(self):
         self.select_all()
         self.menu("파일", "바운스", "프로젝트 또는 섹션…", window=self.tracks())
         dialog = self.dialog("_NS:1217")
         time.sleep(0.3)
-        self.configure(dialog, restore)
+        return dialog
+
+    def cancel_bounce(self, dialog):
+        self.current(dialog)
+        self.press(self.one(dialog, "Button", "취소"))
+        wait(self.project_front, "bounce dialog closed")
+
+    def restore_output(self):
+        # Logic persists these controls when it renders. Verify in a fresh
+        # dialog, without writing either value during the independent check.
+        self.bounce("restore-" + self.last_stage, restore=True)
+        dialog = self.bounce_dialog()
+        try:
+            self.configure(dialog, verify=True)
+        finally:
+            self.cancel_bounce(dialog)
+        self.bounce_defaults.clear()
+
+    def bounce(self, label, restore=False):
+        path = self.root / (label + ".wav")
+        dialog = self.bounce_dialog()
+        try:
+            self.configure(dialog, restore)
+        except BaseException:
+            self.cancel_bounce(dialog)
+            raise
         self.current(dialog)
         self.press(self.one(dialog, "Button", "확인"))
         self.panel(path, "바운스")
@@ -495,10 +533,9 @@ class Qualification(Host):
         check(meta.channels == 2 and meta.samplerate == 44100 and meta.subtype == "PCM_24"
               and meta.frames == 338688 and size == path.stat().st_size, "render format and length")
         print(label, meta.frames, sha256(path.read_bytes()).hexdigest(), flush=True)
-        if restore:
-            self.bounce_defaults.clear()
 
     def triplet(self, stage):
+        self.last_stage = stage
         try:
             for output in ["mix", "lead", "bass"]:
                 self.mute("lead", output == "bass" or stage == "mute")
@@ -647,14 +684,60 @@ class Qualification(Host):
                 self.export(change)
                 self.triplet(change)
         finally:
+            self.cleanup()
+
+    def cleanup(self):
+        residual = []
+        failures = {}
+
+        def attempt(name, operation):
             try:
-                if self.owned and self.project_front():
-                    if self.bounce_defaults:
-                        self.bounce("restore", restore=True)
-                    self.close_project()
-            finally:
-                if self.policy and self.policy != self.keep:
-                    self.settings(restore=True)
+                operation()
+            except Exception as error:
+                failures[name] = type(error).__name__
+                residual.append(name)
+
+        def restore_output():
+            # Recovery may reopen only this run's saved package.
+            if self.owned is None:
+                self.open_project()
+            check(self.project_front(), "generated project unavailable")
+            self.restore_output()
+
+        def restore_policy():
+            self.settings(restore=True)
+            self.settings(verify=True)
+
+        if self.bounce_defaults:
+            attempt("bounce_defaults", restore_output)
+        if self.owned is not None:
+            if self.bounce_defaults:
+                residual.append("generated_project")
+            else:
+                attempt("generated_project", self.close_project)
+        if self.policy:
+            attempt("project_policy", restore_policy)
+        state = {"residual": residual, "failures": failures}
+        report = json.dumps(state, sort_keys=True)
+        print("cleanup", report, file=sys.stderr, flush=True)
+        (self.root / "cleanup.json").write_text(report)
+        check(not residual, "unverified cleanup: " + ", ".join(residual))
+
+
+def seal(root):
+    # Only a completed run with the AX session closed and lock released qualifies.
+    cleanup = json.loads((root / "cleanup.json").read_text())
+    check(cleanup == {"residual": [], "failures": {}}, "unverified cleanup")
+    files = ["cleanup.json", "initial-output.json", "initial-policy.json",
+             "saved.mid", root.name + ".mid"]
+    for stage in ("first", "repeat", "pitch", "timing", "velocity", "instrument", "mute"):
+        if stage != "repeat":
+            files.append(stage + ".mid")
+        files.extend(f"{stage}-{part}.wav" for part in ("mix", "lead", "bass"))
+    hashes = {name: sha256((root / name).read_bytes()).hexdigest() for name in files}
+    temporary = root / "pending.json"
+    temporary.write_text(json.dumps(hashes, sort_keys=True))
+    temporary.rename(root / "complete.json")
 
 
 def main():
@@ -662,7 +745,6 @@ def main():
     parser.add_argument("--output-root", type=Path, required=True)
     args = parser.parse_args()
     root = Path(tempfile.mkdtemp(dir=args.output_root.resolve(strict=True), prefix="ScoreQA-"))
-    print("LOGIC_SCORE_E2E_DIR=" + str(root), flush=True)
     record = {}
     with exclusive.claim("score measurement", 15, record) as acquired:
         check(acquired, record.get("refused"))
@@ -671,6 +753,9 @@ def main():
             fixture.run()
         finally:
             fixture.ax.close()
+    check(record.get("release", {}).get("released"), "live lock release unverified")
+    seal(root)
+    print("LOGIC_SCORE_E2E_DIR=" + str(root), flush=True)
 
 
 if __name__ == "__main__":
