@@ -227,6 +227,49 @@ private func measuredPrincipal(path: String, isSelf: Bool = true) throws -> TCCR
 
 // MARK: - --check-permissions / logic_system permissions summary
 
+@Test func test1655ReleaseAndUnrelatedCellarDoNotImplyHomebrew() throws {
+    for path in ["/usr/local/bin/LogicProMCP", "/opt/homebrew/bin/LogicProMCP",
+                 "/tmp/Cellar/logic-pro-mcp/1/bin/LogicProMCP",
+                 "/usr/local/Cellar/another-formula/1/bin/LogicProMCP"] {
+        let principal = try measuredPrincipal(path: path)
+        #expect(principal.label == "LogicProMCP (other install)")
+        #expect(!principal.summaryLine.contains("Homebrew upgrade"))
+    }
+}
+
+@Test func test1655UpgradeScopeIsIndependentOfDisplayLabel() throws {
+    let principal = try #require(TCCResponsibility.principal(
+        selfPID: 10, responsiblePID: { _ in 10 },
+        pathForPID: { _ in "/usr/local/Cellar/logic-pro-mcp/1/bin/LogicProMCP" },
+        labelForPath: { _ in "LogicProMCP" }
+    ))
+    #expect(principal.summaryLine.contains("Homebrew upgrade"))
+}
+
+@Test func test1655HomebrewUpgradeScopeFollowsTheMeasuredPrincipal() throws {
+    for granted in [false, true] {
+        var checked = PermissionChecker.PermissionStatus(
+            accessibility: granted, automationLogicPro: granted,
+            systemEventsAutomation: .granted, postEventAccess: granted
+        )
+        checked.principal = try measuredPrincipal(path: cellarBinary)
+        let result = SystemDispatcher.permissionsResult(checked)
+        guard case .object(let fields) = try #require(result.structuredContent) else {
+            Issue.record("Missing permission report")
+            return
+        }
+        let summary = try #require(fields["summary"]?.stringValue)
+        #expect(summary.contains("A Homebrew upgrade can change the executable path"))
+        #expect(!summary.contains("Cellar"))
+        #expect(fields["all_granted"] == .bool(granted))
+        for principal in [try measuredPrincipal(path: cellarBinary, isSelf: false),
+                          try measuredPrincipal(path: privateHomeBinary), nil] {
+            checked.principal = principal
+            #expect(!checked.summary.contains("Homebrew upgrade"))
+        }
+    }
+}
+
 @Test func test1596CheckNamesOwnBinaryAsPrincipalWithoutRequestingSetup() {
     let runtime = PermissionChecker.Runtime(
         checkAccessibility: { _ in false },

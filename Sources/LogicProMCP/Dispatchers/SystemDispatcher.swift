@@ -260,7 +260,10 @@ struct SystemDispatcher: OperationTraceDispatching {
             // Logic-Pro automation line from hiding a denied System Events target.
             let automationSystemEvents: Bool
             let automationSystemEventsStatus: String
-            let postEventAccess: Bool   // T5: CGPreflightPostEventAccess() — required for CGEvent.post
+            let postEventAccess: Bool
+            let tccPrincipal: String?
+            let tccPrincipalIsSelf: Bool?
+            let tccPrincipalSummary: String?
 
             enum CodingKeys: String, CodingKey {
                 case accessibility
@@ -272,6 +275,9 @@ struct SystemDispatcher: OperationTraceDispatching {
                 case automationSystemEvents = "automation_system_events"
                 case automationSystemEventsStatus = "automation_system_events_status"
                 case postEventAccess = "post_event_access"
+                case tccPrincipal = "tcc_principal"
+                case tccPrincipalIsSelf = "tcc_principal_is_self"
+                case tccPrincipalSummary = "tcc_principal_summary"
             }
         }
 
@@ -443,6 +449,7 @@ struct SystemDispatcher: OperationTraceDispatching {
         mutationGate: LogicMutationGate? = nil,
         sagaAfterJournalBegin: (@Sendable () async -> Void)? = nil,
         sagaRefreshAfterWrite: (@Sendable () async -> Void)? = nil,
+        healthPermissions: @Sendable () -> PermissionChecker.PermissionStatus = { PermissionChecker.check() },
         logicHealthObservation: @Sendable () -> LogicHealthObservation = {
             productionLogicHealthObservation()
         },
@@ -580,7 +587,7 @@ struct SystemDispatcher: OperationTraceDispatching {
                 )
             }
             let snap = await cache.snapshot()
-            let permissions = PermissionChecker.check()
+            let permissions = healthPermissions()
             let process = ProcessUtils.currentProcessMetrics()
             // Single source of truth shared with `project.is_running` so the
             // two signals can never disagree. AppleScript availability is
@@ -642,7 +649,10 @@ struct SystemDispatcher: OperationTraceDispatching {
                     automationVerifiable: permissions.automationVerifiable,
                     automationSystemEvents: permissions.automationSystemEvents,
                     automationSystemEventsStatus: permissions.systemEventsAutomationState.rawValue,
-                    postEventAccess: CGPreflightPostEventAccess()
+                    postEventAccess: permissions.postEventAccess,
+                    tccPrincipal: permissions.principal?.displayName,
+                    tccPrincipalIsSelf: permissions.principal?.isSelf,
+                    tccPrincipalSummary: permissions.principal?.summaryLine
                 ),
                 process: .init(
                     memoryMb: Double(String(format: "%.1f", process.memoryMB)) ?? process.memoryMB,

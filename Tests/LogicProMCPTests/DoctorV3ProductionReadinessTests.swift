@@ -53,6 +53,7 @@ private func doctorV3Runtime(
         },
         readClaudeRegistration: readClaudeRegistration ?? { registration }
     )
+    runtime.runningExecutableIdentity = resolvedExecutablePath.map(SetupDoctor.Runtime.resolvedPath)
     runtime.logicApps = logicApps
     runtime.shareDirProbe = { .complete(path: "/opt/homebrew/share/logic-pro-mcp", source: "brew_pkgshare") }
     runtime.readClaudeDesktopRegistration = { .registered(command: "/Applications/Claude.app/Contents/MacOS/Claude") }
@@ -146,6 +147,146 @@ private func doctorV3Check(_ report: SetupDoctor.Report, _ id: String) throws ->
     let indeterminate = try #require(check.evidence["indeterminate"])
     #expect(indeterminate.contains("/opt/homebrew/bin/LogicProMCP"))
     #expect(check.summary == "Canonical LogicProMCP binary inventory found no stale installed binary.")
+}
+
+@Test func test1655RegisteredAliasOfRunningBinaryAllowsIndeterminateVersion() throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+    try fm.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: root) }
+    let target = root.appendingPathComponent("LogicProMCP")
+    let alias = root.appendingPathComponent("registered")
+    try Data().write(to: target)
+    try fm.createSymbolicLink(at: alias, withDestinationURL: target)
+    let runtime = doctorV3Runtime(
+        resolvedExecutablePath: target.path,
+        registration: .registered(command: alias.path),
+        regular: { $0 == alias.path || $0 == target.path },
+        commandHandler: { _, _ in nil }
+    )
+    let check = try doctorV3Check(doctorV3Report(runtime), "install.binary_inventory")
+    #expect(check.evidence["indeterminate"] == SetupDoctor.homeRelativePath(alias.path))
+    #expect(check.status == .pass)
+}
+
+@Test(arguments: ["/opt/homebrew", "/usr/local"])
+func test1655InventoryDeduplicatesHomebrewLinksAndKeepsStaleInstall(prefix: String) throws {
+    let binary = "\(prefix)/bin/LogicProMCP"
+    let registered = "\(prefix)/opt/logic-pro-mcp/bin/LogicProMCP"
+    let running = "\(prefix)/Cellar/logic-pro-mcp/1/bin/LogicProMCP"
+    let other = prefix == "/usr/local" ? "/opt/homebrew/bin/LogicProMCP" : "/usr/local/bin/LogicProMCP"
+    for hasStale in [false, true] {
+        var scans: [String] = []
+        var runtime = doctorV3Runtime(
+            resolvedExecutablePath: running,
+            registration: .registered(command: registered),
+            regular: { $0 == binary || $0 == registered || (hasStale && $0 == other) },
+            commandHandler: { cmd, args in
+                guard cmd == "/usr/bin/strings", let path = args.last else { return nil }
+                scans.append(path)
+                let versions = path == other ? "3.5.0\n" : "\(ServerConfig.serverVersion)\n3.40.1\n"
+                return .init(exitCode: 0, stdout: versions, stderr: "")
+            }
+        )
+        runtime.executableIdentity = { path in
+            path == binary || path == registered ? running : path
+        }
+        let check = try doctorV3Check(doctorV3Report(runtime), "install.binary_inventory")
+        #expect(check.status == (hasStale ? .warn : .pass))
+        #expect(check.evidence["stale"] == (hasStale ? "true" : nil))
+        let indeterminate = try #require(check.evidence["indeterminate"])
+        #expect(indeterminate.contains(binary))
+        #expect(!indeterminate.contains(registered))
+        #expect(scans.filter { $0 == binary || $0 == registered }.count == 1)
+        #expect(scans.filter { $0 == other }.count == (hasStale ? 1 : 0))
+    }
+}
+
+// Both public links can move together while the process that started through opt keeps running.
+@Test func test1655RetargetedLaunchAliasesStillWarnAboutAnUpgrade() throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+    try fm.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: root) }
+    let first = root.appendingPathComponent("A"), next = root.appendingPathComponent("B")
+    let opt = root.appendingPathComponent("opt"), bin = root.appendingPathComponent("bin")
+    try Data().write(to: first)
+    try Data().write(to: next)
+    for link in [opt, bin] { try fm.createSymbolicLink(at: link, withDestinationURL: first) }
+
+    let canonical = "/opt/homebrew/bin/LogicProMCP"
+    var runtime = doctorV3Runtime(
+        resolvedExecutablePath: opt.path,
+        registration: .registered(command: opt.path),
+        regular: { $0 == canonical || $0 == opt.path },
+        commandHandler: { command, _ in
+            guard command == "/usr/bin/strings" else { return nil }
+            let version = bin.resolvingSymlinksInPath() == first ? ServerConfig.serverVersion : "0.0.1"
+            return .init(exitCode: 0, stdout: "LOGIC_PRO_MCP_VERSION=\(version)\n", stderr: "")
+        }
+    )
+    let resolve = runtime.executableIdentity
+    runtime.executableIdentity = { resolve($0 == canonical ? bin.path : $0) }
+    let before = try doctorV3Check(doctorV3Report(runtime), "install.binary_inventory")
+    #expect(before.status == .pass)
+    for link in [opt, bin] {
+        try fm.removeItem(at: link)
+        try fm.createSymbolicLink(at: link, withDestinationURL: next)
+    }
+    let after = try doctorV3Check(doctorV3Report(runtime), "install.binary_inventory")
+    #expect(after.status == .warn)
+    #expect(after.evidence["stale"] == "true")
+}
+
+@Test(arguments: ["replace", "indeterminate", "retargetDuringScan"])
+func test1655InventoryDoesNotExemptAReplacement(_ change: String) throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+    try fm.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: root) }
+    let installed = root.appendingPathComponent("installed")
+    let replacement = root.appendingPathComponent("replacement")
+    let alias = root.appendingPathComponent("bin")
+    try Data("old".utf8).write(to: installed)
+    try Data("new".utf8).write(to: replacement)
+    try fm.createSymbolicLink(at: alias, withDestinationURL: installed)
+
+    let bin = "/opt/homebrew/bin/LogicProMCP"
+    let other = "/usr/local/bin/LogicProMCP"
+    let identity = SetupDoctor.Runtime.production.executableIdentity
+    var changed = false
+    var runtime = doctorV3Runtime(
+        resolvedExecutablePath: installed.path, registration: .notRegistered,
+        regular: { $0 == bin || $0 == other },
+        commandHandler: { tool, arguments in
+            guard tool == "/usr/bin/strings" else { return nil }
+            if change == "retargetDuringScan", arguments.last == bin, !changed {
+                do {
+                    try fm.removeItem(at: alias)
+                    try fm.createSymbolicLink(at: alias, withDestinationURL: replacement)
+                    changed = true
+                } catch {
+                    Issue.record(error)
+                }
+            }
+            let version = change == "replace" ? "0.0.1" : ServerConfig.serverVersion
+            let output = change == "indeterminate" ? "" : "LOGIC_PRO_MCP_VERSION=\(version)\n"
+            return .init(exitCode: 0, stdout: output, stderr: "")
+        }
+    )
+    runtime.runningExecutableIdentity = identity(installed.path)
+    runtime.executableIdentity = { path in
+        identity(path == bin ? alias.path : path == other ? installed.path : path)
+    }
+    if change != "retargetDuringScan" {
+        try fm.removeItem(at: installed)
+        try fm.moveItem(at: replacement, to: installed)
+    }
+    let check = try doctorV3Check(doctorV3Report(runtime), "install.binary_inventory")
+    if change == "retargetDuringScan" { #expect(changed) }
+    #expect(check.status == .warn)
+    if change == "replace" { #expect(check.evidence["stale"] == "true") }
+    else { #expect(check.evidence["indeterminate"] != nil) }
 }
 
 @Test func testDoctorV3BareRegisteredCommandResolvesCanonicalPath() throws {
