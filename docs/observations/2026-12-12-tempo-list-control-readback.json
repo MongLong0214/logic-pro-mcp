@@ -1,0 +1,166 @@
+{
+  "schema": 3,
+  "id": "2026-12-12-tempo-list-control-readback",
+  "date": "2026-12-12",
+  "issues": [
+    304
+  ],
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "ko-KR",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "surface": "editor.event_list",
+  "verdict": "partial",
+  "supersedes": null,
+  "evidence": [
+    "evidence/2026-12-12-tempo-list-control-readback.runs.json"
+  ],
+  "subject": "Tempo List group setter and whole-BPM slider readback",
+  "question": "Which tempo control changes an existing event by one BPM and can restore the original map?",
+  "reverify": {
+    "kind": "script",
+    "command": "python3 Scripts/livekit/probe_304_tempo_controls.py <copy.logicx> --disposable <group|0-6>",
+    "expected": "Compare numeric readback with the request. The group setter can report success while the observed BPM stays unchanged. The fourth slider changes one BPM and the inverse restores the starting event tuples.",
+    "cost": "Mutating. Open a fresh saved disposable copy in the foreground with the separate Tempo List. Use 120 BPM at bar one. Repeat with an additional 120 BPM event at bar five for slider 3. Run one control per copy and discard unsaved. Timing varies with the polling interval and host load."
+  },
+  "depends": [
+    "Sources/LogicProMCP/SmartTempo/TempoMapAX.swift",
+    "Scripts/livekit/probe_304_tempo_controls.py"
+  ],
+  "method": "On two fresh copies, checked the document URL, table and item count, then read position, tempo and timecode twice before a single setter call. Each subsequent observation pair resolved the table and cells again. In separate trials resolved sliders by ordered descriptions and inspected both fresh passes after each step. A second project setup used a playhead move and event creation to make a two-row baseline. The display was read again after the inverse. Pair end times include polling and accessibility overhead.",
+  "observations": [
+    {
+      "before": {
+        "bpm": 120,
+        "timecode": "01:00:00:00.00",
+        "displayed_position_components": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      "requested_bpm": 119,
+      "group_setter_status": 0,
+      "pair_end_ms": [
+        36.6,
+        174.66
+      ],
+      "observed_bpm_each_pass": 120,
+      "final_matches_initial": true
+    },
+    {
+      "requested_bpm": 119,
+      "group_setter_status": 0,
+      "pair_end_ms": [
+        18.28,
+        194.75,
+        356.38,
+        506.8,
+        680.48,
+        922.35,
+        1145.9,
+        1383.99,
+        1612.47
+      ],
+      "observed_bpm_each_pass": 120,
+      "final_matches_initial": true,
+      "child_sliders": 7
+    },
+    {
+      "segment_descriptions": [
+        "Segment 0",
+        "Segment 1",
+        "Segment 2",
+        "Segment 3",
+        "Segment 4",
+        "Segment 5",
+        "Segment 6"
+      ],
+      "roles": "AXSlider",
+      "initial_bpm": 120,
+      "after_one_decrement_by_segment": [
+        110,
+        110,
+        110,
+        119,
+        119.9,
+        119.99,
+        119.999
+      ],
+      "after_inverse_each": 120,
+      "unit_segment": 3,
+      "unit_decrement_pairs_ms": [
+        53.21,
+        263.29
+      ],
+      "unit_increment_pairs_ms": [
+        49.96,
+        225.67
+      ],
+      "restored_full_map": true
+    },
+    {
+      "setup": "Repeated single-event unit control trial with 20 ms sleep between pairs",
+      "forward_pair_end_ms": [
+        132.07,
+        291.56
+      ],
+      "inverse_pair_end_ms": [
+        120.4,
+        278.1
+      ],
+      "unit_bpm_sequence": [
+        120,
+        119,
+        120
+      ],
+      "restored_full_map": true
+    },
+    {
+      "setup": "Two events",
+      "first_event_unchanged": {
+        "displayed_position_components": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "bpm": 120,
+        "timecode": "01:00:00:00.00"
+      },
+      "second_timecode": "01:00:08:00.00",
+      "second_bpm_sequence": [
+        120,
+        119,
+        120
+      ],
+      "forward_pair_end_ms": [
+        130.44,
+        516.18
+      ],
+      "inverse_pair_end_ms": [
+        188.01,
+        416.18
+      ],
+      "restored_full_map": true,
+      "second_event_displayed_components": [
+        5,
+        1,
+        1,
+        1
+      ]
+    }
+  ],
+  "conclusion": "The group setter returned success while tempo stayed unchanged. The fourth slider moved the selected event by one whole BPM and its inverse restored the starting values in both map sizes.",
+  "limits": [
+    "Direct accessibility trials on disposable copies in Korean. These are control measurements, not end-to-end server qualification.",
+    "A late observation can exceed the existing settle budget. The two-row run used a 120 ms pause between pairs. No general timing guarantee or broader range follows."
+  ],
+  "canon_not_applicable": {
+    "reason": "The return status of a control action and the event values during subsequent reads require live measurement."
+  }
+}

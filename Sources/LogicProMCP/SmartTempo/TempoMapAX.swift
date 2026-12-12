@@ -54,6 +54,7 @@ enum TempoMapAX {
         case itemCountMissing
         case invalidItemCount(String)
         case incompleteRead(reportedEventCount: Int, observedRowCount: Int)
+        case eventContentChanged
         case inventoryUnstable(
             firstReportedEventCount: Int,
             firstObservedRowCount: Int,
@@ -102,6 +103,8 @@ enum TempoMapAX {
                 return "Tempo List item-count value '\(value)' has no leading count."
             case let .incompleteRead(reportedEventCount, observedRowCount):
                 return "Tempo List read is incomplete: item-count says \(reportedEventCount), table exposes \(observedRowCount) rows."
+            case .eventContentChanged:
+                return "Tempo List event values changed between passes."
             case let .inventoryUnstable(firstCount, firstRows, secondCount, secondRows):
                 return "Tempo List witnesses changed between passes: (\(firstCount), \(firstRows)) became (\(secondCount), \(secondRows))."
             }
@@ -110,6 +113,9 @@ enum TempoMapAX {
         /// A rebuilding tree invalidates this observation, not the operation. The settle poll
         /// obtains a fresh inventory instead of treating this as a permanent Tempo List failure.
         var isTransientDuringRebuild: Bool {
+            // A write can land between two passes. Only the bounded post-write poll
+            // retries this observation. A reader or pre-write check refuses it.
+            if case .eventContentChanged = self { return true }
             guard case let .axReadFailed(_, status) = self else { return false }
             return status.isTransientDuringRebuild
         }
@@ -125,12 +131,15 @@ enum TempoMapAX {
             expected: [UnrelatedEventWitness],
             observed: [UnrelatedEventWitness]
         )
+        case unsupportedStartingTempo(Double)
+        case tempoControlUnavailable
+        case actionUnconfirmed(AXHelpers.AXActionError)
         case axWriteFailed
         case readFailed(ReadRefusal)
-        case didNotMove(previous: Double, observed: Double, target: Double)
         case movedAway(previous: Double, observed: Double, target: Double)
         case crossedTarget(previous: Double, observed: Double, target: Double)
         case unmeasuredStep(previous: Double, observed: Double, target: Double)
+        case unattributedChange(previous: Double, observed: Double, target: Double)
         case attemptBudgetExhausted(observed: Double, target: Double, budget: Int)
         case deadlineExceeded(observed: Double, target: Double)
         case cancelled
@@ -149,18 +158,24 @@ enum TempoMapAX {
                 return "Selected Tempo List event changed from \(expectedTempo) to \(observedTempo) outside the owned write observation."
             case let .unrelatedEventsChanged(expected, observed):
                 return "Unrelated Tempo List events changed during the selected-event write: expected \(expected), observed \(observed)."
+            case let .unsupportedStartingTempo(tempo):
+                return "Whole-BPM actions cannot start at \(tempo) BPM."
+            case let .actionUnconfirmed(error):
+                return "Tempo action was not confirmed (\(error.diagnosticLabel)). Its effect is uncertain."
+            case .tempoControlUnavailable:
+                return "The Tempo List control could not be resolved for a whole BPM step."
             case .axWriteFailed:
-                return "Tempo List AXValue write failed before a new value could be observed."
+                return "Tempo List control action failed before a new value could be observed."
             case let .readFailed(refusal):
                 return "Tempo List read failed after a write: \(refusal.description)"
-            case let .didNotMove(previous, observed, target):
-                return "Tempo write did not move toward \(target): it stayed at \(observed) (previous \(previous))."
             case let .movedAway(previous, observed, target):
                 return "Tempo write moved away from \(target): \(previous) became \(observed)."
             case let .crossedTarget(previous, observed, target):
                 return "Tempo write crossed \(target): \(previous) became \(observed), so the measured integer walk is no longer authorized."
             case let .unmeasuredStep(previous, observed, target):
                 return "Tempo write observed an unmeasured transition while targeting \(target): \(previous) became \(observed), not one BPM."
+            case let .unattributedChange(previous, observed, target):
+                return "Tempo write toward \(target) read \(previous) unchanged twice before \(observed) appeared. That change may be a late render or another edit, so its effect is uncertain."
             case let .attemptBudgetExhausted(observed, target, budget):
                 return "Tempo write spent its bounded budget of \(budget) step(s) and stopped at \(observed), not \(target)."
             case let .deadlineExceeded(observed, target):
@@ -172,7 +187,8 @@ enum TempoMapAX {
 
         var disprovesSelectedEventCustody: Bool {
             switch self {
-            case .selectedEventChanged, .movedAway, .unmeasuredStep:
+            case .selectedEventChanged, .movedAway, .unmeasuredStep, .ambiguousPosition,
+                 .positionChanged, .unrelatedEventsChanged, .eventIndexOutOfRange:
                 return true
             default:
                 return false
@@ -215,6 +231,9 @@ enum TempoMapAX {
             forward: ForwardWriteReceipt,
             rollback: RollbackOutcome
         )
+        /// An action may have had an effect this request cannot attribute to itself, so no
+        /// inverse was attempted. `forward.finalObserved` is only the last diagnostic reading.
+        case unresolved(failure: WriteFailure, forward: ForwardWriteReceipt)
     }
 
     /// The measured writer has only observed whole-BPM steps. Fractional target values therefore
@@ -224,8 +243,8 @@ enum TempoMapAX {
     /// not evidence that all valid distances can be driven in one request.
     private static let maximumConvergenceWrites = 64
     private static let convergenceDeadline: TimeInterval = 3.0
-    /// ASSUMED, not yet measured live: the first live Tempo List drive must replace these settle
-    /// numbers with measured values. They bound two consecutive fresh observations after a write.
+    /// These are limits, not a promise of convergence. The two-event observation in
+    /// docs/observations/2026-12-12-tempo-list-control-readback.json includes a slower pair.
     private static let postWriteSettleDeadline: TimeInterval = 0.5
     private static let postWriteSettlePollMicros: useconds_t = 20_000
 
@@ -395,6 +414,13 @@ enum TempoMapAX {
             )
         }
 
+        guard isSupportedTempoTarget(initial.tempo) else {
+            return .refused(
+                failure: .unsupportedStartingTempo(initial.tempo),
+                forward: .none,
+                rollback: .notNeeded(writes: 0, finalObserved: initial.tempo)
+            )
+        }
         guard initial.tempo != target else {
             return .alreadyAtTarget(observed: initial.tempo)
         }
@@ -414,6 +440,8 @@ enum TempoMapAX {
         switch forward {
         case let .success(observed, writes):
             return .converged(initial: initial.tempo, observed: observed, writes: writes)
+        case let .unresolved(failure, receipt):
+            return .unresolved(failure: failure, forward: receipt)
         case let .failure(failure, receipt):
             let rollback: RollbackOutcome
             if receipt.acceptedWrites == 0 {
@@ -473,6 +501,11 @@ enum TempoMapAX {
                 secondReportedEventCount: secondWitness.reportedEventCount,
                 secondObservedRowCount: secondWitness.observedRowCount
             )
+        }
+        // Positions, BPM and displayed SMPTE must agree within one observation.
+        // Across an edit SMPTE can legitimately move and remains outside peer custody.
+        guard first.snapshot.events == second.snapshot.events else {
+            throw ReadRefusal.eventContentChanged
         }
         return second
     }
@@ -769,6 +802,21 @@ enum TempoMapAX {
     private enum Convergence {
         case success(observed: Double, writes: Int)
         case failure(WriteFailure, receipt: ForwardWriteReceipt)
+        /// The last dispatch may have taken effect. Diagnostic readback cannot authorize an inverse.
+        case unresolved(WriteFailure, receipt: ForwardWriteReceipt)
+    }
+
+    /// A segmented group can acknowledge AXValue while its tempo stays put. The measured
+    /// whole-BPM control is the fourth slider. Bind all seven ordered segments afresh on
+    /// each forward and inverse step. A malformed row must never fall back to another write.
+    private static func tempoControl(_ group: AXUIElement, runtime: AXHelpers.Runtime) -> AXUIElement? {
+        guard case .success(let children) = AXHelpers.childrenResult(group, runtime: runtime) else { return nil }
+        guard children.count == 7 else { return nil }
+        for (index, child) in children.enumerated() {
+            guard AXHelpers.getRole(child, runtime: runtime) == kAXSliderRole as String,
+                  AXHelpers.getDescription(child, runtime: runtime) == "Segment \(index)" else { return nil }
+        }
+        return children[3]
     }
 
     private static func converge(
@@ -900,23 +948,32 @@ enum TempoMapAX {
                     receipt: receipt(finalObserved: current.tempo)
                 )
             }
-            attempts += 1
-            guard AXHelpers.setAttribute(
-                fresh.tempoGroups[index],
-                kAXValueAttribute,
-                NSNumber(value: target),
-                runtime: runtime.ax
-            ) else {
+            guard let control = tempoControl(fresh.tempoGroups[index], runtime: runtime.ax) else {
+                return .failure(.tempoControlUnavailable, receipt: receipt(finalObserved: current.tempo))
+            }
+            guard Date() < deadline else {
                 return .failure(
-                    .axWriteFailed,
+                    .deadlineExceeded(observed: current.tempo, target: target),
                     receipt: receipt(finalObserved: current.tempo)
                 )
             }
-            acceptedWrites += 1
-
-            // Re-enter through `read`, which resolves from `window` and deliberately retains no
-            // reference from `fresh`. Two consecutive fresh observations must agree before this
-            // write is judged. An invalid/rebuilding AX element is re-read within the deadline.
+            guard !observesCancellation || !Task.isCancelled else {
+                return .failure(.cancelled, receipt: receipt(finalObserved: current.tempo))
+            }
+            attempts += 1
+            let action = target > current.tempo ? kAXIncrementAction : kAXDecrementAction
+            let acknowledgement = AXHelpers.performActionResult(control, action, runtime: runtime.ax)
+            switch acknowledgement {
+            case .success:
+                acceptedWrites += 1
+            case .failure(.status(let status)) where status.raw == AXError.actionUnsupported.rawValue
+                || status.raw == AXError.invalidUIElement.rawValue:
+                // Definite rejection. Only earlier corroborated steps are eligible for recovery.
+                return .failure(.axWriteFailed, receipt: receipt(finalObserved: current.tempo))
+            case .failure:
+                // The action may already have landed. Reconcile on the normal bounded read path.
+                break
+            }
             let next: Event
             switch settleEvent(
                 at: index,
@@ -929,16 +986,36 @@ enum TempoMapAX {
                 runtime: runtime,
                 deadline: min(deadline, Date().addingTimeInterval(postWriteSettleInterval))
             ) {
-            case let .success(observed):
+            case let .success(observed, late):
+                if case .failure(let error) = acknowledgement {
+                    return .unresolved(.actionUnconfirmed(error), receipt: receipt(finalObserved: observed.tempo))
+                }
+                if late {
+                    // The old value was corroborated first, so this one can be a late render or
+                    // another edit. It may finish the walk but never authorizes another action.
+                    guard observed.tempo == target, distance(current.tempo, observed.tempo) == 1,
+                          !observesCancellation || !Task.isCancelled else {
+                        return .unresolved(
+                            .unattributedChange(previous: current.tempo, observed: observed.tempo, target: target),
+                            receipt: receipt(finalObserved: observed.tempo)
+                        )
+                    }
+                    return .success(observed: observed.tempo, writes: acceptedWrites)
+                }
                 next = observed
             case let .failure(failure, lastObserved):
-                return .failure(failure, receipt: receipt(finalObserved: lastObserved))
-            }
-            if next.tempo == current.tempo {
-                return .failure(
-                    .didNotMove(previous: current.tempo, observed: next.tempo, target: target),
-                    receipt: receipt(finalObserved: next.tempo)
-                )
+                if case .failure(let error) = acknowledgement {
+                    return .unresolved(.actionUnconfirmed(error), receipt: receipt(finalObserved: nil))
+                }
+                // Even the expected one-BPM value can belong to an external edit.
+                let expected = current.tempo + (target > current.tempo ? 1 : -1)
+                if lastObserved != current.tempo && lastObserved != expected {
+                    return .unresolved(
+                        .unmeasuredStep(previous: current.tempo, observed: lastObserved, target: target),
+                        receipt: receipt(finalObserved: lastObserved)
+                    )
+                }
+                return .unresolved(failure, receipt: receipt(finalObserved: lastObserved))
             }
             guard distance(current.tempo, next.tempo) == 1 else {
                 return .failure(
@@ -988,7 +1065,8 @@ enum TempoMapAX {
     }
 
     private enum SettleOutcome {
-        case success(Event)
+        /// `late` means two reads agreed on the old value before this one appeared.
+        case success(Event, late: Bool)
         case failure(WriteFailure, lastObserved: Double)
     }
 
@@ -1005,6 +1083,7 @@ enum TempoMapAX {
     ) -> SettleOutcome {
         var corroborationCandidate: Event?
         var lastObservedTempo = current.tempo
+        var late = false
         while Date() < deadline {
             do {
                 let reread = try read(
@@ -1052,8 +1131,11 @@ enum TempoMapAX {
                         lastObserved: observed.tempo
                     )
                 }
-                if corroborationCandidate == observed {
-                    return .success(observed)
+                // Logic can return several identical pre-action snapshots during a rebuild.
+                // Only a changed value seen twice can complete this step.
+                if observed.tempo == current.tempo, corroborationCandidate == observed { late = true }
+                if observed.tempo != current.tempo, corroborationCandidate == observed, Date() < deadline {
+                    return .success(observed, late: late)
                 }
                 corroborationCandidate = observed
             } catch let refusal as ReadRefusal where refusal.isTransientDuringRebuild {
@@ -1072,6 +1154,7 @@ enum TempoMapAX {
             }
             if Date() < deadline { usleep(postWriteSettlePollMicros) }
         }
+        // An unchanged reading at the deadline can still be a late render, so it never proves no effect.
         return .failure(
             .deadlineExceeded(observed: lastObservedTempo, target: target),
             lastObserved: lastObservedTempo
@@ -1179,7 +1262,7 @@ enum TempoMapAX {
         ) {
         case let .success(observed, writes):
             return .restored(writes: writes, finalObserved: observed)
-        case let .failure(failure, receipt):
+        case let .failure(failure, receipt), let .unresolved(failure, receipt):
             return .failed(
                 failure: failure,
                 writes: receipt.acceptedWrites,
