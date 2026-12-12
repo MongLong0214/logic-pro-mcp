@@ -120,6 +120,36 @@ class Capture(unittest.TestCase):
     def asset(self, samples, rate=48000):
         return inspect_wav(copy_to_cache(BytesIO(wave(samples, rate)), self.root, 2**21, ".wav"))
 
+    def test_missing_guitars_prevent_the_second_split(self):
+        for dropped in ("status", "download"):
+            with self.subTest(dropped=dropped):
+                self.calls.clear()
+                provider = Provider(self.root / dropped, self.call, lambda url: BytesIO(self.urls[url]),
+                                    sleep=self.sleep, now=lambda: self.clock)
+                self.behavior["audio_retrieve"] = lambda a: dict(
+                    status="complete", id=a["id"], metadata=dict(duration=1, model="test"))
+                self.behavior["audio_stems_create"] = lambda a: dict(id=a["mode"])
+
+                def retrieve(args):
+                    mode = args["group_id"]
+                    return dict(id=mode, source_audio_id="mix", mode=mode, status="partial", stems=[
+                        dict(name=part, take=take, audio_id=f"{part}-{take}-{mode}",
+                             status="failed" if part == "guitar" and dropped == "status" else "complete")
+                        for part in PARTS[mode] for take in (1, 2)])
+
+                def download(args):
+                    if dropped == "download" and args["id"].startswith("guitar-"):
+                        return {"status": "invalid_asset"}
+                    url = "https://example.org/test"
+                    self.urls[url] = wave(waveform())
+                    return dict(status="ok", format="wav", url=url)
+
+                self.behavior.update(audio_stems_retrieve=retrieve, audio_download=download)
+                result = suno_capture(provider, "missing", clip_id="mix")
+                self.assertEqual(result.get("reason"), "reference_unresolved")
+                self.assertEqual([a["mode"] for name, a in self.calls if name == "audio_stems_create"],
+                                 ["twelve"])
+
     def test_studio_rendered_midi_voice_cut_silence_and_cache(self):
         self.source["instruments"] = {"lane-0": {"instrument": "keys", "harmonics": [1, .1]}}
         result = suno_capture(self.provider, "job", **self.source)

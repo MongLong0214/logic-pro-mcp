@@ -128,6 +128,8 @@ def _capture(provider, job, *, clip_id=None, browser=None, version=None, roles=N
         require(full["frames"] <= 960 * full["rate"], "split_unavailable")
         epoch = full["sha256"]
         entries = list(_stem_media(provider, clip, full, "twelve"))
+        # A second separation cannot reconstruct a missing instrument lane.
+        require(eligible.issubset({entry["part"] for entry in entries}))
         paired = [] if original else list(_stem_media(provider, clip, full, "two"))
         selection = mix_options(provider.root, full, epoch, entries, paired, limits, original)
     parts = selection["parts"]
