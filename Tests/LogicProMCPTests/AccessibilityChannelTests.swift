@@ -5569,6 +5569,41 @@ private func headerRaw(_ builder: FakeAXRuntimeBuilder, _ element: AXUIElement) 
         ?? (builder.attributeValue(element, kAXValueAttribute as String) as? Double) ?? -1
 }
 
+@Test(arguments: [
+    (start: 173.0, end: 149.0, nudges: 2, fine: 4),
+    (start: 149.0, end: 173.0, nudges: 2, fine: 4),
+    (start: 173.0, end: 147.0, nudges: 3, fine: 4),
+    (start: 149.0, end: 175.0, nudges: 3, fine: 4),
+])
+func testMixerVolumeAvoidsAnExtraDetentAndReversal(
+    start: Double, end: Double, nudges: Int, fine: Int
+) async throws {
+    let builder = FakeAXRuntimeBuilder()
+    let app = builder.element(1_606_410)
+    let window = builder.element(1_606_411)
+    builder.setAttribute(app, kAXMainWindowAttribute as String, window)
+    let controls = attachTrackHeaderRail(
+        builder, window: window, siblings: [], baseID: 1_606_420,
+        volume: (value: start, min: 0, max: 233),
+        pan: (value: 64, min: 0, max: 127)
+    )
+    let channel = makeAXBackedAccessibilityChannel(
+        builder: builder, app: app, logicRuntime: nudgeResponsiveLogicRuntime(builder, app: app)
+    )
+    let volume = AXValueExtractors.logicMixerFaderPositionToContract(end / 233.0)
+    let result = await channel.execute(
+        operation: "mixer.set_volume", params: ["index": "0", "value": String(volume)]
+    )
+    let receipt = decodeAccessibilityJSON(result.message)
+    #expect(receipt["state"] as? String == "A")
+    #expect(try #require(receipt["verified"] as? Bool))
+    #expect(try #require(receipt["reached_exact"] as? Bool))
+    #expect(headerRaw(builder, controls.volume) == end)
+    #expect(headerRaw(builder, controls.pan) == 64)
+    #expect(receipt["nudge_steps"] as? Int == nudges)
+    #expect(receipt["fine_steps"] as? Int == fine)
+}
+
 @Test func testMixerWriteLandsExactlyBetweenDetents() async throws {
     let builder = FakeAXRuntimeBuilder()
     let app = builder.element(9730)

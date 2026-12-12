@@ -1,6 +1,28 @@
+import Darwin
 import Foundation
 
 enum MixerSettle {
+    /// A 2 ms usleep between fader samples can be coalesced to about 9 ms.
+    /// Use a one-shot timer for only these short waits. The readback still
+    /// needs the full interval even if the timer cannot be armed or is interrupted.
+    static func waitForFaderSample(_ microseconds: UInt32) {
+        let queue = kqueue()
+        guard queue >= 0 else { usleep(microseconds); return }
+        defer { close(queue) }
+        var timer = kevent64_s()
+        timer.filter = Int16(EVFILT_TIMER)
+        timer.flags = UInt16(EV_ADD | EV_ONESHOT)
+        timer.fflags = UInt32(NOTE_USECONDS | NOTE_CRITICAL)
+        timer.data = Int64(microseconds)
+        var event = kevent64_s()
+        var timeout = timespec(tv_sec: 0, tv_nsec: 25_000_000)
+        guard kevent64(queue, &timer, 1, &event, 1, 0, &timeout) == 1,
+              event.filter == timer.filter, event.flags & UInt16(EV_ERROR) == 0 else {
+            usleep(microseconds)
+            return
+        }
+    }
+
     /// Read `read()` now; while it still equals `previous`, wait `step` and read again, for at most
     /// `bound` of waiting. A value that differs from `previous` is not believed on first sight: it
     /// is accepted only when the next read, one `step` later, returns the same value, because a
