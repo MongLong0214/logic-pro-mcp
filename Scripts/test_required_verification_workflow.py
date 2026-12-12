@@ -210,7 +210,7 @@ def shard_problems(workflow):
     scope = job_body(workflow, "change-scope") or ""
     if (re.findall(r"^            shards='(.*)'$", scope, re.M) != ["[0]", "[0,1]"]
             or re.findall(r"^        shard: (.*)$", shards, re.M) != ["${{ fromJSON(needs.change-scope.outputs.shards) }}"]):
-        problems.append("test-shards must run one smoke manifest or both integration pairs")
+        problems.append("test-shards must run one source pair or both integration pairs")
     if "include:" in shards:
         problems.append("test-shards matrix carries hand-written include entries")
     if not re.search(rf"^      max-parallel: {count // 2}$", shards, re.M):
@@ -316,8 +316,8 @@ class RequiredVerificationWorkflow(unittest.TestCase):
             git("init", "-q")
             git("commit", "--allow-empty", "-qm", "base")
             base = git("rev-parse", "HEAD")
-            (root / "Scripts").mkdir()
-            (root / "Scripts/test.py").touch()
+            (root / "Sources").mkdir()
+            (root / "Sources/test.swift").touch()
             git("add", ".")
             git("commit", "-qm", "change outside Sources")
             sha = git("rev-parse", "HEAD")
@@ -340,12 +340,12 @@ class RequiredVerificationWorkflow(unittest.TestCase):
                     self.assertEqual(matrix, [0] if source else [0, 1])
                     jobs_scheduled = sum(len(matrix) if name == "test-shards" else 1 for name in mac)
                     self.assertEqual(jobs_scheduled, 3 if source else 4)
-                    if not source:
-                        self.assertEqual(plan["native-required"], "true")
+                    # The legacy driver watches the native-required marker.
+                    # A smoke-only source must not request a native handoff.
+                    self.assertEqual(plan["native-required"], "false" if source else "true")
         for key in ("shards", "gate"):
             self.assertIn(f"      {key}: ${{{{ steps.scope.outputs.{key} }}}}", job_body(workflow, "change-scope"))
         self.assertIn("        shard: ${{ fromJSON(needs.change-scope.outputs.shards) }}\n", shards)
-        self.assertIn("          GATE: ${{ needs.change-scope.outputs.gate }}\n", shards)
         self.assertIn("    if: ${{ always() && needs.change-scope.outputs.gate == 'build' }}\n", product)
         self.assertIn("    if: ${{ !cancelled() && needs.change-scope.outputs.gate == 'build' }}\n", native)
         # Never produce a skipped or green required 'build' under the smaller source test plan.
@@ -442,7 +442,7 @@ class RequiredVerificationWorkflow(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stderr)
                     expected = "docs-only" if case == "roadmap" else "full"
                     self.assertIn(f"mode={expected}\n", output.read_text())
-                    native = "true" if case in ("source_to_docs", "symlink", "empty", "batch_script", "batch_roadmap") else "false"
+                    native = "true" if case.startswith("batch_") else "false"
                     self.assertIn(f"native-required={native}\n", output.read_text())
 
     def test_real_locale_refusals_reach_the_required_gate_even_for_docs_only(self):
@@ -1610,7 +1610,7 @@ inventory.write_text(str(index))
 (scratch / "driver.lock").touch(exist_ok=False)
 (root / f"started-{index}").touch()
 for _ in range(500):
-    if os.environ["GATE"] == "source-smoke" or (root / f"started-{(index + 2) % 4}").exists():
+    if (root / f"started-{(index + 2) % 4}").exists():
         break
     time.sleep(0.01)
 else:
@@ -1623,9 +1623,10 @@ profile.parent.mkdir()
 profile.write_text(str(index))
 sys.exit(17 if str(index) == os.environ["FAIL_SHARD"] else 0)
 '''
-        for gate, pair, failing in (("build", 0, ""), ("build", 1, ""), ("build", 0, "0"),
-                                    ("build", 1, "3"), ("source-smoke", 0, ""), ("source-smoke", 0, "0")):
-            with self.subTest(gate=gate, pair=pair, failing=failing), tempfile.TemporaryDirectory() as directory:
+        # Source PRs keep pair 0. Either member must fail the job even when
+        # the other succeeds and both leave valid evidence.
+        for pair, failing in ((0, ""), (1, ""), (0, "0"), (0, "2"), (1, "3")):
+            with self.subTest(pair=pair, failing=failing), tempfile.TemporaryDirectory() as directory:
                 root = pathlib.Path(directory)
                 workspace = root / "checkout"
                 workspace.mkdir()
@@ -1669,9 +1670,9 @@ sys.exit(17 if str(index) == os.environ["FAIL_SHARD"] else 0)
                                             os.environ, PATH=directory + os.pathsep + os.environ["PATH"],
                                             GITHUB_SHA=candidate, GITHUB_WORKSPACE=str(workspace),
                                             RUNNER_TEMP=directory, TEST_SHARD_COUNT="4",
-                                            GATE=gate, PAIR=str(pair), FAIL_SHARD=failing))
+                                            PAIR=str(pair), FAIL_SHARD=failing))
                 self.assertEqual(result.returncode == 0, not failing, result.stdout + result.stderr)
-                expected = (pair,) if gate == "source-smoke" else (pair, pair + 2)
+                expected = (pair, pair + 2)
                 self.assertEqual({p.name for p in root.glob("started-*")}, {f"started-{i}" for i in expected})
                 for index in expected:
                     if str(index) == failing:

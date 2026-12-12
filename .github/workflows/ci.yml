@@ -17,8 +17,8 @@ defaults:
     shell: bash
 
 env:
-  # Build four exact serial manifests. Source PRs run manifest 0 as a smoke test.
-  # Integration runners each run a pair. Only all four profiles and results qualify.
+  # Each macOS runner executes a pair of the four exact serial manifests.
+  # Source PRs use runner 0. Integration checks all four results and profiles.
   TEST_SHARD_COUNT: '4'
 
 # Every macOS job below runs on `macos-15`, an arm64 image: the architecture the product ships
@@ -61,33 +61,23 @@ jobs:
           # existing regular roadmap file's content edit can omit the Swift suites.
           # Capture the diff first so a Git failure cannot publish a successful scope.
           git diff --no-renames --raw --no-abbrev "$BASE_SHA" "$GITHUB_SHA" > "$changes"
-          # An integration needs the release runtime and native receipt even for a scripts-only batch.
-          if [[ "$GITHUB_HEAD_REF" != batch/* ]] && [ "$(wc -l < "$changes")" -eq 1 ] &&
-             LC_ALL=C grep -Eq '^:100644 100644 [0-9a-f]{40} [0-9a-f]{40} M[[:space:]]docs/roadmap/README[.]md$' "$changes"; then
-            mode=docs-only
-          fi
-          if [ "$mode" = full ]; then full_validation=true; else full_validation=false; fi
-          # Individual PRs can omit native qualification for regular changes outside the build inputs.
-          # An empty diff, symlink, submodule or integration always requires it.
-          native_required=true
-          if [[ "$GITHUB_HEAD_REF" != batch/* ]] && [ -s "$changes" ] &&
-             ! LC_ALL=C grep -Ev '^:(100644|100755|000000) (100644|100755|000000) [0-9a-f]{40} [0-9a-f]{40} [A-Z][[:space:]][^[:space:]]+$' "$changes" > /dev/null &&
-             ! LC_ALL=C grep -Eq '^:[^[:space:]]+ [^[:space:]]+ [0-9a-f]{40} [0-9a-f]{40} [A-Z][[:space:]](Sources/|Tests/|Package[.]swift$|Package[.]resolved$)' "$changes"; then
-            native_required=false
-          fi
-          # Never publish the required build check for a partial run. A missing
-          # branch, main and every integration (including a single PR) run in full.
-          if [[ "$GITHUB_EVENT_NAME" == pull_request && -n "${GITHUB_HEAD_REF:-}" &&
+          # Only a source PR can select a smoke run or omit Swift tests.
+          # Every integration (including a single PR) and main must qualify.
+          if [[ "${GITHUB_EVENT_NAME:-}" == pull_request && -n "${GITHUB_HEAD_REF:-}" &&
                 "$GITHUB_HEAD_REF" != batch/* && "$GITHUB_HEAD_REF" != main ]]; then
             gate=source-smoke
             shards='[0]'
+            native_required=false
+            if [ "$(wc -l < "$changes")" -eq 1 ] &&
+               LC_ALL=C grep -Eq '^:100644 100644 [0-9a-f]{40} [0-9a-f]{40} M[[:space:]]docs/roadmap/README[.]md$' "$changes"; then
+              mode=docs-only
+            fi
           else
             gate=build
             shards='[0,1]'
-            mode=full
-            full_validation=true
             native_required=true
           fi
+          if [ "$mode" = full ]; then full_validation=true; else full_validation=false; fi
           {
             echo "gate=$gate"
             echo "shards=$shards"
@@ -488,7 +478,6 @@ jobs:
       - name: Run this exact serial shard
         env:
           PAIR: ${{ matrix.shard }}
-          GATE: ${{ needs.change-scope.outputs.gate }}
         run: |
           set -euo pipefail
           runtime="$RUNNER_TEMP/test-runtime"
@@ -496,7 +485,12 @@ jobs:
           [[ "$PAIR" = 0 || "$PAIR" = 1 ]]
           test "$(cat "$runtime/candidate-sha.txt")" = "$GITHUB_SHA"
           test "$(cat "$RUNNER_TEMP/release-runtime/candidate-sha.txt")" = "$GITHUB_SHA"
+          # AX fixtures also write Resources relative to the checkout. The second
+          # process needs its own files and both executables at their usual paths.
           primary="$GITHUB_WORKSPACE"
+          other="$RUNNER_TEMP/second-runtime"
+          git worktree add --quiet --detach "$other" "$GITHUB_SHA"
+          trap 'git worktree remove --force "$other"' EXIT
 
           run_serial_shard() (
             set -euo pipefail
@@ -540,17 +534,6 @@ jobs:
             test "$(grep -c . "$RUNNER_TEMP/profiles-$SHARD.txt")" = 1
             cp "$(cat "$RUNNER_TEMP/profiles-$SHARD.txt")" "$out/shard-$SHARD.profdata"
           )
-          if [ "$GATE" = source-smoke ]; then
-            test "$PAIR" = 0
-            run_serial_shard "$PAIR" "$primary"
-            exit 0
-          fi
-          test "$GATE" = build
-          # AX fixtures write Resources relative to the checkout. Only the second
-          # process needs another worktree and both executables at their usual paths.
-          other="$RUNNER_TEMP/second-runtime"
-          git worktree add --quiet --detach "$other" "$GITHUB_SHA"
-          trap 'git worktree remove --force "$other"' EXIT
           run_serial_shard "$PAIR" "$primary" &
           first=$!
           run_serial_shard "$((PAIR + 2))" "$other" &
@@ -560,7 +543,7 @@ jobs:
           wait "$second" || failed=1
           test "$failed" = 0
 
-      - name: Keep shard evidence
+      - name: Keep both shards' evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
