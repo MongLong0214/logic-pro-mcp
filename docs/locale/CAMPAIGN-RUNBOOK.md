@@ -7,8 +7,9 @@ Goal: re-read Logic's UI labels in ONE language and commit the result. One comma
 2. You are in the tmux window that owns Logic (`tmux -L logic-aqua`, window `gate:0`). Logic needs that
    session's Accessibility permission. If you are not in it, send the command there with
    `tmux -L logic-aqua send-keys -t gate:0 '<command>' Enter`.
-3. Nobody else is using Logic. The script checks this itself (the live-run lock); if it says
-   `HOLD ... another live run holds Logic`, wait and run it again later. Do nothing else.
+3. Use the coordinator's absolute `LPM_LIVE_LOCK` path, shared with live verification. A missing path
+   or another holder blocks the run. Leave other projects closed. A switch refuses to quit Logic when
+   it cannot identify the open document as the campaign fixture.
 
 ## The command
 ```
@@ -29,19 +30,26 @@ The LAST LINE is the answer. Read only that line.
 
 | last line starts with | meaning | you do |
 |---|---|---|
-| `RESULT: PASS {` | done, checked, pushed, nothing held | nothing |
-| `RESULT: HOLD {` | done, checked, pushed; some readings were held, OR Logic was busy and nothing ran | copy the line to the report; if `reason` says "another live run", run again later |
-| `RESULT: FAIL {` | a step failed; nothing after it ran | copy the line; do NOT fix anything by hand; read `failed_step` and `reason` |
+| `RESULT: PASS {` | checks passed with no held readings or coverage gaps | check `mode` and `pushed` |
+| `RESULT: HOLD {` | readings were held, coverage has gaps, or Logic was busy and nothing ran | copy the line to the report and retry later if Logic was busy |
+| `RESULT: FAIL {` | a step failed and the campaign stopped | copy the line and read `failed_step` and `reason` |
 
-`HOLD` is not an error. A held reading is one the script refused to apply because the string on screen is
-not exactly the label's own value in Apple's data. They are listed with the reason in
-`docs/locale/holds.json`, and nobody applies them by hand.
+Only `live-navigation` can count towards a drift campaign. The agent checks the gate's exit status,
+the version and build of the running app, the commit and the observation records before counting a PASS.
+Every step in `nav-plan.json` must supply its own rows and leave the window set and the project unchanged.
+A missed step appears in `navigation_gaps` and keeps the valid readings as HOLD. The agent checks
+the final branch's holds and cell bindings again before publication. It runs Korean last.
+The result separates live readings (`cells.current`) from labels supported by Apple's data
+(`cells.derived`). With `--no-push` the commit stays local. A dry run only prints the plan.
+
+For a HOLD, check `docs/locale/holds.json` for readings the script declined to apply.
+Coverage gaps appear separately in `cells` under `superseded`, `unknown_version`, `unverified`
+and `unmeasured`. Leave the evidence intact.
 
 ## If it fails
-A FAIL is cleaned up by the script: every tracked file it changed is restored and every untracked file it
-wrote is removed (only its own; a file that was dirty before it started is never touched), so the tree ends
-clean and the retry passes `clean`. Do not run `git checkout` or `git clean` yourself. The one exception is
-a `clean` failure: that is somebody else's uncommitted work, and the script leaves it alone.
+Before a commit, a FAIL restores every tracked file the script changed and removes every untracked file it
+wrote. A failed preflight leaves the commit local for inspection. A failed `clean` check leaves existing
+work intact. Do not run `git checkout` or `git clean` yourself.
 
 | `failed_step` | usual cause | what to do |
 |---|---|---|
