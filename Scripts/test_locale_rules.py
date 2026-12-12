@@ -322,6 +322,7 @@ case("a Corpus refuses an installed Logic that is not the pinned build", refused
 # 4. THE HOLD REPORT
 # ---------------------------------------------------------------------------------------------------
 with tempfile.TemporaryDirectory() as tmp:
+    holds_mod.save(tmp, {"schema": 1, "holds": {}})
     holds_mod.record(tmp, "ja-JP", {"changed": {"b": {"reason": "r"}, "a": {"reason": "r"}}},
                      {"x": {"roles": ["AXButton"]}})
     holds_mod.record(tmp, "de-DE", {"new_variant": {"c": {"reason": "r"}}})
