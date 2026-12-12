@@ -5388,14 +5388,11 @@ func testLibraryListIsMutuallyExclusiveWithInventoryScans() async {
 /// `scanInProgress` flag into two independent flags dropped the cross guard;
 /// this pins the original truth table.
 ///
-/// Determinism (NOT timing-based): scan A claims the shared AX inventory owner
-/// BEFORE its first suspension (the `enumerateTree` settle-sleep). `hasVisibleWindow` —
-/// invoked on the actor right after the flag is set and before any `await` —
-/// raises `entered`. Once `entered` is observed, the single-threaded actor can
-/// only service the next `execute` after A suspends, at which point A's `defer`
-/// (which clears the flag) has NOT run. So B provably observes the flag; the
-/// production settle-sleep is merely the suspension window, never a race the
-/// test bets on.
+/// Determinism: scan A parks in its first settle wait (`librarySettle`) until
+/// the cross and self calls have returned. A holds the inventory flag from
+/// before that suspension until it returns, so B always observes it. The old
+/// version relied on B reaching the actor within A's real ~5 s of settle
+/// sleeps, which failed under load when A finished first.
 @Test("library.scan_all and plugin.scan_presets are mutually exclusive (restored cross-flag guard)")
 func testLibraryAndPluginScansAreMutuallyExclusive() async {
     // `runLiveScan` writes `Resources/library-inventory.json` on completion, a
@@ -5413,19 +5410,20 @@ func testLibraryAndPluginScansAreMutuallyExclusive() async {
         }
     }
 
-    let entered = ScanEnteredSignal()
+    let gate = FirstSettleGate()
     let runtime = AccessibilityChannel.Runtime.axBacked(
         isTrusted: { true },
         isLogicProRunning: { true },
-        hasVisibleWindow: { entered.fire(); return true },
-        logicRuntime: makeLibraryPanelLogicRuntime()
+        hasVisibleWindow: { true },
+        logicRuntime: makeLibraryPanelLogicRuntime(),
+        librarySettle: { _ in await gate.settle() }
     )
     let channel = AccessibilityChannel(runtime: runtime)
 
     let scanA = Task.detached(priority: .userInitiated) {
         await channel.execute(operation: "library.scan_all", params: ["mode": "ax"])
     }
-    #expect(entered.waitUntilEntered())
+    await gate.waitUntilHeld()
 
     // CROSS (the regression): a plugin scan must be refused while a library scan
     // is suspended in-flight. Pre-fix this returned the "no plugin window" error
@@ -5440,9 +5438,41 @@ func testLibraryAndPluginScansAreMutuallyExclusive() async {
     #expect(!selfResult.isSuccess)
     #expect(selfResult.message.contains("already in progress"))
 
-    // A finishes on its own and is not itself the rejected scan.
+    // Release A; it finishes and is not itself the rejected scan.
+    await gate.release()
     let aResult = await scanA.value
+    #expect(aResult.isSuccess)
     #expect(!aResult.message.contains("already in progress"))
+}
+
+/// Parks the first settle wait until `release()`; later waits return at once.
+private actor FirstSettleGate {
+    private var held: CheckedContinuation<Void, Never>?
+    private var heldWaiters: [CheckedContinuation<Void, Never>] = []
+    private var used = false
+    private var released = false
+
+    func settle() async {
+        guard !used else { return }
+        used = true
+        if released { return }
+        await withCheckedContinuation { continuation in
+            held = continuation
+            heldWaiters.forEach { $0.resume() }
+            heldWaiters.removeAll()
+        }
+    }
+
+    func waitUntilHeld() async {
+        if held != nil { return }
+        await withCheckedContinuation { heldWaiters.append($0) }
+    }
+
+    func release() {
+        released = true
+        held?.resume()
+        held = nil
+    }
 }
 
 private final class AXPressLog: @unchecked Sendable {

@@ -260,7 +260,14 @@ extension AccessibilityChannel {
     /// factory Library bundle on disk (no click, no mutation, full coverage).
     /// This AX probe is preserved for `{mode:"ax"}` (legacy clients and diff
     /// mode) and still carries its 2-level limitation.
-    static func buildLiveTreeProbe(runtime: AXLogicProElements.Runtime) -> TreeProbe {
+    static let defaultLibrarySettle: @Sendable (Int) async -> Void = { ms in
+        try? await Task.sleep(nanoseconds: UInt64(ms) * 1_000_000)
+    }
+
+    static func buildLiveTreeProbe(
+        runtime: AXLogicProElements.Runtime,
+        sleep: @escaping @Sendable (Int) async -> Void = defaultLibrarySettle
+    ) -> TreeProbe {
         let logicPID = LogicProTarget.runningApplication()?.processIdentifier
         let detector = MutationDetector(runtime: runtime)
         return TreeProbe(
@@ -293,9 +300,7 @@ extension AccessibilityChannel {
                 return appPID == pid
             },
             mutationSinceLastCheck: { detector.check() },
-            sleep: { ms in
-                try? await Task.sleep(nanoseconds: UInt64(ms) * 1_000_000)
-            },
+            sleep: sleep,
             visitedHash: { path in
                 path.joined(separator: "\u{0001}").hashValue
             }
