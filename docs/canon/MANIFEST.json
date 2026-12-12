@@ -95,7 +95,7 @@
     "absence/stringsdict.zh_TW.folded.u32": "cb05cb91b11c48fe49a45e09d77fedcdb82e237cb5559654e5093de245938d5d",
     "absence/stringsdict.zh_TW.u32": "f396f46dccd91e159f69cd928d001dac04748839952868531008624bfaf787a5",
     "absence/translated.en.u32": "e2d776fd8301c227d6604fe67a7ac94db6a21876437e0c5e30ea6a31efd989d7",
-    "index/madsp.tsv": "d52ff5ba7a4e6f622d624e275488705246f52a0fffc9501c72d9976071e5cf82",
+    "index/madsp.tsv": "81015c0da05cdc64ebc81341a7698cc35cb0cd82c5e932391aad1e5d718f1090",
     "index/madsp.values.tsv": "81c2945e23ef803ec6c80a4b3b1dab6f4d4d7f16554dc07956accb89e667190f",
     "index/nib.tsv": "cfa538478c6a0197d838e2629612e14ec1706fd42e09252351619754c7b2d59c",
     "index/nib.values.tsv": "81c2945e23ef803ec6c80a4b3b1dab6f4d4d7f16554dc07956accb89e667190f",
@@ -109,7 +109,7 @@
     "index/pluginsettings.values.tsv": "81c2945e23ef803ec6c80a4b3b1dab6f4d4d7f16554dc07956accb89e667190f",
     "index/quickhelp.tsv": "c7137fa138879937177d7a89744a05e3de1156887d4e51a931cafa9744e23782",
     "index/quickhelp.values.tsv": "45943193a34f7e45674cfee168c4d7f51b4cde5d5cc43ac11b86cdfe1408edb7",
-    "index/strings.tsv": "082b9c369131b406270e0fd13eedb488e834312dee83b049d443f71e6927c3e7",
+    "index/strings.tsv": "ceb5c43e194a820c5713527c56a2ed803e2635ed80a96d5bd5cadf47293e40da",
     "index/strings.values.tsv": "fb1479b115b4a84b309fb0915d96ef5737a1f4a5ae62bb4d0fb14dc2d4c7f4b0",
     "index/stringsdict.tsv": "538081502dfdd84fb916e331a08b1682b64807cdbc2adbfe6faf9c70a983a511",
     "index/stringsdict.values.tsv": "81c2945e23ef803ec6c80a4b3b1dab6f4d4d7f16554dc07956accb89e667190f",
@@ -234,7 +234,7 @@
       "absence_false_positive": {
         "-": 9.11299e-07
       },
-      "cited_rows": 6,
+      "cited_rows": 42,
       "cited_values": 0,
       "corpus_digest": "3e015ce94a8c7ff1889b360fc443fb96667cce1302649a9d4d467b9a298bb64e",
       "english_equal_rows_in_translated_units": {},
@@ -845,7 +845,7 @@
         "zh_CN": 1.232489e-05,
         "zh_TW": 1.1653407e-05
       },
-      "cited_rows": 8040,
+      "cited_rows": 8070,
       "cited_values": 5030,
       "corpus_digest": "be163333a326c4ef3d9e1b4923e399cc1fcf01fd04652a26f3b849a6d8a7c641",
       "english_equal_rows_in_translated_units": {

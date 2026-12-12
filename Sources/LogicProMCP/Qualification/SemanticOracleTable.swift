@@ -353,6 +353,10 @@ enum SemanticOracleTable {
         .mixerSetSendModeVerified:
             "semantic oracle pending — occupied-send mode requires its own audited write-and-restore "
             + "recipe and independent readback oracle; a same-host checked-menu receipt is not independent qualification evidence",
+        .mixerRemovePlugin:
+            "semantic oracle pending — a bounded native insert-then-remove round trip exists "
+            + "(#1618), but no audited qualification write-and-restore recipe or independent "
+            + "readback oracle exists",
         .editRenameRegion:
             "semantic oracle pending — a bounded native rename-and-restore round trip exists "
             + "(#1588), but no audited qualification write-and-restore recipe or independent "

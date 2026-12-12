@@ -1366,6 +1366,11 @@ enum ControlsViewBooleanParameterWriter {
                 return .failure(.accessibilityReadFailed)
             }
             guard labels.count == 1, let label = labels.first else {
+                // A malformed row bearing the requested label cannot be
+                // skipped: it may be the requested parameter.
+                if labels.contains(where: { normalizedLabel($0.value) == target }) {
+                    return .failure(.rowLabelAmbiguous)
+                }
                 sawMissingLabel = sawMissingLabel || labels.isEmpty
                 sawAmbiguousLabel = sawAmbiguousLabel || labels.count > 1
                 continue

@@ -4805,7 +4805,7 @@ func testProjectDispatcherLaunchReconcilesTimeoutOnlyWithObservedRunningState(_ 
     )
     let huge = await NavigateDispatcher.handle(
         command: "goto_bar",
-        params: ["bar": .int(10000)],
+        params: ["bar": .int(43202)],
         router: router,
         cache: cache
     )
