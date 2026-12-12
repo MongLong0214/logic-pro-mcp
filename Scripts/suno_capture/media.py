@@ -1,5 +1,6 @@
 """Read private artifacts by content, never by a provider display name."""
 import hashlib
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -154,11 +155,69 @@ def same_format(a, b):
     require(all(a[key] == b[key] for key in ("frames", "rate", "channels")), "version_mismatch")
 
 
+def validate_smf(data):
+    """Bound every chunk and event before Mido decodes the same bytes."""
+    magic, size, kind, count, ppq = struct.unpack_from(">4sIHHH", data)
+    require(magic == b"MThd" and size == 6 and kind in (0, 1)
+            and (count == 1 or kind == 1 and count > 0) and 0 < ppq < 32768, "invalid_midi")
+    offset = 14
+
+    def vlq():
+        nonlocal offset
+        value = 0
+        for _ in range(4):
+            require(offset < end, "invalid_midi")
+            byte = data[offset]
+            offset += 1
+            value = value * 128 + (byte & 127)
+            if byte < 128:
+                return value
+        raise Unavailable("invalid_midi")
+
+    for _ in range(count):
+        tag, length = struct.unpack_from(">4sI", data, offset)
+        offset += 8
+        end = offset + length
+        require(tag == b"MTrk" and end <= len(data), "invalid_midi")
+        running = None
+        while offset < end:
+            vlq()
+            require(offset < end, "invalid_midi")
+            status = data[offset]
+            if status >= 128:
+                offset += 1
+                running = status if status < 240 else None
+            else:
+                require(running, "invalid_midi")
+                status = running
+            if status == 255:
+                require(offset < end, "invalid_midi")
+                event = data[offset]
+                offset += 1
+                size = vlq()
+                if event == 47:
+                    require(size == 0 and offset == end, "invalid_midi")
+                    break
+            elif status in (240, 247):
+                size = vlq()
+            else:
+                require(status < 240, "invalid_midi")
+                size = 1 if 192 <= status < 224 else 2
+                require(all(value < 128 for value in data[offset:offset+size]), "invalid_midi")
+            offset += size
+            require(offset <= end, "invalid_midi")
+        else:
+            raise Unavailable("invalid_midi")
+    require(offset == len(data), "invalid_midi")
+
+
 def midi_observation(path, counts):
     sig = stable_file(path)
     require(0 < sig[2] <= 32 * 1024**2, "invalid_midi")
     try:
-        song = mido.MidiFile(path)
+        data = path.read_bytes()
+        validate_smf(data)
+        song = mido.MidiFile(file=BytesIO(data))
         require(song.type in (0, 1) and song.ticks_per_beat > 0, "invalid_midi")
         positive = []
         for lane in song.tracks:
@@ -183,7 +242,7 @@ def midi_observation(path, counts):
     except (ValueError, EOFError, OSError, IndexError, KeyError, struct.error):
         raise Unavailable("invalid_midi") from None
     require(positive and positive == [n for n in counts if n], "midi_mismatch")
-    digest = file_hash(path)
+    digest = hashlib.sha256(data).hexdigest()
     require(sig == stable_file(path), "artifact_changed")
     return dict(file=path.name, sha256=digest, ppq=song.ticks_per_beat, counts=positive)
 

@@ -379,6 +379,26 @@ class Capture(unittest.TestCase):
             mix_options(self.root, full, "one", rows + observed + [witness],
                         [part("instrumental", self.asset(.99 * voice))], [0, len(x)])
 
+    def test_malformed_track_framing_fails_capture_and_replay(self):
+        self.prepare_finished_mix()
+        original = suno_capture(self.provider, "framing", clip_id="mix")["manifest"]
+        receipt = self.root / ("reference-" + identity("framing") + ".json")
+        song = midi()
+        def replace_track(track):
+            return song[:18] + len(track).to_bytes(4, "big") + track
+        voice = song[22:-4]
+        for data in [replace_track(voice), replace_track(song[22:] + b"\x00\xb0\x07\x01"),
+                     replace_track(song[22:] + b"\x00\xff\x2f\x00"), song + b"trailing"]:
+            path = copy_to_cache(BytesIO(data), self.root, 2**21, ".mid")
+            with self.subTest(acquire=path.stem[:8]), self.assertRaisesRegex(Unavailable, "invalid_midi"):
+                midi_observation(path, [1])
+            plan = {k: v for k, v in original.items() if k != "digest"}
+            part = next(p for p in plan["parts"] if "midi" in p)
+            part["midi"] = dict(file=path.name, sha256=path.stem, ppq=480, counts=[1])
+            receipt.write_text(json.dumps(dict(plan=plan, digest=identity(plan))))
+            with self.subTest(replay=path.stem[:8]), self.assertRaises(Unavailable):
+                verify(receipt)
+
     def test_studio_rendered_midi_voice_cut_silence_and_cache(self):
         self.source["instruments"] = {"lane-0": {"instrument": "keys", "harmonics": [1, .1]}}
         result = suno_capture(self.provider, "job", **self.source)
@@ -689,7 +709,7 @@ class Capture(unittest.TestCase):
                 dict(id="a", source_sha=full["sha256"], epoch="e", part="guitar", take=1,
                      group="g", media=self.asset(waveform(frames=49920)))], [], [0, 48000], full)
 
-    def test_finished_mix_preserves_identity_through_missing_transcription(self):
+    def prepare_finished_mix(self):
         # One missing part on each take. Only one whole version of each
         # instrument can reach transcription, including on a cold restart.
         bass, guitar, vocal = (waveform(key) for key in (48, 60, 76))
@@ -724,6 +744,9 @@ class Capture(unittest.TestCase):
             return dict(status="ok", url=url, instruments=[dict(note_count=1)])
 
         self.behavior.update(audio_stems_retrieve=split, audio_download=download, audio_midi=transcribe)
+
+    def test_finished_mix_preserves_identity_through_missing_transcription(self):
+        self.prepare_finished_mix()
         result = suno_capture(self.provider, "job", clip_id="mix")
         self.assertEqual(result["status"], "ok", result.get("reason"))
         plan = result["manifest"]
