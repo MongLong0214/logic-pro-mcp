@@ -91,8 +91,14 @@ enum ScoreComparison {
                     if centers[i] - 2400 > frame { break }
                     transients[i].add(distance)
                 }
-                let c = long.frame(r, center: offset, tonal: binding.tonal)
-                let d = long.frame(y, center: offset, tonal: binding.tonal)
+                // Eligibility comes from the reference in this bar. A silent hop
+                // closes prior trajectories without allocating any peak matches.
+                let lo = max(frame - 2400, boundaries[bar]) - start + pad
+                let hi = min(frame + 2400, boundaries[bar+1]) - start + pad
+                let eligible = binding.tonal && !Stereo(r, lo..<hi).silent
+                let c = long.frame(r, center: offset, tonal: eligible)
+                let matchable = !c.peaks.isEmpty && !Stereo(y, lo..<hi).silent
+                let d = long.frame(y, center: offset, tonal: matchable)
                 stats[bar].long.add(ScoreDistance.compare(c.bands, d.bands))
                 if binding.tonal { try partials.observe(c.peaks, d.peaks, bar: bar) }
             }

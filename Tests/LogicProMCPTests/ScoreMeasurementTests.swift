@@ -310,4 +310,17 @@ extension ScoreMeasurementTests {
         #expect(result.pass && !result.bars[0].silent)
         #expect(result.bars[0].worst100msDB == 0)
     }
+
+    @Test func silentImpulsesNeverConsumePartialBudget() throws {
+        var r = signal()
+        for ch in 0..<2 {
+            for i in 0..<24_000 { r[ch][i] = 0 }
+        }
+        var y = r
+        y[0][9952] = 0.00001
+        y[0][14_048] = 0.00001
+        let result = try compare(r, y, stem: true)
+        #expect(result.pass && result.bars[0].silent)
+        #expect(result.bars[0].pitchCents == nil && result.bars[1].pitchCents == 0)
+    }
 }
