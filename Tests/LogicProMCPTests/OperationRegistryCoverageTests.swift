@@ -98,7 +98,7 @@ struct OperationRegistryCoverageTests {
 
         // Exact target membership below covers additions without a redundant global count.
         #expect(targetBearingIDs == expectedTargetBearingIDs)
-        #expect(targetless.count == 85)   // #971 internally binds a retained project approval; #1692 adds the two continuous winds; #1618 remove_plugin
+        #expect(targetless.count == 86)   // #971 internally binds a retained project approval; #1692 adds the two continuous winds; #1687 adds one; #1618 remove_plugin
         #expect(targetBearingIDs.count + targetless.count == mutating.count)
         #expect(readOnly.count + mutating.count == OperationRegistry.specs.count)
         #expect(readOnly.contains { $0.id == .pluginsGetParamVerified })

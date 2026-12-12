@@ -7,7 +7,7 @@ An operation is listed here when the live gate does not EXERCISE it: the real ha
 an independent readback was compared, and (for a write) the restore was read back.
 Nothing listed here is reported as qualified.
 
-Listed operations: 129
+Listed operations: 130
 
 ## By reason
 
@@ -22,7 +22,7 @@ Listed operations: 129
 | `recipe_refused` | 9 |
 | `restore_not_verified` | 1 |
 | `semantic_validator_unavailable` | 9 |
-| `unknown_param_probe_only` | 76 |
+| `unknown_param_probe_only` | 77 |
 | `unsupported_by_contract` | 2 |
 
 ## Operations
@@ -84,7 +84,7 @@ Listed operations: 129
 | `edit.copy` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a selected fixture region and a later paste as the only observable of the clipboard (recipe, DESIGN 6a) |
 | `edit.cut` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a selected fixture region and a region census before/after (recipe, DESIGN 6a) |
 | `edit.delete` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a selected fixture region; with focus on a track header it deletes the TRACK (recipe, DESIGN 6a) |
-| `edit.duplicate` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a selected fixture region and an installed key binding (recipe, DESIGN 6a) |
+| `edit.duplicate` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a fixture with selected regions and a recipe that reads the copies back independently; the AX route (Edit > Repeat > Once) needs no key binding (#1692) |
 | `edit.join` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs two selected regions on one track (recipe, DESIGN 6a) |
 | `edit.move_to_playhead` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs exactly one selected region and a playhead elsewhere (recipe, DESIGN 6a) |
 | `edit.normalize` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a selected audio region and an installed key binding (recipe, DESIGN 6a) |
@@ -153,6 +153,7 @@ Listed operations: 129
 | `tracks.set_input_monitoring` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; no qualification recipe writes and restores the target and the peer tracks Logic switches off (#1693) |
 | `tracks.set_instrument` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs the Library panel open (needs product P3) and a fixture SI track; its track-selection step is the select ladder (selectTrackViaAX, analysis-select/REPORT.md sibling table), which cannot move the selection on Logic 13 (R5/M4-railwrite-S1), so it is blocked with tracks.select |
 | `tracks.sort_verified` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs fixture tracks in a known order and logic://tracks plus host headers as the readback (DESIGN 6a) |
+| `tracks.stack` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs fixture tracks and the Mixer showing every strip (#1687) |
 | `transport.fast_forward_continuous` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a recipe that stops the wind and reads the position (#1692) |
 | `transport.record` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; records into the project; deliberately not run on the operator project (DESIGN 6a) |
 | `transport.rewind_continuous` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a recipe that stops the wind and reads the position (#1692) |

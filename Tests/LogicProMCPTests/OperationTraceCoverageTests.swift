@@ -238,7 +238,7 @@ private let operationTraceCensusInternalWriteRoutes: Set<String> = [
     "region.move_to_playhead", "region.rename",
     "track.create_audio", "track.create_drummer", "track.create_external_midi", "track.create_instrument",
     "track.rename", "track.select", "track.set_arm", "track.set_automation", "track.set_input_monitoring", "track.set_instrument",
-    "track.set_mute", "track.set_solo", "track.sort_verified",
+    "track.set_mute", "track.set_solo", "track.sort_verified", "track.stack",
     "transport.resume",
     // #1692: the MCU Stop a stop after a continuous wind presses first.
     "transport.stop_wind",
@@ -1162,6 +1162,8 @@ private func operationTraceCoverageParams(
             "expected_order": .array(fixtures.sortExpectedOrder.map { .string($0) }),
             "confirmed": .bool(true),
         ]
+    case .tracksStack:
+        return ["action": .string("read")]
     case .tracksMute, .tracksSolo, .tracksArm:
         return ["index": .int(0), "enabled": .bool(true)]
     case .tracksSetInputMonitoring:

@@ -701,7 +701,7 @@ struct OperationRegistryTests {
         ("edit.quantize", "quantize", .defaultInstall, .none),
         ("edit.bounce_in_place", "bounce_in_place", .defaultInstall, .none),
         ("edit.normalize", "normalize", .requiresKeyBinding, .none),
-        ("edit.duplicate", "duplicate", .requiresKeyBinding, .none),
+        ("edit.duplicate", "duplicate", .defaultInstall, .readbackRequired),
         ("edit.toggle_step_input", "toggle_step_input", .requiresKeyBinding, .none),
         // #575: the one edit command that verifies. It re-reads the selected region and the
         // playhead after the menu click, so `.readbackRequired` here is a claim the channel has to
@@ -1216,6 +1216,7 @@ struct OperationRegistryTests {
         ("tracks.arm_only", "arm_only", .mutating, .short, .readbackRequired),
         ("tracks.record_sequence", "record_sequence", .mutating, .long, .readbackRequired),
         ("tracks.sort_verified", "sort_verified", .mutating, .medium, .readbackRequired),
+        ("tracks.stack", "stack", .mutating, .medium, .readbackRequired),
         ("tracks.set_automation", "set_automation", .mutating, .short, .readbackRequired),
         ("tracks.set_instrument", "set_instrument", .mutating, .medium, .readbackRequired),
         ("tracks.set_input_monitoring", "set_input_monitoring", .mutating, .short, .readbackRequired),
@@ -1290,7 +1291,7 @@ struct OperationRegistryTests {
         #expect(expected == Set([
             "select", "create_audio", "create_instrument", "create_drummer", "create_external_midi",
             "delete", "duplicate", "rename", "mute", "solo", "arm", "arm_only", "record_sequence", "sort_verified",
-            "set_automation", "set_instrument", "set_input_monitoring",
+            "stack", "set_automation", "set_instrument", "set_input_monitoring",
         ]))
         #expect(OperationRegistry.mutatingCommands(tool: tool) == expected)
         for command in ["list_library", "scan_library", "resolve_path", "scan_plugin_presets"] {
@@ -1305,7 +1306,7 @@ struct OperationRegistryTests {
     @Test("tracks deadlines preserve short medium long and read-only long tiers")
     func tracksDeadlineParity() {
         #expect(Self.trackCommands.filter { $0.deadline == .short }.count == 15)
-        #expect(Self.trackCommands.filter { $0.deadline == .medium }.map(\.command) == ["sort_verified", "set_instrument"])
+        #expect(Self.trackCommands.filter { $0.deadline == .medium }.map(\.command) == ["sort_verified", "stack", "set_instrument"])
         #expect(Set(Self.trackCommands.filter { $0.deadline == .long }.map(\.command)) == Set([
             "record_sequence", "list_library", "scan_library", "scan_plugin_presets",
         ]))

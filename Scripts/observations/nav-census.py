@@ -26,6 +26,7 @@ import datetime
 import glob
 import importlib.util
 import json
+import time
 import os
 import re
 import subprocess
@@ -145,6 +146,9 @@ def windows(binary):
     return json.loads(done.stdout)
 
 
+SETTLE_TRIES, SETTLE_SEC, sleep = 10, 0.5, time.sleep
+
+
 def run_step(binary, spec, scratch, fixture=FIXTURE, runner=subprocess.run):
     """One step. Returns the step's result dict; `restored` is only true if windows AND mtime are equal."""
     before_windows, before_mtime = windows(binary), project_mtime(fixture)
@@ -157,7 +161,15 @@ def run_step(binary, spec, scratch, fixture=FIXTURE, runner=subprocess.run):
     except ValueError:
         result = {"opened": False, "restored": False, "error": f"the probe printed no result ({done.returncode}): "
                   f"{done.stderr.strip()[:200]}", "census": [], "appeared": [], "closed_by": []}
-    after_windows, after_mtime = windows(binary), project_mtime(fixture)
+    # A sheet's close animation can outlast the probe's own settle when Logic is busy: wait, bounded,
+    # for the window set to come back before calling the step not undone. The comparison is unchanged.
+    after_windows = windows(binary)
+    for _ in range(SETTLE_TRIES):
+        if after_windows == before_windows:
+            break
+        sleep(SETTLE_SEC)
+        after_windows = windows(binary)
+    after_mtime = project_mtime(fixture)
     result["restored"] = bool(result.get("restored")) and after_windows == before_windows
     result["project_untouched"] = after_mtime == before_mtime
     result["windows_before"], result["windows_after"] = before_windows, after_windows
@@ -200,6 +212,9 @@ def run(locale, plan, census, labels, binary, scratch, only=None, fixture=FIXTUR
             f"project untouched={result['project_untouched']}" + (f", {result['error']}" if result.get("error") else ""))
         if not (result["restored"] and result["project_untouched"]):
             report["status"] = "NOT RESTORED"
+            out(f"    windows before={json.dumps(result.get('windows_before'), ensure_ascii=False)} "
+                f"after={json.dumps(result.get('windows_after'), ensure_ascii=False)} "
+                f"closed_by={json.dumps(result.get('closed_by'), ensure_ascii=False)}")
             return rows, reports, False
         rows += result["census"]
     return rows, reports, True
