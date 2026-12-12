@@ -81,6 +81,7 @@ import Testing
         builder.setChildren(window, [pane])
         builder.setAttribute(pane, kAXParentAttribute as String, window)
         builder.setRole(pane, kAXGroupRole as String)
+        builder.setAttribute(pane, kAXDescriptionAttribute as String, "Event")
         builder.setChildren(pane, [eventTab, table])
         builder.setAttribute(eventTab, kAXParentAttribute as String, pane)
         builder.setRole(eventTab, kAXRadioButtonRole as String)
@@ -537,8 +538,8 @@ import Testing
         #expect(counter.selectedIndices == [32, 64, 0, 32, 0])
     }
 
-    private static func arrangeFixture() throws -> Fixture {
-        let fixture = fixture()
+    private static func arrangeFixture(hollow: Bool = false) throws -> Fixture {
+        let fixture = fixture(hollowRows: hollow ? [1] : [])
         let b = fixture.builder
         let window = try #require(AXLogicProElements.mainWindow(runtime: b.makeLogicRuntime(appElement: fixture.app)))
         b.setFrame(window, x: 0, y: 0, width: 1200, height: 400)
@@ -570,12 +571,177 @@ import Testing
         b.setAttribute(show, kAXWindowAttribute as String, window)
         b.setAttribute(show, kAXValueAttribute as String, 1)
         b.setChildren(scroll, [rail])
-        b.setChildren(headerSplit, [scroll])
+        let workspace = node(5012, kAXScrollAreaRole)
+        let vertical = node(5013, kAXScrollBarRole)
+        let horizontal = node(5014, kAXScrollBarRole)
+        for (bar, orientation) in [(vertical, kAXVerticalOrientationValue), (horizontal, kAXHorizontalOrientationValue)] {
+            b.setAttribute(bar, kAXOrientationAttribute as String, orientation as String)
+            b.setAttribute(bar, kAXEnabledAttribute as String, false)
+            b.setAttribute(bar, kAXValueAttribute as String, 0)
+            b.setAttribute(bar, kAXWindowAttribute as String, window)
+        }
+        b.setChildren(workspace, [content, horizontal, vertical])
+        b.setChildren(headerSplit, [scroll, workspace])
         b.setChildren(split, [headerSplit, sibling])
         b.setChildren(sibling, [legend])
         b.setChildren(legend, [show])
-        b.setChildren(window, [split, content] + b.makeAXRuntime().children(window))
+        // The radio group and the Event pane are siblings on the measured window.
+        let tabs = node(5015, kAXRadioGroupRole)
+        let pane = b.element(3)
+        b.setChildren(pane, b.makeAXRuntime().children(pane).filter { !CFEqual($0, fixture.eventTab) })
+        b.setChildren(tabs, [fixture.eventTab])
+        b.setChildren(window, [split, tabs, pane])
         return fixture
+    }
+
+    private static func rename(_ fixture: Fixture, to name: String) throws {
+        let b = fixture.builder
+        let text = try #require(b.makeAXRuntime().children(b.element(3)).first {
+            b.attributeValue($0, kAXHelpAttribute as String) as? String == "Region Path"
+        })
+        b.setAttribute(b.element(5004), kAXDescriptionAttribute as String, name)
+        b.setAttribute(text, kAXValueAttribute as String, name)
+    }
+
+    @Test func unrelatedProjectCannotSupplyTheOnlyEventTable() throws {
+        let f = try Self.arrangeFixture()
+        let b = f.builder
+        let other = b.element(5020)
+        b.setRole(other, kAXWindowRole as String)
+        b.setAttribute(other, kAXDocumentAttribute as String, "file:///Other.logicx")
+        b.setChildren(b.element(2), [b.element(5007), b.element(5015)])
+        b.setChildren(other, [b.element(3)])
+        b.setChildren(f.app, [b.element(2), other])
+        let runtime = b.makeLogicRuntime(appElement: f.app)
+        #expect(throws: EventListReadbackCollectorError.eventTableNotFound) {
+            _ = try EventListReadbackCollector.observeNoteTable(runtime: runtime)
+        }
+        #expect(throws: (any Error).self) { _ = try SelectedRegionEventListReader.readProduction(runtime: runtime) }
+        #expect(b.setCalls.isEmpty)
+    }
+
+    @Test func competingWorkspaceOrVirtualizedPopulationCannotMintAnOwner() throws {
+        for id in [5013, 5014, 5020] {
+            let f = try Self.arrangeFixture()
+            let b = f.builder
+            if id == 5020 {
+                let extra = b.element(id)
+                b.setNamedContainer(extra, role: kAXGroupRole, description: "Tracks contents",
+                                    x: 10, y: 200, width: 80, height: 40)
+                let window = b.element(2)
+                b.setChildren(window, b.makeAXRuntime().children(window) + [extra])
+            } else {
+                b.setAttribute(b.element(id), kAXEnabledAttribute as String, true)
+            }
+            let runtime = b.makeLogicRuntime(appElement: f.app)
+            if let result = try? SelectedRegionEventListReader.readProduction(runtime: runtime) {
+                let body = try #require(sharedJSONObject(SelectedRegionEventListReader.responseJSON(result)))
+                #expect(body["region_ref"] == nil)
+                #expect(!(try #require(body["event_list_owner_proven"] as? Bool)))
+            }
+            #expect(b.setCalls.isEmpty)
+        }
+    }
+
+    @Test func offTreeSelectionCannotMeanAnEmptySelection() throws {
+        let f = try Self.arrangeFixture()
+        let b = f.builder
+        b.setAttribute(b.element(5004), kAXSelectedAttribute as String, false)
+        b.setAttribute(b.element(5003), kAXSelectedChildrenAttribute as String, [b.element(5022)])
+        let runtime = b.makeLogicRuntime(appElement: f.app)
+        #expect(throws: SelectedRegionEventListReader.Refusal.selectionUnreadable) {
+            _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        }
+    }
+
+    @Test func editableNameCannotOverrideRegionHelp() throws {
+        for name in ["Drummer", "Session Player", "세션 플레이어"] {
+            let f = try Self.arrangeFixture()
+            try Self.rename(f, to: name)
+            let runtime = f.builder.makeLogicRuntime(appElement: f.app)
+            let result = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+            #expect(result.selectedRegionObservation.kind == "midi")
+            let body = try #require(sharedJSONObject(SelectedRegionEventListReader.responseJSON(result)))
+            #expect(try #require(body["event_list_owner_proven"] as? Bool))
+        }
+    }
+
+    @Test func aChangedRowSelectionIsNeverOurCleanup() throws {
+        for legacy in [false, true] {
+            let f = try Self.arrangeFixture()
+            let b = f.builder
+            let counter = SelectionCounter()
+            let runtime = b.makeLogicRuntime(appElement: f.app, attributeValueHandler: { element, key in
+                if element == f.rowFields[0].number && key == kAXValueAttribute as String {
+                    b.setAttribute(f.table, kAXSelectedRowsAttribute as String, [f.rows[1]])
+                }
+                return nil
+            }, setAttributeHandler: { element, key, value in
+                counter.writes += 1
+                b.setAttribute(element, key, value)
+                return true
+            }, performActionHandler: { _, _ in true })
+            if legacy {
+                #expect(throws: (any Error).self) { _ = try Self.collect(f, runtime: runtime) }
+            } else {
+                #expect(throws: (any Error).self) { _ = try SelectedRegionEventListReader.readProduction(runtime: runtime) }
+            }
+            #expect(counter.writes == 0)
+            let selection = try #require(b.attributeValue(f.table, kAXSelectedRowsAttribute as String) as? [AXUIElement])
+            #expect(selection == [f.rows[1]])
+        }
+    }
+
+    @Test func materializationRenewsEveryLaneAndSerializesActualWrites() throws {
+        for fault in ["none", "lane", "row"] {
+            let f = try Self.arrangeFixture(hollow: true)
+            let b = f.builder
+            let extra = b.element(5011)
+            b.setRole(extra, kAXLayoutAreaRole as String)
+            b.setAttribute(extra, kAXSelectedChildrenAttribute as String, [AXUIElement]())
+            b.setChildren(b.element(5002), [b.element(5003), extra])
+            let counter = SelectionCounter()
+            let runtime = b.makeLogicRuntime(appElement: f.app, attributeValueHandler: { element, key in
+                if element == f.rowFields[0].number && key == kAXValueAttribute as String {
+                    if fault == "lane" {
+                        b.setAttribute(extra, kAXSelectedChildrenAttribute as String, [b.element(5044)])
+                    } else if fault == "row" && counter.writes == 1 {
+                        b.setAttribute(f.table, kAXSelectedRowsAttribute as String, [AXUIElement]())
+                    }
+                }
+                return nil
+            }, setAttributeHandler: { element, key, value in
+                counter.writes += 1
+                b.setAttribute(element, key, value)
+                let field = f.rowFields[1]
+                b.setAttribute(field.position, kAXDescriptionAttribute as String, "1 1 1 1")
+                b.setAttribute(field.number, kAXValueAttribute as String, 60)
+                b.setAttribute(field.value, kAXValueDescriptionAttribute as String, "100")
+                return true
+            }, performActionHandler: { _, _ in true })
+            if fault != "none" {
+                #expect(throws: (any Error).self) { _ = try SelectedRegionEventListReader.readProduction(runtime: runtime) }
+                #expect(counter.writes == (fault == "lane" ? 0 : 1))
+                continue
+            }
+            let result = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+            #expect(counter.writes == 2)
+            let oracle = try #require(SemanticOracleTable.byOperationID[.midiReadSelectedRegionEvents])
+            let data = Data(SelectedRegionEventListReader.responseJSON(result).utf8)
+            let empty = Data("{}".utf8)
+            let valid = try #require(oracle.evaluate(responseData: data, readbackData: empty) as Bool?)
+            #expect(valid)
+            var body = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            body["write_attempted"] = false
+            let inconsistent = try JSONSerialization.data(withJSONObject: body)
+            let contradiction = try #require(oracle.evaluate(responseData: inconsistent, readbackData: empty) as Bool?)
+            #expect(!contradiction)
+            body["row_selection_write_attempted"] = false
+            body["row_selection_restored"] = false
+            let unconfirmed = try JSONSerialization.data(withJSONObject: body)
+            let unrestored = try #require(oracle.evaluate(responseData: unconfirmed, readbackData: empty) as Bool?)
+            #expect(!unrestored)
+        }
     }
 
     @Test func emptyLaneWithoutChildrenDiffersFromAReadFailure() throws {
@@ -615,7 +781,8 @@ import Testing
         let first = try read()
         let second = try read()
         let token = try #require(first["region_ref"] as? String)
-        #expect(token != second["region_ref"] as? String)
+        let other = try #require(second["region_ref"] as? String)
+        #expect(token != other)
         #expect(first["region_ref_scope"] as? String == "observation_only")
         #expect(try #require(first["event_list_owner_proven"] as? Bool))
         #expect(!(try #require(first["canonical_notes_complete"] as? Bool)))
@@ -626,6 +793,21 @@ import Testing
         let partial = try read()
         #expect(partial["region_ref"] == nil)
         #expect(!(try #require(partial["event_list_owner_proven"] as? Bool)))
+        let oracle = try #require(SemanticOracleTable.byOperationID[.midiReadSelectedRegionEvents])
+        let empty = Data("{}".utf8)
+        for var response in [first, partial] {
+            let data = try JSONSerialization.data(withJSONObject: response)
+            let valid = try #require(oracle.evaluate(responseData: data, readbackData: empty) as Bool?)
+            #expect(valid)
+            let deferred = QualificationSemanticReadbackValidator.validate(
+                operationID: OperationID.midiReadSelectedRegionEvents.rawValue, responseData: data, readbackData: empty
+            ) == nil
+            #expect(deferred)
+            response["row_selection_write_attempted"] = true
+            let drift = try JSONSerialization.data(withJSONObject: response)
+            let inconsistent = try #require(oracle.evaluate(responseData: drift, readbackData: empty) as Bool?)
+            #expect(!inconsistent)
+        }
         #expect(fixture.builder.setCalls.isEmpty)
     }
 
@@ -639,10 +821,16 @@ import Testing
             case "header": b.setAttribute(b.element(5001), kAXDescriptionAttribute as String, "Other")
             case "aggregate": b.setAttribute(area, kAXSelectedChildrenAttribute as String, [item, item])
             case "path": b.setAttribute(item, kAXDescriptionAttribute as String, "Other")
-            case "duplicate": b.setChildren(area, [item, item])
+            case "duplicate":
+                let copy = b.element(5040)
+                b.setNamedContainer(copy, role: kAXLayoutItemRole, description: "Region 1",
+                                    x: 150, y: 100, width: 80, height: 40)
+                b.setAttribute(copy, kAXHelpAttribute as String, "Region starts at 3 bars and ends at 4 bars, MIDI region.")
+                b.setAttribute(copy, kAXSelectedAttribute as String, false)
+                b.setChildren(area, [item, copy])
             default:
                 b.setAttribute(item, kAXHelpAttribute as String, "Region starts at 1 bars and ends at 2 bars, Audio region.")
-                b.setAttribute(item, kAXDescriptionAttribute as String, "MIDI")
+                try Self.rename(fixture, to: "MIDI")
             }
             let runtime = b.makeLogicRuntime(appElement: fixture.app)
             #expect(throws: (any Error).self) {
@@ -653,28 +841,29 @@ import Testing
     }
 
     @Test func identicalSelectionAndRowsCannotSurviveDocumentReplacement() throws {
-        let fixture = try Self.arrangeFixture()
+        let fixture = try Self.arrangeFixture(hollow: true)
         let builder = fixture.builder
         let counter = SelectionCounter()
+        let reads = SelectionCounter()
         let runtime = builder.makeLogicRuntime(
             appElement: fixture.app,
             attributeValueHandler: { element, attribute in
                 if element == fixture.rowFields[0].number, attribute == kAXValueAttribute as String {
-                    counter.writes += 1
+                    reads.writes += 1
                 }
-                if counter.writes > 0, attribute == kAXDocumentAttribute as String {
+                if reads.writes > 0, attribute == kAXDocumentAttribute as String {
                     return .some("file:///SecondFixture.logicx" as NSString)
                 }
                 return nil
             },
-            setAttributeHandler: { _, _, _ in true },
+            setAttributeHandler: { _, _, _ in counter.writes += 1; return false },
             performActionHandler: { _, _ in true }
         )
         #expect(throws: (any Error).self) {
             _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
         }
-        #expect(counter.writes > 0)
-        #expect(builder.setCalls.isEmpty)
+        #expect(reads.writes > 0)
+        #expect(counter.writes == 0)
     }
 
     @Test func identicalRowsCannotHideEventListContextDrift() throws {

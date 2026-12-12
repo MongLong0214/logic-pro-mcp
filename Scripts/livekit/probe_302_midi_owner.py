@@ -29,7 +29,7 @@ def require(condition, reason):
 def measure(ax, path):
     def value(item, key):
         read = ax.value(item, key)
-        require(read["status"] in cfbridge.AX_ANSWERS, f"Unreadable {key}")
+        require(read["status"] in (cfbridge.AX_SUCCESS, *cfbridge.AX_ANSWERS), f"Unreadable {key}")
         return read["value"]
 
     def children(item, key="AXChildren"):
@@ -69,10 +69,26 @@ def measure(ax, path):
     rail = find("AXGroup", "트랙 헤더")
     headers = [e for e in children(rail) if value(e, "AXRole") == "AXLayoutItem"]
     labels = [value(e, "AXDescription") for e in headers]
-    areas = children(find("AXGroup", "트랙 콘텐츠"))
+    content = find("AXGroup", "트랙 콘텐츠")
+    areas = children(content)
+    workspace = ax.copy(content, "AXParent")[1]
+    require(workspace and value(workspace, "AXRole") == "AXScrollArea", "Missing track viewport")
+    scroll = {}
+    for bar in children(workspace):
+        if value(bar, "AXRole") != "AXScrollBar":
+            continue
+        axis = value(bar, "AXOrientation")
+        require(axis and axis not in scroll, "Ambiguous axis")
+        scroll[axis] = {"enabled": value(bar, "AXEnabled"), "value": value(bar, "AXValue")}
+    require(set(scroll) == {"AXVerticalOrientation", "AXHorizontalOrientation"}, "Missing scroll axes")
     require(len(headers) == 4 and all(labels) and len(set(labels)) == 4, "Wrong fixture")
-    require([value(a, "AXDescription") for a in areas if value(a, "AXDescription")] == labels,
-            "Track labels disagree")
+    require(len(areas) >= len(labels) and all(value(a, "AXRole") == "AXLayoutArea" for a in areas),
+            "Unexpected track area layout")
+    require([value(a, "AXDescription") for a in areas[:len(labels)]] == labels, "Track labels disagree")
+    # A trailing empty area does not describe a track. Record its status without
+    # interpreting a failed description read as an empty name or an absent lane.
+    extra_statuses = [ax.value(a, "AXDescription")["status"] for a in areas[len(labels):]]
+
     def lane_items(area):
         read = ax.elements(area, "AXChildren")
         if read["status"] == -25212 and not children(area, "AXSelectedChildren"):
@@ -83,6 +99,7 @@ def measure(ax, path):
     region = only(e for area in areas for e in lane_items(area))
     parent = ax.copy(region, "AXParent")[1]
     owner = only(i for i, area in enumerate(areas) if ax.same(area, parent))
+    require(owner < len(labels), "Selected region is outside the track rail")
     selections = [children(a, "AXSelectedChildren") for a in areas]
     selected = [e for items in selections for e in items]
     require(not selected or (len(selections[owner]) == 1 and ax.same(only(selected), region)),
@@ -96,6 +113,8 @@ def measure(ax, path):
     result = {
         "selected_header": only(i + 1 for i, h in enumerate(headers) if ax.same(h, header)),
         "region_parent_track": labels.index(value(parent, "AXDescription")) + 1,
+        "extra_area_description_statuses": extra_statuses,
+        "workspace": scroll,
         "selected_children_by_area": [len(items) for items in selections],
         "event_list_path_matches_region": bool(name) and path_text == name,
         "displayed_count": value(find("AXStaticText", "항목 수"), "AXValue"),

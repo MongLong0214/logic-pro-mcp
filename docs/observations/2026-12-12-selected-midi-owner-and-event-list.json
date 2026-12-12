@@ -24,14 +24,14 @@
     "kind": "script",
     "command": "python3 Scripts/livekit/probe_302_midi_owner.py <copy.logicx>",
     "expected": "The selected header can differ from the region owner. The region parent and the area reporting the selected child agree on the owner. The note-level path equals the region name.",
-    "cost": "Read-only on the saved four-track Korean fixture with the note-level Event List visible in Arrange. Run with header three and the only MIDI region on track four selected. Repeat after showing hidden tracks, then after reselecting the original region. Discard the copy."
+    "cost": "Read-only on the saved four-track Korean fixture with the note-level Event List visible in Arrange. Run with header three and the only MIDI region on track four selected. Repeat after showing hidden tracks, then after reselecting the original region. Discard the copy. For the server comparison, call logic_midi.read_selected_region_events twice after reselection and check raw rows and the absence of references while the workspace is scrollable."
   },
   "depends": [
     "Sources/LogicProMCP/MIDIReadback/RegionIdentityRegistry.swift",
     "Sources/LogicProMCP/MIDIReadback/EventListReadbackCollector.swift",
     "Scripts/livekit/probe_302_midi_owner.py"
   ],
-  "method": "Walked the Arrange accessibility tree on disposable copies of a saved project. Compared the selected track header with the parent of the selected layout item, the per-area selection and the visible note table. Recorded track numbers in display order and omitted names.",
+  "method": "Walked the Arrange accessibility tree on disposable copies of a saved project. Compared the selected track header with the parent of the selected layout item, the per-area selection and the visible note table. Recorded track numbers in display order and omitted names. With hidden tracks shown and the MIDI region selected again, called logic_midi.read_selected_region_events twice in one server session. Compared both raw row arrays and checked whether either response contained a reference. Recorded scroll state on the Arrange workspace, independently of the Event List scrollbar.",
   "observations": [
     {
       "view": "Initial selection",
@@ -45,9 +45,11 @@
         1,
         0
       ],
-      "unlabelled_empty_areas": 1,
       "event_list_path_matches_region": true,
-      "event_count": 4
+      "event_count": 4,
+      "extra_area_description_statuses": [
+        -25201
+      ]
     },
     {
       "view": "Showing hidden tracks",
@@ -76,9 +78,22 @@
         0,
         0
       ]
+    },
+    {
+      "calls": 2,
+      "state": "B",
+      "event_list_owner_proven": false,
+      "identical_raw_rows": 4,
+      "row_selection_write_attempted": false,
+      "canonical_notes_complete": false,
+      "returned_region_reference": false,
+      "workspace_scroll_enabled": {
+        "AXHorizontalOrientation": true,
+        "AXVerticalOrientation": true
+      }
     }
   ],
-  "conclusion": "The selected header differed from the region owner. The parent of the selected region and the track area reporting that selection agreed. Showing hidden tracks could clear the selection. Empty lanes returned no value for their children and readable empty selections. The one occupied lane returned both arrays.",
+  "conclusion": "The selected header differed from the region owner. The parent of the selected region and the track area reporting that selection agreed. Showing hidden tracks could clear the selection. Empty lanes returned no value for their children and readable empty selections. The one occupied lane returned both arrays. Both workspace scrollbars were enabled. The four note rows repeated without a selection write, but a scrollable view could conceal a second region with the same name. Neither read issued a reference.",
   "limits": [
     "One visible, uniquely named MIDI region. The path alone cannot disambiguate repeated names.",
     "This does not establish absolute tick origin, complete traversal, cross-request identity or editing authority."

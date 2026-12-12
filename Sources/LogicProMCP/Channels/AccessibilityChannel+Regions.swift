@@ -430,7 +430,9 @@ extension AccessibilityChannel {
                     trackIndex: entry.info.trackIndex,
                     startBar: entry.info.startBar,
                     endBar: entry.info.endBar,
-                    kind: entry.info.kind
+                    // The editable display name remains useful for inventory search,
+                    // but cannot supply the type of a selected MIDI target.
+                    kind: classifyRegionKind(name: "", help: entry.info.rawHelp ?? "")
                 ))
             case .success(.some(let flag)) where flag == 0:
                 continue

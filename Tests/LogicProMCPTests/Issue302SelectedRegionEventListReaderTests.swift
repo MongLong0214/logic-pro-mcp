@@ -319,7 +319,7 @@ import Testing
             startBar: Self.region.startBar,
             endBar: Self.region.endBar,
             kind: Self.region.kind,
-            rawHelp: "measured fixture"
+            rawHelp: "MIDI region."
         )
         let enumeration = AccessibilityChannel.RegionEnumerationResult(
             regions: [(selectedItem, info)],

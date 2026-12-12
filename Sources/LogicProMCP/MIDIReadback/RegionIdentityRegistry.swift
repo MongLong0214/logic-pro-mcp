@@ -35,7 +35,7 @@ struct SelectedMIDIRegion {
     private let item: AXUIElement
     private let region: Reader.RegionIdentity
     private let ordinal: Int
-    private let allTracksShown: Bool
+    private let populationProven: Bool
 
     /// Keep both selections and the collector in one synchronous lifetime. No client of
     /// this type can construct a target, supply a region path or reuse a previous selection.
@@ -57,7 +57,7 @@ struct SelectedMIDIRegion {
             },
             collectAttempt: { Reader.collect(target: original, runtime: runtime) }
         )
-        guard let target = original, renewed != nil, target.allTracksShown,
+        guard let target = original, renewed != nil, target.populationProven,
               result.rawRegionPath.utf8.elementsEqual(target.region.name.utf8)
         else { return (result, nil) }
         let proof = RegistryResolvedIdentityProof(
@@ -74,7 +74,9 @@ struct SelectedMIDIRegion {
               case .success(let inventory) = AccessibilityChannel.enumerateRegionItems(
                 runtime: runtime, requiringCompleteTraversal: true, in: window
               ),
-              let selection = AccessibilityChannel.selectedRegionObservation(from: inventory, runtime: runtime.ax)
+              let selection = AccessibilityChannel.selectedRegionObservation(from: inventory, runtime: runtime.ax),
+              let content = uniqueContent(window: window, runtime: runtime.ax),
+              aggregateMatches(content: content, inventory: inventory, expected: selection.selected.count, ax: runtime.ax)
         else { throw Reader.Refusal.selectionUnreadable }
         guard selection.scopeComplete, selection.selected.count == 1, let region = selection.selected.first
         else { return (selection, nil) }
@@ -82,17 +84,118 @@ struct SelectedMIDIRegion {
         guard let document: String = AXHelpers.getAttribute(window, kAXDocumentAttribute, runtime: runtime.ax),
               let url = URL(string: document), url.isFileURL, !url.path.isEmpty,
               case .read(let headers) = AXLogicProElements.allTrackHeadersVerifiedRead(in: window, runtime: runtime),
-              let binding = bind(region: region, inventory: inventory, headers: headers, window: window,
+              let binding = bind(region: region, inventory: inventory, headers: headers, window: window, content: content,
                                  document: document, runtime: runtime)
         else { throw Reader.Refusal.regionBindingUnavailable }
         return (selection, binding)
+    }
+
+    // Search only structural containers. A table's cells and a track's controls
+    // cannot contain a competing Arrange workspace.
+    private static func uniqueContent(window: AXUIElement, runtime: AXHelpers.Runtime) -> AXUIElement? {
+        var groups: [AXUIElement] = []
+        func scan(_ node: AXUIElement, depth: Int) -> Bool {
+            guard depth < 32, case .success(let children) = AXHelpers.childrenResult(node, runtime: runtime)
+            else { return false }
+            for child in children {
+                guard let role = AXHelpers.getRole(child, runtime: runtime) else { return false }
+                if role == kAXGroupRole as String {
+                    let read: Result<String?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
+                        child, kAXDescriptionAttribute, runtime: runtime
+                    )
+                    if case .failure(let error) = read, !error.isDefinitiveAbsence { return false }
+                    if AXLocalePolicy.trackContentExplicit.containsNormalized((try? read.get()) ?? "") {
+                        groups.append(child)
+                        continue
+                    }
+                }
+                if [kAXGroupRole, kAXScrollAreaRole, kAXSplitGroupRole, kAXListRole].contains(where: { $0 as String == role }),
+                   !scan(child, depth: depth + 1) { return false }
+            }
+            return true
+        }
+        guard scan(window, depth: 0), groups.count == 1 else { return nil }
+        return groups.first
+    }
+
+    // Check membership even for an empty set of flags. A selected child
+    // outside its reported lane is an unreadable selection, never an empty one.
+    private static func aggregateMatches(
+        content: AXUIElement, inventory: AccessibilityChannel.RegionEnumerationResult, expected: Int,
+        ax: AXHelpers.Runtime
+    ) -> Bool {
+        guard case .success(let lanes) = AXHelpers.childrenResult(content, runtime: ax), !lanes.isEmpty else { return false }
+        var count = 0
+        var items: [AXUIElement] = []
+        for lane in lanes {
+            guard AXHelpers.getRole(lane, runtime: ax) == kAXLayoutAreaRole as String,
+                  let selected: [AXUIElement] = AXHelpers.getAttribute(lane, kAXSelectedChildrenAttribute, runtime: ax)
+            else { return false }
+            let children: [AXUIElement]
+            switch AXHelpers.childrenResult(lane, runtime: ax) {
+            case .success(let list): children = list
+            case .failure(let error) where error.raw == AXError.noValue.rawValue && selected.isEmpty: continue
+            case .failure: return false
+            }
+            var flags = 0
+            for child in children {
+                guard let flag: NSNumber = AXHelpers.getAttribute(child, kAXSelectedAttribute, runtime: ax),
+                      flag == 0 || flag == 1,
+                      selected.filter({ CFEqual($0, child) }).count == flag.intValue else { return false }
+                flags += flag.intValue
+            }
+            guard flags == selected.count else { return false }
+            count += flags
+            items.append(contentsOf: children)
+        }
+        return count == expected && items.count == inventory.regions.count
+            && zip(items, inventory.regions).allSatisfy { CFEqual($0, $1.item) }
+    }
+
+    // Only a single page on both axes rules out another virtualized row
+    // or region sharing the displayed path. Scrollable views stay unbound.
+    private static func singlePage(
+        content: AXUIElement, headers: [AXUIElement], window: AXUIElement, runtime: AXLogicProElements.Runtime
+    ) -> Bool {
+        let ax = runtime.ax
+        func parent(_ element: AXUIElement) -> AXUIElement? {
+            AXHelpers.getAttribute(element, kAXParentAttribute, runtime: ax)
+        }
+        guard let rail = AXLogicProElements.uniqueTrackHeaderRail(in: window, runtime: runtime),
+              case .success(let rows) = AXHelpers.childrenResult(rail, runtime: ax),
+              rows.count == headers.count, zip(rows, headers).allSatisfy({ CFEqual($0, $1) }),
+              let left = parent(rail), let right = parent(content), !CFEqual(left, right),
+              AXHelpers.getRole(left, runtime: ax) == kAXScrollAreaRole as String,
+              AXHelpers.getRole(right, runtime: ax) == kAXScrollAreaRole as String,
+              let split = parent(left), let peer = parent(right), CFEqual(split, peer),
+              AXHelpers.getRole(split, runtime: ax) == kAXSplitGroupRole as String,
+              case .success(let siblings) = AXHelpers.childrenResult(split, runtime: ax),
+              siblings.filter({ CFEqual($0, left) }).count == 1,
+              siblings.filter({ CFEqual($0, right) }).count == 1,
+              case .success(let controls) = AXHelpers.childrenResult(right, runtime: ax),
+              controls.filter({ CFEqual($0, content) }).count == 1
+        else { return false }
+        var axes = Set<String>()
+        for bar in controls where !CFEqual(bar, content) {
+            guard let role = AXHelpers.getRole(bar, runtime: ax) else { return false }
+            guard role == kAXScrollBarRole as String else { continue }
+            guard let owner: AXUIElement = AXHelpers.getAttribute(bar, kAXWindowAttribute, runtime: ax),
+                  CFEqual(owner, window), let container = parent(bar), CFEqual(container, right),
+                  let orientation: String = AXHelpers.getAttribute(bar, kAXOrientationAttribute, runtime: ax),
+                  axes.insert(orientation).inserted,
+                  let enabled: NSNumber = AXHelpers.getAttribute(bar, kAXEnabledAttribute, runtime: ax), enabled == 0,
+                  let value: NSNumber = AXHelpers.getAttribute(bar, kAXValueAttribute, runtime: ax),
+                  value == 0 || value == 1 else { return false }
+        }
+        return axes == [kAXHorizontalOrientationValue as String, kAXVerticalOrientationValue as String]
     }
 
     // A selected track can differ from the region's track. Follow the region's owner and
     // corroborate its complete track description against the rail, independently of geometry.
     private static func bind(
         region: Reader.RegionIdentity, inventory: AccessibilityChannel.RegionEnumerationResult,
-        headers: [AXUIElement], window: AXUIElement, document: String, runtime: AXLogicProElements.Runtime
+        headers: [AXUIElement], window: AXUIElement, content: AXUIElement,
+        document: String, runtime: AXLogicProElements.Runtime
     ) -> Self? {
         let ax = runtime.ax
         guard inventory.coversWholePopulation, inventory.nonRegionCount == 0,
@@ -107,73 +210,50 @@ struct SelectedMIDIRegion {
               AXLocalePolicy.regionKindMidi.containsAny(in: (entry.info.rawHelp ?? "").lowercased()),
               let area: AXUIElement = AXHelpers.getAttribute(entry.item, kAXParentAttribute, runtime: ax),
               AXHelpers.getRole(area, runtime: ax) == kAXLayoutAreaRole as String,
-              let content: AXUIElement = AXHelpers.getAttribute(area, kAXParentAttribute, runtime: ax),
+              let parent: AXUIElement = AXHelpers.getAttribute(area, kAXParentAttribute, runtime: ax), CFEqual(parent, content),
               AXLocalePolicy.trackContentExplicit.containsNormalized(AXHelpers.getDescription(content, runtime: ax) ?? ""),
               let owner: AXUIElement = AXHelpers.getAttribute(content, kAXWindowAttribute, runtime: ax),
               CFEqual(owner, window),
               case .success(let areas) = AXHelpers.childrenResult(content, runtime: ax),
               areas.filter({ CFEqual($0, area) }).count == 1,
+              let members: [AXUIElement] = AXHelpers.getAttribute(area, kAXSelectedChildrenAttribute, runtime: ax),
+              members.count == 1, CFEqual(members[0], entry.item),
+              let flag: NSNumber = AXHelpers.getAttribute(entry.item, kAXSelectedAttribute, runtime: ax), flag == 1,
               let title = AXHelpers.getDescription(area, runtime: ax), !title.isEmpty,
               case .success(let children) = AXHelpers.childrenResult(area, runtime: ax),
               let ordinal = children.firstIndex(where: { CFEqual($0, entry.item) })
         else { return nil }
 
         var labels: [String] = []
-        var aggregate: [AXUIElement] = []
-        var directItems: [AXUIElement] = []
         for lane in areas {
-            guard AXHelpers.getRole(lane, runtime: ax) == kAXLayoutAreaRole as String,
-                  let selected: [AXUIElement] = AXHelpers.getAttribute(lane, kAXSelectedChildrenAttribute, runtime: ax)
-            else { return nil }
-            let items: [AXUIElement]
-            switch AXHelpers.childrenResult(lane, runtime: ax) {
-            case .success(let children):
-                items = children
-            case .failure(let error) where error == .init(raw: AXError.noValue.rawValue)
-                && selected.isEmpty && !CFEqual(lane, area):
-                // Empty lanes report no value. The independent census and rail still have to agree.
-                items = []
-            case .failure:
-                return nil
-            }
-            aggregate.append(contentsOf: selected)
-            directItems.append(contentsOf: items)
             if let label = AXHelpers.getDescription(lane, runtime: ax), !label.isEmpty {
                 labels.append(label)
-            } else if !items.isEmpty || !selected.isEmpty {
+            } else if !AXHelpers.getChildren(lane, runtime: ax).isEmpty {
                 return nil
-            }
-            if CFEqual(lane, area) {
-                guard selected.count == 1, CFEqual(selected[0], entry.item) else { return nil }
             }
         }
         let rail = headers.compactMap { AXHelpers.getDescription($0, runtime: ax) }
-        guard directItems.count == inventory.regions.count,
-              zip(directItems, inventory.regions).allSatisfy({ item, region in CFEqual(item, region.item) }),
-              aggregate.count == 1, rail.count == headers.count, labels == rail,
+        guard rail.count == headers.count, labels == rail,
               rail.filter({ $0 == title }).count == 1, rail[region.trackIndex] == title else { return nil }
         return Self(window: window, document: document, header: headers[region.trackIndex],
                     area: area, item: entry.item, region: region, ordinal: ordinal,
-                    allTracksShown: AXLogicProElements.hiddenTrackViewRead(
+                    populationProven: AXLogicProElements.hiddenTrackViewRead(
                         headers: headers, in: window, runtime: runtime
-                    )?.shown == true)
+                    )?.shown == true && singlePage(content: content, headers: headers, window: window, runtime: runtime))
     }
 
-    func matches(window current: AXUIElement, path: String, runtime: AXHelpers.Runtime) -> Bool {
-        guard CFEqual(window, current),
-              let url: String = AXHelpers.getAttribute(current, kAXDocumentAttribute, runtime: runtime),
-              url.utf8.elementsEqual(document.utf8), path.utf8.elementsEqual(region.name.utf8),
-              let selected: [AXUIElement] = AXHelpers.getAttribute(area, kAXSelectedChildrenAttribute, runtime: runtime),
-              selected.count == 1, CFEqual(selected[0], item),
-              let flag: NSNumber = AXHelpers.getAttribute(item, kAXSelectedAttribute, runtime: runtime)
-        else { return false }
-        return flag == 1
+    func matches(window current: AXUIElement, path: String, runtime: AXLogicProElements.Runtime) -> Bool {
+        guard CFEqual(window, current), path.utf8.elementsEqual(region.name.utf8),
+              let observation = try? Self.observe(runtime: runtime), let target = observation.1 else { return false }
+        return sameTarget(as: target)
     }
+
+    var permitsMaterialization: Bool { populationProven }
 
     private func sameTarget(as other: Self) -> Bool {
         CFEqual(window, other.window) && document.utf8.elementsEqual(other.document.utf8)
             && CFEqual(header, other.header) && CFEqual(area, other.area) && CFEqual(item, other.item)
-            && region == other.region && ordinal == other.ordinal && allTracksShown == other.allTracksShown
+            && region == other.region && ordinal == other.ordinal && populationProven == other.populationProven
     }
 }
 
