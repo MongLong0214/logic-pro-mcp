@@ -1,0 +1,5 @@
+**
+!Package.swift
+!Package.resolved
+!Sources/**/*.swift
+!Tests/LogicProMCPTests/**/*.swift
