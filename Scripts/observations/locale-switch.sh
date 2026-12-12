@@ -11,6 +11,35 @@
 # Exit: 6 another live run holds Logic; 0 Logic is up in <locale> on the fixture; 2 usage or no fixture; 3 the language could not be set;
 #       4 Logic would not quit; 5 Logic did not come back with a window.
 set -u
+# Both the campaign precheck and every switch checkpoint use the same read-only probe.
+no_dialog() {
+  local pid rc observed final
+  pid=$(pgrep -x UserNotificationCenter)
+  rc=$?
+  [ "$rc" = 1 ] && [ -z "$pid" ] && return 0
+  if [ "$rc" = 0 ] && [[ "$pid" =~ ^[1-9][0-9]*$ ]] &&
+     observed=$(osascript -e 'on run argv
+    set wanted to (item 1 of argv) as integer
+    tell application "System Events"
+        if (unix id of every process whose name is "UserNotificationCenter") is not {wanted} then error "ambiguous service"
+        set checkedProcess to first process whose unix id is wanted and name is "UserNotificationCenter"
+        set n to count of windows of checkedProcess
+        set actual to unix id of checkedProcess
+        if (unix id of every process whose name is "UserNotificationCenter") is not {wanted} then error "service changed"
+    end tell
+    return (actual as text) & ":" & (n as text)
+end run' "$pid") &&
+     [ "$observed" = "$pid:0" ] &&
+     final=$(pgrep -x UserNotificationCenter) && [ "$final" = "$pid" ]; then
+    return 0
+  fi
+  echo "REFUSED: cannot exclude a system dialog"
+  exit 4
+}
+if [ "$#" = 1 ] && [ "$1" = --check-notification-windows ]; then
+  no_dialog
+  exit 0
+fi
 LOCALE="${1:-}"
 FIX="${LPM_LOCALE_FIXTURE:-$HOME/.hermes/cache/logic-cto/impl-logic13/R11/fixture/QualFixtureR11.logicx}"
 case "$LOCALE" in
@@ -45,19 +74,6 @@ on run argv
     end tell
 end run
 APPLESCRIPT
-}
-no_dialog() {
-  local pid rc windows
-  pid=$(pgrep -x UserNotificationCenter)
-  rc=$?
-  [ "$rc" = 1 ] && return 0
-  if [ "$rc" = 0 ] && [[ "$pid" =~ ^[0-9]+$ ]] &&
-     windows=$(osascript -e 'tell application "System Events" to count windows of process "UserNotificationCenter"') &&
-     [ "$windows" = 0 ]; then
-    return 0
-  fi
-  echo "REFUSED: cannot exclude a system dialog"
-  exit 4
 }
 no_dialog
 pgrep -x "Logic Pro" >/dev/null

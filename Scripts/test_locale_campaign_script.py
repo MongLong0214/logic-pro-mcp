@@ -247,17 +247,39 @@ def stub_dir(*commands):
 
 
 fake = stub_dir("git", "touch", "dirname")
-notification_count = """if [ "$#" = 2 ] && [ "$1" = -e ] && [ "$2" = 'tell application "System Events" to count windows of process "UserNotificationCenter"' ]; then
+notification_pids = """if [ "$2" = UserNotificationCenter ]; then
+    [ "$DIALOG" = 0 ] || exit "$DIALOG"
+    if [ -f "$(dirname "$0")/counted" ]; then
+        [ -n "$FINAL_PID" ] || exit 1
+        echo "$FINAL_PID"
+    else
+        echo "$UNC_PID"
+    fi
+    exit 0
+fi
+"""
+notification_count = """if [ "$#" = 3 ] && [ "$1" = -e ] && [ "$3" = "$UNC_PID" ] && [ "$2" = 'on run argv
+    set wanted to (item 1 of argv) as integer
+    tell application "System Events"
+        if (unix id of every process whose name is "UserNotificationCenter") is not {wanted} then error "ambiguous service"
+        set checkedProcess to first process whose unix id is wanted and name is "UserNotificationCenter"
+        set n to count of windows of checkedProcess
+        set actual to unix id of checkedProcess
+        if (unix id of every process whose name is "UserNotificationCenter") is not {wanted} then error "service changed"
+    end tell
+    return (actual as text) & ":" & (n as text)
+end run' ]; then
+    touch "$(dirname "$0")/counted"
     if [ -n "$ALERT_AT" ]; then
         echo check >> "$MARKER.checks"
-        if [ "$(wc -l < "$MARKER.checks")" -ge "$ALERT_AT" ]; then echo 1; exit 0; fi
+        if [ "$(wc -l < "$MARKER.checks")" -ge "$ALERT_AT" ]; then echo "$COUNT_PID:1"; exit 0; fi
     fi
-    echo "$WINDOWS"
+    [ -z "$WINDOWS" ] || echo "$COUNT_PID:$WINDOWS"
     [ -z "$COUNT_ERR" ] || echo "$COUNT_ERR" >&2
     exit "$COUNT_RC"
 fi
 """
-for name, body in (("pgrep", 'if [ "$1" = -x ]; then echo "$UNC_PID"; exit "$DIALOG"; else exit "$CRAWLER"; fi\n'),
+for name, body in (("pgrep", notification_pids + 'exit "$CRAWLER"\n'),
                    ("osascript", notification_count + 'touch "$(dirname "$0")/killed"; exit 91\n'),
                    ("pkill", 'touch "$(dirname "$0")/killed"\n')):
     (fake / name).write_text("#!/bin/sh\n" + body, encoding="utf-8")
@@ -267,16 +289,31 @@ os.environ["PATH"] = str(fake)
 window_cases = (
     # process list, stdout, exit code, stderr, allowed
     ("", "", "1", "", True), ("unknown", "0", "0", "", False), ("123\n456", "0", "0", "", False),
+    ("0", "0", "0", "", False), ("001", "0", "0", "", False),
+    # Initial PID, window count, query status, diagnostic, allowed, System Events PID, final process list.
+    ("123", "0", "0", "", False, "456", "123"),
+    ("123", "0", "0", "", False, "123", ""),
+    ("123", "0", "0", "", False, "123", "456"),
+    ("123", "0", "0", "", False, "123", "123\n456"),
     ("123", "0", "0", "", True), ("123", "1", "0", "", False), ("123", "2", "0", "", False),
     ("123", "", "0", "", False), ("123", "unknown", "0", "", False), ("123", "0", "1", "", False),
     ("123", "0", "0", "diagnostic", True), ("123", "", "0", "0", False))
-for pid, windows, rc, err, allowed in window_cases:
-    os.environ.update(UNC_PID=pid, DIALOG="0" if pid else "1", CRAWLER="1", WINDOWS=windows,
-                      COUNT_RC=rc, COUNT_ERR=err, ALERT_AT="")
+
+
+def notification_env(env, pid, windows, status, err, drift):
+    (Path(env["PATH"]) / "counted").unlink(missing_ok=True)
+    observed, final = drift or (pid, pid)
+    env.update(UNC_PID=pid, DIALOG="0" if pid else "1", WINDOWS=windows, COUNT_RC=status, COUNT_ERR=err,
+               COUNT_PID=observed, FINAL_PID=final, ALERT_AT="")
+
+
+for pid, windows, rc, err, allowed, *drift in window_cases:
+    notification_env(os.environ, pid, windows, rc, err, drift)
+    os.environ["CRAWLER"] = "1"
     root, log, plan = fixture()
     plan.pop("precheck")
     result, facts, _l, _last = run(engine, root, plan)
-    case(f"campaign checks the window count before any switch ({pid!r}, {windows!r}, {err!r}, exit {rc})",
+    case(f"campaign checks the window count before any switch ({pid!r}, {windows!r}, {err!r}, {drift}, exit {rc})",
          (result == "PASS" and "switch" in logged(log) if allowed else
           result == "FAIL" and facts.get("failed_step") == "precheck" and logged(log) == [])
          and not (fake / "killed").exists(), facts)
@@ -617,8 +654,7 @@ env["FIXTURE_SCRIPT"] = '''on run argv
     end tell
 end run'''
 for name, body in (
-    ("pgrep", """if [ "$2" = UserNotificationCenter ]; then echo "$UNC_PID"; exit "$DIALOG"; fi
-if grep -q quit "$MARKER"; then exit 1; fi
+    ("pgrep", notification_pids + """if grep -q quit "$MARKER"; then exit 1; fi
 exit "$RUNNING"
 """),
     ("defaults", 'echo "$1" >> "$MARKER"; if [ "$1" = read ]; then echo "$PREF"; fi'),
@@ -637,12 +673,12 @@ fi"""),
     ("open", 'echo open >> "$MARKER"'),
 ):
     (tools / name).write_text("#!/bin/sh\n" + body + "\n", encoding="utf-8")
-for pid, windows, status, err, allowed in window_cases:
+for pid, windows, status, err, allowed, *drift in window_cases:
     marker.write_text("", encoding="utf-8")
-    env.update(UNC_PID=pid, DIALOG="0" if pid else "1", RUNNING="1", PREF="(ja-JP)", FIXTURE="0", MARKER=str(marker),
-               WINDOWS=windows, COUNT_RC=status, COUNT_ERR=err)
+    notification_env(env, pid, windows, status, err, drift)
+    env.update(RUNNING="1", PREF="(ja-JP)", FIXTURE="0", MARKER=str(marker))
     rc, out = tool(HERE, "/bin/bash", at(HERE.parent, "locale-switch.sh"), "ja-JP")
-    case(f"switch checks the window count before touching preferences ({pid!r}, {windows!r}, {err!r}, exit {status})",
+    case(f"switch checks the window count before touching preferences ({pid!r}, {windows!r}, {err!r}, {drift}, exit {status})",
          rc == (0 if allowed else 4) and marker.read_text().split() == (["write", "read", "open"] if allowed else [])
          and live.holder() is None, (rc, out))
 for check, writes in ((1, []), (2, ["quit"]), (3, ["quit"]),
