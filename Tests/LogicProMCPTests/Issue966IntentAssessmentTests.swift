@@ -1854,7 +1854,8 @@ struct Issue966ReceivingAuxBoundGraphTests {
     @Test("Canonical preview retains exact receiver candidates without allocating a bus (#967 B1)",
           arguments: ["healthy", "absent", "snapshot", "epoch", "project", "partial", "missing_ref", "duplicate_ref",
               "stale", "duplicate_bus", "duplicate_edge", "unrelated_ref_alias", "population_partial", "no_project", "selected_scope",
-              "unrelated_partial", "edge_provenance", "edge_send_payload"])
+              "unrelated_partial", "edge_provenance", "edge_send_payload",
+              "other_bus_input", "other_bus_input_first", "duplicate_input_partial", "ordinal_on_input"])
     func exactReceiverCandidates(_ mode: String) throws {
         let (policy, value) = try twoTargetPolicy(receiver: "keep")
         let first = RoutingNode(id: "aux_b", kind: .aux, displayName: "Reverb", busNumber: nil,
@@ -1872,6 +1873,15 @@ struct Issue966ReceivingAuxBoundGraphTests {
         if mode != "absent" { edges += [inputAssignment(from: drumBus, to: first), inputAssignment(from: drumBus, to: second)] }
         if mode == "duplicate_bus" { nodes.append(busNode(3, id: "another_bus")) }
         if mode == "duplicate_edge" { edges.append(inputAssignment(from: drumBus, to: first)) }
+        if mode == "other_bus_input" || mode == "other_bus_input_first" {
+            let conflict = inputAssignment(from: reverbBus, to: first)
+            edges.insert(conflict, at: mode == "other_bus_input_first" ? 0 : edges.count)
+        }
+        if mode == "duplicate_input_partial" { edges.append(inputAssignment(from: drumBus, to: first)) }
+        if mode == "ordinal_on_input" {
+            let input = try #require(edges.firstIndex { $0.kind == .inputAssignment })
+            edges[input].observedSendOrdinal = 0
+        }
         if mode == "unrelated_ref_alias" {
             nodes.append(RoutingNode(id: "unrelated", kind: .physicalStrip, displayName: "Not Reverb", busNumber: nil,
                 targetRef: first.targetRef))
@@ -1887,7 +1897,9 @@ struct Issue966ReceivingAuxBoundGraphTests {
             projectEpoch: mode == "epoch" ? 4 : 3,
             snapshotId: mode == "snapshot" ? "another_capture" : baselineSnapshotId,
             coverage: mode == "partial" ? inputPartial : (mode == "population_partial" ? populationPartial :
-                (["unrelated_partial", "edge_provenance", "edge_send_payload"].contains(mode) ? sendsPartialCoverage : completeCoverage)),
+                (["unrelated_partial", "edge_provenance", "edge_send_payload", "other_bus_input",
+                  "other_bus_input_first", "duplicate_input_partial", "ordinal_on_input"].contains(mode)
+                    ? sendsPartialCoverage : completeCoverage)),
             nodes: nodes, edges: edges)
         let capture = mode == "no_project" ? makeCapture(tracks: threeTracks, issued: issuedReferences(for: threeTracks),
             projectIssuance: nil) : threeTrackCapture
@@ -1906,6 +1918,10 @@ struct Issue966ReceivingAuxBoundGraphTests {
             #expect(candidates.compactMap { $0["target_ref"] as? String } == ["mix_aux_a", "mix_aux_b"])
             #expect(candidates.compactMap { $0["display_name"] as? String } == ["Reverb", "Reverb"])
         } else { #expect(candidates.isEmpty) }
+        if ["other_bus_input", "other_bus_input_first", "duplicate_input_partial", "ordinal_on_input"].contains(mode) {
+            let blocked = try #require(body["reasons"] as? [String])
+            #expect(blocked.contains("bus_receiver_unverified"))
+        }
         let steps = try planSteps(body)
         #expect(!steps.contains { $0["kind"] as? String == "create_aux" })
         let executable: Bool = try #require(body["executable"] as? Bool)
