@@ -433,7 +433,7 @@ for second in ("missing", "learned", "read", "relaunched"):
     if second in ("missing", "learned"):
         plan["navigate"] += " && exit 10"
     previous = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
-    if second in ("read", "learned"):
+    if second in ("read", "missing", "learned"):
         plan["commit"] += " && git add docs && git -c user.name=test -c user.email=t@t commit -qm readings"
     result, facts, _l, _last = run(engine, root, plan, navigate=True, push=False)
     if second == "read":
@@ -447,6 +447,15 @@ for second in ("missing", "learned", "read", "relaunched"):
     case(f"navigation with second step {second} gives an honest verdict",
          {"read": "PASS", "missing": "HOLD", "learned": "HOLD", "relaunched": "FAIL"}[second] == result
          and ("commit" in logged(log)) == (second != "relaunched"), (result, facts))
+
+    if second in ("read", "missing", "learned"):
+        # File the very same bytes after the substituted live run. The campaign
+        # must consult the capture-time projection even if it has since learned a title.
+        saved = root / "docs/observations/evidence/day-ko-KR-navigation.census.jsonl"
+        again = dict(plan, commit="true")
+        replay, details, _, _ = run(engine, root, again, evidence=str(saved), push=False)
+        case(f"refiling {second} has the live verdict and the same gaps",
+             replay == result and details.get("navigation_gaps") == facts["navigation_gaps"], (replay, details))
 
 # ---- --no-push --------------------------------------------------------------------------------------
 root, log, plan = fixture()

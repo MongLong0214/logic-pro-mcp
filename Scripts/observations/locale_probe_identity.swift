@@ -11,6 +11,29 @@ struct LogicProbeIdentity: Equatable {
     let build: String
     let process: String
 
+    /// In an AX path only a real component boundary can introduce "/AX".
+    /// Match census_evidence.path_text, including literal percent escapes.
+    static func pathText(_ text: String) -> String {
+        text.replacingOccurrences(of: "%", with: "%25")
+            .replacingOccurrences(of: "[", with: "%5B")
+            .replacingOccurrences(of: "]", with: "%5D")
+            .replacingOccurrences(of: "{", with: "%7B")
+            .replacingOccurrences(of: "}", with: "%7D")
+            .replacingOccurrences(of: "\n", with: "%0A")
+            .replacingOccurrences(of: "\r", with: "%0D")
+            .replacingOccurrences(of: "/AX", with: "%2FAX")
+    }
+
+    static func pathTitle(_ title: String?) -> String {
+        title.map { "[\(pathText($0))]" } ?? ""
+    }
+
+    static func pathDetail(_ description: String?, identifier: @autoclosure () -> String?) -> String {
+        if let description, !description.isEmpty { return pathTitle(String(description.prefix(28))) }
+        if let value = identifier(), !value.isEmpty { return "{\(pathText(String(value.prefix(28))))}" }
+        return ""
+    }
+
     static func refuse(_ message: String) -> Never {
         FileHandle.standardError.write(Data((message + "\n").utf8))
         exit(2)

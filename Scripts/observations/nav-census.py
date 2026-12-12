@@ -122,9 +122,8 @@ def run_step(binary, spec, scratch, fixture=FIXTURE, runner=subprocess.run):
 def run(locale, plan, census, labels, binary, scratch, only=None, fixture=FIXTURE, out=print, runner=subprocess.run):
     """Run every step; return `(rows, reports, ok)`. Stops at the first step that was not undone."""
     rows, reports = [], []
+    plan = evidence.selected_plan(plan, only)
     for step in plan["steps"]:
-        if only and step["id"] not in only:
-            continue
         spec, why = open_spec(step, census, labels, plan.get("menu_titles"))
         action = {"id": step["id"], "surface": step["surface"], "plan": step, "target": spec}
         if spec is None:
@@ -137,10 +136,11 @@ def run(locale, plan, census, labels, binary, scratch, only=None, fixture=FIXTUR
         if opened and result["census"] and not evidence.matched_surface(
                 spec, result["census"], result.get("appeared"), result.get("closed_by")):
             result = dict(result, restored=False, error="Unexpected surface or close action")
-        readings = evidence.publishable_rows(result["census"]) if opened and result["restored"] else []
+        readings = evidence.publishable_rows(spec, result["census"]) if opened and result["restored"] else []
+        appeared = [{k: readings[0].get(k) or "" for k in ("role", "subrole", "title")}] if readings else []
         report = {**action, "status": status, "rows": len(readings),
                   "restored": result["restored"], "project_untouched": result["project_untouched"],
-                  "closed_by": result.get("closed_by"), "appeared": result.get("appeared"), "error": result.get("error")}
+                  "closed_by": result.get("closed_by"), "appeared": appeared, "error": result.get("error")}
         reports.append(report)
         out(f"  {status:10s} {step['id']}: {len(result['census'])} rows, restored={result['restored']}, "
             f"project untouched={result['project_untouched']}" + (f", {result['error']}" if result.get("error") else ""))
@@ -160,12 +160,18 @@ def main(argv=None):
     parser.add_argument("locale")
     parser.add_argument("--write", action="store_true")
     parser.add_argument("--confirm", action="store_true")
-    parser.add_argument("--steps", default="")
+    parser.add_argument("--steps")
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--compare", action="store_true")
     args = parser.parse_args(argv)
     with open(PLAN, encoding="utf-8") as handle:
         plan = json.load(handle)
+    if args.steps is not None:
+        try:
+            plan = evidence.selected_plan(plan, set(args.steps.split(",")))
+        except ValueError as error:
+            print(f"REFUSED: {error}")
+            return 2
     if args.list:
         for step in plan["steps"]:
             print(f"{step['id']:24s} {step['surface']:26s} {json.dumps(step['open'], ensure_ascii=False)}")
@@ -207,12 +213,11 @@ def _drive(args, plan):
         print(f"PRECONDITION: fixture {FIXTURE} does not exist")
         return 2
     labels = labels_mod.load_json()
-    only = {s for s in args.steps.split(",") if s}
     with tempfile.TemporaryDirectory() as scratch:
         try:
             binary = compile_probe(scratch)
             print(f"navigation census, {args.locale}, {len(plan['steps'])} step(s) planned")
-            rows, reports, ok = run(args.locale, plan, census, labels, binary, scratch, only)
+            rows, reports, ok = run(args.locale, plan, census, labels, binary, scratch)
         except RuntimeError as exc:
             print(f"PRECONDITION: {exc}")
             return 2
@@ -223,8 +228,7 @@ def _drive(args, plan):
               "appeared", "closed_by")
     doc = {"kind": "navigation", "host": dict(census["host"]), "menu_bar": [], "census": rows,
            "steps": [{k: r[k] for k in fields if k in r} for r in reports]}
-    selected = dict(plan, steps=[s for s in plan["steps"] if not only or s["id"] in only])
-    gaps = evidence.navigation_gaps(doc, selected, census, labels)
+    gaps = evidence.navigation_gaps(doc, plan, census, labels)
     if gaps:
         print("HOLD: no reading for " + ", ".join(gaps))
     status = 10 if gaps else 0

@@ -37,6 +37,17 @@ struct LocaleProbeTests {
             return .success
         }?.isEmpty == true)
         precondition(LogicProbeIdentity.children(inventory: false) { _ in .noValue }?.isEmpty == true)
+        let display = "Mix [final]/AXSheet 100%2F"
+        let encoded = "Mix %5Bfinal%5D%2FAXSheet 100%252F"
+        precondition(LogicProbeIdentity.pathTitle(display) == "[\(encoded)]")
+        precondition(LogicProbeIdentity.pathDetail(display, identifier: nil) == "[\(encoded)]")
+        precondition(LogicProbeIdentity.pathDetail(nil, identifier: "field}/AX{") == "{field%7D%2FAX%7B}")
+        precondition(LogicProbeIdentity.pathText("Project/Section…") == "Project/Section…")
+        let chain = resolveMenuPath("AXMenuBar/AXMenuBarItem[File]/AXMenu/AXMenuItem[\(encoded)]",
+                                    bar: 0, children: { [$0 + 1] },
+                                    role: { [1: "AXMenuBarItem", 2: "AXMenu", 3: "AXMenuItem"][$0] ?? "" },
+                                    title: { [1: "File", 3: display][$0] })
+        precondition(chain == [1, 3])
         let path = "AXMenuBar/AXMenuBarItem[File]/AXMenu/AXMenuItem[Bounce]/AXMenu/AXMenuItem[Project/Section…]"
         func resolve(_ fault: String) -> [Int]? {
             resolveMenuPath(path, bar: 0, children: { node in
@@ -100,12 +111,42 @@ struct LocaleProbeTests {
         }
         func button(_ id: String?, cancel: Int? = nil, close: Int? = nil, owned: Bool = true,
                     commit: Int? = nil) -> Int? {
-            dismissal(identifier: id, cancel: { cancel }, named: { 2 }, close: { close },
+            dismissal(identifier: id, same: ==, cancel: { cancel }, named: { 2 }, close: { close },
                       matchesDefault: { $0 == commit }, owned: { _ in owned }, permitted: { _ in true })?.0
         }
         precondition(button("other") == nil)
         precondition(button("open-panel") == 2)
-        precondition(button("save-panel", cancel: 1) == 1)
+        precondition(button("save-panel", cancel: 1) == nil)
+        precondition(button("save-panel", cancel: 2) == 2)
+        // Save, MIDI Import and audio Export can all expose a New Folder
+        // button (11) beside Cancel (22) and the default commit button (33).
+        for (panel, action) in [("save-panel", "Save"), ("open-panel", "Import"), ("open-panel", "Export")] {
+            func attempt(_ first: Int?, _ second: Int?, _ named: Int?, succeeds: Bool = false) {
+                var checked = false
+                var presses: [Int] = []
+                func resolve() -> (Int, String)? {
+                    dismissal(identifier: panel, same: ==, cancel: { checked ? second : first },
+                              named: { named }, close: { 11 }, matchesDefault: { $0 == 33 },
+                              owned: { _ in true }, permitted: { _ in true })
+                }
+                let how = pressDismissal(resolve: resolve, stillMatched: {
+                    checked = true
+                    return true
+                }, same: ==, press: { button in
+                    presses.append(button)
+                    return true
+                })
+                precondition((how != nil) == succeeds && presses == (succeeds ? [22] : []), action)
+            }
+            attempt(11, 11, 22)
+            attempt(22, 11, 22)
+            attempt(22, nil, 22)
+            attempt(nil, 11, 22)
+            attempt(11, 11, nil)
+            attempt(22, 22, nil)
+            attempt(22, 22, 22, succeeds: true)
+            attempt(nil, nil, 22, succeeds: true)
+        }
         precondition(button("other", close: 3) == 3)
         precondition(button("open-panel", owned: false) == nil)
         precondition(button("save-panel", commit: 2) == nil)
@@ -131,8 +172,11 @@ struct LocaleProbeTests {
         let field = Row(surface: "project.lifecycle", path: "AXWindow[저장]/AXTextField", role: "AXTextField",
                         subrole: nil, title: nil, description: nil, help: nil, value: nil, identifier: "saveAsNameTextField",
                         enabled: true)
+        let cancel = Row(surface: "project.lifecycle", path: "AXWindow[저장]/AXButton", role: "AXButton",
+                         subrole: nil, title: nil, description: nil, help: nil, value: nil, identifier: "CancelButton",
+                         enabled: true)
         func run(_ during: [Surface<Int>], before: [Surface<Int>] = [main], after: [Surface<Int>] = [main],
-                 descendants: [Row] = [field], recheck: [Surface<Int>]? = nil, last: [Surface<Int>]? = nil,
+                 descendants: [Row] = [field, cancel], recheck: [Surface<Int>]? = nil, last: [Surface<Int>]? = nil,
                  changeControls: Bool = false, opened: Bool = true, closed: [Int] = [], accepted: Bool = false) {
             var snapshots = [before, during, recheck ?? during, last ?? during, after]
             var actions: [Int] = []
@@ -152,7 +196,7 @@ struct LocaleProbeTests {
             }, wait: { _ in })
             precondition(presses == (opened ? 1 : 0))
             precondition(actions == closed && result.opened == accepted)
-            precondition(result.census == (accepted ? [save.root, field] : []))
+            precondition(result.census == (accepted ? [save.root, field, cancel] : []))
             precondition(result.restored == accepted)
         }
         run([main, alert])
@@ -161,8 +205,10 @@ struct LocaleProbeTests {
         run([main, save], before: [], opened: false)
         run([main, save], changeControls: true)
         run([main, save], descendants: [])
-        run([main, save], descendants: [field, field])
-        run([main, save], descendants: [field, sheet.root])
+        run([main, save], descendants: [field])
+        run([main, save], descendants: [field, cancel, cancel])
+        run([main, save], descendants: [field, field, cancel])
+        run([main, save], descendants: [field, sheet.root, cancel])
         run([main, root(6, "AXDialog", "Save", "save-panel")])
         run([main, root(7, "AXDialog", "저장", "open-panel")])
         run([main, save], recheck: [main, other])
@@ -205,7 +251,7 @@ struct LocaleProbeTests {
             gate.observe(witness, row: row("AXButton", action, identifier))
             var presses = 0
             for method in ["cancel", "close", "named"] {
-                let pick = dismissal(identifier: method == "named" ? "open-panel" : "other",
+                let pick = dismissal(identifier: method == "named" ? "open-panel" : "other", same: ==,
                                      cancel: { method == "cancel" ? witness : nil },
                                      named: { witness }, close: { witness },
                                      matchesDefault: { _ in false }, owned: { _ in true },
@@ -231,6 +277,7 @@ struct LocaleProbeTests {
          "witnesses":[{"role":"AXPopUpButton","identifier":"_NS:317"},{"role":"AXPopUpButton","identifier":"where popup"}]}
         """
         let shared = [row("AXWindow", "Open", "open-panel"), row("AXButton", "Export", "OKButton"),
+                      row("AXButton", "Cancel", "CancelButton"),
                       row("AXPopUpButton", "Where", "where popup", value: "One File per Track")]
         let options = ["_NS:317", "other1", "other2", "other3", "other4"].map { row("AXPopUpButton", "", $0) }
         try check(export, shared)

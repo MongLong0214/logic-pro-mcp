@@ -139,14 +139,14 @@ def refusal_problems(module):
     path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        rc = module.main(str(path), str(repo), True, date="2026-11-17", canon=UnconfirmedCanon)
+        rc = module.main(str(path), str(repo), True, canon=UnconfirmedCanon)
     text = out.getvalue()
     problems = []
     if rc != 2:
         problems.append(f"exit {rc}, not the refusal's 2: {text}")
     if list((repo / "docs/observations").glob("*.json")):
         problems.append("a refused census filed records")
-    listed = repo / "docs/observations/evidence/2026-11-17-ko-KR-navigation-free.unconfirmed.jsonl"
+    listed = repo / f"docs/observations/evidence/{doc['capture']['date']}-ko-KR-navigation-free.unconfirmed.jsonl"
     if not listed.exists():
         problems.append(f"the refusal wrote no strings file at {listed}")
         return problems
@@ -265,9 +265,8 @@ def main():
              and not list((repo / "docs/observations").iterdir())
              and census.ingest("ko-KR", preview, str(repo), True, labels_mod=labels) != 0)
         verified = census.live_capture("ko-KR", str(repo), labels, True)
-    rc = census.ingest("ko-KR", verified, str(repo), True, date="2026-11-17", labels_mod=labels,
-                       records_mod=records_mod)
-    filed = sorted((repo / "docs/observations").glob("2026-11-17-ko-KR-*-census.json"))
+    rc = census.ingest("ko-KR", verified, str(repo), True, labels_mod=labels, records_mod=records_mod)
+    filed = sorted((repo / "docs/observations").glob(f"{verified['capture']['date']}-ko-KR-*-census.json"))
     case("a census on a named release files records", rc == 0 and filed, (rc, filed))
     if filed:
         rec = json.loads(filed[0].read_text(encoding="utf-8"))
@@ -298,7 +297,7 @@ def main():
     invalid = dict(source, host=dict(source["host"], version="?", build="?"))
     nogate._module("census_evidence").retain_live_menu(empty, invalid)
     rc = nogate_census.ingest("ko-KR", invalid, str(empty), True,
-                              date="2026-11-17", labels_mod=labels, records_mod=nogate)
+                              labels_mod=labels, records_mod=nogate)
     case("MUTANT: without the version gate a census of an unknown Logic is filed",
          rc == 0 and list((empty / "docs/observations").glob("*.json")), rc)
 

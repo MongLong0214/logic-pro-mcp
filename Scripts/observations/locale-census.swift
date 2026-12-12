@@ -67,7 +67,7 @@ func walkMenu(_ e: AXUIElement, path: String, depth: Int) {
     if depth > 6 { return }
     for k in kids(e) {
         let role = str(k, kAXRoleAttribute as String) ?? "?"
-        let label = str(k, kAXTitleAttribute as String).map { "[\($0)]" } ?? ""
+        let label = LogicProbeIdentity.pathTitle(str(k, kAXTitleAttribute as String))
         let p = "\(path)/\(role)\(label)"
         record(k, surface: "arrange.menus", path: p)
         walkMenu(k, path: p, depth: depth + 1)
@@ -75,11 +75,8 @@ func walkMenu(_ e: AXUIElement, path: String, depth: Int) {
 }
 
 func stepLabel(_ k: AXUIElement) -> String {
-    // What this ancestor IS, for a classifier downstream: its description if it has one, else its
-    // identifier. Kept short so a depth-8 path stays readable.
-    if let d = str(k, kAXDescriptionAttribute as String), !d.isEmpty { return "[\(String(d.prefix(28)))]" }
-    if let i = str(k, kAXIdentifierAttribute as String), !i.isEmpty { return "{\(String(i.prefix(28)))}" }
-    return ""
+    LogicProbeIdentity.pathDetail(str(k, kAXDescriptionAttribute as String),
+                                  identifier: str(k, kAXIdentifierAttribute as String))
 }
 
 func walkWindow(_ e: AXUIElement, path: String, depth: Int, maxDepth: Int) {
@@ -122,7 +119,7 @@ if let bar = attr(ax, kAXMenuBarAttribute as String) {
     for item in kids(barEl) {
         let title = str(item, kAXTitleAttribute as String)
         if let t = title { barTitles.append(t) }
-        let label = title.map { "[\($0)]" } ?? ""
+        let label = LogicProbeIdentity.pathTitle(title)
         let p = "AXMenuBar/AXMenuBarItem\(label)"
         record(item, surface: "arrange.menus", path: p)
         walkMenu(item, path: p, depth: 0)
@@ -130,7 +127,7 @@ if let bar = attr(ax, kAXMenuBarAttribute as String) {
 }
 // 2. the main window's tree
 confirmProject()
-let title = str(main, kAXTitleAttribute as String).map { "[\($0)]" } ?? ""
+let title = LogicProbeIdentity.pathTitle(str(main, kAXTitleAttribute as String))
 record(main, surface: "arrange.window", path: "AXWindow\(title)")
 walkWindow(main, path: "AXWindow\(title)", depth: 0, maxDepth: maxDepth)
 confirmProject()

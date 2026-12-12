@@ -1,5 +1,5 @@
 {
- "note": "Each step names one menu item and the expected surface. Titles and descriptions are label keys resolved for the captured locale. A control is a required witness and is never activated.",
+ "note": "Each step names one menu item and the expected surface. Translated fields reference the label ledger. New Tracks uses the locale's pinned menu strings in menu_titles, checked against the shipped strings and menu fixtures. A control is a required witness and is never activated.",
  "menu_titles": {"newTracksMenuItem": {"en-US":"New Tracks…","ko-KR":"새로운 트랙…","de-DE":"Neue Spuren …","es-ES":"Nuevas pistas…","fr-FR":"Nouvelles pistes…","it-IT":"Nuove tracce…","ja-JP":"新規トラック…","pt-BR":"Novas Pistas…","zh-CN":"新轨道…","zh-TW":"新增音軌⋯"}},
  "steps": [
   {"id": "key_commands", "surface": "system.preferences", "open": [{"identifier": "showWindow:"}],

@@ -60,6 +60,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -260,6 +261,27 @@ class Campaign:
         return any(line[:2].strip() == "M" for line in text.splitlines())
 
     # -- the run ----------------------------------------------------------------------------------
+    def refile(self, command):
+        """Ingest the same immutable snapshot whose unresolved steps we report."""
+        def ingest(path):
+            self.step("census", f"{command} {shlex.quote(path)} --write --confirm")
+
+        if self.dry_run:
+            ingest(self.evidence)
+            return
+        doc = census_evidence.load(os.path.join(self.repo, self.evidence))
+        if doc.get("kind") == "navigation":
+            with open(os.path.join(self.repo, "Scripts/observations/nav-plan.json"), encoding="utf-8") as handle:
+                plan = json.load(handle)
+            gaps = census_evidence.verify_capture(self.repo, doc, plan)
+            reported = {r["id"] for r in doc["steps"]}
+            self.facts["navigation_gaps"] = [s["id"] for s in plan["steps"]
+                                             if s["id"] not in reported or s["id"] in gaps]
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", encoding="utf-8") as snapshot:
+            json.dump(doc, snapshot)
+            snapshot.flush()
+            ingest(snapshot.name)
+
     def run(self):
         py = shlex.quote(sys.executable)
         loc = shlex.quote(self.locale)
@@ -270,8 +292,7 @@ class Campaign:
             self.baseline = set() if self.dry_run else set(self.dirty())
             if self.evidence:
                 # A census already taken: nothing here touches Logic, so no pre-check, lock or switch.
-                self.step("census", f"{py} Scripts/observations/label-census.py ingest {loc} "
-                                    f"{shlex.quote(self.evidence)} --write --confirm")
+                self.refile(f"{py} Scripts/observations/label-census.py ingest {loc}")
             else:
                 self.precheck()
                 self.lock()

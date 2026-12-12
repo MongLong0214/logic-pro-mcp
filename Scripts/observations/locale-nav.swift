@@ -65,7 +65,7 @@ func surfaces(_ surface: String) -> [AXSurface]? {
     var result: [AXSurface] = []
     func append(_ e: AXUIElement, _ role: String) {
         let title = str(e, kAXTitleAttribute as String)
-        let path = role + (title.flatMap { $0.isEmpty ? nil : "[\($0)]" } ?? "")
+        let path = role + LogicProbeIdentity.pathTitle(title?.isEmpty == false ? title : nil)
         var root = Row(surface: surface, path: path, role: role, subrole: str(e, kAXSubroleAttribute as String),
                        title: title, description: str(e, kAXDescriptionAttribute as String), help: nil, value: nil,
                        identifier: str(e, kAXIdentifierAttribute as String), enabled: nil)
@@ -91,15 +91,14 @@ func surfaces(_ surface: String) -> [AXSurface]? {
 }
 
 func stepLabel(_ e: AXUIElement) -> String {
-    if let d = str(e, kAXDescriptionAttribute as String), !d.isEmpty { return "[\(String(d.prefix(28)))]" }
-    if let i = str(e, kAXIdentifierAttribute as String), !i.isEmpty { return "{\(String(i.prefix(28)))}" }
-    return ""
+    LogicProbeIdentity.pathDetail(str(e, kAXDescriptionAttribute as String),
+                                  identifier: str(e, kAXIdentifierAttribute as String))
 }
 
 // Never walk the contents of a file browser or read a list of the user's projects.
 let contentRoles: Set<String> = ["AXOutline", "AXTable", "AXBrowser"]
 func readSurface(_ target: AXSurface, depth: Int, observe: (AXUIElement, Row) -> Void) -> [Row]? {
-    let filePanel = ["open-panel", "save-panel"].contains(target.root.identifier ?? "")
+    let filePanel = SurfaceIdentity.isFilePanel(target.root.identifier)
     var rows = [target.root]
     func walk(_ parent: AXUIElement, path: String, remaining: Int) -> Bool {
         if remaining < 0 || contentRoles.contains(role(parent)) { return true }
@@ -181,8 +180,8 @@ func panelCancel(_ root: AXUIElement) -> AXUIElement? {
         guard depth < 16, let contents = children(e) else { return false }
         for child in contents {
             guard !LogicProbeIdentity.isSurface(role(child)) else { return false }
-            if role(child) == "AXButton", str(child, kAXIdentifierAttribute as String) == "CancelButton" {
-                guard found == nil else { return false }
+            if str(child, kAXIdentifierAttribute as String) == "CancelButton" {
+                guard found == nil, role(child) == "AXButton" else { return false }
                 found = child
             }
             if !scan(child, depth: depth + 1) { return false }
@@ -211,18 +210,21 @@ func closeSurface(_ target: AXSurface, stillMatched: () -> Bool,
                   permitted: (AXUIElement) -> Bool) -> String? {
     let root = target.element
     func resolve() -> (AXUIElement, String)? {
-        dismissal(identifier: target.root.identifier, cancel: { element(root, "AXCancelButton") },
+        dismissal(identifier: target.root.identifier, same: { CFEqual($0, $1) },
+                  cancel: { element(root, "AXCancelButton") },
                   named: { panelCancel(root) }, close: { element(root, kAXCloseButtonAttribute as String) },
                   matchesDefault: { button in
                       guard let commit = element(root, kAXDefaultButtonAttribute as String) else { return false }
                       return CFEqual(commit, button)
                   }, owned: { ownedButton($0, on: root) }, permitted: permitted)
     }
-    guard let (button, method) = resolve(), stillMatched(),
-          let (last, how) = resolve(), how == method, CFEqual(button, last) else { return nil }
-    identity.confirm(app)
-    guard app.isActive, LogicProbeIdentity.isFixture(project),
-          AXUIElementPerformAction(button, kAXPressAction as CFString) == .success else { return nil }
+    guard let method = pressDismissal(resolve: resolve, stillMatched: {
+        guard stillMatched() else { return false }
+        identity.confirm(app)
+        return app.isActive && LogicProbeIdentity.isFixture(project)
+    }, same: { CFEqual($0, $1) }, press: { button in
+        app.isActive && AXUIElementPerformAction(button, kAXPressAction as CFString) == .success
+    }) else { return nil }
     return "\(method)(\(target.root.role))"
 }
 
@@ -285,7 +287,7 @@ if arguments.contains("--shortcuts") {
         if depth > 6 { return }
         for k in children(e) ?? [] {
             let r = role(k)
-            let p = "\(path)/\(r)" + ((r == "AXMenuItem" || r == "AXMenuBarItem") ? (menuTitle(k).map { "[\($0)]" } ?? "") : "")
+            let p = "\(path)/\(r)" + ((r == "AXMenuItem" || r == "AXMenuBarItem") ? LogicProbeIdentity.pathTitle(menuTitle(k)) : "")
             if r == "AXMenuItem", let c = str(k, "AXMenuItemCmdChar"), !c.isEmpty {
                 found.append(Shortcut(path: p, char: c, mods: (attr(k, "AXMenuItemCmdModifiers") as? Int) ?? -1))
             }

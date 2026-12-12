@@ -20,11 +20,13 @@ single row, or the header, changes `record_sha256` and every reading resting on 
     dumps(doc)             the JSONL text of a census document
     EXTENSIONS             the suffixes that name census evidence
 """
+import datetime
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import secrets
 import subprocess
 import tempfile
 from unicodedata import normalize
@@ -38,8 +40,9 @@ def dumps(doc):
     rows = doc["census"]
     header = {"format": FORMAT, "host": doc["host"], "kind": doc.get("kind") or "navigation-free",
               "menu_bar": doc.get("menu_bar") or [], "rows": len(rows)}
-    if "steps" in doc:
-        header["steps"] = doc["steps"]
+    for key in ("steps", "capture"):
+        if key in doc:
+            header[key] = doc[key]
     lines = [json.dumps(header, ensure_ascii=False, sort_keys=True, separators=(",", ":"))]
     lines += [json.dumps(row, ensure_ascii=False, sort_keys=True, separators=(",", ":")) for row in rows]
     return "\n".join(lines) + "\n"
@@ -61,7 +64,7 @@ def loads(text):
     if header.get("rows") != len(rows):
         raise ValueError(f"the header says {header.get('rows')} rows and the file holds {len(rows)}")
     return {"host": header["host"], "kind": header.get("kind"), "menu_bar": header.get("menu_bar") or [],
-            "census": rows, **({"steps": header["steps"]} if "steps" in header else {})}
+            "census": rows, **{k: header[k] for k in ("steps", "capture") if k in header}}
 
 
 def load(path):
@@ -102,10 +105,36 @@ def label_strings(labels, name):
     return {fold(s) for s in [entry["canonical"]] + list(entry.get("variants") or []) if s}
 
 
+# The probes quote display text before placing it between AX path delimiters.
+# Escape '%' first and decode once. An ordinary slash in a title is not a boundary.
+_PATH_CODES = {"%": "%25", "[": "%5B", "]": "%5D", "{": "%7B", "}": "%7D", "\n": "%0A", "\r": "%0D"}
+
+
+def path_text(value):
+    for raw, code in _PATH_CODES.items():
+        value = value.replace(raw, code)
+    return value.replace("/AX", "%2FAX")
+
+
+def path_components(path):
+    """Return (role, optional bracketed text) pairs. Identifiers are not titles."""
+    if not isinstance(path, str):
+        return []
+    parts = []
+    for component in re.split(r"/(?=AX)", path):
+        match = re.fullmatch(r"(AX[A-Za-z0-9_]+)(?:\[([^\]]*)\]|\{[^}]*\})?", component)
+        if not match:
+            return []
+        text = match[2]
+        if text and "%" in text:
+            text = re.sub(r"%(?:25|5B|5D|7B|7D|0A|0D|2F)", lambda m: chr(int(m[0][1:], 16)), text)
+        parts.append((match[1], text))
+    return parts
+
+
 def _titles(path):
-    """The bracketed titles of a menu path, outermost first (names may contain `/`)."""
-    return [m.group(2) for m in re.finditer(r"(?:^|/)(AX[A-Za-z]+)\[(.*?)\](?=/AX|$)", path)
-            if m.group(1) in ("AXMenuBarItem", "AXMenuItem")]
+    return [name for role, name in path_components(path)
+            if role in ("AXMenuBarItem", "AXMenuItem") and name is not None]
 
 
 def menu_rows(census):
@@ -130,7 +159,8 @@ def measured_menu_path(strategy, census, labels):
     bar, parent, leaf = title("bar", "AXMenuBarItem"), title("under", "AXMenuItem"), title("label", "AXMenuItem")
     if not all((bar, parent, leaf)):
         return None, "no unique measured menu path for this locale"
-    expected = f"AXMenuBar/AXMenuBarItem[{bar}]/AXMenu/AXMenuItem[{parent}]/AXMenu/AXMenuItem[{leaf}]"
+    expected = (f"AXMenuBar/AXMenuBarItem[{path_text(bar)}]/AXMenu/AXMenuItem[{path_text(parent)}]"
+                f"/AXMenu/AXMenuItem[{path_text(leaf)}]")
     matches = [r for r in menu_rows(census) if fold(r["path"]) == fold(expected)]
     if len(matches) != 1:
         return None, f"{len(matches)} menu items match {expected}"
@@ -186,15 +216,33 @@ def surface_identity(step, census, labels):
     """Resolve the expected window and controls in the observed language before pressing."""
     locale = census["host"]["locale"]
 
-    def text(key):
+    def text(key, role, attribute):
         entry = labels.get("labels", {}).get(key, {})
-        candidates = {s for s, data in entry.get("provenance", {}).items() if data.get("locale") == locale}
-        if (entry.get("coverage", {}).get(locale) == "measured"
-                and entry.get("coverage_records", {}).get(locale) and entry.get("canonical")):
-            candidates.add(entry["canonical"])
-        source = entry.get("coverage_derived", {}).get(locale)
-        if source and len(parts := source.split(":", 3)) == 4:
-            candidates.add(parts[-1])
+        scope = entry.get("evidence_scope", {})
+        if (entry.get("roles") and role not in entry["roles"]
+                or scope.get("attribute", attribute) != attribute
+                or "surfaces" in scope and step.get("surface") not in scope["surfaces"]):
+            return None
+        state = entry.get("coverage", {}).get(locale)
+        candidates = set()
+        if state == "measured":
+            if role not in entry.get("roles", []):
+                return None
+            for value, data in entry.get("provenance", {}).items():
+                if data.get("locale") == locale:
+                    if (not data.get("record") or data.get("role") != role
+                            or data.get("attribute") != attribute):
+                        return None
+                    candidates.add(value)
+            if entry.get("coverage_records", {}).get(locale):
+                if (entry.get("coverage_roles", {}).get(locale) != role
+                        or entry.get("coverage_attributes", {}).get(locale) != attribute):
+                    return None
+                candidates.add(entry.get("canonical"))
+        elif state == "derived":
+            source = entry.get("coverage_derived", {}).get(locale)
+            if source and len(parts := source.split(":", 3)) == 4:
+                candidates.add(parts[-1])
         if len(candidates) == 1:
             value = candidates.pop()
             if value and value in [entry.get("canonical"), *entry.get("variants", [])]:
@@ -222,7 +270,8 @@ def surface_identity(step, census, labels):
     for pattern in [expected, *controls]:
         for field in ("title", "description", "title_suffix", "title_prefix", "value"):
             if field in pattern:
-                pattern[field] = text(pattern[field])
+                attr = "title" if field in ("title_prefix", "title_suffix") else field
+                pattern[field] = text(pattern[field], pattern["role"], attr)
                 if not pattern[field]:
                     return None
     if not (expected.get("title") or expected.get("description") or expected.get("title_suffix")
@@ -246,19 +295,11 @@ def _emitted_reading(row, *, navigation=False):
 
 def _path_roles(row):
     """Roles actually traversed. A slash in a menu title (e.g. Sub/VCA) is not a step."""
-    path = row.get("path")
-    if not isinstance(path, str):
-        return []
-    roles = []
-    for component in re.split(r"/(?=AX)", path):
-        part = re.fullmatch(r"(AX[A-Za-z0-9_]+)(?:\[[^\]]*\]|\{[^}]*\})?", component)
-        if not part:
-            return []
-        roles.append(part[1])
-    return roles if roles[-1] == row.get("role") else []
+    roles = [role for role, _ in path_components(row.get("path"))]
+    return roles if roles and roles[-1] == row.get("role") else []
 
 
-def publishable_rows(rows):
+def publishable_rows(target, rows):
     """File panels may expose filenames, search terms, paths and previews.
 
     Keep the verified buttons and option controls. Rebuild paths from roles
@@ -266,8 +307,13 @@ def publishable_rows(rows):
     """
     if not rows or rows[0].get("identifier") not in ("open-panel", "save-panel"):
         return rows
-    root_keys = ("surface", "step", "role", "subrole", "path", "title", "identifier")
-    result = [{key: rows[0][key] for key in root_keys if key in rows[0]}]
+    # Only a title checked against the plan is a label. An export destination
+    # can otherwise become the title of every path, including the step report.
+    root = {key: rows[0][key] for key in ("surface", "step", "role", "subrole", "identifier") if key in rows[0]}
+    if target["identity"].get("title"):
+        root["title"] = rows[0]["title"]
+    root["path"] = root["role"] + (f"[{path_text(root['title'])}]" if root.get("title") else "")
+    result = [root]
     buttons = {"CancelButton", "OKButton", "NewFolderButton", "OptionsButton"}
     for row in rows[1:]:
         role, identifier = row["role"], row.get("identifier")
@@ -281,7 +327,7 @@ def publishable_rows(rows):
         roles = _path_roles(row)
         if not roles:
             raise ValueError("invalid file panel control path")
-        path = rows[0]["path"] + "/" + "/".join(roles[1:])
+        path = root["path"] + "/" + "/".join(roles[1:])
         public = {key: row[key] for key in ("surface", "step", "role", "subrole", "enabled") if key in row}
         if identifier in buttons or identifier in ("saveAsNameTextField", "where popup") or resource:
             public["identifier"] = identifier
@@ -304,7 +350,7 @@ def matched_surface(target, rows, appeared, closed_by, *, fixture=None, publishe
     root = rows[0]
     key = {k: root.get(k) or "" for k in ("role", "subrole", "title")}
     role, title = key["role"], key["title"]
-    path = role + (f"[{title}]" if title else "")
+    path = role + (f"[{path_text(title)}]" if title else "")
     if (appeared != [key] or root["path"] != path or key["subrole"] != expected["subrole"]
             or closed_by not in ([f"{method}({role})"] for method in ("AXCancelButton", "CancelButton", "AXCloseButton"))):
         return False
@@ -312,9 +358,9 @@ def matched_surface(target, rows, appeared, closed_by, *, fixture=None, publishe
     panel = root.get("identifier") in ("save-panel", "open-panel")
     if panel and closed_by == [f"AXCloseButton({role})"]:
         return False
-    if closed_by == [f"CancelButton({role})"]:
+    if panel or closed_by == [f"CancelButton({role})"]:
         buttons = [r for r in rows[1:] if r.get("identifier") == "CancelButton"]
-        if (not panel or len(buttons) != 1 or buttons[0]["role"] != "AXButton"
+        if (not panel or len(buttons) != 1 or buttons[0].get("role") != "AXButton"
                 or buttons[0].get("enabled") is not True):
             return False
 
@@ -430,12 +476,33 @@ def _digest(doc):
     return hashlib.sha256(dumps(doc).encode("utf-8")).hexdigest()
 
 
+def _capture_time():
+    return datetime.datetime.now().astimezone().isoformat(timespec="microseconds")
+
+
+def _stamp(doc):
+    # The private receipt keeps the precise time. The public evidence only
+    # needs its calendar day and a different ID even for two identical reads.
+    measured = _capture_time()
+    doc["capture"] = {"id": secrets.token_hex(16), "date": datetime.datetime.fromisoformat(measured).date().isoformat()}
+    return measured
+
+
+def _check_stamp(doc, measured):
+    when = datetime.datetime.fromisoformat(measured)
+    capture = doc["capture"]
+    if (when.tzinfo is None or capture["date"] != when.date().isoformat()
+            or not re.fullmatch("[0-9a-f]{32}", capture["id"])):
+        raise ValueError("invalid capture time or identity")
+
+
 def retain_live_menu(repo, doc):
     """Called only after the Swift image check and observed menu language agree."""
     verify_menu_source(doc)
     folder = _receipt_dir(repo, doc["host"])
     _retain(folder / "launch", json.dumps(doc["host"], sort_keys=True))
-    _retain(folder / (_digest(doc) + ".menu"), dumps(doc))
+    measured = _stamp(doc)
+    _retain(folder / (_digest(doc) + ".menu"), json.dumps({"at": measured, "menu": dumps(doc)}))
 
 
 def retained_menu(repo, doc, key=None):
@@ -446,7 +513,9 @@ def retained_menu(repo, doc, key=None):
         raise ValueError("invalid source menu identity")
     try:
         host = json.loads((folder / "launch").read_text(encoding="utf-8"))
-        menu = loads((folder / (key + ".menu")).read_text(encoding="utf-8"))
+        receipt = json.loads((folder / (key + ".menu")).read_text(encoding="utf-8"))
+        menu = loads(receipt["menu"])
+        _check_stamp(menu, receipt["at"])
     except FileNotFoundError as error:
         raise ValueError("no trusted live menu capture") from error
     if doc["host"] != host or menu["host"] != host or _digest(menu) != key:
@@ -460,7 +529,7 @@ def retain_live_navigation(repo, doc, menu, labels):
     if doc.get("kind") != "navigation" or menu["host"] != doc["host"]:
         raise ValueError("navigation does not belong to the verified menu")
     retained_menu(repo, menu)
-    context = {"menu": _digest(menu), "projection": labels, "fixture": fixture_identity()}
+    context = {"menu": _digest(menu), "projection": labels, "fixture": fixture_identity(), "at": _stamp(doc)}
     _retain(_receipt_dir(repo, doc["host"]) / (_digest(doc) + ".navigation"),
             json.dumps(context, sort_keys=True, separators=(",", ":")))
 
@@ -471,6 +540,7 @@ def capture_context(repo, doc):
         context = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError as error:
         raise ValueError("no trusted live navigation capture") from error
+    _check_stamp(doc, context["at"])
     return retained_menu(repo, doc, context["menu"]), context["projection"], context["fixture"]
 
 
@@ -518,11 +588,22 @@ def latest_menu(repo, locale, declared):
     return None
 
 
+def selected_plan(plan, requested):
+    """Validate the whole selection before any item can be opened."""
+    if requested is None:
+        return plan
+    names = {step["id"] for step in plan["steps"]}
+    unknown = set(requested) - names
+    if not requested or unknown:
+        raise ValueError("unknown or empty navigation step: " + ", ".join(sorted(unknown)))
+    return dict(plan, steps=[step for step in plan["steps"] if step["id"] in requested])
+
+
 def verify_capture(repo, doc, plan):
     """A refiling replays the captured menu and projection, never a newer reading."""
     menu, labels, fixture = capture_context(repo, doc)
     requested = {report["id"] for report in doc["steps"]}
-    selected = dict(plan, steps=[s for s in plan["steps"] if s["id"] in requested])
+    selected = selected_plan(plan, requested)
     return navigation_gaps(doc, selected, menu, labels, fixture=fixture)
 
 
@@ -551,15 +632,15 @@ def navigation_gaps(doc, plan, source, labels, *, fixture=None):
                 report["restored"] is not True or report["project_untouched"] is not True):
             raise ValueError(f"navigation did not restore {name}")
         if report["status"] != "OPENED" or not count:
-            if count:
-                raise ValueError(f"unexpected rows for {name}")
+            if count or report.get("appeared"):
+                raise ValueError(f"unexpected readings for {name}")
             gaps.append(name)
             continue
         batch = rows[offset:offset + count]
         if len(batch) != count or any(row["surface"] != step["surface"] or row["step"] != name
                                       or not row.get("role") or not row.get("path") for row in batch):
             raise ValueError(f"wrong or missing rows for {name}")
-        if publishable_rows(batch) != batch:
+        if publishable_rows(target, batch) != batch:
             raise ValueError(f"private file panel content for {name}")
         if not matched_surface(target, batch, report.get("appeared"), report.get("closed_by"),
                                fixture=fixture, published=True):

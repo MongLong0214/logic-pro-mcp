@@ -36,6 +36,7 @@ sys.path.insert(0, HERE)
 import live_lock  # noqa: E402
 import locale_campaign as campaign  # noqa: E402
 import census_evidence  # noqa: E402
+import locale_campaign_records as records  # noqa: E402
 import locale_labels  # noqa: E402
 
 # Finish the sweep in the runbook's normal working language without an eleventh relaunch.
@@ -55,7 +56,9 @@ HANDOFF_FILES = ("observations/live_lock.py", "verify/live/exclusive.py",
                  "observations/label-census.py", "observations/locale-nav.swift",
                  "observations/nav-census.py", "observations/locale_probe_identity.swift",
                  "observations/locale_surface_identity.swift", "observations/nav-plan.json",
-                 "observations/locale_campaign_records.py", "observations/locale-propose.py",
+                 "observations/locale_campaign_records.py", "observations/census_areas.py",
+                 "observations/census_pack.py", "observations/locale-regenerate.py",
+                 "observations/locale-align.py", "observations/locale-propose.py",
                  "check-locale-labels-json.py", "locale_labels.py", "census_evidence.py")
 GATE_ENV = ("/usr/bin/env -u LPM_CAMPAIGN_PLAN -u LPM_CAMPAIGN_REPO -u LPM_PREFLIGHT "
             "-u LPM_OBSERVATIONS_DIR -u LPM_CENSUS_PROCESS -u LPM_CENSUS_VERSION -u LPM_CENSUS_BUILD")
@@ -434,47 +437,31 @@ def committed_readings(tree, data, fresh):
         verify_cells(tree, locale, claimed["labels"])
     paths = git_out("-C", tree, "diff-tree", "--no-commit-id", "-r", "--name-only", "--diff-filter=AM",
                     commit, "--", f"docs/observations/*-{locale}-*-census.json")
-    evidence, hosts = {}, {}
+    filed = {"navigation-free": {}, "navigation": {}}
     for path in paths.splitlines():
-        record = read(path)
-        host = record["host"]
-        if (host["locale"] != locale or any(host[key] != value for key, value in facts["logic"].items())
-                or host.get("binding") == "unknown" or record["observations"][0]["rows"] <= 0):
-            return False
         kind = "navigation" if path.endswith("-navigated-census.json") else "navigation-free"
-        for rel in record["evidence"]:
-            if re.fullmatch(rf"evidence/[^/]+-{locale}-{kind}\.census\.jsonl", rel):
-                evidence["docs/observations/" + rel] = kind
-                hosts.setdefault(kind, []).append(host)
-    # With no resolved step the writer still files the complete step report, but
-    # has no navigated surface record. Discover the changed raw files independently.
+        filed[kind][Path(path).stem] = read(path)
+    # An unresolved navigation still has a verified report, with no surface records.
     raw = git_out("-C", tree, "diff-tree", "--no-commit-id", "-r", "--name-only", "--diff-filter=AM",
                   commit, "--", f"docs/observations/evidence/*-{locale}-*.census.jsonl").splitlines()
-    if data["navigation_gaps"] and "navigation" not in hosts:
-        for path in raw:
-            if path.endswith(f"-{locale}-navigation.census.jsonl"):
-                evidence[path] = "navigation"
-    if set(raw) != set(evidence) or len(evidence) != 2 or set(evidence.values()) != {"navigation-free", "navigation"}:
-        return False
-    # Read the materialized LFS rows. A record alone cannot tell whether a census was
-    # truncated, filed under the wrong language, or replaced after the reported commit.
     readings = {}
-    for path, kind in evidence.items():
-        if subprocess.run(["git", "-C", tree, "cat-file", "-e", f"{commit}:{path}"], capture_output=True).returncode:
-            return False
+    for path in raw:
         census = census_evidence.load(os.path.join(tree, path))
-        if kind not in hosts and census["census"]:
-            return False
-        if any(h != census["host"] for h in hosts.get(kind, [])):
+        kind = census["kind"]
+        rel = Path(path).relative_to("docs/observations").as_posix()
+        if (kind not in filed or kind in readings or census["host"].get("binding") == "unknown"
+                or not records.verify_records(census, rel, filed[kind])):
             return False
         readings[kind] = census
+    if readings.keys() != filed.keys():
+        return False
     # The gate starts clean and makes exactly one commit. Its verified parent
     # has the menu vocabulary at navigation time, before any new translations.
     plan = require_compatible_worker(tree, capture=commit)
     gaps = campaign.check_pair(tree, readings, locale, facts["logic"], plan, original)
     if gaps != data["navigation_gaps"]:
         return False
-    return subprocess.run(["git", "-C", tree, "diff", "--quiet", commit, "--", *paths.splitlines(), *evidence],
+    return subprocess.run(["git", "-C", tree, "diff", "--quiet", commit, "--", *paths.splitlines(), *raw],
                           capture_output=True).returncode == 0
 
 

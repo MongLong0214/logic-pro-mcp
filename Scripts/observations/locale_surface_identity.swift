@@ -71,6 +71,10 @@ struct SurfaceIdentity: Decodable {
         return title?.isEmpty == false || description?.isEmpty == false || (identifier != nil && control != nil)
     }
 
+    static func isFilePanel(_ identifier: String?) -> Bool {
+        identifier == "open-panel" || identifier == "save-panel"
+    }
+
     func accepts(_ rows: [Row]) -> Bool {
         guard let root = rows.first, matches(root) else { return false }
         let descendants = rows.dropFirst()
@@ -78,6 +82,12 @@ struct SurfaceIdentity: Decodable {
             $0.surface == root.surface && $0.path.hasPrefix(root.path + "/AX")
                 && !LogicProbeIdentity.isSurface($0.role)
         }) else { return false }
+        if Self.isFilePanel(root.identifier) {
+            let named = descendants.filter { $0.identifier == "CancelButton" }
+            guard named.count == 1, named.first?.role == "AXButton", named.first?.enabled == true else {
+                return false
+            }
+        }
         if let cancel, cancel.role != "AXButton" || descendants.filter(cancel.matches).count != 1 {
             return false
         }
@@ -127,9 +137,9 @@ func resolveMenuPath<Handle>(
             guard ["AXMenuBarItem", "AXMenu", "AXMenuItem"].contains(kind) else { continue }
             let name = title(item)
             if kind != "AXMenu" && (name?.isEmpty != false) { continue }
-            let segment = "\(prefix)/\(kind)" + (name.map { "[\($0)]" } ?? "")
+            let segment = "\(prefix)/\(kind)" + LogicProbeIdentity.pathTitle(name)
             guard path == segment || path.hasPrefix(segment + "/AX") else { continue }
-            guard match == nil, name?.contains("]/AX") != true else { return nil }
+            guard match == nil else { return nil }
             match = (item, kind, segment)
         }
         guard let (item, kind, segment) = match else { return nil }
@@ -208,31 +218,50 @@ struct DismissalEvidence<Handle> {
         if identity.checks.contains(where: { $0.matches(row) }) || row.identifier == "OKButton" {
             witnesses.append(element)
         }
-        if identity.cancel?.matches(row) == true { cancels.append(element) }
+        if identity.cancel?.matches(row) == true
+            || (SurfaceIdentity.isFilePanel(identity.identifier) && row.identifier == "CancelButton") {
+            cancels.append(element)
+        }
     }
 
     func permits(_ button: Handle, same: (Handle, Handle) -> Bool) -> Bool {
         guard !witnesses.contains(where: { same($0, button) }) else { return false }
-        return identity.cancel == nil || (!cancels.isEmpty && cancels.allSatisfy { same($0, button) })
+        if identity.cancel == nil && !SurfaceIdentity.isFilePanel(identity.identifier) { return true }
+        return !cancels.isEmpty && cancels.allSatisfy { same($0, button) }
     }
 }
 
 /// Resolve one owned, non-default dismissal action. Never substitute an arbitrary button.
 func dismissal<Handle>(
-    identifier: String?, cancel: () -> Handle?, named: () -> Handle?, close: () -> Handle?,
+    identifier: String?, same: (Handle, Handle) -> Bool,
+    cancel: () -> Handle?, named: () -> Handle?, close: () -> Handle?,
     matchesDefault: (Handle) -> Bool, owned: (Handle) -> Bool, permitted: (Handle) -> Bool
 ) -> (Handle, String)? {
     let button: Handle
     let method: String
-    if let action = cancel() {
+    let advertised = cancel()
+    if SurfaceIdentity.isFilePanel(identifier) {
+        // A panel also exposes an independent CancelButton. Missing, duplicated
+        // or conflicting controls must never fall back to another action.
+        guard let action = named(), advertised.map({ same($0, action) }) ?? true else { return nil }
+        (button, method) = (action, advertised == nil ? "CancelButton" : "AXCancelButton")
+    } else if let action = advertised {
         (button, method) = (action, "AXCancelButton")
-    } else if ["open-panel", "save-panel"].contains(identifier ?? "") {
-        guard let action = named() else { return nil }
-        (button, method) = (action, "CancelButton")
     } else if let action = close() {
         (button, method) = (action, "AXCloseButton")
     } else { return nil }
     return owned(button) && permitted(button) && !matchesDefault(button) ? (button, method) : nil
+}
+
+/// Repeat the full resolution after checking the surface and foreground process.
+/// Only the last, independently verified handle reaches the action.
+func pressDismissal<Handle>(
+    resolve: () -> (Handle, String)?, stillMatched: () -> Bool,
+    same: (Handle, Handle) -> Bool, press: (Handle) -> Bool
+) -> String? {
+    guard let (button, method) = resolve(), stillMatched(),
+          let (last, how) = resolve(), how == method, same(button, last), press(last) else { return nil }
+    return how
 }
 
 /// The AX handle identifies a particular window even when another has the same title.

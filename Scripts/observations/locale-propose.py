@@ -209,7 +209,7 @@ def derive_roles(entry, rows):
     for row in rows:
         if not in_scope(entry, row):
             continue
-        if any(text.casefold().strip() in wanted for _attr, text in strings_of(row)):
+        if any(text.casefold().strip() in wanted for _attr, text in strings_of(row, entry)):
             (menus if row["surface"] == "arrange.menus" else window).add(row["role"])
     if window:
         return sorted(window), "window"
@@ -323,8 +323,9 @@ def matches(name, wanted, text, entry=None):
     return mode is not None and _GUARD.carries(text, wanted, mode)
 
 
-def strings_of(row):
-    for attr in ("title", "description", "help", "value"):
+def strings_of(row, entry):
+    required = _GUARD.evidence_scope(entry).get("attribute")
+    for attr in (required,) if required else _GUARD.LABEL_ATTRS:
         v = row.get(attr)
         if v:
             yield attr, v
@@ -347,11 +348,11 @@ def main(census_path, labels_path):
                 continue
             if allowed is not None and row["role"] not in allowed:
                 # the string may appear here, but this element cannot be what the label addresses
-                for _, text in strings_of(row):
+                for _, text in strings_of(row, entry):
                     if any(w and matches(name, w, text, entry) for w in wanted):
                         unmatched_role.setdefault(name, set()).add(row["role"])
                 continue
-            for attr, text in strings_of(row):
+            for attr, text in strings_of(row, entry):
                 for w in wanted:
                     if w and matches(name, w, text, entry):
                         # NOT truncated. `observed` is compared character for character against
@@ -434,7 +435,8 @@ def apply(labels_path, census, proposals, records_by_surface):
         for h in hits:
             # Proposals can predate a role declaration or narrowing. Recheck the current ledger
             # before writing either variant provenance or canonical coverage.
-            if h["role"] not in allowed:
+            if (h["role"] not in allowed or not in_scope(entry, h)
+                    or _GUARD.evidence_scope(entry).get("attribute", h["attribute"]) != h["attribute"]):
                 continue
             rid = records_by_surface.get(h["surface"])
             # RESOLVED, not merely named. Checking the id is truthy let a surface map pointing at a

@@ -828,7 +828,7 @@ def record_facts(record_id, obs_dir=None):
         except OSError:
             return {"status": "unreadable"}
         paths.append((rel, full))
-        signature.append((rel, stat.st_mtime_ns, stat.st_size))
+        signature.append((rel, stat.st_dev, stat.st_ino, stat.st_ctime_ns, stat.st_mtime_ns, stat.st_size))
     key = (path, tuple(map(str, signature)))
     digest = _DIGEST_CACHE.get(key)
     if digest is None:
@@ -866,6 +866,18 @@ def _census_evidence():
     return _CANON_CACHE["census_evidence"]
 
 
+def _campaign_records():
+    """Use the same surface routing and record summaries as the census writer."""
+    if "campaign_records" not in _CANON_CACHE:
+        import importlib.util
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "observations", "locale_campaign_records.py")
+        spec = importlib.util.spec_from_file_location("records_for_labels", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _CANON_CACHE["campaign_records"] = module
+    return _CANON_CACHE["campaign_records"]
+
+
 def _walk_strings(node, into):
     if isinstance(node, str):
         into.add(node)
@@ -895,9 +907,16 @@ def record_strings(record_id, obs_dir=None):
         try:
             with open(key[0], encoding="utf-8") as handle:
                 doc = json.load(handle)
-            _walk_strings(doc, found)
-            for rel in doc.get("evidence") or []:
-                _walk_strings(_census_evidence().readings(os.path.join(obs_dir, rel)), found)
+            if doc.get("id") != record_id:
+                return None
+            rows = _campaign_records().generated_rows(doc, obs_dir)
+            if rows is None:
+                _walk_strings(doc, found)
+                for rel in doc.get("evidence") or []:
+                    _walk_strings(_census_evidence().readings(os.path.join(obs_dir, rel)), found)
+            else:
+                found.update(value for row in rows for field in ("title", "description", "help", "value", "identifier")
+                             if isinstance(value := row.get(field), str))
         except (OSError, ValueError):
             return None
         _STRINGS_CACHE[key] = frozenset(found)

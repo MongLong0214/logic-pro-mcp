@@ -446,7 +446,10 @@ with tempfile.TemporaryDirectory() as tmp:
     manifest = docs / "canon/MANIFEST.json"
     manifest.parent.mkdir()
     manifest.write_text(json.dumps({"logic": dict(RELEASE, app="Logic Pro")}), encoding="utf-8")
-    for name in set(agent.HANDOFF_FILES) | {"observations/locale-propose.py"}:
+    # Filing, pruning and relearning labels must all agree on which rows
+    # can be published and which measurements may be superseded.
+    readers = ("census_pack.py", "locale-regenerate.py", "locale-align.py", "locale-propose.py")
+    for name in set(agent.HANDOFF_FILES) | {"observations/" + f for f in readers}:
         target = Path(tree, "Scripts", name)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes((HERE / name).read_bytes())
@@ -476,14 +479,12 @@ with tempfile.TemporaryDirectory() as tmp:
     for i, gate in enumerate(gates):
         loc = agent.LOCALES[i]
         for surface, kind in (("arrange-menus", "navigation-free"), ("system-midi-navigated", "navigation")):
-            record = dict(host=dict(RELEASE, app="Logic Pro", locale=loc, process=f"vnode-v1:{i:064x}"), observations=[{"rows": 8}],
-                          evidence=[f"evidence/day-{loc}-{kind}.census.jsonl"])
-            raw = docs / "observations" / record["evidence"][0]
+            host = dict(RELEASE, app="Logic Pro", locale=loc, process=f"vnode-v1:{i:064x}")
             if kind == "navigation-free":
                 rows = [dict(surface="arrange.menus", role="AXMenuItem", title=f"Read {n}",
                              path=f"AXMenuBar/AXMenuBarItem[Fixture]/AXMenu/AXMenuItem[Read {n}]") for n in range(8)]
                 rows[0]["identifier"] = "openSetup:"
-                source = census = dict(host=record["host"], kind=kind,
+                source = census = dict(host=host, kind=kind,
                                        census=rows + [{"surface": "arrange.window", "role": "AXWindow", "path": "AXWindow", "identifier": "project"}])
             else:
                 rows = [dict(surface="system.midi", role="AXButton", step="setup", title=f"Read {n}",
@@ -491,18 +492,27 @@ with tempfile.TemporaryDirectory() as tmp:
                 root = dict(role="AXWindow", subrole="AXStandardWindow", title="Setup")
                 rows[0]["identifier"] = "choose"
                 rows.insert(0, dict(root, surface="system.midi", step="setup", path="AXWindow[Setup]", identifier="setup"))
-                record["observations"][0]["rows"] = len(rows)
                 action = plan["steps"][0]
                 target, _ = agent.census_evidence.open_spec(action, source, projection)
                 report = dict(id="setup", surface="system.midi", plan=action, target=target,
                               appeared=[root], closed_by=["AXCloseButton(AXWindow)"],
                               status="OPENED", rows=len(rows), restored=True, project_untouched=True)
-                census = dict(host=record["host"], kind=kind, steps=[report], census=rows)
+                census = dict(host=host, kind=kind, steps=[report], census=rows)
+            if kind == "navigation-free":
+                agent.census_evidence.retain_live_menu(tree, source)
+                menu_date = census["capture"]["date"]
+            else:
+                agent.census_evidence.retain_live_navigation(tree, census, source, projection)
+            date = census["capture"]["date"]
+            rel = f"evidence/{date}-{loc}-{kind}.census.jsonl"
+            raw = docs / "observations" / rel
             raw.write_text(agent.census_evidence.dumps(census), encoding="utf-8")
-            path = docs / "observations" / f"day-{loc}-{surface}-census.json"
+            rid = f"{date}-{loc}-{surface}-census"
+            section = rows[0]["surface"]
+            record = dict(id=rid, schema=3, host=host, date=date, surface=section, evidence=[rel],
+                          observations=agent.records.observations(section, rows))
+            path = docs / "observations" / (rid + ".json")
             path.write_text(json.dumps(record), encoding="utf-8")
-        agent.census_evidence.retain_live_menu(tree, source)
-        agent.census_evidence.retain_live_navigation(tree, census, source, projection)
         proof["coverage"][loc] = "measured"
         proof["coverage_roles"][loc] = "AXButton"
         proof["coverage_attributes"][loc] = "title"
@@ -529,6 +539,41 @@ with tempfile.TemporaryDirectory() as tmp:
     last, loc = steps[-1], agent.LOCALES[-1]
     last_log, last_exit = Path(last["gate"]["log"]), Path(last["gate"]["exit"])
     good = passed(loc, commit=commits[-1])
+    # Commit each forgery with a fresh digest. The raw probe is always internally
+    # valid, so only binding the record to the measured rows can reject it.
+    for why in ("invented inline button", "wrong surface", "wrong count", "wrong strings", "wrong identifiers",
+                "missing menu record"):
+        g("switch", "-q", "--detach", commits[-1])
+        forged = json.loads(path.read_text())
+        if why == "invented inline button":
+            other = json.loads(json.dumps(census))
+            other["census"][-1].update(title="Other", path="AXWindow[Setup]/AXButton[Other]")
+            agent.census_evidence.retain_live_navigation(tree, other, source, json.loads(g("show", "HEAD^:docs/locale/ui-labels.json")))
+            raw.write_text(agent.census_evidence.dumps(other))
+            forged["observations"] = agent.records.observations(section, other["census"]) + [rows[-1]]
+        elif why == "wrong surface":
+            forged["surface"] = "project.export"
+        elif why == "wrong count":
+            forged["observations"][0]["rows"] += 1
+        elif why == "wrong strings":
+            forged["observations"][1]["strings"].append("Other")
+        elif why == "wrong identifiers":
+            forged["observations"][2]["identifiers"] = []
+        else:
+            (path.parent / f"{menu_date}-{loc}-arrange-menus-census.json").unlink()
+        path.write_text(json.dumps(forged))
+        edited = json.loads(json.dumps(projection))
+        digest = agent.locale_labels.record_facts(path.stem, str(path.parent))["sha256"]
+        for entry in edited["labels"].values():
+            if loc in entry.get("coverage_records", {}):
+                entry["coverage_record_sha256"][loc] = digest
+        (docs / "locale/ui-labels.json").write_text(json.dumps(edited))
+        g("commit", "--amend", "-qam", why)
+        last_log.write_text(passed(loc, commit=g("rev-parse", "HEAD")))
+        case(f"verified receipts and recomputed hashes cannot hide {why}",
+             all(agent.checked_result(work, last, fresh=now).startswith("RESULT: FAIL") for now in (True, False)))
+        g("switch", "-q", work["branch"])
+    last_log.write_text(passed(loc, commit="0" * 40))
     pushed = agent.resume(work, "pushed")
     results = agent.run_plan(pushed, lambda _l: None)
     case("a rejected saved result also blocks a PR-only retry",
@@ -678,7 +723,7 @@ with tempfile.TemporaryDirectory() as tmp:
         old_worker.write_bytes(current_worker)
 
     # A sweep can fail after its final gate, leaving only a push or a PR to retry.
-    for filename in ("nav-plan.json", "locale-propose.py"):
+    for filename in ("nav-plan.json", *readers):
         probe = Path(tree, "Scripts/observations", filename)
         saved = probe.read_bytes()
         try:
@@ -724,7 +769,7 @@ with tempfile.TemporaryDirectory() as tmp:
     try:
         for name in ("locale-switch.sh", "locale-census.swift", "label-census.py", "locale-nav.swift",
                      "nav-census.py", "locale_probe_identity.swift", "locale_surface_identity.swift",
-                     "nav-plan.json", "locale-propose.py", "locale_campaign_records.py", "../census_evidence.py"):
+                     "nav-plan.json", *readers, "locale_campaign_records.py", "../census_evidence.py"):
             probe = Path(tree, "Scripts/observations", name)
             contents = probe.read_bytes()
             try:
@@ -814,10 +859,14 @@ with tempfile.TemporaryDirectory() as tmp:
     case("a HOLD with matching saved readings remains publishable",
          agent.checked_result(work, last, fresh=True) == agent.checked_result(work, last) == held)
     path.unlink()
-    menu = docs / "observations" / f"day-{loc}-arrange-menus-census.json"
+    menu = docs / "observations" / f"{menu_date}-{loc}-arrange-menus-census.json"
     del source["census"][0]["identifier"]
-    menu_raw = docs / "observations" / f"evidence/day-{loc}-navigation-free.census.jsonl"
+    agent.census_evidence.retain_live_menu(tree, source)
+    menu_raw = docs / "observations" / f"evidence/{menu_date}-{loc}-navigation-free.census.jsonl"
     menu_raw.write_text(agent.census_evidence.dumps(source), encoding="utf-8")
+    new_record = json.loads(menu.read_text())
+    new_record["observations"] = agent.records.observations("arrange.menus", source["census"][:-1])
+    menu.write_text(json.dumps(new_record))
     proof["coverage_roles"][loc] = "AXMenuItem"
     proof["coverage_paths"][loc] = "AXMenuBar"
     proof["coverage_records"][loc] = menu.stem
@@ -825,10 +874,9 @@ with tempfile.TemporaryDirectory() as tmp:
     (docs / "locale/ui-labels.json").write_text(json.dumps(projection), encoding="utf-8")
     census["census"] = []
     census["steps"] = [dict(id="setup", surface="system.midi", plan=action, target=None, status="UNRESOLVED", rows=0)]
-    raw.write_text(agent.census_evidence.dumps(census), encoding="utf-8")
-    agent.census_evidence.retain_live_menu(tree, source)
     captured = json.loads(g("show", "HEAD^:docs/locale/ui-labels.json"))
     agent.census_evidence.retain_live_navigation(tree, census, source, captured)
+    raw.write_text(agent.census_evidence.dumps(census), encoding="utf-8")
     g("commit", "--amend", "-qam", "all steps unresolved")
     no_rows = agent.campaign.result_line("HOLD", dict(json.loads(hold.split(" ", 2)[2]),
                                                       commit=g("rev-parse", "HEAD"), navigation_gaps=["setup"]))

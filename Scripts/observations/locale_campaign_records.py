@@ -14,12 +14,16 @@ classify rows offline. Publication and navigation replay require the original wo
 capture history.
 """
 import datetime
+import fcntl
+import functools
 import importlib.util
 import json
 import os
 import re
 import shlex
 import sys
+import tempfile
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -77,11 +81,6 @@ def _areas():
 
 
 _AREAS = _areas()
-_SEGMENT = re.compile(r"\[([^\]]*)\]$")
-#: One path segment: a role, optionally with its bracketed name. The name may itself contain `/` (the
-#: ja-JP tab `キー/拍子`, the de-DE tab `Taktart/Tonart`), so a path cannot be cut at every `/`; a
-#: segment ends at the `]` that is followed by the next role or by the end of the path.
-_PATH_SEGMENT = re.compile(r"(AX[A-Za-z]+)(?:\[(.*?)\](?=/AX|$))?")
 
 
 def _fold(text):
@@ -90,7 +89,7 @@ def _fold(text):
 
 def _segments(path):
     """The bracketed names along a census path, folded: `AXGroup[Tracks]` -> `tracks`."""
-    return [_fold(name) for _role, name in _PATH_SEGMENT.findall(path) if name]
+    return [_fold(name) for _role, name in _EVIDENCE.path_components(path) if name]
 
 
 def _names_for(locale):
@@ -99,7 +98,20 @@ def _names_for(locale):
             for area, found in _AREAS.names(locale).items()}
 
 
-def classify(row, locale=None):
+# The unversioned JSON archive was written by the schema-2 classifier at a5ea8674b.
+# Preserve its ordered substring semantics only when reconstructing that format.
+_ARCHIVE_AREAS = (
+    ("arrange.transport", ("{Transport}", "[컨트롤 막대", "[Control Bar", "[LCD",
+                           "[コントロールバー", "[Steuerungsleiste")),
+    ("mixer.channel_strips", ("[왼쪽 인스펙터 채널 스트립", "[오른쪽 인스펙터 채널 스트립",
+                               "[Left Inspector", "[Right Inspector", "[믹서", "[Mixer", "[ミキサー")),
+    ("library.patches", ("[라이브러리", "[Library", "[ライブラリ", "[Bibliothek")),
+    ("arrange.regions", ("[트랙 콘텐츠", "[Track Content", "[Tracks contents", "[トラックコンテンツ", "[Spuren enthält")),
+    ("arrange.track_headers", ("[트랙 헤더", "[Track Header", "[트랙 헤더 목록", "’ 트랙]", "' Track]", "[トラックヘッダ")),
+)
+
+
+def classify(row, locale=None, *, archive=False):
     """The taxonomy surface a census row belongs to, or None when no rule places it."""
     if row["surface"] == "arrange.menus":
         return "arrange.menus"
@@ -107,12 +119,17 @@ def classify(row, locale=None):
         # A row read by a navigation census (nav-census.py) was read INSIDE a surface its step named, and
         # carries it. The area rules below are about where a row sits in the main window's tree.
         return row["surface"]
-    names = _names_for(locale)
-    segments = _segments(row["path"])
-    for surface, areas in AREA_RULES:
-        wanted = {name for area in areas for name in names.get(area, ())}
-        if any(seg in wanted for seg in segments):
-            return surface
+    if archive:
+        for surface, markers in _ARCHIVE_AREAS:
+            if any(marker in row["path"] for marker in markers):
+                return surface
+    else:
+        names = _names_for(locale)
+        segments = _segments(row["path"])
+        for surface, areas in AREA_RULES:
+            wanted = {name for area in areas for name in names.get(area, ())}
+            if any(seg in wanted for seg in segments):
+                return surface
     # A row outside every named area still says what it is in its help text. Kept for the censuses
     # taken before 13.0, where regions and headers sat under differently named containers.
     help_ = row.get("help") or ""
@@ -133,6 +150,9 @@ def _module(name):
     return module
 
 
+_EVIDENCE = _module("census_evidence")
+
+
 def is_window_frame(row):
     """Whether a row sits at the window's own level: its title, close/minimise/zoom buttons, proxy icon.
 
@@ -141,7 +161,7 @@ def is_window_frame(row):
     of them, so they are counted as window-level rows in a record's `limits` instead of being filed or
     being lumped in with rows a rule failed to place.
     """
-    found = _PATH_SEGMENT.findall(row["path"])
+    found = _EVIDENCE.path_components(row["path"])
     return (bool(found) and found[0][0] == "AXWindow" and len(found) <= 3
             and not any(name for _role, name in found[1:]))
 
@@ -164,16 +184,16 @@ def missing_release(host):
 
 def verify_capture(repo, census):
     kind = census.get("kind", "navigation-free")
-    evidence = _module("census_evidence")
+    evidence = _EVIDENCE
     if not evidence.current_process(census["host"]):
         raise ValueError("cannot establish the launch of the installed Logic Pro")
     if kind == "navigation-free":
         evidence.retained_menu(repo, census)
-        return
+        return []
     if kind != "navigation":
         raise ValueError("unknown census kind")
     with open(os.path.join(HERE, "nav-plan.json"), encoding="utf-8") as plan:
-        evidence.verify_capture(repo, census, json.load(plan))
+        return evidence.verify_capture(repo, census, json.load(plan))
 
 
 METHOD_NAVIGATED = (
@@ -301,8 +321,140 @@ def write_unconfirmed(repo, date, locale, texts, kind="navigation-free"):
     return path, command
 
 
+def _publish(directory, evidence, records, census):
+    """Publish an immutable set. A second same-day capture cannot replace any member."""
+    directory = Path(directory)
+    compact = _module("compact_json")
+    files = {directory / (rid + ".json"): compact.dumps(record, 2).encode() for rid, record in records.items()}
+    # Install evidence last. A partial write cannot validate any of its dependants.
+    files[directory / evidence] = _EVIDENCE.dumps(census).encode()
+    (directory / "evidence").mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".census-", dir=directory) as scratch:
+        staged = {}
+        for index, (path, contents) in enumerate(files.items()):
+            part = Path(scratch) / str(index)
+            part.write_bytes(contents)
+            staged[path] = part
+        # Concurrent ingests of the same worktree must not adopt one another's
+        # partially installed files. The directory lock leaves no lock file.
+        fd = os.open(directory, os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            for path, contents in files.items():
+                if path.is_symlink() or (path.exists() and path.read_bytes() != contents):
+                    raise ValueError(f"refusing to replace {path.name} with another measurement")
+            for path in directory.glob("*-census.json"):
+                if path not in files and evidence in json.loads(path.read_text(encoding="utf-8")).get("evidence", []):
+                    raise ValueError(f"unmatched census record {path.name}")
+            try:
+                for path, part in staged.items():
+                    if not path.exists():
+                        os.link(part, path)
+            except BaseException:
+                # A link can succeed just before the interrupt. Only remove
+                # files still sharing the inode we staged for this attempt.
+                for path, part in reversed(list(staged.items())):
+                    if path.exists() and part.samefile(path):
+                        path.unlink()
+                raise
+        finally:
+            os.close(fd)
+
+
+def group_rows(census, *, archive=False):
+    """Route once by the same surface rules for filing, label binding and drift publication."""
+    buckets, unclassified, frame = {}, 0, 0
+    for row in census["census"]:
+        surface = classify(row, census["host"]["locale"], archive=archive)
+        if surface:
+            buckets.setdefault(surface, []).append(row)
+        elif is_window_frame(row):
+            frame += 1
+        else:
+            unclassified += 1
+    return buckets, unclassified, frame
+
+
+def observations(surface, rows):
+    strings = sorted({v for r in rows for k in ("title", "description", "help", "value") if (v := r.get(k))})
+    identifiers = sorted({r["identifier"] for r in rows if r.get("identifier")})
+    return [
+        {"what": f"rows on {surface}", "rows": len(rows),
+         "distinct_strings": len(strings), "distinct_identifiers": len(identifiers)},
+        {"what": "the strings, verbatim", "strings": strings},
+        {"what": "identifiers seen", "identifiers": identifiers},
+    ]
+
+
+def record_id(date, locale, surface, kind):
+    return f"{date}-{locale}-{surface.replace('.', '-')}-{'navigated-' if kind == 'navigation' else ''}census"
+
+
+def _binding(census, rel):
+    """Reconstruct every admissible record from the capture. Summaries never supply readings."""
+    host = census["host"]
+    locale = host["locale"]
+    kind = census.get("kind") or "navigation-free"
+    date = census["capture"]["date"] if "capture" in census else rel.split("/")[1][:10]
+    datetime.date.fromisoformat(date)
+    stem = f"evidence/{date}-{locale}-{kind}"
+    if kind not in ("navigation-free", "navigation") or rel not in (stem + ext for ext in _EVIDENCE.EXTENSIONS):
+        raise ValueError("wrong census filename or kind")
+    archive = rel.endswith(".census.json") and "kind" not in census and "capture" not in census
+    return {
+        record_id(date, locale, surface, kind):
+        (dict(id=record_id(date, locale, surface, kind), date=date, surface=surface, host=host,
+              schema=2 if archive else 3, evidence=[rel], observations=observations(surface, rows)), rows)
+        for surface, rows in group_rows(census, archive=archive)[0].items()
+    }
+
+
+def _matches(record, expected):
+    # Keep booleans and floating point values distinct from integer counts.
+    return json.dumps({k: record[k] for k in expected}, sort_keys=True) == json.dumps(expected, sort_keys=True)
+
+
+def verify_records(census, rel, records):
+    """A drift gate publishes exactly the records its verified capture produced."""
+    expected = _binding(census, rel)
+    return records.keys() == expected.keys() and all(
+        _matches(records[key], binding) for key, (binding, _) in expected.items())
+
+
+@functools.lru_cache(maxsize=32)
+def _read_binding(path, rel, signature):
+    return _binding(_EVIDENCE.load(path), rel)
+
+
+def generated_rows(record, directory):
+    """None selects hand-written observations. A broken generated record has no sightings."""
+    refs = record.get("evidence") or []
+    # Reserve the writer's ID shape even when someone strips the evidence and
+    # replaces every summary. A descriptive probe name can also end in "-census".
+    named = re.fullmatch(r"\d{4}-\d\d-\d\d-[a-z]{2}-[A-Z]{2}-[a-z_]+-[a-z_]+-(?:navigated-)?census",
+                         str(record.get("id", "")))
+    if not (named or any(isinstance(ref, str) and (ref.endswith(".census.jsonl")
+                or ref.endswith(("-navigation.census.json", "-navigation-free.census.json"))) for ref in refs)
+            or any(isinstance(o, dict) and str(o.get("what", "")).startswith("rows on ")
+                   for o in record.get("observations") or [])):
+        return None
+    try:
+        rel, = refs
+        path = Path(directory, rel).resolve()
+        if path.parent != Path(directory, "evidence").resolve() or path.name != rel.removeprefix("evidence/"):
+            return ()
+        st = path.stat()
+        signature = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+        expected, rows = _read_binding(path, rel, signature)[record["id"]]
+        if _matches(record, expected):
+            return rows
+    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+        pass
+    return ()
+
+
 def main(census_path, repo, write, date=None, canon=None):
-    census = json.load(open(census_path, encoding="utf-8"))
+    census = json.loads(Path(census_path).read_text(encoding="utf-8"))
     host = census["host"]
     locale = host["locale"]
     if locale == "unknown":
@@ -315,8 +467,12 @@ def main(census_path, repo, write, date=None, canon=None):
     try:
         if write or census.get("kind", "navigation-free") != "navigation-free":
             verify_capture(repo, census)
+            measured = census["capture"]["date"]
+            if date is not None and date != measured:
+                raise ValueError("filing date differs from the measurement")
+            date = measured
         else:
-            _module("census_evidence").verify_menu_source(census)
+            _EVIDENCE.verify_menu_source(census)
     except (OSError, KeyError, ValueError, TypeError, AttributeError) as error:
         print(f"REFUSED: cannot verify the census before filing: {error}")
         return 1
@@ -327,26 +483,16 @@ def main(census_path, repo, write, date=None, canon=None):
     #: record ids, the method the record states and the command that re-reads it.
     kind = census.get("kind") or "navigation-free"
     ev_rel = f"evidence/{date}-{locale}-{kind}.census.jsonl"
-    ev_path = os.path.join(obs_dir, ev_rel)
 
-    buckets, unclassified, frame = {}, 0, 0
-    for row in census["census"]:
-        s = classify(row, locale)
-        if s is None:
-            if is_window_frame(row):
-                frame += 1
-            else:
-                unclassified += 1
-            continue
-        buckets.setdefault(s, []).append(row)
+    buckets, unclassified, frame = group_rows(census)
 
     canon = canon or _load_canon()
     records = {}
     refused = []
     for surface, rows in sorted(buckets.items()):
-        rid = f"{date}-{locale}-{surface.replace('.', '-')}-{'navigated-' if kind == 'navigation' else ''}census"
-        strings = sorted({v for r in rows for k in ("title", "description", "help", "value") if (v := r.get(k))})
-        idents = sorted({r["identifier"] for r in rows if r.get("identifier")})
+        rid = record_id(date, locale, surface, kind)
+        summary = observations(surface, rows)
+        strings = summary[1]["strings"]
         canon_fields, near, unconfirmed = canon_blocks(strings, locale, canon)
         if unconfirmed:
             refused.append((rid, unconfirmed))
@@ -374,12 +520,7 @@ def main(census_path, repo, write, date=None, canon=None):
                 "the evidence file; rows were assigned to this surface by what their path or help text "
                 "passes through, and rows no rule could place are counted in limits rather than filed."
             ),
-            "observations": [
-                {"what": f"rows on {surface}", "rows": len(rows),
-                 "distinct_strings": len(strings), "distinct_identifiers": len(idents)},
-                {"what": "the strings, verbatim", "strings": strings},
-                {"what": "identifiers seen", "identifiers": idents},
-            ],
+            "observations": summary,
             "conclusion": (
                 f"On this host in {locale}, {surface} exposes {len(rows)} elements carrying "
                 f"{len(strings)} distinct strings. Every string is in the evidence file verbatim, which "
@@ -427,24 +568,20 @@ def main(census_path, repo, write, date=None, canon=None):
               f"  {command}\n"
               "then file the records again. No record or evidence was written.")
         return 2
-    stale = unconfirmed_path(repo, date, locale, kind)
-    if write and os.path.exists(stale):
-        # Settled: the list a refused run left is now a claim about a canon that has moved on.
-        os.remove(stale)
     print(f"census {locale} {host['version']} ({host['build']}): {sum(len(v) for v in buckets.values())} rows "
           f"in {len(buckets)} surfaces, {unclassified} unclassified (+{frame} window-level)")
     for rid, rec in records.items():
         print(f"  {rid}: {rec['observations'][0]['rows']} rows, {rec['observations'][0]['distinct_strings']} strings")
     if not write:
         return 0
-    os.makedirs(os.path.dirname(ev_path), exist_ok=True)
-    # Compact on disk: the evidence one row per line (`census_evidence`), a record with every leaf on one
-    # line (`compact_json`). Their BYTES are what a reading's `record_sha256` binds.
-    with open(ev_path, "w", encoding="utf-8", newline="\n") as handle:
-        handle.write(_module("census_evidence").dumps(dict(census, kind=kind)))
-    for rid, rec in records.items():
-        with open(os.path.join(obs_dir, f"{rid}.json"), "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(_module("compact_json").dumps(rec, 2))
+    try:
+        _publish(obs_dir, ev_rel, records, dict(census, kind=kind))
+    except (OSError, ValueError) as error:
+        print(f"REFUSED: {error}")
+        return 1
+    stale = unconfirmed_path(repo, date, locale, kind)
+    if os.path.exists(stale):
+        os.remove(stale)
     print(f"wrote {ev_rel} and {len(records)} record(s)")
     return 0
 

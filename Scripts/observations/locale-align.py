@@ -91,11 +91,9 @@ def aligned(base_rows, target_rows):
     return pairs, len(base_rows) - placed, len(target_rows) - placed
 
 
-def reading(row):
-    """The (attribute, string) this row displays, under the proposer's own attribute order."""
-    for attr, text in _PROPOSE.strings_of(row):
-        return attr, text
-    return None, None
+def reading(row, entry):
+    """Read the label's declared attribute on both sides, or the first usable attribute."""
+    return next(_PROPOSE.strings_of(row, entry), (None, None))
 
 
 def candidates(base_census, target_census, labels):
@@ -123,21 +121,17 @@ def candidates(base_census, target_census, labels):
         canonical = entry.get("canonical")
         if not canonical:
             continue
-        allowed = _PROPOSE.roles_for(name)
-        declared = entry.get("roles") or []
+        allowed = _PROPOSE.allowed_roles(name, entry)
         found = {}
         for b, t in usable:
-            # The same three gates the proposer applies, asked of the BASE row: the label's scope,
-            # its role shape, and the roles it declares. A label that may only be read in a window
-            # may not learn its translation from the menu bar either.
-            if not _PROPOSE.in_scope(entry, b):
+            # Structural alignment can pair identical controls in different panels.
+            # Both readings have to be admissible for this label independently.
+            if allowed is not None and (b["role"] not in allowed or t["role"] not in allowed):
                 continue
-            if allowed is not None and b["role"] not in allowed:
+            if not _PROPOSE.in_scope(entry, b) or not _PROPOSE.in_scope(entry, t):
                 continue
-            if declared and b["role"] not in declared:
-                continue
-            b_attr, b_text = reading(b)
-            t_attr, t_text = reading(t)
+            b_attr, b_text = reading(b, entry)
+            t_attr, t_text = reading(t, entry)
             if not b_text or not t_text or b_attr != t_attr:
                 continue
             # The ENTRY, so the mode comes from what the ledger declares rather than from a guess

@@ -274,7 +274,7 @@ def ingest(locale, census, repo, write, date=None, labels_mod=None, records_mod=
         with open(path, "w", encoding="utf-8") as handle:
             json.dump(census, handle, ensure_ascii=False)
         rc = records_mod.main(path, repo, write, date)
-        if rc == 2 and confirm and write and _run_confirm(records_mod, repo, resolved, date,
+        if rc == 2 and confirm and write and _run_confirm(records_mod, repo, resolved, census["capture"]["date"],
                                                           census.get("kind") or "navigation-free"):
             print("confirmed the unplaced strings against the installed Logic; filing the census again")
             rc = records_mod.main(path, repo, write, date)
