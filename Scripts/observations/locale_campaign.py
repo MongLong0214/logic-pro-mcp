@@ -160,10 +160,11 @@ class Campaign:
         if "precheck" in self.plan:
             self.step("precheck", None)
             return
-        self.out("== precheck: no UserNotificationCenter, no filesystem crawler")
+        self.out("== precheck: no notification window, no filesystem crawler")
         if self.dry_run:
             return
-        unc = sh("pgrep -x UserNotificationCenter", self.repo, capture=True)[0] != 1
+        switch = shlex.quote(os.path.join(HERE, "locale-switch.sh"))
+        unc = sh(f"/bin/bash {switch} --check-notification-windows", self.repo, capture=True)[0] != 0
         crawler = sh("pgrep -fl '^bfs |^find /'", self.repo, capture=True)[0] != 1
         if not unc and not crawler:
             return
