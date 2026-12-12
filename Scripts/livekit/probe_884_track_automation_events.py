@@ -14,6 +14,15 @@ import urllib.parse
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "verify"))
 from live import cfbridge as cb
+from logic_live_ax import matches
+
+FILE_SCHEME = "file"
+# Require the measured Volume parameter and its corresponding columns together.
+# A generic slider hint would also accept unrelated faders.
+VOLUME_COLUMNS = {
+    "볼륨": ["위치", "상태", "채널", "번호", "값", "길이/정보"],
+    "Volume": ["Position", "Status", "Ch", "Num", "Val", "Length/Info"],
+}
 
 
 def require(ok, reason):
@@ -82,7 +91,7 @@ def observe(ax, project):
         require(len(result) == 2, "Expected one Arrange and one list window")
         for window in result:
             url = urllib.parse.urlsplit(value(window, "AXDocument") or "")
-            require(url.scheme == "file" and url.netloc in ("", "localhost") and not url.query
+            require(url.scheme == FILE_SCHEME and url.netloc in ("", "localhost") and not url.query
                     and not url.fragment and urllib.parse.unquote(url.path).rstrip("/") == str(project),
                     "Unexpected project")
         event = only((w for w in result if "Track Automation Root Folder:" in (value(w, "AXTitle") or "")),
@@ -103,7 +112,7 @@ def observe(ax, project):
     def read():
         arrange, event = windows()
         rail = only((e for e in nodes(arrange) if role(e) == "AXGroup"
-                     and value(e, "AXDescription") in ("트랙 헤더", "Track Headers")), "header rail")
+                     and matches(value(e, "AXDescription"), "trackHeadersDescription")), "header rail")
         headers = children(rail)
         require(len(headers) == 4 and all(role(h) == "AXLayoutItem" for h in headers), "Unexpected fixture")
         names = []
@@ -119,18 +128,18 @@ def observe(ax, project):
             return value(element, "AXValue")
 
         parameter = control(("오토메이션 파라미터", "Automation Parameter"))
-        require(parameter in ("볼륨", "Volume") and control(("오토메이션 모드", "Automation Mode")) == "Read",
+        require(parameter in VOLUME_COLUMNS
+                and matches(control(("오토메이션 모드", "Automation Mode")), "automationModeRead"),
                 "Expected Volume in Read mode")
         elements = list(nodes(event))
         path = only((e for e in elements if role(e) == "AXStaticText"
-                     and value(e, "AXHelp") in ("리전 경로", "Region Path")), "region path")
+                     and matches(value(e, "AXHelp"), "eventListRegionPathHelp")), "region path")
         owner(value(path, "AXValue"), names, 3)
         table = only((e for e in elements if role(e) == "AXTable"), "event table")
         header = ax.copy(table, "AXHeader")[1]
         require(header, "Missing header")
         titles = [value(button, "AXTitle") for button in children(header)]
-        expected = (["위치", "상태", "채널", "번호", "값", "길이/정보"] if parameter == "볼륨"
-                    else ["Position", "Status", "Ch", "Num", "Val", "Length/Info"])
+        expected = VOLUME_COLUMNS[parameter]
         require(titles == ["L", "M", *expected], "Not an event-level list")
         rows = children(table, "AXRows")
         data = []
