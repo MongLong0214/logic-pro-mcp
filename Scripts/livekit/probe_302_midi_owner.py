@@ -13,6 +13,8 @@ import urllib.parse
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "verify"))
 from live import cfbridge
 
+FILE_SCHEME = "file"
+
 
 def only(elements):
     result = list(elements)
@@ -53,7 +55,7 @@ def measure(ax, path):
 
     def owned(window):
         doc = urllib.parse.urlsplit(value(window, "AXDocument") or "")
-        return (doc.scheme == "file" and doc.netloc in ("", "localhost") and not doc.query
+        return (doc.scheme == FILE_SCHEME and doc.netloc in ("", "localhost") and not doc.query
                 and not doc.fragment and urllib.parse.unquote(doc.path).rstrip("/") == str(path))
 
     def windows():
