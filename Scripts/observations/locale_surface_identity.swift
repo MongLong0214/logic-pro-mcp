@@ -50,6 +50,8 @@ struct SurfaceIdentity: Decodable {
     let description: String?
     let control: Control?
     let witnesses: [Control]?
+    let cancel: Control?
+    var checks: [Control] { (control.map { [$0] } ?? []) + (witnesses ?? []) }
     let stem_options: Bool?
 
     func matches(_ root: Row) -> Bool {
@@ -76,7 +78,9 @@ struct SurfaceIdentity: Decodable {
             $0.surface == root.surface && $0.path.hasPrefix(root.path + "/AX")
                 && !LogicProbeIdentity.isSurface($0.role)
         }) else { return false }
-        let checks = (control.map { [$0] } ?? []) + (witnesses ?? [])
+        if let cancel, cancel.role != "AXButton" || descendants.filter(cancel.matches).count != 1 {
+            return false
+        }
         if stem_options == true {
             let popups = descendants.filter { $0.role == "AXPopUpButton" }
             let named = popups.filter { !($0.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -191,10 +195,32 @@ func invokeMenu<Handle>(
     return restore()
 }
 
+/// Keep the actual handles from every matching read until the close attempt.
+/// A stale AXCancelButton or AXCloseButton must never press a witness.
+struct DismissalEvidence<Handle> {
+    let identity: SurfaceIdentity
+    private var witnesses: [Handle] = []
+    private var cancels: [Handle] = []
+
+    init(_ identity: SurfaceIdentity) { self.identity = identity }
+
+    mutating func observe(_ element: Handle, row: Row) {
+        if identity.checks.contains(where: { $0.matches(row) }) || row.identifier == "OKButton" {
+            witnesses.append(element)
+        }
+        if identity.cancel?.matches(row) == true { cancels.append(element) }
+    }
+
+    func permits(_ button: Handle, same: (Handle, Handle) -> Bool) -> Bool {
+        guard !witnesses.contains(where: { same($0, button) }) else { return false }
+        return identity.cancel == nil || (!cancels.isEmpty && cancels.allSatisfy { same($0, button) })
+    }
+}
+
 /// Resolve one owned, non-default dismissal action. Never substitute an arbitrary button.
 func dismissal<Handle>(
     identifier: String?, cancel: () -> Handle?, named: () -> Handle?, close: () -> Handle?,
-    matchesDefault: (Handle) -> Bool, owned: (Handle) -> Bool
+    matchesDefault: (Handle) -> Bool, owned: (Handle) -> Bool, permitted: (Handle) -> Bool
 ) -> (Handle, String)? {
     let button: Handle
     let method: String
@@ -206,7 +232,7 @@ func dismissal<Handle>(
     } else if let action = close() {
         (button, method) = (action, "AXCloseButton")
     } else { return nil }
-    return owned(button) && !matchesDefault(button) ? (button, method) : nil
+    return owned(button) && permitted(button) && !matchesDefault(button) ? (button, method) : nil
 }
 
 /// The AX handle identifies a particular window even when another has the same title.

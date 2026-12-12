@@ -137,7 +137,8 @@ def run(locale, plan, census, labels, binary, scratch, only=None, fixture=FIXTUR
         if opened and result["census"] and not evidence.matched_surface(
                 spec, result["census"], result.get("appeared"), result.get("closed_by")):
             result = dict(result, restored=False, error="Unexpected surface or close action")
-        report = {**action, "status": status, "rows": len(result["census"]) if opened else 0,
+        readings = evidence.publishable_rows(result["census"]) if opened and result["restored"] else []
+        report = {**action, "status": status, "rows": len(readings),
                   "restored": result["restored"], "project_untouched": result["project_untouched"],
                   "closed_by": result.get("closed_by"), "appeared": result.get("appeared"), "error": result.get("error")}
         reports.append(report)
@@ -150,7 +151,7 @@ def run(locale, plan, census, labels, binary, scratch, only=None, fixture=FIXTUR
                 f"closed_by={json.dumps(result.get('closed_by'), ensure_ascii=False)}")
             return rows, reports, False
         if opened:
-            rows.extend(dict(row, step=step["id"]) for row in result["census"])
+            rows.extend(dict(row, step=step["id"]) for row in readings)
     return rows, reports, True
 
 
@@ -195,8 +196,8 @@ def _drive(args, plan):
         return 2
     # Every probe, including both window reads around each action, checks this before it can press.
     try:
-        evidence.verify_menu_source(census)
-    except (KeyError, TypeError, ValueError) as exc:
+        evidence.retained_menu(REPO, census)
+    except (KeyError, TypeError, OSError, ValueError) as exc:
         print(f"PRECONDITION: invalid source menu: {exc}")
         return 2
     os.environ["LPM_CENSUS_PROCESS"] = process
@@ -231,6 +232,11 @@ def _drive(args, plan):
         print(f"{len(rows)} rows from {sum(1 for r in reports if r['status'] == 'OPENED')} surface(s); "
               f"{'compared' if args.compare else 'not filed (no --write)'}")
         return status
+    try:
+        evidence.retain_live_navigation(REPO, doc, census, labels)
+    except (OSError, KeyError, ValueError) as error:
+        print(f"REFUSED: cannot retain the navigation context: {error}")
+        return 2
     with tempfile.TemporaryDirectory() as scratch:
         path = os.path.join(scratch, "navigation.census.json")
         with open(path, "w", encoding="utf-8") as handle:

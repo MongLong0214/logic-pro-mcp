@@ -281,15 +281,67 @@ projection = json.loads((HERE.parent / "docs/locale/ui-labels.json").read_text(e
 by_id = {s["id"]: s for s in plan_json["steps"]}
 case("do not actuate a New Tracks shortcut reassigned to Save As",
      nav.open_spec(by_id["new_tracks"], CENSUS, projection)[0] is None)
+# Expected controls on a failed sibling are not observations, even on the same surface and date.
+guard = load(HERE / "check-locale-labels-json.py", "nav_label_guard")
+ledger = load(HERE / "locale_labels.py", "nav_label_ledger")
+with tempfile.TemporaryDirectory() as temp, patch.object(guard, "OBS", temp):
+    record = "2026-11-18-ko-KR-project-lifecycle-navigated-census"
+    rel = "evidence/2026-11-18-ko-KR-navigation.census.jsonl"
+    capture = Path(temp, rel)
+    capture.parent.mkdir()
+    ref = dict(id=record, host=CENSUS["host"], surface="project.lifecycle", evidence=[rel])
+    Path(temp, record + ".json").write_text(json.dumps(ref), encoding="utf-8")
+    package = dict(surface="project.lifecycle", role="AXRadioButton", title="패키지")
+    imported = dict(surface="project.lifecycle", role="AXButton", title="열기")
+    wanted = dict(identity=dict(witnesses=[package]))
+    previous = None
+    for opened in (True, False):
+        steps = [dict(id="save_as", status="OPENED" if opened else "HOLD", target=wanted),
+                 dict(id="midi_import", status="OPENED")]
+        rows = [imported, package] if opened else [imported]
+        payload = dict(kind="navigation", host=ref["host"], steps=steps, census=rows)
+        capture.write_text(evidence.dumps(payload), encoding="utf-8")
+        digest = ledger.record_facts(record, temp)["sha256"]
+        words = ledger.record_strings(record, temp)
+        case("only an observed Save control supports its citation",
+             guard.sighting(ref, package["title"], package["role"], "title") == opened)
+        case("a failed sibling cannot rebind an observed label", (package["title"] in words) == opened)
+        case("the successful sibling remains observable",
+             guard.sighting(ref, imported["title"], "AXButton", "title") and imported["title"] in words)
+        case("the full replacement changes its binding", digest != previous)
+        previous = digest
+    payload["steps"][0]["status"] = "UNRESOLVED"
+    capture.write_text(evidence.dumps(payload), encoding="utf-8")
+    case("the header still participates in the digest", ledger.record_facts(record, temp)["sha256"] != previous)
+
+    # Some historical .census.json observations predate the row envelope.
+    prior = capture.with_suffix(".json")
+    prior.write_text(json.dumps({"window": {"title": "선택"}}), encoding="utf-8")
+    case("a historical observation without a census header keeps its readings",
+         evidence.readings(prior)["window"]["title"] == "선택")
+    for malformed in (dict(payload, census=None), dict(steps=steps), dict(kind="navigation", target=wanted)):
+        prior.write_text(json.dumps(malformed), encoding="utf-8")
+        try:
+            evidence.readings(prior)
+            refused = False
+        except ValueError:
+            refused = True
+        case("a malformed capture never falls back to header evidence", refused)
+
+# Exercise a real promotion even when the checked-in language already has a measurement.
 promoted = json.loads(json.dumps(projection))
 save_title = promoted["labels"]["savePanelWindowTitle"]
-save_title["coverage_derived"].pop("en-US", None)
-save_title["coverage"]["en-US"] = "measured"
-save_title.setdefault("coverage_records", {})["en-US"] = "verified-census"
 english = {"host": {"locale": "en-US"}}
-case("a canonical reading can replace its derivation without losing the title",
-     evidence.surface_identity(by_id["save_as"], english, promoted)
-     == evidence.surface_identity(by_id["save_as"], english, projection))
+save_title["coverage"]["en-US"] = "derived"
+save_title.setdefault("coverage_records", {}).pop("en-US", None)
+save_title.setdefault("coverage_derived", {})["en-US"] = "niblabels:en:ships_up_to_case:Save"
+derived = evidence.surface_identity(by_id["save_as"], english, promoted)
+case("a derived English title resolves before promotion", derived and derived.get("title") == "Save", derived)
+del save_title["coverage_derived"]["en-US"]
+save_title["coverage"]["en-US"] = "measured"
+save_title["coverage_records"]["en-US"] = "verified-census"
+measured = evidence.surface_identity(by_id["save_as"], english, promoted)
+case("a measured canonical title resolves after promotion", measured and measured.get("title") == "Save", measured)
 # A structural AXMenu may have no title, an empty title, or the same title as its parent.
 for intermediate in ("AXMenu[]", "AXMenu[Import]"):
     raw = ROWS[2]["path"].replace("/AXMenu/AXMenuItem[MIDI", "/" + intermediate + "/AXMenuItem[MIDI")
@@ -373,9 +425,128 @@ for locale, sample in samples.items():
 def matches_archive(target, rows, shown, methods):
     # The historical keyboard title belongs to this project, even if a current
     # campaign hands its checks a different disposable project.
-    with patch.dict(os.environ, LPM_LOCALE_FIXTURE="QualFixtureR11.logicx"):
-        return evidence.matched_surface(target, rows, shown, methods)
+    with patch.dict(os.environ, LPM_LOCALE_FIXTURE="Different.logicx"):
+        return evidence.matched_surface(target, rows, shown, methods, fixture=evidence.fixture_identity("QualFixtureR11"))
 
+
+# A location named after an export setting must not become evidence, even after filing.
+proposer = load(OBS / "locale-propose.py", "panel_proposal")
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    docs = root / "docs"
+    folder = docs / "observations/evidence"
+    folder.mkdir(parents=True)
+    (docs / "locale").mkdir()
+    labels_path = docs / "locale/ui-labels.json"
+    labels_path.write_text(json.dumps(projection), encoding="utf-8")
+    (root / ".git").mkdir()
+    host = dict(app="Logic Pro", version="fixture", build="test", locale="ko-KR", process="vnode-v1:" + "a" * 64)
+    options = "oneFilePerTrackPopupValue"
+    panel_plan = dict(steps=[by_id[k] for k in ("save_as", "import_midi_file", "export_all_tracks_as_audio_files")])
+    dialogs = samples["ko-KR"]["dialogs"]
+    old = [dialogs[0], dialogs[1], dialogs[-1]]
+    choice = next(r["value"] for r in old[-1] if r.get("identifier") == "_NS:317")
+    prefix = "AXMenuBar/AXMenuBarItem[파일]/AXMenu/AXMenuItem[내보내기]/AXMenu/AXMenuItem"
+    title = "모든 트랙을 오디오 파일로…"
+    menu = dict(kind="navigation-free", host=host, census=[
+        dict(ROWS[0], identifier="saveDocumentAs:"), dict(ROWS[2], identifier="globalMenuItemCall:"),
+        dict(ROWS[3], title=title, identifier="globalMenuItemCall:", path=prefix + "[" + title + "]"),
+        dict(surface="arrange.window", role="AXWindow", path="AXWindow")])
+    (folder / "2026-11-18-ko-KR-navigation-free.census.jsonl").write_text(evidence.dumps(menu), encoding="utf-8")
+    evidence.retain_live_menu(root, menu)
+    for exact in (False, True):
+        responses = []
+        for i, original in enumerate(old):
+            rows = [dict(r, surface=original[0]["surface"]) for r in original]
+            for item in rows:
+                if item.get("identifier") == "where popup":
+                    item["value"] = choice
+                if item.get("identifier") == "_NS:317" and not exact:
+                    item["value"] = "Different option"
+            current = rows[0]
+            for role, ident in (("AXTextField", "saveAsNameTextField" if i == 0 else "Search"),
+                                ("AXPopUpButton", "where popup")):
+                control = next((r for r in rows if r.get("identifier") == ident), None)
+                if control is None:
+                    control = dict(role=role, surface=current["surface"], identifier=ident,
+                                   path=current["path"] + "/" + role + "{" + ident + "}")
+                    rows.append(control)
+                if i != 2 or role != "AXPopUpButton":
+                    control["value"] = f"Private-{i}-{ident}"
+            current["description"] = f"Private-{i}-folder"
+            rows.append(dict(surface=current["surface"], role="AXButton", title=f"Private-{i}-filename",
+                             path=current["path"] + f"/AXButton[Private-{i}-path]"))
+            shown = {k: current.get(k) or "" for k in ("role", "subrole", "title")}
+            responses.append(dict(census=rows, appeared=[shown], closed_by=["AXCancelButton(AXWindow)"],
+                                  opened=True, restored=True, project_untouched=True))
+        raw = dict(kind="navigation", host=host, census=responses[-1]["census"])
+        incoming = root / "incoming.json"
+        incoming.write_text(json.dumps(raw), encoding="utf-8")
+        hits = proposer.main(incoming, labels_path)[2].get(options, [])
+        case("only the setting control can back the popup value",
+             len(hits) == int(exact) and all(h["path"].endswith("{_NS:317}") for h in hits), hits)
+        with patch.object(nav, "run_step", side_effect=responses):
+            rows, reports, ok = nav.run("ko-KR", panel_plan, menu, projection, "bin", temp, out=lambda _: None)
+        case("all three file panels resolved", ok and len(reports) == 3 and all(r["status"] == "OPENED" for r in reports))
+        entry = dict(kind="navigation", host=host, census=rows, steps=reports)
+        evidence.retain_live_navigation(root, entry, menu, projection)
+        incoming.write_text(json.dumps(entry), encoding="utf-8")
+        with patch.object(records, "canon_blocks", return_value=({}, [], [])), patch("builtins.print"):
+            result = records.main(incoming, root, True, "2026-11-18")
+        case("the three recognized file panels can be filed", result == 0)
+        raw_path = folder / "2026-11-18-ko-KR-navigation.census.jsonl"
+        if result == 0:
+            published = [p.read_text(encoding="utf-8") for p in (docs / "observations").rglob("*.json*")]
+            for i in range(3):
+                case(f"file panel {i} publishes no filename or destination",
+                     all(f"Private-{i}-" not in text for text in published))
+            hits = proposer.main(raw_path, labels_path)[2].get(options, [])
+            case("a location cannot promote a reading after filing", len(hits) == int(exact), hits)
+            stored = evidence.load(raw_path)["census"]
+            case("the folder value never enters evidence",
+                 all(not r.get("value") for r in stored if r.get("identifier") == "where popup"))
+
+# Re-file exactly the capture that ran. A later translation can resolve a former
+# gap, and a new machine can give the disposable project a different name.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    (root / ".git").mkdir()
+    folder = root / "docs/observations/evidence"
+    folder.mkdir(parents=True)
+    (root / "docs/locale").mkdir()
+    current = root / "docs/locale/ui-labels.json"
+    current.write_text(json.dumps(projection), encoding="utf-8")
+    original = json.loads(json.dumps(projection))
+    original["labels"].pop("savePanelWindowTitle")
+    subset = samples["ko-KR"]
+    menu = dict(host=host, kind="navigation-free", menu_bar=[],
+                census=[*subset["menu"], dict(role="AXWindow", path="AXWindow", surface="arrange.window")])
+    steps = [by_id["save_as"], by_id["step_input_keyboard"]]
+    saved = steps[0]
+    keyboard = steps[1]
+    old_target, _ = evidence.open_spec(saved, menu, original)
+    new_target, _ = evidence.open_spec(saved, menu, projection)
+    case("a translation learned after capture can now resolve the old gap", old_target is None and new_target)
+    panel = next(b for b in subset["dialogs"] if b[0]["surface"] == "editor.step")
+    rows = [dict(r, step=keyboard["id"], surface="editor.step") for r in panel]
+    target, _ = evidence.open_spec(keyboard, menu, original)
+    shown = {k: rows[0][k] for k in ("role", "title", "subrole")}
+    reports = [dict(id=saved["id"], surface=saved["surface"], rows=0, status="UNRESOLVED", plan=saved, target=None),
+               dict(id=keyboard["id"], surface="editor.step", rows=len(rows), status="OPENED",
+                    restored=True, project_untouched=True, plan=keyboard, target=target,
+                    closed_by=["AXCloseButton(AXWindow)"], appeared=[shown])]
+    capture = dict(host=host, kind="navigation", steps=reports, census=rows)
+    with patch.dict(os.environ, LPM_LOCALE_FIXTURE="/private/demo/QualFixtureR11.logicx"):
+        evidence.retain_live_menu(root, menu)
+        evidence.retain_live_navigation(root, capture, menu, original)
+    newer = dict(menu, census=menu["census"][-2:])
+    (folder / "2026-11-19-ko-KR-navigation-free.census.jsonl").write_text(evidence.dumps(newer), encoding="utf-8")
+    with patch.dict(os.environ, LPM_LOCALE_FIXTURE="Another fixture.logicx"):
+        gaps = evidence.verify_capture(root, capture, plan_json)
+        case("ingestion retains the unresolved step and recognizes the original keyboard",
+             gaps == ["save_as"] and records.verify_capture(root, capture) is None)
+    case("the original disposable path is not stored in the capture receipts",
+         not any(b"/private/demo/" in p.read_bytes() for p in (root / ".git").rglob("*.navigation")))
 
 # These historical dialog excerpts supply real descendant paths and controls,
 # never live qualification or evidence of a current release.
@@ -452,9 +623,90 @@ with tempfile.TemporaryDirectory() as temp:
                   project_untouched=True, plan=keyboard, target=target, closed_by=["AXCloseButton(AXWindow)"],
                   appeared=[root])
     doc = dict(kind="navigation", host=menu["host"], steps=[report], census=reading)
+    (repo / ".git").mkdir()
+    for reading_doc in (menu, doc):
+        try:
+            records.verify_capture(repo, reading_doc)
+            fabricated = True
+        except ValueError:
+            fabricated = False
+        case("a matching, correctly formatted launch alone cannot authorize filing", not fabricated)
+    evidence.retain_live_menu(repo, menu)
+    try:
+        records.verify_capture(repo, doc)
+        unobserved = True
+    except ValueError:
+        unobserved = False
+    case("a genuine menu does not authorize a fabricated dialog", not unobserved)
+    other = dict(menu, host=dict(menu["host"], locale="ja-JP"))
+    try:
+        evidence.retain_live_menu(repo, other)
+        shared = True
+    except ValueError:
+        shared = False
+    case("one launch cannot supply two locale gates", not shared)
+    evidence.retain_live_navigation(repo, doc, menu, projection)
     case("a verified subset with a localized title prefix and search field can be filed",
          records.verify_capture(repo, doc) is None)
-    for forged in (dict(menu["host"], app="Other App"), dict(menu["host"], process="5" * 64)):
+    changed_labels = repo / "docs/locale/ui-labels.json"
+    later = folder / "2026-11-19-ko-KR-navigation-free.census.jsonl"
+    for name in ("different projection", "later menu", "different fixture"):
+        if name == "different projection":
+            changed_labels.write_text('{"labels":{}}', encoding="utf-8")
+        if name == "later menu":
+            later.write_text(evidence.dumps(dict(menu, census=menu["census"][2:])), encoding="utf-8")
+        try:
+            with patch.dict(os.environ, LPM_LOCALE_FIXTURE="Different.logicx"):
+                records.verify_capture(repo, doc)
+            valid = True
+        except ValueError:
+            valid = False
+        case("the saved navigation replays after a " + name, valid)
+        changed_labels.write_text(json.dumps(projection), encoding="utf-8")
+        later.unlink(missing_ok=True)
+
+    def accepts_batch(rows):
+        try:
+            item = dict(doc, steps=[dict(report, rows=len(rows))], census=rows)
+            return evidence.navigation_gaps(item, dict(steps=[keyboard]), menu, projection) == []
+        except ValueError:
+            return False
+
+    for leaf in ("AXTable", "AXOutline", "AXBrowser"):
+        container = dict(fields, path=base + "/" + leaf, role=leaf, description="List")
+        case(f"the probe can report a {leaf} container", accepts_batch([*reading, container]))
+        buried = dict(reading[1], path=container["path"] + "/AXRow/AXTextField")
+        case(f"the probe never reads inside {leaf}", not accepts_batch([reading[0], buried]))
+    for path in (base + "/AXButton", base + "/AXTextField{unclosed",
+                 base + "/AXGroup" * (target["depth"] + 1) + "/AXTextField",
+                 "AXSheet/AXTextField", base + "/AXPopover/AXTextField"):
+        case(f"impossible search witness at {path}", not accepts_batch([reading[0], dict(reading[1], path=path)]))
+    edge = base + "/AXGroup" * target["depth"] + "/AXTextField"
+    case("a search control at the last visited depth is reachable",
+         accepts_batch([reading[0], dict(reading[1], path=edge)]))
+
+    def accepts_inventory(rows):
+        try:
+            evidence.verify_menu_source(dict(menu, census=rows))
+            return True
+        except ValueError:
+            return False
+
+    inventory = menu["census"]
+    case("both inventories together are valid", accepts_inventory(inventory))
+    case("the menu tree alone is not a read-only census", not accepts_inventory(inventory[:-1]))
+    case("the window alone is not a read-only census", not accepts_inventory(inventory[-1:]))
+    for path in ("AXMenuBar/AXMenuBarItem[File]/AXSheet/AXMenuItem",
+                 "AXMenuBar/AXMenuBarItem[File]/AXMenu/AXButton",
+                 "AXMenuBar/AXMenuBarItem[File]" + "/AXMenu/AXMenuItem" * 4,
+                 "AXWindow/AXMenuItem"):
+        case(f"impossible menu reading at {path}", not accepts_inventory([*inventory, dict(ROWS[0], path=path)]))
+    for path in ("AXWindow/AXButton", "AXWindow" + "/AXGroup" * 9 + "/AXSlider",
+                 "AXWindow/AXSheet/AXSlider", "AXMenuBar/AXSlider"):
+        case(f"impossible project reading at {path}", not accepts_inventory(
+            [*inventory, dict(inventory[-1], path=path, role="AXSlider", title="Slider")]))
+    for forged in (dict(menu["host"], app="Other App"), dict(menu["host"], process="5" * 64),
+                   dict(menu["host"], process="vnode-v1:" + "4" * 64)):
         for kind in ("navigation-free", "navigation"):
             changed = dict(menu if kind == "navigation-free" else doc, host=forged)
             (folder / "2026-11-18-ko-KR-navigation-free.census.jsonl").write_text(

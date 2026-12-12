@@ -73,7 +73,7 @@ def fixture(fail_at=None, holds=None, dirty=False):
     cells = dict(current=48, superseded=0, unknown_version=0, unverified=0, derived=194, unmeasured=0,
                  retired=1, not_measured_on_current=194)
     (root / "docs/locale/ui-labels.json").write_text(
-        json.dumps({"logic": dict(release, app="Logic Pro"), "canon_logic": release, "currency": {"ko-KR": cells}}),
+        json.dumps({"logic": dict(release, app="Logic Pro"), "canon_logic": release, "currency": {"ko-KR": cells}, "labels": {}}),
         encoding="utf-8")
     subprocess.run(["git", "add", "-A"], cwd=root, check=True)
     subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "x"], cwd=root, check=True)
@@ -385,7 +385,7 @@ for second in ("missing", "learned", "read", "relaunched"):
     root, log, plan = fixture()
     host = dict(app="Logic Pro", version="98.7", build="65432", locale="ko-KR", process="vnode-v1:" + "a" * 64)
     source = dict(host=host, kind="navigation-free", census=[
-        dict(surface="arrange.menus", role="AXMenuItem", path=f"AXMenuBar/AXMenuItem[{key}]",
+        dict(surface="arrange.menus", role="AXMenuItem", path=f"AXMenuBar/AXMenuBarItem[Fixture]/AXMenu/AXMenuItem[{key}]",
              identifier=key, shortcut=key, modifiers=0)
         for key in ("A", "B")] + [dict(surface="arrange.window", role="AXWindow", path="AXWindow")])
     steps = [dict(id="one", surface="s", open=[{"identifier": "A", "shortcut": {"char": "A", "mods": 0}}]),
@@ -393,7 +393,7 @@ for second in ("missing", "learned", "read", "relaunched"):
                   else [{"identifier": "B", "shortcut": {"char": "B", "mods": 0}}])]
     if second == "learned":
         steps[1]["open"] = [{"label": "setup"}]
-        source["census"][1]["path"] = "AXMenuBar/AXMenuItem[설정]"
+        source["census"][1]["path"] = "AXMenuBar/AXMenuBarItem[Fixture]/AXMenu/AXMenuItem[설정]"
         projection_path = root / "docs/locale/ui-labels.json"
         projection = json.loads(projection_path.read_text(encoding="utf-8"))
         projection["labels"] = {"setup": {"canonical": "Setup", "variants": []}}
@@ -417,6 +417,9 @@ for second in ("missing", "learned", "read", "relaunched"):
             nav["census"].append(dict(window, surface="s", step=step["id"], path="AXWindow[Test]", identifier=step["id"]))
             nav["census"].append(dict(surface="s", step=step["id"], role="AXButton",
                                       path="AXWindow[Test]/AXButton", identifier="CancelButton"))
+    engine.census_evidence.retain_live_menu(root, source)
+    captured_labels = json.loads((root / "docs/locale/ui-labels.json").read_text(encoding="utf-8"))
+    engine.census_evidence.retain_live_navigation(root, nav, source, captured_labels)
     if second == "relaunched":
         nav["host"] = dict(host, process="vnode-v1:" + "b" * 64)
     (root / "Scripts/observations").mkdir(parents=True)
@@ -610,9 +613,13 @@ try:
     lab = HERE.parent / "Scripts/observations/label-census.py"
     src = lab.read_text(encoding="utf-8")
     old = 'ok, release = live_lock.take(f"label-census run {args.locale}")'
-    assert src.count(old) == 1 and src.count("census = capture()") == 1
+    # Stop at the probe boundary regardless of how many helpers invoke it.
+    entry = "def capture():"
+    if src.count(old) != 1 or src.count(entry) != 1:
+        raise RuntimeError("cannot isolate the census probe")
     (shadow / "Scripts/observations/label-census.py").write_text(
-        src.replace(old, "ok, release = True, lambda: None").replace("census = capture()", "return 99"), encoding="utf-8")
+        src.replace(old, "ok, release = True, lambda: None").replace(entry, entry + "\n    raise SystemExit(99)"),
+        encoding="utf-8")
     rc, out = tool(shadow, sys.executable, at(shadow, "label-census.py"), "run", "ja-JP")
     case("MUTANT: label-census.py run without the lock goes on to read Logic", rc == 99, (rc, out))
     sw = HERE.parent / "Scripts/observations/locale-switch.sh"

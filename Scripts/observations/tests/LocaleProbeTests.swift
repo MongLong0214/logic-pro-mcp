@@ -101,7 +101,7 @@ struct LocaleProbeTests {
         func button(_ id: String?, cancel: Int? = nil, close: Int? = nil, owned: Bool = true,
                     commit: Int? = nil) -> Int? {
             dismissal(identifier: id, cancel: { cancel }, named: { 2 }, close: { close },
-                      matchesDefault: { $0 == commit }, owned: { _ in owned })?.0
+                      matchesDefault: { $0 == commit }, owned: { _ in owned }, permitted: { _ in true })?.0
         }
         precondition(button("other") == nil)
         precondition(button("open-panel") == 2)
@@ -193,6 +193,38 @@ struct LocaleProbeTests {
             precondition(dismissals == (accepts ? 1 : 0) && result.census == (accepts ? rows : []))
             precondition(result.opened == accepts && result.restored == accepts)
         }
+        for (index, action) in ["Create", "Import", "Export"].enumerated() {
+            let identifier = index == 0 ? "_NS:622" : "OKButton"
+            let description = """
+            {"role":"AXWindow","subrole":"AXDialog","title":"Fixture",
+             "control":{"role":"AXButton","title":"\(action)"}}
+            """
+            let identity = try JSONDecoder().decode(SurfaceIdentity.self, from: Data(description.utf8))
+            var gate = DismissalEvidence<Int>(identity)
+            let witness = 100 + index
+            gate.observe(witness, row: row("AXButton", action, identifier))
+            var presses = 0
+            for method in ["cancel", "close", "named"] {
+                let pick = dismissal(identifier: method == "named" ? "open-panel" : "other",
+                                     cancel: { method == "cancel" ? witness : nil },
+                                     named: { witness }, close: { witness },
+                                     matchesDefault: { _ in false }, owned: { _ in true },
+                                     permitted: { gate.permits($0, same: ==) })
+                if pick != nil { presses += 1 }
+            }
+            precondition(presses == 0 && gate.permits(42, same: ==))
+        }
+        let pair = """
+        {"role":"AXWindow","subrole":"AXDialog","title":"Fixture",
+         "control":{"role":"AXButton","identifier":"_NS:73"},"cancel":{"role":"AXButton","identifier":"_NS:64"}}
+        """
+        var gate = DismissalEvidence<Int>(try JSONDecoder().decode(SurfaceIdentity.self, from: Data(pair.utf8)))
+        precondition(!gate.permits(1, same: ==))
+        gate.observe(1, row: row("AXButton", "Cancel", "_NS:64"))
+        gate.observe(2, row: row("AXButton", "OK", "_NS:73"))
+        precondition(gate.permits(1, same: ==) && !gate.permits(2, same: ==) && !gate.permits(3, same: ==))
+        gate.observe(3, row: row("AXButton", "Cancel", "_NS:64"))
+        precondition(!gate.permits(1, same: ==) && !gate.permits(3, same: ==))
         let export = """
         {"role":"AXWindow","subrole":"AXDialog","identifier":"open-panel","stem_options":true,
          "control":{"role":"AXButton","identifier":"OKButton","title":"Export"},

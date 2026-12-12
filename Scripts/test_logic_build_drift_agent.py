@@ -446,7 +446,7 @@ with tempfile.TemporaryDirectory() as tmp:
     manifest = docs / "canon/MANIFEST.json"
     manifest.parent.mkdir()
     manifest.write_text(json.dumps({"logic": dict(RELEASE, app="Logic Pro")}), encoding="utf-8")
-    for name in agent.HANDOFF_FILES:
+    for name in set(agent.HANDOFF_FILES) | {"observations/locale-propose.py"}:
         target = Path(tree, "Scripts", name)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes((HERE / name).read_bytes())
@@ -481,7 +481,7 @@ with tempfile.TemporaryDirectory() as tmp:
             raw = docs / "observations" / record["evidence"][0]
             if kind == "navigation-free":
                 rows = [dict(surface="arrange.menus", role="AXMenuItem", title=f"Read {n}",
-                             path=f"AXMenuBar/AXMenuItem[Read {n}]") for n in range(8)]
+                             path=f"AXMenuBar/AXMenuBarItem[Fixture]/AXMenu/AXMenuItem[Read {n}]") for n in range(8)]
                 rows[0]["identifier"] = "openSetup:"
                 source = census = dict(host=record["host"], kind=kind,
                                        census=rows + [{"surface": "arrange.window", "role": "AXWindow", "path": "AXWindow"}])
@@ -501,6 +501,8 @@ with tempfile.TemporaryDirectory() as tmp:
             raw.write_text(agent.census_evidence.dumps(census), encoding="utf-8")
             path = docs / "observations" / f"day-{loc}-{surface}-census.json"
             path.write_text(json.dumps(record), encoding="utf-8")
+        agent.census_evidence.retain_live_menu(tree, source)
+        agent.census_evidence.retain_live_navigation(tree, census, source, projection)
         proof["coverage"][loc] = "measured"
         proof["coverage_roles"][loc] = "AXButton"
         proof["coverage_attributes"][loc] = "title"
@@ -577,6 +579,10 @@ with tempfile.TemporaryDirectory() as tmp:
          lambda doc: doc["labels"]["0"]["coverage_attributes"].update({loc: "description"})),
         ("a different path with a valid digest", "ui-labels.json",
          lambda doc: doc["labels"]["0"]["coverage_paths"].update({loc: "AXWindow[Other]"})),
+        ("a wider role on an exact label", "ui-labels.json",
+         lambda doc: doc["labels"]["0"]["roles"].append("AXCheckBox")),
+        ("removing the role restriction", "ui-labels.json",
+         lambda doc: doc["labels"]["0"].pop("roles")),
         ("a stale hash with unchanged totals", "ui-labels.json",
          lambda doc: doc["labels"]["0"]["coverage_record_sha256"].update({loc: "0" * 64})),
     ):
@@ -672,43 +678,44 @@ with tempfile.TemporaryDirectory() as tmp:
         old_worker.write_bytes(current_worker)
 
     # A sweep can fail after its final gate, leaving only a push or a PR to retry.
-    plan_path = Path(tree, "Scripts/observations/nav-plan.json")
-    saved_plan = plan_path.read_bytes()
-    try:
-        plan_path.write_bytes(saved_plan.replace(b"openSetup:", b"obsoleteSetup:"))
-        for state in ("unpushed", "pushed"):
-            try:
-                agent.resume(work, state)
-                refused = False
-            except ValueError as error:
-                refused = "incompatible" in str(error)
-            case(f"an obsolete plan cannot resume a completed sweep ({state})", refused)
-        for stage in ("push", "pr"):
-            step = dict(step=stage, cwd=tree)
-            publish_only = dict(work, gates=steps, steps=[step])
-            original_first = agent.first_citation
-            try:
-                agent.first_citation = lambda _tree: True
-                refused = agent.run_plan(publish_only, lambda _l: None)
-            finally:
-                agent.first_citation = original_first
-            case(f"{stage} rechecks the worker even without a new capture",
-                 publish_only.get("unpublished") and "incompatible" in refused[-1], refused)
-        g("add", "Scripts")
-        g("commit", "-qm", "obsolete probe")
-        obsolete = g("rev-parse", "HEAD")
-        plan_path.write_bytes(saved_plan)
-        g("add", "Scripts")
-        g("commit", "-qm", "new probe")
-        for boundary in (obsolete, g("rev-parse", "HEAD")):
-            try:
-                agent.require_compatible_worker(tree, capture=boundary)
-                refused = False
-            except ValueError as error:
-                refused = "collect it again" in str(error)
-            case("upgrading after capture cannot authorize the older probe", refused)
-    finally:
-        plan_path.write_bytes(saved_plan)
+    for filename in ("nav-plan.json", "locale-propose.py"):
+        probe = Path(tree, "Scripts/observations", filename)
+        saved = probe.read_bytes()
+        try:
+            probe.write_bytes(saved + b"\n")
+            for state in ("unpushed", "pushed"):
+                try:
+                    agent.resume(work, state)
+                    refused = False
+                except ValueError as error:
+                    refused = "incompatible" in str(error)
+                case(f"an obsolete {filename} cannot resume a completed sweep ({state})", refused)
+            for stage in ("push", "pr"):
+                step = dict(step=stage, cwd=tree)
+                publish_only = dict(work, gates=steps, steps=[step])
+                original_first = agent.first_citation
+                try:
+                    agent.first_citation = lambda _tree: True
+                    refused = agent.run_plan(publish_only, lambda _l: None)
+                finally:
+                    agent.first_citation = original_first
+                case(f"{stage} rechecks {filename} even without a new capture",
+                     publish_only.get("unpublished") and "incompatible" in refused[-1], refused)
+            g("add", "Scripts")
+            g("commit", "-qm", "obsolete probe")
+            obsolete = g("rev-parse", "HEAD")
+            probe.write_bytes(saved)
+            g("add", "Scripts")
+            g("commit", "-qm", "new probe")
+            for boundary in (obsolete, g("rev-parse", "HEAD")):
+                try:
+                    agent.require_compatible_worker(tree, capture=boundary)
+                    refused = False
+                except ValueError as error:
+                    refused = "collect it again" in str(error)
+                case(f"upgrading after capture cannot authorize an older {filename}", refused)
+        finally:
+            probe.write_bytes(saved)
 
     # Replaying a previous partial run must never dispatch obsolete probe code.
     sent = []
@@ -717,7 +724,7 @@ with tempfile.TemporaryDirectory() as tmp:
     try:
         for name in ("locale-switch.sh", "locale-census.swift", "label-census.py", "locale-nav.swift",
                      "nav-census.py", "locale_probe_identity.swift", "locale_surface_identity.swift",
-                     "nav-plan.json", "locale_campaign_records.py", "../census_evidence.py"):
+                     "nav-plan.json", "locale-propose.py", "locale_campaign_records.py", "../census_evidence.py"):
             probe = Path(tree, "Scripts/observations", name)
             contents = probe.read_bytes()
             try:
@@ -819,6 +826,9 @@ with tempfile.TemporaryDirectory() as tmp:
     census["census"] = []
     census["steps"] = [dict(id="setup", surface="system.midi", plan=action, target=None, status="UNRESOLVED", rows=0)]
     raw.write_text(agent.census_evidence.dumps(census), encoding="utf-8")
+    agent.census_evidence.retain_live_menu(tree, source)
+    captured = json.loads(g("show", "HEAD^:docs/locale/ui-labels.json"))
+    agent.census_evidence.retain_live_navigation(tree, census, source, captured)
     g("commit", "--amend", "-qam", "all steps unresolved")
     no_rows = agent.campaign.result_line("HOLD", dict(json.loads(hold.split(" ", 2)[2]),
                                                       commit=g("rev-parse", "HEAD"), navigation_gaps=["setup"]))

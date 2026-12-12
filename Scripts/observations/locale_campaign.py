@@ -2,8 +2,10 @@
 """One locale, end to end, unattended: the engine behind `Scripts/observations/locale-campaign.sh`.
 
     locale_campaign.py <locale> [--dry-run] [--no-push] [--branch NAME] [--navigate]
-    locale_campaign.py <locale> --from-evidence CENSUS.json     re-file a census already taken: no Logic is
-                                                                driven, so no lock and no language switch
+    locale_campaign.py <locale> --from-evidence CENSUS.json
+
+Re-filing uses the original worktree's local capture receipt. It neither launches Logic
+nor takes the live lock.
 
 Every step a person used to run by hand, in the order that is safe, and a refusal at every point where
 going on would write something false:
@@ -96,7 +98,19 @@ def summary(locale, labels, ledger):
     return {"logic": release, "cells": cells, "holds": {k: len(v) for k, v in section.items()}}
 
 
-def check_pair(readings, locale, logic, plan, labels):
+def verify_roles(before, after):
+    """Automatic learning may narrow the roles a label accepts, never remove or widen a restriction."""
+    for name, entry in before["labels"].items():
+        roles = entry.get("roles")
+        if not roles:
+            continue
+        current = after["labels"].get(name, {}).get("roles")
+        if (not isinstance(current, list) or not current or not isinstance(roles, list)
+                or not set(current).issubset(roles)):
+            raise ValueError(f"widened or removed the role restriction for {name}")
+
+
+def check_pair(repo, readings, locale, logic, plan, labels):
     """A navigation never inherits a different app launch or a different language's menu paths."""
     source = readings["navigation-free"]
     host = source["host"]
@@ -106,7 +120,10 @@ def check_pair(readings, locale, logic, plan, labels):
             or not {"arrange.menus", "arrange.window"} <= {row["surface"] for row in source["census"]}
             or any(doc["host"] != host or doc["kind"] != kind for kind, doc in readings.items())):
         raise ValueError("mismatched census process, release, locale or surfaces")
-    return census_evidence.navigation_gaps(readings["navigation"], plan, source, labels)
+    menu, projection, fixture = census_evidence.capture_context(repo, readings["navigation"])
+    if menu != source or projection != labels:
+        raise ValueError("different source menu or projection from the live navigation")
+    return census_evidence.navigation_gaps(readings["navigation"], plan, source, labels, fixture=fixture)
 
 
 class Refusal(Exception):
@@ -264,7 +281,7 @@ class Campaign:
                 self.step("census", f"{py} Scripts/observations/label-census.py run {loc} --write --confirm")
             # Regeneration may teach the policy a menu title that was missing when
             # the live probe ran. Keep the same inputs for the independent replay.
-            navigation_labels = self.projection() if self.navigate and not self.dry_run else None
+            navigation_labels = self.projection() if not self.dry_run else None
             if self.navigate:
                 self.step("navigate", f"{py} Scripts/observations/nav-census.py {loc} --write --confirm", ok=(0, 10))
             self.step("prune", f"{py} Scripts/observations/census_pack.py prune --repoint")
@@ -343,7 +360,7 @@ class Campaign:
                 raise ValueError(f"expected one new {kind} census")
             readings[kind] = census_evidence.load(os.path.join(self.repo, paths[0]))
         with open(os.path.join(self.repo, "Scripts/observations/nav-plan.json"), encoding="utf-8") as plan:
-            return check_pair(readings, self.locale, self.facts["logic"], json.load(plan), labels)
+            return check_pair(self.repo, readings, self.locale, self.facts["logic"], json.load(plan), labels)
 
     def projection(self):
         with open(os.path.join(self.repo, "docs", "locale", "ui-labels.json"), encoding="utf-8") as labels:
@@ -354,7 +371,9 @@ class Campaign:
         if self.dry_run:
             return
         try:
-            self.facts.update(summary(self.locale, self.projection(), locale_holds.load(self.repo)))
+            latest = self.projection()
+            verify_roles(navigation_labels, latest)
+            self.facts.update(summary(self.locale, latest, locale_holds.load(self.repo)))
             if self.navigate:
                 self.facts["navigation_gaps"] = self.navigation(navigation_labels)
         except (OSError, ValueError, KeyError, TypeError) as error:

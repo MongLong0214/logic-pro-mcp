@@ -55,7 +55,8 @@ HANDOFF_FILES = ("observations/live_lock.py", "verify/live/exclusive.py",
                  "observations/label-census.py", "observations/locale-nav.swift",
                  "observations/nav-census.py", "observations/locale_probe_identity.swift",
                  "observations/locale_surface_identity.swift", "observations/nav-plan.json",
-                 "observations/locale_campaign_records.py", "census_evidence.py")
+                 "observations/locale_campaign_records.py", "observations/locale-propose.py",
+                 "check-locale-labels-json.py", "locale_labels.py", "census_evidence.py")
 GATE_ENV = ("/usr/bin/env -u LPM_CAMPAIGN_PLAN -u LPM_CAMPAIGN_REPO -u LPM_PREFLIGHT "
             "-u LPM_OBSERVATIONS_DIR -u LPM_CENSUS_PROCESS -u LPM_CENSUS_VERSION -u LPM_CENSUS_BUILD")
 
@@ -414,9 +415,12 @@ def committed_readings(tree, data, fresh):
     # Check both what the gate claimed and what is actually about to be published.
     labels = "docs/locale/ui-labels.json"
     ledger = "docs/locale/holds.json"
+    original = read(labels, commit + "^")
     claimed = read(labels)
+    campaign.verify_roles(original, claimed)
     facts = campaign.summary(locale, claimed, read(ledger))
     latest = read(labels, "HEAD")
+    campaign.verify_roles(claimed, latest)
     declared = locale_labels.declared_logic(Path(tree, "Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift"))
     pin = read("docs/canon/MANIFEST.json", "HEAD")["logic"]
     if (not declared or any(declared[k] != v or pin[k] != v for k, v in facts["logic"].items())
@@ -467,7 +471,7 @@ def committed_readings(tree, data, fresh):
     # The gate starts clean and makes exactly one commit. Its verified parent
     # has the menu vocabulary at navigation time, before any new translations.
     plan = require_compatible_worker(tree, capture=commit)
-    gaps = campaign.check_pair(readings, locale, facts["logic"], plan, read(labels, commit + "^"))
+    gaps = campaign.check_pair(tree, readings, locale, facts["logic"], plan, original)
     if gaps != data["navigation_gaps"]:
         return False
     return subprocess.run(["git", "-C", tree, "diff", "--quiet", commit, "--", *paths.splitlines(), *evidence],

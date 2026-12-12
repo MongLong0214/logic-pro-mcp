@@ -440,7 +440,7 @@ def _rows(rec):
         if not path.startswith(root + os.sep):
             continue
         try:
-            yield from walk(_census_evidence().load(path))
+            yield from walk(_census_evidence().readings(path))
         except (OSError, ValueError):
             continue
 

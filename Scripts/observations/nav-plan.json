@@ -13,7 +13,7 @@
    "identity": {"role": "AXSheet", "subrole": "", "description": "newTrackSheetDescription", "control": {"role": "AXButton", "title": "createButton"}}},
   {"id": "go_to_position", "surface": "arrange.locators", "open": [{"label": "goToPositionMenuItem", "identifier": "globalMenuItemCall:"}],
    "identity": {"role": "AXWindow", "subrole": "AXFloatingWindow", "identifier": "_NS:55", "title": "goToPositionDialogTitle",
-    "control": {"role": "AXButton", "identifier": "_NS:73"}, "witnesses": [{"role": "AXButton", "identifier": "_NS:64"}]}},
+    "control": {"role": "AXButton", "identifier": "_NS:73"}, "cancel": {"role": "AXButton", "identifier": "_NS:64"}}},
   {"id": "control_surface_setup", "surface": "system.midi", "open": [{"label": "controlSurfaceSetupMenuItem", "identifier": "globalMenuItemCall:"}],
    "identity": {"role": "AXWindow", "subrole": "AXStandardWindow", "title": "controlSurfaceSetupWindowTitle",
     "control": {"role": "AXTable", "identifier": "_NS:47", "count": 2}, "witnesses": [{"role": "AXDisclosureTriangle", "identifier": "_NS:102", "count": 2}]}},
@@ -26,6 +26,6 @@
     "stem_options": true}},
   {"id": "bounce", "surface": "project.export", "open": [{"label": "projectOrSectionMenuItem", "under": "bounceMenuItem", "bar": "fileMenuBar", "identifier": "globalMenuItemCall:"}],
    "identity": {"role": "AXWindow", "subrole": "AXDialog", "identifier": "_NS:1217", "control": {"role": "AXCheckBox", "identifier": "_NS:731", "title": "bounceAddToProjectSetting"},
-    "witnesses": [{"role": "AXTable", "identifier": "_NS:472"}, {"role": "AXPopUpButton", "identifier": "_NS:894"}, {"role": "AXButton", "identifier": "_NS:315"}]}}
+    "witnesses": [{"role": "AXTable", "identifier": "_NS:472"}, {"role": "AXPopUpButton", "identifier": "_NS:894"}], "cancel": {"role": "AXButton", "identifier": "_NS:315"}}}
  ]
 }

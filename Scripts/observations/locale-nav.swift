@@ -98,7 +98,8 @@ func stepLabel(_ e: AXUIElement) -> String {
 
 // Never walk the contents of a file browser or read a list of the user's projects.
 let contentRoles: Set<String> = ["AXOutline", "AXTable", "AXBrowser"]
-func readSurface(_ target: AXSurface, depth: Int) -> [Row]? {
+func readSurface(_ target: AXSurface, depth: Int, observe: (AXUIElement, Row) -> Void) -> [Row]? {
+    let filePanel = ["open-panel", "save-panel"].contains(target.root.identifier ?? "")
     var rows = [target.root]
     func walk(_ parent: AXUIElement, path: String, remaining: Int) -> Bool {
         if remaining < 0 || contentRoles.contains(role(parent)) { return true }
@@ -109,15 +110,18 @@ func readSurface(_ target: AXSurface, depth: Int) -> [Row]? {
             let title = str(child, kAXTitleAttribute as String)
             let description = str(child, kAXDescriptionAttribute as String)
             let help = str(child, kAXHelpAttribute as String)
-            let value = str(child, kAXValueAttribute as String)
             let identifier = str(child, kAXIdentifierAttribute as String)
+            let setting = kind == "AXPopUpButton" && identifier == "_NS:317" && target.root.surface == "project.export"
+            let value = !filePanel || setting ? str(child, kAXValueAttribute as String) : nil
             let next = "\(path)/\(kind)\(stepLabel(child))"
             if title != nil || description != nil || help != nil || value != nil || identifier != nil
                 || str(child, kAXSubroleAttribute as String) == "AXSearchField" {
-                rows.append(Row(surface: target.root.surface, path: next, role: kind,
+                let row = Row(surface: target.root.surface, path: next, role: kind,
                                 subrole: str(child, kAXSubroleAttribute as String), title: title,
                                 description: description, help: help, value: value, identifier: identifier,
-                                enabled: attr(child, kAXEnabledAttribute as String) as? Bool))
+                                enabled: attr(child, kAXEnabledAttribute as String) as? Bool)
+                observe(child, row)
+                rows.append(row)
             }
             guard walk(child, path: next, remaining: remaining - 1) else { return false }
         }
@@ -203,7 +207,8 @@ func ownedButton(_ button: AXUIElement, on root: AXUIElement) -> Bool {
     return false
 }
 
-func closeSurface(_ target: AXSurface, stillMatched: () -> Bool) -> String? {
+func closeSurface(_ target: AXSurface, stillMatched: () -> Bool,
+                  permitted: (AXUIElement) -> Bool) -> String? {
     let root = target.element
     func resolve() -> (AXUIElement, String)? {
         dismissal(identifier: target.root.identifier, cancel: { element(root, "AXCancelButton") },
@@ -211,7 +216,7 @@ func closeSurface(_ target: AXSurface, stillMatched: () -> Bool) -> String? {
                   matchesDefault: { button in
                       guard let commit = element(root, kAXDefaultButtonAttribute as String) else { return false }
                       return CFEqual(commit, button)
-                  }, owned: { ownedButton($0, on: root) })
+                  }, owned: { ownedButton($0, on: root) }, permitted: permitted)
     }
     guard let (button, method) = resolve(), stillMatched(),
           let (last, how) = resolve(), how == method, CFEqual(button, last) else { return nil }
@@ -304,12 +309,19 @@ guard arguments.count == 2, let data = FileManager.default.contents(atPath: argu
     LogicProbeIdentity.refuse("Expected the foreground census process and a resolved menu step")
 }
 
+var actions = DismissalEvidence<AXUIElement>(spec.identity)
 let result = navigate(expecting: spec.identity, same: { CFEqual($0, $1) },
                       surfaces: { closedSurfaces(spec.surface) }, open: {
     let success = openCommand(spec.open)
     Thread.sleep(forTimeInterval: spec.settle)
     return success
-}, read: { readSurface($0, depth: spec.depth) }, close: closeSurface, wait: Thread.sleep(forTimeInterval:))
+}, read: { surface in
+    readSurface(surface, depth: spec.depth) { actions.observe($0, row: $1) }
+}, close: { surface, recheck in
+    closeSurface(surface, stillMatched: recheck) { button in
+        actions.permits(button, same: { CFEqual($0, $1) })
+    }
+}, wait: Thread.sleep(forTimeInterval:))
 identity.confirm(app)
 print(String(decoding: try enc.encode(result), as: UTF8.self))
 exit(result.restored ? 0 : 3)
