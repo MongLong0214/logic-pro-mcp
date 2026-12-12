@@ -120,7 +120,7 @@ def export(provider, browser, job, expected, role_evidence):
             commit()
 
         if "archive" not in state:
-            required = ("click", "links", "downloads", "export_link")
+            required = ("click", "links", "downloads", "export_link", "multitrack_key")
             require(all(callable(getattr(browser, name, None)) for name in required),
                     "browser_capability_unavailable")
 
@@ -200,6 +200,10 @@ def export(provider, browser, job, expected, role_evidence):
                 require(len(rows) <= 1, "version_mismatch")
                 if not rows or not rows[0]["complete"]:
                     return None
+                # Timing and names alone do not bind a download to this tab.
+                token = browser.multitrack_key(expected, state["multi"])
+                require(token and identity(rows[0]["key"]) == identity(token), "version_mismatch")
+                state["download"] = identity(token)
                 path = Path(rows[0]["path"])
                 if Path(str(path) + ".crdownload").exists():
                     return None
@@ -211,6 +215,8 @@ def export(provider, browser, job, expected, role_evidence):
                 return dest.stem
 
             finish("archive", await_result("multi", locate))
+        require(state.get("download") and state["download"] not in state.get("previous", ()),
+                "version_mismatch")
         marks = state["marks"]
         require(len(marks) == 4 and all(identity(s) == expected for s in marks), "version_mismatch")
         archive = provider.root / (state["archive"] + ".zip")

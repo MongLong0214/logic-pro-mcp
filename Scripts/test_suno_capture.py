@@ -78,6 +78,10 @@ class Browser:
         if version == identity(self.data) and started == 1000 and ("menuitem", "Full Song") in self.actions:
             return "https://suno.com/song/" + self.song
 
+    def multitrack_key(self, version, started):
+        if version == identity(self.data) and started == 1000 and ("menuitem", "Multitrack") in self.actions:
+            return "download"
+
     def downloads(self):
         if len(self.actions) < 4:
             return []
@@ -579,6 +583,19 @@ class Capture(unittest.TestCase):
         self.assertEqual(suno_capture(self.provider, "equal", **dict(args, browser=tab)).get("reason"),
                          "version_mismatch")
         self.assertEqual(tab.actions, [])
+
+    def test_unrelated_timely_archive_is_rejected_without_a_full_wav(self):
+        self.behavior["audio_download"] = lambda a: dict(reason="requires_credit")
+        self.browser.multitrack_key = lambda version, started: "the requested export"
+        self.browser.zipped.write_bytes(archive([("0 Notes.wav", wave(waveform(78))),
+                                               ("1 Vocal Cuts.wav", wave(waveform(65))),
+                                               ("2 Empty.wav", wave(waveform()*0))]))
+        result = suno_capture(self.provider, "unrelated", **self.source)
+        self.assertEqual(result.get("reason"), "version_mismatch")
+        self.assertFalse(list(self.root.glob("reference-*.json")))
+        self.browser.multitrack_key = lambda version, started: "download"
+        self.assertEqual(suno_capture(self.provider, "unrelated", **self.source)["status"], "unavailable")
+        self.assertEqual(len(self.browser.actions), 4)
 
     def test_studio_rendered_midi_voice_cut_silence_and_cache(self):
         self.source["instruments"] = {"lane-0": {"instrument": "keys", "harmonics": [1, .1]}}
