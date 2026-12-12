@@ -61,8 +61,7 @@ enum ScoreComparison {
                 let center = frame + size / 2
                 while center >= boundaries[silentBar+1] { silentBar += 1 }
                 let ref = Stereo(r, range), rendered = Stereo(y, range)
-                if ref.quiet && !rendered.silent { bars[silentBar].reject("silence") }
-
+                if ref.silent && !rendered.silent { bars[silentBar].reject("silence") }
             }
             // Anchor extra silence at the precise end even for a partial final hop.
             while nextTail < end {
@@ -126,7 +125,7 @@ enum ScoreComparison {
 
     private static func evaluate(_ bar: inout Bar, _ stats: Accumulator, mix: Bool) {
         let r = stats.r, y = stats.y
-        bar.silent = r.quiet
+        bar.silent = r.silent
         if bar.silent {
             if !y.silent { bar.reject("silence") }
             return
@@ -143,12 +142,10 @@ enum ScoreComparison {
         bar.check("timing_ms", bar.timingMS, mix ? 10 : 15)
         if bar.missingPartials > 0 { bar.reject("missing_partial") }
         if let cents = bar.pitchCents { bar.check("pitch_cents", cents, 15) }
-        if r.quietL != y.quietL || r.quietR != y.quietR {
+        if r.silentL != y.silentL || r.silentR != y.silentR {
             bar.reject("channel_silence")
-        } else if r.quietL || r.quietR {
-            if (r.quietL && y.peakL >= 0.001) || (r.quietR && y.peakR >= 0.001) {
-                bar.reject("channel_silence")
-            }
+        } else if r.silentL || r.silentR {
+            return
         } else {
             bar.balanceDB = abs(r.balance - y.balance)
             if let x = r.correlation, let z = y.correlation { bar.correlation = abs(x - z) }
@@ -180,10 +177,9 @@ private struct Stereo {
         n += Double(range.count)
     }
 
-    var quietL: Bool { n > 0 && ll / n < 3.162277660168379e-8 }
-    var quietR: Bool { n > 0 && rr / n < 3.162277660168379e-8 }
-    var quiet: Bool { quietL && quietR }
-    var silent: Bool { quiet && max(peakL, peakR) < 0.001 }
+    var silentL: Bool { n > 0 && ll / n < 3.162277660168379e-8 && peakL < 0.001 }
+    var silentR: Bool { n > 0 && rr / n < 3.162277660168379e-8 && peakR < 0.001 }
+    var silent: Bool { silentL && silentR }
     var balance: Double { 10 * log10(ll / rr) }
     var correlation: Double? {
         let a = ll - l * l / n, b = rr - r * r / n

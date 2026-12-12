@@ -288,3 +288,19 @@ struct ScoreMeasurementTests {
         #expect(throws: Measure.Failure.changed) { try measured() }
     }
 }
+
+extension ScoreMeasurementTests {
+    @Test func silenceRequiresBothRMSAndPeakOnBothInputs() throws {
+        var click = signal()
+        click[0][123] = 0.002
+        #expect(try compare(click, click).pass)
+        var rightClick = signal(pan: 0)
+        rightClick[1][123] = 0.002
+        #expect(try compare(rightClick, rightClick).pass)
+        var spike = ScorePCM.empty(48_000)
+        spike[0][12_000] = 0.015
+        let bar = try compare(spike, spike).bars[0]
+        #expect(!bar.silent && !bar.failed.contains("silence"))
+        #expect(try compare(signal(), click).bars[0].failed.contains("silence"))
+    }
+}
