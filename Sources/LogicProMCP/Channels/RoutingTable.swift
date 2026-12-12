@@ -95,6 +95,8 @@ extension ChannelRouter {
         // the full order before and after the measured menu action; no fallback
         // may substitute a different reorder semantics.
         "track.sort_verified":        [.accessibility],
+        // #1687: stack read/create/flatten/members, Mixer + Track menu only, every write read back.
+        "track.stack":                [.accessibility],
         // AX first: reads current checkbox state and only presses when it
         // differs from desired — idempotent. MCU is the fallback, and its Mute / Solo / Rec
         // buttons TOGGLE on a press, so the MCU handler reads the same track-header state
@@ -266,7 +268,9 @@ extension ChannelRouter {
         "edit.bounce_in_place":       [.midiKeyCommands, .cgEvent],
         "edit.normalize":             [.midiKeyCommands, .cgEvent],
         "edit.toggle_step_input":     [.accessibility, .midiKeyCommands, .cgEvent],
-        "edit.duplicate":             [.midiKeyCommands, .cgEvent],
+        // #1692: Edit > Repeat > Once through Accessibility, scope named and region count read back.
+        // No key-command rung: it would repeat whatever is selected, whatever scope was asked for.
+        "edit.duplicate":             [.accessibility],
 
         // Exact AX owns the full qualified lifecycle: either an already
         // visible chooser or zero AX windows -> exact File > New -> exact
