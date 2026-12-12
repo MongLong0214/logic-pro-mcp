@@ -1,0 +1,75 @@
+{
+  "schema": 3,
+  "id": "2026-12-12-flex-pitch-audio-editor",
+  "date": "2026-12-12",
+  "issues": [
+    305
+  ],
+  "surface": "editor.audio_track",
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "ko-KR",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "subject": "Flex Pitch editor child readings and separate Event List observations",
+  "question": "What did two bounded editor walks expose and did they identify individual Flex Pitch notes?",
+  "verdict": "inconclusive",
+  "supersedes": null,
+  "depends": [
+    "Scripts/livekit/probe_305_flex_pitch_editor.py"
+  ],
+  "evidence": [
+    "evidence/2026-12-12-flex-pitch-audio-editor.runs.json"
+  ],
+  "reverify": {
+    "kind": "script",
+    "command": "python3 Scripts/livekit/probe_305_flex_pitch_editor.py <copy.logicx> <region-name>",
+    "expected": "Require both regions to be selected and their track labels, names and position text to agree. Compare references, roles, attributes and child statuses at each editor path across two walks. Inspect the direct child roles. Cross-window identity remains unproven. A new fixture may have different counts.",
+    "cost": "Read-only on a prepared disposable four-track Korean project with the audio region on the first track selected in Arrange and in the active, separate Audio Track Editor. Enable Flex Pitch before measurement. Discard the copy without saving."
+  },
+  "method": "Imported a three-second mono PCM sample onto track one. Enabled Flex and switched to pitch mode. Recorded a selected Arrange region and a separate editor item with matching track and region labels on the same project. Compared aggregate counts from two editor walks. After invoking pitch-data conversion, the track count increased by one. Closed the editor and recorded two Event List reads. The displayed path matched the selected MIDI region name. Closed the disposable project without saving.",
+  "observations": [
+    {
+      "selected_track": 1,
+      "mode_read_twice": true,
+      "flex_view_value": 1,
+      "editor_elements_including_window": 100,
+      "child_read_statuses": {
+        "0": 60,
+        "-25212": 40
+      },
+      "walk_limits_hit": false,
+      "region_labels_agree": true,
+      "region_identity_proven": false,
+      "editor_region_child_roles": [
+        "AXTextField",
+        "AXHandle",
+        "AXHandle",
+        "AXHandle"
+      ]
+    },
+    {
+      "before_tracks": 4,
+      "after_tracks": 5,
+      "new_selected_midi_region": true,
+      "displayed_note_names": [
+        "A2",
+        "E3",
+        "B2"
+      ],
+      "repeated_displayed_rows": 3,
+      "event_list_owner_proven": false
+    }
+  ],
+  "conclusion": "Each editor walk counted 100 elements. The editor item exposed a text field and three handles directly. Neither walk established a pitch-note identifier or an analysis generation. Two later Event List reads showed the same three rows. Their owner remains unknown.",
+  "limits": [
+    "The historical walks retained aggregate counts. They do not establish per-element stability, editor selection or cross-window region identity.",
+    "Matching displayed names cannot bind Event List rows to the new track or the audio source. The sample digest identifies the original input but does not reproduce it. The passive script does not repeat conversion.",
+    "The bounded child walk did not cover all relationships or parameterized attributes. A missing value differs from an empty child array. Analysis completion, note editing and public readback remain unverified."
+  ],
+  "canon_not_applicable": {
+    "reason": "Runtime hierarchy, child status counts and displayed Event List rows depend on the loaded project."
+  }
+}
