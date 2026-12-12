@@ -27,9 +27,14 @@ enum TCCResponsibility {
         /// One line naming the principal, without a setup instruction: the permission report
         /// states what was measured and does not ask for a manual continuation.
         var summaryLine: String {
-            isSelf
-                ? "TCC principal: this LogicProMCP binary itself (\(displayName)); grants held by the app that launched it do not apply"
-                : "TCC principal: \(displayName) (the responsible process that launched this server)"
+            guard isSelf else {
+                return "TCC principal: \(displayName) (the responsible process that launched this server)"
+            }
+            let scope = "TCC principal: this LogicProMCP binary itself (\(displayName)). "
+                + "Grants held by the app that launched it do not apply."
+            guard label == "\(TCCResponsibility.productExecutableName) (homebrew)" else { return scope }
+            return scope + " A Homebrew upgrade can change the executable path. "
+                + "These checks describe only the running binary."
         }
     }
 

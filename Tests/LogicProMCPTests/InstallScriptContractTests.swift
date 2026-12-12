@@ -405,8 +405,10 @@ import Testing
 @Test func testFormulaClaudeRegistrationCaveatIncludesShareDirEnv() throws {
     let formula = try scriptContents("Formula/logic-pro-mcp.rb")
 
-    #expect(!(formula.contains("claude mcp add --scope user logic-pro -e LOGIC_PRO_MCP_SHARE_DIR=\"#\\{pkgshare\\}\" -- LogicProMCP")))
-    #expect(formula.contains("claude mcp add --scope user logic-pro -e LOGIC_PRO_MCP_SHARE_DIR=\"#{pkgshare}\" -- LogicProMCP"))
+    let registration = try #require(formula.split(separator: "\n").first { $0.contains("mcp add --scope user logic-pro") })
+    #expect(registration.hasSuffix("LOGIC_PRO_MCP_SHARE_DIR=\"#{opt_pkgshare}\" -- \"#{opt_bin}/LogicProMCP\""))
+    #expect(formula.contains("\"#{opt_bin}/LogicProMCP\" --check-permissions"))
+    #expect(formula.contains("open \"#{opt_pkgshare}/SETUP.md\""))
 }
 
 @Test func testUninstallScriptReportsUnverifiedLogicResidualsWithoutManualContinuation() throws {
