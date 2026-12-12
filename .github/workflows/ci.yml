@@ -79,6 +79,12 @@ jobs:
             echo "full-validation=$full_validation"
           } >> "$GITHUB_OUTPUT"
 
+      # Publish the synthetic SHA in the run's step list. The PR merge ref can move
+      # when main advances while the original source run is still waiting.
+      - name: Native candidate ${{ github.sha }}
+        if: ${{ steps.scope.outputs.native-required == 'true' }}
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
   # Canon and locale validation is intentionally independent of change-scope. A documentation
   # edit can alter a citation, observation or generated mapping just as readily as a source edit,
   # and a skipped required proof is not a pass.
@@ -688,10 +694,13 @@ jobs:
       statuses: read
     steps:
       - name: Require successful exact-artifact native Logic qualification
+        id: qualify
         if: ${{ needs.change-scope.outputs.native-required != 'false' }}
         env:
           GH_TOKEN: ${{ github.token }}
           NATIVE_WAIT_MINUTES: ${{ vars.NATIVE_WAIT_MINUTES || '180' }}
+          SOURCE_PR: ${{ github.event.pull_request.number }}
+          SOURCE_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           EXPECTED_ATTEMPT: ${{ github.run_attempt }}
           EXPECTED_SHA: ${{ github.sha }}
           EXPECTED_TARGET: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
@@ -806,6 +815,23 @@ jobs:
               print("native qualification is still running for this run attempt; waiting",
                     file=sys.stderr)
               raise SystemExit(3)
+          # A batch handoff is an owner-authored error on this source candidate and
+          # attempt. It ends the poll with a nonzero result. Only a PASS below can qualify.
+          if latest.get("state") == "error":
+              import os
+              source = os.environ.get("SOURCE_PR", "")
+              ref = os.environ.get("GITHUB_HEAD_REF", "")
+              creator = latest.get("creator") or {}
+              marker = re.fullmatch(r"Native #([1-9][0-9]*) (deferred to integration #([1-9][0-9]*) at ([a-f0-9]{40}))",
+                                    latest.get("description") or "")
+              if (marker and marker[1] == source and marker[3] != source and marker[4] != expected_sha
+                      and ref and not ref.startswith("batch/")
+                      and os.environ.get("SOURCE_REPO") == "MongLong0214/logic-pro-mcp"
+                      and creator.get("login") == "MongLong0214" and creator.get("id") == 97578200):
+                  print(f"::notice title=Native qualification deferred::{marker[2]}")
+                  with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+                      print(f"deferred={marker[2]}", file=output)
+                  raise SystemExit(4)
           if latest.get("state") != "success":
               raise SystemExit(f"native status is {latest.get('state')!r}, not success")
           if latest.get("description") != receipt:
@@ -825,6 +851,12 @@ jobs:
             fi
             sleep 60
           done
+
+      - name: Record native ${{ steps.qualify.outputs.deferred }}
+        if: ${{ failure() && steps.qualify.outputs.deferred != '' }}
+        env:
+          DEFERRED: ${{ steps.qualify.outputs.deferred }}
+        run: echo "Native qualification $DEFERRED. This source has no native PASS." >> "$GITHUB_STEP_SUMMARY"
 
   build:
     name: build
