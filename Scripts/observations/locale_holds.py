@@ -17,6 +17,7 @@ import json
 import stat
 import tempfile
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -124,10 +125,38 @@ def _merge(doc, locale, sections, declared_roles, narrowed_roles):
     doc["holds"] = dict(sorted(doc["holds"].items()))
 
 
-def decision_digest(sections):
-    """Bind even a one-label substitution at the same count to the actual decision."""
+def fingerprint(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"),
+                                     allow_nan=False).encode()).hexdigest()
+
+
+def input_identity(locale, release, selected, sources):
+    """Bind the records actually used per surface and each distinct raw census, including uncited rows."""
+    records, evidence = {}, {}
+    for surface, record in selected.items():
+        rel, = record["evidence"]
+        if not re.fullmatch(r"evidence/[^/]+", rel) or record["surface"] != surface:
+            raise ValueError(f"invalid census reference for {surface}")
+        records[surface] = fingerprint(record)
+        evidence[rel] = None
+    for path, census in sources:
+        rel = "evidence/" + os.path.basename(path)
+        if rel not in evidence or evidence[rel] is not None:
+            raise ValueError(f"unexpected regeneration input {rel}")
+        host = census["host"]
+        if host["locale"] != locale or any(host.get(k) != release[k] for k in ("version", "build")):
+            raise ValueError(f"wrong locale or release in {rel}")
+        evidence[rel] = fingerprint(census)
+    if None in evidence.values():
+        raise ValueError("a selected record lacks its evidence census")
+    return {"records": records, "evidence": evidence}
+
+
+def decision_digest(sections, locale, release, inputs):
+    """Even equal or empty holds belong to one locale, release and set of observations."""
     kept = {kind: items for kind, items in sections.items() if items}
-    return hashlib.sha256(json.dumps(kept, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    return fingerprint({"locale": locale, "version": release["version"], "build": release["build"],
+                        "inputs": inputs, "holds": kept})
 
 
 def counts(repo):

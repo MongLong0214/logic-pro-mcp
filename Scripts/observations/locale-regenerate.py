@@ -396,6 +396,13 @@ def regenerate(args, repo):
     if not sources:
         print("REFUSED: none of the records cites an evidence census this tool can read.")
         return 2
+    holds_mod = _load("locale_holds_for_regenerate", os.path.join(HERE, "locale_holds.py"))
+    selected = {surface: records[rid] for surface, rid in newest.items()}
+    try:
+        inputs = holds_mod.input_identity(locale, declared, selected, sources)
+    except (KeyError, TypeError, ValueError) as error:
+        print(f"REFUSED: cannot bind the regeneration inputs: {error}")
+        return 2
     census_path, census = sources[0]
     # One document for what has to see every row at once (roles, narrowing): every source's rows.
     census = dict(census, census=[row for _p, d in sources for row in d["census"]])
@@ -520,14 +527,13 @@ def regenerate(args, repo):
     if held_back:
         print(f"HELD BACK: {len(held_back)} changed reading(s) were not written; name each label with "
               f"--accept-changed to take it")
-    holds_mod = _load("locale_holds_for_regenerate", os.path.join(HERE, "locale_holds.py"))
     still_new = {name: c for name, c in new_variants.items() if name not in set(args.accept_new)}
     if still_new and not args.rule_only:
         for name, cand in still_new.items():
             holds.setdefault("new_variant", {})[name] = {
                 "base": cand["base"], "target": cand["target"],
                 "reason": "aligned candidate not named with --accept-new"}
-    receipt = holds_mod.decision_digest(holds)
+    receipt = holds_mod.decision_digest(holds, locale, declared, inputs)
     holds_mod.record(repo, locale, holds, declared_roles, narrowed)
     print(f"HOLDS_SHA256={receipt}")
     print("HOLDS " + json.dumps({k: len(v) for k, v in holds.items() if v}, sort_keys=True))

@@ -87,7 +87,30 @@ def valid_cells(cells):
             and cells["not_measured_on_current"] == cells["derived"] + sum(cells[k] for k in GAPS))
 
 
-def summary(locale, labels, ledger):
+def observed_inputs(repo, locale, release):
+    """Reconstruct the newest record per surface independently of the regeneration subprocess."""
+    root = Path(repo, "docs/observations")
+    selected, sources = {}, {}
+    for path in sorted(root.glob(f"*-{locale}-*-census.json"), reverse=True):
+        record = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=locale_holds.unique_keys)
+        host = record["host"]
+        if (host.get("binding") == "unknown" or host.get("locale") != locale
+                or any(host.get(k) != release[k] for k in ("version", "build"))):
+            continue
+        if record["id"] != path.stem:
+            raise ValueError(f"wrong observation ID for {path.name}")
+        if record["surface"] in selected:
+            continue
+        rel, = record["evidence"]
+        if not re.fullmatch(r"evidence/[^/]+", rel):
+            raise ValueError(f"invalid evidence path for {path.name}")
+        selected[record["surface"]] = record
+        if rel not in sources:
+            sources[rel] = census_evidence.load(root / rel)
+    return locale_holds.input_identity(locale, release, selected, sources.items())
+
+
+def summary(locale, labels, ledger, inputs):
     """Read the projection that locale_labels.py --check just validated, also on a saved commit."""
     release = {key: labels["logic"][key] for key in ("version", "build")}
     if (not all(isinstance(v, str) and v.strip() not in ("", "?", "unknown") for v in release.values())
@@ -101,7 +124,7 @@ def summary(locale, labels, ledger):
         raise ValueError(f"no recorded hold decision for {locale}")
     section = decisions[locale]
     return {"logic": release, "cells": cells, "holds": {k: len(v) for k, v in section.items()},
-            "holds_sha256": locale_holds.decision_digest(section)}
+            "holds_sha256": locale_holds.decision_digest(section, locale, release, inputs)}
 
 
 def check_pair(readings, locale, logic, plan, labels):
@@ -141,14 +164,27 @@ def verify_remote_evidence(repo, commit):
         return done.stdout.strip()
 
     include = "--include=docs/observations/evidence/*.census.jsonl"
-    listing = json.loads(git(repo, "lfs", "ls-files", "--json", include, "--exclude=", commit))
-    if not isinstance(listing, dict) or "files" not in listing:
-        raise ValueError("cannot enumerate census pointers")
-    pointers = listing["files"]
-    if pointers is None or pointers == []:
-        return
-    if not isinstance(pointers, list):
-        raise ValueError("invalid census pointer inventory")
+    # The commit, not the LFS client's inventory, determines which bytes
+    # must exist. A successful ls-files can still name no objects at all.
+    listing = git(repo, "ls-tree", "-rlz", commit, "--", "docs/observations/evidence")
+    pointers = set()
+    for entry in listing.split("\0"):
+        if not entry.endswith(".census.jsonl"):
+            continue
+        header, name = entry.split("\t", 1)
+        mode, kind, blob, length = header.split()
+        if (not re.fullmatch(r"docs/observations/evidence/[^/]+\.census\.jsonl", name)
+                or kind != "blob" or mode != "100644" or int(length) > 1024
+                or not re.fullmatch("[0-9a-f]{40}", blob)):
+            raise ValueError("expected a regular census pointer under evidence/")
+        pointer = git(repo, "cat-file", "blob", blob)
+        fields = re.fullmatch(r"version https://git-lfs.github.com/spec/v1\noid sha256:([0-9a-f]{64})\nsize ([1-9][0-9]*)",
+                              pointer)
+        if not fields or int(length) != len(pointer) + 1:
+            raise ValueError("invalid LFS census pointer")
+        pointers.add((fields[1], int(fields[2])))
+    if not pointers or not listing.endswith("\0"):
+        raise ValueError("cannot enumerate committed census pointers")
     # A local bare clone shares Git objects, but no worktree or LFS objects.
     # Install the storage setting in that clone only. A -c override would
     # also redirect the server when origin uses the local file transport.
@@ -156,18 +192,20 @@ def verify_remote_evidence(repo, commit):
         clone = Path(scratch) / "verify.git"
         storage = clone / "lfs"
         remote = git(repo, "remote", "get-url", "origin")
+        # Preserve SSH's host:path form and protocol URLs. A local path
+        # is relative to the publishing repository, not the verifier.
+        if not remote:
+            raise ValueError("missing origin")
+        if not re.match(r"^[^/]+:", remote):
+            remote = str((Path(repo) / remote).resolve())
         git(repo, "clone", "--bare", "--local", "--quiet", ".", str(clone))
         git(clone, "remote", "set-url", "origin", remote)
         git(clone, "config", "--local", "lfs.storage", str(storage))
         git(clone, "config", "--local", "lfs.fetchrecentalways", "false")
         git(clone, "lfs", "fetch", "--refetch", include, "--exclude=", "origin", commit)
-        for pointer in pointers:
-            oid = pointer.get("oid") if isinstance(pointer, dict) else None
-            if (not isinstance(oid, str) or not re.fullmatch("[0-9a-f]{64}", oid)
-                    or pointer.get("oid_type") != "sha256" or type(pointer.get("size")) is not int):
-                raise ValueError("invalid LFS census pointer")
+        for oid, size in pointers:
             obj = storage / "objects" / oid[:2] / oid[2:4] / oid
-            if (not obj.is_file() or obj.is_symlink() or obj.stat().st_size != pointer["size"]
+            if (not obj.is_file() or obj.is_symlink() or obj.stat().st_size != size
                     or hashlib.sha256(obj.read_bytes()).hexdigest() != oid):
                 raise ValueError(f"origin does not supply the exact census object {oid}")
 
@@ -341,13 +379,39 @@ class Campaign:
             raise Refusal("commit", "the campaign commit does not match its checked parent and tree")
         return commit
 
+    def fast_forward(self, commit):
+        """Pin HEAD and its referent together while checking and advancing this checkout."""
+        # An unlocked name check before merge --ff-only is insufficient: checkout
+        # may have selected a different branch at the very same starting commit.
+        with subprocess.Popen(["git", "update-ref", "-m", "apply verified locale readings", "--stdin"],
+                              cwd=self.repo, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as tx:
+            try:
+                tx.stdin.write(f"start\nupdate HEAD {commit} {self.start_commit}\nprepare\n")
+                tx.stdin.flush()
+                if tx.stdout.readline() != "start: ok\n" or tx.stdout.readline() != "prepare: ok\n":
+                    raise Refusal("commit", "cannot lock the original checkout at the checked commit")
+                # The transaction owns both locks now. Re-read the symbolic
+                # target, and preserve any edits since the detached run began.
+                self.check_origin()
+                code, _ = sh(f"git read-tree -u -m {self.start_commit} {commit}", self.repo, capture=True)
+                if code:
+                    raise Refusal("commit", "cannot safely apply the checked files to this checkout")
+                out, _ = tx.communicate("commit\n")
+                if tx.returncode or out != "commit: ok\n":
+                    raise Refusal("commit", "could not confirm the new reference; inspect the checked files")
+            except BrokenPipeError as exc:
+                raise Refusal("commit", "reference transaction stopped early") from exc
+            finally:
+                if not tx.stdin.closed:
+                    tx.communicate("abort\n")
+
     def adopt(self, commit):
         if self.dry_run:
             return
         self.check_origin()
         if commit != self.start_commit:
-            code, _ = sh(f"git merge --ff-only --no-edit {commit}", self.repo, capture=True)
-            if code or self.head() != commit or self.current_ref() != self.start_ref:
+            self.fast_forward(commit)
+            if self.head() != commit or self.current_ref() != self.start_ref:
                 raise Refusal("commit", "cannot fast-forward the original checkout to the verified commit")
             self.clean()
         self.facts["commit"] = commit
@@ -383,9 +447,9 @@ class Campaign:
         loc = shlex.quote(self.locale)
         if self.evidence:
             self.step("census", f"{py} Scripts/observations/label-census.py ingest {loc} "
-                                f"{shlex.quote(self.evidence)} --write --confirm")
+                                f"{shlex.quote(self.evidence)} --write --confirm --require-current")
         else:
-            self.step("census", f"{py} Scripts/observations/label-census.py run {loc} --write --confirm")
+            self.step("census", f"{py} Scripts/observations/label-census.py run {loc} --write --confirm --require-current")
         # Regeneration may teach the policy a menu title that was missing when
         # the live probe ran. Keep the same inputs for the independent replay.
         navigation_labels = self.projection() if self.navigate and not self.dry_run else None
@@ -488,7 +552,14 @@ class Campaign:
         if self.dry_run:
             return
         try:
-            self.facts.update(summary(self.locale, self.projection(), locale_holds.load(self.repo)))
+            projection = self.projection()
+            inputs = observed_inputs(self.repo, self.locale, projection["logic"])
+            if "census" not in self.plan:
+                captured = {name.removeprefix("docs/observations/") for name, status in self.dirty().items()
+                            if name.endswith(f"-{self.locale}-navigation-free.census.jsonl") and "D" not in status}
+                if len(captured) != 1 or not captured.issubset(inputs["evidence"]):
+                    raise ValueError("regeneration did not use this campaign's menu census")
+            self.facts.update(summary(self.locale, projection, locale_holds.load(self.repo), inputs))
             receipts = [line for line in regeneration.splitlines() if line.startswith("HOLDS_SHA256=")]
             if receipts != ["HOLDS_SHA256=" + self.facts["holds_sha256"]]:
                 raise ValueError("the persisted holds differ from the final regeneration decision")

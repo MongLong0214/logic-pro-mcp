@@ -85,8 +85,7 @@ def fixture(fail_at=None, holds=None, dirty=False):
     plan = {}
     for step in STEPS:
         plan[step] = f"echo {step} >> {log}" + (" && false" if step == fail_at else "")
-    import hashlib
-    digest = hashlib.sha256(json.dumps(holds or {}, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    digest = engine.locale_holds.decision_digest(holds or {}, "ko-KR", release, {"records": {}, "evidence": {}})
     plan["regenerate"] += f" && echo 'wrote 0 provenance block(s) and 0 coverage citation(s)' && echo HOLDS_SHA256={digest}"
     # The real precheck shells out to macOS's pgrep; procps pgrep on Linux prints an error for a name over
     # 15 characters, which the precheck reads as a live dialog source. The fixture must not depend on the
@@ -198,6 +197,48 @@ for after in ({}, {"changed": {"b": {}}}, {"changed": {"a": {"reason": "other"}}
          result == "FAIL" and facts.get("failed_step") == "report" and "commit" not in logged(log), facts)
 
 
+def bound_decision():
+    root, _, plan = fixture()
+    job = engine.Campaign("ko-KR", repo=str(root), plan=plan)
+    logic = {"version": "98.7", "build": "65432"}
+    host = dict(logic, locale="ko-KR", process="a" * 64)
+    folder = root / "docs/observations"
+    (folder / "evidence").mkdir(parents=True)
+    source = dict(kind="navigation-free", host=host, menu_bar=[], census=[{"role": "AXMenuItem", "title": "A"}])
+    raw = folder / "evidence/day-ko-KR-navigation-free.census.jsonl"
+    raw.write_text(engine.census_evidence.dumps(source), encoding="utf-8")
+    filed = folder / "day-ko-KR-arrange-menus-census.json"
+    record = dict(id=filed.stem, host=host, surface="arrange.menus", evidence=["evidence/" + raw.name])
+    filed.write_text(json.dumps(record), encoding="utf-8")
+    holds = engine.locale_holds
+    inputs = holds.input_identity("ko-KR", logic, {"arrange.menus": record}, [(raw, source)])
+
+    def accepted(locale="ko-KR", release=logic, expected=inputs):
+        line = "HOLDS_SHA256=" + holds.decision_digest({}, locale, release, expected)
+        try:
+            job.gather(None, line)
+            return True
+        except engine.Refusal:
+            return False
+
+    case("an exact receipt survives an independent reread", accepted())
+    case("an empty ledger cannot reuse a decision from another locale", not accepted(locale="ja-JP"))
+    for key in ("version", "build"):
+        case(f"an empty decision cannot cross the {key} boundary", not accepted(release={**logic, key: "99"}))
+    raw.write_text(engine.census_evidence.dumps(dict(source, host=dict(host, process="b" * 64))), encoding="utf-8")
+    case("identical rows from a different launch do not match the receipt", not accepted())
+    source["census"][0]["title"] = "B"
+    raw.write_text(engine.census_evidence.dumps(source), encoding="utf-8")
+    case("even an uncited row changed within the same launch invalidates the receipt", not accepted())
+    source["census"][0]["title"] = "A"
+    raw.write_text(engine.census_evidence.dumps(source), encoding="utf-8")
+    filed.write_text(json.dumps(dict(record, method="changed")), encoding="utf-8")
+    case("an altered record for the same capture invalidates the receipt", not accepted())
+
+
+bound_decision()
+
+
 def publication_readback():
     # All pushes are to disposable local bare repositories. The LFS sender is a fake.
     for fault in ("none", "advanced", "no_ref", "wrong_ref", "unreadable"):
@@ -209,6 +250,16 @@ def publication_readback():
         origin = log.parent / "origin.git"
         subprocess.run(["git", "init", "--bare", "-q", str(origin)], check=True)
         subprocess.run(["git", "remote", "add", "origin", str(origin)], cwd=root, check=True)
+        # Use a real, locally served LFS pointer, even when the transport
+        # command itself is replaced to exercise a post-check race.
+        raw = root / "docs/observations/evidence/reading.census.jsonl"
+        raw.parent.mkdir(parents=True)
+        raw.write_bytes(b"observed\n")
+        (root / ".gitattributes").write_text("*.census.jsonl filter=lfs diff=lfs merge=lfs -text\n")
+        for args in (["lfs", "install", "--local", "--skip-repo"], ["add", "-A"],
+                     ["-c", "user.name=Test", "-c", "user.email=t@example.invalid", "commit", "-qm", "seed"],
+                     ["lfs", "push", "origin", "HEAD"]):
+            subprocess.run(["git", *args], cwd=root, capture_output=True, check=True)
         public = load(ENGINE, "local_publication")
         shell = public.sh
         uploads = []
@@ -255,7 +306,7 @@ def remote_census_bytes():
             return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
 
         git("lfs", "install", "--local", "--skip-repo")
-        git("remote", "add", "origin", str(origin))
+        git("remote", "add", "origin", "../remote.git")
         raw = root / "docs/observations/evidence/reading.census.jsonl"
         raw.parent.mkdir(parents=True)
         raw.write_bytes(b"a reading\n")
@@ -265,6 +316,24 @@ def remote_census_bytes():
         commit, ref = git("rev-parse", "HEAD"), git("symbolic-ref", "HEAD")
         oid = git("show", "HEAD:docs/observations/evidence/reading.census.jsonl").split("sha256:")[1].split()[0]
         git("-C", str(origin), "fetch", "-q", str(root), commit + ":" + ref)
+        # The reference exists and the publisher's local object is good.
+        # A partial ls-files inventory cannot prove origin has the bytes.
+        run_git = engine.subprocess.run
+        for listing in (None, [], [dict(oid="a"*64, name="ignored", size=1, oid_type="sha256")]):
+            def drop_pointer(argv, *args, **kwargs):
+                if "ls-files" in argv and "lfs" in argv:
+                    return subprocess.CompletedProcess(argv, 0, json.dumps({"files": listing}), "")
+                return run_git(argv, *args, **kwargs)
+
+            engine.subprocess.run = drop_pointer
+            try:
+                engine.verify_remote_evidence(root, commit)
+                refused = False
+            except ValueError:
+                refused = True
+            finally:
+                engine.subprocess.run = run_git
+            case("empty or substituted LFS inventory cannot hide an absent remote object", refused, listing)
         for fault in ("missing", "good", "changed", "truncated"):
             if fault == "good":
                 git("lfs", "push", "--object-id", "origin", oid)
@@ -696,6 +765,55 @@ def isolation_cases():
                  and (observation / "other.json").read_text() == "filed\n"
                  and not (observation / "own.json").exists() and "push" not in logged(log), facts)
             case("no failed campaign worktree is left", g(root, "worktree", "list", "--porcelain").count("worktree ") == 1)
+
+    # A branch can change after the last unlocked check, even when the
+    # original and replacement both point at the same commit.
+    for fault in ("after_check", "while_prepared", "detached", "dirty"):
+        root, log, plan = fixture()
+        start = g(root, "rev-parse", "HEAD")
+        original_ref = g(root, "symbolic-ref", "HEAD")
+        g(root, "branch", "other", start)
+        g(root, "checkout", "-q", "--detach", start)
+        changed = root / "docs/locale/holds.json"
+        previous = changed.read_text()
+        changed.write_text("checked")
+        g(root, "commit", "-qam", "verified")
+        commit = g(root, "rev-parse", "HEAD")
+        if fault == "detached":
+            g(root, "checkout", "-q", "--detach", start)
+        else:
+            g(root, "checkout", "-q", original_ref.removeprefix("refs/heads/"))
+        writer = engine.Campaign("ko-KR", repo=str(root), out=lambda _: None)
+        writer.start_commit, writer.start_ref = start, writer.current_ref()
+        original_check = writer.check_origin
+        events = []
+
+        def switch_after_check():
+            original_check()
+            events.append("checked")
+            if len(events) == 1 and fault == "after_check":
+                g(root, "checkout", "-q", "other")
+            if len(events) == 1 and fault == "dirty":
+                changed.write_text("external")
+            if len(events) == 2 and fault == "while_prepared":
+                switched = subprocess.run(["git", "symbolic-ref", "HEAD", "refs/heads/other"],
+                                          cwd=root, capture_output=True)
+                events.append("blocked" if switched.returncode else "moved")
+
+        writer.check_origin = switch_after_check
+        try:
+            writer.adopt(commit)
+            ok = True
+        except engine.Refusal:
+            ok = False
+        updated = fault in ("detached", "while_prepared")
+        case(f"adoption protects the original branch and files ({fault})",
+             ok == updated and g(root, "rev-parse", "other") == start
+             and g(root, "rev-parse", original_ref) == (commit if fault == "while_prepared" else start)
+             and g(root, "rev-parse", "HEAD") == (commit if updated else start)
+             and (fault != "while_prepared" or "blocked" in events)
+             and changed.read_text() == ("checked" if updated else "external" if fault == "dirty" else previous),
+             (ok, events))
 
     for fault in ("switch", "new_head", "extra_commit", "rewrite_checked", "existing", "missing_base", "bad_base"):
         root, log, plan = fixture()
