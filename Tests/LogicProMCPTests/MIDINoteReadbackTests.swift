@@ -176,6 +176,7 @@ import Testing
         })
     }
 
+    #if FAULT_TEST_SEAM
     @Test func completeSnapshotHasNoReasonIncompleteCarriesEnumReason() {
         let complete = makeSnapshot(complete: true)
         let incomplete = makeSnapshot(complete: false)
@@ -184,6 +185,7 @@ import Testing
         #expect(complete.noteCompleteness.partialReason == nil)
         #expect(incomplete.noteCompleteness.partialReason == .timingUnproven)
     }
+    #endif
 
     @Test func featureFlagDefaultsToFalse() {
         let key = "LOGIC_MCP_ADR010_MIDI_READBACK"
@@ -200,6 +202,7 @@ import Testing
         #expect(!FeatureFlags.adr010MidiReadback)
     }
 
+    #if FAULT_TEST_SEAM
     private func makeSnapshot(
         complete: Bool = true,
         provenance: MIDIReadbackProvenance = .eventListAX,
@@ -218,6 +221,7 @@ import Testing
                 regionReference: region, projectEpoch: 1, ppq: ppq, provenance: provenance
             )
     }
+    #endif
 
     private func makeNote(
         pitch: UInt8,

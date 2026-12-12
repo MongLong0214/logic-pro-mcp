@@ -73,6 +73,7 @@ struct PianoRollTransformTests {
         #expect(first != differentSeed)
     }
 
+    #if FAULT_TEST_SEAM
     @Test func incompleteBeforeSnapshotCannotProducePlan() {
         #expect(
             planTransform(
@@ -850,6 +851,7 @@ struct PianoRollTransformTests {
 
         #expect(compensationNotes(plan: plan) == before)
     }
+    #endif
 
     @Test func adr015FeatureFlagDefaultsToFalse() {
         let key = "LOGIC_MCP_ADR015_PIANO_ROLL"
@@ -866,6 +868,7 @@ struct PianoRollTransformTests {
         #expect(!FeatureFlags.adr015PianoRoll)
     }
 
+    #if FAULT_TEST_SEAM
     private func makePlan() -> RegionTransformPlan? {
         planTransform(
             region: region(),
@@ -909,6 +912,7 @@ struct PianoRollTransformTests {
             ppq: ppq
         )
     }
+    #endif
 
     private func note(
         pitch: UInt8,
