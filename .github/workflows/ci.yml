@@ -201,8 +201,8 @@ jobs:
         with:
           name: release-runtime-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/release-runtime
-          # Failed-only retries may still need this exact binary up to 30 days later.
-          retention-days: 30
+          # Allow a day to finish a failed-only retry started at the 30-day cutoff.
+          retention-days: 31
           if-no-files-found: error
           overwrite: true
 
@@ -219,7 +219,7 @@ jobs:
           name: listing-macos-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/listing
           # A failed-only retry can carry this producer through the full retry window.
-          retention-days: 30
+          retention-days: 31
           if-no-files-found: error
           overwrite: true
 
@@ -398,7 +398,7 @@ jobs:
         with:
           name: test-runtime-${{ github.run_id }}
           path: ${{ runner.temp }}/test-runtime
-          retention-days: 30
+          retention-days: 31
           if-no-files-found: error
           overwrite: true
 
@@ -532,7 +532,7 @@ jobs:
         with:
           name: test-shard-${{ matrix.shard }}-${{ github.run_id }}
           path: ${{ runner.temp }}/test-shard-${{ matrix.shard }}
-          retention-days: 30
+          retention-days: 31
           if-no-files-found: warn
           overwrite: true
 

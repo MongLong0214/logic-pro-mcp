@@ -820,7 +820,7 @@ echo REACHED_THE_END_OF_THE_TAIL
             with self.subTest(input=prefix):
                 transfer, = [block for block in uploads if "          name: " + prefix in block]
                 days = int(re.search(r"^          retention-days: (\d+)$", transfer, re.M).group(1))
-                self.assertGreaterEqual(days, 30, f"{prefix} can expire before a failed-only rerun")
+                self.assertGreater(days, 30, f"{prefix} can expire while a failed-only rerun is still queued")
 
     def test_linux_listing_uses_the_producing_attempt_and_blocks_required_success(self):
         workflow = read(".github/workflows/ci.yml")
