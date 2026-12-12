@@ -22,6 +22,7 @@
         "controlSurfaceInstallWindowTitle",
         "controlSurfaceModelLabel",
         "controlSurfaceOutputPortLabel",
+        "createTrackStackMenuItem",
         "cycleRangeEnd",
         "cycleRangeStart",
         "deleteTracksPrimaryButton",
@@ -39,6 +40,8 @@
         "eventListColumnTrack",
         "eventListColumnValue",
         "eventPositionAsTimeMenuItem",
+        "flattenStackMenuItem",
+        "folderStackRadio",
         "keyCommandsControlSurfaceColumnTitle",
         "keyCommandsWindowTitle",
         "learnByKeyLabelCheckbox",
@@ -55,6 +58,7 @@
         "mixerMenuShowDirection",
         "mixerScrollToMenuItem",
         "mixerScrollToOutputsMenuItem",
+        "mixerTrackStackSwitch",
         "mixerTypeFilterBus",
         "mixerTypeFilterInput",
         "mixerTypeFilterInstrument",
@@ -95,6 +99,7 @@
         "stemExportProgressWindowTitle",
         "stepInputKeyboardWindowTitle",
         "stereoOutputLabel",
+        "summingStackRadio",
         "systemOverloadAlertText",
         "trackContentGeneric",
         "trackHiddenViewControl",
@@ -133,6 +138,7 @@
         "controlSurfaceOutputPortLabel",
         "controlSurfaceSetupWindowTitle",
         "createButton",
+        "createTrackStackMenuItem",
         "cycleRangeEnd",
         "cycleRangeStart",
         "deleteTracksPrimaryButton",
@@ -150,6 +156,8 @@
         "eventListColumnTrack",
         "eventListColumnValue",
         "eventPositionAsTimeMenuItem",
+        "flattenStackMenuItem",
+        "folderStackRadio",
         "goToPositionDialogTitle",
         "keyCommandsControlSurfaceColumnTitle",
         "keyCommandsWindowTitle",
@@ -168,6 +176,7 @@
         "mixerMenuShowDirection",
         "mixerScrollToMenuItem",
         "mixerScrollToOutputsMenuItem",
+        "mixerTrackStackSwitch",
         "mixerTypeFilterBus",
         "mixerTypeFilterInput",
         "mixerTypeFilterInstrument",
@@ -212,6 +221,7 @@
         "stemExportProgressWindowTitle",
         "stepInputKeyboardWindowTitle",
         "stereoOutputLabel",
+        "summingStackRadio",
         "systemOverloadAlertText",
         "trackContentGeneric",
         "trackHiddenViewControl",
@@ -246,6 +256,7 @@
         "controlSurfaceInstallWindowTitle",
         "controlSurfaceModelLabel",
         "controlSurfaceOutputPortLabel",
+        "createTrackStackMenuItem",
         "cycleRangeEnd",
         "cycleRangeStart",
         "deleteTracksPrimaryButton",
@@ -263,6 +274,8 @@
         "eventListColumnTrack",
         "eventListColumnValue",
         "eventPositionAsTimeMenuItem",
+        "flattenStackMenuItem",
+        "folderStackRadio",
         "keyCommandsControlSurfaceColumnTitle",
         "keyCommandsWindowTitle",
         "learnByKeyLabelCheckbox",
@@ -278,6 +291,7 @@
         "mixerMenuShowDirection",
         "mixerScrollToMenuItem",
         "mixerScrollToOutputsMenuItem",
+        "mixerTrackStackSwitch",
         "mixerTypeFilterBus",
         "mixerTypeFilterInput",
         "mixerTypeFilterMasterVCA",
@@ -317,6 +331,7 @@
         "sortTracksByMIDIChannelMenuItem",
         "stemExportProgressWindowTitle",
         "stepInputKeyboardWindowTitle",
+        "summingStackRadio",
         "systemOverloadAlertText",
         "trackContentGeneric",
         "trackHiddenViewControl",
@@ -351,6 +366,7 @@
         "controlSurfaceInstallWindowTitle",
         "controlSurfaceModelLabel",
         "controlSurfaceOutputPortLabel",
+        "createTrackStackMenuItem",
         "cycleRangeEnd",
         "cycleRangeStart",
         "deleteTracksPrimaryButton",
@@ -369,6 +385,8 @@
         "eventListColumnValue",
         "eventListFilterSystemExclusive",
         "eventPositionAsTimeMenuItem",
+        "flattenStackMenuItem",
+        "folderStackRadio",
         "horizontalZoomSlider",
         "keyCommandsControlSurfaceColumnTitle",
         "keyCommandsWindowTitle",
@@ -385,6 +403,7 @@
         "mixerMenuShowDirection",
         "mixerScrollToMenuItem",
         "mixerScrollToOutputsMenuItem",
+        "mixerTrackStackSwitch",
         "mixerTypeFilterBus",
         "mixerTypeFilterInput",
         "mixerTypeFilterInstrument",
@@ -425,6 +444,7 @@
         "sortTracksByMIDIChannelMenuItem",
         "stemExportProgressWindowTitle",
         "stepInputKeyboardWindowTitle",
+        "summingStackRadio",
         "systemOverloadAlertText",
         "trackContentGeneric",
         "trackHiddenViewControl",
@@ -464,6 +484,7 @@
         "controlSurfaceInstallWindowTitle",
         "controlSurfaceModelLabel",
         "controlSurfaceOutputPortLabel",
+        "createTrackStackMenuItem",
         "cycleRangeEnd",
         "cycleRangeLabel",
         "cycleRangeStart",
@@ -484,6 +505,8 @@
         "eventListFilterNotes",
         "eventListTab",
         "eventPositionAsTimeMenuItem",
+        "flattenStackMenuItem",
+        "folderStackRadio",
         "inputSlotHelpKeyword",
         "inspectorChannelStripHelpPrefix",
         "keyCommandsControlSurfaceColumnTitle",
@@ -501,6 +524,7 @@
         "mixerMenuShowDirection",
         "mixerScrollToMenuItem",
         "mixerScrollToOutputsMenuItem",
+        "mixerTrackStackSwitch",
         "mixerTypeFilterBus",
         "mixerTypeFilterInput",
         "mixerTypeFilterInstrument",
@@ -542,6 +566,7 @@
         "sortTracksByMIDIChannelMenuItem",
         "stemExportProgressWindowTitle",
         "stepInputKeyboardWindowTitle",
+        "summingStackRadio",
         "systemOverloadAlertText",
         "trackContentGeneric",
         "trackHiddenViewControl",
@@ -575,6 +600,7 @@
         "controlSurfaceInstallWindowTitle",
         "controlSurfaceModelLabel",
         "controlSurfaceOutputPortLabel",
+        "createTrackStackMenuItem",
         "cycleRangeEnd",
         "cycleRangeStart",
         "deleteTracksPrimaryButton",
@@ -592,6 +618,8 @@
         "eventListColumnTrack",
         "eventListColumnValue",
         "eventPositionAsTimeMenuItem",
+        "flattenStackMenuItem",
+        "folderStackRadio",
         "keyCommandsControlSurfaceColumnTitle",
         "keyCommandsWindowTitle",
         "learnByKeyLabelCheckbox",
@@ -607,6 +635,7 @@
         "mixerMenuShowDirection",
         "mixerScrollToMenuItem",
         "mixerScrollToOutputsMenuItem",
+        "mixerTrackStackSwitch",
         "mixerTypeFilterBus",
         "mixerTypeFilterInput",
         "mixerTypeFilterInstrument",
@@ -644,6 +673,7 @@
         "stemExportProgressWindowTitle",
         "stepInputKeyboardWindowTitle",
         "stereoOutputLabel",
+        "summingStackRadio",
         "systemOverloadAlertText",
         "tickSliderLabel",
         "trackContentGeneric",
@@ -677,6 +707,7 @@
         "controlSurfaceInstallWindowTitle",
         "controlSurfaceModelLabel",
         "controlSurfaceOutputPortLabel",
+        "createTrackStackMenuItem",
         "cycleRangeEnd",
         "cycleRangeStart",
         "deleteTracksPrimaryButton",
@@ -694,6 +725,8 @@
         "eventListColumnTrack",
         "eventListColumnValue",
         "eventPositionAsTimeMenuItem",
+        "flattenStackMenuItem",
+        "folderStackRadio",
         "hideAllPluginWindowsMenuItem",
         "keyCommandsControlSurfaceColumnTitle",
         "keyCommandsWindowTitle",
@@ -709,6 +742,7 @@
         "mixerMenuShowDirection",
         "mixerScrollToMenuItem",
         "mixerScrollToOutputsMenuItem",
+        "mixerTrackStackSwitch",
         "noInputMenuLabel",
         "noOutputLabel",
         "outputPopupBusSubmenuTitle",
@@ -736,6 +770,7 @@
         "sliderSendHint",
         "stemExportProgressWindowTitle",
         "stereoOutputLabel",
+        "summingStackRadio",
         "systemOverloadAlertText",
         "trackContentGeneric",
         "trackHiddenViewControl",
@@ -768,6 +803,7 @@
         "controlSurfaceModelLabel",
         "controlSurfaceOutputPortLabel",
         "controlSurfaceSettingsMenuItem",
+        "createTrackStackMenuItem",
         "cycleRangeEnd",
         "cycleRangeStart",
         "deleteTracksPrimaryButton",
@@ -790,6 +826,8 @@
         "eventListTab",
         "eventPositionAsTimeMenuItem",
         "exportMenuItem",
+        "flattenStackMenuItem",
+        "folderStackRadio",
         "horizontalZoomSlider",
         "importMenuItem",
         "inputSlotHelpKeyword",
@@ -817,6 +855,7 @@
         "mixerScrollToMenuItem",
         "mixerScrollToOutputsMenuItem",
         "mixerStripNameField",
+        "mixerTrackStackSwitch",
         "mixerTypeFilterBus",
         "mixerTypeFilterInput",
         "mixerTypeFilterInstrument",
@@ -865,6 +904,7 @@
         "stemExportDismissButton",
         "stemExportProgressWindowTitle",
         "stepInputKeyboardWindowTitle",
+        "summingStackRadio",
         "systemOverloadAlertText",
         "trackContentGeneric",
         "trackHiddenViewControl",
@@ -904,6 +944,7 @@
         "controlSurfaceNewMenuButton",
         "controlSurfaceOutputPortLabel",
         "controlSurfaceSetupWindowTitle",
+        "createTrackStackMenuItem",
         "cycleRangeEnd",
         "cycleRangeStart",
         "deleteTracksPrimaryButton",
@@ -921,6 +962,8 @@
         "eventListColumnTrack",
         "eventListColumnValue",
         "eventPositionAsTimeMenuItem",
+        "flattenStackMenuItem",
+        "folderStackRadio",
         "goToPositionMenuItem",
         "keyCommandsControlSurfaceColumnTitle",
         "keyCommandsWindowTitle",
@@ -937,6 +980,7 @@
         "mixerMenuShowDirection",
         "mixerScrollToMenuItem",
         "mixerScrollToOutputsMenuItem",
+        "mixerTrackStackSwitch",
         "noInputMenuLabel",
         "noOutputLabel",
         "nonInsertButtonText",
@@ -969,6 +1013,7 @@
         "stemExportProgressWindowTitle",
         "stepInputKeyboardWindowTitle",
         "subdivisionSliderLabel",
+        "summingStackRadio",
         "systemOverloadAlertText",
         "tempoFieldLabel",
         "tempoSliderContainsLabel",
@@ -1004,6 +1049,7 @@
         "controlSurfaceModelLabel",
         "controlSurfaceOutputPortLabel",
         "controlSurfacesMenuItem",
+        "createTrackStackMenuItem",
         "cycleRangeEnd",
         "cycleRangeStart",
         "deleteTracksPrimaryButton",
@@ -1024,6 +1070,8 @@
         "eventListFilterNotes",
         "eventListTab",
         "eventPositionAsTimeMenuItem",
+        "flattenStackMenuItem",
+        "folderStackRadio",
         "goToMenuItem",
         "goToPositionDialogTitle",
         "inputSlotHelpKeyword",
@@ -1045,6 +1093,7 @@
         "mixerNamedElement",
         "mixerPresentationAll",
         "mixerScrollToMenuItem",
+        "mixerTrackStackSwitch",
         "moveMenuItem",
         "noInputMenuLabel",
         "noOutputLabel",
@@ -1085,6 +1134,7 @@
         "stemExportProgressWindowTitle",
         "stepInputKeyboardWindowTitle",
         "subdivisionSliderLabel",
+        "summingStackRadio",
         "systemOverloadAlertText",
         "trackContentGeneric",
         "trackHiddenViewControl",
@@ -1810,6 +1860,7 @@
     ],
     "undocumented_variants": [
       "automationModeTrim→트림",
+      "createTrackStackMenuItem→Spurstapel erzeugen …",
       "cycleRangeEnd→끝",
       "headerPanHint→팬",
       "horizontalZoomSlider→가로 확대",
@@ -1921,84 +1972,114 @@
   "note": "What the ledger does not know, as SETS of identities. A member may leave; a new member fails CI. Sets rather than counts because a count is defeated by a swap — add one undocumented variant, document a different one, and the total is unchanged while the ledger knows strictly less about a new string. The guard also compares against the MERGE BASE, so raising the file in the same commit as the regression does not help. Raising requires a dated reason under `raised`. ADR-019 D8. Live: observations-status.py --unproven",
   "raised": {
     "cells_not_measured_on_current_version.de-DE": {
-      "date": "2026-12-09",
+      "date": "2026-12-11",
+      "reason": "#1687: the track stack labels (Create Track Stack…, Flatten Stack, the sheet's Folder/Summing Stack radios, the Mixer Track Stack switch) are derived from Apple's rows for all ten locales; live use was read on Logic 13.0 (7801) in ko-KR, en and de-DE on 2026-12-11 (German menu draws U+0020 before the ellipsis), while the locale campaign that writes measured cells has not run for them.",
       "members": [
-        "editRepeatMenuItem",
-        "editRepeatOnceMenuItem"
-      ],
-      "reason": "#1692 adds Edit > Repeat and Repeat > Once, cited from Logic's Localizable.strings (Repeat, Once) and present in the 2026-11-18/20 navigation-free menu censuses; the locale campaign could not run (a stuck Force Quit window blocks Logic's quit), so these cells stay unmeasured until it does."
+        "createTrackStackMenuItem",
+        "flattenStackMenuItem",
+        "folderStackRadio",
+        "mixerTrackStackSwitch",
+        "summingStackRadio"
+      ]
     },
     "cells_not_measured_on_current_version.en-US": {
-      "date": "2026-12-09",
+      "date": "2026-12-11",
+      "reason": "#1687: the track stack labels (Create Track Stack…, Flatten Stack, the sheet's Folder/Summing Stack radios, the Mixer Track Stack switch) are derived from Apple's rows for all ten locales; live use was read on Logic 13.0 (7801) in ko-KR, en and de-DE on 2026-12-11 (German menu draws U+0020 before the ellipsis), while the locale campaign that writes measured cells has not run for them.",
       "members": [
-        "editRepeatMenuItem",
-        "editRepeatOnceMenuItem"
-      ],
-      "reason": "#1692 adds Edit > Repeat and Repeat > Once, cited from Logic's Localizable.strings (Repeat, Once) and present in the 2026-11-18/20 navigation-free menu censuses; the locale campaign could not run (a stuck Force Quit window blocks Logic's quit), so these cells stay unmeasured until it does."
+        "createTrackStackMenuItem",
+        "flattenStackMenuItem",
+        "folderStackRadio",
+        "mixerTrackStackSwitch",
+        "summingStackRadio"
+      ]
     },
     "cells_not_measured_on_current_version.es-ES": {
-      "date": "2026-12-09",
+      "date": "2026-12-11",
+      "reason": "#1687: the track stack labels (Create Track Stack…, Flatten Stack, the sheet's Folder/Summing Stack radios, the Mixer Track Stack switch) are derived from Apple's rows for all ten locales; live use was read on Logic 13.0 (7801) in ko-KR, en and de-DE on 2026-12-11 (German menu draws U+0020 before the ellipsis), while the locale campaign that writes measured cells has not run for them.",
       "members": [
-        "editRepeatMenuItem",
-        "editRepeatOnceMenuItem"
-      ],
-      "reason": "#1692 adds Edit > Repeat and Repeat > Once, cited from Logic's Localizable.strings (Repeat, Once) and present in the 2026-11-18/20 navigation-free menu censuses; the locale campaign could not run (a stuck Force Quit window blocks Logic's quit), so these cells stay unmeasured until it does."
+        "createTrackStackMenuItem",
+        "flattenStackMenuItem",
+        "folderStackRadio",
+        "mixerTrackStackSwitch",
+        "summingStackRadio"
+      ]
     },
     "cells_not_measured_on_current_version.fr-FR": {
-      "date": "2026-12-09",
+      "date": "2026-12-11",
+      "reason": "#1687: the track stack labels (Create Track Stack…, Flatten Stack, the sheet's Folder/Summing Stack radios, the Mixer Track Stack switch) are derived from Apple's rows for all ten locales; live use was read on Logic 13.0 (7801) in ko-KR, en and de-DE on 2026-12-11 (German menu draws U+0020 before the ellipsis), while the locale campaign that writes measured cells has not run for them.",
       "members": [
-        "editRepeatMenuItem",
-        "editRepeatOnceMenuItem"
-      ],
-      "reason": "#1692 adds Edit > Repeat and Repeat > Once, cited from Logic's Localizable.strings (Repeat, Once) and present in the 2026-11-18/20 navigation-free menu censuses; the locale campaign could not run (a stuck Force Quit window blocks Logic's quit), so these cells stay unmeasured until it does."
+        "createTrackStackMenuItem",
+        "flattenStackMenuItem",
+        "folderStackRadio",
+        "mixerTrackStackSwitch",
+        "summingStackRadio"
+      ]
     },
     "cells_not_measured_on_current_version.it-IT": {
-      "date": "2026-12-09",
+      "date": "2026-12-11",
+      "reason": "#1687: the track stack labels (Create Track Stack…, Flatten Stack, the sheet's Folder/Summing Stack radios, the Mixer Track Stack switch) are derived from Apple's rows for all ten locales; live use was read on Logic 13.0 (7801) in ko-KR, en and de-DE on 2026-12-11 (German menu draws U+0020 before the ellipsis), while the locale campaign that writes measured cells has not run for them.",
       "members": [
-        "editRepeatMenuItem",
-        "editRepeatOnceMenuItem"
-      ],
-      "reason": "#1692 adds Edit > Repeat and Repeat > Once, cited from Logic's Localizable.strings (Repeat, Once) and present in the 2026-11-18/20 navigation-free menu censuses; the locale campaign could not run (a stuck Force Quit window blocks Logic's quit), so these cells stay unmeasured until it does."
+        "createTrackStackMenuItem",
+        "flattenStackMenuItem",
+        "folderStackRadio",
+        "mixerTrackStackSwitch",
+        "summingStackRadio"
+      ]
     },
     "cells_not_measured_on_current_version.ja-JP": {
-      "date": "2026-12-09",
+      "date": "2026-12-11",
+      "reason": "#1687: the track stack labels (Create Track Stack…, Flatten Stack, the sheet's Folder/Summing Stack radios, the Mixer Track Stack switch) are derived from Apple's rows for all ten locales; live use was read on Logic 13.0 (7801) in ko-KR, en and de-DE on 2026-12-11 (German menu draws U+0020 before the ellipsis), while the locale campaign that writes measured cells has not run for them.",
       "members": [
-        "editRepeatMenuItem",
-        "editRepeatOnceMenuItem"
-      ],
-      "reason": "#1692 adds Edit > Repeat and Repeat > Once, cited from Logic's Localizable.strings (Repeat, Once) and present in the 2026-11-18/20 navigation-free menu censuses; the locale campaign could not run (a stuck Force Quit window blocks Logic's quit), so these cells stay unmeasured until it does."
+        "createTrackStackMenuItem",
+        "flattenStackMenuItem",
+        "folderStackRadio",
+        "mixerTrackStackSwitch",
+        "summingStackRadio"
+      ]
     },
     "cells_not_measured_on_current_version.ko-KR": {
-      "date": "2026-12-09",
+      "date": "2026-12-11",
+      "reason": "#1687: the track stack labels (Create Track Stack…, Flatten Stack, the sheet's Folder/Summing Stack radios, the Mixer Track Stack switch) are derived from Apple's rows for all ten locales; live use was read on Logic 13.0 (7801) in ko-KR, en and de-DE on 2026-12-11 (German menu draws U+0020 before the ellipsis), while the locale campaign that writes measured cells has not run for them.",
       "members": [
-        "editRepeatMenuItem",
-        "editRepeatOnceMenuItem"
-      ],
-      "reason": "#1692 adds Edit > Repeat and Repeat > Once, cited from Logic's Localizable.strings (Repeat, Once) and present in the 2026-11-18/20 navigation-free menu censuses; the locale campaign could not run (a stuck Force Quit window blocks Logic's quit), so these cells stay unmeasured until it does."
+        "createTrackStackMenuItem",
+        "flattenStackMenuItem",
+        "folderStackRadio",
+        "mixerTrackStackSwitch",
+        "summingStackRadio"
+      ]
     },
     "cells_not_measured_on_current_version.pt-BR": {
-      "date": "2026-12-09",
+      "date": "2026-12-11",
+      "reason": "#1687: the track stack labels (Create Track Stack…, Flatten Stack, the sheet's Folder/Summing Stack radios, the Mixer Track Stack switch) are derived from Apple's rows for all ten locales; live use was read on Logic 13.0 (7801) in ko-KR, en and de-DE on 2026-12-11 (German menu draws U+0020 before the ellipsis), while the locale campaign that writes measured cells has not run for them.",
       "members": [
-        "editRepeatMenuItem",
-        "editRepeatOnceMenuItem"
-      ],
-      "reason": "#1692 adds Edit > Repeat and Repeat > Once, cited from Logic's Localizable.strings (Repeat, Once) and present in the 2026-11-18/20 navigation-free menu censuses; the locale campaign could not run (a stuck Force Quit window blocks Logic's quit), so these cells stay unmeasured until it does."
+        "createTrackStackMenuItem",
+        "flattenStackMenuItem",
+        "folderStackRadio",
+        "mixerTrackStackSwitch",
+        "summingStackRadio"
+      ]
     },
     "cells_not_measured_on_current_version.zh-CN": {
-      "date": "2026-12-09",
+      "date": "2026-12-11",
+      "reason": "#1687: the track stack labels (Create Track Stack…, Flatten Stack, the sheet's Folder/Summing Stack radios, the Mixer Track Stack switch) are derived from Apple's rows for all ten locales; live use was read on Logic 13.0 (7801) in ko-KR, en and de-DE on 2026-12-11 (German menu draws U+0020 before the ellipsis), while the locale campaign that writes measured cells has not run for them.",
       "members": [
-        "editRepeatMenuItem",
-        "editRepeatOnceMenuItem"
-      ],
-      "reason": "#1692 adds Edit > Repeat and Repeat > Once, cited from Logic's Localizable.strings (Repeat, Once) and present in the 2026-11-18/20 navigation-free menu censuses; the locale campaign could not run (a stuck Force Quit window blocks Logic's quit), so these cells stay unmeasured until it does."
+        "createTrackStackMenuItem",
+        "flattenStackMenuItem",
+        "folderStackRadio",
+        "mixerTrackStackSwitch",
+        "summingStackRadio"
+      ]
     },
     "cells_not_measured_on_current_version.zh-TW": {
-      "date": "2026-12-09",
+      "date": "2026-12-11",
+      "reason": "#1687: the track stack labels (Create Track Stack…, Flatten Stack, the sheet's Folder/Summing Stack radios, the Mixer Track Stack switch) are derived from Apple's rows for all ten locales; live use was read on Logic 13.0 (7801) in ko-KR, en and de-DE on 2026-12-11 (German menu draws U+0020 before the ellipsis), while the locale campaign that writes measured cells has not run for them.",
       "members": [
-        "editRepeatMenuItem",
-        "editRepeatOnceMenuItem"
-      ],
-      "reason": "#1692 adds Edit > Repeat and Repeat > Once, cited from Logic's Localizable.strings (Repeat, Once) and present in the 2026-11-18/20 navigation-free menu censuses; the locale campaign could not run (a stuck Force Quit window blocks Logic's quit), so these cells stay unmeasured until it does."
+        "createTrackStackMenuItem",
+        "flattenStackMenuItem",
+        "folderStackRadio",
+        "mixerTrackStackSwitch",
+        "summingStackRadio"
+      ]
     },
     "label_readings_from_a_superseded_build": {
       "date": "2026-11-17",
@@ -2503,12 +2584,11 @@
       "reason": "#1565 adds server.stdio_lifecycle, the server's own process lifetime; it is not a Logic surface and its one record is not about any locale, so every locale reads as unmeasured for it"
     },
     "undocumented_variants": {
-      "date": "2026-11-17",
+      "date": "2026-12-11",
+      "reason": "#1687: the track stack labels (Create Track Stack…, Flatten Stack, the sheet's Folder/Summing Stack radios, the Mixer Track Stack switch) are derived from Apple's rows for all ten locales; live use was read on Logic 13.0 (7801) in ko-KR, en and de-DE on 2026-12-11 (German menu draws U+0020 before the ellipsis), while the locale campaign that writes measured cells has not run for them.",
       "members": [
-        "keyCommandsControlSurfaceColumnTitle→控制介面",
-        "transportAutopunchControl→自動錄音"
-      ],
-      "reason": "ko-KR re-read on 13.0 (7801)"
+        "createTrackStackMenuItem→Spurstapel erzeugen …"
+      ]
     },
     "unmeasured_coverage.de-DE": {
       "date": "2026-09-25",

@@ -1369,6 +1369,68 @@ enum AXLocalePolicy {
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Delete%20Track#value"
     )
 
+    /// Track > Create Track Stack…, in every language Logic ships (#1687). Opens the sheet that
+    /// chooses a folder or summing stack. Read live on Logic 13.0 (7801) ko-KR 2026-12-08 as
+    /// `Track Stack 생성…`. Apple's German row has U+00A0 before the ellipsis, but the Track menu
+    /// draws U+0020 (`Spurstapel erzeugen …`, read live de-DE 2026-12-11); both are carried.
+    static let createTrackStackMenuItem = LabelSet(
+        canonical: "Create Track Stack…",
+        variants: ["Track Stack 생성…", "Track Stackを作成…", "Spurstapel erzeugen\u{00A0}…", "Spurstapel erzeugen …", "Crear Track Stack…",
+                   "Créer une Track Stack…", "Crea pila di tracce…", "Criar Track Stack…", "创建 Track Stack…", "製作音軌堆疊⋯"],
+        rationale: "Track-menu leaf, derived from the row Apple keys it under so every language "
+            + "Logic ships is covered. Checked offline by Scripts/check-labelsets-are-derived.py.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Create%20Track%20Stack%E2%80%A6#value"
+    )
+
+    /// Track > Flatten Stack (#1687). Read live on Logic 13.0 (7801) ko-KR 2026-12-08 as `스택 평탄화`.
+    /// The `#und` row (the Undo title) differs from this one in German and Spanish.
+    static let flattenStackMenuItem = LabelSet(
+        canonical: "Flatten Stack",
+        variants: ["스택 평탄화", "スタックをフラット化", "Spurstapel reduzieren", "Compactar pila", "Aplatir la pile",
+                   "Compatta pila", "Nivelar Stack", "展平堆栈", "壓平堆疊"],
+        rationale: "Track-menu leaf, derived from the row Apple keys it under so every language "
+            + "Logic ships is covered. Checked offline by Scripts/check-labelsets-are-derived.py.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Flatten%20Stack#value"
+    )
+
+    /// The Folder radio button of the New Track Stack sheet (#1687), from the sheet's own nib row.
+    /// Read live on Logic 13.0 (7801) ko-KR 2026-12-08 as `폴더 스택` (AXRadioButton title).
+    static let folderStackRadio = LabelSet(
+        canonical: "Folder stack",
+        variants: ["Folder Stack", "폴더 스택", "フォルダスタック", "Ordnerstapel", "Pila de carpetas", "Pile de dossiers",
+                   "Pila cartella", "Conjunto de pastas", "文件夹堆栈", "檔案夾堆疊"],
+        rationale: "New Track Stack sheet radio button, derived from the row Apple keys it under so every language "
+            + "Logic ships is covered. Checked offline by Scripts/check-labelsets-are-derived.py.",
+        derivedFrom: "logic-canon://nibstrings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FNewTrackStack.strings/en/300305.title#value",
+        alsoDerivedFrom: ["logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FNewTrackStack.strings/ko/300305.title#value"]
+    )
+
+    /// The Summing radio button of the New Track Stack sheet (#1687), from the sheet's own nib row.
+    /// Read live on Logic 13.0 (7801) ko-KR 2026-12-08 as `서밍 스택`. Japanese is `サミングスタック`
+    /// here; the Localizable row `Summing Stack` says `サミングトラック`, so the nib row is used.
+    static let summingStackRadio = LabelSet(
+        canonical: "Summing stack",
+        variants: ["Summing Stack", "서밍 스택", "サミングスタック", "Summenstapel", "Pila de suma", "Pile de sommation",
+                   "Pila somma", "Conjunto de soma", "总和堆栈", "匯合堆疊"],
+        rationale: "New Track Stack sheet radio button, derived from the row Apple keys it under so every language "
+            + "Logic ships is covered. Checked offline by Scripts/check-labelsets-are-derived.py.",
+        derivedFrom: "logic-canon://nibstrings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FNewTrackStack.strings/en/300304.title#value",
+        alsoDerivedFrom: ["logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FNewTrackStack.strings/ko/300304.title#value"]
+    )
+
+    /// The Mixer strip switch that opens and closes a track stack (#1687), by AXDescription. Read
+    /// live on Logic 13.0 (7801) ko-KR 2026-12-08: `Track Stack`. de-DE draws `Spurstapel`
+    /// (read live 2026-12-11), which is the value of MAMixer's lowercase `track stack` row, not of
+    /// `Track Stack`; both rows are carried (matching is case-insensitive).
+    static let mixerTrackStackSwitch = LabelSet(
+        canonical: "Track Stack",
+        variants: ["Pila di tracce", "音軌堆疊", "Spurstapel"],
+        rationale: "Mixer strip AXSwitch description, derived from the row Apple keys it under so every language "
+            + "Logic ships is covered. Checked offline by Scripts/check-labelsets-are-derived.py.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Track%20Stack#value",
+        alsoDerivedFrom: ["logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/track%20stack#value"]
+    )
+
     static let markerEditToggle = LabelSet(
         canonical: "Edit Marker",
         variants: ["마커 편집", "マーカーを編集", "Marker bearbeiten", "edición de marcador",
@@ -3834,6 +3896,11 @@ enum AXLocalePolicy {
         renameTrackMenuItem,
         renameTrackMenuItem,
         deleteTrackMenuItem,
+        createTrackStackMenuItem,
+        flattenStackMenuItem,
+        folderStackRadio,
+        summingStackRadio,
+        mixerTrackStackSwitch,
         markerEditToggle,
         markerListEditMenuButton,
         markerListNumberOfItemsLabel,
