@@ -4079,7 +4079,12 @@ extension AccessibilityChannel {
                     ]
                 ))
             }
-            guard currentInstance() else {
+            // The editor can change during enumeration and change back by
+            // this recheck. The producer's own header must also match the
+            // uncatalogued insert. Its name cannot attest a vendor build.
+            guard currentInstance(),
+                  !matchesTargetBoundObservedPluginName
+                    || observation.identityEvidence.pluginName.utf8.elementsEqual(pluginID.utf8) else {
                 readContextEnded = true
                 return .error(windowIdentityUnresolvedStateC(
                     operation,

@@ -6721,6 +6721,54 @@ func testIssue1396GainProtocolOracleChecksMeasuredRawTypeAndUnit(_ param: String
     #expect(fixture.controlsCheckboxPressCount.value == 0)
 }
 
+@Test func testIssue306ManifestCannotPublishARowFromATransientlyDifferentEditor() async throws {
+    // Only one read of the plug-in header changes. Replay at each position
+    // so this also exercises a change inside enumeration, between the two
+    // ownership checks, without assuming how many times acquisition probes.
+    func read(substituteAt: Int?) async throws -> (object: [String: Any], reads: Int) {
+        let fixture = LiveFixture(
+            pluginSlotName: "Raum", controlsViewRowLabel: "Mix:",
+            controlsViewInitiallySelected: true, viewSettleDelay: 0
+        )
+        fixture.builder.setAttribute(
+            fixture.builder.element(1001), kAXDocumentAttribute as String,
+            URL(fileURLWithPath: expectedPath).absoluteString
+        )
+        let reads = MutableBox(0)
+        let builder = fixture.builder
+        let headerID = builder.elementID(builder.element(1011))
+        let runtime = parameterReadRuntime(fixture, attributeRead: { element, attribute in
+            guard builder.elementID(element) == headerID, attribute == kAXValueAttribute as String else { return nil }
+            reads.value += 1
+            return reads.value == substituteAt ? .success("Other effect" as NSString) : nil
+        })
+        let result = await AccessibilityChannel.defaultGetHostParameterManifest(params: [
+            "track": "0", "insert": "6", "plugin": "Raum",
+            "expected_build_fingerprint": "raum-build-unverified",
+            "project_expected_path": expectedPath, "expected_track_name": trackName,
+            "expected_slot_read_status": "ok", "expected_plugin_identity": "Raum",
+        ], runtime: runtime)
+        let object = try #require(sharedJSONObject(result.message))
+        #expect(!(try #require(object["write_attempted"] as? Bool)))
+        #expect(fixture.sliderWriteCount.value == 0)
+        #expect(fixture.controlsCheckboxPressCount.value == 0)
+        return (object, reads.value)
+    }
+
+    let baseline = try await read(substituteAt: nil)
+    #expect(baseline.object["state"] as? String == "A")
+    try #require(baseline.reads > 0)
+    for position in 1...baseline.reads {
+        let result = try await read(substituteAt: position)
+        if result.object["state"] as? String == "A" {
+            #expect(result.object["plugin_name"] as? String == "Raum")
+        } else {
+            #expect(result.object["row_observations"] == nil)
+            #expect(result.object["parameters"] == nil)
+        }
+    }
+}
+
 @Test func testIssue306HostParameterManifestRefusesWrongThirdPartyEditorHeader() async throws {
     let fixture = LiveFixture(
         pluginSlotName: "Raum",
