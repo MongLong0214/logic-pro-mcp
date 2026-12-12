@@ -30,7 +30,9 @@ def require(condition, reason):
 
 def measure(ax, path):
     def value(item, key):
-        return ax.value(item, key)["value"]
+        read = ax.value(item, key)
+        require(read["status"] in (cfbridge.AX_SUCCESS, *cfbridge.AX_ANSWERS), f"Unreadable {key}")
+        return read["value"]
 
     def children(item, key="AXChildren"):
         actual = ax.elements(item, key)
@@ -40,9 +42,15 @@ def measure(ax, path):
     def walk(item, depth=0):
         require(depth < 24, "Tree exceeds observation depth")
         yield item
-        if value(item, "AXRole") in ("AXCell", "AXRow"):
+        role = value(item, "AXRole")
+        require(role and role not in ("AXSheet", "AXDialog"), "Unknown role or modal window")
+        if role in ("AXCell", "AXRow"):
             return
-        for child in ax.elements(item, "AXChildren")["elements"] or []:
+        read = ax.elements(item, "AXChildren")
+        if read["status"] in (-25205, -25212):
+            return
+        require(read["status"] == 0 and read["elements"] is not None, "Tree traversal failed")
+        for child in read["elements"]:
             yield from walk(child, depth + 1)
 
     def owned(window):
@@ -61,7 +69,7 @@ def measure(ax, path):
 
     def clear(window):
         sheets = ax.elements(window, "AXSheets")
-        return sheets["status"] in cfbridge.AX_ANSWERS and not sheets["elements"]
+        return sheets["status"] in (cfbridge.AX_SUCCESS, *cfbridge.AX_ANSWERS) and not sheets["elements"]
 
     def guard():
         current = windows()
@@ -71,8 +79,17 @@ def measure(ax, path):
                 "Project or foreground context changed")
 
     guard()
-    tempo = only(w for w in pair if any(value(e, "AXRole") == "AXStaticText"
-                 and value(e, "AXDescription") in ("항목 수", "Number of Items") for e in walk(w)))
+    def candidate(w):
+        nodes = list(walk(w))
+        tables = [e for e in nodes if value(e, "AXRole") == "AXTable"]
+        if len(tables) != 1:
+            return False
+        rows = children(tables[0], "AXRows")
+        return (len(rows) in (1, 2) and all(len(children(row)) == 3 for row in rows)
+                and any(value(e, "AXRole") == "AXStaticText"
+                        and value(e, "AXDescription") in ("항목 수", "Number of Items") for e in nodes))
+
+    tempo = only(w for w in pair if candidate(w))
 
     def read():
         nodes = list(walk(tempo))
