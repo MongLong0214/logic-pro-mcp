@@ -554,6 +554,15 @@ class Capture(unittest.TestCase):
             recover(clip, digest, "twelve")
         self.assertEqual(len(keys), 2)
 
+    def test_missing_result_capability_is_rejected_before_export(self):
+        class EarlierTab(Browser):
+            export_link = None
+        tab = EarlierTab(self.root)
+        result = suno_capture(self.provider, "incompatible", **dict(self.source, browser=tab))
+        self.assertEqual(result.get("reason"), "browser_capability_unavailable")
+        self.assertFalse(tab.actions)
+        self.assertFalse(self.calls)
+
     def test_studio_rendered_midi_voice_cut_silence_and_cache(self):
         self.source["instruments"] = {"lane-0": {"instrument": "keys", "harmonics": [1, .1]}}
         result = suno_capture(self.provider, "job", **self.source)

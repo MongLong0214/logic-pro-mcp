@@ -26,6 +26,7 @@ def lane_roles(names, roles):
 
 
 def snapshot(browser):
+    require(callable(getattr(browser, "snapshot", None)), "browser_capability_unavailable")
     data = browser.snapshot()
     require(data.get("name") and data.get("names") and data.get("position") and
             data["tempo"] > 0 and len(data["meter"]) == 2 and min(data["meter"]) > 0 and
@@ -57,7 +58,9 @@ def observe_arrangement(browser, state, commit):
             require(identity(data) == state["version"]
                     and arrangement(browser, data) == state.get("arrangement"), "version_mismatch")
         return data
-    except (Unavailable, TypeError, ValueError, KeyError, AttributeError):
+    except (Unavailable, TypeError, ValueError, KeyError, AttributeError) as error:
+        if str(error) == "browser_capability_unavailable":
+            raise
         if "full" in state and "archive" not in state:
             state["invalidated"] = True
             commit()
@@ -103,6 +106,11 @@ def export(provider, browser, job, expected, role_evidence):
         if not state:
             state.update(version=expected, arrangement=arrangement(browser, current), marks=[])
             commit()
+
+        if "archive" not in state:
+            required = ("click", "links", "downloads", "export_link")
+            require(all(callable(getattr(browser, name, None)) for name in required),
+                    "browser_capability_unavailable")
 
         def start(key, label):
             if key not in state:
