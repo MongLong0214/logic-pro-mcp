@@ -880,7 +880,7 @@ def _walk_strings(node, into):
 
 
 def record_strings(record_id, obs_dir=None):
-    """Every string value in a record and in the evidence files it cites, or None if unreadable.
+    """String values in a record and its cited readings, or None if unreadable.
 
     This is what lets a cell's `observed` be held to "the exact string": it has to be one of the values
     the record or its evidence actually carries, character for character.
@@ -897,7 +897,7 @@ def record_strings(record_id, obs_dir=None):
                 doc = json.load(handle)
             _walk_strings(doc, found)
             for rel in doc.get("evidence") or []:
-                _walk_strings(_census_evidence().load(os.path.join(obs_dir, rel)), found)
+                _walk_strings(_census_evidence().readings(os.path.join(obs_dir, rel)), found)
         except (OSError, ValueError):
             return None
         _STRINGS_CACHE[key] = frozenset(found)

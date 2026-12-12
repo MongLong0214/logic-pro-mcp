@@ -19,6 +19,7 @@ import sys
 import tempfile
 import types
 from pathlib import Path
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 OBS_TOOLS = HERE / "observations"
@@ -63,7 +64,7 @@ DECLARED = {"app": "Logic Pro", "version": "98.7", "build": "65432"}
 
 
 def census_doc(version="98.7", build="65432", locale="ko-KR", menu_bar=None, rows=None):
-    host = {"app": "Logic Pro", "version": version, "build": build, "locale": locale,
+    host = {"app": "Logic Pro", "version": version, "build": build, "locale": locale, "process": "vnode-v1:" + "a" * 64,
             "os": "macOS 26.3 (25D125)"}
     return {"host": host, "menu_bar": menu_bar or ["Apple", "Logic Pro", "파일", "편집"],
             "census": rows if rows is not None else [
@@ -73,6 +74,7 @@ def census_doc(version="98.7", build="65432", locale="ko-KR", menu_bar=None, row
 
 def repo_with_swift():
     root = Path(tempfile.mkdtemp())
+    (root / ".git").mkdir()
     swift = root / "Sources/LogicProMCP/Accessibility"
     swift.mkdir(parents=True)
     (swift / "AXLocalePolicy.swift").write_text(
@@ -131,6 +133,8 @@ def refusal_problems(module):
            "description": None, "help": None, "value": None, "identifier": None}
     unplaced = ["편집", "it's  two\tspaced ", "line one\nit's a \\ line two"]
     doc = census_doc(rows=[dict(row, title=t) for t in unplaced])
+    doc["census"].append({"surface": "arrange.window", "role": "AXWindow", "path": "AXWindow", "identifier": "project"})
+    module._module("census_evidence").retain_live_menu(repo, doc)
     path = repo / "census.json"
     path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
     out = io.StringIO()
@@ -245,7 +249,23 @@ def main():
 
     # ---- filing: the record carries the Logic version and build, or nothing is filed --------------
     repo = repo_with_swift()
-    rc = census.ingest("ko-KR", census_doc(), str(repo), True, date="2026-11-17", labels_mod=labels,
+    source = census_doc(menu_bar=["Apple", "Logic Pro", "파일", "편집", "트랙", "윈도우", "도움말"])
+    source["census"].append({"surface": "arrange.window", "role": "AXWindow", "path": "AXWindow", "identifier": "project"})
+    case("an unobserved import cannot file a live reading",
+         census.ingest("ko-KR", source, str(repo), True, date="2026-11-17", labels_mod=labels) != 0
+         and not list((repo / "docs/observations").glob("*.json")))
+    source["census"] = [dict(surface="arrange.menus", role="AXMenuBarItem",
+                              path=f"AXMenuBar/AXMenuBarItem[{name}]", title=name)
+                        for name in source["menu_bar"]] + source["census"][-1:]
+    with patch.object(census, "capture", return_value=source):
+        preview = census.live_capture("ko-KR", str(repo), labels, False)
+        case("a read-only preview grants no authority to file",
+             census.ingest("ko-KR", preview, str(repo), False, labels_mod=labels) == 0
+             and not (repo / ".git/locale-census").exists()
+             and not list((repo / "docs/observations").iterdir())
+             and census.ingest("ko-KR", preview, str(repo), True, labels_mod=labels) != 0)
+        verified = census.live_capture("ko-KR", str(repo), labels, True)
+    rc = census.ingest("ko-KR", verified, str(repo), True, date="2026-11-17", labels_mod=labels,
                        records_mod=records_mod)
     filed = sorted((repo / "docs/observations").glob("2026-11-17-ko-KR-*-census.json"))
     case("a census on a named release files records", rc == 0 and filed, (rc, filed))
@@ -275,16 +295,19 @@ def main():
     nogate_census = mutant(CENSUS_PY, "    why = records_mod.missing_release(host)\n    if why:",
                            "    why = None\n    if why:", "label_census_mut_gate")
     empty = repo_with_swift()
-    rc = nogate_census.ingest("ko-KR", census_doc(version="?", build="?"), str(empty), True,
+    invalid = dict(source, host=dict(source["host"], version="?", build="?"))
+    nogate._module("census_evidence").retain_live_menu(empty, invalid)
+    rc = nogate_census.ingest("ko-KR", invalid, str(empty), True,
                               date="2026-11-17", labels_mod=labels, records_mod=nogate)
     case("MUTANT: without the version gate a census of an unknown Logic is filed",
          rc == 0 and list((empty / "docs/observations").glob("*.json")), rc)
 
-    live = census_doc()
-    live["host"]["process"] = "a" * 64
-    live["census"].append({"surface": "arrange.window", "role": "AXWindow", "path": "AXWindow"})
+    live = census_doc(menu_bar=["편집"])
+    live["census"].append({"surface": "arrange.window", "role": "AXWindow", "path": "AXWindow", "identifier": "project"})
     census.check_capture(live, DECLARED)
-    for bad in (dict(live, host=dict(live["host"], version="13.1")),
+    for bad in (dict(live, menu_bar=["File", "Edit", "Track"]), dict(live, host=dict(live["host"], app="Other")),
+                dict(live, host=dict(live["host"], process="a" * 64)),
+                dict(live, host=dict(live["host"], version="13.1")),
                 dict(live, host=dict(live["host"], build="1")),
                 dict(live, host=dict(live["host"], process="")), dict(live, census=live["census"][:1])):
         try:
@@ -302,6 +325,9 @@ def main():
     case("a Spanish menu bar proves es-ES when the probe cannot name it", ok == "es-ES", why)
     refused, why = census.resolve_locale(unknown, "pt-BR", labels)
     case("and does not prove pt-BR, whose corpus shares only some titles", refused is None, why)
+    named = census_doc(locale="pt-BR", menu_bar=bar["es-ES"])
+    case("a Portuguese header cannot certify an observed Spanish menu",
+         census.resolve_locale(named, "pt-BR", labels)[0] is None)
     weak, why = census.resolve_locale(census_doc(locale="unknown", menu_bar=["Edit"]), "en-US", labels)
     case("a bar that matches too few titles proves nothing", weak is None, why)
     wrong, why = census.resolve_locale(census_doc(locale="ja-JP"), "ko-KR", labels)

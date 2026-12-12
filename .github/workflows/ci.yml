@@ -185,6 +185,9 @@ jobs:
           uname -m
           sw_vers
 
+      - name: Verify offline locale probe identity and restoration
+        run: bash Scripts/observations/tests/test-locale-probes.sh
+
       - name: Build release configuration
         run: |
           set -euo pipefail

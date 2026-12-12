@@ -39,7 +39,7 @@ def row(role, path, **strings):
 
 
 def census(rows, locale="ko-KR"):
-    return {"host": dict(HOST, locale=locale), "menu_bar": [], "census": rows}
+    return {"host": dict(HOST, locale=locale, process="vnode-v1:" + "a" * 64), "menu_bar": [], "census": rows}
 
 
 def labels(_match="exact", **sets):
@@ -402,14 +402,17 @@ def main():
     groups_ = importlib.util.module_from_spec(gspec_); gspec_.loader.exec_module(groups_)
     shipped = groups_.expand(committed)[0]
     absent_text = "Spur-zzq 4711 Fixture Track"
-    json.dump(census([row("AXMenuItem", "AXMenuBar/AXMenuBarItem[a]/AXMenu/AXMenuItem[x]", title=shipped["value"]),
-                      row("AXMenuItem", "AXMenuBar/AXMenuBarItem[a]/AXMenu/AXMenuItem[y]", title=absent_text)]),
-              open(cpath, "w"))
+    observed = census([row("AXMenuItem", "AXMenuBar/AXMenuBarItem[a]/AXMenu/AXMenuItem[x]", title=shipped["value"]),
+                       row("AXMenuItem", "AXMenuBar/AXMenuBarItem[a]/AXMenu/AXMenuItem[y]", title=absent_text)])
+    observed["census"].append(dict(surface="arrange.window", role="AXWindow", path="AXWindow", identifier="project"))
+    json.dump(observed, open(cpath, "w"))
     gspec = importlib.util.spec_from_file_location("canon_guard_for_records", HERE / "check-canon-citations.py")
     canon_guard = importlib.util.module_from_spec(gspec); gspec.loader.exec_module(canon_guard)
 
     def guard_failures(mutate=None):
         out_repo = tempfile.mkdtemp()
+        Path(out_repo, ".git").mkdir()
+        records._module("census_evidence").retain_live_menu(out_repo, observed)
         saved = records.canon_blocks
         if mutate:
             records.canon_blocks = mutate

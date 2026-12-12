@@ -9,8 +9,9 @@ cites it. The records are shaped to satisfy check-observation-records.py: a gene
 a runnable reverify command, non-empty observations and limits, and a conclusion whose numbers are
 all present in the observations. Without --write it prints what it would write.
 
-What is deliberately NOT here: switching Logic's language, relaunching it, or the fixture check.
-Those are live steps in locale-campaign.sh; this half can be dry-run on any census.
+The live campaign verifies the application and the disposable project. A menu preview can
+classify rows offline. Publication and navigation replay require the original worktree's
+capture history.
 """
 import datetime
 import importlib.util
@@ -152,11 +153,27 @@ def missing_release(host):
     ledger counts a reading by the release it describes. Refused here, at the source, rather than filed
     and caught later: `?` is what the probe writes when it cannot read the application's Info.plist.
     """
+    if (host or {}).get("app") != "Logic Pro":
+        return "the reading does not identify Logic Pro"
     for axis in ("version", "build"):
         value = str((host or {}).get(axis) or "").strip()
         if value in ("", "?", "unknown"):
             return f"the census host carries no Logic {axis} ({value or 'empty'!r})"
     return None
+
+
+def verify_capture(repo, census):
+    kind = census.get("kind", "navigation-free")
+    evidence = _module("census_evidence")
+    if not evidence.current_process(census["host"]):
+        raise ValueError("cannot establish the launch of the installed Logic Pro")
+    if kind == "navigation-free":
+        evidence.retained_menu(repo, census)
+        return
+    if kind != "navigation":
+        raise ValueError("unknown census kind")
+    with open(os.path.join(HERE, "nav-plan.json"), encoding="utf-8") as plan:
+        evidence.verify_capture(repo, census, json.load(plan))
 
 
 METHOD_NAVIGATED = (
@@ -295,6 +312,14 @@ def main(census_path, repo, write, date=None, canon=None):
     if why:
         print(f"{why} — refusing to file records that cannot say which Logic they are true of")
         return 2
+    try:
+        if write or census.get("kind", "navigation-free") != "navigation-free":
+            verify_capture(repo, census)
+        else:
+            _module("census_evidence").verify_menu_source(census)
+    except (OSError, KeyError, ValueError, TypeError, AttributeError) as error:
+        print(f"REFUSED: cannot verify the census before filing: {error}")
+        return 1
     date = date or datetime.date.today().isoformat()
     obs_dir = os.path.join(repo, "docs", "observations")
     #: `navigation-free` (menus and the main window, read without pressing anything) or `navigation`
@@ -392,6 +417,9 @@ def main(census_path, repo, write, date=None, canon=None):
     if refused:
         for rid, texts in refused:
             print(f"{rid}: {len(texts)} string(s) the committed canon cannot place")
+        if not write:
+            print("REFUSED: unconfirmed strings in the preview. No files were written.")
+            return 2
         path, command = write_unconfirmed(repo, date, locale, [t for _rid, texts in refused for t in texts], kind)
         print("REFUSED: a string whose 32-bit prefix is in a corpus is neither shipped nor absent until a "
               f"string comparison is pinned. The unplaced strings are in {path}. On a machine with "
