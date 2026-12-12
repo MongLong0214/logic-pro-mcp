@@ -29,8 +29,9 @@ enum ScoreComparison {
         var yLoudness = ScoreLoudness(count: candidate.count, boundaries: boundaries)
         var rAttacks = ScoreAttacks(), yAttacks = ScoreAttacks()
         var partials = ScorePartials(count: bars.count)
-        var rolling = [ScoreDistance]()
-        var bar = 0, transientBar = 0, segment = 0, silentBar = 0
+        let centers = transientCenters(boundaries)
+        var transients = Array(repeating: ScoreDistance(), count: centers.count)
+        var bar = 0, firstWindow = 0, segment = 0, silentBar = 0
         var nextTail = length
         let pad = 4096
         for start in stride(from: 0, to: candidate.count, by: 48_000) {
@@ -81,16 +82,14 @@ enum ScoreComparison {
                 rAttacks.observe(a.bands)
                 yAttacks.observe(b.bands)
 
-                rolling.append(distance)
-                if rolling.count == 20 || (length < 4800 && frame + 240 >= length) {
-                    let center = max(0, frame - 240 * (rolling.count - 1) + 120 * rolling.count)
-                    while transientBar+1 < bars.count && center >= boundaries[transientBar+1] { transientBar += 1 }
-                    var combined = ScoreDistance()
-                    for hop in rolling { combined.add(hop) }
-                    if let db = combined.db {
-                        stats[transientBar].worst = max(stats[transientBar].worst ?? 0, db)
-                    }
-                    rolling.removeFirst(min(5, rolling.count))
+                // Windows include all global hops in [center-50ms, center+50ms).
+                // A pickup can have its own centre without resetting the FFT grid.
+                while firstWindow < centers.count && centers[firstWindow] + 2400 <= frame {
+                    firstWindow += 1
+                }
+                for i in firstWindow..<centers.count {
+                    if centers[i] - 2400 > frame { break }
+                    transients[i].add(distance)
                 }
                 let c = long.frame(r, center: offset, tonal: binding.tonal)
                 let d = long.frame(y, center: offset, tonal: binding.tonal)
@@ -99,6 +98,13 @@ enum ScoreComparison {
             }
         }
 
+        var transientBar = 0
+        for (i, center) in centers.enumerated() {
+            while center >= boundaries[transientBar+1] { transientBar += 1 }
+            if let db = transients[i].db {
+                stats[transientBar].worst = max(stats[transientBar].worst ?? 0, db)
+            }
+        }
         let r = try rLoudness.result(), y = try yLoudness.result()
         var levelBar = 0
         for (i, center) in rLoudness.centers.enumerated() {
@@ -123,6 +129,20 @@ enum ScoreComparison {
                      worstRatio: max(loudness / integratedLimit, peak / peakLimit))
     }
 
+    private static func transientCenters(_ boundaries: [Int]) -> [Int] {
+        var centers = [Int]()
+        var regular = 2400
+        for (start, end) in zip(boundaries, boundaries.dropFirst()) {
+            let before = centers.count
+            while regular < end && regular + 2400 <= boundaries.last! {
+                centers.append(regular)
+                regular += 1200
+            }
+            if centers.count == before { centers.append((start + end) / 2) }
+        }
+        return centers
+    }
+
     private static func evaluate(_ bar: inout Bar, _ stats: Accumulator, mix: Bool) {
         let r = stats.r, y = stats.y
         bar.silent = r.silent
@@ -136,7 +156,7 @@ enum ScoreComparison {
         bar.levelLU = ScoreEvents.p95(stats.levels)
         bar.check("short_db", bar.shortDB, mix ? 2 : 3)
         bar.check("long_db", bar.longDB, mix ? 2 : 3)
-        if let worst = stats.worst { bar.check("worst_100ms_db", worst, mix ? 6 : 8) }
+        bar.check("worst_100ms_db", stats.worst, mix ? 6 : 8)
         bar.check("level_lu", bar.levelLU, mix ? 1 : 1.5)
         bar.check("onset_f1", 1 - bar.onsetF1, 1 - (mix ? 0.95 : 0.93))
         bar.check("timing_ms", bar.timingMS, mix ? 10 : 15)

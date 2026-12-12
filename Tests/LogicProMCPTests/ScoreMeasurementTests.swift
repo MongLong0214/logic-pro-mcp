@@ -303,4 +303,11 @@ extension ScoreMeasurementTests {
         #expect(!bar.silent && !bar.failed.contains("silence"))
         #expect(try compare(signal(), click).bars[0].failed.contains("silence"))
     }
+
+    @Test func pickupGetsARequiredTransientObservation() throws {
+        let r = signal(delay: -6000)
+        let result = try compare(r, r, bars: [0, 1200, 48_000])
+        #expect(result.pass && !result.bars[0].silent)
+        #expect(result.bars[0].worst100msDB == 0)
+    }
 }
