@@ -420,3 +420,17 @@ extension ScoreMeasurementTests {
         }
     }
 }
+
+extension ScoreMeasurementTests {
+    @Test func terminalWindowIncludesEveryCompleteSequenceOfTwentyHops() throws {
+        for length in [47_999, 48_000] {
+            let original = signal(length)
+            var rendered = original
+            for i in 47_280..<47_760 { rendered[0][i] = (i % 2 == 0 ? 0.3 : -0.3) }
+            let result = try compare(original, rendered, bars: [0, length])
+            let bar = try #require(result.bars.first)
+            #expect((bar.worst100msDB ?? 0) > 6, "length \(length)")
+            #expect(bar.failed.contains("worst_100ms_db"), "length \(length)")
+        }
+    }
+}

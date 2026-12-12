@@ -140,7 +140,10 @@ enum ScoreComparison {
         var regular = 2400
         for (start, end) in zip(boundaries, boundaries.dropFirst()) {
             let before = centers.count
-            while regular < end && regular + 2400 <= boundaries.last! {
+            // A 100 ms window needs 20 short FFT centres, including the
+            // first hop and excluding the right edge. The final centre is
+            // one hop before that edge even if the last hop is truncated.
+            while regular < end && regular + 2400 - 240 < boundaries.last! {
                 centers.append(regular)
                 regular += 1200
             }
