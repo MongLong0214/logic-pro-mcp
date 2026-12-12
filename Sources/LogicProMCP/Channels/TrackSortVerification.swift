@@ -80,6 +80,10 @@ struct TrackSortExpectedTrack: Codable, Equatable, Sendable {
 /// the two independently read arrangement orders and the menu actuation result;
 /// keeping those seams here makes every no-live-project safety branch testable.
 enum TrackSortVerifier {
+    /// Session-only physical custody must never be reconstructed from the wire order.
+    @TaskLocal static var physicalBindings: [Int: AXTrackBinding.Binding] = [:]
+    static let layoutChangedReason = "flat_track_layout_unverified"
+
     enum OrderRead: Equatable, Sendable {
         case read([String])
         case unavailable
