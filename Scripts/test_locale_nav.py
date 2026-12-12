@@ -93,8 +93,10 @@ fixture = Path(tempfile.mkdtemp()) / "P.logicx"
 
 def fake_run(module, after_windows, touch, opened=True, probe_restored=True):
     """Run one step with fakes: `windows` answers `[before, after]` in turn; `touch` moves the project."""
-    answers = [[{"title": "main"}], after_windows]
-    module.windows = lambda _binary: answers.pop(0)
+    answers = [[{"title": "main"}]] + (after_windows if after_windows and isinstance(after_windows[0], list)
+                                       else [after_windows])
+    module.windows = lambda _binary: answers.pop(0) if len(answers) > 1 else answers[0]
+    module.sleep = lambda _s: None
 
     def runner(_cmd, **_kw):
         if touch:
@@ -112,6 +114,8 @@ case("a step that restores the windows and leaves the project alone is restored"
      good["restored"] and good["project_untouched"], good)
 left = fake_run(nav, [{"title": "main"}, {"title": "sheet"}], touch=False)
 case("a window left open is NOT restored", left["restored"] is False, left)
+late = fake_run(nav, [[{"title": "main"}, {"title": "sheet"}], [{"title": "main"}]], touch=False)
+case("a sheet that closes late, within the bounded settle, is restored", late["restored"] is True, late)
 moved = fake_run(nav, [{"title": "main"}], touch=True)
 case("a project whose modification time moved is flagged", moved["project_untouched"] is False, moved)
 case("the probe's own `restored: false` is believed", fake_run(nav, [{"title": "main"}], False, probe_restored=False)["restored"] is False)
