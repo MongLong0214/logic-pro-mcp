@@ -1358,6 +1358,57 @@ func testSagaMatchingApprovedBeforeReachesItsActualParameterMutation(_ param: St
     #expect(fixture.sliderWriteCount.value == 1)
 }
 
+@Test(arguments: [("Bass", " Bass "), ("Caf\u{e9}", "Cafe\u{301}")], [false, true])
+func testIssue862OtherStripCannotSupplyAnIndistinguishableEditor(
+    _ names: (String, String), _ hostCollapsedTitle: Bool
+) async throws {
+    let (target, other) = names
+    let fixture = LiveFixture(
+        track: 11, insert: 0, trackDisplayName: target, pluginWindowPresent: false,
+        pluginSlotNamesByTrack: [3: [0: "Compressor"], 11: [0: "Compressor"]]
+    )
+    let b = fixture.builder
+    b.setAttribute(b.element(1103), kAXDescriptionAttribute as String, "1개의 ‘\(other)’ 트랙")
+    b.setAttribute(b.element(150_003), kAXValueAttribute as String, other)
+    let wrong = matchingCompressorEditorWindow(
+        fixture: fixture, baseID: 8_620, trackName: hostCollapsedTitle ? target : other
+    )
+    b.setAttribute(fixture.app, kAXWindowsAttribute as String, [b.element(1001), wrong.window])
+
+    if !hostCollapsedTitle {
+        // Both the initial matcher and the recheck must preserve the title.
+        let plugin = "logic.stock.effect.compressor"
+        let windows = try AXLogicProElements.matchingPluginEditorWindows(
+            forTrackName: target, matchingPluginID: plugin, runtime: fixture.runtime
+        ).get()
+        #expect(windows.isEmpty)
+        if case .none = AXLogicProElements.pluginWindowMatch(
+            forTrackName: target, matchingPluginID: plugin,
+            matchingSliderDescription: "Threshold", runtime: fixture.runtime
+        ) {} else { Issue.record("A different track's editor matched") }
+        let own = try AXLogicProElements.matchingPluginEditorWindows(
+            forTrackName: other, matchingPluginID: plugin, runtime: fixture.runtime
+        ).get()
+        #expect(own.count == 1)
+    }
+
+    var params = thresholdParams(track: 11, insert: 0)
+    params["expected_track_name"] = target
+    params["expected_slot_read_status"] = "ok"
+    params["expected_plugin_identity"] = "logic.stock.effect.compressor"
+    let result = await runLive(
+        fixture: fixture, params: params, opener: AccessibilityChannel.liveNoOpPluginWindowOpener
+    )
+    let identity = try #require(result["target_identity"] as? [String: Any])
+    #expect(identity["acquired_mixer_strip_index"] as? Int == 11)
+    #expect(result["state"] as? String == "C")
+    #expect(!(try #require(result["write_attempted"] as? Bool)))
+    #expect(fixture.currentSliderValue == 51)
+    #expect(b.attributeValue(wrong.slider, kAXValueAttribute as String) as? Double == 51)
+    #expect(!fixture.axActions.value.contains { $0.element == b.elementID(wrong.slider) })
+    #expect(fixture.sliderWriteCount.value == 0)
+}
+
 @Test func testThresholdPercentAliasKeepsRawHalfPercentAndReportsRoundedDisplay() async {
     let fixture = LiveFixture(sliderDisplayRoundsDown: true)
     let obj = await runLive(fixture: fixture, params: thresholdParams(value: "0.5", unit: "percent"))

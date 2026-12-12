@@ -656,7 +656,6 @@ extension AXLogicProElements {
         requiringMatchingSlider: Bool = true,
         runtime: Runtime = .production
     ) -> PluginWindowMatch {
-        let target = trackName.trimmingCharacters(in: .whitespacesAndNewlines)
         var match: AXUIElement?
         var mismatchedObservedNames: [String] = []
         var foundMismatchedCandidate = false
@@ -668,7 +667,7 @@ extension AXLogicProElements {
             return .unreadable(error)
         }
         for candidate in candidates {
-            guard candidate.title == target else { continue }
+            guard candidate.title.utf8.elementsEqual(trackName.utf8) else { continue }
             let headerEvidence: PluginWindowHeaderStaticTextEvidence
             switch pluginWindowHeaderStaticTextValues(in: candidate, runtime: runtime.ax) {
             case let .success(observed):
@@ -682,7 +681,7 @@ extension AXLogicProElements {
                 containPluginID: pluginID,
                 matchingObservedPluginName: matchingObservedPluginName,
                 excludingTrackName: candidate.title,
-                callerTrackName: target
+                callerTrackName: trackName
             )
             if !headerMatchesPlugin, let error = headerEvidence.firstReadFailure {
                 return .unreadable(error)
@@ -760,7 +759,6 @@ extension AXLogicProElements {
         matchingObservedPluginName: String? = nil,
         runtime: Runtime = .production
     ) -> Result<[AXUIElement], AXHelpers.AXStatusError> {
-        let target = trackName.trimmingCharacters(in: .whitespacesAndNewlines)
         let candidates: [PluginEditorWindowCandidate]
         switch pluginEditorWindowCandidates(runtime: runtime) {
         case let .success(observed):
@@ -769,7 +767,7 @@ extension AXLogicProElements {
             return .failure(error)
         }
         var matches: [AXUIElement] = []
-        for candidate in candidates where candidate.title == target {
+        for candidate in candidates where candidate.title.utf8.elementsEqual(trackName.utf8) {
             let headerEvidence: PluginWindowHeaderStaticTextEvidence
             switch pluginWindowHeaderStaticTextValues(in: candidate, runtime: runtime.ax) {
             case let .success(observed):
@@ -783,7 +781,7 @@ extension AXLogicProElements {
                 containPluginID: pluginID,
                 matchingObservedPluginName: matchingObservedPluginName,
                 excludingTrackName: candidate.title,
-                callerTrackName: target
+                callerTrackName: trackName
             ) {
                 matches.append(candidate.element)
             } else if let error = headerEvidence.firstReadFailure {
@@ -834,7 +832,10 @@ extension AXLogicProElements {
             // Noise Gate window as Compressor merely because both have a
             // Threshold slider. Keep both values here: the caller-resolved
             // track name is a second defense if Logic normalizes AXTitle.
-            guard observedName != title, observedName != target else { return false }
+            // Header text is trimmed by its reader. Exclude even a normalized
+            // spelling of the track here. Only raw titles can authorize reuse.
+            guard observedName != title.trimmingCharacters(in: .whitespacesAndNewlines),
+                  observedName != target.trimmingCharacters(in: .whitespacesAndNewlines) else { return false }
             if let expectedObservedName {
                 return observedName.trimmingCharacters(in: .whitespacesAndNewlines)
                     == expectedObservedName
@@ -989,7 +990,7 @@ extension AXLogicProElements {
             }
             candidates.append(PluginEditorWindowCandidate(
                 element: window,
-                title: (title ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
+                title: title ?? "",
                 directChildren: directChildren
             ))
         }

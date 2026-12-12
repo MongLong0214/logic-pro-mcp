@@ -3205,6 +3205,13 @@ extension AccessibilityChannel {
             "strip_binding_source": "ax_unique_track_and_strip_name",
         ]) { _, observed in observed }
 
+        guard !target.ambiguousEditorTitle else {
+            return .error(windowIdentityUnresolvedStateC(
+                operation, identity,
+                "another track or strip could produce the same normalized editor title"
+            ))
+        }
+
         // Step 6 — track verified select. Drive the AX-native selection ladder,
         // then confirm the target header reads back as selected (a write that the
         // AX API accepted vacuously must not be trusted — v3.0.9 lesson).
