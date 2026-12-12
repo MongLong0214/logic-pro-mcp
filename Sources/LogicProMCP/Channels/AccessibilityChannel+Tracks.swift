@@ -2301,7 +2301,30 @@ extension AccessibilityChannel {
 
         let posts = KeyPostCounter()
         let countingKeys = posts.counting(keyRuntime)
-        let selectionWrites = KeyPostCounter()
+        // The two exclusive-selection confirms can both write. Keep the selection
+        // from before the first one, including each disarm and arm in arm_only.
+        var restoreSelection: (() -> Bool)?
+        func captureSelection() {
+            guard restoreSelection == nil else { return }
+            let headers = AXLogicProElements.allTrackHeaders(runtime: runtime)
+            let prior = headers.map { AXValueExtractors.extractSelectedState($0, runtime: runtime.ax) }
+            restoreSelection = {
+                guard !headers.isEmpty, prior.allSatisfy({ $0 != nil }),
+                      AXLogicProElements.allTrackHeaders(runtime: runtime).elementsEqual(headers, by: { CFEqual($0, $1) })
+                else { return false }
+                if headers.map({ AXValueExtractors.extractSelectedState($0, runtime: runtime.ax) }) == prior {
+                    return true
+                }
+                let selected = prior.indices.filter { prior[$0] == true }
+                if selected.count == 1, let original = selected.first {
+                    // The Mixer setter can move selection even when the rail acknowledges a no-op.
+                    return confirmExclusiveSelection(index: original, runtime: runtime, heldHeader: headers[original])
+                }
+                guard let rail = AXLogicProElements.getTrackHeaders(runtime: runtime) else { return false }
+                return restoreTrackSelection(headers: headers, priorSelection: prior,
+                    selectedHeaders: selected.map { headers[$0] }, trackHeaders: rail, runtime: runtime)
+            }
+        }
         var lastKeyPosting: KeyCommandInputSource.Posting?
         func ladder(includePress: Bool) -> [TrackToggleRung] {
             trackToggleLadder(
@@ -2315,7 +2338,7 @@ extension AccessibilityChannel {
                 processRuntime: processRuntime,
                 environment: environment,
                 includePress: includePress,
-                onSelectionWrite: { selectionWrites.increment() },
+                onSelectionWrite: captureSelection,
                 onKeyPosting: { lastKeyPosting = $0 }
             )
         }
@@ -2334,7 +2357,7 @@ extension AccessibilityChannel {
         // before the focus was read, and the control must still lie in the track's row. No
         // selection write and no key post may have been made in this call.
         if pressIsInert, case .refused(let refusal) = outcome, posts.count == 0,
-           selectionWrites.count == 0, refusal.error != .unsafeFocusForSyntheticKey,
+           restoreSelection == nil, refusal.error != .unsafeFocusForSyntheticKey,
            textEditorFocusedRefusal(runtime: runtime) == nil,
            !AXLogicProElements.dialogPresent(runtime: runtime),
            AXLogicProElements.findTrackHeader(at: index, runtime: runtime).map({
@@ -2351,6 +2374,9 @@ extension AccessibilityChannel {
                 outcome = pressOnly
             }
         }
+
+        // Restore before handling any outcome, including a refused or exhausted key.
+        let selectionRestored = restoreSelection?() ?? true
 
         // A key posted after a press whose whole poll window passed without a change is the
         // observation that the press does nothing here. The ladder reads the value before every
@@ -2437,6 +2463,11 @@ extension AccessibilityChannel {
                         ])) { _, new in new }
                     ))
                 }
+            }
+            guard selectionRestored else {
+                return .success(HonestContract.encodeStateB(reason: .readbackMismatch, extras: baseExtras.merging([
+                    "action": action, "observed": desired, "selection_restored": false, "write_attempted": true
+                ].merging(restoreFailedExtras(lastKeyPosting)) { _, new in new }) { _, new in new }))
             }
             // IME-02: a landed toggle whose key left the input source changed says so.
             return .success(HonestContract.encodeStateA(extras: baseExtras.merging([

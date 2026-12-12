@@ -325,6 +325,87 @@ struct CoordFreeTrackToggleTests {
         #expect(!boolValue(f, f.solo[0])!)
     }
 
+    private func selectingChannel(
+        _ fixture: ToggleFixture, keys: KeyMouseRecorder, ignoreRestore: Bool = false
+    ) -> AccessibilityChannel {
+        let builder = fixture.builder, headers = fixture.headers
+        return makeChannel(fixture, keyRuntime: keys.runtime(), setAttribute: { element, attribute, value in
+            if attribute == kAXSelectedChildrenAttribute as String, let rows = value as? [AXUIElement] {
+                if ignoreRestore && !keys.keyEvents.isEmpty { return true }
+                for header in headers {
+                    builder.setAttribute(header, kAXSelectedAttribute as String, rows.contains { CFEqual(header, $0) })
+                }
+                return true
+            }
+            builder.setAttribute(element, attribute, value)
+            return true
+        })
+    }
+
+    private func selectedRows(_ fixture: ToggleFixture) -> [Int] {
+        fixture.headers.indices.filter {
+            fixture.builder.attributeValue(fixture.headers[$0], kAXSelectedAttribute as String) as? Bool == true
+        }
+    }
+
+    @Test(arguments: ["mute", "solo", "arm"], [true, false])
+    func keyboardToggleRestoresSelection(_ command: String, lands: Bool) async throws {
+        let f = makeToggleFixture(trackCount: 3, selected: [2])
+        let keys = KeyMouseRecorder()
+        let target = command == "mute" ? f.mute[0] : command == "solo" ? f.solo[0] : f.arm[0]
+        let post = {
+            #expect(selectedRows(f) == [0])
+            if lands { f.builder.setAttribute(target, kAXValueAttribute as String, 1) }
+        }
+        keys.onKeyEvent = { _ in post() }
+        keys.onFlaggedKey = { _, _ in post() }
+        let channel = selectingChannel(f, keys: keys)
+        let result = await channel.execute(operation: "track.set_\(command)", params: ["index": "0", "enabled": "true"])
+        #expect(!keys.keyEvents.isEmpty || !keys.flaggedKeyEvents.isEmpty)
+        #expect(selectedRows(f) == [2])
+        let value = try #require(boolValue(f, target))
+        if lands {
+            #expect(value)
+            #expect(object(result.message)?["state"] as? String == "A")
+        } else {
+            #expect(!value)
+            #expect(!result.isSuccess)
+        }
+    }
+
+    @Test func ignoredSelectionRestoreCannotVerifyToggle() async throws {
+        let f = makeToggleFixture(trackCount: 3, selected: [2])
+        let keys = KeyMouseRecorder()
+        keys.onKeyEvent = { _ in f.builder.setAttribute(f.mute[0], kAXValueAttribute as String, 1) }
+        let channel = selectingChannel(f, keys: keys, ignoreRestore: true)
+        let result = await channel.execute(operation: "track.set_mute", params: ["index": "0", "enabled": "true"])
+        #expect(keys.keyEvents.count == 1)
+        #expect(selectedRows(f) == [0])
+        #expect(object(result.message)?["state"] as? String == "B")
+    }
+
+    @Test func armOnlyRestoresSelectionAcrossDisarmAndArm() async throws {
+        let f = makeToggleFixture(trackCount: 3, selected: [2])
+        f.builder.setAttribute(f.arm[1], kAXValueAttribute as String, 1)
+        let keys = KeyMouseRecorder()
+        var targets: [[Int]] = []
+        keys.onFlaggedKey = { _, _ in
+            let selected = selectedRows(f)
+            targets.append(selected)
+            for index in selected {
+                f.builder.setAttribute(f.arm[index], kAXValueAttribute as String, index == 0 ? 1 : 0)
+            }
+        }
+        let router = ChannelRouter()
+        await router.register(selectingChannel(f, keys: keys))
+        let result = await TrackDispatcher.handle(
+            command: "arm_only", params: ["index": .int(0)], router: router, cache: StateCache(),
+            liveTrackArms: { (0..<3).map { .init(name: "Track \($0 + 1)", isArmed: $0 == 1) } })
+        #expect(object(sharedToolText(result))?["state"] as? String == "A")
+        #expect(targets == [[1], [0]])
+        #expect(selectedRows(f) == [2])
+    }
+
     // MARK: - Mute: select + key 'm'
 
     @Test("mute: AXPress no-ops, exclusive-select + key 'm' flips → State A keyboard-mute, ZERO mouse")
