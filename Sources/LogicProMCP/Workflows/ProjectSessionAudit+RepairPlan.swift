@@ -545,6 +545,14 @@ extension ProjectSessionAudit {
                 || sort.inverseCriterion.measuredLabel(for: locale) == nil {
                 blocked.insert("sort_locale_measurement_unavailable")
             }
+            // A partial inventory can already disprove the sort adapter's prerequisites.
+            // Surface every known blocker even when a complete recapture is also required.
+            if capture.tracks.contains(where: { $0.isStackHeader == true }) {
+                blocked.insert("sort_requires_flat_tracks")
+            }
+            if Set(capture.tracks.map(\.name)).count != capture.tracks.count {
+                blocked.insert("sort_requires_unique_names")
+            }
             if tracks.coverage != .complete { blocked.insert("track_population_incomplete") }
             if originalOrder.count != tracks.rows.count || Set(originalOrder).count != originalOrder.count {
                 blocked.insert("sort_track_references_unavailable")
