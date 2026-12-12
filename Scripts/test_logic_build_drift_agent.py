@@ -371,6 +371,36 @@ case("a successful create without a matching PR readback is not publication",
      work.get("unpublished") and "confirm" in results[-1], results)
 
 
+for stage in ("lfs", "push", "readback"):
+    spy = Spy()
+    fake = FakeRun()
+
+    def transport(argv, **kwargs):
+        if argv[0] == "git" and ("push" in argv or "ls-remote" in argv):
+            operation = "lfs" if "lfs" in argv else "push" if "push" in argv else "readback"
+            if operation == stage:
+                return subprocess.CompletedProcess(argv, 128, "", "transport interrupted")
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        return fake(argv, **kwargs)
+
+    def failed_upload(work, out):
+        # Reuse the publication steps only. Never contact a remote or invoke a live gate.
+        work.update(logged=[passed(loc) for loc in agent.LOCALES], steps=[dict(step="push", cwd=str(REPO_ROOT))])
+        agent.subprocess.run = transport
+        try:
+            return agent.run_plan(work, out)
+        finally:
+            agent.subprocess.run = real_run
+
+    rc = agent.agent(DECLARED, ("13.0.1", "7900"), out=lambda _l: None, runner=failed_upload, poster=spy.poster)
+    message = spy.posted[0][0][-1].splitlines()
+    failure = json.loads(message[-1].split(" ", 2)[2])
+    case(f"{stage} failure preserves all locale lines and diagnoses the failed publication stage in Buzz",
+         rc == 1 and "all 10 locales PASS" in message[0] and "unpublished" in message[0].lower()
+         and message[1:-1] == [passed(loc) for loc in agent.LOCALES] and message[-1].startswith("RESULT: FAIL ")
+         and failure.get("failed_step") == stage and "transport interrupted" in failure.get("reason", ""), message)
+
+
 class Unpublished(Spy):
     def runner(self, work, out):
         work["unpublished"] = True
@@ -401,7 +431,7 @@ with tempfile.TemporaryDirectory() as tmp:
     docs = Path(tree, "docs")
     (docs / "locale").mkdir(parents=True)
     (docs / "observations/evidence").mkdir(parents=True)
-    plan = {"steps": [{"id": "setup", "surface": "system.midi", "open": [{"identifier": "openSetup:"}]}]}
+    plan = {"steps": [{"id": "setup", "surface": "system.midi", "open": [{"identifier": "openSetup:"}, {"label": "derived-0"}]}]}
     policy = Path(tree, "Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift")
     policy.parent.mkdir(parents=True)
     policy.write_text('static let currentLogicVersion = "13.0.1"\nstatic let currentLogicBuild = "7900"\n')
@@ -422,7 +452,10 @@ with tempfile.TemporaryDirectory() as tmp:
                               for n in range(8)})
     projection["labels"].update({f"derived-{n}": {"match": "exact", "coverage": {l: "derived" for l in agent.LOCALES}}
                                  for n in range(2)})
+    projection["labels"]["derived-0"]["canonical"] = "Setup"
     (docs / "locale/ui-labels.json").write_text(json.dumps(projection), encoding="utf-8")
+    g("add", "docs/locale/ui-labels.json")
+    g("commit", "-qm", "capture-time projection")
     (docs / "locale/holds.json").write_text('{"schema":1,"holds":{}}', encoding="utf-8")
     commits = []
     for i, gate in enumerate(gates):
@@ -707,6 +740,15 @@ with tempfile.TemporaryDirectory() as tmp:
     last_log.write_text(no_rows, encoding="utf-8")
     case("no resolved step still preserves an honest HOLD without a surface record",
          agent.checked_result(work, last, fresh=True) == no_rows)
+    projection["labels"]["derived-0"]["variants"] = ["Read 0"]
+    (docs / "locale/ui-labels.json").write_text(json.dumps(projection), encoding="utf-8")
+    previous = g("rev-parse", "HEAD")
+    g("commit", "--amend", "-qam", "learn a resolvable translation after navigation")
+    learned = no_rows.replace(previous, g("rev-parse", "HEAD"))
+    last_log.write_text(learned, encoding="utf-8")
+    case("the capture-time HOLD survives a newly resolvable translation at both gate and publication",
+         agent.census_evidence.open_spec(action, source, projection)[0] is not None
+         and agent.checked_result(work, last, fresh=True) == agent.checked_result(work, last) == learned)
     g("checkout", "-q", work["branch"])
 
     # No citable evidence: preserve the worktree for diagnosis.

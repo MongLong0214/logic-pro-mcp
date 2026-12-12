@@ -260,6 +260,9 @@ class Campaign:
                     self.step("branch", f"git checkout -B {shlex.quote(self.branch)}")
                 self.step("switch", f"Scripts/observations/locale-switch.sh {loc}")
                 self.step("census", f"{py} Scripts/observations/label-census.py run {loc} --write --confirm")
+            # Regeneration may teach the policy a menu title that was missing when
+            # the live probe ran. Keep the same inputs for the independent replay.
+            navigation_labels = self.projection() if self.navigate and not self.dry_run else None
             if self.navigate:
                 self.step("navigate", f"{py} Scripts/observations/nav-census.py {loc} --write --confirm", ok=(0, 10))
             self.step("prune", f"{py} Scripts/observations/census_pack.py prune --repoint")
@@ -281,7 +284,7 @@ class Campaign:
                                  + shlex.quote(f"{self.locale} re-read on the declared Logic: readings "
                                                f"measured or held by locale_campaign.py"))
             self.step("checks", "Scripts/observations/locale-checks.sh")
-            self.gather()
+            self.gather(navigation_labels)
             self.step("commit", self.commit_command())
             if not self.dry_run:
                 self.facts["commit"] = self.head()
@@ -340,16 +343,18 @@ class Campaign:
         with open(os.path.join(self.repo, "Scripts/observations/nav-plan.json"), encoding="utf-8") as plan:
             return check_pair(readings, self.locale, self.facts["logic"], json.load(plan), labels)
 
-    def gather(self):
-        """What the run says about itself: this locale's cell counts and the readings it held."""
+    def projection(self):
+        with open(os.path.join(self.repo, "docs", "locale", "ui-labels.json"), encoding="utf-8") as labels:
+            return json.load(labels, object_pairs_hook=locale_holds.unique_keys)
+
+    def gather(self, navigation_labels):
+        """Report the final coverage and the readings the original navigation actually made."""
         if self.dry_run:
             return
         try:
-            with open(os.path.join(self.repo, "docs", "locale", "ui-labels.json"), encoding="utf-8") as labels:
-                projection = json.load(labels, object_pairs_hook=locale_holds.unique_keys)
-                self.facts.update(summary(self.locale, projection, locale_holds.load(self.repo)))
+            self.facts.update(summary(self.locale, self.projection(), locale_holds.load(self.repo)))
             if self.navigate:
-                self.facts["navigation_gaps"] = self.navigation(projection)
+                self.facts["navigation_gaps"] = self.navigation(navigation_labels)
         except (OSError, ValueError, KeyError, TypeError) as error:
             raise Refusal("report", f"cannot verify the campaign result: {error}") from error
 

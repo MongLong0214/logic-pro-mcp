@@ -240,7 +240,9 @@ def agent(declared, installed_now, dry_run=False, repo=REPO, out=print, runner=N
     finally:
         lock.release(pid=os.getpid())
     logic = f"{installed_now[0]} ({installed_now[1]})"
-    argv, env = buzz_command(f"Logic {logic} drift on {work['branch']}: {verdict(results, logic)}\n" + "\n".join(results))
+    status = "UNPUBLISHED — " if work.get("unpublished") else ""
+    argv, env = buzz_command(f"Logic {logic} drift on {work['branch']}: {status}{verdict(results, logic)}\n"
+                             + "\n".join(results))
     (poster or (lambda a, e: subprocess.run(a, env=dict(os.environ, **e))))(argv, env)
     # Not published (push or pull request failed) is a failed run, whatever the RESULT lines say.
     return 1 if work.get("unpublished") else 0
@@ -432,8 +434,10 @@ def committed_readings(tree, data, fresh):
         if any(h != census["host"] for h in hosts.get(kind, [])):
             return False
         readings[kind] = census
+    # The gate starts clean and makes exactly one commit. Its verified parent
+    # has the menu vocabulary at navigation time, before any new translations.
     gaps = campaign.check_pair(readings, locale, facts["logic"],
-                               read("Scripts/observations/nav-plan.json", "HEAD"), latest)
+                               read("Scripts/observations/nav-plan.json", "HEAD"), read(labels, commit + "^"))
     if gaps != data["navigation_gaps"]:
         return False
     return subprocess.run(["git", "-C", tree, "diff", "--quiet", commit, "--", *paths.splitlines(), *evidence],
@@ -602,15 +606,16 @@ def open_pr(step, results, head):
 
 def run_plan(work, out):
     """Execute the plan; return each campaign's RESULT line (a FAIL line stands in for one that left none)."""
+    results = list(work.get("logged") or [])
     try:
-        return _run_plan(work, out)
+        _run_plan(work, out, results)
     except (OSError, GitError, ValueError) as error:
         work["unpublished"] = True
-        return [campaign.result_line("FAIL", {"failed_step": "drift", "reason": str(error)})]
+        results.append(campaign.result_line("FAIL", {"failed_step": "drift", "reason": str(error)}))
+    return results
 
 
-def _run_plan(work, out):
-    results = list(work.get("logged") or [])
+def _run_plan(work, out, results):
     gates = work.get("gates") or [s for s in work["steps"] if "gate" in s]
     checked_head = None
     if work.get("gates") and any("gate" in s for s in work["steps"]):
@@ -647,7 +652,7 @@ def _run_plan(work, out):
                 if git_out("-C", tree, "status", "--porcelain"):
                     raise ValueError("publication worktree has uncommitted changes")
                 if gates:
-                    results = [checked_result(work, s) for s in gates]
+                    results[:] = [checked_result(work, s) for s in gates]
                     if any(line.startswith("RESULT: FAIL ") for line in results):
                         work["unpublished"] = True
                         break
@@ -673,19 +678,26 @@ def _run_plan(work, out):
                 work["unpublished"] = True
                 results.append(campaign.result_line("FAIL", {"failed_step": step["step"], "reason": "HEAD changed"}))
                 break
-        if step["step"] == "pr":
-            why = open_pr(step, results, checked_head)
-            if why:
+            stage = step["step"]
+            try:
+                if stage == "pr":
+                    why = open_pr(step, results, checked_head)
+                    if why:
+                        raise GitError(why)
+                else:
+                    # Never resolve a symbolic name again after preflight, even if LFS takes hours.
+                    ref = f"refs/heads/{work['branch']}"
+                    stage = "lfs"
+                    git_out("-C", tree, "lfs", "push", "origin", checked_head)
+                    stage = "push"
+                    git_out("-C", tree, "push", "origin", f"{checked_head}:{ref}")
+                    stage = "readback"
+                    if remote_head(tree, work["branch"]) != checked_head:
+                        raise GitError(f"{ref} does not point to the checked commit after push")
+            except (OSError, GitError, ValueError) as error:
                 work["unpublished"] = True
-                results.append('RESULT: FAIL {"failed_step":"pr","reason":%s}' % json.dumps(why))
-            continue
-        if step["step"] == "push":
-            # Never resolve a symbolic name again after preflight, even if LFS takes hours.
-            ref = f"refs/heads/{work['branch']}"
-            git_out("-C", tree, "lfs", "push", "origin", checked_head)
-            git_out("-C", tree, "push", "origin", f"{checked_head}:{ref}")
-            if remote_head(tree, work["branch"]) != checked_head:
-                raise GitError(f"{ref} does not point to the checked commit after push")
+                results.append(campaign.result_line("FAIL", {"failed_step": stage, "reason": str(error)}))
+                break
             continue
         done = subprocess.run(step["run"], shell=True, cwd=step.get("cwd"), capture_output=True, text=True)
         if step["step"] == "declare" and done.returncode == 0:
@@ -704,4 +716,3 @@ def _run_plan(work, out):
             if step["step"] in ("fetch", "worktree", "bump", "canon", "declare"):
                 work["unpublished"] = True
                 break
-    return results

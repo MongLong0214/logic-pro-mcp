@@ -298,7 +298,7 @@ for broken in (None, '{"schema":1,"holds":{"ko_KR":{}}}', '{"schema":1,"holds":{
          refused and (ledger_path.read_text(encoding="utf-8") if ledger_path.exists() else None) == broken, broken)
 
 # Navigated campaigns reread both filed censuses. One unresolved step is a HOLD even without cell gaps.
-for second in ("missing", "read", "relaunched"):
+for second in ("missing", "learned", "read", "relaunched"):
     root, log, plan = fixture()
     host = dict(version="98.7", build="65432", locale="ko-KR", process="a" * 64)
     source = dict(host=host, kind="navigation-free", census=[
@@ -307,11 +307,21 @@ for second in ("missing", "read", "relaunched"):
     steps = [dict(id="one", surface="s", open=[{"shortcut": {"char": "A", "mods": 0}}]),
              dict(id="two", surface="s", open=[{"identifier": "missing"}] if second == "missing"
                   else [{"shortcut": {"char": "B", "mods": 0}}])]
+    if second == "learned":
+        steps[1]["open"] = [{"label": "setup"}]
+        source["census"][1]["path"] = "AXMenuBar/AXMenuItem[설정]"
+        projection_path = root / "docs/locale/ui-labels.json"
+        projection = json.loads(projection_path.read_text(encoding="utf-8"))
+        projection["labels"] = {"setup": {"canonical": "Setup", "variants": []}}
+        projection_path.write_text(json.dumps(projection), encoding="utf-8")
+        subprocess.run(["git", "add", "docs"], cwd=root, check=True)
+        projection["labels"]["setup"]["variants"].append("설정")
+        plan["regenerate"] += f" && printf '%s' '{json.dumps(projection)}' > docs/locale/ui-labels.json"
     nav = dict(host=host, kind="navigation", steps=[], census=[])
     for step in steps:
         target, _ = engine.census_evidence.open_spec(step, source, {})
         report = dict(id=step["id"], surface="s", plan=step, target=target)
-        if second == "missing" and step["id"] == "two":
+        if target is None:
             nav["steps"].append(dict(report, rows=0, status="UNRESOLVED"))
         else:
             nav["steps"].append(dict(report, rows=1, status="OPENED", restored=True, project_untouched=True))
@@ -326,17 +336,22 @@ for second in ("missing", "read", "relaunched"):
     for doc in (source, nav):
         path = f"docs/observations/evidence/day-ko-KR-{doc['kind']}.census.jsonl"
         plan["navigate"] += f" && printf '%s' '{engine.census_evidence.dumps(doc)}' > {path}"
-    if second == "missing":
+    if second in ("missing", "learned"):
         plan["navigate"] += " && exit 10"
     previous = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
-    if second == "read":
+    if second in ("read", "learned"):
         plan["commit"] += " && git add docs && git -c user.name=test -c user.email=t@t commit -qm readings"
     result, facts, _l, _last = run(engine, root, plan, navigate=True, push=False)
     if second == "read":
         case("a substituted navigation with a real new commit never claims live evidence",
              result == "PASS" and facts.get("commit") != previous and facts["mode"] == "substituted", facts)
+    if second == "learned":
+        after = json.loads(projection_path.read_text(encoding="utf-8"))
+        case("a newly resolvable label stays committed and its unmeasured opener stays on HOLD",
+             facts.get("commit") != previous and facts.get("navigation_gaps") == ["two"]
+             and engine.census_evidence.open_spec(steps[1], source, after)[0] is not None, facts)
     case(f"navigation with second step {second} gives an honest verdict",
-         {"read": "PASS", "missing": "HOLD", "relaunched": "FAIL"}[second] == result
+         {"read": "PASS", "missing": "HOLD", "learned": "HOLD", "relaunched": "FAIL"}[second] == result
          and ("commit" in logged(log)) == (second != "relaunched"), (result, facts))
 
 # ---- --no-push --------------------------------------------------------------------------------------
