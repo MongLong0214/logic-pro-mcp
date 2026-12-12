@@ -885,6 +885,18 @@ def isolation_cases():
     previous = g(root, "rev-parse", "HEAD")
     plan["census"] += " && echo measured > docs/new.txt"
     plan["commit"] = "git add docs && git -c user.name=T -c user.email=t@t commit -qm measured"
+    # The same branch must remain usable when preflight fails after the
+    # private commit. Preserve the evidence for diagnosis in the test log.
+    inspected = log.parent / "preflighted"
+    failed = dict(plan, preflight=f"git rev-parse HEAD > '{inspected}' && false")
+    result, facts, _, _ = run(engine, root, failed, branch="measured", push=False)
+    candidate = inspected.read_text().strip()
+    case("drift preflight failure never leaves a parent without a verified gate",
+         result == "FAIL" and facts.get("failed_step") == "preflight"
+         and candidate != previous and g(root, "rev-parse", candidate + "^") == previous
+         and g(root, "show", candidate + ":docs/new.txt") == "measured"
+         and g(root, "rev-parse", "HEAD") == previous and not porcelain(root)
+         and not (root / "docs/new.txt").exists(), facts)
     result, facts, _, _ = run(engine, root, plan, branch="measured", push=False)
     case("a checked campaign fast-forwards exactly its own branch",
          result == "PASS" and g(root, "branch", "--show-current") == "measured"

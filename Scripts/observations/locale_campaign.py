@@ -487,10 +487,14 @@ class Campaign:
                 self.step("switch", f"Scripts/observations/locale-switch.sh {shlex.quote(self.locale)}")
             with self.writing():
                 commit = self.measure()
+                # The drift agent can retain only verified edges. A refused
+                # preflight must not add an unowned parent to its next retry.
+                if not self.push:
+                    self.preflight(commit)
             self.adopt(commit)
-            self.preflight(commit)
             self.facts["pushed"] = False
             if self.push:
+                self.preflight(commit)
                 self.publish(commit, self.start_ref if "push" not in self.plan and not self.dry_run else None)
         except Refusal as refusal:
             self.facts.update(reason=refusal.reason, failed_step=refusal.step, pushed=self.facts.get("pushed", False))
