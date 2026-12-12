@@ -13,9 +13,9 @@
     "locale": "ko-KR",
     "os": "macOS 26.3 (25D125)"
   },
-  "subject": "Comparing a Flex Pitch editor inspection with a separate pitch-data conversion",
-  "question": "Does the editor expose note identities in a prepared monophonic audio region for which Logic can derive pitched MIDI events?",
-  "verdict": "partial",
+  "subject": "Flex Pitch editor child readings and separate Event List observations",
+  "question": "What did two bounded editor walks expose and did they identify individual Flex Pitch notes?",
+  "verdict": "inconclusive",
   "supersedes": null,
   "depends": [
     "Scripts/livekit/probe_305_flex_pitch_editor.py"
@@ -26,14 +26,13 @@
   "reverify": {
     "kind": "script",
     "command": "python3 Scripts/livekit/probe_305_flex_pitch_editor.py <copy.logicx> <region-name>",
-    "expected": "Read the same source and editor regions twice and compare Flex controls, roles, attribute names and explicit child statuses. Check any claimed note identities independently. The script does not perform a conversion.",
-    "cost": "Read-only on an already prepared disposable four-track copy with the first audio track and its only audio region selected. Use a separate, active Audio Track Editor. Preparing the source, enabling Flex and making a temporary MIDI track change the project. Discard the copy unsaved."
+    "expected": "Require both regions to be selected and their track labels, names and position text to agree. Compare references, roles, attributes and child statuses at each editor path across two walks. Inspect the direct child roles. Cross-window identity remains unproven. A new fixture may have different counts.",
+    "cost": "Read-only on a prepared disposable four-track Korean project with the audio region on the first track selected in Arrange and in the active, separate Audio Track Editor. Enable Flex Pitch before measurement. Discard the copy without saving."
   },
-  "method": "Imported a three-second mono PCM sample. Verified the selected audio region and its parent on track one and in a separate editor on the same document. Enabled Flex for that track and changed the initial polyphonic time algorithm to pitch mode. Compared two bounded editor walks before creating a temporary MIDI track from the pitch data. Closed the editor, checked that the new MIDI region was selected, then compared two event-level reads with the matching displayed path. Closed the disposable project without saving.",
+  "method": "Imported a three-second mono PCM sample onto track one. Enabled Flex and switched to pitch mode. Recorded a selected Arrange region and a separate editor item with matching track and region labels on the same project. Compared aggregate counts from two editor walks. After invoking pitch-data conversion, the track count increased by one. Closed the editor and recorded two Event List reads. The displayed path matched the selected MIDI region name. Closed the disposable project without saving.",
   "observations": [
     {
       "selected_track": 1,
-      "region_bound_in_both_windows": true,
       "mode_read_twice": true,
       "flex_view_value": 1,
       "editor_elements_including_window": 100,
@@ -42,7 +41,9 @@
         "-25212": 40
       },
       "walk_limits_hit": false,
-      "source_child_roles": [
+      "region_labels_agree": true,
+      "region_identity_proven": false,
+      "editor_region_child_roles": [
         "AXTextField",
         "AXHandle",
         "AXHandle",
@@ -53,21 +54,22 @@
       "before_tracks": 4,
       "after_tracks": 5,
       "new_selected_midi_region": true,
-      "stable_derived_rows": 3,
       "displayed_note_names": [
         "A2",
         "E3",
         "B2"
-      ]
+      ],
+      "repeated_displayed_rows": 3,
+      "event_list_owner_proven": false
     }
   ],
-  "conclusion": "The pitch-data conversion produced three repeatable note rows. The original region exposed a text field and three handles directly. Neither editor reading supplied a validated pitch-note identifier or an analysis-generation identifier.",
+  "conclusion": "Each editor walk counted 100 elements. The editor item exposed a text field and three handles directly. Neither walk established a pitch-note identifier or an analysis generation. Two later Event List reads showed the same three rows. Their owner remains unknown.",
   "limits": [
-    "The positive control is a subsequent conversion. It does not timestamp completion at the earlier editor reads or prove that all notes are represented. No completion flag was identified.",
-    "The bounded child walk recorded attribute names. It did not traverse every possible relationship, parameterized attribute or other presentation. A missing child value is not an empty-array witness.",
-    "Displayed MIDI positions and pitch names are separate observations. They are not direct pitch, timing, gain or vibrato measurements on the source notes. No edit or public command is qualified."
+    "The historical walks retained aggregate counts. They do not establish per-element stability, editor selection or cross-window region identity.",
+    "Matching displayed names cannot bind Event List rows to the new track or the audio source. The sample digest identifies the original input but does not reproduce it. The passive script does not repeat conversion.",
+    "The bounded child walk did not cover all relationships or parameterized attributes. A missing value differs from an empty child array. Analysis completion, note editing and public readback remain unverified."
   ],
   "canon_not_applicable": {
-    "reason": "Runtime hierarchy, child status counts and the displayed notes generated from a particular signal depend on the loaded project and its analysis."
+    "reason": "Runtime hierarchy, child status counts and displayed Event List rows depend on the loaded project."
   }
 }

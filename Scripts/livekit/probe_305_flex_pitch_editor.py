@@ -14,6 +14,10 @@ import urllib.parse
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "verify"))
 from live import cfbridge as cb
+from logic_live_ax import matches
+
+FILE_SCHEME = "file"
+Node = collections.namedtuple("Node", "item role status children attributes")
 
 
 def require(ok, reason):
@@ -29,7 +33,7 @@ def only(items, label):
 
 def project_url(text, path):
     parsed = urllib.parse.urlsplit(text or "")
-    return (parsed.scheme == "file" and parsed.netloc in ("", "localhost") and not parsed.query
+    return (parsed.scheme == FILE_SCHEME and parsed.netloc in ("", "localhost") and not parsed.query
             and not parsed.fragment and urllib.parse.unquote(parsed.path).rstrip("/") == str(path))
 
 
@@ -39,6 +43,17 @@ def children_result(result):
         return result["elements"]
     require(result["status"] in cb.AX_ANSWERS, "Unresolved AXChildren error")
     return None
+
+
+def attribute_names(ax, element):
+    read = ax.ax.AXUIElementCopyAttributeNames
+    read.argtypes = (ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))
+    ref = ctypes.c_void_p()
+    require(read(element, ctypes.byref(ref)) == 0 and ref.value, "Missing attribute names")
+    try:
+        return sorted(cb.to_python(ref.value))
+    finally:
+        ax.cf.CFRelease(ref)
 
 
 def observe(ax, project, region_name):
@@ -52,20 +67,11 @@ def observe(ax, project, region_name):
         require(kind and kind not in ("AXSheet", "AXDialog"), "Dialog or missing role")
         return kind
 
-    def attribute_names(element):
-        read = ax.ax.AXUIElementCopyAttributeNames
-        read.argtypes = (ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))
-        ref = ctypes.c_void_p()
-        require(read(element, ctypes.byref(ref)) == 0 and ref.value, "Missing attribute names")
-        try:
-            return sorted(cb.to_python(ref.value))
-        finally:
-            ax.cf.CFRelease(ref)
-
     def census(root, arrange=False):
-        entries = []
+        entries = {}
 
-        def visit(item, depth):
+        def visit(item, path):
+            depth = len(path)
             require(depth <= 24 and len(entries) < 1500, "Observation budget exceeded")
             kind = role(item)
             if arrange and kind not in ("AXWindow", "AXGroup", "AXScrollArea", "AXSplitGroup",
@@ -77,12 +83,13 @@ def observe(ax, project, region_name):
             except RuntimeError as error:
                 raise RuntimeError(f"Unreadable {kind} children at depth {depth}, "
                                    f"status {result['status']}, arrange={arrange}") from error
-            entries.append((item, kind, result["status"], children))
+            attributes = () if arrange else tuple(attribute_names(ax, item))
+            entries[path] = Node(item, kind, result["status"], children, attributes)
             if children is not None:
-                for child in children:
-                    visit(child, depth + 1)
+                for index, child in enumerate(children):
+                    visit(child, path + (index,))
 
-        visit(root, 0)
+        visit(root, ())
         return entries
 
     def check_windows():
@@ -99,52 +106,81 @@ def observe(ax, project, region_name):
         arrange, editor = check_windows()
         tracks = census(arrange, arrange=True)
         tree = census(editor)
-        rail = only((e for e, kind, _, _ in tracks if kind == "AXGroup"
-                     and value(e, "AXDescription") == "트랙 헤더"), "Arrange rail")
-        headers = children_result(ax.elements(rail, "AXChildren"))
+        rail = only((n for n in tracks.values() if n.role == "AXGroup"
+                     and matches(value(n.item, "AXDescription"), "trackHeadersDescription")), "Arrange rail")
+        headers = rail.children
         require(headers and len(headers) == 4 and all(role(h) == "AXLayoutItem" for h in headers),
                 "Unexpected fixture")
-        selected = children_result(ax.elements(rail, "AXSelectedChildren"))
+        selected = children_result(ax.elements(rail.item, "AXSelectedChildren"))
         require(selected and len(selected) == 1 and ax.same(selected[0], headers[0]), "Wrong selected track")
-        label = value(headers[0], "AXDescription")
-        require(label and sum(value(h, "AXDescription") == label for h in headers) == 1, "Ambiguous track")
+        labels = [value(h, "AXDescription") for h in headers]
+        label = labels[0]
+        require(label and labels.count(label) == 1, "Ambiguous track")
+        contents = only((path for path, n in tracks.items() if n.role == "AXGroup"
+                         and matches(value(n.item, "AXDescription"), "trackContentExplicit")), "track contents")
 
-        def region(entries):
-            item = only((e for e, kind, _, _ in entries if kind == "AXLayoutItem"
-                         and value(e, "AXDescription") == region_name), "audio region")
-            lane = ax.copy(item, "AXParent")[1]
-            require(lane and role(lane) == "AXLayoutArea" and value(lane, "AXDescription") == label
-                    and "오디오 리전" in (value(item, "AXHelp") or ""), "Wrong region type or parent")
-            return item
+        def region(entries, scope=None):
+            candidates = []
+            for path, node in entries.items():
+                if node.role != "AXLayoutItem" or len(path) < 2:
+                    continue
+                if scope is not None and path[:-2] != scope:
+                    continue
+                lane = entries[path[:-1]]
+                if lane.role != "AXLayoutArea" or value(lane.item, "AXDescription") != label:
+                    continue
+                if value(node.item, "AXDescription") != region_name or value(node.item, "AXSelected") is not True:
+                    continue
+                help_text = value(node.item, "AXHelp") or ""
+                position, marker, _ = help_text.partition("오디오 리전")
+                if not marker:
+                    continue
+                status, parent = ax.copy(node.item, "AXParent")
+                require(status == 0 and parent and ax.same(parent, lane.item), "Region parent changed")
+                candidates.append((path, node, position.rstrip(" ,")))
+            return only(candidates, "selected audio region")
 
-        source = region(tracks)
-        require(value(source, "AXSelected") is True, "Unselected source")
-        item = region(tree)
-        mode = only((e for e, kind, _, _ in tree if kind == "AXPopUpButton"
-                     and value(e, "AXValue") == "Flex Pitch"), "Flex Pitch mode")
-        show = only((e for e, kind, _, _ in tree if kind == "AXCheckBox"
-                     and (value(e, "AXHelp") or "").startswith("Flex 보기/가리기")), "Flex view")
-        require(value(show, "AXValue") == 1 and value(mode, "AXEnabled"), "Inactive Flex controls")
-        direct = children_result(ax.elements(item, "AXChildren"))
-        require(direct is not None, "Unreadable editor region children")
-        statuses = collections.Counter(str(s) for _, _, s, _ in tree)
-        names = collections.Counter(tuple(attribute_names(e)) for e, _, _, _ in tree)
+        _, source, source_position = region(tracks, contents)
+        path, clip, editor_position = region(tree)
+        require(source_position and source_position == editor_position, "Missing or conflicting region positions")
+        popups = ((n.item, value(n.item, "AXValue")) for n in tree.values() if n.role == "AXPopUpButton")
+        mode, mode_value = only(((e, v) for e, v in popups if v == "Flex Pitch"), "Flex Pitch mode")
+        show = only((n.item for n in tree.values() if n.role == "AXCheckBox"
+                     and (value(n.item, "AXHelp") or "").startswith("Flex 보기/가리기")), "Flex view")
+        show_value = value(show, "AXValue")
+        require(show_value == 1 and value(mode, "AXEnabled"), "Inactive Flex controls")
+        require(clip.children is not None, "Unreadable editor region children")
         current = check_windows()
         require(ax.same(arrange, current[0]) and ax.same(editor, current[1]), "Context changed")
-        return [arrange, editor, selected[0], source, item, mode, show], {
-            "track_one_based": 1, "source_selected": True, "matching_audio_region": True,
-            "flex_view": value(show, "AXValue"), "mode": value(mode, "AXValue"),
-            "editor_roles": collections.Counter(kind for _, kind, _, _ in tree),
-            "editor_child_status_counts": statuses, "region_child_roles": [role(c) for c in direct],
-            "region_attributes": attribute_names(item),
-            "editor_attribute_sets": [{"attributes": list(keys), "count": n} for keys, n in sorted(names.items())],
-            "traversal_limit_hit": False, "analysis_completion_from_editor": None, "notes": None,
-        }
+        context = [arrange, editor, selected[0], source.item, clip.item, mode, show]
+        readings = (label, source_position, path, show_value, mode_value)
+        return context, readings, tree
 
-    first, a = capture()
-    second, b = capture()
-    require(all(ax.same(x, y) for x, y in zip(first, second)) and a == b, "Changing editor observation")
-    return {"stable_observations": 2, "editor": a}
+    first, readings, tree = capture()
+    second, repeated, other = capture()
+    require(all(ax.same(x, y) for x, y in zip(first, second)) and readings == repeated
+            and tree.keys() == other.keys(), "Changing editor observation")
+    # Every child is visited at its parent's path plus its array index. Matching
+    # references at each path also checks child order, even for identical roles.
+    for path, node in tree.items():
+        peer = other[path]
+        require(ax.same(node.item, peer.item) and node.role == peer.role and node.status == peer.status
+                and node.attributes == peer.attributes, f"Changing editor observation at {path}")
+
+    _, _, path, show_value, mode_value = readings
+    clip = tree[path]
+    names = collections.Counter(node.attributes for node in tree.values())
+    return {"stable_observations": 2, "editor": {
+        "track_one_based": 1, "source_selected": True, "editor_selected": True,
+        "matching_position_text": True, "region_identity_proven": False,
+        "flex_view": show_value, "mode": mode_value,
+        "editor_roles": collections.Counter(n.role for n in tree.values()),
+        "editor_child_status_counts": collections.Counter(str(n.status) for n in tree.values()),
+        "region_child_roles": [tree[path + (i,)].role for i in range(len(clip.children))],
+        "region_attributes": list(clip.attributes),
+        "editor_attribute_sets": [{"attributes": list(keys), "count": n} for keys, n in sorted(names.items())],
+        "traversal_limit_hit": False, "analysis_completion_from_editor": None, "notes": None,
+    }}
 
 
 if __name__ == "__main__":

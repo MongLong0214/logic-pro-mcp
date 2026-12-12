@@ -7,11 +7,9 @@
   "sha256": "18f05f45bedb0f61212d52f7ff4135eb066a1fdacedbdea49a744a4da7d26a86"
  },
  "before_conversion": {
-  "stable_observations": 2,
   "editor": {
    "track_one_based": 1,
    "source_selected": true,
-   "matching_audio_region": true,
    "flex_view": 1,
    "mode": "Flex Pitch",
    "editor_roles": {
@@ -863,8 +861,13 @@
    ],
    "traversal_limit_hit": false,
    "analysis_completion_from_editor": null,
-   "notes": null
-  }
+   "notes": null,
+   "matching_region_labels": true,
+   "region_identity_proven": false,
+   "editor_selected": null,
+   "per_element_stability_verified": false
+  },
+  "matching_aggregate_counts_in_walks": 2
  },
  "after_conversion": {
   "track_count": 5,
@@ -931,7 +934,9 @@
      "0 1 2 107."
     ]
    ]
-  ]
+  ],
+  "event_list_owner_proven": false,
+  "rows_attributable_to_conversion": null
  },
  "copy_closed_without_saving": true
 }
