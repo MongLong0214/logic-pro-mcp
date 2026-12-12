@@ -1278,6 +1278,13 @@ enum StockPluginCatalog {
         }
     }
 
+    // Tape Delay names: logic-canon://madsp/Tape%20Delay/-/8#name (Note),
+    // logic-canon://madsp/Tape%20Delay/-/4#name (Feedback), logic-canon://madsp/Tape%20Delay/-/6#name
+    // (Low Cut), logic-canon://madsp/Tape%20Delay/-/5#name (High Cut),
+    // logic-canon://madsp/Tape%20Delay/-/11#name (Flutter Rate),
+    // logic-canon://madsp/Tape%20Delay/-/12#name (Flutter Intensity),
+    // logic-canon://madsp/Tape%20Delay/-/20#name (Dry), logic-canon://madsp/Tape%20Delay/-/21#name (Wet).
+    // Delay Time (logic-canon://madsp/Tape%20Delay/-/23#name) is a single slider and is not read here.
     private static let tapeDelayParameters = controlsViewReads([
         ("note", "Note", "Note:", "AXPopUpButton"),
         ("feedback", "Feedback", "Feedback:", "AXSlider"),
@@ -1289,6 +1296,8 @@ enum StockPluginCatalog {
         ("wet", "Wet", "Wet:", "AXSlider"),
     ], evidence: "Tape Delay Controls view: Note popup 1/4; slider rows carry a display slider, a raw slider and an indicator")
 
+    // Overdrive names: logic-canon://madsp/Overdrive/-/1#name (Drive),
+    // logic-canon://madsp/Overdrive/-/2#name (Tone), logic-canon://madsp/Overdrive/-/3#name (Output).
     private static let overdriveParameters = controlsViewReads([
         ("drive", "Drive", "Drive:", "AXSlider"),
         ("tone", "Tone", "Tone:", "AXSlider"),
