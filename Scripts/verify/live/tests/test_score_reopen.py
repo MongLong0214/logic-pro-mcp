@@ -1,0 +1,539 @@
+"""Read synthetic SMFs and simulate the Logic driver without opening a DAW."""
+import contextlib
+import io
+from hashlib import sha256
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+try:
+    import mido
+except ImportError:
+    mido = None
+
+from Scripts.verify.live import score_fixture
+
+if sys.platform == "darwin":
+    from Scripts.verify.live import score_reopen as live
+
+
+@unittest.skipUnless(mido, "live MIDI parser")
+class LaneTests(unittest.TestCase):
+    def test_note_off_must_release_the_original_channel(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "parts.mid"
+            score_fixture.generate(path)
+            doc = mido.MidiFile(path)
+            note_off = next(event for event in doc.tracks[1] if event.type == "note_off")
+            note_off.channel += 1
+            doc.save(path)
+            with self.assertRaisesRegex(ValueError, "release"):
+                score_fixture.verify_midi(path, "first")
+
+    def test_preserving_note_counts_does_not_permit_a_swap(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "parts.mid"
+            score_fixture.generate(path)
+            score_fixture.verify_midi(path, "first")
+            doc = mido.MidiFile(path)
+            lead, bass = doc.tracks[1:]
+            # Keep the control changes at their original absolute times.
+            for lane, changes in [(lead, [(4320, 480), (5760, 1560)]),
+                                  (bass, [(480, 4320), (1560, 5760)])]:
+                absolute, events = 0, []
+                for message in lane:
+                    absolute += message.time
+                    target = absolute
+                    if message.type in ("note_on", "note_off") and message.note in (43, 69):
+                        target = dict(changes)[absolute]
+                        message.note = 43 if lane is lead else 69
+                        if message.type == "note_on":
+                            message.velocity = 82 if lane is lead else 96
+                    events.append((target, message))
+                lane.clear()
+                previous = 0
+                for at, message in sorted(events, key=lambda item: item[0]):
+                    lane.append(message.copy(time=at - previous))
+                    previous = at
+            doc.save(path)
+            with self.assertRaisesRegex(ValueError, "note"):
+                score_fixture.verify_midi(path, "first")
+
+
+@unittest.skipUnless(sys.platform == "darwin" and mido, "Logic qualification dependencies")
+class DriverTests(unittest.TestCase):
+    def setUp(self):
+        private = tempfile.TemporaryDirectory()
+        self.addCleanup(private.cleanup)
+        self.root = Path(private.name).resolve()
+        with patch.object(live.Host, "__init__", return_value=None):
+            fixture = live.Qualification(self.root, Mock())
+        self.job = fixture
+        fixture.ax = Mock()
+        fixture.ax.same.side_effect = lambda a, b: a == b
+
+    def test_ambiguous_reopen_keeps_residual_when_window_is_not_frontmost(self):
+        job = self.job
+        job.project.mkdir()
+        job.active = Mock()
+        job.existing = [21]
+        job.windows = Mock(return_value=[21, 24])
+        job.value = lambda w, key: job.project.as_uri() if (w, key) == (24, "Document") else None
+        job.close_project = Mock()
+        with patch.object(live.subprocess, "run"), patch.object(live, "wait", side_effect=TimeoutError):
+            with self.assertRaises(TimeoutError):
+                job.open_project()
+        with self.assertRaisesRegex(RuntimeError, "generated_project"):
+            job.cleanup()
+        job.close_project.assert_not_called()
+        self.assertIn("generated_project", json.loads((self.root / "cleanup.json").read_text())["residual"])
+
+    def test_parent_termination_requests_verifiable_cleanup(self):
+        import signal
+        job = self.job
+        job.policy = "original"
+        job.settings = Mock()
+        before = signal.getsignal(signal.SIGTERM)
+        def interrupted():
+            handler = signal.getsignal(signal.SIGTERM)
+            self.assertTrue(callable(handler))
+            self.assertIsNot(handler, before)
+            handler(signal.SIGTERM, None)
+        job.new_project = interrupted
+        with self.assertRaises(TimeoutError):
+            job.run()
+        self.assertIs(signal.getsignal(signal.SIGTERM), before)
+        job.settings.assert_called_with(verify=True)
+        self.assertEqual(json.loads((self.root / "cleanup.json").read_text())["residual"], [])
+        self.assertFalse((self.root / "complete.json").exists())
+
+    def test_bound_open_and_restore_policy_on_timeout(self):
+        job = self.job
+        job.project.mkdir()
+        job.active = Mock()
+        job.policy = "original"
+        job.new_project = Mock()
+        job.settings = Mock()
+        job.windows = Mock(return_value=[])
+        with patch.object(live.subprocess, "run", side_effect=live.subprocess.TimeoutExpired("open", 15)) as call:
+            with self.assertRaises((live.subprocess.TimeoutExpired, RuntimeError)):
+                job.run()
+        self.assertIn("timeout", call.call_args.kwargs)
+        self.assertGreater(call.call_args.kwargs["timeout"], 0)
+        self.assertLessEqual(call.call_args.kwargs["timeout"], 30)
+        job.settings.assert_called_with(verify=True)
+        self.assertIn("generated_project", json.loads((self.root / "cleanup.json").read_text())["residual"])
+        self.assertFalse((self.root / "complete.json").exists())
+
+    def test_obscured_control_never_posts_even_if_logic_stays_frontmost(self):
+        job = self.job
+        job.ax.app = 11
+        job.ax.ax.AXUIElementCreateSystemWide.return_value = 22
+        job.current = Mock()
+        job.value = lambda *args: dict(x=0, y=0, w=10, h=10)
+        def hit(root, x, y, result):
+            result._obj.value = 33 if root == job.ax.app else 44
+            return 0
+        job.hit = hit
+        with patch.object(live, "Quartz") as events, patch.object(live.time, "sleep"):
+            with self.assertRaisesRegex(RuntimeError, "obscured"):
+                job.click(5, 33)
+            events.CGEventPost.assert_not_called()
+            events.CGEventPostToPid.assert_not_called()
+        released = [call.args[0] for call in job.ax.cf.CFRelease.call_args_list]
+        self.assertIn(22, released)
+        self.assertIn(44, released)
+
+    def test_seal_rejects_an_export_replaced_after_validation(self):
+        self.replaced_evidence("pitch.mid")
+
+    def test_replacing_repeat_with_first_take_cannot_qualify(self):
+        self.replaced_evidence("repeat-mix.wav")
+
+    def test_earlier_capture_replaced_during_publication_is_rejected(self):
+        self.replaced_evidence("first-mix.wav", during=True)
+
+    def replaced_evidence(self, replaced, *, during=False):
+        job = self.job
+        job.menu = job.tracks = job.panel = Mock()
+        def simulate():
+            score_fixture.generate(job.source)
+            job.validate_midi(job.source, "first")
+            (job.root / "cleanup.json").write_text('{"residual":[],"failures":{}}')
+            for name in ["initial-output.json", "initial-policy.json"]:
+                (job.root / name).write_text("{}")
+            for stage in ("first", "repeat", "pitch", "timing", "velocity", "instrument", "mute"):
+                for part in ("mix", "lead", "bass"):
+                    path = job.root / f"{stage}-{part}.wav"
+                    data = path.name.encode()
+                    path.write_bytes(data)
+                    job.validated[path.name] = sha256(data).hexdigest()
+            for stage in ("saved", "first", "pitch", "timing", "velocity", "instrument", "mute"):
+                song = mido.MidiFile(job.source)
+                song.ticks_per_beat = 480
+                for lane in song.tracks:
+                    for event in lane:
+                        event.time //= 2
+                        if lane is song.tracks[1] and event.type in ("note_on", "note_off"):
+                            if stage == "pitch":
+                                event.note += 1
+                            if stage == "velocity" and event.type == "note_on":
+                                event.velocity = 76
+                            if stage == "timing" and event.type == "note_on":
+                                event.time += 30
+                        if stage == "timing" and lane is song.tracks[1] and event.type == "control_change" and event.time:
+                            if event.time != 1920:
+                                event.time -= 30
+                patch_name = "Solid Soul Electric Bass" if stage == score_fixture.INSTRUMENT else "Studio Grand"
+                for track, name in zip(song.tracks[1:], (patch_name, "Epic Cloud Formation")):
+                    track.insert(1, mido.MetaMessage("instrument_name", name=name))
+                song.save(job.root / (stage + ".mid"))
+                job.export(stage)
+            if during:
+                return
+            if replaced.endswith(".mid"):
+                (job.root / replaced).write_bytes((job.root / "first.mid").read_bytes())
+            else:
+                for part in ("mix", "lead", "bass"):
+                    (job.root / f"repeat-{part}.wav").write_bytes((job.root / f"first-{part}.wav").read_bytes())
+        output = io.StringIO()
+        def claim(label, timeout, record):
+            record["release"] = {"released": True}
+            return contextlib.nullcontext(True)
+        original = live.snapshot
+
+        def snapshot(path):
+            data = original(path)
+            if during and path.name == "mute-bass.wav":
+                (job.root / replaced).write_bytes(b"replaced")
+            return data
+
+        job.run = simulate
+        with (patch.object(live.exclusive, "claim", claim), patch.object(live.tempfile, "mkdtemp", return_value=self.root),
+              patch.object(live, "Qualification", return_value=job), patch.object(live.time, "sleep"),
+              patch.object(live, "snapshot", snapshot),
+              patch.object(sys, "argv", ["fixture", "--output-root", str(self.root)]),
+              contextlib.redirect_stdout(output), self.assertRaisesRegex(RuntimeError, replaced)):
+            live.main()
+        self.assertNotIn("LOGIC_SCORE_E2E_", output.getvalue())
+        self.assertFalse((job.root / "complete.json").exists())
+
+    def test_capture_validates_and_hashes_the_same_sample_buffer(self):
+        import wave
+        import soundfile
+
+        job = self.job
+        job.bounce_dialog = Mock(return_value=11)
+        job.configure = job.current = job.one = job.press = job.panel = Mock()
+        job.project_front = Mock(return_value=7)
+        job.modal_owner = Mock()
+        path = job.root / "first-lead.wav"
+        with wave.open(str(path), "wb") as out:
+            out.setparams((2, 3, 44100, 338688, "NONE", "not compressed"))
+            out.writeframes(bytes(338688 * 6))
+        before = path.read_bytes()
+        info = soundfile.info
+
+        def swap(stream):
+            result = info(stream)
+            path.write_bytes(before[:-1] + b"x")
+            return result
+
+        with patch.object(soundfile, "info", swap), patch.object(live.time, "sleep"):
+            job.bounce("first-lead")
+        self.assertEqual(job.validated.get(path.name), sha256(before).hexdigest())
+        self.assertNotEqual(job.validated.get(path.name), sha256(path.read_bytes()).hexdigest())
+
+    def test_unreadable_windows_cannot_release_ownership(self):
+        job = self.job
+        job.tracks = job.project_front = Mock(return_value=34)
+        job.menu = job.active = Mock()
+        for status, elements in [(live.cfbridge.AX_NO_VALUE, None), (0, None),
+                                 (live.cfbridge.AX_ATTRIBUTE_UNSUPPORTED, None), (0, {})]:
+            with self.subTest(status=status, elements=elements), patch.object(live.time, "sleep"):
+                job.owned = 34
+                job.document = job.project.as_uri()
+                job.ax.elements.return_value = dict(status=status, elements=elements)
+                with self.assertRaisesRegex(RuntimeError, "Windows"):
+                    job.close_project()
+                self.assertEqual(job.owned, 34)
+                self.assertEqual(job.document, job.project.as_uri())
+                self.assertLessEqual(job.ax.elements.call_count, 5)
+                job.ax.elements.reset_mock()
+        job.ax.elements.return_value = dict(status=0, elements=[])
+        job.close_project()
+        self.assertIsNone(job.owned)
+        self.assertIsNone(job.document)
+
+    def test_missing_solo_flag_is_not_proof_of_solo_off(self):
+        job = self.job
+        job.tracks = Mock(return_value="window")
+        job.one = lambda parent, role, name, **kw: name
+        rows = ["A", "B"]
+        children = {"트랙 헤더": rows, "트랙 콘텐츠": rows, "A": ["QA1750Lead"], "B": ["QA1750Bass"]}
+        job.find = lambda parent, *args, **kw: children[parent]
+        job.value = lambda element, attr: element if attr == "Description" else None
+        with self.assertRaisesRegex(RuntimeError, "solo"):
+            job.lanes()
+
+    def test_document_switch_before_bounce_and_panel_confirmation(self):
+        for phase in ("configuration", "confirmation", "panel"):
+            with self.subTest(phase=phase), patch.object(live.time, "sleep"):
+                job = self.job
+                job.active = Mock()
+                job.existing = [33]
+                job.owned = 22
+                job.document = job.project.as_uri()
+                job.windows = Mock(return_value=[11, 22, 33])
+                job.dialog = job.bounce_dialog = Mock(return_value=11)
+                job.press = Mock(side_effect=AssertionError("wrong document"))
+                switched = phase == "configuration"
+
+                def value(element, key):
+                    nonlocal switched
+                    if key == "Main":
+                        return int(element == (33 if switched else 22))
+                    if key == "Document":
+                        return {22: job.document, 33: "file:///other.logicx"}.get(element)
+                    if element == "where":
+                        return job.root.name
+                    if element == "output_field":
+                        return "first-mix"
+                    return None
+
+                def control(parent, role, *args, **kwargs):
+                    nonlocal switched
+                    ident = kwargs.get("ident")
+                    if ident == "where popup":
+                        return "where"
+                    if ident == "saveAsNameTextField":
+                        return "output_field"
+                    if ident == "OKButton":
+                        switched = True
+                    return "confirm"
+
+                def configure(*args):
+                    nonlocal switched
+                    if phase == "configuration":
+                        raise AssertionError("wrong document configured")
+                    switched = True
+                job.one = control
+                job.value = value
+                job.configure = configure
+                job.set = Mock()
+                with self.assertRaisesRegex(RuntimeError, "owner"):
+                    if phase == "panel":
+                        job.panel(job.root / "first-mix.wav", "바운스")
+                    else:
+                        job.bounce("first-mix")
+                job.press.assert_not_called()
+
+    def test_native_panel_can_disable_only_the_single_verified_document(self):
+        job = self.job
+        job.active = Mock()
+        job.existing = []
+        job.owned = 22
+        job.document = job.project.as_uri()
+        job.windows = Mock(return_value=[11, 22])
+        values = {(22, "Document"): job.document, (22, "Main"): 0,
+                  (11, "Modal"): 1, (11, "Identifier"): "save-panel"}
+        job.value = lambda w, key: values.get((w, key))
+        with self.subTest("only owned project"):
+            job.modal_owner(11)
+        for windows, changes in [
+            ([11, 33], {}), ([11, 22, 33], {}), ([11, 22, 22], {}),
+            ([11, 22], {(22, "Main"): None}), ([11, 22], {(11, "Modal"): 0}),
+            ([11, 22], {(11, "Identifier"): "unrelated"}),
+            ([11, 22], {(22, "Document"): "file:///swapped.logicx"}),
+            ([11, 22, 33], {(22, "Main"): 1, (33, "Main"): 1}),
+            ([11, 22, 33], {(22, "Main"): 1, (33, "Document"): "file:///other.logicx"}),
+        ]:
+            with self.subTest(windows=windows, changes=changes):
+                job.windows.return_value = windows
+                job.value = lambda w, key: {**values, **changes}.get((w, key))
+                with self.assertRaisesRegex(RuntimeError, "owner|unreadable"):
+                    job.modal_owner(11)
+
+    def test_duplicate_normalized_region_identity(self):
+        job = self.job
+        job.tracks = Mock(return_value="window")
+        job.one = lambda parent, role, name, **kw: name
+        rows = ["A", "B"]
+        children = {"트랙 헤더": rows, "트랙 콘텐츠": rows,
+                    "A": ["QA1750Lead", "QA1750Lead, duplicate"], "B": ["QA1750Bass"]}
+        job.find = lambda parent, *args, **kw: children[parent]
+        job.value = lambda element, attr: element if attr == "Description" else 0
+        with self.assertRaisesRegex(RuntimeError, "generated regions"):
+            job.lanes()
+
+    def test_failure_between_projects_cannot_skip_output_restoration(self):
+        job = self.job
+        job.settings = Mock()
+        job.new_project = Mock()
+        job.open_project = Mock(side_effect=RuntimeError("reopening failed"))
+        job.bounce_defaults = {"295": "original", "710": "original"}
+        job.project_front = Mock(return_value=False)
+        with self.assertRaises(RuntimeError):
+            job.run()
+        self.assertGreaterEqual(job.open_project.call_count, 2)
+        report = json.loads((self.root / "cleanup.json").read_text())
+        self.assertIn("bounce_defaults", report["residual"])
+
+    def test_lost_lane_blocks_activation_before_the_first_ui_action(self):
+        def claim(label, timeout, record):
+            record["release"] = {"released": True}
+            return contextlib.nullcontext(True)
+
+        app = Mock()
+        with (patch.object(live.exclusive, "claim", claim),
+              patch.object(live.exclusive, "still_exclusive", return_value=False),
+              patch.object(live, "NSRunningApplication") as hosts,
+              patch.object(live, "installed_host"), patch.object(live.cfbridge, "AX"),
+              patch.object(live.Host, "windows", return_value=[]),
+              patch.object(live.Host, "value", return_value=True),
+              patch.object(live.Qualification, "run", side_effect=AssertionError("entered capture")),
+              patch.object(sys, "argv", ["fixture", "--output-root", str(self.root)])):
+            hosts.runningApplicationsWithBundleIdentifier_.return_value = [app]
+            with self.assertRaisesRegex(RuntimeError, "live lane"):
+                live.main()
+        app.activateWithOptions_.assert_not_called()
+
+    def test_failed_driver_never_announces_evidence(self):
+        def claim(label, timeout, record):
+            record["release"] = {"released": True}
+            return contextlib.nullcontext(True)
+        output = io.StringIO()
+        self.job.run = Mock(side_effect=RuntimeError("restoration failed"))
+        with (patch.object(live.exclusive, "claim", claim),
+              patch.object(live, "Qualification", return_value=self.job),
+              patch.object(sys, "argv", ["fixture", "--output-root", str(self.root)]),
+              patch.object(live, "seal", return_value="unexpected") as seal,
+              contextlib.redirect_stdout(output), self.assertRaisesRegex(RuntimeError, "^restoration failed$")):
+            live.main()
+        seal.assert_not_called()
+        self.assertNotIn("LOGIC_SCORE_E2E_SHA256=", output.getvalue())
+        self.assertNotIn("LOGIC_SCORE_E2E_DIR=", output.getvalue())
+        self.assertEqual(list(self.root.rglob("complete.json")), [])
+
+    def test_verify_output_in_a_second_dialog_before_forgetting_defaults(self):
+        job = self.job
+        job.last_stage = "timing"
+        job.bounce_defaults = {"295": "initial", "710": "initial"}
+        job.bounce = Mock()
+        job.bounce_dialog = Mock(return_value="new dialog")
+        job.configure = Mock(side_effect=RuntimeError("readback mismatch"))
+        job.cancel_bounce = Mock()
+        with self.assertRaisesRegex(RuntimeError, "readback mismatch"):
+            job.restore_output()
+        job.configure.assert_called_once_with("new dialog", verify=True)
+        job.cancel_bounce.assert_called_once_with("new dialog")
+        self.assertTrue(job.bounce_defaults)
+        job.configure.side_effect = None
+        job.restore_output()
+        self.assertFalse(job.bounce_defaults)
+        self.assertNotEqual(*(call.args[0] for call in job.bounce.call_args_list))
+
+    def test_policy_readback_failure_blocks_receipt(self):
+        job = self.job
+        job.policy = "initial"
+        job.settings = Mock(side_effect=[None, RuntimeError("changed")])
+        with self.assertRaisesRegex(RuntimeError, "project_policy"):
+            job.cleanup()
+        job.settings.assert_called_with(verify=True)
+        with self.assertRaisesRegex(RuntimeError, "unverified cleanup"):
+            live.seal(self.root, job.validated)
+        self.assertFalse((self.root / "complete.json").exists())
+
+    def test_recovered_output_does_not_hide_original_failure(self):
+        job = self.job
+        job.settings = Mock()
+        job.new_project = Mock()
+        job.open_project = Mock(side_effect=[RuntimeError("reopen"), None])
+        job.project_front = Mock(return_value=True)
+        job.bounce_defaults = {"295": "initial", "710": "initial"}
+        job.restore_output = Mock(side_effect=job.bounce_defaults.clear)
+        with self.assertRaisesRegex(RuntimeError, "reopen"):
+            job.run()
+        job.restore_output.assert_called_once_with()
+        self.assertEqual(json.loads((self.root / "cleanup.json").read_text())["residual"], [])
+        self.assertFalse((self.root / "complete.json").exists())
+
+
+class ExclusiveTests(unittest.TestCase):
+    def test_only_the_exact_parent_bundle_may_wait_for_its_driver(self):
+        import os
+        from Scripts.verify.live import exclusive
+
+        wanted = "anchored-filter"
+        runner = "/fixture/swiftpm-testing-helper"
+        bundle = str(Path(exclusive.__file__).resolve().parents[3] / ".build/debug/LogicProMCPPackageTests.xctest")
+        argv = [runner, bundle, "--filter", wanted]
+        row = dict(pid=os.getpid(), kind="test bundle", comm=runner, args=" ".join(argv))
+        server = dict(row, kind="LogicProMCP server")
+        stranger = dict(row, pid=row["pid"] + 10)
+        cases = [([], argv, False), ([row], argv, True), ([stranger], argv, False), ([server], argv, False),
+                 ([row, stranger], argv, False), ([row, server], argv, False), ([row], None, False)]
+        for args in [argv + ["--filter", "another"], argv + ["--filter=.*"],
+                     argv[:-1] + [wanted + "extended"], argv[:-1] + [wanted + " |.*"],
+                     argv[:-1] + [wanted + "  "], argv + ["--skip", "x"],
+                     [runner, bundle + ".extra", "--filter", wanted],
+                     [runner, "/fixture/Other.xctest", "--filter", wanted, bundle],
+                     [runner, bundle, "--filter=" + wanted, "--filter", wanted]]:
+            cases.append(([dict(row, args=" ".join(args))], args, False))
+        with tempfile.TemporaryDirectory() as directory:
+            lock = str(Path(directory) / "claim")
+            for rivals, actual, expected in cases:
+                with self.subTest(rivals=rivals, vector=actual), patch.object(
+                    exclusive.os, "getppid", return_value=row["pid"]
+                ), patch.object(exclusive, "_parent_argv", return_value=actual, create=True), patch.object(
+                    exclusive, "competing_now", return_value=dict(readable=True, value=rivals)
+                ):
+                    record = {}
+                    with exclusive.claim("fixture", 0, record, path=lock, parent_test_filter=wanted) as held:
+                        self.assertEqual(held, expected)
+                    self.assertTrue(record["release"]["released"])
+                    with exclusive.claim("normal", 0, {}, path=lock) as held:
+                        self.assertEqual(held, not rivals)
+
+    def test_helper_repeats_the_same_test_executable_as_a_positional_argument(self):
+        import os
+        from Scripts.verify.live import exclusive
+
+        runner = "/fixture/swiftpm-testing-helper"
+        bundle = Path(exclusive.__file__).resolve().parents[3] / ".build/debug/LogicProMCPPackageTests.xctest"
+        binary = str(bundle / "Contents/MacOS/LogicProMCPPackageTests")
+        requested = "exact-suite"
+        argv = [runner, "--test-bundle-path", binary, "--no-parallel", "--filter", requested,
+                "--xunit-output", "results.xml", binary, "--testing-library", "swift-testing"]
+        row = dict(pid=os.getppid(), kind="test bundle", comm=runner)
+        for extra, valid in [
+            (argv, True), (argv + ["--filter", "another"], False),
+            (argv[:2] + ["/other/test"] + argv[3:], False),
+            (argv[:8] + ["/fixture/Other.xctest"] + argv[9:], False),
+            (argv[:5] + [requested + " |.*"] + argv[6:], False),
+            (argv + ["--test-bundle-path", binary], False),
+            (argv + ["--test-bundle-path=/other"], False),
+            (argv + ["--filter=other"], False),
+        ]:
+            with self.subTest(args=extra), patch.object(exclusive, "_parent_argv", return_value=extra):
+                self.assertEqual(exclusive._isolated_parent([row], requested), valid)
+
+    def test_competitor_or_replaced_lock_during_capture_is_refused(self):
+        from Scripts.verify.live import exclusive
+        with tempfile.TemporaryDirectory() as directory, patch.object(exclusive, "competing_now") as rivals:
+            lock = str(Path(directory) / "claim")
+            rivals.return_value = dict(readable=True, value=[])
+            record = {}
+            with exclusive.claim("fixture", 0, record, path=lock) as held:
+                self.assertTrue(held)
+                self.assertTrue(exclusive.still_exclusive(record))
+                rivals.return_value = dict(readable=True, value=[dict(pid=42, kind="test bundle")])
+                self.assertFalse(exclusive.still_exclusive(record))
+                rivals.return_value = dict(readable=False, cause="missing")
+                self.assertFalse(exclusive.still_exclusive(record))
+                rivals.return_value = dict(readable=True, value=[])
+                Path(lock).write_text("{}")
+                self.assertFalse(exclusive.still_exclusive(record))
