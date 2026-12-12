@@ -1,0 +1,226 @@
+#!/usr/bin/env python3
+"""Read two snapshots of an already open Track Automation Event List.
+
+On the four-track fixture, select the fourth track and show its Volume lane
+in Read mode. Open the dedicated list using the assigned key command.
+This observer does not open windows, edit points or change track selection.
+"""
+import ctypes
+import json
+import os
+import pathlib
+import re
+import sys
+import urllib.parse
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "verify"))
+from live import cfbridge as cb
+from logic_live_ax import matches
+
+FILE_SCHEME = "file"
+# Require the measured Volume parameter and its corresponding columns together.
+# A generic slider hint would also accept unrelated faders.
+VOLUME_COLUMNS = {
+    "볼륨": ["위치", "상태", "채널", "번호", "값", "길이/정보"],
+    "Volume": ["Position", "Status", "Ch", "Num", "Val", "Length/Info"],
+}
+
+
+def require(ok, reason):
+    if not ok:
+        raise RuntimeError(reason)
+
+
+def only(items, label):
+    values = list(items)
+    require(len(values) == 1, f"Expected one {label}, found {len(values)}")
+    return values[0]
+
+
+def array(answer):
+    require(answer["status"] == 0 and answer["elements"] is not None, "Missing child array")
+    return answer["elements"]
+
+
+def owner(path, names, index):
+    require(0 <= index < len(names) and names[index] and names.count(names[index]) == 1
+            and path == "Track Automation Root Folder:" + names[index], "Unbound automation path")
+
+
+def position(text):
+    require(isinstance(text, str) and re.fullmatch(r"[0-9]+(?: +[0-9]+){3} *", text),
+            "Expected four displayed position fields")
+    return [int(part) for part in text.split()]
+
+
+def slider(role, raw, display):
+    # A fresh read after a write can carry a floating-point CFNumber
+    # for the same integral quantity. Never round a fractional value.
+    integral = type(raw) is int or (type(raw) is float and raw.is_integer())
+    require(role == "AXSlider" and integral and display == str(int(raw)), "Slider readback disagrees")
+    return int(raw)
+
+
+def observe(ax, project):
+    def value(e, key):
+        answer = ax.value(e, key)
+        require(answer["status"] in (cb.AX_SUCCESS, *cb.AX_ANSWERS), f"Unreadable {key}")
+        return answer["value"]
+
+    def children(e, key="AXChildren"):
+        return array(ax.elements(e, key))
+
+    def role(e):
+        name = value(e, "AXRole")
+        require(name and name not in ("AXSheet", "AXDialog"), "Unexpected dialog or missing role")
+        return name
+
+    def nodes(e, depth=0):
+        require(depth < 24, "Unexpected subtree depth")
+        yield e
+        kind = role(e)
+        if kind in ("AXRow", "AXCell", "AXTable"):
+            return
+        answer = ax.elements(e, "AXChildren")
+        if answer["status"] in cb.AX_ANSWERS and kind not in ("AXWindow", "AXGroup", "AXScrollArea", "AXSplitGroup"):
+            return
+        for child in array(answer):
+            yield from nodes(child, depth + 1)
+
+    def package(path):
+        try:
+            identity = path.stat()
+            resolved = path.resolve(strict=True)
+            matches_package = (resolved.suffix == ".logicx" and resolved.is_dir()
+                               and os.path.samestat(identity, resolved.stat()))
+        except (OSError, RuntimeError, ValueError) as error:
+            raise RuntimeError("Unexpected project") from error
+        require(matches_package, "Unexpected project")
+        return identity
+
+    expected = package(project)
+
+    def windows():
+        result = [w for w in children(ax.app, "AXWindows") if role(w) != "AXHelpTag"]
+        require(len(result) == 2, "Expected one Arrange and one list window")
+        for window in result:
+            url = urllib.parse.urlsplit(value(window, "AXDocument") or "")
+            require(url.scheme == FILE_SCHEME and url.netloc in ("", "localhost") and not url.query
+                    and not url.fragment and url.path.startswith("/"), "Unexpected project")
+            document = pathlib.Path(urllib.parse.unquote(url.path, errors="strict"))
+            require(os.path.samestat(package(document), expected), "Unexpected project")
+        event = only((w for w in result if "Track Automation Root Folder:" in (value(w, "AXTitle") or "")),
+                     "dedicated window")
+        return only((w for w in result if not ax.same(w, event)), "Arrange window"), event
+
+    def settable(e):
+        attr = cb.cfstring("AXValue")
+        flag = ctypes.c_ubyte()
+        query = ax.ax.AXUIElementIsAttributeSettable
+        query.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+        try:
+            require(query(e, attr, ctypes.byref(flag)) == 0, "Unreadable write capability")
+            return bool(flag.value)
+        finally:
+            ax.cf.CFRelease(attr)
+
+    def track_name(header):
+        names = set()
+        for field in nodes(header):
+            if role(field) != "AXTextField":
+                continue
+            for key in ("AXDescription", "AXTitle", "AXValue"):
+                text = value(field, key)
+                if not isinstance(text, str) or not text.strip():
+                    continue
+                # A string zero can be a placeholder. Accept only the complete quoted
+                # name, never a quotation nested inside another name or a second pair.
+                if text == "0":
+                    label = value(header, "AXDescription")
+                    quoted_zero = r"""[^‘’“”'"]*(?:‘0’|“0”|'0'|"0")[^‘’“”'"]*"""
+                    if not isinstance(label, str) or not re.fullmatch(quoted_zero, label):
+                        continue
+                names.add(text)
+                break
+        return only(names, "track name field")
+
+    def flag(cell):
+        items = children(cell)
+        if not items:
+            return None
+        item = only(items, "event flag")
+        state = {"AXRole": role(item)}
+        for key in ("AXTitle", "AXDescription", "AXValue", "AXValueDescription", "AXSelected"):
+            state[key] = value(item, key)
+        return state
+
+    def read():
+        arrange, event = windows()
+        rail = only((e for e in nodes(arrange) if role(e) == "AXGroup"
+                     and matches(value(e, "AXDescription"), "trackHeadersDescription")), "header rail")
+        headers = children(rail)
+        require(len(headers) == 4 and all(role(h) == "AXLayoutItem" for h in headers), "Unexpected fixture")
+        names = [track_name(h) for h in headers]
+        selected = only(children(rail, "AXSelectedChildren"), "selected header")
+        require(ax.same(selected, headers[3]) and [value(h, "AXSelected") for h in headers]
+                == [False, False, False, True], "Select track four")
+
+        def control(labels):
+            element = only((c for c in children(selected) if value(c, "AXDescription") in labels), "lane control")
+            return value(element, "AXValue")
+
+        parameter = control(("오토메이션 파라미터", "Automation Parameter"))
+        require(parameter in VOLUME_COLUMNS
+                and matches(control(("오토메이션 모드", "Automation Mode")), "automationModeRead"),
+                "Expected Volume in Read mode")
+        elements = list(nodes(event))
+        path = only((e for e in elements if role(e) == "AXStaticText"
+                     and matches(value(e, "AXHelp"), "eventListRegionPathHelp")), "region path")
+        path_text = value(path, "AXValue")
+        owner(path_text, names, 3)
+        table = only((e for e in elements if role(e) == "AXTable"), "event table")
+        header = ax.copy(table, "AXHeader")[1]
+        require(header, "Missing header")
+        titles = [value(button, "AXTitle") for button in children(header)]
+        expected = VOLUME_COLUMNS[parameter]
+        require(titles == ["L", "M", *expected], "Not an event-level list")
+        rows = children(table, "AXRows")
+        data = []
+        sliders = []
+        for row in rows:
+            cells = children(row)
+            require(len(cells) == 8 and all(role(cell) == "AXCell" for cell in cells), "Malformed row")
+            pos, kind, channel, number, level, info = [only(children(c), "cell field") for c in cells[2:]]
+            require(role(pos) == "AXGroup" and value(kind, "AXDescription") in ("페이더", "Fader")
+                    and value(info, "AXDescription") == parameter, "Unexpected event type")
+            ch, num, raw = [slider(role(c), value(c, "AXValue"), value(c, "AXValueDescription"))
+                            for c in (channel, number, level)]
+            data.append({"position": position(value(pos, "AXDescription")), "channel": ch, "number": num,
+                         "raw": raw, "value_settable": settable(level), "lock": flag(cells[0]), "mute": flag(cells[1])})
+            sliders.append(level)
+        return [arrange, event, selected, table, *rows, *sliders], (names[3], path_text, parameter), {
+            "selected_header": 4, "path_matches_header": True, "headers": titles, "events": data
+        }
+
+    before, binding, first = read()
+    after, repeated, second = read()
+    require(len(before) == len(after) and all(ax.same(a, b) for a, b in zip(before, after))
+            and binding == repeated and first == second, "Changing automation list")
+    expected = [[0, 4, 4, 240], [1, 1, 1, 1], [1, 4, 4, 240], [2, 1, 1, 1]]
+    require([row["position"] for row in first["events"]] == expected
+            and all((row["channel"], row["number"], row["raw"]) == (1, 7, 90) for row in first["events"]),
+            "Expected the four original Volume events")
+    return {"first": first, "second": second}
+
+
+if __name__ == "__main__":
+    from AppKit import NSRunningApplication
+
+    project = pathlib.Path(sys.argv[1]).resolve(strict=True)
+    require(project.is_dir() and project.suffix == ".logicx", "Expected a saved project copy")
+    app = only(NSRunningApplication.runningApplicationsWithBundleIdentifier_("com.apple.logic10"), "Logic")
+    client = cb.AX(app.processIdentifier())
+    try:
+        print(json.dumps(observe(client, project), ensure_ascii=False))
+    finally:
+        client.close()
