@@ -365,6 +365,28 @@ extension ScoreMeasurementTests {
             #expect(throws: Measure.Failure.changed) { try trial(forged, source, source) }
         }
     }
+
+    @Test func missingTrailingSpaceURLCannotSelectNeighbor() throws {
+        try withFiles { reference, source, _ in
+            let missing = URL(fileURLWithPath: source.path + " ")
+            #expect(throws: Measure.Failure.invalidPCM) { try trial(reference, source, missing) }
+            #expect(throws: Measure.Failure.invalidPCM) { try trial(reference, missing, source) }
+            #expect(throws: Measure.Failure.invalidPCM) {
+                try Measure.freeze(sourceDigest: "solo", referenceClass: .original,
+                    boundaries: [0, 48_000], latencyFrames: 0,
+                    mix: .init(id: "M", file: missing, tonal: false),
+                    stems: [.init(id: "S", file: source, tonal: true)])
+            }
+        }
+    }
+
+    @Test func distinctTrailingSpaceURLCannotSelectNeighbor() throws {
+        try withFiles { reference, source, _ in
+            let other = URL(fileURLWithPath: source.path + " ")
+            try Data("different".utf8).write(to: other)
+            #expect(throws: Measure.Failure.invalidPCM) { try trial(reference, source, other) }
+        }
+    }
 }
 
 extension ScoreMeasurementTests {

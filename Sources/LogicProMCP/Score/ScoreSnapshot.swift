@@ -33,7 +33,8 @@ final class ScoreSnapshot {
 
     init(_ url: URL) throws {
         let path = url.path
-        guard url.isFileURL, !path.utf8.contains(0) else { throw Failure.invalidPCM }
+        guard url.isFileURL, path == path.trimmingCharacters(in: .whitespacesAndNewlines),
+              !path.utf8.contains(0) else { throw Failure.invalidPCM }
         let checked = try AudioAnalyzer.validatedURL(path, policy: .default, runtime: .production)
         var physical = [CChar](repeating: 0, count: Int(PATH_MAX))
         guard realpath(checked.path, &physical) != nil else { throw Failure.changed }
