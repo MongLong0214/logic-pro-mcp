@@ -232,6 +232,24 @@ struct Issue965OwnedMixerNavigationTests {
         #expect((body["ui_effects"] as? [String: Any])?["restoration"] as? String == "restored")
     }
 
+    @Test(arguments: ["tracks", "area"])
+    func aFailedReadInsideTheOpenMenuCannotLeaveViewOpen(failing: String) async throws {
+        let fixture = Issue969MixerVisibilitySetterTests.Fixture(showing: false)
+        let tracks = Issue969MixerVisibilitySetterTests.installTracksWithFocusMovingHelp(in: fixture)
+        fixture.builder.setAttributeSettable(tracks, kAXFocusedAttribute as String, true)
+        Issue969MixerVisibilitySetterTests.failIdentifierOnceViewOpens(
+            failing == "tracks" ? tracks : fixture.builder.element(969_501), in: fixture)
+        fixture.afterCancel = { fixture.builder.setAttribute(fixture.app, kAXFocusedUIElementAttribute as String, tracks) }
+        let body = try await inspectVisibilityFixture(fixture)
+        #expect(fixture.events == ["open_view", "cancel_view"], "Incomplete absence refuses Show; View still closes")
+        #expect(!fixture.showing)
+        let menuSelected = try #require(fixture.builder.attributeValue(fixture.view, kAXSelectedAttribute as String) as? Bool)
+        #expect(!menuSelected)
+        let focus = try #require(fixture.builder.attributeValue(fixture.app, kAXFocusedUIElementAttribute as String))
+        #expect(CFEqual(focus as AnyObject, tracks), "No read inside the menu moved focus to a region")
+        #expect((body["ui_effects"] as? [String: Any])?["restoration"] as? String == "restored")
+    }
+
     @Test("temporary inspection refuses an unrestorable captured focus before opening the Mixer")
     func temporaryRevealRequiresRestorableFocusBeforeNavigation() async throws {
         let fixture = Issue969MixerVisibilitySetterTests.Fixture(showing: false)

@@ -784,7 +784,11 @@ extension AccessibilityChannel {
         let referenceIsCurrent: @Sendable () async -> Bool
         var bar: AXUIElement?
         var revealedMixer: AXUIElement?
-        var menuOpen = false
+        var menuOpen = false {
+            didSet { if menuOpen, !oldValue { cancelIssued = false } }
+        }
+        /// One Cancel per opened menu: an acknowledged Cancel that leaves it open is not resent.
+        private var cancelIssued = false
         private var focusRestoreAttempted = false
         private var mixerSelectionRestorationPending = false
         private var topologyRefreshIssued = false
@@ -865,6 +869,23 @@ extension AccessibilityChannel {
             return true
         }
 
+        /// AXHelp can move focus (#1697), and a moved focus can neither cancel the menu
+        /// opened here nor be restored. So reads made while this navigation holds a
+        /// temporary change omit Help. Help only excludes Inspector context: omitting it
+        /// can add candidates, never hide one, so absence stays sound and a retained
+        /// Mixer is still matched by identity.
+        private func withoutHelp<T>(_ read: () throws -> T) rethrows -> T {
+            try AXHelpers.StripHelpSamples.$current.withValue(nil) {
+                try AXHelpers.HelpReadGuard.$current.withValue(
+                    .init(allowHelpReads: false, stop: { false }), operation: read)
+            }
+        }
+
+        /// Reads that report an untouched state keep Help, as before any action.
+        private func withoutHelpOnceActed<T>(_ read: () throws -> T) rethrows -> T {
+            effects.navigationPerformed ? try withoutHelp(read) : try read()
+        }
+
         private func sameFocus() -> Bool {
             guard let app = AXLogicProElements.appRoot(runtime: runtime),
                   let current: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute, runtime: runtime.ax)
@@ -942,12 +963,13 @@ extension AccessibilityChannel {
                 menuOpen = false
                 return true
             }
-            guard
+            guard !cancelIssued,
                   runtime.ax.actionNames(bar).contains(kAXCancelAction as String),
                   await stillOwned(stoppingWhen: stop), ownedMenuFocus(),
                   await permittingActuation?() ?? true,
-                  !stop(), (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
-                  AXHelpers.performAction(bar, kAXCancelAction as String, runtime: runtime.ax) else { return false }
+                  !stop(), (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return false }
+            cancelIssued = true
+            guard AXHelpers.performAction(bar, kAXCancelAction as String, runtime: runtime.ax) else { return false }
             guard await stillOwned(stoppingWhen: stop), sameFocus(),
                   AXHelpers.getAttribute(bar, kAXSelectedAttribute as String, runtime: runtime.ax) as Bool? == false
             else { return false }
@@ -1011,8 +1033,9 @@ extension AccessibilityChannel {
                   AXHelpers.getAttribute(item, kAXEnabledAttribute as String, runtime: runtime.ax) as Bool? == true,
                   runtime.ax.actionNames(item).contains(kAXPressAction as String),
                   await stillOwned(stoppingWhen: stop), ownedMenuFocus() else { return false }
-            let lookup = AXLogicProElements.mixerAreaLookup(in: window, runtime: runtime,
-                requiresCompleteAbsence: true)
+            let lookup = withoutHelp {
+                AXLogicProElements.mixerAreaLookup(in: window, runtime: runtime, requiresCompleteAbsence: true)
+            }
             if desiredVisibility == false {
                 // Discovery accepts the same folded title OR description. Direction
                 // cannot discard that evidence by rereading only a verbatim title.
@@ -1036,12 +1059,10 @@ extension AccessibilityChannel {
                     else { return false }
                 }
             }
-            // The final-state caller checks retained custody AFTER the deciding Mixer read.
-            // Temporary inspection retains its original default-nil behavior.
-            if desiredVisibility == nil, revealedMixer == nil {
-                guard capturedFocusCanBeRestored(), await stillOwned(stoppingWhen: stop), ownedMenuFocus()
-                else { return false }
-            }
+            // The deciding read can outlast custody. Renew it after that read, before the
+            // press, in both directions; a temporary Show also needs a restorable focus.
+            guard desiredVisibility != nil || revealedMixer != nil || capturedFocusCanBeRestored(),
+                  await stillOwned(stoppingWhen: stop), ownedMenuFocus() else { return false }
             guard await permittingActuation?() ?? true,
                   !stop(), (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return false }
             if !effects.attempted.contains("mixer_visibility") { effects.attempted.append("mixer_visibility") }
@@ -1052,32 +1073,40 @@ extension AccessibilityChannel {
         }
 
         func reveal(stoppingWhen stop: @Sendable () -> Bool) async {
-            // Keep request-owned discovery's proved control-forest Help omission;
-            // ordinary discovery can move the retained pre-gesture header focus.
-            guard let lookup = try? AXLogicProElements.mixerPopulationAreaLookup(
+            // The revealed Mixer is the candidate our own Show makes appear. Read before
+            // and after it under one Help-free rule, so an area that only Help would
+            // exclude can never pass as revealed; it refuses the reveal instead.
+            guard let lookup = try? withoutHelp({ try AXLogicProElements.mixerPopulationAreaLookup(
                 in: window, runtime: runtime, requiresCompleteAbsence: true,
-                checking: { try SessionPopulationObservation.requireOwnedAcquisition() }),
+                checking: { try SessionPopulationObservation.requireOwnedAcquisition() }) }),
                   case .notFound = lookup.lookup else { return }
             // Showing the Mixer may move focus even when its leaf reports an AX error.
             // Never acquire that UI effect if the retained original cannot be restored.
             guard capturedFocusCanBeRestored() else { effects.reason = "mixer_reveal_focus_unrestorable"; return }
             let toggled = await toggle(stoppingWhen: stop)
+            // The caller's population read runs before restore and still reads Help.
+            // Close the menu opened here before returning, not after that read.
+            if menuOpen { _ = await dismissOwnedMenu(stoppingWhen: stop) }
             guard toggled || effects.attempted.contains("mixer_visibility") else { effects.reason = "mixer_reveal_refused"; return }
+            // An attempted Show obliges restore to hide what it revealed. Neither an
+            // unacknowledged press nor an incomplete sample shows there is nothing to
+            // hide, so keep observing, with custody renewed, until the bound.
             let end = min(OperationTraceContext.current?.deadline ?? ContinuousClock.now, ContinuousClock.now.advanced(by: .milliseconds(mixerRevealPollTimeoutMs)))
+            var unread = false
             repeat {
                 guard await stillOwned(stoppingWhen: stop) else { effects.reason = "navigation_ownership_lost"; return }
-                let lookup = AXLogicProElements.mixerAreaLookup(in: window, runtime: runtime,
-                    requiresCompleteAbsence: true)
+                let lookup = withoutHelp {
+                    AXLogicProElements.mixerAreaLookup(in: window, runtime: runtime, requiresCompleteAbsence: true)
+                }
                 if let mixer = lookup.mixer {
                     revealedMixer = mixer
                     if !effects.changed.contains("mixer_visibility") { effects.changed.append("mixer_visibility") }
                     return
                 }
-                if lookup.childrenUnread { effects.reason = "mixer_children_unread"; return }
-                if !toggled { effects.reason = "mixer_reveal_unverified"; return }
+                unread = lookup.childrenUnread
                 do { try await Task.sleep(for: .milliseconds(100)) } catch { effects.reason = "navigation_cancelled"; return }
             } while ContinuousClock.now < end
-            effects.reason = "mixer_reveal_unverified"
+            effects.reason = unread ? "mixer_children_unread" : "mixer_reveal_unverified"
         }
 
         /// The lifecycle caller has already issued its one creation and observed
@@ -1677,17 +1706,17 @@ extension AccessibilityChannel {
                 var hidden = false
                 repeat {
                     guard await stillOwned(stoppingWhen: stop), sameFocus(), ContinuousClock.now < end,
-                          let observed = try? AXLogicProElements.mixerPopulationAreaLookup(
+                          let observed = try? withoutHelp({ try AXLogicProElements.mixerPopulationAreaLookup(
                             in: window, runtime: runtime, requiresCompleteAbsence: true,
-                            checking: { try SessionPopulationObservation.requireOwnedAcquisition() }),
+                            checking: { try SessionPopulationObservation.requireOwnedAcquisition() }) }),
                           await stillOwned(stoppingWhen: stop), sameFocus() else { break }
                     if case .notFound = observed.lookup {
                         // The awaited reference renewal can change the native
                         // view. Decide absence afterward, with synchronous scope
                         // bookends rather than promoting its pre-await sample.
-                        guard let deciding = try? AXLogicProElements.mixerPopulationAreaLookup(
+                        guard let deciding = try? withoutHelp({ try AXLogicProElements.mixerPopulationAreaLookup(
                             in: window, runtime: runtime, requiresCompleteAbsence: true,
-                            checking: { try SessionPopulationObservation.requireOwnedAcquisition() }),
+                            checking: { try SessionPopulationObservation.requireOwnedAcquisition() }) }),
                               case .notFound = deciding.lookup,
                               originalNativeScopeIsOwned(stoppingWhen: stop), sameFocus() else { break }
                         hidden = true; break
@@ -1807,7 +1836,9 @@ extension AccessibilityChannel {
         }
 
         private func isOwnedVisibilityFocus(_ current: AXUIElement, afterHide: Bool) -> Bool {
-            let lookup = AXLogicProElements.mixerAreaLookup(in: window, runtime: runtime, requiresCompleteAbsence: true)
+            let lookup = withoutHelp {
+                AXLogicProElements.mixerAreaLookup(in: window, runtime: runtime, requiresCompleteAbsence: true)
+            }
             if afterHide {
                 // A native Hide moves focus to a previously retained workspace ancestor.
                 // Neither a newly discovered Tracks label nor a retired Mixer is authority.
@@ -1837,11 +1868,12 @@ extension AccessibilityChannel {
         func approvedVisibility(expectedTransport: AXLogicProElements.ObservedTransportActivity? = nil,
                                 stoppingWhen stop: @Sendable () -> Bool) async -> (Bool, AXUIElement?)? {
             guard await stillOwned(stoppingWhen: stop), ownedMenuFocus() else { return nil }
-            let lookup = try? AXLogicProElements.mixerPopulationAreaLookup(in: window, runtime: runtime,
-                requiresCompleteAbsence: true, checking: {
+            // Callers also ask from inside an actuation permit, with View open.
+            let lookup = try? withoutHelpOnceActed({ try AXLogicProElements.mixerPopulationAreaLookup(
+                in: window, runtime: runtime, requiresCompleteAbsence: true, checking: {
                     try SessionPopulationObservation.requireOwnedAcquisition()
                     if stop() { throw SessionPopulationObservation.AcquisitionError.textEditing }
-                })
+                }) })
             let activity = try? AXLogicProElements.observedTransportActivity(in: window, runtime: runtime, checking: {
                 try SessionPopulationObservation.requireOwnedAcquisition()
                 if stop() { throw SessionPopulationObservation.AcquisitionError.textEditing }
@@ -1950,6 +1982,11 @@ extension AccessibilityChannel {
                 case .childrenUnread: after = nil
                 }
             }
+            func afterAction() -> AXLogicProElements.MixerAreaLookup {
+                withoutHelpOnceActed {
+                    AXLogicProElements.mixerAreaLookup(in: window, runtime: runtime, requiresCompleteAbsence: true)
+                }
+            }
             func ownedAfterReveal() async -> Bool {
                 if await owned() { return true }
                 // Show may focus its physical Mixer container; Hide may focus a held
@@ -1967,7 +2004,7 @@ extension AccessibilityChannel {
                     menuRestored = !effects.navigationPerformed
                     return result(verified: false, reason: "navigation_ownership_lost")
                 }
-                let lookup = AXLogicProElements.mixerAreaLookup(in: window, runtime: runtime, requiresCompleteAbsence: true)
+                let lookup = afterAction()
                 guard await ownedAfterReveal() else {
                     after = nil
                     menuRestored = !effects.navigationPerformed
@@ -1983,7 +2020,7 @@ extension AccessibilityChannel {
                 after = nil
                 return result(verified: false, reason: "menu_restoration_failed")
             }
-            let finalLookup = AXLogicProElements.mixerAreaLookup(in: window, runtime: runtime, requiresCompleteAbsence: true)
+            let finalLookup = afterAction()
             guard await owned(), sameFocus(),
                   !stop(), (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else {
                 after = nil

@@ -52,6 +52,7 @@ struct Issue969MixerVisibilitySetterTests {
         var railContainer: AXUIElement?
         var afterFocusRestore: (@Sendable () -> Void)?
         var postShowMenuReads = 0
+        var childrenFault: (@Sendable (AXUIElement) -> Bool)?
 
         init(showing: Bool) {
             self.showing = showing
@@ -134,6 +135,9 @@ struct Issue969MixerVisibilitySetterTests {
                     }
                     return nil
                 }, childrenResultHandler: { [self] element in
+                    if childrenFault?(element) == true {
+                        return .failure(.init(raw: Int32(AXError.cannotComplete.rawValue)))
+                    }
                     if unknownWindowChildren, CFEqual(element, window) {
                         return .failure(.init(raw: Int32(AXError.cannotComplete.rawValue)))
                     }
@@ -693,6 +697,36 @@ struct Issue969MixerVisibilitySetterTests {
         let after = try #require(body["after_visible"] as? Bool)
         if showing { #expect(!after) } else { #expect(after) }
         #expect(fixture.events == ["open_view", showing ? "hide_mixer" : "show_mixer"])
+    }
+
+    /// From the moment View opens, `element`'s identifier read fails: Help omission
+    /// built from complete reads no longer applies to that part of the tree.
+    static func failIdentifierOnceViewOpens(_ element: AXUIElement, in fixture: Fixture) {
+        let earlier = fixture.attributeReadObserver
+        fixture.attributeReadObserver = { [fixture] read, attribute in
+            earlier?(read, attribute)
+            if fixture.failedMetadata == nil,
+               fixture.builder.attributeValue(fixture.view, kAXSelectedAttribute as String) as? Bool == true {
+                fixture.failedMetadata = (element, kAXIdentifierAttribute as String)
+            }
+        }
+    }
+
+    @Test(arguments: ["tracks", "area"])
+    func aFailedReadInsideTheOpenMenuCannotKeepItOpen(failing: String) async throws {
+        let fixture = Fixture(showing: false)
+        let tracks = Self.installTracksWithFocusMovingHelp(in: fixture)
+        Self.failIdentifierOnceViewOpens(failing == "tracks" ? tracks : fixture.builder.element(969_501), in: fixture)
+        fixture.afterCancel = { fixture.builder.setAttribute(fixture.app, kAXFocusedUIElementAttribute as String, tracks) }
+        let body = try await set(fixture, visible: true)
+        #expect(fixture.events == ["open_view", "cancel_view"], "Incomplete absence refuses Show; View still closes")
+        #expect(!fixture.showing)
+        let selected = try #require(fixture.builder.attributeValue(fixture.view, kAXSelectedAttribute as String) as? Bool)
+        #expect(!selected)
+        let focus = try #require(fixture.builder.attributeValue(fixture.app, kAXFocusedUIElementAttribute as String))
+        #expect(CFEqual(focus as AnyObject, tracks), "No read inside the menu moved focus to a region")
+        let menuRestored = try #require(body["menu_restored"] as? Bool)
+        #expect(menuRestored)
     }
 
     @Test(arguments: [true, false])

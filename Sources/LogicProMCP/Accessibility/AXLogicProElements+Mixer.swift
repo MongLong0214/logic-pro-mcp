@@ -592,7 +592,8 @@ extension AXLogicProElements {
         checking check: () throws -> Void,
         into candidates: inout [MixerAreaCandidate],
         sawUnreadMixerContainer: inout Bool,
-        sawIncompleteAbsence: inout Bool
+        sawIncompleteAbsence: inout Bool,
+        unreadInAncestorCensus: [AXUIElement] = []
     ) throws -> Bool {
         try check()
         guard depth <= maximumDepth else { sawIncompleteAbsence = true; return false }
@@ -733,7 +734,13 @@ extension AXLogicProElements {
             && !hasMixerName && !sawUnreadCandidateText && !ancestorIsMixer && leafConstraint == .none
         var regionChildren = false
         var hasOnlyControlLeaves = false
-        if requiresCompleteAbsence, !sawIncompleteAbsence, !canBeEmptyLegacyMixer, depth < maximumDepth,
+        var censusRoles: [(element: AXUIElement, role: String?)] = []
+        // Omission rests on this subtree's census alone. A failed read elsewhere is still
+        // reported as incomplete absence but cannot turn focus-moving Help back on; a failed
+        // census read of this element or a censused descendant, even by an ancestor, can.
+        var censusFailures: [AXUIElement] = []
+        let unreadInCensus: (AXUIElement) -> Bool = { e in unreadInAncestorCensus.contains { CFEqual($0, e) } }
+        if requiresCompleteAbsence, !unreadInCensus(element), !canBeEmptyLegacyMixer, depth < maximumDepth,
            let observedChildren, observedChildren.count <= remainingNodes {
             hasOnlyControlLeaves = true
             var remainingLeafNodes = remainingNodes - observedChildren.count
@@ -741,16 +748,19 @@ extension AXLogicProElements {
                 try check()
                 let childRole = AXHelpers.getRole(child, runtime: runtime)
                 observingExposure?.observeRole(element: child, role: childRole)
+                censusRoles.append((child, childRole))
+                if unreadInCensus(child) { hasOnlyControlLeaves = false; break }
                 if index == 0 { regionChildren = allowsRegions && childRole == (kAXLayoutItemRole as String) }
                 guard let childRole,
                       regionChildren ? childRole == (kAXLayoutItemRole as String) : controlRoles.contains(childRole) else {
-                    if childRole == nil { sawIncompleteAbsence = true }
+                    if childRole == nil { sawIncompleteAbsence = true; censusFailures.append(child) }
                     hasOnlyControlLeaves = false
                     break
                 }
                 try check()
                 guard let grandchildren = childrenIfRead(child, runtime: runtime) else {
                     sawIncompleteAbsence = true
+                    censusFailures.append(child)
                     hasOnlyControlLeaves = false
                     break
                 }
@@ -765,14 +775,16 @@ extension AXLogicProElements {
                         try check()
                         let grandchildRole = AXHelpers.getRole(grandchild, runtime: runtime)
                         observingExposure?.observeRole(element: grandchild, role: grandchildRole)
+                        if unreadInCensus(grandchild) { hasOnlyControlLeaves = false; break }
                         let leafRoles = regionChildren ? regionLeafRoles : scalarLeafRoles
                         guard let grandchildRole, leafRoles.contains(grandchildRole) else {
-                            if grandchildRole == nil { sawIncompleteAbsence = true }
+                            if grandchildRole == nil { sawIncompleteAbsence = true; censusFailures.append(grandchild) }
                             hasOnlyControlLeaves = false; break
                         }
                         try check()
                         guard let leaves = childrenIfRead(grandchild, runtime: runtime) else {
                             sawIncompleteAbsence = true
+                            censusFailures.append(grandchild)
                             hasOnlyControlLeaves = false; break
                         }
                         observingExposure?.observeChildren(element: grandchild, children: leaves)
@@ -817,14 +829,22 @@ extension AXLogicProElements {
         if requiresNonStripChildren, legacyRole != nil { sawIncompleteAbsence = true }
 
         if isMixerContainer {
+            // A candidate is identified only by one consistent reading of its children.
+            // A child the census above read in another role makes this count no
+            // evidence of a Mixer or of absence, whether or not Help was read.
             var stripCount = 0
+            var contradicted = false
             for child in children {
                 try check()
                 let childRole = AXHelpers.getRole(child, runtime: runtime)
                 observingExposure?.observeRole(element: child, role: childRole)
+                if censusRoles.contains(where: { CFEqual($0.element, child) && $0.role != childRole }) {
+                    contradicted = true
+                }
                 if childRole == (kAXLayoutItemRole as String) { stripCount += 1 }
             }
-            if stripCount > 0 || legacyRole != nil {
+            if contradicted { sawIncompleteAbsence = true }
+            if !contradicted, stripCount > 0 || legacyRole != nil {
                 candidates.append(MixerAreaCandidate(
                     element: element,
                     stripCount: stripCount,
@@ -862,7 +882,8 @@ extension AXLogicProElements {
                 checking: check,
                 into: &candidates,
                 sawUnreadMixerContainer: &sawUnreadMixerContainer,
-                sawIncompleteAbsence: &sawIncompleteAbsence
+                sawIncompleteAbsence: &sawIncompleteAbsence,
+                unreadInAncestorCensus: unreadInAncestorCensus + censusFailures
             ) { return true }
         }
         return false
