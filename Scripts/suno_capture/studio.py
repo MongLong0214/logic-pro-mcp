@@ -18,9 +18,9 @@ def lane_roles(names, roles):
     result = []
     for name, role in zip(names, roles):
         require(isinstance(name, str) and name.strip())
+        require(role in ("voice", "drums", "tonal", "midi", "noise", "vocal_cut", "backing_vocals"))
         if VOICE_NAME.search(name) or role in ("voice", "vocal_cut", "backing_vocals"):
             role = "voice"
-        require(role in ("voice", "drums", "tonal", "midi", "noise"))
         result.append(role)
     return result
 

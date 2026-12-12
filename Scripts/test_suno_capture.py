@@ -315,6 +315,15 @@ class Capture(unittest.TestCase):
                 self.assertFalse(any(n == "audio_retrieve" for n, _ in self.calls))
                 self.assertEqual(len(self.browser.actions), 2)
 
+    def test_vocal_name_never_resolves_a_mixed_lane(self):
+        for role in ("mixed", "unknown", "", None):
+            with self.subTest(role=role):
+                source = dict(self.source, roles=["midi", role, "tonal"])
+                result = suno_capture(self.provider, "role-" + str(role), **source)
+                self.assertEqual(result.get("reason"), "reference_unresolved")
+        self.assertFalse(self.browser.actions)
+        self.assertFalse(self.calls)
+
     def test_studio_rendered_midi_voice_cut_silence_and_cache(self):
         self.source["instruments"] = {"lane-0": {"instrument": "keys", "harmonics": [1, .1]}}
         result = suno_capture(self.provider, "job", **self.source)
