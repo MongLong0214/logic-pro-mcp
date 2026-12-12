@@ -1,0 +1,251 @@
+"""Recover conductor changes for a complete, separately identified Logic export."""
+from collections import defaultdict, deque
+from fractions import Fraction as Q
+from hashlib import sha256
+from io import BytesIO
+import json
+import subprocess
+
+import mido
+import numpy as np
+
+from .performance import Note, ordered_pairs, validate_coverage
+from .sequence import inspect_song
+from .sound import infer, regions
+from .timeline import InvalidScore, Timeline, insist, tick
+
+
+def _observed(data, baseline, parts):
+    insist(baseline["source"] and baseline["project"] and baseline["source"] != baseline["project"]
+            and sha256(data).hexdigest() == baseline["export"], "changed_project")
+    before = inspect_song(data)
+    song = mido.MidiFile(file=BytesIO(data))
+    rows = baseline["tracks"]
+    slots = {row["slot"]: row for row in rows}
+    insist(len(rows) == len(slots) and set(slots) == set(range(1, len(song.tracks)))
+            and parts and {r["part"] for r in rows} == set(parts), "incomplete_parts")
+    insist(len({r["region"] for r in rows}) == len(rows) and len({r["strip"] for r in rows}) == len(rows)
+            and all(r["region"] and r["strip"] and r["epoch"] == baseline["epoch"] for r in rows),
+            "epoch_mismatch")
+    notes, markers = {}, []
+    quarters = defaultdict(set)
+    for index, track in enumerate(song.tracks):
+        at = 0
+        pending = defaultdict(deque)
+        for ordinal, msg in enumerate(track):
+            at += msg.time
+            if msg.type == "marker":
+                markers.append((msg.text, Q(at, song.ticks_per_beat)))
+            if not index:
+                insist(msg.is_meta, "unexpected_conductor_event")
+                continue
+            insist(msg.type not in ("program_change", "sysex", "set_tempo", "time_signature"),
+                    "unsupported_part_event")
+            if msg.type not in ("note_on", "note_off"):
+                continue
+            slot = slots[index]
+            key = msg.channel, msg.note
+            if msg.type == "note_on" and msg.velocity:
+                uid = f"{index}/{ordinal}"
+                pending[key].append(uid)
+                quarters[slot["part"]].add(Q(at, song.ticks_per_beat))
+                notes[uid] = dict(slot=index, region=slot["region"], strip=slot["strip"],
+                                  part=slot["part"], key=msg.note, channel=msg.channel,
+                                  velocity=msg.velocity, start=at, parent=uid, layer="main")
+            else:
+                insist(pending[key], "unpaired_release")
+                note = notes[pending[key].popleft()]
+                insist(at > note["start"], "invalid_note")
+                note.update(end=at, release=msg.velocity, zero_off=msg.type=="note_on")
+        insist(not any(pending.values()), "hanging_note")
+        insist(not index or any(note["slot"] == index for note in notes.values()), "empty_part")
+    return before, quarters, notes, markers
+
+
+def _pulses(samples, rate, frames):
+    insist(samples.shape == (frames, 2) and np.isfinite(samples).all(), "changed_clock")
+    spans, times = regions(samples, rate, percussive=True)
+    insist(spans and times, "silent_substitution")
+    # An inverted right channel must not cancel the attack in the left.
+    strengths = np.array([np.max(np.abs(samples[t:t+round(.035*rate)])) for t in times])
+    return times, strengths / max(1e-10, np.percentile(strengths, 95))
+
+
+def _meter(q, accent):
+    # A three-quarter bar can also contain six eighths. Distinguish the
+    # two groupings using the interior accent, independently of its duration.
+    median = np.median(accent)
+    insist(max(accent) > median * 1.45, "ambiguous_meter")
+    down = [i for i, value in enumerate(accent) if value >= max(.72*max(accent), 1.4*median)]
+    insist(len(down) >= 3, "ambiguous_meter")
+    changes = []
+    for i, j in zip(down, down[1:]):
+        width = q[j] - q[i]
+        insist(width in (2, 3, 4, 5, Q(7,2)), "ambiguous_meter")
+        n, d = (7, 8) if width == Q(7,2) else (int(width), 4)
+        if width == 3:
+            inner = {x-q[i]: strength for x, strength in zip(q[i+1:j], accent[i+1:j])}
+            if Q(3,2) in inner:
+                other = [s for x,s in inner.items() if x != Q(3,2)]
+                insist(other, "ambiguous_meter")
+                if inner[Q(3,2)] > max(other)*1.35:
+                    n, d = 6, 8
+                else:
+                    insist(min(inner.get(1,0), inner.get(2,0)) > inner[Q(3,2)]*1.35, "ambiguous_meter")
+            else:
+                insist(1 in inner and 2 in inner, "ambiguous_meter")
+        if not changes or changes[-1][1:] != (n,d):
+            changes.append((q[i] if changes else Q(0), n,d))
+    width = Q(4*changes[0][1],changes[0][2])
+    insist(q[down[0]] % width == 0, "ambiguous_meter")
+    return changes, down
+
+
+def recover_clock(rate, frames, mix, parts, quarters, markers):
+    """Estimate the pulse spacing from WAVs. MIDI supplies musical distances only."""
+    mix_times, mix_levels = _pulses(mix, rate, frames)
+    anchors = defaultdict(list)
+    coverage, attacks = {}, {}
+    for part in parts:
+        xs, levels = _pulses(parts[part], rate, frames)
+        attacks[part] = xs
+        qs = sorted(quarters[part])
+        # A polyphonic chord at one tick contributes one timing witness.
+        # Leave unresolved passages out of the clock estimate.
+        coverage[part] = dict(audio_attacks=len(xs), midi_attacks=len(qs))
+        if len(xs) != len(qs):
+            continue
+        links = ordered_pairs(xs, mix_times, round(.025*rate), separate=False)
+        for i, j in links:
+            anchors[qs[i]].append((xs[i], min(levels[i], mix_levels[j])))
+    q = sorted(anchors)
+    insist(len(q) >= 6, "insufficient_pulses")
+    t = [round(np.median([x for x,_ in anchors[key]])) for key in q]
+    strength = [np.median([w for _,w in anchors[key]]) for key in q]
+    insist(all(b>a for a,b in zip(t,t[1:])), "conflicting_pulses")
+    meters, down = _meter(q, strength)
+    # Each pair of downbeats independently measures elapsed seconds per
+    # quarter. The first measured pulse extends backwards over a pickup.
+    changes = []
+    for a,b in zip(down,down[1:]):
+        us = round(Q((t[b]-t[a])*1000000,rate) / (q[b]-q[a]))
+        insist(150000 <= us <= 3000000, "ambiguous_tempo")
+        if not changes or abs(us-changes[-1][1]) > 250:
+            changes.append((q[a] if changes else Q(0),us))
+    i = down[0]
+    origin = q[i] - Q(t[i]*1000000, rate*changes[0][1])
+    if abs(origin) < Q(1,192):
+        origin = Q(0)
+    clock = Timeline(rate, frames, changes, meters, origin)
+    errors = [abs(clock.frame(key) - when) for key,when in zip(q,t)]
+    insist(max(errors) <= round(.04*rate), "ambiguous_tempo")
+    # Check each instrument against the recovered clock, including tracks
+    # that were too noisy or incomplete to define the clock themselves.
+    for part in parts:
+        observed = attacks[part]
+        predicted = [clock.frame(k) for k in sorted(quarters[part])]
+        matched = ordered_pairs(predicted, observed, round(.04*rate), separate=False)
+        coverage[part]["matched"] = len(matched)
+        insist(len(matched) == len(observed) == len(predicted), "missing_attack", part=part)
+    sections = [(label,clock.frame(x)) for label,x in sorted(markers,key=lambda row:row[1])]
+    clock = Timeline(rate,frames,changes,meters,origin,sections)
+    clock.grid_evidence = dict(beat_errors=errors, downbeat_errors=[errors[i] for i in down],
+                               confirmed_downbeats=len(down), parts=coverage, chosen="audio")
+    return clock
+
+
+def align_project(data, baseline, mix, parts, rate, tool):
+    """Emit new SMF bytes. Never modify or save either project in this analysis."""
+    before, quarters, notes, markers = _observed(data, baseline, parts)
+    clock = recover_clock(rate, len(mix), mix, parts, quarters, markers)
+    ppq = before["ticksPerQuarter"]
+    conductor = [e for e in before["tracks"][0] if e["bytes"][1] not in (47,81,88)]
+    for q, us in zip(clock.tempo.qs, clock.tempo.us):
+        conductor.append(dict(tick=tick(q,ppq), bytes=[255,81,3,*us.to_bytes(3,"big")]))
+    for q,n,d in clock.meters:
+        conductor.append(dict(tick=tick(q,ppq), bytes=[255,88,4,n,d.bit_length()-1,24,8]))
+    conductor.sort(key=lambda event:event["tick"])
+    last = max(track[-1]["tick"] for track in before["tracks"])
+    conductor.append(dict(tick=last,bytes=[255,47,0]))
+    # Logic can give several strips the same display name. Bind by slot and
+    # region, giving only ambiguous or unrepresentable names an exchange alias.
+    tracks, used, names = [conductor], set(), {}
+    for index, events in enumerate(before["tracks"]):
+        labels = [e for e in events if e["bytes"][:2] == [255,3]]
+        insist(len(labels) <= 1 and all(e["tick"] == 0 for e in labels), "ambiguous_track")
+        label = bytes(labels[0]["bytes"][3:]).decode("latin-1") if labels else ""
+        if not index:
+            if label:
+                used.add(label.casefold())
+            continue
+        if not (label and label.isascii() and label.isprintable() and label.strip() == label
+                and len(label) <= 127 and label.casefold() not in used):
+            label = f"Part{index:04d}"
+            while label.casefold() in used:
+                label += "_"
+            insist(len(label) <= 127, "ambiguous_track")
+            events = [dict(tick=0, bytes=[255,3,len(label),*label.encode("ascii")])] + [
+                e for e in events if e["bytes"][:2] != [255,3]]
+        names[str(index)] = label
+        used.add(label.casefold())
+        tracks.append(events)
+    document = dict(before, tracks=tracks)
+    output = subprocess.run([tool,"encode"], input=json.dumps(document).encode(),
+                            capture_output=True, check=True, timeout=120).stdout
+    insist(inspect_song(output) == document, "changed_export")
+    for note in notes.values():
+        note.update(track=names[str(note["slot"])], start_frame=clock.frame(Q(note["start"],ppq)),
+                    end_frame=clock.frame(Q(note["end"],ppq)))
+        insist(0 <= note["start_frame"] < note["end_frame"] <= len(mix), "note_out_of_range")
+    # Diagnose the supplied performance separately from recovering its
+    # clock. A pitch discrepancy is input to repair, never a silent rewrite.
+    diagnostics, coverage = [], {}
+    for part in parts:
+        roles = {r.get("role","tonal") for r in baseline["tracks"] if r["part"] == part}
+        insist(len(roles) == 1, "ambiguous_role")
+        row = infer(parts[part], rate, part, roles.pop(), baseline["epoch"])
+        played = [Note(uid, n["start_frame"], n["end_frame"], n["key"], n["velocity"], "project")
+                  for uid,n in notes.items() if n["part"] == part]
+        try:
+            coverage.update(validate_coverage(clock, baseline["epoch"], [part], [row], {part:played}))
+        except InvalidScore as exc:
+            diagnostics.append(dict(reason=exc.code, **exc.detail))
+            coverage[part] = dict(recording=row.recording, events=len(played), attacks=len(row.attacks))
+    return output, dict(timeline=clock.manifest(), voices=notes, ppq=ppq, baseline=baseline["export"],
+                        track_names=names, coverage=coverage, diagnostics=diagnostics, complete=not diagnostics,
+                        epoch=baseline["epoch"], project=baseline["project"], sha256=sha256(output).hexdigest())
+
+
+def align_folder(folder, expected, data, baseline, tool, **roles):
+    """Verify the local input digest on entry and exit. Load one instrument at a time."""
+    from pathlib import Path
+    import os
+    import soundfile as sf
+    from ..score_inputs import validate
+
+    insist(isinstance(expected, str) and len(expected) == 64, "missing_digest")
+    report = validate(folder, expected=expected, **roles)
+    # Two concurrent float64 stereo recordings, plus bounded analysis windows.
+    insist(report["frames"] * 32 <= 4 * 1024**3, "resource_exhausted")
+
+    def load(record):
+        path = Path(folder) / record["file"]
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as stream:
+            digest = sha256()
+            for block in iter(lambda: stream.read(262144), b""):
+                digest.update(block)
+            insist(digest.hexdigest() == record["sha256"], "input_changed")
+            stream.seek(0)
+            samples, rate = sf.read(stream, frames=record["frames"], dtype="float64", always_2d=True)
+        insist(rate == report["rate"] and samples.shape == (report["frames"],2), "changed_clock")
+        return samples
+
+    class Instruments(dict):
+        def __getitem__(self, key):
+            return load(super().__getitem__(key))
+
+    parts = Instruments((row["part"],row) for row in report["parts"])
+    output, plan = align_project(data, baseline, load(report["mix"]), parts, report["rate"], tool)
+    validate(folder, expected=expected, **roles)
+    plan.update(inputs=expected, reference_class=report["reference_class"])
+    return output, plan

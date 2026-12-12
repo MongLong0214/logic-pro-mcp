@@ -1,0 +1,144 @@
+"""Named, independent Logic strips. The Swift writer owns the SMF wire format."""
+from collections import defaultdict
+from fractions import Fraction as Q
+from hashlib import sha256
+from io import BytesIO
+import json
+import subprocess
+
+import mido
+
+from .performance import validate_coverage
+from .timeline import insist, tick
+
+
+def allocate(clock, notes):
+    """Split independent controller streams and overlapping retriggers of a key."""
+    lanes = []
+    streams = defaultdict(list)
+    for note in sorted(notes, key=lambda n: (n.start, n.key, n.end)):
+        start = tick(clock.quarter(note.start))
+        end = max(start+1, tick(clock.quarter(note.end)))
+        signature = (note.layer, note.channel, note.controls)
+        choices = streams[signature]
+        lane = next((candidate for candidate in choices if candidate["ends"].get(note.key, 0) <= start), None)
+        if lane is None:
+            lane = dict(ends={}, controls=note.controls, notes=[])
+            choices.append(lane)
+            lanes.append(lane)
+        lane["notes"].append((note, start, end))
+        lane["ends"][note.key] = end
+    return lanes
+
+
+def document(clock, performances, ppq=960):
+    insist(ppq in (480, 960), "unsupported_ppq")
+    scale = ppq // 480
+    last = tick(clock.end)
+    final = last
+    tracks, mapping = [[]], {}
+
+    def event(at, data):
+        return dict(tick=at*scale, bytes=list(data))
+
+    def name_event(name):
+        raw = name.encode("ascii")
+        insist(len(raw) <= 127, "name_too_long")
+        return event(0, [255, 3, len(raw), *raw])
+
+    conductor = tracks[0]
+    for q, us in zip(clock.tempo.qs, clock.tempo.us):
+        insist(q < clock.end, "tempo_out_of_range")
+        conductor.append(event(tick(q), [255, 81, 3, *us.to_bytes(3, "big")]))
+    for q, n, d in clock.meters:
+        conductor.append(event(tick(q), [255, 88, 4, n, d.bit_length()-1, 24, 8]))
+    conductor.sort(key=lambda entry: entry["tick"])
+    insist(len(set((e["tick"], e["bytes"][1]) for e in conductor)) == len(conductor),
+            "collapsed_conductor")
+    for part_number, (part, notes) in enumerate(sorted(performances.items()), 1):
+        for index, lane in enumerate(allocate(clock, notes), 1):
+            name = f"P{part_number:03d}V{index:03d}"
+            events = []
+            expression = 127
+            end = max(last, max(lane["ends"].values()))
+            final = max(final, end)
+            initial = False
+            for point in sorted(lane["controls"], key=lambda p: (p.frame, p.order)):
+                at = tick(clock.quarter(point.frame))
+                number, value = point.number, point.value
+                if number == -1:
+                    insist(-8192 <= value < 8192, "invalid_bend")
+                    unsigned = value + 8192
+                    wire = [224, unsigned & 127, unsigned >> 7]
+                else:
+                    insist(0 <= number < 120 and 0 <= value < 128, "invalid_controller")
+                    wire = [176, number, value]
+                    if number == 11:
+                        expression = value
+                        initial |= at == 0
+                events.append((at, 1, wire))
+            if not initial:
+                events.insert(0, (0, -1, [176, 11, 127]))
+            for note, start, stop in lane["notes"]:
+                insist(note.uid not in mapping and (not note.zero_off or note.release == 0),
+                        "invalid_identity", event=note.uid)
+                events.extend([(start, 2, [144, note.key, note.velocity]),
+                               (stop, 0, [144 if note.zero_off else 128, note.key, note.release])])
+                mapping[note.uid] = dict(part=part, track=name, slot=len(tracks), channel=1,
+                                         key=note.key, start=start*scale, end=stop*scale,
+                                         parent=note.parent or note.uid, layer=note.layer,
+                                         confidence=note.confidence, origin=note.origin,
+                                         witnesses=list(note.witnesses))
+            events.append((end, 3, [176, 11, expression]))
+            track = [name_event(name)]
+            track.extend(event(at, data) for at, _, data in sorted(events, key=lambda row: row[:2]))
+            track.append(event(end, [255, 47, 0]))
+            tracks.append(track)
+    conductor.append(event(final, [255, 47, 0]))
+    insist(len(tracks) > 1, "empty_score")
+    return dict(format=1, ticksPerQuarter=ppq, tracks=tracks), mapping
+
+
+def inspect_song(data):
+    """Use Mido independently to recover every absolute tick and status byte."""
+    stream = BytesIO(data)
+    song = mido.MidiFile(file=stream)
+    insist(stream.tell() == len(data) and song.type == 1 and song.ticks_per_beat > 0, "invalid_smf")
+    tracks = []
+    for lane in song.tracks:
+        tick_sum, track = 0, []
+        for msg in lane:
+            tick_sum += msg.time
+            track.append(dict(tick=tick_sum, bytes=msg.bytes()))
+        tracks.append(track)
+    return dict(format=song.type, ticksPerQuarter=song.ticks_per_beat, tracks=tracks)
+
+
+def compare_export(expected, actual):
+    """Report a changed event, voice, duplicate count or displacement over one output tick."""
+    a, b = expected["ticksPerQuarter"], actual["ticksPerQuarter"]
+    insist(a > 0 and b > 0 and expected["format"] == actual["format"] == 1
+            and len(expected["tracks"]) == len(actual["tracks"]), "changed_layout")
+    worst = Q(0)
+    for lane, (left, right) in enumerate(zip(expected["tracks"], actual["tracks"])):
+        insist(len(left) == len(right), "changed_event_count", lane=lane)
+        for index, (wanted, found) in enumerate(zip(left, right)):
+            before, after = wanted["bytes"], found["bytes"]
+            if before[:3] == [255, 88, 4] and after[:3] == before[:3]:
+                before, after = before[:5], after[:5]
+            insist(before == after, "changed_event", lane=lane, event=index)
+            error = abs(Q(wanted["tick"] * b, a) - found["tick"])
+            insist(error <= 1, "event_displaced", lane=lane, event=index, ticks=str(error))
+            worst = max(worst, error)
+    return worst
+
+
+def export_score(tool, clock, epoch, required, evidence, performances):
+    coverage = validate_coverage(clock, epoch, required, evidence, performances)
+    score, voices = document(clock, performances)
+    result = subprocess.run([tool, "encode"], input=json.dumps(score).encode(),
+                            capture_output=True, check=True, timeout=120)
+    decoded = inspect_song(result.stdout)
+    insist(score == decoded, "independent_parse_failed")
+    return result.stdout, dict(epoch=epoch, timeline=clock.manifest(), coverage=coverage, voices=voices,
+                               ppq=960, sha256=sha256(result.stdout).hexdigest())

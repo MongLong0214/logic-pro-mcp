@@ -68,7 +68,30 @@ struct SMFReader {
         return try document.notes.map { try map.note(from: $0) }
     }
 
+    /// Bytes begin at the status (or first running-status data byte), after
+    /// the delta. Preserve source order, duplicate events and opaque metadata.
+    struct Event: Codable, Equatable, Sendable {
+        let tick: Int
+        let bytes: [UInt8]
+    }
+
+    struct Performance: Codable, Equatable, Sendable {
+        let format: Int
+        let ticksPerQuarter: Int
+        let tracks: [[Event]]
+    }
+
+    static func parsePerformance(_ data: Data) throws -> Performance {
+        var tracks: [[Event]] = []
+        let file = try parseFile(data) { tracks.append($0) }
+        return Performance(format: file.format, ticksPerQuarter: file.ticksPerQuarter, tracks: tracks)
+    }
+
     static func parseDocument(_ data: Data) throws -> Document {
+        try parseFile(data, collect: nil)
+    }
+
+    private static func parseFile(_ data: Data, collect: (([Event]) -> Void)?) throws -> Document {
         let fileBytes = [UInt8](data)
         var reader = ByteReader(fileBytes)
         try reader.expect([0x4D, 0x54, 0x68, 0x64])
@@ -97,7 +120,7 @@ struct SMFReader {
             let length = Int(try reader.readUInt32())
             guard reader.remaining >= length else { throw SMFReaderError.invalidTrackLength }
             let trackBytes = try reader.readBytes(length)
-            let track = try parseTrack(trackBytes)
+            let track = try parseTrack(trackBytes, collect: collect)
             notes.append(contentsOf: track.notes)
             tempoChanges.append(contentsOf: track.tempoChanges)
             timeSignatures.append(contentsOf: track.timeSignatures)
@@ -209,7 +232,8 @@ struct SMFReader {
         }
     }
 
-    private static func parseTrack(_ bytes: [UInt8]) throws -> ParsedTrack {
+    private static func parseTrack(_ bytes: [UInt8], collect: (([Event]) -> Void)?) throws -> ParsedTrack {
+        var events: [Event] = []
         var reader = ByteReader(bytes)
         var tick = 0
         var runningStatus: UInt8?
@@ -224,6 +248,7 @@ struct SMFReader {
 
         while !reader.isAtEnd {
             tick += try reader.readVLQ()
+            let start = reader.index
             let first = try reader.readByte()
 
             if first == 0xFF {
@@ -252,10 +277,14 @@ struct SMFReader {
                     notes: &notes
                 )
             }
+            if collect != nil {
+                events.append(Event(tick: tick, bytes: Array(bytes[start..<reader.index])))
+            }
         }
 
         guard sawEndOfTrack else { throw SMFReaderError.missingEndOfTrack }
         guard active.values.allSatisfy(\.isEmpty) else { throw SMFReaderError.danglingNotes }
+        collect?(events)
         return ParsedTrack(notes: notes, tempoChanges: tempoChanges, timeSignatures: timeSignatures,
             instrumentNames: instrumentNames, hasNonMetaEvents: hasNonMetaEvents,
             hasUnownedEvents: hasUnownedEvents)
