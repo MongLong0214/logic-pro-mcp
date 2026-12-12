@@ -668,13 +668,7 @@ extension AccessibilityChannel {
             return nil
         }
 
-        let detentRawStep = 10
-        func settledValue(after raw: Double) -> Double? {
-            MixerSettle.read(after: raw, sleep: sampleWait, read: readSlider)
-        }
-
         let startRaw = readSlider()
-        var firstFineRead: Double?
         var current = startRaw
         var steps = 0
         var stagnant = 0
@@ -685,8 +679,7 @@ extension AccessibilityChannel {
             guard controlIsCurrent() else { break }
             _ = AXHelpers.performAction(slider, goingUp ? kAXIncrementAction : kAXDecrementAction, runtime: runtime.ax)
             steps += 1
-            let movement = MixerSettle.sample(after: cur, sleep: sampleWait, read: readSlider)
-            guard var next = movement.value else { break }
+            guard var next = MixerSettle.read(after: cur, sleep: sampleWait, read: readSlider) else { break }
             if next == cur {
                 usleep(150_000)
                 next = readSlider() ?? next
@@ -697,28 +690,9 @@ extension AccessibilityChannel {
                 if abs(cur - targetRaw) < abs(next - targetRaw) {
                     guard controlIsCurrent() else { break }
                     _ = AXHelpers.performAction(slider, goingUp ? kAXDecrementAction : kAXIncrementAction, runtime: runtime.ax)
-                    _ = settledValue(after: next)
+                    _ = MixerSettle.read(after: next, sleep: sampleWait, read: readSlider)
                 }
                 break
-            }
-            // After a measured full detent, another one would cross the target
-            // and need reversing if the current position is already nearer.
-            // Keep the normal crossing logic for a step that could hit a rail.
-            let step = Double(detentRawStep)
-            if headerVolume, movement.confirmedMovement,
-               next - cur == (goingUp ? step : -step),
-               abs(next - targetRaw) < step / 2,
-               (goingUp ? range.max - next : next - range.min) >= step,
-               let fresh = readSlider() {
-                // Take the fine phase's first read before giving up the
-                // coarse budget. If it disagrees, resume from that position.
-                if fresh == next {
-                    firstFineRead = fresh
-                    break
-                }
-                current = fresh
-                stagnant = 0
-                continue
             }
             if next == cur { stagnant += 1; if stagnant >= 2 { break } } else { stagnant = 0 }
             current = next
@@ -731,17 +705,16 @@ extension AccessibilityChannel {
         var fineSteps = 0
         var lastFineWriteFrom: Double?
         var fineWriteReadMovingAway = false
+        let detentRawStep = 10
         let maxFineSteps = detentRawStep
-        while rawUnitRange, fineSteps < maxFineSteps,
-              let cur = firstFineRead ?? readSlider(), cur.rounded() != targetRaw.rounded() {
-            firstFineRead = nil
+        while rawUnitRange, fineSteps < maxFineSteps, let cur = readSlider(), cur.rounded() != targetRaw.rounded() {
             guard controlIsCurrent() else { break }
             guard AXHelpers.setAttribute(
                 slider, kAXValueAttribute as String, NSNumber(value: targetRaw), runtime: runtime.ax
             ) else { break }
             fineSteps += 1
             lastFineWriteFrom = cur
-            var next = settledValue(after: cur)
+            var next = MixerSettle.read(after: cur, sleep: sampleWait, read: readSlider)
             if next == cur {
                 usleep(150_000)
                 next = readSlider()

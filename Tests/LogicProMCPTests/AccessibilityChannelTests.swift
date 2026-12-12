@@ -702,20 +702,25 @@ private final class ReadsAfterValueWrite: @unchecked Sendable {
     }
 }
 
-/// After the first nudge only, show transient readings while the real
-/// slider stays at its starting point. Later nudges move it normally.
+/// Script the first readbacks. The first nudge can either move the actual
+/// slider or have no effect. Subsequent nudges always move it normally.
 private final class FirstNudgeReadback: @unchecked Sendable {
     private let lock = NSLock()
     private var armed = false
     private var values: [Double?]
 
-    init(_ values: [Double?]) { self.values = values }
+    private let firstNudgeMoves: Bool
+
+    init(_ values: [Double?], firstNudgeMoves: Bool = false) {
+        self.values = values
+        self.firstNudgeMoves = firstNudgeMoves
+    }
 
     func interceptNudge() -> Bool {
         lock.withLock {
             guard !armed else { return false }
             armed = true
-            return true
+            return !firstNudgeMoves
         }
     }
 
@@ -5598,12 +5603,12 @@ private func headerRaw(_ builder: FakeAXRuntimeBuilder, _ element: AXUIElement) 
 }
 
 @Test(arguments: [
-    (start: 173.0, end: 149.0, nudges: 2, fine: 4),
-    (start: 149.0, end: 173.0, nudges: 2, fine: 4),
+    (start: 173.0, end: 149.0, nudges: 3, fine: 4),
+    (start: 149.0, end: 173.0, nudges: 3, fine: 4),
     (start: 173.0, end: 147.0, nudges: 3, fine: 4),
     (start: 149.0, end: 175.0, nudges: 3, fine: 4),
 ])
-func testMixerVolumeAvoidsAnExtraDetentAndReversal(
+func testMixerVolumeCrossesToTheNearestDetent(
     start: Double, end: Double, nudges: Int, fine: Int
 ) async throws {
     let builder = FakeAXRuntimeBuilder()
@@ -5632,14 +5637,15 @@ func testMixerVolumeAvoidsAnExtraDetentAndReversal(
     #expect(receipt["fine_steps"] as? Int == fine)
 }
 
-@Test(arguments: ["dropped", "moving", "delayed", "contradicted"])
+@Test(arguments: ["dropped", "moving", "delayed", "contradicted", "returned"])
 func testIssue1606FirstNudgeMustSettleBeforeSkippingCoarseMovement(_ sample: String) async throws {
     let values: [Double?]
     switch sample {
     case "dropped": values = [102, nil, nil, nil, nil]
     case "moving": values = (103...115).map { Double($0) } + [102]
     case "delayed": values = Array(repeating: 112, count: 14) + [102]
-    default: values = [102, 102] // The fresh fine-phase read returns 112.
+    case "returned": values = [111, 112, 112, 102, 102]
+    default: values = [102, 102]
     }
     let builder = FakeAXRuntimeBuilder()
     let app = builder.element(1_606_510)
@@ -5660,6 +5666,31 @@ func testIssue1606FirstNudgeMustSettleBeforeSkippingCoarseMovement(_ sample: Str
     #expect(try #require(receipt["reached_exact"] as? Bool))
     #expect(receipt["fine_steps"] as? Int == 4)
     #expect(headerRaw(builder, controls.volume) == 98)
+}
+
+@Test(arguments: [111.0, 85.0], [false, true])
+func testIssue1606StaleSampleCannotChooseTheFartherDetent(_ start: Double, _ missing: Bool) async throws {
+    let builder = FakeAXRuntimeBuilder()
+    let app = builder.element(1_606_610)
+    let window = builder.element(1_606_611)
+    builder.setAttribute(app, kAXMainWindowAttribute as String, window)
+    let controls = attachTrackHeaderRail(
+        builder, window: window, siblings: [], baseID: 1_606_620,
+        volume: (value: start, min: 0, max: 233),
+        pan: (value: 64, min: 0, max: 127)
+    )
+    let nearer = start > 98 ? 101.0 : 95.0
+    let samples = FirstNudgeReadback([nearer, nearer, missing ? nil : start], firstNudgeMoves: true)
+    let runtime = nudgeResponsiveLogicRuntime(builder, app: app, valueWrites: .ignored, transient: samples)
+    let channel = makeAXBackedAccessibilityChannel(builder: builder, app: app, logicRuntime: runtime)
+    let result = await channel.execute(
+        operation: "mixer.set_volume", params: ["index": "0", "value": "0.5"]
+    )
+    let receipt = decodeAccessibilityJSON(result.message)
+    #expect(receipt["state"] as? String == "A")
+    #expect(!(try #require(receipt["reached_exact"] as? Bool)))
+    #expect(headerRaw(builder, controls.volume) == nearer)
+    #expect(headerRaw(builder, controls.pan) == 64)
 }
 
 @Test(arguments: ["creation", "interruption", "early", "elapsed"])

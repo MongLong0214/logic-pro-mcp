@@ -53,18 +53,6 @@ enum MixerSettle {
         sleep: (UInt32) -> Void = { usleep($0) },
         read: () -> Double?
     ) -> Double? {
-        sample(after: previous, step: step, bound: bound, sleep: sleep, read: read).value
-    }
-
-    /// A last observation is useful to the ordinary nudge loop. Only two
-    /// equal samples of a changed value establish a measured step.
-    static func sample(
-        after previous: Double?,
-        step: UInt32 = 2_000,
-        bound: UInt32 = 25_000,
-        sleep: (UInt32) -> Void,
-        read: () -> Double?
-    ) -> (value: Double?, confirmedMovement: Bool) {
         var waited: UInt32 = 0
         var latest = read()
         while let value = latest, value == previous, waited < bound {
@@ -72,14 +60,14 @@ enum MixerSettle {
             waited += step
             latest = read()
         }
-        guard var candidate = latest, candidate != previous else { return (latest, false) }
+        guard var candidate = latest, candidate != previous else { return latest }
         while true {
             sleep(step)
             waited += step
-            guard let next = read() else { return (candidate, false) }
-            if next == candidate { return (next, true) }
+            guard let next = read() else { return candidate }
+            if next == candidate { return next }
             candidate = next
-            if waited >= bound { return (candidate, false) }
+            if waited >= bound { return candidate }
         }
     }
 }
