@@ -5410,7 +5410,7 @@ func testEditorFirstSeenAfterContextLossIsNeverClosedByARead(_ path: String) asy
     let object = try #require(sharedJSONObject(result.message))
     #expect(object["state"] as? String == "C", "\(object)")
     #expect(object["observed_raw"] == nil)
-    #expect(object["editor_closed"] as? Bool != true, "\(object)")
+    #expect(!(try #require(object["editor_closed"] as? Bool)), "\(object)")
     #expect(fixture.targetOpenControlPressCount.value == 1)
     #expect(fixture.pluginCloseControlPressCount.value == 0)
     let remaining = try #require(b.attributeValue(fixture.app, kAXWindowsAttribute as String) as? [AXUIElement])
@@ -5442,12 +5442,12 @@ func testControlsReadViewSetupFailureStateMatchesWhetherTheTableWasReached(_ kin
     #expect(object["observed_display"] == nil)
     if kind == "menu_enabled_unreadable" {
         #expect(object["state"] as? String == "C", "\(object)")
-        #expect(object["success"] as? Bool == false)
+        #expect(!(try #require(object["success"] as? Bool)))
         #expect(object["parameter_read_status"] == nil)
         #expect(fixture.controlsViewMenuPressCount.value == 0)
     } else {
         #expect(object["state"] as? String == "B", "\(object)")
-        #expect(object["success"] as? Bool == true)
+        #expect(try #require(object["success"] as? Bool))
         #expect(object["parameter_read_status"] as? String == "unreadable")
         #expect(fixture.controlsViewMenuPressCount.value == 1)
     }
