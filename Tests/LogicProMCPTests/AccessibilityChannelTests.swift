@@ -710,6 +710,7 @@ private final class FirstNudgeReadback: @unchecked Sendable {
     private var values: [Double?]
 
     private let firstNudgeMoves: Bool
+    let fineWrites = CallCounter()
 
     init(_ values: [Double?], firstNudgeMoves: Bool = false) {
         self.values = values
@@ -766,6 +767,7 @@ private func nudgeResponsiveLogicRuntime(
                 return true
             }
             afterWrite.noteWrite()
+            transient?.fineWrites.inc()
             guard valueWrites != .ignored,
                   let written = (value as? NSNumber)?.doubleValue,
                   let cur = (builder.attributeValue(element, attribute) as? NSNumber)?.doubleValue
@@ -5690,7 +5692,9 @@ func testIssue1606FirstNudgeMustSettleBeforeSkippingCoarseMovement(_ sample: Str
     #expect(headerRaw(builder, controls.volume) == 98)
 }
 
-@Test(arguments: [111.0, 85.0], ["stale", "stalePair", "replayed", "missing", "dropout", "lagging"])
+@Test(arguments: [111.0, 85.0], [
+    "stale", "stalePair", "replayed", "replayedResponsive", "missing", "dropout", "lagging",
+])
 func testIssue1606StaleSampleCannotChooseTheFartherDetent(_ start: Double, _ sample: String) async throws {
     let builder = FakeAXRuntimeBuilder()
     let app = builder.element(1_606_610)
@@ -5707,7 +5711,7 @@ func testIssue1606StaleSampleCannotChooseTheFartherDetent(_ start: Double, _ sam
     switch sample {
     case "stalePair":
         values = [nearer, nearer, start, start]
-    case "replayed":
+    case "replayed", "replayedResponsive":
         // A run of the original value can outlast the usual settle pair.
         values = [nearer, nearer] + Array(repeating: start, count: 12)
     case "dropout":
@@ -5720,8 +5724,9 @@ func testIssue1606StaleSampleCannotChooseTheFartherDetent(_ start: Double, _ sam
         values = [nearer, nearer, sample == "missing" ? nil : start]
     }
     let samples = FirstNudgeReadback(values, firstNudgeMoves: true)
+    let responsive = sample == "lagging" || sample == "replayedResponsive"
     let runtime = nudgeResponsiveLogicRuntime(builder, app: app,
-        valueWrites: sample == "lagging" ? .oneRawTowardWritten : .ignored, transient: samples)
+        valueWrites: responsive ? .oneRawTowardWritten : .ignored, transient: samples)
     let channel = makeAXBackedAccessibilityChannel(builder: builder, app: app, logicRuntime: runtime)
     let result = await channel.execute(
         operation: "mixer.set_volume", params: ["index": "0", "value": "0.5"]
@@ -5731,10 +5736,13 @@ func testIssue1606StaleSampleCannotChooseTheFartherDetent(_ start: Double, _ sam
     #expect(receipt["nudge_steps"] as? Int == 1)
     expectVolumeActions(builder, slider: controls.volume, increasing: start < 98, nudges: 1)
     let exact = try #require(receipt["reached_exact"] as? Bool)
-    if sample == "lagging" {
+    #expect(receipt["fine_steps"] as? Int == samples.fineWrites.count)
+    if responsive {
+        #expect(samples.fineWrites.count == 3)
         #expect(exact)
         #expect(headerRaw(builder, controls.volume) == 98)
     } else {
+        #expect(samples.fineWrites.count == 1)
         #expect(!exact)
         #expect(headerRaw(builder, controls.volume) == nearer)
     }

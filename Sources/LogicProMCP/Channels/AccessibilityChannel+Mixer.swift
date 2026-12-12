@@ -732,19 +732,18 @@ extension AccessibilityChannel {
             let following = min(range.max, max(range.min, next + delta))
             if headerVolume, next == cur + delta, abs(next - targetRaw) >= 0.5,
                abs(next - targetRaw) < abs(following - targetRaw) {
-                // An old position can replay after genuine movement. An absolute
-                // value write aims at the target from either possible position.
-                // Resume coarse travel only after a new one-unit movement from
-                // the old position leaves at least a full detent to travel.
+                // The old position can replay after genuine movement. An
+                // absolute write aims at the target from either position.
+                // Seeing either position again proves no new progress.
                 guard MixerSettle.read(after: nil, sleep: sampleWait, read: readSlider) == cur,
                       readSlider() == cur else { break }
-                guard let moved = moveTowardTarget(from: cur) else {
-                    finishWithFineSteps = false
-                    break
-                }
-                guard moved == cur + (goingUp ? 1 : -1),
-                      abs(moved - targetRaw) >= Double(detentRawStep),
+                finishWithFineSteps = false
+                let unit = goingUp ? 1.0 : -1.0
+                guard let moved = moveTowardTarget(from: cur),
+                      moved == cur + unit || moved == next + unit,
                       readSlider() == moved else { break }
+                finishWithFineSteps = true
+                guard abs(moved - targetRaw) >= Double(detentRawStep) else { break }
                 next = moved
             }
             if next == cur { stagnant += 1; if stagnant >= 2 { break } } else { stagnant = 0 }
