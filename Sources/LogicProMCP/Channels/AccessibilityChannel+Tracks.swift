@@ -1484,6 +1484,14 @@ extension AccessibilityChannel {
                 hint: "sort_verified refused before the menu action because track \(index) ('\(name)') could not prove whether its stack is expanded.",
                 extras: ["unreadable_stack": ["index": index, "name": name]]
             )
+        case .expandedStack(let index, let name):
+            return trackSortStateC(
+                .invalidParams,
+                criterion: criterion.rawValue,
+                reason: "expanded_track_stack",
+                hint: "sort_verified requires flat tracks. Visible row order cannot verify stack membership.",
+                extras: ["expanded_stack": ["index": index, "name": name]]
+            )
         case .collapsedStack(let index, let name):
             return trackSortStateC(
                 .invalidParams,
@@ -1596,6 +1604,13 @@ extension AccessibilityChannel {
                     return .menuReadFailed(stage: "AXMenuItem.AXEnabled", status: error.diagnosticLabel)
                 }
                 guard !Task.isCancelled else { return .cancelled }
+                // Menu discovery can outlive the preflight. A stack can appear while
+                // every row still has its old name, and row handles can outlive a reorder.
+                guard case .read(let current) = strictTrackSortStateRead(runtime: runtime),
+                      current.headers.elementsEqual(beforeRead.headers, by: { CFEqual($0, $1) }),
+                      current.tracks.elementsEqual(beforeRead.tracks, by: { $0.name.utf8.elementsEqual($1.name.utf8) })
+                else { return .layoutChanged }
+                guard !Task.isCancelled else { return .cancelled }
                 if let approval = ApprovedSessionRepair.current, !approval.permitsSortLeaf() {
                     return .menuReadFailed(stage: "approved_sort_scope", status: "unavailable")
                 }
@@ -1692,6 +1707,7 @@ extension AccessibilityChannel {
         case unavailable
         case unreadable(stage: String, status: String)
         case stackStateUnreadable(index: Int, name: String)
+        case expandedStack(index: Int, name: String)
         case collapsedStack(index: Int, name: String)
     }
 
@@ -1733,11 +1749,12 @@ extension AccessibilityChannel {
             guard let isStackHeader = track.isStackHeader else {
                 return .stackStateUnreadable(index: track.id, name: track.name)
             }
-            guard !isStackHeader || track.stackCollapsed != nil else {
-                return .stackStateUnreadable(index: track.id, name: track.name)
-            }
-            if isStackHeader, track.stackCollapsed == true {
-                return .collapsedStack(index: track.id, name: track.name)
+            if isStackHeader {
+                guard let collapsed = track.stackCollapsed else {
+                    return .stackStateUnreadable(index: track.id, name: track.name)
+                }
+                return collapsed ? .collapsedStack(index: track.id, name: track.name)
+                    : .expandedStack(index: track.id, name: track.name)
             }
         }
         return .read(TrackSortStateRead(headers: headers, tracks: tracks))
@@ -1922,6 +1939,14 @@ extension AccessibilityChannel {
                 criterion: criterion.rawValue,
                 reason: "cancelled",
                 hint: "sort_verified cancelled before the criterion menu action; no AXPress was sent.",
+                extras: extras
+            )
+        case .layoutChanged:
+            return trackSortStateC(
+                .readbackUnavailable,
+                criterion: criterion.rawValue,
+                reason: "flat_track_layout_unverified",
+                hint: "sort_verified could not confirm the original flat track order before pressing the sort menu item.",
                 extras: extras
             )
         case .beforeOrderUnreadable:

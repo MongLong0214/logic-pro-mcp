@@ -95,6 +95,8 @@ private let trackNameActuation = TrackSortVerifier.ActuatedMenuItem(
 // Construction precedes child execution; parent reads follow await child.value. Counters use their own lock.
 // Builder access is sequential in these tests; no production AX reference is captured here.
 private struct TrackSortAXFixture: @unchecked Sendable {
+    enum StackAppearance: Sendable { case initial, menuValidation, afterPress }
+
     let builder: FakeAXRuntimeBuilder
     let app: AXUIElement
     let runtime: AXLogicProElements.Runtime
@@ -113,6 +115,7 @@ private struct TrackSortAXFixture: @unchecked Sendable {
         namesAfterPress: [String]? = nil,
         pressReturnsSuccess: Bool = true,
         collapsedStackAt: Int? = nil,
+        expandedStack: StackAppearance? = nil,
         railUnreadableAfterPress: Bool = false,
         postPressOrders: [[Int]]? = nil,
         windowsReadStatus: AXHelpers.AXStatusError? = nil,
@@ -162,6 +165,10 @@ private struct TrackSortAXFixture: @unchecked Sendable {
             }
             return header
         }
+        let disclosure = builder.element(448_300)
+        builder.setAttribute(disclosure, kAXRoleAttribute as String, kAXDisclosureTriangleRole as String)
+        builder.setAttribute(disclosure, kAXValueAttribute as String, 1)
+        if expandedStack == .initial { builder.setChildren(headers[0], [disclosure]) }
         builder.setChildren(rail, headers)
         headerRail = rail
         initialHeaders = headers
@@ -214,6 +221,10 @@ private struct TrackSortAXFixture: @unchecked Sendable {
                    builder.elementID(element) == builder.elementID(rail),
                    attribute == (kAXRoleAttribute as String) {
                     return .failure(railRoleReadStatus)
+                }
+                if expandedStack == .menuValidation, CFEqual(element, sortByName),
+                   attribute == (kAXEnabledAttribute as String) {
+                    builder.setChildren(headers[0], [disclosure])
                 }
                 if let menuEnabledReadStatus,
                    builder.elementID(element) == builder.elementID(sortByName),
@@ -276,6 +287,7 @@ private struct TrackSortAXFixture: @unchecked Sendable {
                     return false
                 }
                 probe.recordPress()
+                if expandedStack == .afterPress { builder.setChildren(headers[0], [disclosure]) }
                 probe.actionOrder.append(CFEqual(element, sortByCreation) ? "sort_inverse" : "sort_forward")
                 if let namesAfterPress {
                     let actualNames = CFEqual(element, sortByCreation) ? names : namesAfterPress
@@ -1019,6 +1031,32 @@ struct Issue448TrackSortVerifiedTests {
             && fixture.actionProbe.pressCount == 1
 
         #expect(includesActualLeafEvidence)
+    }
+
+    @Test("an expanded stack invalidates a flat sort even when every name and reference matches")
+    func expandedStackCannotCertifyFlatOrder() throws {
+        for timing in [TrackSortAXFixture.StackAppearance.initial, .menuValidation, .afterPress] {
+            let fixture = TrackSortAXFixture(orderAfterPress: [1, 0, 2], expandedStack: timing)
+            let result = AccessibilityChannel.defaultSortTracks(
+                params: ["criterion": "track_name", "expected_order_json": fixture.expectedOrderJSON],
+                runtime: fixture.runtime
+            )
+            let body = try #require(sharedJSONObject(result.message))
+            let attempted = try #require(body["write_attempted"] as? Bool)
+            if timing == .afterPress {
+                #expect(attempted)
+                #expect(fixture.actionProbe.pressCount == 1)
+                #expect(body["state"] as? String == "B")
+                #expect(body["detail"] as? String == "after_order_unreadable")
+            } else {
+                #expect(!attempted)
+                #expect(fixture.actionProbe.pressCount == 0)
+                #expect(body["state"] as? String == "C")
+                if timing == .initial {
+                    #expect(body["reason"] as? String == "expanded_track_stack")
+                }
+            }
+        }
     }
 
     @Test("a collapsed stack refuses before its hidden tracks can be sorted")
