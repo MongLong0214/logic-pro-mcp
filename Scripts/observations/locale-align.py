@@ -98,7 +98,22 @@ def reading(row):
     return None, None
 
 
-def candidates(base_census, target_census, labels):
+def aligned_walks(base_rows, target_rows):
+    """Align only corresponding menu trees and navigation steps, even on shared surfaces."""
+    def groups(rows):
+        walks = {}
+        for row in rows:
+            walks.setdefault((row["surface"], row.get("step")), []).append(row)
+        return walks
+    base, target = groups(base_rows), groups(target_rows)
+    pairs = []
+    for key, rows in base.items():
+        if key in target:
+            pairs.extend(aligned(rows, target[key])[0])
+    return pairs, len(base_rows) - len(pairs), len(target_rows) - len(pairs)
+
+
+def candidates(base_census, target_census, labels, *, per_walk=False):
     """For each label, the target-locale string sitting where its canonical sits. And the refusals.
 
     Returns (proposals, ambiguous, containing, stats). A proposal is only made when every aligned
@@ -113,7 +128,8 @@ def candidates(base_census, target_census, labels):
     output against what each label says it addresses: 2 of the first 18 candidates were this, and
     `arrangeWindowTitleSuffix` would have taken a project name into the ledger with it.
     """
-    pairs, unplaced_base, unplaced_target = aligned(base_census["census"], target_census["census"])
+    align = aligned_walks if per_walk else aligned
+    pairs, unplaced_base, unplaced_target = align(base_census["census"], target_census["census"])
     usable = [(b, t) for b, t in pairs if SYSTEM_OWNED not in str(b.get("path") or "")]
     stats = {"pairs": len(pairs), "system_owned": len(pairs) - len(usable),
              "unplaced_base": unplaced_base, "unplaced_target": unplaced_target}

@@ -88,27 +88,16 @@ def valid_cells(cells):
             and cells["not_measured_on_current"] == cells["derived"] + sum(cells[k] for k in GAPS))
 
 
-def observed_inputs(repo, locale, release):
-    """Reconstruct the newest record per surface independently of the regeneration subprocess."""
+def observed_inputs(repo, locale, release, *, available=None):
+    """Independently reconstruct the inputs, including English alignment and role evidence."""
     root = Path(repo, "docs/observations")
-    selected, sources = {}, {}
-    for path in sorted(root.glob(f"*-{locale}-*-census.json"), reverse=True):
-        record = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=locale_holds.unique_keys)
-        host = record["host"]
-        if (host.get("binding") == "unknown" or host.get("locale") != locale
-                or any(host.get(k) != release[k] for k in ("version", "build"))):
-            continue
-        if record["id"] != path.stem:
-            raise ValueError(f"wrong observation ID for {path.name}")
-        if record["surface"] in selected:
-            continue
-        rel, = record["evidence"]
-        if not re.fullmatch(r"evidence/[^/]+", rel):
-            raise ValueError(f"invalid evidence path for {path.name}")
-        selected[record["surface"]] = record
-        if rel not in sources:
-            sources[rel] = census_evidence.load(root / rel)
-    return locale_holds.input_identity(locale, release, selected, sources.items())
+    if not root.exists():
+        return {"records": {}, "evidence": {}}
+    with census_evidence.capture_lock(root):
+        selected, sources = locale_holds.select_sources(root, locale, release)
+        inputs = locale_holds.input_identity(locale, release, selected, sources)
+        locale_holds.references(root, locale, release, inputs, available=available)
+        return inputs
 
 
 def summary(locale, labels, ledger, inputs):

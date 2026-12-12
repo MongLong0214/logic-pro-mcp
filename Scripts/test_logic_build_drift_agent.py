@@ -518,7 +518,7 @@ with tempfile.TemporaryDirectory() as tmp:
         loc = agent.LOCALES[i]
         for surface, kind in (("arrange-menus", "navigation-free"), ("system-midi-navigated", "navigation")):
             record = dict(host=dict(RELEASE, locale=loc, process=f"{i:064x}"),
-                          evidence=[f"evidence/day-{loc}-{kind}.census.jsonl"])
+                          evidence=[f"evidence/2026-11-17-{loc}-{kind}.census.jsonl"])
             raw = docs / "observations" / record["evidence"][0]
             if kind == "navigation-free":
                 rows = [dict(surface="arrange.menus", role="AXMenuItem", title=f"Read {n}",
@@ -535,9 +535,9 @@ with tempfile.TemporaryDirectory() as tmp:
                               status="OPENED", rows=len(rows), restored=True, project_untouched=True)
                 census = dict(host=record["host"], kind=kind, steps=[report], census=rows)
             raw.write_text(agent.census_evidence.dumps(census), encoding="utf-8")
-            path = docs / "observations" / f"day-{loc}-{surface}-census.json"
+            path = docs / "observations" / f"2026-11-17-{loc}-{surface}-census.json"
             identifiers = ["openSetup:"] if kind == "navigation-free" else []
-            record.update(id=path.stem, surface=rows[0]["surface"], observations=[
+            record.update(id=path.stem, date="2026-11-17", surface=rows[0]["surface"], observations=[
                 dict(rows=8, distinct_strings=8, distinct_identifiers=len(identifiers)),
                 dict(strings=[f"Read {n}" for n in range(8)]), dict(identifiers=identifiers)])
             path.write_text(json.dumps(record), encoding="utf-8")
@@ -620,6 +620,26 @@ with tempfile.TemporaryDirectory() as tmp:
             return False
 
     case("the ten verified commits account for a clean publication", owns(commits[-1], lines))
+    # Give the saved result a matching digest, even for the new raw bytes.
+    # A classified ninth row still needs a track-header observation of its own.
+    g("switch", "-qc", "missing-owner", commits[-2])
+    g("cherry-pick", "-n", commits[-1])
+    unfiled = docs / "observations/evidence" / f"2026-11-17-{loc}-navigation-free.census.jsonl"
+    incoming = agent.census_evidence.load(unfiled)
+    incoming["census"][-1] = dict(surface="arrange.window", path="AXWindow/AXButton", role="AXButton", help="Track header")
+    unfiled.write_text(agent.census_evidence.dumps(incoming), encoding="utf-8")
+    g("commit", "-qam", "omit a new uncited track header surface")
+    original = CAPTURES[loc]["evidence"].copy()
+    CAPTURES[loc]["evidence"]["evidence/" + unfiled.name] = agent.campaign.locale_holds.fingerprint(incoming)
+    receipt = agent.payload(passed(loc, commit=g("rev-parse", "HEAD")), work["logic"])
+    try:
+        agent.committed_readings(tree, receipt, fresh=True)
+        refused = False
+    except ValueError as error:
+        refused = "incomplete capture" in str(error)
+    case("the publication must account for every surface even when all eight citations match", refused)
+    CAPTURES[loc]["evidence"] = original
+    g("switch", "-q", work["branch"])
     g("switch", "-qc", "unowned")
     g("commit", "--allow-empty", "-qm", "empty commit after ten gates")
     copy = agent.resume(work, "pushed")
@@ -658,8 +678,12 @@ with tempfile.TemporaryDirectory() as tmp:
     # A pointer is valid in Git, but an unreadable or unhydrated local
     # copy proves nothing about the product. Never schedule Logic to fix LFS.
     saved_raw = raw.read_bytes()
-    for unavailable in ("pointer", "absent", "unreadable"):
-        if unavailable == "pointer":
+    for unavailable in ("pointer", "absent", "unreadable", "truncated", "malformed"):
+        if unavailable == "truncated":
+            raw.write_bytes(saved_raw.splitlines()[0] + b"\n")
+        elif unavailable == "malformed":
+            raw.write_bytes(saved_raw + b"{wrong_json}\n")
+        elif unavailable == "pointer":
             raw.write_text(g("show", "HEAD:" + raw.relative_to(tree).as_posix()) + "\n")
         elif unavailable == "absent":
             raw.unlink()
@@ -776,7 +800,7 @@ with tempfile.TemporaryDirectory() as tmp:
         file.write_text(original, encoding="utf-8")
         g("commit", "-qam", "restore")
     original = raw.read_text(encoding="utf-8")
-    for broken in (original.splitlines()[0], original.replace(loc, agent.LOCALES[0]), original.replace("7900", "7999"),
+    for broken in (original.replace(loc, agent.LOCALES[0]), original.replace("7900", "7999"),
                    original.replace("AXButton", "AXWindow")):
         raw.write_text(broken, encoding="utf-8")
         case("a changed or truncated census invalidates a saved PASS",
@@ -921,9 +945,9 @@ with tempfile.TemporaryDirectory() as tmp:
     case("a HOLD with matching saved readings remains publishable",
          agent.checked_result(work, last, fresh=True) == agent.checked_result(work, last) == held)
     path.unlink()
-    menu = docs / "observations" / f"day-{loc}-arrange-menus-census.json"
+    menu = docs / "observations" / f"2026-11-17-{loc}-arrange-menus-census.json"
     del source["census"][0]["identifier"]
-    menu_raw = docs / "observations" / f"evidence/day-{loc}-navigation-free.census.jsonl"
+    menu_raw = docs / "observations" / f"evidence/2026-11-17-{loc}-navigation-free.census.jsonl"
     menu_raw.write_text(agent.census_evidence.dumps(source), encoding="utf-8")
     without_opener = json.loads(menu.read_text(encoding="utf-8"))
     without_opener["observations"][0]["distinct_identifiers"] = 0

@@ -47,7 +47,20 @@ class UnhydratedCensus(ValueError):
     """The local checkout has a Git LFS reference instead of the saved reading."""
 
 
+class DamagedCensus(ValueError):
+    """A saved file cannot be decoded as the complete capture that was written."""
+
+
 def loads(text):
+    try:
+        return _decode(text)
+    except UnhydratedCensus:
+        raise
+    except (ValueError, KeyError, TypeError) as exc:
+        raise DamagedCensus(f"invalid census file: {exc}") from exc
+
+
+def _decode(text):
     if text.startswith("version https://git-lfs.github.com/spec/"):
         raise UnhydratedCensus("this census evidence is a Git LFS pointer, not the rows: the checkout did not "
                                "fetch LFS (`git lfs pull`, or `lfs: true` on actions/checkout)")
@@ -60,6 +73,9 @@ def loads(text):
     if not isinstance(header, dict) or header.get("format") != FORMAT:
         raise ValueError(f"not a {FORMAT} header")
     rows = [json.loads(line) for line in lines[1:]]
+    if (type(header.get("rows")) is not int or not isinstance(header.get("host"), dict)
+            or not all(isinstance(row, dict) for row in rows)):
+        raise ValueError("invalid census host, count or row")
     if header.get("rows") != len(rows):
         raise ValueError(f"the header says {header.get('rows')} rows and the file holds {len(rows)}")
     return {"host": header["host"], "kind": header.get("kind"), "menu_bar": header.get("menu_bar") or [],
@@ -114,6 +130,8 @@ def owners(obs_dir):
 def complete_capture(path, doc, records, classify):
     """A raw file alone is not proof that its surface records were filed."""
     match = EVIDENCE_NAME.fullmatch(os.path.basename(path))
+    if not match:
+        raise ValueError(f"wrong capture name: {path}")
     stamp, locale, kind = match.group(1, 2, 3)
     day, _, seq = stamp.partition(".")
     suffix = ("-r" + seq if seq else "") + ("-navigated" if kind == "navigation" else "")

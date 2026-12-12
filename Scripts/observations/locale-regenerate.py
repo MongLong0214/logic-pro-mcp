@@ -40,6 +40,7 @@ appending an accepted variant to its LabelSet; everything else lands in the ledg
 records by `Scripts/locale_labels.py --write --bind-record`.
 """
 import argparse
+import fcntl
 import importlib.util
 import json
 import os
@@ -310,18 +311,6 @@ def _evidence_census(record, obs_dir):
     return None, None
 
 
-def every_census(labels_mod, declared, obs_dir, this_one):
-    """This run's census plus the newest committed one of every other locale, on the declared release."""
-    found = [this_one]
-    for other in labels_mod.SUPPORTED_LOCALES:
-        for rid in discover(other, declared, obs_dir)[:1]:
-            record, _ = gate_record(rid, other, declared, obs_dir)
-            _path, doc = _evidence_census(record, obs_dir) if record else (None, None)
-            if doc and doc is not this_one and doc.get("host", {}).get("locale") != this_one.get("host", {}).get("locale"):
-                found.append(doc)
-    return found
-
-
 def run(argv=None, repo=REPO):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("locale")
@@ -336,14 +325,24 @@ def run(argv=None, repo=REPO):
                              "canon value; hold (and record) the rest")
     args = parser.parse_args(argv)
     evidence = _load("evidence_for_regeneration", os.path.join(os.path.dirname(HERE), "census_evidence.py"))
-    # The capture lock covers publication readback and retirement, including any
-    # ledger changes. No observation may be consumed until its writer is done.
+    def guarded():
+        try:
+            with evidence.capture_lock(os.path.join(repo, "docs", "observations"), write=args.apply):
+                return regenerate(args, repo)
+        except (BlockingIOError, ValueError) as exc:
+            print(f"REFUSED: cannot regenerate from the current census: {exc}")
+            return 2
+
+    if not args.apply:
+        return guarded()
+    # Serialize two generators without holding the capture lock as they wait.
+    # Once selected, a generator must still refuse an unfinished publication.
+    directory = os.open(os.path.join(repo, "docs"), os.O_RDONLY | os.O_DIRECTORY)
     try:
-        with evidence.capture_lock(os.path.join(repo, "docs", "observations"), write=args.apply):
-            return regenerate(args, repo)
-    except (BlockingIOError, ValueError) as exc:
-        print(f"REFUSED: cannot regenerate from the current census: {exc}")
-        return 2
+        fcntl.flock(directory, fcntl.LOCK_EX)
+        return guarded()
+    finally:
+        os.close(directory)
 
 
 def regenerate(args, repo):
@@ -398,17 +397,17 @@ def regenerate(args, repo):
     selected = {surface: records[rid] for surface, rid in newest.items()}
     try:
         inputs = holds_mod.input_identity(locale, declared, selected, sources)
+        walks = holds_mod.selected_walks(selected, sources)
+        others = holds_mod.references(obs_dir, locale, declared, inputs, english=args.base_records)
     except (KeyError, TypeError, ValueError) as error:
         print(f"REFUSED: cannot bind the regeneration inputs: {error}")
         return 2
-    census_path, census = sources[0]
-    # One document for what has to see every row at once (roles, narrowing): every source's rows.
-    census = dict(census, census=[row for _p, d in sources for row in d["census"]])
+    census = dict(walks[0], census=[row for walk in walks for row in walk["census"]])
 
     def read_hits():
         merged = {}
-        for path_, _d in sources:
-            _loc, _host, found, _un = propose.main(path_, labels_path)
+        for walk in walks:
+            _loc, _host, found, _un = propose.proposals_for(walk, labels_path)
             for name_, items in found.items():
                 merged.setdefault(name_, []).extend(items)
         return merged
@@ -418,16 +417,9 @@ def regenerate(args, repo):
     plan = plan_changes(doc.get("labels") or {}, locale, hits, declared)
 
     new_variants = {}
-    if locale != "en-US":
-        base_ids = args.base_records if args.base_records else discover("en-US", declared, obs_dir)
-        for rid in base_ids:
-            record, _ = gate_record(rid, "en-US", declared, obs_dir)
-            _path, base_census = _evidence_census(record, obs_dir) if record else (None, None)
-            if base_census:
-                found, _ambiguous, _containing, _stats = align.candidates(base_census, census,
-                                                                         doc.get("labels") or {})
-                new_variants = found
-                break
+    if locale != "en-US" and others.get("en-US"):
+        base = {"census": [row for walk in others["en-US"] for row in walk["census"]]}
+        new_variants, _, _, _ = align.candidates(base, census, doc.get("labels") or {}, per_walk=True)
 
     print(render_diff(plan, new_variants, locale, declared))
     if not args.apply:
@@ -438,7 +430,8 @@ def regenerate(args, repo):
     # Roles are settled BEFORE anything is read from the census a second time: narrowing removes the
     # readings that rested on a role the label never addressed, and the hits and the plan are then
     # recomputed against the ledger as it now stands.
-    narrowed = propose.narrow_roles(labels_path, every_census(labels_mod, declared, obs_dir, census), locale)
+    role_walks = walks + [walk for documents in others.values() for walk in documents]
+    narrowed = propose.narrow_roles(labels_path, role_walks, locale)
     if narrowed:
         print(f"narrowed the roles of {len(narrowed)} containment label(s) to the elements that carry "
               f"their string whole: {', '.join(sorted(narrowed))}")

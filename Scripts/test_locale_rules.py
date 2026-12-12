@@ -379,7 +379,10 @@ def render(doc): return json.dumps(doc)
                    path="AXMenuBar/AXMenuItem[Sample]")
         (obs / rel).write_text(evidence_mod.dumps(dict(host=host, census=[row])), encoding="utf-8")
         (obs / f"{rid}.json").write_text(json.dumps(dict(id=rid, host=host, evidence=[rel],
-                                                         date=day, surface="arrange.menus")), encoding="utf-8")
+                                                         date=day, surface="arrange.menus", observations=[
+                                                             dict(rows=1, distinct_strings=1, distinct_identifiers=0),
+                                                             dict(strings=["Sample"]), dict(identifiers=[])])),
+                                         encoding="utf-8")
     child = """
 import fcntl, runpy, sys
 lock = fcntl.flock

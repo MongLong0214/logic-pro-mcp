@@ -642,6 +642,47 @@ def main():
     # `Export` would be paired with `挿入` and the reading would be confidently wrong.
     target3 = [mi(B + "AXMenuItem[A]", "バウンス"), mi(B + "AXGroup/AXMenuItem[X]", "挿入"),
                mi(B + "AXMenuItem[B]", "書き出す")]
+    # A second capture on the same build may be a different walk. Retain the
+    # main menu for alignment and never pair two panels opened by different steps.
+    holds = load("decision_inputs", "locale_holds.py")
+    evidence = records._module("census_evidence")
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        (root / "evidence").mkdir()
+        english = dict(HOST, locale="en-US", process="a" * 64)
+        release = {k: english[k] for k in ("version", "build")}
+
+        def reference(day, kind, reading):
+            surface = reading["surface"]
+            suffix = "-navigated" if kind == "navigation" else ""
+            rid = f"{day}-en-US-{surface.replace('.', '-')}{suffix}-census"
+            rel = f"evidence/{day}-en-US-{kind}.census.jsonl"
+            raw = dict(host=english, menu_bar=[], kind=kind, census=[reading])
+            record = dict(id=rid, date=day, host=english, surface=surface, evidence=[rel], observations=[
+                dict(rows=1, distinct_strings=1, distinct_identifiers=0),
+                dict(strings=[reading["title"]]), dict(identifiers=[])])
+            (root / rel).write_text(evidence.dumps(raw))
+            (root / (rid + ".json")).write_text(json.dumps(record))
+
+        reference("2026-11-17", "navigation-free", base3[-1])
+        panel = row("AXButton", "AXWindow/AXButton", title="Export", surface="project.lifecycle", step="save_as")
+        reference("2026-11-18", "navigation", panel)
+        before = {}
+        walks = holds.references(root, "ja-JP", release, before)["en-US"]
+        case("menu and panel both reach role narrowing", {d["kind"] for d in walks} == {"navigation-free", "navigation"}, walks)
+        base = census([item for walk in walks for item in walk["census"]], "en-US")
+        target = census([dict(panel, step="import_midi_file", title="wrong"), target3[-1]], "ja-JP")
+        found, _, _, stats = align.candidates(base, target, labels(exportMenuItem=("Export", []))["labels"],
+                                              per_walk=True)
+        case("an English panel cannot hide or impersonate the matching English menu",
+             stats["pairs"] == 1 and found["exportMenuItem"]["target"] == "書き出す", (found, stats))
+        original = {file.name for file in root.glob("*-census.json")}
+        reference("2026-11-19", "navigation-free", dict(base3[-1], title="Replaced"))
+        after = {}
+        holds.references(root, "ja-JP", release, after, available=original)
+        case("an English retry invalidates a dependent decision", holds.decision_digest({}, "ja-JP", release, before)
+             != holds.decision_digest({}, "ja-JP", release, after), (before, after))
+
     props, amb, _cont, stats = pair(base3, target3, dict(exportMenuItem=("Export", [])))
     case("an inserted target row does not shift the pairing after it",
          (props.get("exportMenuItem") or {}).get("target") == "書き出す", (props, stats))

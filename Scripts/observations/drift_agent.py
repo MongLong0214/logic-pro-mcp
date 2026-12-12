@@ -402,7 +402,7 @@ def committed_readings(tree, data, fresh):
     # local object for a product defect and send this gate back into Logic.
     try:
         captures = {path: census_evidence.load(Path(tree, path)) for path in raw}
-    except (OSError, UnicodeError, census_evidence.UnhydratedCensus) as exc:
+    except (OSError, UnicodeError, census_evidence.UnhydratedCensus, census_evidence.DamagedCensus) as exc:
         raise GitError(f"cannot read saved census for {locale}: {exc}") from exc
 
     # A later locale may narrow a shared role or invalidate an earlier reading.
@@ -412,8 +412,10 @@ def committed_readings(tree, data, fresh):
     claimed = read(labels)
     original, current = read(ledger), read(ledger, "HEAD")
     try:
-        inputs = campaign.observed_inputs(tree, locale, claimed["logic"])
-    except (OSError, UnicodeError, census_evidence.UnhydratedCensus) as exc:
+        available = {Path(p).name for p in git_out("-C", tree, "ls-tree", "-r", "--name-only",
+                                                     commit, "--", "docs/observations").splitlines()}
+        inputs = campaign.observed_inputs(tree, locale, claimed["logic"], available=available)
+    except (OSError, UnicodeError, census_evidence.UnhydratedCensus, census_evidence.DamagedCensus) as exc:
         raise GitError(f"cannot read the retained inputs for {locale}: {exc}") from exc
     facts = campaign.summary(locale, claimed, original, inputs)
     latest = read(labels, "HEAD")
@@ -456,8 +458,8 @@ def committed_readings(tree, data, fresh):
         census = captures[path]
         if kind not in filed and census["census"]:
             return False
-        for record in filed.get(kind, []):
-            census_evidence.record_rows(record, census, records.classify)
+        owners = [(r["id"] + ".json", r) for r in filed.get(kind, [])]
+        census_evidence.complete_capture(path, census, owners, records.classify)
         readings[kind] = census
     if any(rel.removeprefix("docs/observations/") not in inputs["evidence"]
            for rel in evidence if captures[rel]["census"]):

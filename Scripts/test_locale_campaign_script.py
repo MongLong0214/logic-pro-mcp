@@ -204,14 +204,28 @@ def bound_decision():
     host = dict(logic, locale="ko-KR", process="a" * 64)
     folder = root / "docs/observations"
     (folder / "evidence").mkdir(parents=True)
-    source = dict(kind="navigation-free", host=host, menu_bar=[], census=[{"role": "AXMenuItem", "title": "A"}])
-    raw = folder / "evidence/day-ko-KR-navigation-free.census.jsonl"
+    source = dict(kind="navigation-free", host=host, menu_bar=[], census=[{"surface": "arrange.menus", "path": "AXMenuBar/AXMenuItem[A]",
+                                                                             "role": "AXMenuItem", "title": "A"}])
+    raw = folder / "evidence/2026-11-17-ko-KR-navigation-free.census.jsonl"
     raw.write_text(engine.census_evidence.dumps(source), encoding="utf-8")
-    filed = folder / "day-ko-KR-arrange-menus-census.json"
-    record = dict(id=filed.stem, host=host, surface="arrange.menus", evidence=["evidence/" + raw.name])
+    filed = folder / "2026-11-17-ko-KR-arrange-menus-census.json"
+    record = dict(id=filed.stem, date="2026-11-17", host=host, surface="arrange.menus", evidence=["evidence/" + raw.name],
+                  observations=[dict(rows=1, distinct_strings=1, distinct_identifiers=0),
+                                dict(strings=["A"]), dict(identifiers=[])])
     filed.write_text(json.dumps(record), encoding="utf-8")
     holds = engine.locale_holds
     inputs = holds.input_identity("ko-KR", logic, {"arrange.menus": record}, [(raw, source)])
+
+    for mismatched in (dict(source, host=dict(host, process="b" * 64)),
+                       dict(source, census=[dict(source["census"][0], title="B")]),
+                       dict(source, census=source["census"] + [dict(surface="arrange.window", role="AXButton",
+                                                                     path="AXWindow/AXButton", help="Track header")])):
+        try:
+            holds.input_identity("ko-KR", logic, {"arrange.menus": record}, [(raw, mismatched)])
+            refused = False
+        except ValueError:
+            refused = True
+        case("a wholly new decision cannot sign mismatched record and capture", refused, mismatched)
 
     def accepted(locale="ko-KR", release=logic, expected=inputs):
         line = "HOLDS_SHA256=" + holds.decision_digest({}, locale, release, expected)

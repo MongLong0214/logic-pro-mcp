@@ -16,12 +16,15 @@ import hashlib
 import json
 import stat
 import tempfile
+from pathlib import Path
 import os
 import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from locale_labels import SUPPORTED_LOCALES  # noqa: E402
+import census_evidence  # noqa: E402
+from observations.locale_campaign_records import classify  # noqa: E402
 
 KINDS = ("changed", "new_variant", "role_undeclared", "unconfirmed")
 
@@ -146,10 +149,95 @@ def input_identity(locale, release, selected, sources):
         host = census["host"]
         if host["locale"] != locale or any(host.get(k) != release[k] for k in ("version", "build")):
             raise ValueError(f"wrong locale or release in {rel}")
+        # Partial re-filings keep an older raw walk intact. Also validate the
+        # records for its superseded surfaces without using them as inputs.
+        filed = [(record["id"] + ".json", record) for record in selected.values()
+                 if record["evidence"] == [rel]]
+        missing = {classify(row, locale) for row in census["census"]} - {None} - {r["surface"] for _, r in filed}
+        if missing and (match := census_evidence.EVIDENCE_NAME.fullmatch(os.path.basename(path))):
+            day = match[1].split(".", 1)[0]
+            for owner in Path(path).parent.parent.glob(f"{day}-{locale}-*-census.json"):
+                prior = json.loads(owner.read_text(encoding="utf-8"), object_pairs_hook=unique_keys)
+                if prior.get("evidence") == [rel] and prior.get("surface") in missing:
+                    filed.append((owner.name, prior))
+        census_evidence.complete_capture(path, census, filed, classify)
         evidence[rel] = fingerprint(census)
     if None in evidence.values():
         raise ValueError("a selected record lacks its evidence census")
     return {"records": records, "evidence": evidence}
+
+
+def select_sources(root, locale, release, *, available=None, named=None):
+    """Read each selected surface once, even if an older incomplete walk must be retained."""
+    root = Path(root)
+    selected, sources = {}, {}
+    if named and any(not re.fullmatch(r"[0-9a-zA-Z_.-]+-census", rid) for rid in named):
+        raise ValueError("invalid baseline record name")
+    paths = ([root / (record_id + ".json") for record_id in named] if named else
+             sorted(root.glob(f"*-{locale}-*-census.json"), reverse=True))
+    for path in paths:
+        if available is not None and path.name not in available:
+            continue
+        record = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_keys)
+        host = record["host"]
+        if (host.get("binding") == "unknown" or host.get("locale") != locale
+                or any(host.get(k) != release[k] for k in ("version", "build"))):
+            if named:
+                raise ValueError(f"not a {locale} reading on this release: {path.name}")
+            continue
+        if record["id"] != path.stem:
+            raise ValueError(f"wrong observation ID for {path.name}")
+        if record["surface"] in selected:
+            continue
+        rel, = record["evidence"]
+        if not re.fullmatch(r"evidence/[^/]+", rel):
+            raise ValueError(f"invalid evidence path for {path.name}")
+        selected[record["surface"]] = record
+        if rel not in sources:
+            sources[rel] = census_evidence.load(root / rel)
+    return selected, [(root / rel, doc) for rel, doc in sources.items()]
+
+
+def selected_walks(selected, sources):
+    """Avoid mixing stale rows from one panel with the new record of another."""
+    result, latest = [], {}
+    for path, doc in sources:
+        name = os.path.basename(path)
+        match = census_evidence.EVIDENCE_NAME.fullmatch(name)
+        stamp = match[1] if match else name
+        key = doc["kind"]
+        latest[key] = max((stamp, name), latest.get(key, ("", "")))
+    for path, doc in sources:
+        locale = doc["host"]["locale"]
+        rel = "evidence/" + os.path.basename(path)
+        rows = []
+        for row in doc["census"]:
+            surface = classify(row, locale)
+            if (selected.get(surface, {}).get("evidence") == [rel]
+                    or surface is None and latest[doc["kind"]][1] == os.path.basename(path)):
+                rows.append(row)
+        result.append(dict(doc, census=rows))
+    return result
+
+
+def references(root, locale, release, inputs, *, available=None, english=None):
+    """Bind every walk used by alignment and role narrowing to the decision itself."""
+    documents, identities = {}, {}
+    for other in SUPPORTED_LOCALES:
+        if other == locale:
+            continue
+        # A resumed gate must see the English baseline again. Later locales
+        # cannot have participated in narrowing at the time this gate ran.
+        selected, sources = select_sources(
+            root, other, release, available=None if other == "en-US" else available,
+            named=english if other == "en-US" else None)
+        if not sources:
+            continue
+        identities[other] = input_identity(other, release, selected, sources)
+        documents[other] = selected_walks(selected, sources)
+    if identities:
+        inputs["references"] = identities
+    return documents
 
 
 def decision_digest(sections, locale, release, inputs):
