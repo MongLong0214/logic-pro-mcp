@@ -267,6 +267,15 @@ jobs:
           done
           test "$failed" -eq 0
 
+          # Exercise the same production MIDI reader and writer in both directions.
+          score_dir="$(mktemp -d)"
+          export SCORE_IO="$score_dir/score-io"
+          swiftc -parse-as-library Sources/LogicProMCP/MIDI/SMFReader.swift \
+            Sources/LogicProMCP/MIDI/SMFWriter.swift Scripts/score_performance/check_smf.swift -o "$SCORE_IO"
+          /usr/bin/python3 -m venv "$score_dir/env"
+          "$score_dir/env/bin/python" -m pip install --only-binary=:all: -r Scripts/score_performance/requirements.txt
+          "$score_dir/env/bin/python" -m unittest Scripts.test_align_project Scripts.test_score_performance
+
   # #1690: the listing build must compile on Linux and serve exactly the macOS server's lists.
   linux-listing:
     name: linux-listing
