@@ -21,6 +21,11 @@ import sys
 import tempfile
 from pathlib import Path
 
+# A shell startup file or inherited function could override the UI stubs below.
+for key, value in list(os.environ.items()):
+    if key in ("BASH_ENV", "ENV") or key.startswith("BASH_FUNC_") or value.startswith("() {"):
+        del os.environ[key]
+
 HERE = Path(__file__).resolve().parent
 OBS = HERE / "observations"
 ENGINE = OBS / "locale_campaign.py"
@@ -195,7 +200,8 @@ case("MUTANT: ignoring a step's exit status commits after a failed check",
 root, log, plan = fixture()
 holder = subprocess.Popen(["sleep", "30"])
 try:
-    assert live.acquire("another campaign", pid=holder.pid)
+    if not live.acquire("another campaign", pid=holder.pid):
+        raise RuntimeError("could not reserve the test lock")
     plan = {k: v for k, v in plan.items() if k != "lock"}
     result, facts, _l, last = run(engine, root, plan)
     case("a lock held by a live run is a HOLD that touches nothing", result == "HOLD" and logged(log) == [],
@@ -228,13 +234,53 @@ case("MUTANT: skipping the clean check runs over somebody's uncommitted work",
 
 # ---- the pre-check ----------------------------------------------------------------------------------
 os.environ["LPM_CAMPAIGN_PRECHECK_WAIT"] = "0"
-fake = Path(tempfile.mkdtemp())
-for name, body in (("pgrep", 'if [ "$1" = -x ]; then exit "$DIALOG"; else exit "$CRAWLER"; fi\n'),
-                   ("pkill", f"touch {fake}/killed\n")):
+
+
+def stub_dir(*commands):
+    # No fallback to the host's UI tools or compiler, even if a stub is missing.
+    directory = Path(tempfile.mkdtemp())
+    if os.pathsep in str(directory):
+        raise RuntimeError("temporary directory cannot be a PATH entry")
+    for command in commands:
+        (directory / command).symlink_to(shutil.which(command) or sys.exit(f"missing {command}"))
+    return directory
+
+
+fake = stub_dir("git", "touch", "dirname")
+notification_count = """if [ "$#" = 2 ] && [ "$1" = -e ] && [ "$2" = 'tell application "System Events" to count windows of process "UserNotificationCenter"' ]; then
+    if [ -n "$ALERT_AT" ]; then
+        echo check >> "$MARKER.checks"
+        if [ "$(wc -l < "$MARKER.checks")" -ge "$ALERT_AT" ]; then echo 1; exit 0; fi
+    fi
+    echo "$WINDOWS"
+    [ -z "$COUNT_ERR" ] || echo "$COUNT_ERR" >&2
+    exit "$COUNT_RC"
+fi
+"""
+for name, body in (("pgrep", 'if [ "$1" = -x ]; then echo "$UNC_PID"; exit "$DIALOG"; else exit "$CRAWLER"; fi\n'),
+                   ("osascript", notification_count + 'touch "$(dirname "$0")/killed"; exit 91\n'),
+                   ("pkill", 'touch "$(dirname "$0")/killed"\n')):
     (fake / name).write_text("#!/bin/sh\n" + body, encoding="utf-8")
     (fake / name).chmod(0o755)
 old_path = os.environ["PATH"]
-os.environ["PATH"] = f"{fake}:{old_path}"
+os.environ["PATH"] = str(fake)
+window_cases = (
+    # process list, stdout, exit code, stderr, allowed
+    ("", "", "1", "", True), ("unknown", "0", "0", "", False), ("123\n456", "0", "0", "", False),
+    ("123", "0", "0", "", True), ("123", "1", "0", "", False), ("123", "2", "0", "", False),
+    ("123", "", "0", "", False), ("123", "unknown", "0", "", False), ("123", "0", "1", "", False),
+    ("123", "0", "0", "diagnostic", True), ("123", "", "0", "0", False))
+for pid, windows, rc, err, allowed in window_cases:
+    os.environ.update(UNC_PID=pid, DIALOG="0" if pid else "1", CRAWLER="1", WINDOWS=windows,
+                      COUNT_RC=rc, COUNT_ERR=err, ALERT_AT="")
+    root, log, plan = fixture()
+    plan.pop("precheck")
+    result, facts, _l, _last = run(engine, root, plan)
+    case(f"campaign checks the window count before any switch ({pid!r}, {windows!r}, {err!r}, exit {rc})",
+         (result == "PASS" and "switch" in logged(log) if allowed else
+          result == "FAIL" and facts.get("failed_step") == "precheck" and logged(log) == [])
+         and not (fake / "killed").exists(), facts)
+os.environ.update(WINDOWS="1", COUNT_RC="0")
 for dialog, crawler in (("1", "0"), ("2", "1"), ("1", "2"), ("0", "1")):
     os.environ.update(DIALOG=dialog, CRAWLER=crawler)
     root, log, plan = fixture()
@@ -245,7 +291,7 @@ for dialog, crawler in (("1", "0"), ("2", "1"), ("1", "2"), ("0", "1")):
 os.environ["PATH"] = old_path
 m = mutated("        if not unc and not crawler:\n            return\n",
             "        return\n", "mut_precheck")
-os.environ["PATH"] = f"{fake}:{old_path}"
+os.environ["PATH"] = str(fake)
 result, _f, _l, _last = run(m, root, plan)
 os.environ["PATH"] = old_path
 case("MUTANT: a pre-check that always passes drives Logic past a system dialog",
@@ -473,21 +519,23 @@ case("MUTANT: a campaign without the reclassify step reaches the checks with an 
      "reclassify" not in [x.split(":")[0][3:] for x in dry_steps(m)])
 
 # ---- concurrency: every entry point that drives Logic refuses while another holds the lock -----------------
-tools = Path(tempfile.mkdtemp())
+tools = stub_dir("dirname", "python3", "seq", "wc", "grep", "tr", "touch", "cat")
 for name, body in (("defaults", "exit 1\n"), ("pgrep", "exit 1\n"), ("osascript", "exit 1\n"),
-                   ("sleep", "exit 0\n"), ("open", "exit 1\n")):
+                   ("sleep", "exit 0\n"), ("open", "exit 1\n"), ("pkill", 'touch "$(dirname "$0")/unexpected"\n')):
     (tools / name).write_text("#!/bin/sh\n" + body, encoding="utf-8")
     (tools / name).chmod(0o755)
+(tools / "killall").symlink_to(tools / "pkill")
 shadow = Path(tempfile.mkdtemp())
 shutil.copytree(HERE, shadow / "Scripts", ignore=shutil.ignore_patterns("__pycache__"))
 lockdir = str(Path(tempfile.mkdtemp()) / "lock")
 os.environ["LPM_LIVE_LOCK"] = lockdir
 other = subprocess.Popen(["sleep", "30"])
 fixdir = tempfile.mkdtemp()
-env = dict(os.environ, LPM_LIVE_LOCK=lockdir, LPM_LOCALE_FIXTURE=fixdir, PATH=f"{tools}:{os.environ['PATH']}")
+env = dict(os.environ, LPM_LIVE_LOCK=lockdir, LPM_LOCALE_FIXTURE=fixdir, PATH=str(tools))
 env.pop("LPM_LIVE_LOCK_INHERITED", None)
 try:
-    assert live.acquire("a nav-census from another session", pid=other.pid)
+    if not live.acquire("a nav-census from another session", pid=other.pid):
+        raise RuntimeError("cannot test the live entry points without their lock")
     def tool(root_dir, *argv):
         done = subprocess.run(list(argv), cwd=root_dir, capture_output=True, text=True, env=env, timeout=60)
         return done.returncode, done.stdout + done.stderr
@@ -537,7 +585,8 @@ finally:
     other.kill()
     other.wait()
 
-assert live.acquire("parent campaign")
+if not live.acquire("parent campaign"):
+    raise RuntimeError("could not reserve the parent lock")
 try:
     env["LPM_LIVE_LOCK_INHERITED"] = str(os.getpid())
     rc, out = tool(HERE, "/bin/bash", at(HERE.parent, "locale-switch.sh"), "ja-JP")
@@ -548,13 +597,63 @@ finally:
 
 # All system commands are stubs. The script may not change settings until the document is known.
 marker = tools / "writes"
+# Allow only the fixture guard. Do not derive the expected script from the switch under test.
+env["FIXTURE_SCRIPT"] = '''on run argv
+    set wanted to item 1 of argv
+    set phase to item 2 of argv
+    tell application id "com.apple.logic10"
+        set n to count of documents
+        if n > 1 then error "another project is open"
+        if n = 1 then
+            set actual to path of front document
+            if actual is missing value then error "unknown project"
+            considering case
+                if actual is not wanted and actual is not (wanted & "/") then error "another project is open"
+            end considering
+        else if phase is "verify" then
+            error "the fixture is not open"
+        end if
+        if phase is "quit" then quit saving no
+    end tell
+end run'''
 for name, body in (
-    ("pgrep", 'if [ "$2" = UserNotificationCenter ]; then exit "$DIALOG"; fi; exit "$RUNNING"'),
+    ("pgrep", """if [ "$2" = UserNotificationCenter ]; then echo "$UNC_PID"; exit "$DIALOG"; fi
+if grep -q quit "$MARKER"; then exit 1; fi
+exit "$RUNNING"
+"""),
     ("defaults", 'echo "$1" >> "$MARKER"; if [ "$1" = read ]; then echo "$PREF"; fi'),
-    ("osascript", 'if [ "$1" = -e ]; then echo 1; elif [ "$3" = verify ]; then exit "$FIXTURE"; else exit 1; fi'),
+    ("osascript", notification_count + """
+if [ "$#" = 2 ] && [ "$1" = -e ] && [ "$2" = 'tell application "System Events" to tell process "Logic Pro" to get count of windows' ]; then
+    echo 1
+elif [ "$#" = 3 ] && [ "$1" = - ] && [ "$2" = "$LPM_LOCALE_FIXTURE" ] && [ "$(cat)" = "$FIXTURE_SCRIPT" ]; then
+    case "$3" in
+        verify) exit "$FIXTURE";;
+        quit) [ -n "$ALERT_AT" ] || exit 1; echo quit >> "$MARKER";;
+        *) touch "$(dirname "$0")/unexpected"; exit 1;;
+    esac
+else
+    touch "$(dirname "$0")/unexpected"; exit 1
+fi"""),
     ("open", 'echo open >> "$MARKER"'),
 ):
     (tools / name).write_text("#!/bin/sh\n" + body + "\n", encoding="utf-8")
+for pid, windows, status, err, allowed in window_cases:
+    marker.write_text("", encoding="utf-8")
+    env.update(UNC_PID=pid, DIALOG="0" if pid else "1", RUNNING="1", PREF="(ja-JP)", FIXTURE="0", MARKER=str(marker),
+               WINDOWS=windows, COUNT_RC=status, COUNT_ERR=err)
+    rc, out = tool(HERE, "/bin/bash", at(HERE.parent, "locale-switch.sh"), "ja-JP")
+    case(f"switch checks the window count before touching preferences ({pid!r}, {windows!r}, {err!r}, exit {status})",
+         rc == (0 if allowed else 4) and marker.read_text().split() == (["write", "read", "open"] if allowed else [])
+         and live.holder() is None, (rc, out))
+for check, writes in ((1, []), (2, ["quit"]), (3, ["quit"]),
+                      (4, ["quit", "write", "read", "open"]), (5, ["quit", "write", "read", "open"])):
+    marker.write_text("")
+    (tools / "writes.checks").write_text("")
+    env.update(WINDOWS="0", COUNT_RC="0", COUNT_ERR="", RUNNING="0", ALERT_AT=str(check))
+    rc, out = tool(HERE, "/bin/bash", at(HERE.parent, "locale-switch.sh"), "ja-JP")
+    case(f"switch stops if a notification appears at check {check}",
+         rc == 4 and marker.read_text().split() == writes and live.holder() is None, (rc, out))
+env.update(WINDOWS="1", COUNT_RC="0", ALERT_AT="")
 for dialog, running, preference, verified, expected, writes in (
     ("0", "1", "(ja-JP)", "0", 4, []),
     ("1", "2", "(ja-JP)", "0", 4, []),
@@ -569,6 +668,14 @@ for dialog, running, preference, verified, expected, writes in (
     case("the switch requires permission to quit and reads back preference and project before success",
          rc == expected and marker.read_text().split() == writes and live.holder() is None, (rc, out, writes))
     shutil.rmtree(shadow, ignore_errors=True)
+case("no switch signals a process or issues an unexpected AppleScript", not (tools / "unexpected").exists())
+for args in (["-e", 'tell application "System Events" to count windows of process "UserNotificationCenter"',
+              "-e", "return 0"], ["-", fixdir, "verify"]):
+    done = subprocess.run([str(tools / "osascript"), *args], input=env["FIXTURE_SCRIPT"] + "\nreturn 0",
+                          text=True, env=env, timeout=5)
+    case("the AppleScript stub refuses extra commands and foreign input",
+         done.returncode != 0 and (tools / "unexpected").is_file())
+    (tools / "unexpected").unlink(missing_ok=True)
 
 # ---- the real script: the last line ------------------------------------------------------------------
 def wrapper(args, env_extra):

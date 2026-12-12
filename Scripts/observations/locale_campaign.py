@@ -116,11 +116,11 @@ class Refusal(Exception):
         self.step, self.reason, self.result = step, reason, result
 
 
-def sh(command, repo, check_name=None, capture=False):
-    """Run a shell command in `repo`; return (exit code, combined output)."""
+def sh(command, repo, check_name=None, capture=False, stdout_only=False):
+    """Capture combined logs by default. Keep diagnostics out of machine-readable values."""
     done = subprocess.run(command, shell=True, cwd=repo, executable="/bin/bash",
                           stdout=subprocess.PIPE if capture else None,
-                          stderr=subprocess.STDOUT if capture else None, text=True)
+                          stderr=subprocess.STDOUT if capture and not stdout_only else None, text=True)
     return done.returncode, (done.stdout or "") if capture else ""
 
 
@@ -160,10 +160,16 @@ class Campaign:
         if "precheck" in self.plan:
             self.step("precheck", None)
             return
-        self.out("== precheck: no UserNotificationCenter, no filesystem crawler")
+        self.out("== precheck: no notification window, no filesystem crawler")
         if self.dry_run:
             return
-        unc = sh("pgrep -x UserNotificationCenter", self.repo, capture=True)[0] != 1
+        # The notification service can outlive its last window for hours.
+        status, pid = sh("pgrep -x UserNotificationCenter", self.repo, capture=True, stdout_only=True)
+        unc = status != 1
+        if status == 0 and re.fullmatch("[0-9]+", pid.rstrip("\n")):
+            query = 'tell application "System Events" to count windows of process "UserNotificationCenter"'
+            code, windows = sh(f"osascript -e {shlex.quote(query)}", self.repo, capture=True, stdout_only=True)
+            unc = code != 0 or windows.rstrip("\n") != "0"
         crawler = sh("pgrep -fl '^bfs |^find /'", self.repo, capture=True)[0] != 1
         if not unc and not crawler:
             return

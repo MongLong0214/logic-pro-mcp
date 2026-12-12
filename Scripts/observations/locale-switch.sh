@@ -47,8 +47,17 @@ end run
 APPLESCRIPT
 }
 no_dialog() {
-  pgrep -x UserNotificationCenter >/dev/null
-  [ "$?" = 1 ] || { echo "REFUSED: cannot exclude a system dialog"; exit 4; }
+  local pid rc windows
+  pid=$(pgrep -x UserNotificationCenter)
+  rc=$?
+  [ "$rc" = 1 ] && return 0
+  if [ "$rc" = 0 ] && [[ "$pid" =~ ^[0-9]+$ ]] &&
+     windows=$(osascript -e 'tell application "System Events" to count windows of process "UserNotificationCenter"') &&
+     [ "$windows" = 0 ]; then
+    return 0
+  fi
+  echo "REFUSED: cannot exclude a system dialog"
+  exit 4
 }
 no_dialog
 pgrep -x "Logic Pro" >/dev/null
