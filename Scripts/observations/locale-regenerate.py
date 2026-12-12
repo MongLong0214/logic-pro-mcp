@@ -40,7 +40,6 @@ appending an accepted variant to its LabelSet; everything else lands in the ledg
 records by `Scripts/locale_labels.py --write --bind-record`.
 """
 import argparse
-import fcntl
 import importlib.util
 import json
 import os
@@ -336,16 +335,15 @@ def run(argv=None, repo=REPO):
                         help="accept CHANGED / NEW VARIANT only on an exact match with the label's own "
                              "canon value; hold (and record) the rest")
     args = parser.parse_args(argv)
-    if not args.apply:
-        return regenerate(args, repo)
-    # A role or coverage update rewrites the shared label document. Lock from the first
-    # read through generation and readback, independently of the holds file's own lock.
-    directory = os.open(os.path.join(repo, "docs"), os.O_RDONLY | os.O_DIRECTORY)
+    evidence = _load("evidence_for_regeneration", os.path.join(os.path.dirname(HERE), "census_evidence.py"))
+    # The capture lock covers publication readback and retirement, including any
+    # ledger changes. No observation may be consumed until its writer is done.
     try:
-        fcntl.flock(directory, fcntl.LOCK_EX)
-        return regenerate(args, repo)
-    finally:
-        os.close(directory)
+        with evidence.capture_lock(os.path.join(repo, "docs", "observations"), write=args.apply):
+            return regenerate(args, repo)
+    except (BlockingIOError, ValueError) as exc:
+        print(f"REFUSED: cannot regenerate from the current census: {exc}")
+        return 2
 
 
 def regenerate(args, repo):

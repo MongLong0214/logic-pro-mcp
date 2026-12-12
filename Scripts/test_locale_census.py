@@ -65,7 +65,7 @@ DECLARED = {"app": "Logic Pro", "version": "98.7", "build": "65432"}
 def census_doc(version="98.7", build="65432", locale="ko-KR", menu_bar=None, rows=None):
     host = {"app": "Logic Pro", "version": version, "build": build, "locale": locale,
             "os": "macOS 26.3 (25D125)"}
-    return {"host": host, "menu_bar": menu_bar or ["Apple", "Logic Pro", "파일", "편집"],
+    return {"host": host, "menu_bar": menu_bar or ["Apple", "Logic Pro", "파일", "편집", "트랙", "윈도우", "도움말", "보기"],
             "census": rows if rows is not None else [
                 {"surface": "arrange.menus", "path": "AXMenuBar/AXMenuBarItem[편집]", "role": "AXMenuBarItem",
                  "title": "편집", "description": None, "help": None, "value": None, "identifier": None}]}
@@ -292,6 +292,10 @@ r.main(sys.argv[2], sys.argv[3], True, sys.argv[4], Known)
                     action()
                 except (ValueError, OSError):
                     blocked.append(True)
+            regen = load(REGEN_PY, "regeneration_during_filing")
+            with patch.object(regen, "regenerate", side_effect=AssertionError("regenerated an uncommitted reading")):
+                case("regeneration and preview both reject a capture before successful filing readback",
+                     regen.run(["ko-KR", "--apply"], root) == regen.run(["ko-KR"], root) == 2)
             raise OSError("readback unavailable")
 
     with patch.object(os, "link", interleave):
@@ -339,7 +343,10 @@ def compare_readings():
     nav = load(OBS_TOOLS / "nav-census.py", "compare_nav")
     nav.REPO, nav.FIXTURE = str(root), str(root)
     label.REPO = str(root)
-    label._labels = lambda: types.SimpleNamespace(declared_logic=lambda _path: DECLARED, load_json=lambda: {})
+    fixture_labels = census._labels()
+    fixture_labels.declared_logic = lambda _path: DECLARED
+    fixture_labels.load_json = lambda: {}
+    label._labels = lambda: fixture_labels
     lookup = nav._load
     nav._load = lambda name, path: (label if str(path).endswith("label-census.py") else label._labels()
                                     if str(path).endswith("locale_labels.py") else lookup(name, path))
@@ -353,9 +360,15 @@ def compare_readings():
     rows = [dict(window, identifier="fixture", path="AXWindow[Panel]", surface="system.midi", step="fixture"),
             dict(role="AXButton", identifier="field", title="first", path="AXWindow[Panel]/AXButton",
                  surface="system.midi", step="fixture")]
-    for doc in (source, dict(source, census=rows, kind="navigation")):
+    for doc in (source, dict(source, census=rows, kind="navigation", menu_bar=[])):
         raw.write_text(json.dumps(doc), encoding="utf-8")
         case("file comparison input", records_mod.main(raw, root, True, "2026-11-17", KnownCanon) == 0)
+    replay = label._read_census(next((obs / "evidence").glob("*-navigation.census.jsonl")))
+    case("a navigation replay needs its complete original filing, not a menu bar",
+         label.filed_navigation(replay, "ko-KR", root, records_mod)[0] == "ko-KR")
+    damaged = dict(replay, census=[rows[0], dict(rows[1], title="substituted")])
+    case("a menu-free nav replay with a substituted reading is refused",
+         label.filed_navigation(damaged, "ko-KR", root, records_mod)[0] is None)
     stored = {p: p.read_bytes() for p in obs.rglob("*") if p.is_file()}
     plan = {"steps": [dict(id="fixture", surface="system.midi", open=[{"identifier": "open:"}],
                             identity=dict(role="AXWindow", subrole="AXDialog", identifier="fixture",
@@ -613,6 +626,15 @@ def main():
     case("a Spanish menu bar proves es-ES when the probe cannot name it", ok == "es-ES", why)
     refused, why = census.resolve_locale(unknown, "pt-BR", labels)
     case("and does not prove pt-BR, whose corpus shares only some titles", refused is None, why)
+    claimed = census_doc(locale="pt-BR", menu_bar=bar["es-ES"])
+    case("replay cannot relabel a Spanish bar as Portuguese",
+         census.resolve_locale(claimed, "pt-BR", labels)[0] is None)
+    case("one title repeated three times is not three locale witnesses",
+         census.resolve_locale(census_doc(locale="es-ES", menu_bar=["Edición"] * 3), "es-ES", labels)[0] is None)
+    untouched = repo_with_swift()
+    rc = census.ingest("pt-BR", claimed, str(untouched), True, labels_mod=labels, records_mod=records_mod)
+    case("contradictory replay is refused before filing", rc == 2 and not list(
+        (untouched / "docs/observations").glob("*-census.json")), rc)
     weak, why = census.resolve_locale(census_doc(locale="unknown", menu_bar=["Edit"]), "en-US", labels)
     case("a bar that matches too few titles proves nothing", weak is None, why)
     wrong, why = census.resolve_locale(census_doc(locale="ja-JP"), "ko-KR", labels)

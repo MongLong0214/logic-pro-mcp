@@ -182,7 +182,7 @@ def menu_bar_scores(menu_bar, locales, labels_mod):
     if canon is None:
         return {}
     manifest = labels_mod._CANON_CACHE.get("manifest") or {}
-    titles = [t for t in menu_bar if t]
+    titles = list({t.casefold(): t for t in menu_bar if t.strip()}.values())
     scores = {}
     for locale in locales:
         code = labels_mod._locale_code(locale)
@@ -194,18 +194,14 @@ def menu_bar_scores(menu_bar, locales, labels_mod):
 
 
 def resolve_locale(census, requested, labels_mod):
-    """`(locale, why)`; `locale` is None when the census does not prove the requested one.
-
-    A previously filed census carries the locale it proved. For a new capture every menu bar
-    is scored against every supported locale's corpus. The request must be the UNIQUE best,
-    with at least three titles matched. A tie or a weak match is
-    an inconclusive reading and refuses.
-    """
+    """Verify navigation-free menu evidence, including when a replay names its locale."""
     said = (census.get("host") or {}).get("locale")
-    if said and said != "unknown":
-        return (requested, "the filed census names this locale") if said == requested else (
-            None, f"the running Logic reads as {said}, not {requested}")
-    scores = menu_bar_scores(census.get("menu_bar") or [], labels_mod.SUPPORTED_LOCALES, labels_mod)
+    if said and said not in ("unknown", requested):
+        return None, f"the running Logic reads as {said}, not {requested}"
+    menu = census.get("menu_bar")
+    if not isinstance(menu, list) or not all(isinstance(t, str) for t in menu):
+        return None, "missing menu-bar evidence"
+    scores = menu_bar_scores(menu, labels_mod.SUPPORTED_LOCALES, labels_mod)
     if not scores:
         return None, "the probe could not name the locale and no canon is available to prove it"
     best = max(scores.values())
@@ -236,6 +232,27 @@ def _run_confirm(records_mod, repo, locale, date, kind="navigation-free"):
     return subprocess.run(command, shell=True).returncode == 0
 
 
+def filed_navigation(census, requested, repo, records_mod):
+    """A panel walk has no menu bar. Accept only an identical, previously filed capture."""
+    host = census.get("host") or {}
+    if host.get("locale") != requested or census.get("menu_bar") or not census.get("census"):
+        return None, "wrong navigation locale or payload"
+    evidence = records_mod._module("census_evidence")
+    obs = os.path.join(repo, "docs", "observations")
+    try:
+        with evidence.capture_lock(obs):
+            for path, owners in evidence.owners(obs).items():
+                if (not path.endswith(tuple(f"-{requested}-navigation{ext}" for ext in evidence.EXTENSIONS))
+                        or not any(record["host"] == host for _, record in owners)):
+                    continue
+                saved = evidence.load(path)
+                if saved == census and evidence.complete_capture(path, saved, owners, records_mod.classify):
+                    return requested, "identical navigation evidence with complete surface records"
+    except (OSError, KeyError, TypeError, ValueError) as exc:
+        return None, f"unreadable navigation evidence: {exc}"
+    return None, "no verified previous navigation capture"
+
+
 def ingest(locale, census, repo, write, date=None, labels_mod=None, records_mod=None, confirm=False,
            require_current=False):
     """File one census as observation records. Returns an exit code (0 filed, 2 refused).
@@ -251,7 +268,10 @@ def ingest(locale, census, repo, write, date=None, labels_mod=None, records_mod=
         print(f"REFUSED: {why}. A record that does not name the Logic it was read on cannot be "
               f"counted by release.")
         return 2
-    resolved, how = resolve_locale(census, locale, labels_mod)
+    if census.get("kind") == "navigation":
+        resolved, how = filed_navigation(census, locale, repo, records_mod)
+    else:
+        resolved, how = resolve_locale(census, locale, labels_mod)
     if resolved is None:
         print(f"REFUSED: {how}. Switch Logic to {locale} and relaunch it before the census.")
         return 2

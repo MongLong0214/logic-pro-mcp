@@ -1108,6 +1108,23 @@ def wrapper(args, env_extra):
     return done.returncode, done.stdout.strip().splitlines()
 
 
+for options in (["--from-evidence", ""], ["--from-evidence", "   "], ["--from-evidence"],
+                ["--from-evidence="], ["--from-evidence", "saved", "--from-evidence", "again"],
+                ["--from-evidence", "--no-push"], ["--from-evidenc", "saved"], ["--unknown"]):
+    root, log, plan = fixture()
+    plan["precheck"] = f"echo precheck >> {log} && false"
+    path = log.parent / "plan.json"
+    path.write_text(json.dumps(plan))
+    rc, out = wrapper(["ko-KR", *options], {"LPM_CAMPAIGN_PLAN": str(path), "LPM_CAMPAIGN_REPO": str(root)})
+    case(f"a bad replay argument cannot select live capture: {options}",
+         rc == 1 and out[-1].startswith("RESULT: FAIL {") and not log.exists(), (rc, out[-2:]))
+for spell in (["--from-evidence", "saved file.json"], ["--from-evidence=saved file.json"]):
+    root, log, plan = fixture()
+    rc, out = wrapper(["ko-KR", "--no-push", *spell],
+                      {"LPM_CAMPAIGN_PLAN": str(log.parent / "plan.json"), "LPM_CAMPAIGN_REPO": str(root)})
+    case(f"replay never switches or prechecks a live app: {spell}",
+         rc == 0 and log.exists() and log.read_text().splitlines()[0] == "census", (rc, out[-2:]))
+
 rc, out = wrapper(["nonsense-locale"], {})
 case("a bad locale ends on a FAIL line", rc == 1 and out and out[-1].startswith("RESULT: FAIL {"), (rc, out))
 root, log, plan = fixture()

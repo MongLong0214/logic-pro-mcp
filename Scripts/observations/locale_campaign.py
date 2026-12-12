@@ -53,6 +53,7 @@ command that replaces it, so the ordering, the stop-on-failure and the RESULT li
 Logic. Unset, the steps below run as written.
 """
 from contextlib import contextmanager
+import argparse
 import hashlib
 import json
 import os
@@ -215,7 +216,9 @@ class Campaign:
                  out=print, evidence=None):
         self.locale, self.repo, self.dry_run, self.push, self.branch = locale, repo, dry_run, push, branch
         self.navigate = navigate
-        self.evidence = os.path.abspath(os.path.join(repo, evidence)) if evidence else None
+        if evidence is not None and not os.fspath(evidence).strip():
+            raise ValueError("empty replay evidence path")
+        self.evidence = os.path.abspath(os.path.join(repo, evidence)) if evidence is not None else None
         self.plan = plan if plan is not None else _plan_from_env()
         self.out = out
         mode = "replay" if evidence else "live-navigation" if navigate else "live"
@@ -615,16 +618,25 @@ def result_line(result, facts):
 
 
 def main(argv):
-    flag_values = {argv[i + 1] for i, a in enumerate(argv[:-1]) if a in ("--branch", "--from-evidence")}
-    args = [a for a in argv if not a.startswith("--") and a not in flag_values]
-    if len(args) != 1 or args[0] not in LOCALES:
-        print(result_line("FAIL", {"locale": args[0] if args else None,
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    parser.add_argument("locale", choices=LOCALES)
+    for name in ("--dry-run", "--no-push", "--navigate"):
+        parser.add_argument(name, action="store_true")
+    for name in ("--branch", "--from-evidence"):
+        parser.add_argument(name, action="append")
+    try:
+        args = parser.parse_args(argv)
+        for values in (args.from_evidence, args.branch):
+            if values is not None and (len(values) != 1 or not values[0].strip()):
+                parser.error("a branch or evidence argument requires one nonempty value")
+    except SystemExit:
+        print(result_line("FAIL", {"locale": argv[0] if argv else None,
                                    "reason": f"usage: locale-campaign.sh <{'|'.join(LOCALES)}>"}))
         return 1
-    branch = argv[argv.index("--branch") + 1] if "--branch" in argv else None
-    campaign = Campaign(args[0], repo=os.environ.get("LPM_CAMPAIGN_REPO") or REPO, dry_run="--dry-run" in argv, push="--no-push" not in argv, branch=branch,
-                        navigate="--navigate" in argv,
-                        evidence=argv[argv.index("--from-evidence") + 1] if "--from-evidence" in argv else None)
+    campaign = Campaign(args.locale, repo=os.environ.get("LPM_CAMPAIGN_REPO") or REPO,
+                        dry_run=args.dry_run, push=not args.no_push, navigate=args.navigate,
+                        evidence=args.from_evidence[0] if args.from_evidence else None,
+                        branch=args.branch[0] if args.branch else None)
     result = campaign.run()
     print(result_line(result, campaign.facts))
     return {"PASS": 0, "HOLD": 10, "FAIL": 1}[result]
