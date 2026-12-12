@@ -91,6 +91,26 @@ struct Issue301ChannelEQControlsCollectionTests {
         return try #require(bands.first { $0["name"] as? String == name })
     }
 
+    @Test(arguments: ["band", "bypass"])
+    func testIssue862SharedEQCheckboxCannotCertifyTwoFields(_ other: String) throws {
+        let f = fixture()
+        let cell = try #require(f.cells["High Cut On/Off"])
+        let label = try #require(f.runtime.children(cell).first)
+        let shared = other == "band" ? try #require(f.controls["Low Cut On/Off"]) : f.builder.element(102)
+        f.builder.setChildren(cell, [label, shared])
+        let result = ChannelEQControlsStateReader.collect(in: f.window, runtime: f.runtime, contextIsCurrent: { true })
+        #expect(!(try #require(result["complete"] as? Bool)))
+        let high = try band(result, "High Cut")
+        let low = try band(result, "Low Cut")
+        let affected = [high["enabled"], other == "band" ? low["enabled"] : result["plugin_enabled"]]
+        for field in affected {
+            let observed = try #require(field as? [String: Any])
+            #expect(observed["read_status"] as? String != "read")
+            #expect(observed["observed_raw"] as? Bool == nil)
+        }
+        #expect((low["frequency"] as? [String: Any])?["observed_raw"] as? Double == 240)
+    }
+
     @Test func eightBandsRetainRawDisplayAndSeparateEnableFromBypass() throws {
         let f = fixture()
         let result = ChannelEQControlsStateReader.collect(in: f.window, runtime: f.runtime, contextIsCurrent: { true })

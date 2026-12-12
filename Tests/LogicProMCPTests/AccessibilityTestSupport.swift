@@ -44,6 +44,8 @@ final class FakeAXRuntimeBuilder: @unchecked Sendable {
     private var settableAttributes: [Int: Set<String>] = [:]
     private var children: [Int: [AXUIElement]] = [:]
     private var actionNames: [Int: [String]] = [:]
+    var controlBatchReadsEnabled = false
+    var beforeBatchRead: (@Sendable (AXUIElement, [String]) -> Void)?
     private(set) var setCalls: [(elementID: Int, attribute: String)] = []
     private(set) var actionCalls: [(elementID: Int, action: String)] = []
 
@@ -123,7 +125,21 @@ final class FakeAXRuntimeBuilder: @unchecked Sendable {
             await AppleScriptChannel.executeAppleScript($0)
         }
     ) -> AXHelpers.Runtime {
-        AXHelpers.Runtime(
+        let batch: (@Sendable (AXUIElement, [String]) -> Result<[AnyObject], AXHelpers.AXStatusError>)?
+        if controlBatchReadsEnabled {
+            batch = { [self] element, names in
+                // Preserve individual fault handlers for unrelated attributes.
+                guard names == [kAXValueAttribute as String, kAXDescriptionAttribute as String] ||
+                      names == [kAXValueAttribute as String, kAXRoleAttribute as String] else {
+                    return .success(names.map { _ in NSNull() })
+                }
+                beforeBatchRead?(element, names)
+                let id = key(for: element)
+                let snapshot = attributesLock.withLock { attributeStorage[id] ?? [:] }
+                return .success(names.map { bridge(snapshot[$0]) ?? NSNull() })
+            }
+        } else { batch = nil }
+        return AXHelpers.Runtime(
             axApp: { [self] pid in
                 appElementProvider?(pid) ?? appElement ?? element(0)
             },
@@ -194,7 +210,8 @@ final class FakeAXRuntimeBuilder: @unchecked Sendable {
                 return .success(bridge(storedAttribute(element, attribute)))
             },
             performActionResult: performActionResultHandler,
-            elementAtPosition: elementAtPosition
+            elementAtPosition: elementAtPosition,
+            attributeValuesResult: batch
         )
     }
 

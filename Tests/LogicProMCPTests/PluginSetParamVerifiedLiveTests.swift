@@ -466,6 +466,7 @@ private final class LiveFixture: @unchecked Sendable {
         let menuVisible = MutableBox(false)
         let menuCensusPolls = MutableBox(0)
         let pendingPluginWindowChildren = MutableBox<(children: [AXUIElement], settlesAt: Date)?>(nil)
+        b.controlBatchReadsEnabled = true
         let runtime = b.makeLogicRuntime(
             appElement: app,
             attributeValueHandler: { element, attribute in
@@ -813,6 +814,7 @@ private final class LiveFixture: @unchecked Sendable {
         b.setAttribute(bypass, kAXValueAttribute as String, 0)
         b.setAttribute(open, kAXRoleAttribute as String, kAXButtonRole as String)
         b.setAttribute(open, kAXDescriptionAttribute as String, "열기")
+        b.setActionNames(open, [kAXPressAction as String])
         // Inserts are numbered in screen order, so a chain of several needs frames: one row per
         // slot, top-down in the order the ids give them (`id % 100` is the slot's position).
         b.setAttribute(group, kAXPositionAttribute as String, axPoint(100, 300 + CGFloat(id % 100) * 20))
@@ -842,11 +844,12 @@ private func runLive(
     params: [String: String],
     frontDoc: String? = expectedPath,
     opener: AccessibilityChannel.PluginWindowOpener? = nil,
-    popupMenuCleaner: AccessibilityChannel.PluginPopupMenuCleaner? = nil
+    popupMenuCleaner: AccessibilityChannel.PluginPopupMenuCleaner? = nil,
+    runtime: AXLogicProElements.Runtime? = nil
 ) async -> [String: Any] {
     let result = await AccessibilityChannel.defaultSetParamVerified(
         params: params,
-        runtime: fixture.runtime,
+        runtime: runtime ?? fixture.runtime,
         frontDocumentPath: { frontDoc },
         pluginWindowOpener: opener,
         // These are AX-tree fixtures, not a live CoreGraphics qualification.
@@ -1189,9 +1192,15 @@ func testForwardWriteDoesNotOverwriteItsChangedBeforeValue(_ fault: String) asyn
     let result = await OperationTraceContext.$current.withValue(context) {
         await runLive(fixture: fixture, params: thresholdParams(value: "38"))
     }
-    #expect(retainedBefore.value == 60)
-    #expect(injected.value)
-    #expect(zeroSettersAtInjection.value)
+    if fault == "deadline" {
+        // An already expired operation cannot even select the track.
+        #expect(fixture.axActions.value.isEmpty)
+        #expect(!injected.value)
+    } else {
+        #expect(retainedBefore.value == 60)
+        #expect(injected.value)
+        #expect(zeroSettersAtInjection.value)
+    }
     #expect(fixture.sliderWriteCount.value == 0)
     #expect(result["state"] as? String == "C")
     if let value = Double(fault) { #expect(fixture.currentSliderValue == value) }
@@ -1246,6 +1255,152 @@ func testIssue862ValueChangedDuringFinalControlLookup(_ param: String, _ saga: B
         let b = fixture.builder
         #expect(try #require(b.attributeValue(b.element(100_908), kAXValueAttribute as String) as? Bool))
     }
+}
+
+@Test(arguments: ["threshold", "limiter_on"])
+func testIssue862ValueReadCannotRelabelTheOwnedControl(_ param: String) async throws {
+    let native = param == "threshold"
+    func exercise(changeAt: Int?) async throws -> Int {
+        let f = LiveFixture(controlsViewRowLabel: "Limiter On", controlsViewInitiallySelected: !native)
+        let b = f.builder, reads = MutableBox(0), changed = MutableBox(false)
+        let runtime = parameterReadRuntime(f, attributeRead: { element, attribute in
+            guard f.sliderWriteCount.value == 0, f.controlsCheckboxPressCount.value == 0,
+                  CFEqual(element, b.element(native ? 1005 : 100_908)), attribute == kAXValueAttribute as String
+            else { return nil }
+            reads.value += 1
+            if reads.value == changeAt {
+                changed.value = true
+                if native { b.setAttribute(element, kAXDescriptionAttribute as String, "Ratio") }
+                else { b.setAttribute(b.element(100_907), kAXValueAttribute as String, "Auto Release:") }
+            }
+            return nil
+        }, legacyAttributeRead: true)
+        let result = await runLive(fixture: f, params: native ? thresholdParams() : controlsBooleanParams(), runtime: runtime)
+        #expect(changed.value == (changeAt != nil))
+        #expect(f.sliderWriteCount.value == (native && changeAt == nil ? 1 : 0))
+        #expect(f.controlsCheckboxPressCount.value == (!native && changeAt == nil ? 1 : 0))
+        #expect(result["state"] as? String == (changeAt == nil ? "A" : "C"))
+        if changeAt != nil { #expect(!(try #require(result["write_attempted"] as? Bool))) }
+        return reads.value
+    }
+    let last = try await exercise(changeAt: nil)
+    try #require(last > 0)
+    _ = try await exercise(changeAt: last)
+}
+
+@Test(arguments: [false, true])
+func testIssue862CheckboxMustStillMatchAfterItsFinalLabelRead(_ afterPress: Bool) async throws {
+    func exercise(changeAt: Int?) async throws -> Int {
+        let f = LiveFixture(controlsViewRowLabel: "Limiter On", controlsViewInitiallySelected: true)
+        let b = f.builder, count = MutableBox(0), changed = MutableBox(false)
+        let runtime = parameterReadRuntime(f, attributeRead: { element, attribute in
+            guard f.controlsCheckboxPressCount.value == (afterPress ? 1 : 0),
+                  CFEqual(element, b.element(100_907)), attribute == kAXValueAttribute as String else { return nil }
+            count.value += 1
+            if count.value == changeAt {
+                changed.value = true
+                b.setAttribute(b.element(100_908), kAXValueAttribute as String, !afterPress)
+            }
+            return nil
+        }, legacyAttributeRead: true)
+        let result = await runLive(fixture: f, params: controlsBooleanParams(), runtime: runtime)
+        #expect(changed.value == (changeAt != nil))
+        #expect(result["state"] as? String == (changeAt == nil ? "A" : "C"))
+        let pressExpected = afterPress || changeAt == nil
+        #expect(f.controlsCheckboxPressCount.value == (pressExpected ? 1 : 0))
+        #expect(result["write_attempted"] as? Bool == pressExpected)
+        if changeAt != nil {
+            #expect(b.attributeValue(b.element(100_908), kAXValueAttribute as String) as? Bool == !afterPress)
+        }
+        return count.value
+    }
+    let last = try await exercise(changeAt: nil)
+    try #require(last > 0)
+    _ = try await exercise(changeAt: last)
+}
+
+@Test(arguments: ["label", "value", "unavailable", "revoked"])
+func testIssue862FinalSliderSampleMustBindLabelValueAndPermission(_ fault: String) async throws {
+    let f = LiveFixture()
+    let b = f.builder, injected = MutableBox(false)
+    b.beforeBatchRead = { [weak b] element, names in
+        guard let b, CFEqual(element, b.element(1005)), !injected.value,
+              names.contains(kAXDescriptionAttribute as String), names.contains(kAXValueAttribute as String) else { return }
+        injected.value = true
+        switch fault {
+        case "label": b.setAttribute(element, kAXDescriptionAttribute as String, "Ratio")
+        case "value": b.setAttribute(element, kAXValueAttribute as String, 75.0)
+        case "unavailable": b.removeAttribute(element, kAXValueAttribute as String)
+        default: break
+        }
+    }
+    let context = OperationTraceContext(mutationGateAcquired: true,
+        ownsGate: { fault != "revoked" || !injected.value })
+    let result = await OperationTraceContext.$current.withValue(context) {
+        await runLive(fixture: f, params: thresholdParams())
+    }
+    #expect(injected.value)
+    #expect(f.sliderWriteCount.value == 0)
+    #expect(result["state"] as? String == "C")
+    #expect(!(try #require(result["write_attempted"] as? Bool)))
+}
+
+@Test func testIssue862EQInverseCannotOverwriteAChangeDuringIdentityRead() async throws {
+    func exercise(changeAfter: Int?) async throws -> Set<Int> {
+        let samples = MutableBox(0), changed = MutableBox(false)
+        let lookups = MutableBox(Set<Int>())
+        let f = LiveFixture(
+            thresholdDescription: channelEQFixtureAXDescription, pluginSlotName: "Channel EQ", beforeValue: 0,
+            sliderWriteBehavior: .scripted([1, 2, 2, 1, 0]),
+            onSliderAttributeRead: { b, slider, attribute, writes in
+                guard writes == 4 else { return }
+                if attribute == kAXValueAttribute as String { samples.value += 1 }
+                guard samples.value > 0, attribute == kAXDescriptionAttribute as String else { return }
+                lookups.value.insert(samples.value)
+                if samples.value == changeAfter, !changed.value {
+                    changed.value = true
+                    b.setAttribute(slider, kAXValueAttribute as String, 75.0)
+                }
+            })
+        let result = try await runChannelEQFixture(
+            fixture: f, params: channelEQFixtureParams(value: "3", unit: "raw_ax_value"),
+            writeMethod: "ax_slider_increment_walk")
+        #expect(changed.value == (changeAfter != nil))
+        #expect(f.sliderWriteCount.value == (changeAfter == nil ? 5 : 4))
+        #expect(f.currentSliderValue == (changeAfter == nil ? 0 : 75))
+        #expect(result["state"] as? String == "C")
+        let restored = try #require(result["rollback_succeeded"] as? Bool)
+        #expect(restored == (changeAfter == nil))
+        return lookups.value
+    }
+    // Cover the last lookup even if the number of validation reads changes.
+    let lookups = try await exercise(changeAfter: nil)
+    try #require(!lookups.isEmpty)
+    for position in lookups.sorted() { _ = try await exercise(changeAfter: position) }
+}
+
+@Test(arguments: [false, true])
+func testIssue862ReceiptCannotMixRawAndDisplayFromDifferentValues(_ walk: Bool) async throws {
+    let changed = MutableBox(false)
+    let f = LiveFixture(thresholdDescription: walk ? channelEQFixtureAXDescription : "Threshold",
+        pluginSlotName: walk ? "Channel EQ" : "Compressor", beforeValue: walk ? 5 : 59,
+        onSliderDisplayAfterWrite: { b, slider in
+            guard !changed.value,
+                  b.attributeValue(slider, kAXValueAttribute as String) as? Double == (walk ? 6 : 60) else { return }
+            changed.value = true
+            b.setAttribute(slider, kAXValueAttribute as String, 75.0)
+            b.setAttribute(slider, kAXValueDescriptionAttribute as String, "75 %")
+        })
+    let result: [String: Any]
+    if walk {
+        result = try await runChannelEQFixture(
+            fixture: f, params: channelEQFixtureParams(value: "6", unit: "raw_ax_value"),
+            writeMethod: "ax_slider_increment_walk")
+    } else { result = await runLive(fixture: f, params: thresholdParams()) }
+    #expect(changed.value)
+    #expect(result["state"] as? String == "C")
+    #expect(f.sliderWriteCount.value == 1)
+    #expect(f.currentSliderValue == 75)
 }
 
 @Test func testIssue862InverseEQStopsWhenItsLastValueSampleLosesTheEditor() async throws {
@@ -1600,6 +1755,11 @@ func testIssue862HiddenDuplicateCannotAuthorizeAnEditorAction(_ switcher: Bool, 
     #expect(fixture.controlsCheckboxPressCount.value == 0)
     #expect(b.attributeValue(duplicate, kAXValueAttribute as String) as? Double == 51)
     #expect(!fixture.axActions.value.contains { $0.element == b.elementID(duplicate) })
+    if unreadable && !switcher {
+        let observed = try #require(result["what_was_observed"] as? String)
+        #expect(!observed.contains("no slider with that AX description"))
+        #expect(result["slider_description_read_failure"] != nil)
+    }
 }
 
 private func stockEditorRequest() -> [String: String] {
@@ -1747,6 +1907,20 @@ func testIssue862RollbackRefusalCannotCloseARetargetedEditor(_ removed: Bool) as
     #expect(fixture.sliderWriteCount.value == 1)
     #expect(fixture.pluginCloseControlPressCount.value == 0)
     #expect(try #require(result["write_attempted"] as? Bool))
+}
+
+@Test func testIssue862BypassCannotDoubleAsALimiterControl() async throws {
+    let f = LiveFixture(controlsViewRowLabel: "Limiter On", controlsViewInitiallySelected: true)
+    let b = f.builder, window = b.element(1004), checkbox = b.element(100_908)
+    let direct = try AXHelpers.childrenResult(window, runtime: f.runtime.ax).get()
+    b.setAttribute(checkbox, kAXDescriptionAttribute as String, "바이패스")
+    b.setChildren(window, direct.map { CFEqual($0, b.element(1007)) ? checkbox : $0 })
+    let manifest = ControlsViewParameterEnumerator.manifest(from: window, buildFingerprint: "fixture", runtime: f.runtime.ax)
+    #expect(manifest?.parameters.contains { $0.name == "Limiter On" } != true)
+    let result = await runLive(fixture: f, params: controlsBooleanParams())
+    #expect(result["state"] as? String == "C")
+    #expect(f.controlsCheckboxPressCount.value == 0)
+    #expect(!(try #require(result["write_attempted"] as? Bool)))
 }
 
 @Test(arguments: [false, true])
@@ -2883,7 +3057,9 @@ func testLostEditorIdentityPreventsCompensatingViewActions(_ loss: String) async
     #expect(noTargetSlotPress)
 }
 
-@Test func testDuplicatePrecountTreatsNoValueAXWindowsAsEmptyAndWrites() async throws {
+@Test func testIssue862DuplicatePrecountRequiresAWindowBaselineBeforePress() async throws {
+    // An absent list can enumerate zero editors, but it cannot prove novelty
+    // when it omits even the Arrange window already held by this operation.
     let fixture = LiveFixture(
         beforeValue: 51,
         pluginWindowPresent: false,
@@ -2895,10 +3071,12 @@ func testLostEditorIdentityPreventsCompensatingViewActions(_ loss: String) async
     )
 
     let result = await runLive(fixture: fixture, params: thresholdParams())
-    let absencePrecountReachedTheWrite = result["state"] as? String == "A"
-        && fixture.targetOpenControlPressCount.value == 1
-        && fixture.currentSliderValue == 60
-    #expect(absencePrecountReachedTheWrite)
+    #expect(result["state"] as? String == "C")
+    #expect(result["error"] as? String == "window_identity_unresolved")
+    #expect(result["write_attempted"] as? Bool == false)
+    #expect(fixture.targetOpenControlPressCount.value == 0)
+    #expect(fixture.pluginCloseControlPressCount.value == 0)
+    #expect(fixture.currentSliderValue == 51)
 }
 
 @Test func testDuplicatePrecountPreservesCannotCompleteAsARefusal() async throws {
@@ -3031,6 +3209,124 @@ func testLostEditorIdentityPreventsCompensatingViewActions(_ loss: String) async
     }
     let allNewEditorsWereClosed = remainingEditors.isEmpty
     #expect(allNewEditorsWereClosed)
+}
+
+@Test(arguments: ["moved", "aliased", "menu", "gate", "target"], [false, true])
+func testIssue862OpenMustStillBelongToItsSlot(_ fault: String, _ duplicate: Bool) async throws {
+    let f = LiveFixture(pluginWindowPresent: false, openWindowOnSlotPress: true,
+        pluginSlotNamesByTrack: [0: [0: duplicate ? "Compressor" : "Noise Gate", 6: "Compressor"]])
+    let b = f.builder, ranked = MutableBox(0)
+    let runtime = parameterReadRuntime(f, actionNamesRead: { button in
+        guard CFEqual(button, b.element(13062)) else { return nil }
+        ranked.value += 1
+        if fault == "moved" || fault == "aliased" {
+            b.setChildren(b.element(1300), [b.element(13001), button])
+            if fault == "moved" { b.setChildren(b.element(1306), [b.element(13061), b.element(13002)]) }
+        } else if fault == "menu", ranked.value > 1 {
+            return .success([kAXPressAction as String, kAXShowMenuAction as String])
+        } else if fault == "target" {
+            b.setAttribute(b.element(1306), kAXDescriptionAttribute as String, "Gain")
+        }
+        return .success([kAXPressAction as String])
+    })
+    let context = OperationTraceContext(mutationGateAcquired: true, ownsGate: { fault != "gate" || ranked.value == 0 })
+    let result = await OperationTraceContext.$current.withValue(context) {
+        await runLive(fixture: f, params: thresholdParams(), runtime: runtime)
+    }
+    #expect(ranked.value > 0)
+    if fault == "menu" { #expect(ranked.value > 1) }
+    #expect(result["state"] as? String == "C")
+    #expect(f.targetOpenControlPressCount.value == 0)
+    #expect(f.sliderWriteCount.value == 0)
+    #expect(f.pluginCloseControlPressCount.value == 0)
+    let receivers = [1300, 1306, 13002, 13062].map { b.elementID(b.element($0)) }
+    #expect(!f.axActions.value.contains { receivers.contains($0.element) })
+    if !duplicate { #expect(!(try #require(result["opener_action_attempted"] as? Bool))) }
+}
+
+@Test(arguments: ["moved", "revoked"])
+func testIssue862OpenerRetriesNeedFreshAuthority(_ fault: String) async throws {
+    let f = LiveFixture(pluginWindowPresent: false,
+        pluginSlotNamesByTrack: [0: [0: "Noise Gate", 6: "Compressor"]])
+    let b = f.builder, injected = MutableBox(false)
+    let runtime = parameterReadRuntime(f, attributeRead: { element, attribute in
+        if CFEqual(element, f.app), attribute == kAXWindowsAttribute as String,
+           f.targetOpenControlPressCount.value == 1, !injected.value {
+            injected.value = true
+            if fault == "moved" {
+                b.setChildren(b.element(1300), [b.element(13001), b.element(13062)])
+                b.setChildren(b.element(1306), [b.element(13061), b.element(13002)])
+            }
+        }
+        return nil
+    })
+    let context = OperationTraceContext(mutationGateAcquired: true, ownsGate: { fault != "revoked" || !injected.value })
+    let result = await OperationTraceContext.$current.withValue(context) {
+        await runLive(fixture: f, params: thresholdParams(), runtime: runtime)
+    }
+    #expect(injected.value)
+    #expect(result["state"] as? String == "C")
+    #expect(try #require(result["opener_action_attempted"] as? Bool))
+    #expect(f.targetOpenControlPressCount.value == 1)
+    let receivers = [1300, 1306, 13002, 13062].map { b.elementID(b.element($0)) }
+    #expect(f.axActions.value.filter { receivers.contains($0.element) }.count == 1)
+}
+
+@Test func testIssue862RevokedTrackSelectionCannotPressAHeader() async throws {
+    let f = LiveFixture(trackSelected: false)
+    let context = OperationTraceContext(mutationGateAcquired: true, ownsGate: { false })
+    let result = await OperationTraceContext.$current.withValue(context) {
+        await runLive(fixture: f, params: thresholdParams())
+    }
+    #expect(result["state"] as? String == "C")
+    #expect(f.axActions.value.isEmpty)
+}
+
+@Test(arguments: ["cancellation", "movedItem", "movedSwitcher"])
+func testIssue862ViewPickChecksItsLiveReceiverAndOperation(_ fault: String) async throws {
+    let injected = MutableBox(false)
+    let f = LiveFixture(onAttributeRead: { b, element, attribute in
+        guard !injected.value, CFEqual(element, b.element(100_902)), attribute == kAXEnabledAttribute as String else { return }
+        injected.value = true
+        if fault == "movedItem" {
+            b.setChildren(b.element(100_901), [b.element(100_909)])
+        } else if fault == "movedSwitcher" {
+            let window = b.element(1004)
+            b.setChildren(window, b.makeAXRuntime().children(window).filter { !CFEqual($0, b.element(1009)) })
+        }
+    }, controlsViewRowLabel: "Limiter On", viewSettleDelay: 0)
+    let context = OperationTraceContext(mutationGateAcquired: true,
+        cancellationRequested: { fault == "cancellation" && injected.value })
+    let result = await OperationTraceContext.$current.withValue(context) {
+        await runLive(fixture: f, params: controlsBooleanParams())
+    }
+    #expect(injected.value)
+    #expect(result["state"] as? String == "C")
+    #expect(f.controlsViewMenuPressCount.value == 0)
+    #expect(!f.axActions.value.contains { $0.name == kAXPickAction as String })
+    #expect(f.controlsCheckboxPressCount.value == 0)
+}
+
+@Test(arguments: [false, true])
+func testIssue862PreexistingHandleCannotBecomeAnOwnedEditor(_ duplicate: Bool) async throws {
+    let f = LiveFixture(pluginSlotNamesByTrack: [0: [0: duplicate ? "Compressor" : "Noise Gate", 6: "Compressor"]])
+    let b = f.builder, hidden = MutableBox(0)
+    let runtime = parameterReadRuntime(f, attributeRead: { element, attribute in
+        if CFEqual(element, b.element(1004)), attribute == kAXCloseButtonAttribute as String,
+           f.targetOpenControlPressCount.value == 0 {
+            hidden.value += 1
+            return .success(nil)
+        }
+        return nil
+    }, legacyAttributeRead: true)
+    let result = await runLive(fixture: f, params: thresholdParams(), runtime: runtime)
+    #expect(hidden.value > 0)
+    #expect(f.targetOpenControlPressCount.value == 1)
+    #expect(result["state"] as? String == "C")
+    #expect(f.pluginCloseControlPressCount.value == 0)
+    #expect(f.sliderWriteCount.value == 0)
+    let windows = try #require(b.attributeValue(f.app, kAXWindowsAttribute as String) as? [AXUIElement])
+    #expect(windows.contains { CFEqual($0, b.element(1004)) })
 }
 
 @Test func testDuplicateAcquisitionRejectsAnExistingEditorThatOnlyBecomesAMatchAfterPress() async throws {
@@ -4718,6 +5014,7 @@ private final class OneShotStickyFixture: @unchecked Sendable {
 
         let sliderKey = b.elementID(slider)
         let counter = writeCount
+        b.controlBatchReadsEnabled = true
         self.runtime = b.makeLogicRuntime(
             appElement: app,
             setAttributeHandler: { [b] el, attribute, value in
@@ -5295,7 +5592,8 @@ private func parameterReadRuntime(
         attributeValueResult: { element, attribute in
             attributeRead?(element, attribute) ?? original.attributeValueResult!(element, attribute)
         },
-        performActionResult: original.performActionResult, elementAtPosition: original.elementAtPosition
+        performActionResult: original.performActionResult, elementAtPosition: original.elementAtPosition,
+        attributeValuesResult: original.attributeValuesResult
     )
     return AXLogicProElements.Runtime(
         logicProPID: fixture.runtime.logicProPID, ax: ax,
@@ -6675,6 +6973,28 @@ func testIssue1396GainEditorDescriptionFailureStillReadsAndRestoresOwnedView(_ a
     #expect(fixture.currentPluginViewTitle == "편집기")
     #expect(fixture.sliderWriteCount.value == 0)
     #expect(fixture.controlsCheckboxPressCount.value == 0)
+}
+
+@Test func testIssue862RestorationCannotInheritAnotherOpenWindow() async throws {
+    let f = gainReadFixture(windowPresent: false, openOnPress: true, replacementAfterRestoration: .exact)
+    let b = f.builder, other = b.element(100_916), observed = MutableBox(0)
+    f.windowsAddedOnSlotPress.value = [other]
+    b.setAttribute(other, kAXTitleAttribute as String, "Another track")
+    let runtime = parameterReadRuntime(f, attributeRead: { element, attribute in
+        if CFEqual(element, other), attribute == kAXTitleAttribute as String {
+            if f.editorViewMenuPressCount.value == 0 { observed.value += 1 }
+            else { b.setAttribute(other, kAXTitleAttribute as String, trackName) }
+        }
+        return nil
+    }, legacyAttributeRead: true)
+    let result = await AccessibilityChannel.defaultGetParamVerified(params: gainReadParams(), runtime: runtime)
+    let receipt = try #require(sharedJSONObject(result.message))
+    #expect(observed.value > 0)
+    #expect(f.editorViewMenuPressCount.value == 1)
+    #expect(f.pluginCloseControlPressCount.value == 0)
+    #expect(receipt["editor_close_observed"] as? Bool != true)
+    let windows = try #require(b.attributeValue(f.app, kAXWindowsAttribute as String) as? [AXUIElement])
+    #expect(windows.contains { CFEqual($0, other) })
 }
 
 @Test func testOwnedReadCleanupReacquiresExactEditorReplacedByViewRestoration() async throws {

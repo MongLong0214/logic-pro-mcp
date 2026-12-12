@@ -695,7 +695,7 @@ enum ControlsViewBooleanParameterWriter {
                     let rowBound = witness(.controls)
                     if rowBound {
                         switch measuredViewSwitcher(in: window, windowRefresher: { window }, runtime: runtime) {
-                        case let .found(switcher):
+                        case let .found(switcher, _):
                             let title = AXHelpers.getTitle(switcher, runtime: runtime)
                             if PluginWindowView.controls.labels.matches(title, mode: .exactStrict),
                                witness(.controls) { return .success(.controls) }
@@ -771,7 +771,7 @@ enum ControlsViewBooleanParameterWriter {
     /// AXMenuButton over that boundary: bind a current, uniquely described
     /// switcher immediately before every AXPress, including restoration.
     private enum MeasuredViewSwitcherResult {
-        case found(AXUIElement)
+        case found(AXUIElement, in: AXUIElement)
         case refused(ViewSwitchFailure)
     }
 
@@ -783,15 +783,15 @@ enum ControlsViewBooleanParameterWriter {
         let retried = retryInvalidUIElementViewEvidence {
             let currentWindow = refreshedWindow(window, windowRefresher: windowRefresher)
             switch measuredViewSwitcherOnce(in: currentWindow, runtime: runtime) {
-            case let .found(switcher):
-                return .success(switcher)
+            case let .found(switcher, owner):
+                return .success((switcher, owner))
             case let .refused(failure):
                 return .failure(failure)
             }
         }
         switch retried {
-        case let .success(switcher):
-            return .found(switcher)
+        case let .success((switcher, owner)):
+            return .found(switcher, in: owner)
         case let .failure(failure):
             return .refused(failure)
         }
@@ -830,7 +830,7 @@ enum ControlsViewBooleanParameterWriter {
         guard let switcher = measured.first else {
             return .refused(menuButtons.isEmpty ? .viewSwitcherNotFound : .unmeasuredLocale)
         }
-        return .found(switcher)
+        return .found(switcher, in: window)
     }
 
     private static func retryInvalidUIElementViewEvidence<Value>(
@@ -907,14 +907,15 @@ enum ControlsViewBooleanParameterWriter {
             }
         }
 
-        let switcher: AXUIElement
+        let switcher: AXUIElement, owner: AXUIElement
         switch measuredViewSwitcher(
             in: window,
             windowRefresher: windowRefresher,
             runtime: runtime
         ) {
-        case let .found(observed):
+        case let .found(observed, observedWindow):
             switcher = observed
+            owner = observedWindow
         case let .refused(error):
             return .refused(error, targetSelectionAttempted: false)
         }
@@ -922,7 +923,15 @@ enum ControlsViewBooleanParameterWriter {
         // AX's action status is intentionally not the verdict. Live Logic
         // reveals this app-wide menu after AXPress, and its entry accepts only
         // AXPick; no retry ladder can turn another protocol into evidence.
-        guard allowingChanges() else { return .refused(.contextOwnershipEnded, targetSelectionAttempted: false) }
+        // A refresh can return a different window even when the original
+        // editor passes its own authorization. Bind the actual receiver.
+        func ownsSwitcher() -> Bool {
+            guard allowingChanges(), let current = windowRefresher(), CFEqual(current, owner),
+                  case let .found(button, _) = measuredViewSwitcherOnce(in: current, runtime: runtime),
+                  CFEqual(button, switcher) else { return false }
+            return AccessibilityChannel.pluginOperationIsCurrent()
+        }
+        guard ownsSwitcher() else { return .refused(.contextOwnershipEnded, targetSelectionAttempted: false) }
         _ = AXHelpers.performAction(switcher, kAXPressAction as String, runtime: runtime)
         let menus: [AXUIElement]
         switch waitForScopedViewMenu(
@@ -974,7 +983,18 @@ enum ControlsViewBooleanParameterWriter {
         }
         guard allowingChanges() else { return .refused(.contextOwnershipEnded, targetSelectionAttempted: false) }
         observingPickBoundary?(.willPick)
-        guard allowingChanges() else { return .refused(.contextOwnershipEnded, targetSelectionAttempted: false) }
+        guard ownsSwitcher(),
+              case .success(.some(true)) = AXHelpers.getAttributeResult(
+                target, kAXEnabledAttribute as String, runtime: runtime
+              ) as Result<Bool?, AXHelpers.AXStatusError>,
+              case .success(let currentMenus) = scopedViewMenus(under: switcher, runtime: runtime),
+              currentMenus.count == 1, CFEqual(currentMenus[0], menu),
+              case .success(let currentItems) = AXLocalePolicy.censusDescendantResult(
+                of: menu, role: kAXMenuItemRole, matching: targetView.labels, maxDepth: 3, runtime: runtime),
+              currentItems.matches.count == 1, CFEqual(currentItems.matches[0], target),
+              AccessibilityChannel.pluginOperationIsCurrent() else {
+            return .refused(.contextOwnershipEnded, targetSelectionAttempted: false)
+        }
         _ = AXHelpers.performAction(target, kAXPickAction as String, runtime: runtime)
         observingPickBoundary?(.didPick)
         switch waitForView(
@@ -1274,6 +1294,29 @@ enum ControlsViewBooleanParameterWriter {
         return (.unconfirmed, everyRowRead)
     }
 
+    /// One AX control can have only one physical owner. Seed the census
+    /// with direct window children (including bypass), then add every row
+    /// before trusting a label. A second CF wrapper can name the same control.
+    struct ControlOwnership {
+        private var seen = AXHelpers.ElementIdentitySet()
+        private var shared = AXHelpers.ElementIdentitySet()
+
+        init?(in window: AXUIElement, runtime: AXHelpers.Runtime) {
+            guard case let .success(header) = AXHelpers.childrenResult(window, runtime: runtime) else { return nil }
+            for element in header { record(element) }
+        }
+
+        @discardableResult mutating func record(_ control: AXUIElement) -> Bool {
+            if seen.insert(control) { return true }
+            shared.insert(control)
+            return false
+        }
+
+        func isUnique(_ control: AXUIElement) -> Bool {
+            seen.contains(control) && !shared.contains(control)
+        }
+    }
+
     /// Resolve a row-label address without positional fallbacks. A candidate
     /// means any interactive AX role that could share the row, so a checkbox
     /// cannot win merely because it happened to be first beside an unqualified
@@ -1316,7 +1359,9 @@ enum ControlsViewBooleanParameterWriter {
 
         let target = normalizedLabel(requestedLabel)
         var matchingRows: [[AXUIElement]] = []
-        var otherControls: [AXUIElement] = []
+        guard var ownership = ControlOwnership(in: window, runtime: runtime) else {
+            return .failure(.accessibilityReadFailed)
+        }
         var sawMissingLabel = false
         var sawAmbiguousLabel = false
         for row in rows {
@@ -1363,11 +1408,8 @@ enum ControlsViewBooleanParameterWriter {
                 let excludedLabel = matches ? label?.element : nil
                 switch candidateControls(beside: excludedLabel, in: cell, runtime: runtime) {
                 case let .success(controls):
-                    if matches {
-                        matchingRows.append(controls)
-                    } else {
-                        otherControls.append(contentsOf: controls)
-                    }
+                    for control in controls { ownership.record(control) }
+                    if matches { matchingRows.append(controls) }
                 case let .failure(error):
                     return .failure(error == .malformedAttribute ? .rowStructureInvalid : .accessibilityReadFailed)
                 }
@@ -1382,12 +1424,7 @@ enum ControlsViewBooleanParameterWriter {
             if sawMissingLabel { return .failure(.rowLabelMissing) }
             return .failure(.rowLabelNotFound)
         }
-        for control in controls {
-            guard !otherControls.contains(where: { CFEqual($0, control) }) else {
-                return .failure(.controlAmbiguous)
-            }
-            otherControls.append(control)
-        }
+        guard controls.allSatisfy(ownership.isUnique) else { return .failure(.controlAmbiguous) }
         return .success(controls)
     }
 
@@ -1460,7 +1497,7 @@ enum ControlsViewBooleanParameterWriter {
                 refusal: "the Controls-view AXCheckBox AXValue read failed before AXPress (status \(error.diagnosticLabel))"
             )
         }
-        guard allowingPress(before) else {
+        guard allowingPress(before), AccessibilityChannel.pluginOperationIsCurrent() else {
             return ToggleResult(verified: false, pressAttempted: false, before: before,
                 observedAfterPress: before, restoreAttempted: false, restoreObserved: nil,
                 restoreObservedValue: nil,
@@ -1646,7 +1683,7 @@ enum ControlsViewBooleanParameterWriter {
         return .success(labels)
     }
 
-    private static func candidateControls(
+    static func candidateControls(
         beside label: AXUIElement?,
         in cell: AXUIElement,
         runtime: AXHelpers.Runtime

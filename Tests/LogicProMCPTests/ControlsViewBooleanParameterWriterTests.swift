@@ -890,7 +890,8 @@ struct ControlsViewBooleanParameterWriterTests {
         #expect(entryViewWasUnconfirmed)
     }
 
-    @Test func failedControlsRowReadLeavesTheTableUnconfirmed() {
+    @Test(arguments: [false, true])
+    func failedControlsRowReadLeavesTheTableUnconfirmed(_ fail: Bool) {
         let builder = FakeAXRuntimeBuilder()
         let window = builder.element(29_930)
         let switcher = builder.element(29_931)
@@ -901,15 +902,26 @@ struct ControlsViewBooleanParameterWriterTests {
         builder.setRole(switcher, kAXMenuButtonRole as String)
         builder.setAttribute(switcher, kAXDescriptionAttribute as String, "보기")
         builder.setRole(table, kAXTableRole as String)
-        // Keep the AXRows-only row outside AXChildren so the three preceding
-        // censuses complete; this isolates the classifier's row loop.
+        let cell = builder.element(29_934), label = builder.element(29_935), checkbox = builder.element(29_936)
+        builder.setRole(unreadableRow, kAXRowRole as String)
+        builder.setRole(cell, kAXCellRole as String)
+        builder.setRole(label, kAXStaticTextRole as String)
+        builder.setAttribute(label, kAXValueAttribute as String, "Limiter On")
+        builder.setRole(checkbox, kAXCheckBoxRole as String)
+        builder.setAttribute(checkbox, kAXValueAttribute as String, false)
+        builder.setChildren(cell, [label, checkbox])
+        builder.setChildren(unreadableRow, [cell])
+        builder.setChildren(table, [unreadableRow])
+        let enumeratingRows = MutableBox(false), roleReads = MutableBox(0)
         builder.setAttribute(table, kAXRowsAttribute as String, [unreadableRow])
         builder.setChildren(window, [switcher, table])
         let runtime = builder.makeAXRuntime(
             appElement: builder.element(29_900),
             attributeValueResultHandler: { element, attribute in
-                if CFEqual(element, unreadableRow), attribute == (kAXRoleAttribute as String) {
-                    return .failure(readFailure)
+                if CFEqual(element, table), attribute == kAXRowsAttribute as String { enumeratingRows.value = true }
+                if enumeratingRows.value, CFEqual(element, unreadableRow), attribute == kAXRoleAttribute as String {
+                    roleReads.value += 1
+                    if fail { return .failure(readFailure) }
                 }
                 return nil
             },
@@ -922,13 +934,12 @@ struct ControlsViewBooleanParameterWriterTests {
             in: window,
             runtime: runtime
         )
-        let entryViewWasUnconfirmed: Bool
-        if case .refused(.entryViewNotConfirmed, restoration: nil) = result {
-            entryViewWasUnconfirmed = true
-        } else {
-            entryViewWasUnconfirmed = false
+        #expect(roleReads.value > 0)
+        switch result {
+        case .ready: #expect(!fail)
+        case .refused(.entryViewNotConfirmed, restoration: nil): #expect(fail)
+        default: Issue.record("Unexpected view classification")
         }
-        #expect(entryViewWasUnconfirmed)
     }
 
     @Test func tableWhoseRowsCarryNoLabelControlPairDoesNotConfirmControls() {
@@ -1270,6 +1281,22 @@ struct ControlsViewBooleanParameterWriterTests {
         }
         // Mutation: return the pre-deadline poll instead of the fresh snapshot.
         #expect(carriesDeadlineObservation)
+    }
+
+    @Test func testIssue862ForwardViewCannotPressATransientWindowsSwitcher() {
+        let f = viewFixture(entry: .editor, title: "편집기", behavior: .switchesStructure,
+                            menuRevealAfterPolls: 0, viewSettleDelay: 0)
+        var lookups = 0
+        let result = ControlsViewBooleanParameterWriter.prepareView(
+            .controls, in: f.window, windowRefresher: {
+                lookups += 1
+                // The last switcher lookup alone sees a different editor.
+                return lookups == 4 ? f.builder.element(918) : f.window
+            }, allowingChanges: { true }, runtime: f.runtime)
+        #expect(lookups >= 4)
+        #expect(f.switcherActionElementIDs.value.isEmpty)
+        #expect(f.menuItemActions.value.isEmpty)
+        if case .ready = result { Issue.record("A replacement supplied the View switcher") }
     }
 
     @Test func viewSessionRebindsTheWindowAndSwitcherAfterAViewRerender() {

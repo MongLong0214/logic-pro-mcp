@@ -85,7 +85,8 @@ private struct EditorFixture {
     /// `otherCloses`: other windows' close buttons, pressed into `otherPresses`; they close their window.
     func runtime(
         closeTakesEffect: Bool, focusReturnsToMain: Bool, focusWriteTakesEffect: Bool = true,
-        otherCloses: [(button: AXUIElement, window: AXUIElement)] = [], otherPresses: MutableBox<Int> = MutableBox(0)
+        otherCloses: [(button: AXUIElement, window: AXUIElement)] = [], otherPresses: MutableBox<Int> = MutableBox(0),
+        onClose: @Sendable @escaping () -> Void = {}
     ) -> AXLogicProElements.Runtime {
         let b = builder, app = app, main = main, close = close, pressed = pressed, editor = editor, list = list
         let prior = priorFocus, strip = strip, writes = focusWrites
@@ -112,6 +113,7 @@ private struct EditorFixture {
             pressed.value += 1
             if closeTakesEffect {
                 list.windows.removeAll { CFEqual($0, editor) }
+                onClose()
                 b.setAttribute(app, kAXFocusedUIElementAttribute as String, strip)
                 if focusReturnsToMain { b.setAttribute(app, kAXFocusedWindowAttribute as String, main) }
                 else { b.removeAttribute(app, kAXFocusedWindowAttribute as String) }
@@ -216,6 +218,43 @@ private func unrelatedWindow(_ f: EditorFixture) -> (window: AXUIElement, close:
     let result = f.cleanup(baseline, runtime: runtime, targetIsCurrent: { false })
     #expect(f.focusWrites.value == 0)
     #expect(!(try #require(result["post_insert_focus_restored"] as? Bool)))
+}
+
+@Test(arguments: ["close", "beforeFocus", "revoked"])
+func testIssue862FocusRequiresFreshWindowAndOperationOwnership(_ fault: String) throws {
+    let f = EditorFixture(closeTakesEffect: true, focusReturnsToMain: true)
+    let other = unrelatedWindow(f)
+    let list = f.list, injected = MutableBox(false)
+    let runtime = f.runtime(closeTakesEffect: true, focusReturnsToMain: true, onClose: {
+        if fault == "close" { list.windows.append(other.window); injected.value = true }
+    })
+    let baseline = try #require(AccessibilityChannel.insertEditorWindowBaseline(runtime: runtime))
+    f.openEditor()
+    let checksAfterClose = MutableBox(0)
+    let context = OperationTraceContext(mutationGateAcquired: true,
+        ownsGate: { fault != "revoked" || !injected.value })
+    let result = OperationTraceContext.$current.withValue(context) {
+        f.cleanup(baseline, runtime: runtime, targetIsCurrent: {
+            if f.pressed.value == 1 {
+                checksAfterClose.value += 1
+                if checksAfterClose.value == 2 {
+                    if fault == "beforeFocus" { list.windows.append(other.window) }
+                    injected.value = true
+                }
+            }
+            return true
+        })
+    }
+    #expect(f.pressed.value == 1)
+    #expect(injected.value)
+    #expect(f.focusWrites.value == 0)
+    #expect(!(try #require(result["post_insert_editor_cleanup_observed"] as? Bool)))
+    #expect(!(try #require(result["post_insert_focus_restore_attempted"] as? Bool)))
+    if fault != "revoked" {
+        #expect(list.windows.contains { CFEqual($0, other.window) })
+        #expect(result["post_insert_unowned_windows_left_open"] as? Int == 1)
+        #expect(result["post_insert_editor_cleanup_reason"] as? String == "unowned_window_left_open")
+    }
 }
 
 @Test func anUnrelatedWindowAppearingDuringMountPollingIsLeftOpenAndReported() throws {

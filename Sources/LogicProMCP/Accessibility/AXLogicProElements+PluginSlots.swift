@@ -258,7 +258,7 @@ extension AXLogicProElements {
         return frame
     }
 
-    private static func elementFrame(_ element: AXUIElement, runtime: AXHelpers.Runtime) -> CGRect? {
+    static func elementFrame(_ element: AXUIElement, runtime: AXHelpers.Runtime) -> CGRect? {
         guard let position = AXHelpers.getPosition(element, runtime: runtime),
               let size = AXHelpers.getSize(element, runtime: runtime),
               position.x.isFinite, position.y.isFinite,
@@ -666,13 +666,14 @@ extension AXLogicProElements {
         matchingObservedPluginName: String? = nil,
         matchingSliderDescription axDescription: String?,
         requiringMatchingSlider: Bool = true,
+        observingWindows: (([AXUIElement]) -> Void)? = nil,
         runtime: Runtime = .production
     ) -> PluginWindowMatch {
         var match: AXUIElement?
         var mismatchedObservedNames: [String] = []
         var foundMismatchedCandidate = false
         let candidates: [PluginEditorWindowCandidate]
-        switch pluginEditorWindowCandidates(runtime: runtime) {
+        switch pluginEditorWindowCandidates(runtime: runtime, observingWindows: observingWindows) {
         case let .success(observed):
             candidates = observed
         case let .failure(error):
@@ -771,10 +772,11 @@ extension AXLogicProElements {
         matchingPluginID pluginID: String,
         matchingObservedPluginName: String? = nil,
         requireUnambiguousCensus: Bool = false,
+        observingWindows: (([AXUIElement]) -> Void)? = nil,
         runtime: Runtime = .production
     ) -> Result<[AXUIElement], AXHelpers.AXStatusError> {
         let candidates: [PluginEditorWindowCandidate]
-        switch pluginEditorWindowCandidates(runtime: runtime) {
+        switch pluginEditorWindowCandidates(runtime: runtime, observingWindows: observingWindows) {
         case let .success(observed):
             candidates = observed
         case let .failure(error):
@@ -811,9 +813,8 @@ extension AXLogicProElements {
         return .success(matches)
     }
 
-    /// Every currently open plug-in editor window. Duplicate-instance
-    /// acquisition snapshots this before it presses an insert control, then
-    /// requires its accepted candidate to be a newly observed AX element.
+    /// Currently recognized plug-in editors. This filtered list cannot prove
+    /// a handle was absent before an action.
     static func pluginEditorWindows(
         runtime: Runtime = .production
     ) -> Result<[AXUIElement], AXHelpers.AXStatusError> {
@@ -876,7 +877,7 @@ extension AXLogicProElements {
     /// the caller: a choice cannot safely discard an editor whose
     /// classification could not be completed.
     private static func pluginEditorWindowCandidates(
-        runtime: Runtime
+        runtime: Runtime, observingWindows: (([AXUIElement]) -> Void)? = nil
     ) -> Result<[PluginEditorWindowCandidate], AXHelpers.AXStatusError> {
         guard let app = appRoot(runtime: runtime) else { return .success([]) }
         let windows: [AXUIElement]
@@ -901,6 +902,9 @@ extension AXLogicProElements {
             return .failure(error)
         }
 
+        // A previously visible handle never becomes new just because its
+        // close button, bypass or title becomes readable for the first time.
+        observingWindows?(windows)
         var candidates: [PluginEditorWindowCandidate] = []
         for window in windows {
             let subrole: String?
