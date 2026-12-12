@@ -5,6 +5,9 @@ import hashlib
 import json
 import os
 import fcntl
+import plistlib
+import shutil
+from types import SimpleNamespace
 import subprocess
 import tempfile
 import unittest
@@ -13,6 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 import ci_native_proof as proof
+import logic_canon as canon
 
 
 def at(minute):
@@ -176,15 +180,23 @@ class NativeProof(unittest.TestCase):
                 self.check(data)
 
 
-    def test_publisher_rechecks_before_posting_and_never_executes_a_candidate_in_reuse_mode(self):
-        # Replace network calls and the installed plist only. The wrapper validates
+    def publisher(self):
+        # Replace the network and application location with a local bundle. The wrapper validates
         # two actual Git parents, the artifact bytes, the SHA inside and both API reads.
         trusted, candidate = self.root / "trusted", self.root / "candidate"
         source = Path(__file__).resolve().parent
         scripts = trusted / "Scripts"
         scripts.mkdir(parents=True)
         (trusted / "docs/canon").mkdir(parents=True)
-        (trusted / "docs/canon/MANIFEST.json").write_text(json.dumps(self.data["manifest"]))
+        app = self.root / "Fixture.app"
+        settings = app / "Contents/Resources/Plug-In Settings"
+        settings.mkdir(parents=True)
+        (app / "Contents/Info.plist").write_bytes(plistlib.dumps(
+            dict(CFBundleShortVersionString=IMAGE[1], CFBundleVersion=IMAGE[2], CFBundleName="Logic Pro")))
+        manifest = dict(logic=canon.app_build(str(app)), extractor_version=canon.EXTRACTOR_VERSION, sources={
+            source: {"corpus_digest": canon.source_digest(str(app), source)} for source in canon.EXTRACTORS})
+        (trusted / "docs/canon/MANIFEST.json").write_text(json.dumps(manifest))
+        shutil.copyfile(source / "logic_canon.py", scripts / "logic_canon.py")
         workflow = Path(".github/workflows/ci.yml")
         (trusted / workflow).parent.mkdir(parents=True)
         (trusted / workflow).write_text((source.parent / workflow).read_text())
@@ -194,7 +206,7 @@ class NativeProof(unittest.TestCase):
             'echo wrong > "$FIXTURE/before.json"\n'
             'echo wrong > "$FIXTURE/after.json"\n'
             'exit 0\n')
-        helper = (source / "ci_native_proof.py").read_text()
+        helper = (source / "ci_native_proof.py").read_text().replace('"/Applications/Logic Pro.app"', repr(str(app)))
         main = 'if __name__ == "__main__":'
         (scripts / "ci_native_proof.py").write_text(helper.replace(main,
             f"def installation(): return None, {IMAGE!r}\n" +
@@ -227,10 +239,24 @@ PY
     "GET repos/$REPO/actions/runs/7/attempts/1") reply=previous ;;
     "GET repos/$REPO/actions/runs/7/jobs?"*) reply=jobpage ;;
     "GET repos/$REPO/actions/runs/7/artifacts?"*) reply=artifacts ;;
-    "GET repos/$REPO/actions/artifacts/9/zip") cat "$FIXTURE/runtime.zip"; return ;;
+    "GET repos/$REPO/actions/artifacts/9/zip")
+      if [ "$RACE" = resources ]; then mkdir "$FIXTURE/Fixture.app/Contents/Resources/Plug-In Settings/New"; fi
+      cat "$FIXTURE/runtime.zip"; return ;;
     "GET repos/$REPO/commits/$SHA/status?"*) reply=combined ;;
     "GET repos/$REPO/commits/$SHA/statuses?"*)
       reply=statuses
+      case "$RACE" in
+        page|page-error)
+          if [[ "$2" != *'&page=2' ]]; then cat "$FIXTURE/unrelated.json"; return; fi
+          if [ "$RACE" = page-error ]; then return 23; fi ;;
+        late-page|unreadable-page|broken-page)
+          if [ -e "$FIXTURE/post" ]; then
+            if [[ "$2" != *'&page=2' ]]; then cat "$FIXTURE/unrelated.json"; return; fi
+            if [ "$RACE" = unreadable-page ]; then return 23; fi
+            if [ "$RACE" = broken-page ]; then echo '{'; return; fi
+            cat "$FIXTURE/published.json"; return
+          fi ;;
+      esac
       if [ -e "$FIXTURE/post" ]; then
         if [ "$RESPONSE" = full ]; then
           if grep -q 'state success' "$FIXTURE/post"; then reply=published; fi
@@ -252,6 +278,17 @@ PY
         # Never use the developer's actual publisher lock in an offline test.
         self.assertIn("pwd.getpwuid(os.getuid()).pw_dir", wrapper)
         wrapper = wrapper.replace("pwd.getpwuid(os.getuid()).pw_dir", 'os.environ["FIXTURE"]')
+        git_probe = r"""
+git() {
+  if [ "${3:-}" = status ]; then
+    local stage=before
+    if [ -f "${work:-$FIXTURE}/runtime.zip" ] && [ -n "${work:-}" ]; then stage=after; fi
+    if [ "${2##*/}-$stage" = "$RACE" ]; then touch "$FIXTURE/git-error"; return 128; fi
+  fi
+  command git "$@"
+}
+"""
+        wrapper = wrapper.replace('require_release_origin() {', git_probe + 'require_release_origin() {')
         (scripts / "ci-native-qualify.sh").write_text(wrapper)
 
         def git(*args, repo=trusted):
@@ -283,6 +320,7 @@ PY
                              dict(data["statuses"][0], description=message, target_url=target, id=41)]
         data["changed"] = [dict(data["statuses"][0], state="failure")]
         data["ack"] = data["published"][1]
+        data["unrelated"] = [dict(data["ack"], id=500-n, context=f"other-{n}") for n in range(100)]
         write(self.root, data)
         directory = self.root / ".cache/logic-pro-mcp/native"
         directory.mkdir(parents=True)
@@ -295,6 +333,91 @@ PY
                                   "FIXTURE": str(self.root), "PYTHONPATH": str(candidate), "RACE": race},
                                   input="fixture-token\n", text=True, capture_output=True, timeout=30)
 
+        return SimpleNamespace(invoke=invoke, post=self.root / "post", settings=settings, data=data,
+                               sha=sha, directory=directory, git=git, candidate=candidate, workflow=workflow,
+                               base=base, digest=digest, target=target, message=message)
+
+    def test_only_the_pinned_installed_resources_can_be_reused(self):
+        publisher = self.publisher()
+        (publisher.settings / "New Empty Plug-in").mkdir()
+        done = publisher.invoke()
+        self.assertEqual(done.returncode, 76, done.stderr)
+        self.assertFalse(publisher.post.exists())
+        (publisher.settings / "New Empty Plug-in").rmdir()
+        done = publisher.invoke(race="resources")
+        self.assertEqual(done.returncode, 76, done.stderr)
+        self.assertFalse(publisher.post.exists())
+
+    def test_early_rerun_with_no_release_information_cannot_reuse(self):
+        publisher = self.publisher()
+        pages = publisher.data["jobpage"]
+        rows = pages["jobs"]
+        release = rows.pop()
+        current = dict(release, name="change-scope", status="in_progress", conclusion=None,
+                       started_at=at(41), completed_at=None)
+        rows.append(current)
+        write(self.root, {"jobpage": pages})
+        done = publisher.invoke()
+        self.assertEqual(done.returncode, 76, done.stderr)
+        self.assertFalse(publisher.post.exists())
+        # Missing release entries can be genuine. A started dependent on the retry
+        # confirms successful release production when no new producer ran.
+        current.update(name="test-shards (1)", runner_id=105)
+        write(self.root, {"jobpage": pages})
+        done = publisher.invoke()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("state success", publisher.post.read_text())
+
+    def test_a_trusted_success_on_the_next_page_is_not_overwritten(self):
+        publisher = self.publisher()
+        write(self.root, {"statuses": publisher.data["published"]})
+        done = publisher.invoke("page", response="full", reuse=False)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertFalse(publisher.post.exists() or (self.root / "live").exists())
+        self.assertIn("&page=2", (self.root / "calls").read_text())
+
+    def test_paged_proof_and_readback_do_not_require_a_second_post(self):
+        publisher = self.publisher()
+        done = publisher.invoke("page")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(len(publisher.post.read_text().splitlines()), 1)
+        self.assertIn("state success", publisher.post.read_text())
+
+    def test_failure_cleanup_respects_paged_success_or_unknown_history(self):
+        publisher = self.publisher()
+        for race in ("late-page", "unreadable-page", "broken-page"):
+            with self.subTest(race=race):
+                publisher.post.unlink(missing_ok=True)
+                done = publisher.invoke(race, reuse=False)
+                self.assertNotEqual(done.returncode, 0)
+                writes = publisher.post.read_text().splitlines()
+                self.assertEqual(len(writes), 1, writes)
+                self.assertIn("state pending", writes[0])
+                self.assertFalse((self.root / "live").exists())
+
+    def test_an_incomplete_status_read_is_not_permission_to_publish(self):
+        publisher = self.publisher()
+        done = publisher.invoke("page-error", response="full", reuse=False)
+        self.assertEqual(done.returncode, 79, done.stderr)
+        self.assertFalse(publisher.post.exists() or (self.root / "live").exists())
+
+    def test_failed_status_probe_never_counts_as_a_clean_tree(self):
+        publisher = self.publisher()
+        for tree in ("trusted", "candidate"):
+            for stage in ("before", "after"):
+                with self.subTest(tree=tree, stage=stage):
+                    publisher.post.unlink(missing_ok=True)
+                    (self.root / "git-error").unlink(missing_ok=True)
+                    done = publisher.invoke(f"{tree}-{stage}")
+                    self.assertTrue((self.root / "git-error").exists(), done.stderr)
+                    self.assertNotEqual(done.returncode, 0, done.stderr)
+                    self.assertFalse(publisher.post.exists())
+
+    def test_publisher_rechecks_before_posting_and_never_executes_a_candidate_in_reuse_mode(self):
+        publisher = self.publisher()
+        sha, data, invoke, directory = publisher.sha, publisher.data, publisher.invoke, publisher.directory
+        git, candidate, workflow = publisher.git, publisher.candidate, publisher.workflow
+        base, digest, target, message = publisher.base, publisher.digest, publisher.target, publisher.message
         with (directory / f"{sha}.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             blocked = invoke()

@@ -14,6 +14,7 @@ from pathlib import Path
 
 REPO = "MongLong0214/logic-pro-mcp"
 CONTEXT = "logic-native-e2e"
+APP = Path("/Applications/Logic Pro.app")
 CONSUMERS = {"product-validation": "Require complete product producers",
              "native-logic-e2e": "Require successful exact-artifact native Logic qualification",
              "build": "Product validation must pass"}
@@ -77,9 +78,65 @@ def check_cancellations(pages, run_id, attempt, head, shards):
         require(job["conclusion"] == "failure" and failures == [step], f"unexpected failure in {name}")
 
 
+def verify_resources(manifest):
+    """Use the protected extractor and only the committed data from the candidate."""
+    import runpy
+    canon = runpy.run_path(str(Path(__file__).resolve().with_name("logic_canon.py")))
+    problems = canon["drift_offline"](manifest)
+    require(not problems, f"unsupported installation manifest: {problems}")
+    problems = canon["drift_host"](manifest, str(APP))
+    require(not problems, f"installed resources have changed: {problems}")
+
+
+def verify_carry(work, run_id, attempt, origin):
+    """An absent release producer alone says nothing while jobs are still appearing."""
+    run = json.loads((work / "run.json").read_text(encoding="utf-8"))
+    current = json.loads((work / "attempt.json").read_text(encoding="utf-8"))
+    require(0 < origin < attempt and current["id"] == run_id and current["run_attempt"] == attempt
+            and current["head_sha"] == run["head_sha"] and current["run_started_at"] == run["run_started_at"],
+            "wrong current attempt")
+    started = timestamp(current["run_started_at"])
+    pages = json.loads((work / "jobs.json").read_text(encoding="utf-8"))
+    rows = [job for page in pages for job in page["jobs"]]
+    require(all(page["total_count"] == len(rows) for page in pages), "incomplete jobs")
+    active = {}
+    releases = []
+    for job in rows:
+        require(job["run_id"] == run_id and job["head_sha"] == run["head_sha"], "different CI run")
+        if job["run_attempt"] == attempt:
+            require(job["name"] not in active, "ambiguous current jobs")
+            active[job["name"]] = job
+        if job["name"] == "release-build" and job["run_attempt"] == origin:
+            releases.append(job)
+    source, = releases
+    require(source["status"] == "completed" and source["conclusion"] == "success"
+            and timestamp(source["started_at"]) <= timestamp(source["completed_at"]) < started,
+            "missing successful release before the retry")
+    if "release-build" in active:
+        carried = active["release-build"]
+        require(all(carried[k] == source[k] for k in ("started_at", "completed_at", "status", "conclusion")),
+                "the current release is not a carried success")
+        return
+    # A full rerun starts change-scope from scratch. A failed-only retry may
+    # omit completed jobs, but cannot have freshly run the earlier producers.
+    for name in ("change-scope", "test-build"):
+        if name in active:
+            job = active[name]
+            require(job["status"] == "completed" and job["conclusion"] == "success"
+                    and timestamp(job["completed_at"]) < started, "producer ran on this attempt")
+    # Shards require a successful release. An aggregate can also run on
+    # failure, so only a completed successful aggregate proves that edge.
+    require(any((re.fullmatch(r"test-shards \([0-9]+\)", name)
+                 and (job["status"] == "in_progress"
+                      or job["status"] == "completed" and job["conclusion"] == "success")
+                 or name == "product-validation" and job["status"] == "completed" and job["conclusion"] == "success")
+                and job["runner_id"] and timestamp(job["started_at"]) >= started for name, job in active.items()),
+            "no current dependent of the carried release has run")
+
+
 def installation():
     """Identify the installed bundle, including executable replacement with preserved mtimes."""
-    contents = Path("/Applications/Logic Pro.app/Contents")
+    contents = APP / "Contents"
     raw = (contents / "Info.plist").read_bytes()
     info = plistlib.loads(raw)
     executable = contents / "MacOS" / info["CFBundleExecutable"]
@@ -162,10 +219,13 @@ if __name__ == "__main__":
         elif sys.argv[1] == "ack":
             require(trusted(json.load(sys.stdin), sys.argv[2], "success", sys.argv[3]),
                     "unexpected status acknowledgement")
+        elif sys.argv[1] == "carry":
+            verify_carry(Path(sys.argv[2]), *map(int, sys.argv[3:6]))
         elif sys.argv[1] == "check":
             workflow = Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml"
             check(Path(sys.argv[2]), sys.argv[3], int(sys.argv[4]), int(sys.argv[5]), installation()[1],
                   protected_shards(workflow.read_text(encoding="utf-8")))
+            verify_resources(json.loads((Path(sys.argv[2]) / "manifest.json").read_text(encoding="utf-8")))
         else:
             sys.exit("Unknown proof operation")
     except (AttributeError, IndexError, KeyError, OSError, TypeError, ValueError, subprocess.SubprocessError,
