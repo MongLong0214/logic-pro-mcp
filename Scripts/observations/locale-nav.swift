@@ -1,5 +1,5 @@
-// A single step of the locale census. Resolve the menu leaf without actuating
-// its ancestors. Only a window or sheet matching the locale-specific plan may
+// Resolve a single menu command, including its parents when needed for export.
+// Only a window or sheet matching the locale-specific plan may
 // supply rows or receive a close. The caller checks the project independently.
 import AppKit
 import ApplicationServices
@@ -12,6 +12,7 @@ struct Spec: Decodable {
         let char: String?
         let mods: Int?
         let identifier: String?
+        let pick: Bool?
     }
     let surface: String
     let identity: SurfaceIdentity
@@ -22,14 +23,18 @@ struct Spec: Decodable {
 
 func attr(_ e: AXUIElement, _ a: String) -> CFTypeRef? {
     var v: CFTypeRef?
-    guard AXUIElementCopyAttributeValue(e, a as CFString, &v) == .success else { return nil }
-    return v
+    switch AXUIElementCopyAttributeValue(e, a as CFString, &v) {
+    case .success: return v
+    case .attributeUnsupported, .noValue: return nil
+    default: LogicProbeIdentity.refuse("Cannot establish the accessibility attribute")
+    }
 }
 func str(_ e: AXUIElement, _ a: String) -> String? { attr(e, a) as? String }
 func role(_ e: AXUIElement) -> String { str(e, kAXRoleAttribute as String) ?? "?" }
 
 func element(_ root: AXUIElement, _ attribute: String) -> AXUIElement? {
-    guard let value = attr(root, attribute), CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+    guard let value = attr(root, attribute) else { return nil }
+    guard CFGetTypeID(value) == AXUIElementGetTypeID() else { LogicProbeIdentity.refuse("Invalid AX element") }
     return (value as! AXUIElement)
 }
 
@@ -49,11 +54,13 @@ if let expectedProcess, expectedProcess != identity.process {
     LogicProbeIdentity.refuse("Logic Pro has changed since the navigation-free census")
 }
 let ax = AXUIElementCreateApplication(app.processIdentifier)
+let project = LogicProbeIdentity.fixtureWindow(in: ax)
 
 typealias AXSurface = Surface<AXUIElement>
 
 func surfaces(_ surface: String) -> [AXSurface]? {
-    guard let windows = attr(ax, kAXWindowsAttribute as String) as? [AXUIElement] else { return nil }
+    guard let windows = attr(ax, kAXWindowsAttribute as String) as? [AXUIElement],
+          windows.filter({ CFEqual(project, $0) }).count == 1, LogicProbeIdentity.isFixture(project) else { return nil }
     var result: [AXSurface] = []
     func append(_ e: AXUIElement, _ role: String) {
         let title = str(e, kAXTitleAttribute as String)
@@ -70,7 +77,8 @@ func surfaces(_ surface: String) -> [AXSurface]? {
             let kind = role(child)
             guard kind != "?" else { return nil }
             if SurfaceIdentity.isSurface(kind) {
-                guard kind == "AXSheet" else { return nil }
+                guard kind == "AXSheet", CFEqual(project, window),
+                      let parent = element(child, kAXParentAttribute as String), CFEqual(parent, window) else { return nil }
                 append(child, kind)
             }
         }
@@ -100,7 +108,8 @@ func readSurface(_ target: AXSurface, depth: Int) -> [Row]? {
             let value = str(child, kAXValueAttribute as String)
             let identifier = str(child, kAXIdentifierAttribute as String)
             let next = "\(path)/\(kind)\(stepLabel(child))"
-            if title != nil || description != nil || help != nil || value != nil || identifier != nil {
+            if title != nil || description != nil || help != nil || value != nil || identifier != nil
+                || str(child, kAXSubroleAttribute as String) == "AXSearchField" {
                 rows.append(Row(surface: target.root.surface, path: next, role: kind,
                                 subrole: str(child, kAXSubroleAttribute as String), title: title,
                                 description: description, help: help, value: value, identifier: identifier,
@@ -116,13 +125,15 @@ func readSurface(_ target: AXSurface, depth: Int) -> [Row]? {
 func menuBarRoot() -> AXUIElement? { element(ax, kAXMenuBarAttribute as String) }
 
 /// A shortcut must still be unique and lead to the same leaf as the earlier menu census.
-func menuItem(_ command: Spec.Open) -> AXUIElement? {
+func menuPath(_ command: Spec.Open) -> [AXUIElement]? {
     guard let bar = menuBarRoot(), ["menu-shortcut", "menu-path"].contains(command.kind) else { return nil }
-    var found: AXUIElement?
-    func unique(_ e: AXUIElement, path: String, depth: Int) -> Bool {
+    var found: [AXUIElement]?
+    func unique(_ e: AXUIElement, path: String, ancestors: [AXUIElement], depth: Int) -> Bool {
         guard depth <= 32, let entries = children(e) else { return false }
         for item in entries {
             let kind = role(item)
+            guard kind != "?" else { return false }
+            let chain = ["AXMenuItem", "AXMenuBarItem"].contains(kind) ? ancestors + [item] : ancestors
             let title = str(item, kAXTitleAttribute as String).map { "[\($0)]" } ?? ""
             let next = "\(path)/\(kind)\(title)"
             if kind == "AXMenuItem" {
@@ -138,14 +149,14 @@ func menuItem(_ command: Spec.Open) -> AXUIElement? {
                 }
                 if matches {
                     guard found == nil, next == command.path else { return false }
-                    found = item
+                    found = chain
                 }
             }
-            if !unique(item, path: next, depth: depth + 1) { return false }
+            if !unique(item, path: next, ancestors: chain, depth: depth + 1) { return false }
         }
         return true
     }
-    return unique(bar, path: "AXMenuBar", depth: 0) ? found : nil
+    return unique(bar, path: "AXMenuBar", ancestors: [], depth: 0) ? found : nil
 }
 
 // Cocoa Save and Open panels can expose a CancelButton without AXCancelButton.
@@ -172,7 +183,6 @@ func ownedButton(_ button: AXUIElement, on root: AXUIElement) -> Bool {
     guard AXUIElementGetPid(button, &pid) == .success, pid == app.processIdentifier,
           role(button) == "AXButton", attr(button, kAXEnabledAttribute as String) as? Bool == true,
           str(button, kAXIdentifierAttribute as String) != "OKButton" else { return false }
-    if let commit = element(root, kAXDefaultButtonAttribute as String), CFEqual(commit, button) { return false }
     var current = button
     for _ in 0..<20 {
         guard let parent = element(current, kAXParentAttribute as String) else { return false }
@@ -185,24 +195,45 @@ func ownedButton(_ button: AXUIElement, on root: AXUIElement) -> Bool {
 
 func closeSurface(_ target: AXSurface, stillMatched: () -> Bool) -> String? {
     let root = target.element
-    let button: AXUIElement
-    let method: String
-    if let cancel = element(root, "AXCancelButton") {
-        button = cancel
-        method = "AXCancelButton"
-    } else if ["open-panel", "save-panel"].contains(target.root.identifier ?? "") {
-        guard let cancel = panelCancel(root) else { return nil }
-        button = cancel
-        method = "CancelButton"
-    } else if let close = element(root, kAXCloseButtonAttribute as String) {
-        button = close
-        method = "AXCloseButton"
-    } else { return nil }
-
+    func resolve() -> (AXUIElement, String)? {
+        dismissal(identifier: target.root.identifier, cancel: { element(root, "AXCancelButton") },
+                  named: { panelCancel(root) }, close: { element(root, kAXCloseButtonAttribute as String) },
+                  matchesDefault: { button in
+                      guard let commit = element(root, kAXDefaultButtonAttribute as String) else { return false }
+                      return CFEqual(commit, button)
+                  }, owned: { ownedButton($0, on: root) })
+    }
+    guard let (button, method) = resolve(), stillMatched(),
+          let (last, how) = resolve(), how == method, CFEqual(button, last) else { return nil }
     identity.confirm(app)
-    guard app.isActive, ownedButton(button, on: root), stillMatched(),
+    guard app.isActive, LogicProbeIdentity.isFixture(project),
           AXUIElementPerformAction(button, kAXPressAction as CFString) == .success else { return nil }
     return "\(method)(\(target.root.role))"
+}
+
+func openCommand(_ command: Spec.Open) -> Bool {
+    func ready() -> Bool {
+        identity.confirm(app)
+        guard app.isActive, let windows = surfaces(""), windows.count == 1,
+              CFEqual(windows[0].element, project), windows[0].root.subrole == "AXStandardWindow" else { return false }
+        return true
+    }
+    return invokeMenu(pick: command.pick == true, resolve: { menuPath(command) },
+                      same: { CFEqual($0, $1) }, begin: { item in
+        guard let contents = children(item), contents.count == 1, let menu = contents.first,
+              role(menu) == "AXMenu", ready() else { return nil }
+        guard AXUIElementPerformAction(item, kAXPressAction as CFString) == .success else { return nil }
+        return menu
+    }, dismiss: { menu in
+        guard ready(), AXUIElementPerformAction(menu, kAXCancelAction as CFString) == .success else {
+            LogicProbeIdentity.refuse("Cannot confirm closure of the menu opened for export")
+        }
+    }, choose: { leaf, pick in
+        guard role(leaf) == "AXMenuItem", let contents = children(leaf), contents.isEmpty,
+              attr(leaf, kAXEnabledAttribute as String) as? Bool == true, ready() else { return false }
+        let action = pick ? "AXPick" : kAXPressAction as String
+        return AXUIElementPerformAction(leaf, action as CFString) == .success
+    })
 }
 
 let arguments = CommandLine.arguments
@@ -239,14 +270,9 @@ guard arguments.count == 2, let data = FileManager.default.contents(atPath: argu
     LogicProbeIdentity.refuse("Expected the foreground census process and a resolved menu step")
 }
 
-let item = menuItem(spec.open)
 let result = navigate(expecting: spec.identity, same: { CFEqual($0, $1) },
                       surfaces: { surfaces(spec.surface) }, open: {
-    guard let item, role(item) == "AXMenuItem", attr(item, kAXEnabledAttribute as String) as? Bool == true,
-          let submenu = children(item), submenu.isEmpty else { return false }
-    identity.confirm(app)
-    guard app.isActive else { return false }
-    let success = AXUIElementPerformAction(item, kAXPressAction as CFString) == .success
+    let success = openCommand(spec.open)
     Thread.sleep(forTimeInterval: spec.settle)
     return success
 }, read: { readSurface($0, depth: spec.depth) }, close: closeSurface, wait: Thread.sleep(forTimeInterval:))

@@ -446,6 +446,13 @@ with tempfile.TemporaryDirectory() as tmp:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes((HERE / name).read_bytes())
     (Path(tree) / "Scripts/observations/nav-plan.json").write_text(json.dumps(plan), encoding="utf-8")
+    tested_guard = agent.require_compatible_worker
+    trusted = Path(tmp, "trusted")
+    for name in agent.HANDOFF_FILES:
+        target = trusted / "Scripts" / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes((Path(tree) / "Scripts" / name).read_bytes())
+    agent.require_compatible_worker = lambda t: tested_guard(t, trusted)
     Path(tree + ".logs/declared").write_text(g("rev-parse", "HEAD"), encoding="utf-8")
     proof = {key: {} for key in ("coverage", "coverage_records", "coverage_record_sha256",
                                 "coverage_logic_version", "coverage_logic_build", "coverage_roles",
@@ -658,6 +665,31 @@ with tempfile.TemporaryDirectory() as tmp:
         live.release()
         old_worker.write_bytes(current_worker)
 
+    # Replaying a previous partial run must never dispatch obsolete probe code.
+    sent = []
+    saved_gate = agent.run_gate
+    agent.run_gate = lambda gate: sent.append(gate) or False
+    try:
+        for name in ("locale-switch.sh", "locale-census.swift", "label-census.py", "locale-nav.swift",
+                     "nav-census.py", "locale_probe_identity.swift", "locale_surface_identity.swift",
+                     "nav-plan.json", "locale_campaign_records.py", "../census_evidence.py"):
+            probe = Path(tree, "Scripts/observations", name)
+            contents = probe.read_bytes()
+            try:
+                for replacement in (None, b"obsolete"):
+                    if replacement is None:
+                        probe.unlink()
+                    else:
+                        probe.write_bytes(replacement)
+                    attempt = dict(work, steps=[last])
+                    failure = agent.run_plan(attempt, lambda _l: None)
+                    case(f"{name} missing or changed stops the retry before the first gate",
+                         not sent and attempt.get("unpublished") and "RESULT: FAIL" in failure[-1], failure)
+            finally:
+                probe.write_bytes(contents)
+    finally:
+        agent.run_gate = saved_gate
+
     def remote_unavailable(argv, **kwargs):
         if "ls-remote" in argv:
             return subprocess.CompletedProcess(argv, 128, "", "network offline")
@@ -769,6 +801,8 @@ with tempfile.TemporaryDirectory() as tmp:
         agent.first_citation = saved_first
     case("no citable evidence: nothing is pushed and the run is unpublished",
          fresh.get("unpublished") and "nothing was pushed" in out[-1], out)
+
+    agent.require_compatible_worker = tested_guard
 
     # The gate's logs sit outside the checkout, so a campaign's clean check passes on a fresh tree ...
 with tempfile.TemporaryDirectory() as tmp:

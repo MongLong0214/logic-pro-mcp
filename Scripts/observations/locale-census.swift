@@ -91,6 +91,19 @@ let maxDepth = args.firstIndex(of: "--depth").flatMap { Int(args[$0 + 1]) } ?? 8
 let app = LogicProbeIdentity.running()
 let identity = LogicProbeIdentity.read(app)
 let ax = AXUIElementCreateApplication(app.processIdentifier)
+let main = LogicProbeIdentity.fixtureWindow(in: ax)
+func confirmProject() {
+    guard let windows = attr(ax, kAXWindowsAttribute as String) as? [AXUIElement],
+          windows.filter({ str($0, kAXRoleAttribute as String) != "AXHelpTag" }).count == 1,
+          windows.contains(where: { CFEqual($0, main) }),
+          str(main, kAXSubroleAttribute as String) == (kAXStandardWindowSubrole as String),
+          LogicProbeIdentity.isFixture(main),
+          let contents = attr(main, kAXChildrenAttribute as String) as? [AXUIElement],
+          !contents.contains(where: { str($0, kAXRoleAttribute as String) == "AXSheet" }) else {
+        LogicProbeIdentity.refuse("Expected only the fixture window without a sheet")
+    }
+}
+confirmProject()
 
 // 1. menu bar and every menu — reachable in any locale without a single label
 var barTitles: [String] = []
@@ -106,12 +119,11 @@ if let bar = attr(ax, kAXMenuBarAttribute as String) {
     }
 }
 // 2. the main window's tree
-if let wins = attr(ax, kAXWindowsAttribute as String) as? [AXUIElement],
-   let main = wins.first(where: { str($0, kAXSubroleAttribute as String) == (kAXStandardWindowSubrole as String) }) {
-    let title = str(main, kAXTitleAttribute as String).map { "[\($0)]" } ?? ""
-    record(main, surface: "arrange.window", path: "AXWindow\(title)")
-    walkWindow(main, path: "AXWindow\(title)", depth: 0, maxDepth: maxDepth)
-}
+confirmProject()
+let title = str(main, kAXTitleAttribute as String).map { "[\($0)]" } ?? ""
+record(main, surface: "arrange.window", path: "AXWindow\(title)")
+walkWindow(main, path: "AXWindow\(title)", depth: 0, maxDepth: maxDepth)
+confirmProject()
 
 // host block, measured — never typed
 func plist(_ path: String) -> [String: Any] {

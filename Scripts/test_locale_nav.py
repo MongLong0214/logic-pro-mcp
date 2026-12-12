@@ -87,12 +87,12 @@ path, why = nav.resolve({"label": "midiFileMenuItem", "under": "importMenuItem"}
 case("`under` names the parent menu and makes it one", path and "[가져오기]" in path, (path, why))
 case("a label with no set is refused", nav.resolve({"label": "nope"}, CENSUS, LABELS)[0] is None)
 case("an ellipsis spelt three dots is the same title", nav.fold("Save As...") == nav.fold("Save As…"))
-spec, why = nav.open_spec({"id": "s", "surface": "x", "identity": EXPECTED, "open": [{"label": "nope"}, {"shortcut": {"char": "N", "mods": 2}}]}, CENSUS, LABELS)
+spec, why = nav.open_spec({"id": "s", "surface": "x", "identity": EXPECTED, "open": [{"label": "nope"}, {"label": "saveAsMenuItem", "shortcut": {"char": "N", "mods": 2}}]}, CENSUS, LABELS)
 case("the next strategy resolves to an exact menu item",
      spec and spec["open"]["kind"] == "menu-shortcut" and spec["open"]["path"] == ROWS[0]["path"], (spec, why))
 ambiguous = dict(CENSUS, census=ROWS + [dict(ROWS[0], path="another command")])
 case("a duplicate shortcut is never pressed", nav.open_spec(
-    {"id": "duplicate", "surface": "x", "identity": EXPECTED, "open": [{"shortcut": {"char": "n", "mods": 2}}]},
+    {"id": "duplicate", "surface": "x", "identity": EXPECTED, "open": [{"label": "saveAsMenuItem", "shortcut": {"char": "n", "mods": 2}}]},
     ambiguous, LABELS)[0] is None)
 spec, why = nav.open_spec({"id": "s", "surface": "x", "identity": EXPECTED, "open": [{"label": "nope"}]}, CENSUS, LABELS)
 case("no strategy resolving is UNRESOLVED, with the reason", spec is None and why, why)
@@ -130,7 +130,7 @@ case("a step that restores the windows and leaves the project alone is restored"
 left = fake_run(nav, [MAIN, {"title": "sheet"}], touch=False)
 case("a window left open is NOT restored", left["restored"] is False, left)
 late = fake_run(nav, [[MAIN, {"title": "sheet"}], [MAIN]], touch=False)
-case("a sheet that closes late, within the bounded settle, is restored", late["restored"] is True, late)
+case("never forget an extra window after the probe finished", late["restored"] is False, late)
 moved = fake_run(nav, [MAIN], touch=True)
 case("a project whose modification time moved is flagged", moved["project_untouched"] is False, moved)
 case("the probe's own `restored: false` is believed", fake_run(nav, [MAIN], False, probe_restored=False)["restored"] is False)
@@ -141,8 +141,8 @@ m = mutated('    result["project_untouched"] = after_mtime == before_mtime\n', '
 case("MUTANT: ignoring the modification time misses a touched project", fake_run(m, [MAIN], True)["project_untouched"] is True)
 
 # a run stops at the first step that was not undone, and keeps nothing from it
-plan = {"steps": [{"id": "a", "surface": "s", "identity": EXPECTED, "open": [{"shortcut": {"char": "A", "mods": 0}}]},
-                  {"id": "b", "surface": "s", "identity": EXPECTED, "open": [{"shortcut": {"char": "B", "mods": 0}}]}]}
+plan = {"steps": [{"id": "a", "surface": "s", "identity": EXPECTED, "open": [{"identifier": "showWindow:", "shortcut": {"char": "A", "mods": 0}}]},
+                  {"id": "b", "surface": "s", "identity": EXPECTED, "open": [{"label": "midiFileMenuItem", "under": "importMenuItem", "shortcut": {"char": "B", "mods": 0}}]}]}
 calls = []
 
 
@@ -172,6 +172,28 @@ case("MUTANT: without the stop a run goes on past a window it could not close", 
 # The evidence must say which step supplied each row, even with two dialogs on the same surface.
 evidence = load(HERE / "census_evidence.py", "navigation_evidence")
 valid = fine
+
+# The wrapper has already been told that the single matched dialog finished closing.
+# A different sheet, even briefly present, is not ours to dismiss or to ignore.
+dialog = load(NAV, "unexpected_after")
+seen = []
+after = [[MAIN], [MAIN, {"role": "AXSheet"}], [MAIN]]
+dialog.windows = lambda _b: after.pop(0) if len(after) > 1 else after[0]
+dialog.sleep = lambda _n: None
+
+
+def opened_once(argv, **_kw):
+    seen.append(argv)
+    body = dict(fine, before=[MAIN], after=[MAIN])
+    return types.SimpleNamespace(stdout=json.dumps(body), stderr="", returncode=0)
+
+
+with tempfile.TemporaryDirectory() as scratch:
+    rows, reports, ok = dialog.run("ko-KR", plan, CENSUS, LABELS, "bin", scratch, fixture=str(fixture),
+                                   out=lambda _l: None, runner=opened_once)
+case("a transient extra sheet stops the entire run without accepting a row", not ok and not rows and len(seen) == 1)
+case("a named Cocoa cancel is not a generic close action", not evidence.matched_surface(
+    {"identity": dict(APPEARED)}, fine["census"], [APPEARED], ["CancelButton(AXWindow)"]))
 
 
 def projected(steps, results):
@@ -256,30 +278,136 @@ case("no step carries a localised string", all(not any(ord(c) > 0x2FF for c in j
 # The openers below are fixtures. They do not claim that a probe reached a window on this release.
 projection = json.loads((HERE.parent / "docs/locale/ui-labels.json").read_text(encoding="utf-8"))
 by_id = {s["id"]: s for s in plan_json["steps"]}
+case("do not actuate a New Tracks shortcut reassigned to Save As",
+     nav.open_spec(by_id["new_tracks"], CENSUS, projection)[0] is None)
+promoted = json.loads(json.dumps(projection))
+save_title = promoted["labels"]["savePanelWindowTitle"]
+save_title["coverage_derived"].pop("en-US", None)
+save_title["coverage"]["en-US"] = "measured"
+save_title.setdefault("coverage_records", {})["en-US"] = "verified-census"
+english = {"host": {"locale": "en-US"}}
+case("a canonical reading can replace its derivation without losing the title",
+     evidence.surface_identity(by_id["save_as"], english, promoted)
+     == evidence.surface_identity(by_id["save_as"], english, projection))
+# Archive titles and parent paths are independent of the plan. Older files omit
+# shortcut metadata, so supply only the key and modifiers on that measured leaf.
+archives = HERE.parent / "docs/observations/evidence"
+canon = load(HERE / "logic_canon.py", "menu_marker_canon")
 for locale in projection["supported_locales"]:
-    captured = dict(CENSUS, host={"locale": locale})
-    for step in plan_json["steps"]:
-        identity = evidence.surface_identity(step, captured, projection)
-        case(f"{locale} can identify {step['id']} before pressing", bool(identity))
-    for name, kind in (("save_as", "menu-path"), ("new_tracks", "menu-shortcut")):
-        target, reason = evidence.open_spec(by_id[name], captured, projection)
-        case(f"{locale} resolves the {kind} fixture", target and target["open"]["kind"] == kind, reason)
-        if target is None:
+    archive = max(archives.glob(f"*-{locale}-navigation-free.census.jsonl"))
+    captured = evidence.load(archive)
+    rows = evidence.menu_rows(captured)
+    title = plan_json["menu_titles"]["newTracksMenuItem"][locale]
+    shipped = locale.replace("-", "_") if locale.startswith("zh-") else locale.split("-")[0]
+    case(f"{locale} new tracks command is in the pinned app strings",
+         canon.presence("strings", shipped, title) == canon.SHIPS)
+    track, = [r for r in rows if r.get("title") == title and "/AXMenuItem[" in r["path"]
+              and len(evidence._titles(r["path"])) == 2]
+    track.update(shortcut="N", modifiers=2)
+    save, _ = evidence.resolve({"label": "saveAsMenuItem"}, captured, projection)
+    save_row, = [r for r in rows if r["path"] == save]
+    for name, kind, selected in (("save_as", "menu-path", save_row), ("new_tracks", "menu-shortcut", track)):
+        target, reason = evidence.open_spec(by_id[name], captured, projection, plan_json["menu_titles"])
+        case(f"{locale} resolves the {kind} on its own exact menu path",
+             target and target["open"]["kind"] == kind and target["open"]["path"] == selected["path"], reason)
+        if not target:
             continue
         expected = target["identity"]
         key = dict(role=expected["role"], subrole=expected["subrole"], title=expected.get("title", ""))
         path = key["role"] + (f"[{key['title']}]" if key["title"] else "")
-        root = {k: v for k, v in expected.items() if k != "control"}
+        root = {k: v for k, v in expected.items() if k not in ("control", "witnesses")}
         child = dict(expected["control"], surface=target["surface"], path=path + "/" + expected["control"]["role"])
-        rows = [dict(root, surface=target["surface"], path=path), child]
+        witnesses = [dict(w, surface=target["surface"], path=path + "/" + w["role"])
+                     for w in expected.get("witnesses", [])]
+        batch = [dict(root, surface=target["surface"], path=path), child, *witnesses]
         close = [f"AXCancelButton({key['role']})"]
-        case(f"{locale} accepts the matched {name} root and control",
-             evidence.matched_surface(target, rows, [key], close))
+        case(f"{locale} accepts the matched {name} root and controls",
+             evidence.matched_surface(target, batch, [key], close))
         for problem, children in (("absent", []), ("duplicate", [child, child]),
                                   ("unrelated", [dict(child, path="AXWindow[other]/AXButton")]),
                                   ("nested", [dict(child, path=path + "/AXSheet/AXButton")])):
             case(f"{locale} rejects {problem} control in {name}",
-                 not evidence.matched_surface(target, [rows[0], *children], [key], close))
+                 not evidence.matched_surface(target, [batch[0], *children, *witnesses], [key], close))
+        if witnesses:
+            case(f"{locale} rejects a generic filename panel",
+                 not evidence.matched_surface(target, batch[:2], [key], close))
+    track["shortcut"] = None
+    save_row.update(shortcut="N", modifiers=2)
+    calls.clear()
+    refuse = load(NAV, "reassigned")
+    stepper(refuse, [fine])
+    reassigned = dict(plan_json, steps=[by_id["new_tracks"]])
+    result, reports, ok = refuse.run(locale, reassigned, captured, projection, "bin", "scratch", out=lambda _l: None)
+    case(f"{locale} reassigned shortcut never presses Save As",
+         ok and calls == [] and result == [] and reports[0]["status"] == "UNRESOLVED")
+    step, why = evidence.open_spec(by_id["step_input_keyboard"], captured, projection)
+    case(f"{locale} selects the keyboard item under Window",
+         step and evidence.fold(evidence._titles(step["open"]["path"])[0])
+         in evidence.label_strings(projection, "windowMenuBar"), why)
+
+
+# Existing raw trees supply the controls. Legacy captures can be read for calibration,
+# but cannot be ingested as a new measurement without a restored, process-bound step.
+for archive in sorted(archives.glob("*-navigation.census.jsonl")):
+    document = evidence.load(archive)
+    groups = []
+    for row in document["census"]:
+        if row["role"] in ("AXSheet", "AXWindow") and "/AX" not in row["path"]:
+            groups.append([])
+        groups[-1].append(row)
+    for batch in groups:
+        root = batch[0]
+        shown = [{field: root.get(field) or "" for field in ("role", "subrole", "title")}]
+        methods = [f"AXCancelButton({root['role']})"]
+        identities = {name: evidence.surface_identity(s, document, projection) for name, s in by_id.items()}
+        matching = [name for name, identity in identities.items()
+                    if identity and evidence.matched_surface({"identity": identity}, batch, shown, methods)]
+        case(f"{archive.name} {root['surface']} has a unique measured signature",
+             len(matching) == 1 and by_id[matching[0]]["surface"] == root["surface"], matching)
+        if len(matching) != 1:
+            continue
+        target = {"identity": identities[matching[0]]}
+        missing = {"save_as": "AXRadioButton", "step_input_keyboard": "AXCheckBox",
+                   "export_all_tracks_as_audio_files": "AXPopUpButton"}.get(matching[0])
+        if missing:
+            similar = [r for r in batch if r["role"] != missing]
+            case(f"{archive.name} generic {matching[0]} lookalike rejected",
+                 not evidence.matched_surface(target, similar, shown, methods))
+
+with tempfile.TemporaryDirectory() as temp:
+    repo = Path(temp)
+    folder = repo / "docs/observations/evidence"
+    folder.mkdir(parents=True)
+    (repo / "docs/locale").mkdir()
+    (repo / "docs/locale/ui-labels.json").write_text(json.dumps(projection), encoding="utf-8")
+    menu = dict(CENSUS, host=dict(locale="ko-KR", process="5" * 64, version="fixture", build="test"),
+                kind="navigation-free", census=[*ROWS, {"surface": "arrange.window"}])
+    (folder / "2026-11-18-ko-KR-navigation-free.census.jsonl").write_text(evidence.dumps(menu), encoding="utf-8")
+    keyboard = by_id["key_commands"]
+    target, _ = evidence.open_spec(keyboard, menu, projection)
+    identity = target["identity"]
+    title = identity["title_prefix"] + " – U.S. – Edited"
+    root = dict(role="AXWindow", subrole="AXStandardWindow", title=title)
+    fields = dict(surface=keyboard["surface"], step=keyboard["id"])
+    base = "AXWindow[" + title + "]"
+    reading = [dict(root, **fields, path=base), dict(fields, path=base + "/AXTextField",
+                                                    role="AXTextField", subrole="AXSearchField")]
+    report = dict(id=keyboard["id"], surface=keyboard["surface"], rows=2, status="OPENED", restored=True,
+                  project_untouched=True, plan=keyboard, target=target, closed_by=["AXCloseButton(AXWindow)"],
+                  appeared=[root])
+    doc = dict(kind="navigation", host=menu["host"], steps=[report], census=reading)
+    case("a verified subset with a localized title prefix and search field can be filed",
+         records.verify_capture(repo, doc) is None)
+    for problem, item in (("missing report", dict(doc, steps=[])),
+                          ("wrong launch", dict(doc, host=dict(doc["host"], process="6" * 64))),
+                          ("wrong role", dict(doc, census=[reading[0], dict(reading[1], subrole="AXOther")])),
+                          ("wrong closer", dict(doc, steps=[dict(report, closed_by=["CancelButton(AXWindow)"])])),
+                          ("legacy", {k: v for k, v in doc.items() if k != "steps"}),
+                          ("masquerading as read-only", dict(doc, kind="navigation-free"))):
+        path = repo / "incoming.json"
+        path.write_text(json.dumps(item), encoding="utf-8")
+        case(f"the writer refuses {problem} before filing",
+             records.main(path, repo, write=True) != 0 and len(list(folder.iterdir())) == 1)
 
 case("a missing identity cannot actuate a known opener",
      nav.open_spec(dict(by_id["save_as"], identity={}), CENSUS, projection)[0] is None)

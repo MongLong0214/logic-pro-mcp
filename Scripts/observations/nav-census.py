@@ -24,10 +24,8 @@ Exit: 0 every requested step was read and restored, 10 partial readings, 2 a pre
 """
 import argparse
 import datetime
-import glob
 import importlib.util
 import json
-import time
 import os
 import re
 import subprocess
@@ -90,9 +88,6 @@ def windows(binary):
     return json.loads(done.stdout)
 
 
-SETTLE_TRIES, SETTLE_SEC, sleep = 10, 0.5, time.sleep
-
-
 def run_step(binary, spec, scratch, fixture=FIXTURE, runner=subprocess.run):
     """One step. Returns the step's result dict; `restored` is only true if windows AND mtime are equal."""
     before_windows, before_mtime = windows(binary), project_mtime(fixture)
@@ -110,14 +105,9 @@ def run_step(binary, spec, scratch, fixture=FIXTURE, runner=subprocess.run):
     except ValueError:
         result = {"opened": False, "restored": False, "error": f"the probe printed no result ({done.returncode}): "
                   f"{done.stderr.strip()[:200]}", "census": [], "appeared": [], "closed_by": []}
-    # A sheet's close animation can outlast the probe's own settle when Logic is busy: wait, bounded,
-    # for the window set to come back before calling the step not undone. The comparison is unchanged.
+    # The probe already waited for its own exact handle to disappear.
+    # A second surface here is new evidence, even if it disappears a moment later.
     after_windows = windows(binary)
-    for _ in range(SETTLE_TRIES):
-        if after_windows == before_windows:
-            break
-        sleep(SETTLE_SEC)
-        after_windows = windows(binary)
     after_mtime = project_mtime(fixture)
     result["restored"] = (result.get("restored") is True and result.get("before") == before_windows
                           and result.get("after") == before_windows and after_windows == before_windows)
@@ -129,26 +119,13 @@ def run_step(binary, spec, scratch, fixture=FIXTURE, runner=subprocess.run):
 # --------------------------------------------------------------------------------------------------
 # THE CENSUS
 # --------------------------------------------------------------------------------------------------
-def newest_census(repo, locale, declared, census_evidence):
-    """The newest navigation-free census of `locale` on the declared release."""
-    best = None
-    for path in sorted(glob.glob(os.path.join(repo, "docs", "observations", "evidence",
-                                              f"*-{locale}-navigation-free.census.json*"))):
-        doc = census_evidence.load(path)
-        host = doc.get("host") or {}
-        if (host.get("locale") == locale and doc.get("kind") == "navigation-free"
-                and (host.get("version"), host.get("build")) == (declared["version"], declared["build"])):
-            best = doc
-    return best
-
-
 def run(locale, plan, census, labels, binary, scratch, only=None, fixture=FIXTURE, out=print, runner=subprocess.run):
     """Run every step; return `(rows, reports, ok)`. Stops at the first step that was not undone."""
     rows, reports = [], []
     for step in plan["steps"]:
         if only and step["id"] not in only:
             continue
-        spec, why = open_spec(step, census, labels)
+        spec, why = open_spec(step, census, labels, plan.get("menu_titles"))
         action = {"id": step["id"], "surface": step["surface"], "plan": step, "target": spec}
         if spec is None:
             reports.append(dict(action, status="UNRESOLVED", rows=0))
@@ -207,7 +184,7 @@ def main(argv=None):
 def _drive(args, plan):
     labels_mod = _load("nav_labels", os.path.join(SCRIPTS, "locale_labels.py"))
     declared = labels_mod.declared_logic(os.path.join(REPO, "Sources", "LogicProMCP", "Accessibility", "AXLocalePolicy.swift"))
-    census = newest_census(REPO, args.locale, declared, evidence)
+    census = evidence.latest_menu(REPO, args.locale, declared)
     if census is None:
         print(f"PRECONDITION: no navigation-free census of {args.locale} on Logic {declared['version']} "
               f"({declared['build']}); `label-census.py run {args.locale} --write` first -- the menu paths come from it")
@@ -238,7 +215,7 @@ def _drive(args, plan):
               "appeared", "closed_by")
     doc = {"kind": "navigation", "host": dict(census["host"]), "menu_bar": [], "census": rows,
            "steps": [{k: r[k] for k in fields if k in r} for r in reports]}
-    selected = {"steps": [s for s in plan["steps"] if not only or s["id"] in only]}
+    selected = dict(plan, steps=[s for s in plan["steps"] if not only or s["id"] in only])
     gaps = evidence.navigation_gaps(doc, selected, census, labels)
     if gaps:
         print("HOLD: no reading for " + ", ".join(gaps))

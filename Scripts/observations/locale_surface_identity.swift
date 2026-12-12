@@ -27,9 +27,13 @@ struct SurfaceIdentity: Decodable {
         let role: String
         let identifier: String?
         let title: String?
+        let subrole: String?
+        let value: String?
 
         func matches(_ row: Row) -> Bool {
-            row.role == role && (identifier != nil || title != nil)
+            row.role == role && (identifier != nil || title != nil || subrole != nil || value != nil)
+                && (subrole == nil || row.subrole == subrole)
+                && (value == nil || row.value == value)
                 && (identifier == nil || row.identifier == identifier)
                 && (title == nil || row.title == title)
         }
@@ -40,14 +44,20 @@ struct SurfaceIdentity: Decodable {
     let identifier: String?
     let title: String?
     let title_suffix: String?
+    let title_prefix: String?
     let description: String?
     let control: Control?
+    let witnesses: [Control]?
 
     func matches(_ root: Row) -> Bool {
         guard ["AXWindow", "AXSheet"].contains(role), root.role == role, root.key.subrole == subrole,
               identifier == nil || root.identifier == identifier,
               title == nil || title == root.title,
               description == nil || description == root.description else { return false }
+        if let prefix = title_prefix {
+            return control != nil && !prefix.isEmpty
+                && (root.key.title == prefix || root.key.title.hasPrefix(prefix + " – "))
+        }
         if let suffix = title_suffix {
             let ending = " - " + suffix
             return !suffix.isEmpty && root.key.title.hasSuffix(ending) && root.key.title.count > ending.count
@@ -62,8 +72,8 @@ struct SurfaceIdentity: Decodable {
             $0.surface == root.surface && $0.path.hasPrefix(root.path + "/AX")
                 && !Self.isSurface($0.role)
         }) else { return false }
-        guard let control else { return true }
-        return descendants.filter(control.matches).count == 1
+        let checks = (control.map { [$0] } ?? []) + (witnesses ?? [])
+        return checks.allSatisfy { descendants.filter($0.matches).count == 1 }
     }
 
     static func isSurface(_ role: String) -> Bool {
@@ -87,14 +97,54 @@ struct NavigationResult: Encodable {
     var census: [Row] = []
 }
 
+/// Only stem export needs open ancestors. A different handle at any level revokes the command.
+/// On failure, unwind only the exact menus that this call tried to open.
+func invokeMenu<Handle>(
+    pick: Bool, resolve: () -> [Handle]?, same: (Handle, Handle) -> Bool,
+    begin: (Handle) -> Handle?, dismiss: (Handle) -> Void,
+    choose: (Handle, Bool) -> Bool
+) -> Bool {
+    guard let chain = resolve(), let leaf = chain.last else { return false }
+    guard pick else { return choose(leaf, false) }
+    guard chain.count == 3 else { return false }
+    var opened: [Handle] = []
+    defer { for menu in opened.reversed() { dismiss(menu) } }
+    for ancestor in chain.dropLast() {
+        guard let menu = begin(ancestor) else { return false }
+        opened.append(menu)
+        guard let current = resolve(), current.elementsEqual(chain, by: same) else { return false }
+    }
+    guard choose(leaf, true) else { return false }
+    opened.removeAll()
+    return true
+}
+
+/// Resolve one owned, non-default dismissal action. Never substitute an arbitrary button.
+func dismissal<Handle>(
+    identifier: String?, cancel: () -> Handle?, named: () -> Handle?, close: () -> Handle?,
+    matchesDefault: (Handle) -> Bool, owned: (Handle) -> Bool
+) -> (Handle, String)? {
+    let button: Handle
+    let method: String
+    if let action = cancel() {
+        (button, method) = (action, "AXCancelButton")
+    } else if ["open-panel", "save-panel"].contains(identifier ?? "") {
+        guard let action = named() else { return nil }
+        (button, method) = (action, "CancelButton")
+    } else if let action = close() {
+        (button, method) = (action, "AXCloseButton")
+    } else { return nil }
+    return owned(button) && !matchesDefault(button) ? (button, method) : nil
+}
+
 /// The AX handle identifies a particular window even when another has the same title.
 /// A second baseline window, a replaced handle or any extra surface ends the step.
 func navigate<Handle>(
     expecting identity: SurfaceIdentity,
-    same: (Handle, Handle) -> Bool,
-    surfaces: () -> [Surface<Handle>]?,
+    same: @escaping (Handle, Handle) -> Bool,
+    surfaces: @escaping () -> [Surface<Handle>]?,
     open: () -> Bool,
-    read: (Surface<Handle>) -> [Row]?,
+    read: @escaping (Surface<Handle>) -> [Row]?,
     close: (Surface<Handle>, () -> Bool) -> String?,
     wait: (Double) -> Void
 ) -> NavigationResult {
@@ -132,7 +182,9 @@ func navigate<Handle>(
     }
     func stillMatched() -> Bool {
         guard let now = surfaces(), let check = singleNew(now) else { return false }
-        return same(candidate.element, check.element) && candidate.root == check.root
+        guard same(candidate.element, check.element), candidate.root == check.root,
+              let current = read(check), current.first == check.root else { return false }
+        return identity.accepts(current)
     }
     guard stillMatched(), let action = close(candidate, stillMatched) else {
         result.error = "Cannot safely close the identified surface"

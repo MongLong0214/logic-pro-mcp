@@ -385,11 +385,11 @@ for second in ("missing", "learned", "read", "relaunched"):
     root, log, plan = fixture()
     host = dict(version="98.7", build="65432", locale="ko-KR", process="a" * 64)
     source = dict(host=host, kind="navigation-free", census=[
-        dict(surface="arrange.menus", role="AXMenuItem", path=key, shortcut=key, modifiers=0)
+        dict(surface="arrange.menus", role="AXMenuItem", path=key, identifier=key, shortcut=key, modifiers=0)
         for key in ("A", "B")] + [{"surface": "arrange.window"}])
-    steps = [dict(id="one", surface="s", open=[{"shortcut": {"char": "A", "mods": 0}}]),
+    steps = [dict(id="one", surface="s", open=[{"identifier": "A", "shortcut": {"char": "A", "mods": 0}}]),
              dict(id="two", surface="s", open=[{"identifier": "missing"}] if second == "missing"
-                  else [{"shortcut": {"char": "B", "mods": 0}}])]
+                  else [{"identifier": "B", "shortcut": {"char": "B", "mods": 0}}])]
     if second == "learned":
         steps[1]["open"] = [{"label": "setup"}]
         source["census"][1]["path"] = "AXMenuBar/AXMenuItem[설정]"

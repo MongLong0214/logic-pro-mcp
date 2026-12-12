@@ -1,6 +1,7 @@
 // Both probes must read the same launch of the installed app. Persist a digest,
 // never a local path, PID or launch timestamp, in the census evidence.
 import AppKit
+import ApplicationServices
 import CryptoKit
 import Darwin
 import Foundation
@@ -13,6 +14,41 @@ struct LogicProbeIdentity: Equatable {
     static func refuse(_ message: String) -> Never {
         FileHandle.standardError.write(Data((message + "\n").utf8))
         exit(2)
+    }
+
+    static func matchesFixture(_ document: String?, expected: URL) -> Bool {
+        guard let document, !document.isEmpty, expected.pathExtension == "logicx" else { return false }
+        let actual: URL
+        if document.hasPrefix("/") {
+            actual = URL(fileURLWithPath: document, isDirectory: true)
+        } else {
+            guard let url = URL(string: document), url.isFileURL, url.query == nil, url.fragment == nil,
+                  ["", "localhost"].contains(url.host ?? "") else { return false }
+            actual = url
+        }
+        return actual.path.utf8.elementsEqual(expected.path.utf8)
+    }
+
+    static func isFixture(_ window: AXUIElement) -> Bool {
+        let name = ProcessInfo.processInfo.environment["LPM_LOCALE_FIXTURE"]
+            ?? NSHomeDirectory() + "/.hermes/cache/logic-cto/impl-logic13/R11/fixture/QualFixtureR11.logicx"
+        let expected = URL(fileURLWithPath: name, isDirectory: true)
+        var document: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(window, kAXDocumentAttribute as CFString, &document) == .success,
+              matchesFixture(document as? String, expected: expected) else { return false }
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: expected.path, isDirectory: &isDirectory) && isDirectory.boolValue
+    }
+
+    static func fixtureWindow(in app: AXUIElement) -> AXUIElement {
+        var raw: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &raw) == .success,
+              let windows = raw as? [AXUIElement] else { refuse("Cannot inspect the open project") }
+        let projects = windows.filter(isFixture)
+        guard projects.count == 1, let window = projects.first else {
+            refuse("Expected the configured fixture document")
+        }
+        return window
     }
 
     static func running() -> NSRunningApplication {

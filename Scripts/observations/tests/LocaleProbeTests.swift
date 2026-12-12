@@ -11,12 +11,54 @@ struct LocaleProbeTests {
             _ = FileHandle.standardInput.readData(ofLength: 1)
             return
         }
+        actionTests()
         try surfaceTests()
         print("Checked surface identity, close ownership and baseline restoration.")
         try replacedExecutable()
         print("The loaded executable survived a path replacement and the probe rejected it.")
     }
 
+
+    static func actionTests() {
+        let project = URL(fileURLWithPath: "/tmp/Our Fixture.logicx", isDirectory: true)
+        precondition(LogicProbeIdentity.matchesFixture(project.absoluteString, expected: project))
+        precondition(LogicProbeIdentity.matchesFixture(project.path, expected: project))
+        for wrong in [nil, "", "/tmp/Their Fixture.logicx", "file://other/tmp/Our%20Fixture.logicx",
+                      project.path + ".old", project.absoluteString + "?other"] {
+            precondition(!LogicProbeIdentity.matchesFixture(wrong, expected: project))
+        }
+        for fault in ["none", "changed", "unavailable", "press"] {
+            var trace = [String]()
+            let picked = invokeMenu(pick: fault != "press", resolve: {
+                fault == "changed" && !trace.isEmpty ? [1, 5, 3] : [1, 2, 3]
+            }, same: ==, begin: { n in
+                trace.append("open \(n)")
+                return n
+            }, dismiss: { trace.append("dismiss \($0)") }, choose: { n, pick in
+                guard fault != "unavailable" else { return false }
+                trace.append(pick ? "pick \(n)" : "press \(n)")
+                return true
+            })
+            switch fault {
+            case "none": precondition(picked && trace == ["open 1", "open 2", "pick 3"])
+            case "changed": precondition(!picked && trace == ["open 1", "dismiss 1"])
+            case "press": precondition(picked && trace == ["press 3"])
+            default: precondition(!picked && trace == ["open 1", "open 2", "dismiss 2", "dismiss 1"])
+            }
+        }
+        func button(_ id: String?, cancel: Int? = nil, close: Int? = nil, owned: Bool = true,
+                    commit: Int? = nil) -> Int? {
+            dismissal(identifier: id, cancel: { cancel }, named: { 2 }, close: { close },
+                      matchesDefault: { $0 == commit }, owned: { _ in owned })?.0
+        }
+        precondition(button("other") == nil)
+        precondition(button("open-panel") == 2)
+        precondition(button("save-panel", cancel: 1) == 1)
+        precondition(button("other", close: 3) == 3)
+        precondition(button("open-panel", owned: false) == nil)
+        precondition(button("save-panel", commit: 2) == nil)
+        precondition(button(nil, cancel: 1, close: 3, commit: 1) == nil)
+    }
 
     static func surfaceTests() throws {
         let json = """
@@ -39,16 +81,19 @@ struct LocaleProbeTests {
                         enabled: true)
         func run(_ during: [Surface<Int>], before: [Surface<Int>] = [main], after: [Surface<Int>] = [main],
                  descendants: [Row] = [field], recheck: [Surface<Int>]? = nil, last: [Surface<Int>]? = nil,
-                 opened: Bool = true, closed: [Int] = [], accepted: Bool = false) {
+                 changeControls: Bool = false, opened: Bool = true, closed: [Int] = [], accepted: Bool = false) {
             var snapshots = [before, during, recheck ?? during, last ?? during, after]
             var actions: [Int] = []
-            var presses = 0
+            var presses = 0, reads = 0
             let result = navigate(expecting: expected, same: ==, surfaces: {
                 snapshots.isEmpty ? after : snapshots.removeFirst()
             }, open: {
                 presses += 1
                 return true
-            }, read: { [$0.root] + descendants }, close: { window, valid in
+            }, read: { target in
+                reads += 1
+                return [target.root] + (changeControls && reads == 3 ? [] : descendants)
+            }, close: { window, valid in
                 guard valid() else { return nil }
                 actions.append(window.element)
                 return "CancelButton(AXWindow)"
@@ -62,6 +107,7 @@ struct LocaleProbeTests {
         run([main, save, sheet])
         run([main, save], before: [main, alert], opened: false)
         run([main, save], before: [], opened: false)
+        run([main, save], changeControls: true)
         run([main, save], descendants: [])
         run([main, save], descendants: [field, field])
         run([main, save], descendants: [field, sheet.root])
@@ -79,7 +125,15 @@ struct LocaleProbeTests {
         try files.createDirectory(at: scratch, withIntermediateDirectories: false)
         defer { try? files.removeItem(at: scratch) }
         let selfURL = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL
-        let image = scratch.appendingPathComponent("fixture")
+        let bundle = scratch.appendingPathComponent("Fixture.app")
+        let contents = bundle.appendingPathComponent("Contents")
+        let bin = contents.appendingPathComponent("MacOS")
+        try files.createDirectory(at: bin, withIntermediateDirectories: true)
+        let info = ["CFBundleExecutable": "fixture", "CFBundleIdentifier": "com.apple.logic10",
+                    "CFBundleVersion": "42", "CFBundleShortVersionString": "1"]
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+            .write(to: contents.appendingPathComponent("Info.plist"))
+        let image = bin.appendingPathComponent("fixture")
         let next = scratch.appendingPathComponent("replacement")
         try files.copyItem(at: selfURL, to: image)
         try files.copyItem(at: selfURL, to: next)
@@ -100,6 +154,21 @@ struct LocaleProbeTests {
         }
         precondition(output.fileHandleForReading.readData(ofLength: 1) == Data([1]))
         let pid = child.processIdentifier
+        func checkBoth(_ expected: Int32) throws {
+            precondition(CommandLine.arguments.count == 3)
+            for program in CommandLine.arguments.dropFirst() {
+                let check = Process(), output = Pipe()
+                check.executableURL = URL(fileURLWithPath: program)
+                check.arguments = [bundle.path, String(pid)]
+                check.standardOutput = output
+                check.standardError = FileHandle.nullDevice
+                try check.run()
+                check.waitUntilExit()
+                precondition(check.terminationStatus == expected)
+                precondition(output.fileHandleForReading.readDataToEndOfFile().isEmpty)
+            }
+        }
+        try checkBoth(0)
         precondition(LogicProbeIdentity.mappedImage(pid: pid, executable: image) != nil)
         precondition(LogicProbeIdentity.mappedImage(pid: pid, executable: next) == nil)
         precondition(rename(next.path, image.path) == 0)
@@ -107,6 +176,7 @@ struct LocaleProbeTests {
         precondition(date == stamp)
         for _ in 0..<2 {
             precondition(child.isRunning)
+            try checkBoth(2)
             precondition(LogicProbeIdentity.mappedImage(pid: pid, executable: image) == nil)
         }
     }

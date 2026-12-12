@@ -159,6 +159,20 @@ def missing_release(host):
     return None
 
 
+def verify_capture(repo, census):
+    kind = census.get("kind", "navigation-free")
+    if kind == "navigation-free":
+        if "steps" in census or any(row.get("surface") not in ("arrange.menus", "arrange.window")
+                                    or "step" in row for row in census["census"]):
+            raise ValueError("unexpected navigation in a navigation-free reading")
+        return
+    if kind != "navigation":
+        raise ValueError("unknown census kind")
+    with open(os.path.join(HERE, "nav-plan.json"), encoding="utf-8") as plan:
+        with open(os.path.join(repo, "docs/locale/ui-labels.json"), encoding="utf-8") as labels:
+            _module("census_evidence").verify_capture(repo, census, json.load(plan), json.load(labels))
+
+
 METHOD_NAVIGATED = (
     "Navigated and restored. For each surface the plan names, one menu item or one element was pressed "
     "(found by a label set's own strings, a menu identifier or a key equivalent -- never by a coordinate), "
@@ -295,6 +309,11 @@ def main(census_path, repo, write, date=None, canon=None):
     if why:
         print(f"{why} — refusing to file records that cannot say which Logic they are true of")
         return 2
+    try:
+        verify_capture(repo, census)
+    except (OSError, KeyError, ValueError, TypeError, AttributeError) as error:
+        print(f"REFUSED: cannot verify the census before filing: {error}")
+        return 1
     date = date or datetime.date.today().isoformat()
     obs_dir = os.path.join(repo, "docs", "observations")
     #: `navigation-free` (menus and the main window, read without pressing anything) or `navigation`

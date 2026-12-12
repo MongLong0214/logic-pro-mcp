@@ -49,14 +49,19 @@ WORKTREES = os.path.expanduser("~/worktrees/logic-pro-mcp")
 INTERVAL_SECONDS = 3600
 # A worktree left by a previous installation may still replace a file lock with a directory.
 HANDOFF_FILES = ("observations/live_lock.py", "verify/live/exclusive.py",
-                 "observations/locale-campaign.sh", "observations/locale_campaign.py")
+                 "observations/locale-campaign.sh", "observations/locale_campaign.py",
+                 "observations/locale-switch.sh", "observations/locale-census.swift",
+                 "observations/label-census.py", "observations/locale-nav.swift",
+                 "observations/nav-census.py", "observations/locale_probe_identity.swift",
+                 "observations/locale_surface_identity.swift", "observations/nav-plan.json",
+                 "observations/locale_campaign_records.py", "census_evidence.py")
 GATE_ENV = ("/usr/bin/env -u LPM_CAMPAIGN_PLAN -u LPM_CAMPAIGN_REPO -u LPM_PREFLIGHT "
             "-u LPM_OBSERVATIONS_DIR -u LPM_CENSUS_PROCESS")
 
 
-def require_compatible_worker(tree):
+def require_compatible_worker(tree, trusted=REPO):
     for name in HANDOFF_FILES:
-        if Path(tree, "Scripts", name).read_bytes() != Path(REPO, "Scripts", name).read_bytes():
+        if Path(tree, "Scripts", name).read_bytes() != Path(trusted, "Scripts", name).read_bytes():
             raise ValueError(f"incompatible drift worker {name}; preserve the branch and update it before resuming")
 
 

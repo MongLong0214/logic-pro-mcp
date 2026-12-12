@@ -21,6 +21,7 @@ single row, or the header, changes `record_sha256` and every reading resting on 
     EXTENSIONS             the suffixes that name census evidence
 """
 import json
+import os
 import re
 from unicodedata import normalize
 
@@ -92,22 +93,33 @@ def menu_rows(census):
     return [r for r in census["census"] if r.get("surface") == "arrange.menus" and r.get("role") == "AXMenuItem"]
 
 
-def resolve(strategy, census, labels):
+def resolve(strategy, census, labels, menu_titles=None):
     """`(path, why)`: the unique menu path a strategy names in this census, else None and the reason."""
     rows = menu_rows(census)
     if "identifier" in strategy:
         hits = [r["path"] for r in rows if r.get("identifier") == strategy["identifier"]]
     elif "label" in strategy:
-        wanted = label_strings(labels, strategy["label"])
+        name = strategy["label"]
+        titles_by_locale = (menu_titles or {}).get(name)
+        if titles_by_locale is not None:
+            title = titles_by_locale.get(census["host"]["locale"])
+            wanted = {fold(title)} if title else set()
+        else:
+            wanted = label_strings(labels, name)
         if not wanted:
             return None, f"no label set named {strategy['label']}"
         parents = label_strings(labels, strategy["under"]) if strategy.get("under") else None
         hits = []
         for r in rows:
             titles = _titles(r["path"])
-            if not titles or fold(titles[-1]) not in wanted:
+            if not titles:
                 continue
-            if parents is not None and not any(fold(t) in parents for t in titles[:-1]):
+            leaf = fold(titles[-1])
+            if leaf not in wanted and not (strategy.get("contains") and any(t in leaf for t in wanted)):
+                continue
+            if parents is not None and (len(titles) < 2 or fold(titles[-2]) not in parents):
+                continue
+            if strategy.get("bar") and (len(titles) != 3 or fold(titles[0]) not in label_strings(labels, strategy["bar"])):
                 continue
             hits.append(r["path"])
     else:
@@ -124,6 +136,9 @@ def surface_identity(step, census, labels):
     def text(key):
         entry = labels.get("labels", {}).get(key, {})
         candidates = {s for s, data in entry.get("provenance", {}).items() if data.get("locale") == locale}
+        if (entry.get("coverage", {}).get(locale) == "measured"
+                and entry.get("coverage_records", {}).get(locale) and entry.get("canonical")):
+            candidates.add(entry["canonical"])
         source = entry.get("coverage_derived", {}).get(locale)
         if source and len(parts := source.split(":", 3)) == 4:
             candidates.add(parts[-1])
@@ -136,19 +151,24 @@ def surface_identity(step, census, labels):
     expected = dict(step.get("identity") or {})
     if expected.get("role") not in ("AXWindow", "AXSheet") or not isinstance(expected.get("subrole"), str):
         return None
+    controls = []
     if "control" in expected:
         expected["control"] = dict(expected["control"])
-        control = expected["control"]
-        if not control.get("role") or not (control.get("title") or control.get("identifier")):
+        controls.append(expected["control"])
+    if "witnesses" in expected:
+        expected["witnesses"] = [dict(w) for w in expected["witnesses"]]
+        controls.extend(expected["witnesses"])
+    for control in controls:
+        if not control.get("role") or not any(control.get(k) for k in ("title", "identifier", "subrole", "value")):
             return None
-    for pattern in (expected, expected.get("control", {})):
-        for field in ("title", "description", "title_suffix"):
+    for pattern in [expected, *controls]:
+        for field in ("title", "description", "title_suffix", "title_prefix", "value"):
             if field in pattern:
                 pattern[field] = text(pattern[field])
                 if not pattern[field]:
                     return None
     if not (expected.get("title") or expected.get("description") or expected.get("title_suffix")
-            or expected.get("identifier") and expected.get("control")):
+            or (expected.get("identifier") or expected.get("title_prefix")) and expected.get("control")):
         return None
     return expected
 
@@ -166,12 +186,19 @@ def matched_surface(target, rows, appeared, closed_by):
             or closed_by not in ([f"{method}({role})"] for method in ("AXCancelButton", "CancelButton", "AXCloseButton"))):
         return False
 
+    if closed_by == [f"CancelButton({role})"] and root.get("identifier") not in ("save-panel", "open-panel"):
+        return False
+
     def matches(row, pattern):
         return all(normalize("NFC", row.get(field) or "") == normalize("NFC", pattern[field])
-                   for field in ("role", "title", "description", "identifier") if field in pattern)
+                   for field in ("role", "subrole", "title", "description", "identifier", "value") if field in pattern)
 
     if not matches(root, expected):
         return False
+    if "title_prefix" in expected:
+        prefix = normalize("NFC", expected["title_prefix"])
+        if title != prefix and not normalize("NFC", title).startswith(prefix + " – "):
+            return False
     if "title_suffix" in expected:
         suffix = " - " + normalize("NFC", expected["title_suffix"])
         if not normalize("NFC", title).endswith(suffix) or len(normalize("NFC", title)) <= len(suffix):
@@ -181,10 +208,11 @@ def matched_surface(target, rows, appeared, closed_by):
         if (row["role"] in nested or not row["path"].startswith(path + "/AX")
                 or any(part in nested for part in re.findall(r"/(AX[A-Za-z]+)", row["path"][len(path):]))):
             return False
-    return "control" not in expected or sum(matches(row, expected["control"]) for row in rows[1:]) == 1
+    controls = ([expected["control"]] if "control" in expected else []) + expected.get("witnesses", [])
+    return all(sum(matches(row, control) for row in rows[1:]) == 1 for control in controls)
 
 
-def open_spec(step, census, labels):
+def open_spec(step, census, labels, menu_titles=None):
     """Bind the first resolving strategy to one concrete item in this launch’s menu tree."""
     expected = surface_identity(step, census, labels)
     if expected is None:
@@ -193,24 +221,57 @@ def open_spec(step, census, labels):
             "depth": step.get("depth", 10)}
     reasons = []
     for strategy in step["open"]:
+        path, why = resolve(strategy, census, labels, menu_titles)
+        if not path:
+            reasons.append(why)
+            continue
         if "shortcut" in strategy:
             shortcut = strategy["shortcut"]
             matches = [r["path"] for r in menu_rows(census)
                        if (r.get("shortcut") or "").casefold() == shortcut["char"].casefold()
                        and r.get("modifiers") == shortcut["mods"]]
-            if len(matches) != 1:
-                reasons.append(f"{len(matches)} items for shortcut {shortcut}")
+            if matches != [path]:
+                reasons.append(f"shortcut does not uniquely name the expected menu item: {shortcut}")
                 continue
             return {**spec, "open": {"kind": "menu-shortcut", "path": matches[0], "char": shortcut["char"],
                                      "mods": shortcut["mods"]}}, ""
-        path, why = resolve(strategy, census, labels)
-        if path:
-            command = {"kind": "menu-path", "path": path}
-            if "identifier" in strategy:
-                command["identifier"] = strategy["identifier"]
-            return {**spec, "open": command}, ""
-        reasons.append(why)
+        command = {"kind": "menu-path", "path": path}
+        if "identifier" in strategy:
+            command["identifier"] = strategy["identifier"]
+        if strategy.get("pick"):
+            command["pick"] = True
+        return {**spec, "open": command}, ""
     return None, "; ".join(reasons)
+
+
+def latest_menu(repo, locale, declared):
+    """The latest navigation-free capture of one locale on the exact release."""
+    directory = os.path.join(repo, "docs", "observations", "evidence")
+    if not os.path.isdir(directory):
+        return None
+    for name in sorted(os.listdir(directory), reverse=True):
+        if not name.endswith(tuple(f"-{locale}-navigation-free{ext}" for ext in EXTENSIONS)):
+            continue
+        doc = load(os.path.join(directory, name))
+        host = doc["host"]
+        if (host.get("locale") == locale and doc.get("kind") == "navigation-free"
+                and all(host.get(axis) == declared[axis] for axis in ("version", "build"))):
+            return doc
+    return None
+
+
+def verify_capture(repo, doc, plan, labels):
+    """Live files and replayed files must prove the same steps before acquiring a record."""
+    host = doc["host"]
+    if not re.fullmatch(r"[0-9a-f]{64}", host.get("process", "")):
+        raise ValueError("missing capture process")
+    menu = latest_menu(repo, host["locale"], host)
+    if (not menu or menu["host"] != host
+            or not {"arrange.menus", "arrange.window"} <= {r["surface"] for r in menu["census"]}):
+        raise ValueError("no matching menu and project capture")
+    requested = {report["id"] for report in doc["steps"]}
+    selected = dict(plan, steps=[s for s in plan["steps"] if s["id"] in requested])
+    return navigation_gaps(doc, selected, menu, labels)
 
 
 def navigation_gaps(doc, plan, source, labels):
@@ -226,7 +287,7 @@ def navigation_gaps(doc, plan, source, labels):
         name = step["id"]
         # Re-resolve the current strategy against the source menu, independently
         # of the report. Two actions can legitimately share a surface.
-        target, _ = open_spec(step, source, labels)
+        target, _ = open_spec(step, source, labels, plan.get("menu_titles"))
         if (report.get("plan") != step or report.get("target") != target or "target" not in report
                 or (report["status"] == "UNRESOLVED") != (target is None)
                 or report["status"] not in ("UNRESOLVED", "NOT OPENED", "OPENED")):
