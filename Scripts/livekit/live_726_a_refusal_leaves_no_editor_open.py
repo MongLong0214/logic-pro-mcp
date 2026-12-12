@@ -55,7 +55,7 @@ driver = None
 
 # The project fixture: a track carrying the SAME plug-in at two inserts, which is the only
 # state that reaches the by-construction acquisition path at all.
-PROJECT = "/Users/isaac/Music/Logic/lpm-606-warm.logicx"
+PROJECT = os.path.expanduser("~/Music/Logic/lpm-606-warm.logicx")
 TRACK = "0"
 DUPLICATED_PLUGIN = "Compressor"
 FIRST_INSERT = "0"

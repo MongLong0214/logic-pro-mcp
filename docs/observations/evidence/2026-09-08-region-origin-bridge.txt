@@ -14,7 +14,7 @@ $ grep -n "regionStartTick" Sources/LogicProMCP/MIDIReadback/MIDIReadbackAssessm
 
 --- the compile error that remained after every mechanical substitution ---
 $ swift build --build-tests 2>&1 | grep -E "^/Users.*error:"
-/Users/isaac/lpm-wt-815/Sources/LogicProMCP/MIDIReadback/MIDIReadbackAssessment.swift:205:76:
+/Users/user/lpm-wt-815/Sources/LogicProMCP/MIDIReadback/MIDIReadbackAssessment.swift:205:76:
     error: value of type 'ObservedRegionDescriptor' has no member 'startTick'
 (one error; every other call site resolved mechanically)
 

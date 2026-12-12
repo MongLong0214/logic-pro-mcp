@@ -2,7 +2,7 @@
  "name": "live_1029_cgevent_fallback_in_every_locale",
  "head": "0b103dd6086e89ae74920d85db67d2553577e2fb",
  "artifact": {
-  "path": "/Users/isaac/lpm-evidence/1029/bin-0b103dd6/LogicProMCP",
+  "path": "/Users/user/lpm-evidence/1029/bin-0b103dd6/LogicProMCP",
   "sha256": "71337bae8e99a1de124d615f4f3d92c8aa23a7a7686b3265c19beb00385408d4",
   "built_from": "0b103dd6086e89ae74920d85db67d2553577e2fb",
   "worktree_clean": true,
@@ -208,7 +208,7 @@
    "kind": "observation",
    "tag": "1029/binary",
    "payload": {
-    "binary": "/Users/isaac/lpm-evidence/1029/bin-0b103dd6/LogicProMCP",
+    "binary": "/Users/user/lpm-evidence/1029/bin-0b103dd6/LogicProMCP",
     "sha256": "71337bae8e99a1de124d615f4f3d92c8aa23a7a7686b3265c19beb00385408d4",
     "mode": "production",
     "embedded_commit": "0b103dd6086e89ae74920d85db67d2553577e2fb",
@@ -238,7 +238,7 @@
    "kind": "observation",
    "tag": "1029/fixture",
    "payload": {
-    "path": "/Users/isaac/lpm-evidence/fixtures/lpm-locale-campaign.logicx",
+    "path": "/Users/user/lpm-evidence/fixtures/lpm-locale-campaign.logicx",
     "sha256_of_tree": "0acd83325ae023b53b8bf33e5ac1450f73faed6a530afaa9d25a68a5182612ac"
    }
   },
@@ -299,7 +299,7 @@
   {
    "kind": "capture",
    "tag": "1029/en/play-before",
-   "file": "/Users/isaac/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_en_play-before.png",
+   "file": "/Users/user/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_en_play-before.png",
    "window": {
     "id": 24005,
     "title": "lpm-locale-campaign - Tracks",
@@ -340,7 +340,7 @@
   {
    "kind": "capture",
    "tag": "1029/en/play-after",
-   "file": "/Users/isaac/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_en_play-after.png",
+   "file": "/Users/user/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_en_play-after.png",
    "window": {
     "id": 24005,
     "title": "lpm-locale-campaign - Tracks",
@@ -374,8 +374,8 @@
     30
    ],
    "subject": "the control-bar checkbox described 'Play', matched to the canon's play label",
-   "before": "/Users/isaac/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_en_play-before.png",
-   "after": "/Users/isaac/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_en_play-after.png",
+   "before": "/Users/user/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_en_play-before.png",
+   "after": "/Users/user/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_en_play-after.png",
    "expected": "region changes \u2014 the play keystroke starts playback, and the control bar's play checkbox shows it",
    "observed": "before 5eb678473145cdb5 after 92b80e867949cf7a changed=True",
    "passed": true
@@ -8860,7 +8860,7 @@
   {
    "kind": "capture",
    "tag": "1029/ko/play-before",
-   "file": "/Users/isaac/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_ko_play-before.png",
+   "file": "/Users/user/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_ko_play-before.png",
    "window": {
     "id": 24041,
     "title": "lpm-locale-campaign - \ud2b8\ub799",
@@ -8901,7 +8901,7 @@
   {
    "kind": "capture",
    "tag": "1029/ko/play-after",
-   "file": "/Users/isaac/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_ko_play-after.png",
+   "file": "/Users/user/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_ko_play-after.png",
    "window": {
     "id": 24041,
     "title": "lpm-locale-campaign - \ud2b8\ub799",
@@ -8935,8 +8935,8 @@
     30
    ],
    "subject": "the control-bar checkbox described '\uc7ac\uc0dd', matched to the canon's play label",
-   "before": "/Users/isaac/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_ko_play-before.png",
-   "after": "/Users/isaac/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_ko_play-after.png",
+   "before": "/Users/user/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_ko_play-before.png",
+   "after": "/Users/user/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_ko_play-after.png",
    "expected": "region changes \u2014 the play keystroke starts playback, and the control bar's play checkbox shows it",
    "observed": "before 5eb678473145cdb5 after 92b80e867949cf7a changed=True",
    "passed": true
@@ -17421,7 +17421,7 @@
   {
    "kind": "capture",
    "tag": "1029/ja/play-before",
-   "file": "/Users/isaac/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_ja_play-before.png",
+   "file": "/Users/user/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_ja_play-before.png",
    "window": {
     "id": 24077,
     "title": "lpm-locale-campaign - \u30c8\u30e9\u30c3\u30af",
@@ -17462,7 +17462,7 @@
   {
    "kind": "capture",
    "tag": "1029/ja/play-after",
-   "file": "/Users/isaac/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_ja_play-after.png",
+   "file": "/Users/user/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_ja_play-after.png",
    "window": {
     "id": 24077,
     "title": "lpm-locale-campaign - \u30c8\u30e9\u30c3\u30af",
@@ -17496,8 +17496,8 @@
     30
    ],
    "subject": "the control-bar checkbox described '\u518d\u751f', matched to the canon's play label",
-   "before": "/Users/isaac/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_ja_play-before.png",
-   "after": "/Users/isaac/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_ja_play-after.png",
+   "before": "/Users/user/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_ja_play-before.png",
+   "after": "/Users/user/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_ja_play-after.png",
    "expected": "region changes \u2014 the play keystroke starts playback, and the control bar's play checkbox shows it",
    "observed": "before 5eb678473145cdb5 after 92b80e867949cf7a changed=True",
    "passed": true
@@ -26001,7 +26001,7 @@
   {
    "kind": "capture",
    "tag": "1029/de/play-before",
-   "file": "/Users/isaac/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_de_play-before.png",
+   "file": "/Users/user/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_de_play-before.png",
    "window": {
     "id": 24113,
     "title": "lpm-locale-campaign - Spuren",
@@ -26042,7 +26042,7 @@
   {
    "kind": "capture",
    "tag": "1029/de/play-after",
-   "file": "/Users/isaac/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_de_play-after.png",
+   "file": "/Users/user/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_de_play-after.png",
    "window": {
     "id": 24113,
     "title": "lpm-locale-campaign - Spuren",
@@ -26076,8 +26076,8 @@
     30
    ],
    "subject": "the control-bar checkbox described 'Wiedergabe', matched to the canon's play label",
-   "before": "/Users/isaac/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_de_play-before.png",
-   "after": "/Users/isaac/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_de_play-after.png",
+   "before": "/Users/user/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_de_play-before.png",
+   "after": "/Users/user/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_de_play-after.png",
    "expected": "region changes \u2014 the play keystroke starts playback, and the control bar's play checkbox shows it",
    "observed": "before 5eb678473145cdb5 after 92b80e867949cf7a changed=True",
    "passed": true
@@ -34649,7 +34649,7 @@
   {
    "kind": "capture",
    "tag": "1029/es/play-before",
-   "file": "/Users/isaac/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_es_play-before.png",
+   "file": "/Users/user/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_es_play-before.png",
    "window": {
     "id": 24149,
     "title": "lpm-locale-campaign - Pistas",
@@ -34690,7 +34690,7 @@
   {
    "kind": "capture",
    "tag": "1029/es/play-after",
-   "file": "/Users/isaac/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_es_play-after.png",
+   "file": "/Users/user/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_es_play-after.png",
    "window": {
     "id": 24149,
     "title": "lpm-locale-campaign - Pistas",
@@ -34724,8 +34724,8 @@
     30
    ],
    "subject": "the control-bar checkbox described 'Reproducir', matched to the canon's play label",
-   "before": "/Users/isaac/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_es_play-before.png",
-   "after": "/Users/isaac/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_es_play-after.png",
+   "before": "/Users/user/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_es_play-before.png",
+   "after": "/Users/user/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_es_play-after.png",
    "expected": "region changes \u2014 the play keystroke starts playback, and the control bar's play checkbox shows it",
    "observed": "before 5eb678473145cdb5 after 92b80e867949cf7a changed=True",
    "passed": true
@@ -43297,7 +43297,7 @@
   {
    "kind": "capture",
    "tag": "1029/fr/play-before",
-   "file": "/Users/isaac/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_fr_play-before.png",
+   "file": "/Users/user/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_fr_play-before.png",
    "window": {
     "id": 24185,
     "title": "lpm-locale-campaign - Pistes",
@@ -43338,7 +43338,7 @@
   {
    "kind": "capture",
    "tag": "1029/fr/play-after",
-   "file": "/Users/isaac/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_fr_play-after.png",
+   "file": "/Users/user/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_fr_play-after.png",
    "window": {
     "id": 24185,
     "title": "lpm-locale-campaign - Pistes",
@@ -43372,8 +43372,8 @@
     30
    ],
    "subject": "the control-bar checkbox described 'Lecture', matched to the canon's play label",
-   "before": "/Users/isaac/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_fr_play-before.png",
-   "after": "/Users/isaac/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_fr_play-after.png",
+   "before": "/Users/user/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_fr_play-before.png",
+   "after": "/Users/user/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_fr_play-after.png",
    "expected": "region changes \u2014 the play keystroke starts playback, and the control bar's play checkbox shows it",
    "observed": "before 5eb678473145cdb5 after 92b80e867949cf7a changed=True",
    "passed": true
@@ -51945,7 +51945,7 @@
   {
    "kind": "capture",
    "tag": "1029/it/play-before",
-   "file": "/Users/isaac/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_it_play-before.png",
+   "file": "/Users/user/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_it_play-before.png",
    "window": {
     "id": 24221,
     "title": "lpm-locale-campaign - Tracce",
@@ -51986,7 +51986,7 @@
   {
    "kind": "capture",
    "tag": "1029/it/play-after",
-   "file": "/Users/isaac/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_it_play-after.png",
+   "file": "/Users/user/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_it_play-after.png",
    "window": {
     "id": 24221,
     "title": "lpm-locale-campaign - Tracce",
@@ -52020,8 +52020,8 @@
     30
    ],
    "subject": "the control-bar checkbox described 'Riproduci', matched to the canon's play label",
-   "before": "/Users/isaac/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_it_play-before.png",
-   "after": "/Users/isaac/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_it_play-after.png",
+   "before": "/Users/user/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_it_play-before.png",
+   "after": "/Users/user/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_it_play-after.png",
    "expected": "region changes \u2014 the play keystroke starts playback, and the control bar's play checkbox shows it",
    "observed": "before 5eb678473145cdb5 after 92b80e867949cf7a changed=True",
    "passed": true
@@ -60593,7 +60593,7 @@
   {
    "kind": "capture",
    "tag": "1029/pt/play-before",
-   "file": "/Users/isaac/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_pt_play-before.png",
+   "file": "/Users/user/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_pt_play-before.png",
    "window": {
     "id": 24257,
     "title": "lpm-locale-campaign - Pistas",
@@ -60634,7 +60634,7 @@
   {
    "kind": "capture",
    "tag": "1029/pt/play-after",
-   "file": "/Users/isaac/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_pt_play-after.png",
+   "file": "/Users/user/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_pt_play-after.png",
    "window": {
     "id": 24257,
     "title": "lpm-locale-campaign - Pistas",
@@ -60668,8 +60668,8 @@
     30
    ],
    "subject": "the control-bar checkbox described 'Reproduz', matched to the canon's play label",
-   "before": "/Users/isaac/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_pt_play-before.png",
-   "after": "/Users/isaac/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_pt_play-after.png",
+   "before": "/Users/user/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_pt_play-before.png",
+   "after": "/Users/user/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_pt_play-after.png",
    "expected": "region changes \u2014 the play keystroke starts playback, and the control bar's play checkbox shows it",
    "observed": "before 5eb678473145cdb5 after 92b80e867949cf7a changed=True",
    "passed": true
@@ -69241,7 +69241,7 @@
   {
    "kind": "capture",
    "tag": "1029/zh_CN/play-before",
-   "file": "/Users/isaac/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_zh_CN_play-before.png",
+   "file": "/Users/user/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_zh_CN_play-before.png",
    "window": {
     "id": 24296,
     "title": "lpm-locale-campaign - \u8f68\u9053",
@@ -69282,7 +69282,7 @@
   {
    "kind": "capture",
    "tag": "1029/zh_CN/play-after",
-   "file": "/Users/isaac/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_zh_CN_play-after.png",
+   "file": "/Users/user/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_zh_CN_play-after.png",
    "window": {
     "id": 24296,
     "title": "lpm-locale-campaign - \u8f68\u9053",
@@ -69316,8 +69316,8 @@
     30
    ],
    "subject": "the control-bar checkbox described '\u64ad\u653e', matched to the canon's play label",
-   "before": "/Users/isaac/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_zh_CN_play-before.png",
-   "after": "/Users/isaac/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_zh_CN_play-after.png",
+   "before": "/Users/user/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_zh_CN_play-before.png",
+   "after": "/Users/user/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_zh_CN_play-after.png",
    "expected": "region changes \u2014 the play keystroke starts playback, and the control bar's play checkbox shows it",
    "observed": "before 5eb678473145cdb5 after 92b80e867949cf7a changed=True",
    "passed": true
@@ -77802,7 +77802,7 @@
   {
    "kind": "capture",
    "tag": "1029/zh_TW/play-before",
-   "file": "/Users/isaac/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_zh_TW_play-before.png",
+   "file": "/Users/user/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_zh_TW_play-before.png",
    "window": {
     "id": 24335,
     "title": "lpm-locale-campaign - \u97f3\u8ecc",
@@ -77843,7 +77843,7 @@
   {
    "kind": "capture",
    "tag": "1029/zh_TW/play-after",
-   "file": "/Users/isaac/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_zh_TW_play-after.png",
+   "file": "/Users/user/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_zh_TW_play-after.png",
    "window": {
     "id": 24335,
     "title": "lpm-locale-campaign - \u97f3\u8ecc",
@@ -77877,8 +77877,8 @@
     30
    ],
    "subject": "the control-bar checkbox described '\u64ad\u653e', matched to the canon's play label",
-   "before": "/Users/isaac/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_zh_TW_play-before.png",
-   "after": "/Users/isaac/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_zh_TW_play-after.png",
+   "before": "/Users/user/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_zh_TW_play-before.png",
+   "after": "/Users/user/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__1029_zh_TW_play-after.png",
    "expected": "region changes \u2014 the play keystroke starts playback, and the control bar's play checkbox shows it",
    "observed": "before 5eb678473145cdb5 after 92b80e867949cf7a changed=True",
    "passed": true
@@ -86332,7 +86332,7 @@
   },
   {
    "kind": "recording",
-   "file": "/Users/isaac/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__run.mov",
+   "file": "/Users/user/lpm-evidence/1029/production-0b103dd6/0b103dd6086e89ae74920d85db67d2553577e2fb/live_1029_cgevent_fallback_in_every_locale__run.mov",
    "exists": true,
    "bytes": 2028306057
   },
