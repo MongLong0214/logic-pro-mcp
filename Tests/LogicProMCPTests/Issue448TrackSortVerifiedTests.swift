@@ -48,6 +48,10 @@ private final class TrackSortActionProbe: @unchecked Sendable {
     var menuRead = false
     var driftInjected = false
     var lastShapeRead = false
+    var censusEnds = 0
+    var displayed: [AXUIElement] = []
+    var scrollValue = 0.0
+    var scrollWrites = 0
     private var enabledReadCallbacks = 0
     private var helpReads = 0
     var viewEvents: [String] = []
@@ -100,6 +104,7 @@ private struct TrackSortAXFixture: @unchecked Sendable {
         case recordingDuringNames
         /// After every shape check of one census, before its closing document read.
         case stackAfterCensusShapes, stackAfterSettlingShapes, reorderAfterCensusShapes
+        case competingRailAfterCensusShapes, recordingAtPress, renameWhileScrolling
     }
     enum StackAppearance: Sendable { case initial, menuValidation, afterPress }
 
@@ -130,7 +135,10 @@ private struct TrackSortAXFixture: @unchecked Sendable {
         menuEnabledReadStatus: AXHelpers.AXStatusError? = nil,
         onMenuEnabledRead: (@Sendable () -> Void)? = nil,
         includingMixerView: Bool = false,
-        stackAt: Int = 0
+        stackAt: Int = 0,
+        pageSize: Int? = nil,
+        virtualized: Bool = false,
+        initialScroll: Double = 0
     ) {
         precondition(!names.isEmpty)
         let builder = FakeAXRuntimeBuilder()
@@ -168,12 +176,13 @@ private struct TrackSortAXFixture: @unchecked Sendable {
         builder.setRole(vertical, kAXScrollBarRole as String)
         builder.setAttribute(vertical, kAXOrientationAttribute as String, kAXVerticalOrientationValue as String)
         builder.setAttribute(vertical, kAXWindowAttribute as String, arrange)
-        builder.setAttribute(vertical, kAXEnabledAttribute as String, drift == .scrollable)
-        builder.setAttribute(vertical, kAXValueAttribute as String, 0)
+        builder.setAttribute(vertical, kAXEnabledAttribute as String, drift == .scrollable || pageSize != nil)
+        builder.setAttribute(vertical, kAXValueAttribute as String, NSNumber(value: initialScroll))
+        probe.scrollValue = initialScroll
         builder.setChildren(content, [])
         builder.setChildren(vertical, [])
         builder.setChildren(workspace, [content, vertical])
-        builder.setFrame(scroll, x: 0, y: 0, width: 220, height: CGFloat(names.count * 44))
+        builder.setFrame(scroll, x: 0, y: 0, width: 220, height: CGFloat((pageSize ?? names.count) * 44))
         builder.setChildren(scroll, [rail])
         builder.setChildren(headerSplit, [scroll, workspace])
         builder.setChildren(split, [headerSplit, legendSplit]); builder.setChildren(legendSplit, [legend])
@@ -212,11 +221,19 @@ private struct TrackSortAXFixture: @unchecked Sendable {
         }
         // The extra folder exists outside the exposed rail in the hidden case.
         if drift == .hiddenStack { builder.setAttribute(showHidden, kAXValueAttribute as String, 0) }
+        // Rows scroll under a fixed header viewport; a virtualized rail exposes
+        // only the rows that intersect it.
         @Sendable func display(_ rows: [AXUIElement]) {
+            probe.displayed = rows
+            let page = pageSize ?? rows.count
+            let offset = probe.scrollValue * Double(max(0, rows.count - page) * 44)
+            var exposed: [AXUIElement] = []
             for (index, row) in rows.enumerated() {
-                builder.setFrame(row, x: 0, y: CGFloat(index * 44), width: 220, height: 44)
+                let y = Double(index * 44) - offset
+                builder.setFrame(row, x: 0, y: CGFloat(y), width: 220, height: 44)
+                if !virtualized || (y + 44 > 0 && y < Double(page * 44)) { exposed.append(row) }
             }
-            builder.setChildren(rail, rows)
+            builder.setChildren(rail, exposed)
         }
         display(headers)
         headerRail = rail
@@ -288,6 +305,21 @@ private struct TrackSortAXFixture: @unchecked Sendable {
                 if CFEqual(element, arrange), attribute == kAXDocumentAttribute as String {
                     let armed = probe.lastShapeRead
                     probe.lastShapeRead = false
+                    if armed, probe.menuRead, probe.pressCount == 0 { probe.censusEnds += 1 }
+                    if armed, drift == .recordingAtPress, probe.censusEnds == 2, !probe.driftInjected {
+                        probe.driftInjected = true
+                        builder.setAttribute(builder.element(969_012), kAXValueAttribute as String, 1)
+                    }
+                    if armed, drift == .competingRailAfterCensusShapes, probe.menuRead, probe.pressCount == 0,
+                       !probe.driftInjected {
+                        probe.driftInjected = true
+                        let other = builder.element(969_053)
+                        builder.setRole(other, kAXGroupRole as String)
+                        builder.setAttribute(other, kAXDescriptionAttribute as String, "Track Headers")
+                        builder.setRole(extra, kAXLayoutItemRole as String)
+                        builder.setChildren(other, [extra])
+                        builder.setChildren(arrange, [other, split])
+                    }
                     if armed, !probe.driftInjected,
                        ((drift == .stackAfterCensusShapes || drift == .reorderAfterCensusShapes)
                         && probe.menuRead && probe.pressCount == 0)
@@ -381,7 +413,22 @@ private struct TrackSortAXFixture: @unchecked Sendable {
                 }
                 return nil
             },
-            setAttributeHandler: nil,
+            setAttributeHandler: { element, attribute, value in
+                guard CFEqual(element, vertical), attribute == kAXValueAttribute as String else {
+                    builder.setAttribute(element, attribute, value)
+                    return true
+                }
+                guard drift != .scrollable, let number = value as? NSNumber else { return false }
+                probe.scrollValue = number.doubleValue
+                probe.scrollWrites += 1
+                builder.setAttribute(vertical, kAXValueAttribute as String, number)
+                if drift == .renameWhileScrolling, probe.menuRead, number.doubleValue > 0, !probe.driftInjected {
+                    probe.driftInjected = true
+                    builder.setAttribute(headers[1], kAXTitleAttribute as String, "Renamed while scrolling")
+                }
+                display(probe.displayed)
+                return true
+            },
             performActionHandler: { element, action in
                 if includingMixerView, CFEqual(element, view) {
                     if action == kAXPressAction as String {
@@ -619,7 +666,7 @@ struct Issue448TrackSortVerifiedTests {
         try await canonicalSort(cancelAfterSort: false, composedMode: "forward", matchingMode: mode)
     }
 
-    @Test(arguments: ["recording", "stack"])
+    @Test(arguments: ["recording", "recording_at_press", "stack"])
     func approvedSortRefusesChangesDuringMenuPreparation(mode: String) async throws {
         try await canonicalSort(cancelAfterSort: false, menuChange: mode)
     }
@@ -634,7 +681,9 @@ struct Issue448TrackSortVerifiedTests {
                 let f = TrackSortAXFixture(orderAfterPress: [0, 1, 2], expectedReferenceOrder: [1, 0, 2],
                     namesAfterPress: ["Bass", "Kick", "Piano"],
                     expandedStack: menuChange == "stack" ? .menuValidation : nil,
-                    drift: menuChange == "recording" ? .recordingDuringNames : nil, includingMixerView: composedMode != nil)
+                    drift: menuChange == "recording" ? .recordingDuringNames
+                        : menuChange == "recording_at_press" ? .recordingAtPress : nil,
+                    includingMixerView: composedMode != nil)
                 let project = ProjectInfo(name: "SortFixture", filePath: "/tmp/SortFixture.logicx")
                 f.builder.setAttribute(f.arrangeWindow, kAXTitleAttribute as String, "SortFixture")
                 f.builder.setAttribute(f.arrangeWindow, kAXDocumentAttribute as String, "file:///tmp/SortFixture.logicx")
@@ -788,7 +837,7 @@ struct Issue448TrackSortVerifiedTests {
                 let body = try #require(sharedJSONObject(sharedToolText(result)))
                 if let menuChange {
                     #expect(f.actionProbe.menuRead)
-                    if menuChange == "recording" { #expect(f.actionProbe.driftInjected) }
+                    if menuChange != "stack" { #expect(f.actionProbe.driftInjected) }
                     #expect(f.actionProbe.pressCount == 0)
                     #expect(body["state"] as? String != "A")
                     #expect(await registry.currentTopologyGeneration == generation)
@@ -1292,7 +1341,8 @@ struct Issue448TrackSortVerifiedTests {
 
     @Test(arguments: censusVariants)
     func sortRenewsTheCensusAtThePress(variant: (count: Int, stackAt: Int)) throws {
-        for drift in [TrackSortAXFixture.Drift.stackAfterCensusShapes, .reorderAfterCensusShapes] {
+        for drift in [TrackSortAXFixture.Drift.stackAfterCensusShapes, .reorderAfterCensusShapes,
+                      .competingRailAfterCensusShapes] {
             let names = (0..<variant.count).map { "Track \($0)" }
             let f = TrackSortAXFixture(orderAfterPress: [1, 0] + Array(2..<variant.count), names: names,
                 drift: drift, stackAt: variant.stackAt)
@@ -1304,6 +1354,42 @@ struct Issue448TrackSortVerifiedTests {
             #expect(body["state"] as? String == "C")
             let attempted = try #require(body["write_attempted"] as? Bool)
             #expect(!attempted)
+        }
+    }
+
+    private static let longSessions: [(count: Int, page: Int, virtualized: Bool, scroll: Double)] = [
+        (9, 8, true, 0), (12, 5, false, 0), (12, 5, true, 0.5), (32, 8, true, 1),
+        (100, 7, true, 0.3), (100, 7, false, 1),
+    ]
+
+    @Test(arguments: longSessions)
+    func longSessionSortsOnceEveryRowIsProven(session: (count: Int, page: Int, virtualized: Bool, scroll: Double)) throws {
+        let names = (0..<session.count).map { "Track \($0)" }
+        let f = TrackSortAXFixture(orderAfterPress: [1, 0] + Array(2..<session.count), names: names,
+            pageSize: session.page, virtualized: session.virtualized, initialScroll: session.scroll)
+        let result = AccessibilityChannel.defaultSortTracks(
+            params: ["criterion": "track_name", "expected_order_json": f.expectedOrderJSON], runtime: f.runtime)
+        let body = try #require(sharedJSONObject(result.message))
+        #expect(body["state"] as? String == "A")
+        #expect(f.actionProbe.pressCount == 1)
+        #expect(f.actionProbe.scrollWrites > 0)
+        #expect(f.actionProbe.scrollValue == session.scroll, "The walk restores the caller's scroll position")
+        #expect((body["after_tracks"] as? [Any])?.count == session.count)
+    }
+
+    @Test(arguments: longSessions)
+    func longSessionRefusesRowsItCannotProve(session: (count: Int, page: Int, virtualized: Bool, scroll: Double)) throws {
+        for drift in [TrackSortAXFixture.Drift.renameWhileScrolling, .scrollable] {
+            let names = (0..<session.count).map { "Track \($0)" }
+            let f = TrackSortAXFixture(orderAfterPress: [1, 0] + Array(2..<session.count), names: names, drift: drift,
+                pageSize: session.page, virtualized: session.virtualized, initialScroll: session.scroll)
+            let result = AccessibilityChannel.defaultSortTracks(
+                params: ["criterion": "track_name", "expected_order_json": f.expectedOrderJSON], runtime: f.runtime)
+            let body = try #require(sharedJSONObject(result.message))
+            if drift == .renameWhileScrolling { #expect(f.actionProbe.driftInjected) }
+            #expect(f.actionProbe.pressCount == 0)
+            #expect(body["state"] as? String == "C")
+            #expect(f.actionProbe.scrollValue == session.scroll)
         }
     }
 
