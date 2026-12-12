@@ -114,6 +114,24 @@ def pairing(a, b, tolerance):
     return matched
 
 
+def third_activity(source, start, end, rate):
+    source.seek(start)
+    width, hop = round(.1 * rate), round(.025 * rate)
+    buffer = np.empty((0, 2))
+    while source.tell() < end:
+        block = source.read(min(65536, end - source.tell()))
+        require(len(block), "incomplete_audio")
+        if np.max(np.abs(block)) >= 1e-3:
+            return True
+        buffer = np.vstack((buffer, block))
+        energy = np.vstack((np.zeros(2), np.cumsum(buffer * buffer, axis=0)))
+        starts = np.arange(0, max(0, len(buffer) - width + 1), hop)
+        if np.any(energy[starts + width] - energy[starts] >= width * 10**-7.5):
+            return True
+        buffer = buffer[len(starts)*hop:]
+    return any(np.any(np.mean(buffer[i:]**2, axis=0) >= 10**-7.5) for i in range(0, len(buffer), hop))
+
+
 def compare(root, master, observation, limits, voice=None):
     """Audit before fitting. Differences remain visible even for an exact sum reference."""
     for other in [observation] + ([voice] if voice else []):
@@ -129,7 +147,11 @@ def compare(root, master, observation, limits, voice=None):
     with contextlib.ExitStack() as stack:
         items = [master, observation] + ([voice] if voice else [])
         sources = [stack.enter_context(sf.SoundFile(checked_path(root, item))) for item in items]
+        activity = [[third_activity(src, frames * i // 3, frames * (i+1) // 3, rate)
+                     for src in sources[:2]] for i in range(3)]
+        third_db = []
         for size in (1024, 8192):
+            third_error, third_weight = np.zeros(3), np.zeros(3)
             weight = np.zeros(n)
             error = np.zeros(n)
             for centers, powers in spectral_blocks(sources if size == 1024 else sources[:2],
@@ -151,8 +173,13 @@ def compare(root, master, observation, limits, voice=None):
                 w = np.where(maximum >= threshold, np.sqrt(maximum), 0)
                 delta = 10 * np.log10(np.maximum(a, 1e-10) / np.maximum(b, 1e-10))
                 idx = np.searchsorted(limits, centers, side="right") - 1
-                np.add.at(weight, idx, w.sum((1, 2)))
-                np.add.at(error, idx, (w * delta**2).sum((1, 2)))
+                third = np.searchsorted([frames // 3, 2 * frames // 3], centers, side="right")
+                mass, loss = w.sum((1, 2)), (w * delta**2).sum((1, 2))
+                np.add.at(weight, idx, mass)
+                np.add.at(error, idx, loss)
+                np.add.at(third_weight, third, mass)
+                np.add.at(third_error, third, loss)
+            third_db.append([float(np.sqrt(e / w)) if w else None for e, w in zip(third_error, third_weight)])
             reports.append(np.sqrt(np.divide(error, weight, out=np.zeros(n), where=weight > 0)).tolist())
     a, b = (onsets(np.concatenate(series), hop, rate) for series in flux)
     pairs = pairing(a, b, round(rate * 0.020))
@@ -165,14 +192,31 @@ def compare(root, master, observation, limits, voice=None):
         hits = sum(lo <= x < hi and lo <= y < hi for x, y in pairs)
         thirds.append(2 * hits / sum(counts) if sum(counts) else None)
     return dict(unmatched=missing, attacks=[len(a), len(b)], thirds=thirds,
+                activity=activity, third_db=third_db,
                 leakage=leakage / max(energy, 1e-18), short_db=reports[0], long_db=reports[1])
 
 
 def aligned(audit, exact=False):
     if exact:
         return True
-    values = [v for v in audit["thirds"] if v is not None]
-    return bool(values) and min(values) >= 0.5 and audit["leakage"] < 0.01
+    if len(audit.get("activity", [])) != 3 or len(audit["thirds"]) != 3 or audit["leakage"] >= .01:
+        return False
+    anchor = False
+    for i, (active, hits) in enumerate(zip(audit["activity"], audit["thirds"])):
+        if active == [False, False]:
+            continue
+        if active != [True, True]:
+            return False
+        if hits is None:
+            # A stationary section needs independent evidence in both windows.
+            windows = audit.get("third_db", [])
+            if len(windows) != 2 or not all(len(d) == 3 and d[i] is not None and d[i] <= 3 for d in windows):
+                return False
+        elif hits < .5:
+            return False
+        else:
+            anchor = True
+    return anchor
 
 
 def reject_voice_copy(root, voices, parts):

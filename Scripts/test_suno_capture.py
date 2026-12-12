@@ -16,7 +16,7 @@ from .suno_capture import Provider, suno_capture
 from .suno_capture.media import (Unavailable, copy_to_cache, identity, inspect_wav, midi_observation,
                                  unpack_lanes)
 from .suno_capture.provider import PARTS
-from .suno_capture.reference import freeze, mix_options, reject_voice_copy
+from .suno_capture.reference import aligned, compare, freeze, mix_options, reject_voice_copy
 from .suno_capture.studio import export
 from .suno_capture.verify import verify
 
@@ -339,6 +339,25 @@ class Capture(unittest.TestCase):
                 pair = [row("vocals", "two", banks["vocals"]), row("instrumental", "two", banks["bass"])]
                 with self.assertRaisesRegex(Unavailable, "reference_unresolved|version_mismatch"):
                     mix_options(self.root, full, "same", entries, pair, [0, 48000])
+
+    def test_no_attacks_do_not_make_an_active_third_silent(self):
+        t = np.arange(144000) / 48000
+        def held(hz):
+            x = np.sin(2 * np.pi * hz * t) * .01
+            x[4800:4850] += .45
+            return self.asset(np.stack([x, x], axis=1))
+        reference = held(325)
+        other = held(980)
+        report = compare(self.root, reference, other, [0, len(t)])
+        self.assertEqual(report["thirds"], [1.0, None, None])
+        self.assertFalse(aligned(report))
+        self.assertFalse(aligned(dict(thirds=[1.0, None, None], leakage=0)))
+        quiet = np.zeros((len(t), 2))
+        quiet[4800:4850] = .45
+        silent = compare(self.root, self.asset(quiet), self.asset(.99 * quiet), [0, len(t)])
+        self.assertTrue(aligned(silent))
+        self.assertEqual(silent["activity"], [[True, True], [False, False], [False, False]])
+        self.assertFalse(aligned(compare(self.root, reference, self.asset(quiet), [0, len(t)])))
 
     def test_studio_rendered_midi_voice_cut_silence_and_cache(self):
         self.source["instruments"] = {"lane-0": {"instrument": "keys", "harmonics": [1, .1]}}
