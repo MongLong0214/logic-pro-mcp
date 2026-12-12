@@ -316,7 +316,7 @@ extension AccessibilityChannel {
         sliderBatch: (@Sendable (AXUIElement, [String]) -> Result<[AnyObject], AXHelpers.AXStatusError>)? = nil,
         // The waits and the clock of the final verification (retry backoff, the settle loop and its
         // 25 ms bound). Seams so a test can drive them with a virtual clock and no wall time.
-        sleep sleepMicros: (UInt32) -> Void = { usleep($0) },
+        sleep sleepOverride: ((UInt32) -> Void)? = nil,
         uptime: () -> Double = { ProcessInfo.processInfo.systemUptime }
     ) -> ChannelResult {
         // Accept both `value` (legacy) and `volume`/`pan` (dispatcher-side aliases)
@@ -331,6 +331,15 @@ extension AccessibilityChannel {
         }
         let operation = target == .volume ? "mixer.set_volume" : "mixer.set_pan"
         let physical = AXMixerStripBinding.current
+        let headerVolume = physical == nil && target == .volume
+        func sampleWait(_ delay: UInt32) {
+            if headerVolume && delay == 2_000 {
+                MixerSettle.waitForFaderSample(delay)
+            } else {
+                usleep(delay)
+            }
+        }
+        let sleepMicros = sleepOverride ?? sampleWait
         let physicalIndex = physical?.currentIndex(runtime: runtime)
         if physical != nil, physicalIndex == nil {
             return .error(HonestContract.encodeStateC(error: .staleTargetReference,
@@ -659,13 +668,9 @@ extension AccessibilityChannel {
             return nil
         }
 
-        let headerVolume = physical == nil && target == .volume
         let detentRawStep = 10
         func settledValue(after raw: Double) -> Double? {
-            if headerVolume {
-                return MixerSettle.read(after: raw, sleep: MixerSettle.waitForFaderSample, read: readSlider)
-            }
-            return MixerSettle.read(after: raw, read: readSlider)
+            MixerSettle.read(after: raw, sleep: sampleWait, read: readSlider)
         }
 
         let startRaw = readSlider()
