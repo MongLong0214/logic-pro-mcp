@@ -162,8 +162,9 @@ def workflow_problems(workflow):
                     'artifact.get("digest")', 'artifact.get("id")'):
         if binding not in native:
             problems.append(f"native job does not bind {binding}")
-    if re.search(r"^    if:.*(docs|full-validation|change-scope)", native, re.M):
-        problems.append("native gate is path-conditional")
+    if re.findall(r"^    if: (.*)$", native, re.M) != [
+            "${{ !cancelled() && needs.change-scope.outputs.gate == 'build' }}"]:
+        problems.append("native gate must run on every uncancelled integration")
     if re.search(r"^    if:.*full-validation", release, re.M):
         problems.append("release artifact is skipped for documentation changes")
     attempt_artifact = "release-runtime-${{ github.run_id }}-${{ github.run_attempt }}"
@@ -206,9 +207,10 @@ def shard_problems(workflow):
     shards = job_body(workflow, "test-shards") or ""
     if count != 4:
         problems.append("the two pairs must cover exactly four serial manifests")
-    expected = ", ".join(str(index) for index in range(count // 2))
-    if re.findall(r"^        shard: \[([^\]]*)\]$", shards, re.M) != [expected]:
-        problems.append(f"test-shards does not run exactly shards {expected}")
+    scope = job_body(workflow, "change-scope") or ""
+    if (re.findall(r"^            shards='(.*)'$", scope, re.M) != ["[0]", "[0,1]"]
+            or re.findall(r"^        shard: (.*)$", shards, re.M) != ["${{ fromJSON(needs.change-scope.outputs.shards) }}"]):
+        problems.append("test-shards must run one smoke manifest or both integration pairs")
     if "include:" in shards:
         problems.append("test-shards matrix carries hand-written include entries")
     if not re.search(rf"^      max-parallel: {count // 2}$", shards, re.M):
@@ -291,6 +293,98 @@ class RequiredVerificationWorkflow(unittest.TestCase):
     def test_real_workflow_is_fail_closed(self):
         self.assertEqual(workflow_problems(read(".github/workflows/ci.yml")), [])
 
+    def test_source_smoke_and_integration_run_different_work(self):
+        workflow = read(".github/workflows/ci.yml")
+        script = step_script(workflow, "change-scope", "Classify changed paths")
+        shards = job_body(workflow, "test-shards")
+        product = job_body(workflow, "product-validation")
+        native = job_body(workflow, "native-logic-e2e")
+        verdict = job_body(workflow, "build")
+        jobs = {name: job_body(workflow, name) for name in re.findall(r"^  ([a-zA-Z0-9_-]+):$", workflow, re.M)}
+        mac = {name for name, body in jobs.items() if body and re.search(r"^    runs-on: macos-", body, re.M)}
+        self.assertEqual(mac, {"test-build", "release-build", "test-shards"})
+        self.assertNotIn("    if:", jobs["release-build"].split("    steps:", 1)[0])
+        self.assertIn("    if: ${{ needs.change-scope.outputs.full-validation == 'true' }}\n", jobs["test-build"])
+        self.assertIn("    if: ${{ needs.change-scope.outputs.full-validation == 'true' && "
+                      "needs.release-build.result == 'success' && needs.test-build.result == 'success' }}\n", shards)
+        self.assertNotRegex(shards + verdict, r"(?m)^ +continue-on-error:")
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            def git(*args):
+                return subprocess.check_output(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                                                *args], cwd=root, text=True).strip()
+            git("init", "-q")
+            git("commit", "--allow-empty", "-qm", "base")
+            base = git("rev-parse", "HEAD")
+            (root / "Scripts").mkdir()
+            (root / "Scripts/test.py").touch()
+            git("add", ".")
+            git("commit", "-qm", "change outside Sources")
+            sha = git("rev-parse", "HEAD")
+            for event, ref, source in (
+                ("pull_request", "feat/source", True), ("pull_request", "not-batch/example", True),
+                ("pull_request", "batch/solo", False), ("pull_request", "batch/multi", False),
+                ("pull_request", "main", False), ("pull_request", "", False),
+                ("push", "", False), ("workflow_dispatch", "feat/source", False)
+            ):
+                with self.subTest(event=event, ref=ref):
+                    output = root / "scope.txt"
+                    output.write_text("")
+                    subprocess.run([BASH32, "-c", script], cwd=root, check=True, env=dict(
+                        os.environ, GITHUB_EVENT_NAME=event, GITHUB_HEAD_REF=ref, GITHUB_SHA=sha,
+                        BASE_SHA=base, GITHUB_OUTPUT=str(output), RUNNER_TEMP=str(root)))
+                    plan = dict(line.split("=", 1) for line in output.read_text().splitlines())
+                    self.assertEqual(plan["full-validation"], "true")
+                    self.assertEqual(plan.get("gate"), "source-smoke" if source else "build")
+                    matrix = json.loads(plan["shards"])
+                    self.assertEqual(matrix, [0] if source else [0, 1])
+                    jobs_scheduled = sum(len(matrix) if name == "test-shards" else 1 for name in mac)
+                    self.assertEqual(jobs_scheduled, 3 if source else 4)
+                    if not source:
+                        self.assertEqual(plan["native-required"], "true")
+        for key in ("shards", "gate"):
+            self.assertIn(f"      {key}: ${{{{ steps.scope.outputs.{key} }}}}", job_body(workflow, "change-scope"))
+        self.assertIn("        shard: ${{ fromJSON(needs.change-scope.outputs.shards) }}\n", shards)
+        self.assertIn("          GATE: ${{ needs.change-scope.outputs.gate }}\n", shards)
+        self.assertIn("    if: ${{ always() && needs.change-scope.outputs.gate == 'build' }}\n", product)
+        self.assertIn("    if: ${{ !cancelled() && needs.change-scope.outputs.gate == 'build' }}\n", native)
+        # Never produce a skipped or green required 'build' under the smaller source test plan.
+        self.assertIn("    name: ${{ needs.change-scope.outputs.gate || 'unclassified' }}\n", verdict)
+        self.assertIn("    if: always()\n", verdict)
+        self.assertIn("        if: ${{ needs.change-scope.outputs.gate == 'source-smoke' }}\n", verdict)
+        self.assertIn("        if: ${{ needs.change-scope.outputs.gate != 'source-smoke' }}\n", verdict)
+        for producer in ("release-build", "test-build", "test-shards", "product-validation", "native-logic-e2e",
+                         "change-scope", "canon-locales", "linux-listing"):
+            self.assertIn(producer, re.search(r"^    needs: (.+)$", verdict, re.M)[1])
+        for key, producer in (("SCOPE", "change-scope"), ("RELEASE", "release-build"), ("TEST_BUILD", "test-build"),
+                              ("SHARDS", "test-shards"), ("CANON_LOCALES", "canon-locales"), ("LINUX_LISTING", "linux-listing")):
+            self.assertIn(f"          {key}: ${{{{ needs.{producer}.result }}}}\n",
+                          verdict.split("      - name: Product validation must pass")[0])
+
+    def test_source_verdict_rejects_missing_or_failed_producers(self):
+        workflow = read(".github/workflows/ci.yml")
+        source = step_script(workflow, "build", "Check source PR")
+        full = step_script(workflow, "build", "Product validation must pass")
+        good = dict(os.environ, MODE="full", SCOPE="success", RELEASE="success", TEST_BUILD="success",
+                    SHARDS="success", CANON_LOCALES="success", LINUX_LISTING="success",
+                    VALIDATION="skipped", NATIVE_LOGIC="skipped", PRODUCT="skipped", DOCS_ONLY="skipped")
+        def passes(script, **changes):
+            return subprocess.run([BASH32, "-c", script], env=dict(good, **changes)).returncode == 0
+        self.assertTrue(passes(source))
+        self.assertFalse(passes(full))
+        qualified = dict(PRODUCT="success", NATIVE_LOGIC="success", VALIDATION="success")
+        self.assertTrue(passes(full, **qualified))
+        for field in qualified:
+            for result in ("failure", "skipped", "cancelled", ""):
+                self.assertFalse(passes(full, **dict(qualified, **{field: result})))
+        for producer in ("SCOPE", "RELEASE", "TEST_BUILD", "SHARDS", "CANON_LOCALES", "LINUX_LISTING"):
+            for result in ("skipped", "failure", "cancelled", ""):
+                with self.subTest(producer=producer, result=result):
+                    self.assertFalse(passes(source, **{producer: result}))
+        self.assertFalse(passes(source, MODE=""))
+        self.assertFalse(passes(source, MODE="docs-only", SHARDS="failure", TEST_BUILD="skipped"))
+        self.assertTrue(passes(source, MODE="docs-only", SHARDS="skipped", TEST_BUILD="skipped"))
+
     def test_only_a_regular_roadmap_edit_can_use_the_documentation_shortcut(self):
         script = step_script(read(".github/workflows/ci.yml"), "change-scope",
                              "Classify changed paths")
@@ -315,6 +409,7 @@ class RequiredVerificationWorkflow(unittest.TestCase):
                 root = pathlib.Path(directory)
                 env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull,
                            GIT_AUTHOR_NAME="Test", GIT_COMMITTER_NAME="Test",
+                           GITHUB_EVENT_NAME="pull_request", GITHUB_HEAD_REF="feat/roadmap",
                            GIT_AUTHOR_EMAIL="test@example.invalid",
                            GIT_COMMITTER_EMAIL="test@example.invalid")
                 def git(*args):
@@ -549,8 +644,7 @@ class RequiredVerificationWorkflow(unittest.TestCase):
 
     def test_detaching_native_from_required_build_is_detected(self):
         workflow = read(".github/workflows/ci.yml").replace(
-            "needs: [change-scope, canon-locales, linux-listing, native-logic-e2e, product-validation]",
-            "needs: [change-scope, canon-locales, linux-listing, product-validation]", 1)
+            "linux-listing, native-logic-e2e, product-validation", "linux-listing, product-validation", 1)
         self.assertIn("required build does not depend on native-logic-e2e",
                       workflow_problems(workflow))
 
@@ -1229,7 +1323,7 @@ echo REACHED_THE_END_OF_THE_TAIL
             ('          test "$(lipo -archs .build/release/LogicProMCP)" = arm64\n', ""),
             ('          test "$(lipo -archs "$test_binary")" = arm64\n', ""),
             ("      max-parallel: 2\n", ""),
-            ("        shard: [0, 1]\n", "        shard: [0]\n"),
+            ("        shard: ${{ fromJSON(needs.change-scope.outputs.shards) }}\n", "        shard: [0]\n"),
             ("needs: [change-scope, release-build, test-build, test-shards]",
              "needs: [change-scope, release-build, test-build]"),
         ):
@@ -1319,7 +1413,7 @@ inventory.write_text(str(index))
 (scratch / "driver.lock").touch(exist_ok=False)
 (root / f"started-{index}").touch()
 for _ in range(500):
-    if (root / f"started-{(index + 2) % 4}").exists():
+    if os.environ["GATE"] == "source-smoke" or (root / f"started-{(index + 2) % 4}").exists():
         break
     time.sleep(0.01)
 else:
@@ -1332,8 +1426,9 @@ profile.parent.mkdir()
 profile.write_text(str(index))
 sys.exit(17 if str(index) == os.environ["FAIL_SHARD"] else 0)
 '''
-        for pair, failing in ((0, ""), (1, ""), (0, "0"), (1, "3")):
-            with self.subTest(pair=pair, failing=failing), tempfile.TemporaryDirectory() as directory:
+        for gate, pair, failing in (("build", 0, ""), ("build", 1, ""), ("build", 0, "0"),
+                                    ("build", 1, "3"), ("source-smoke", 0, ""), ("source-smoke", 0, "0")):
+            with self.subTest(gate=gate, pair=pair, failing=failing), tempfile.TemporaryDirectory() as directory:
                 root = pathlib.Path(directory)
                 workspace = root / "checkout"
                 workspace.mkdir()
@@ -1377,9 +1472,11 @@ sys.exit(17 if str(index) == os.environ["FAIL_SHARD"] else 0)
                                             os.environ, PATH=directory + os.pathsep + os.environ["PATH"],
                                             GITHUB_SHA=candidate, GITHUB_WORKSPACE=str(workspace),
                                             RUNNER_TEMP=directory, TEST_SHARD_COUNT="4",
-                                            PAIR=str(pair), FAIL_SHARD=failing))
+                                            GATE=gate, PAIR=str(pair), FAIL_SHARD=failing))
                 self.assertEqual(result.returncode == 0, not failing, result.stdout + result.stderr)
-                for index in (pair, pair + 2):
+                expected = (pair,) if gate == "source-smoke" else (pair, pair + 2)
+                self.assertEqual({p.name for p in root.glob("started-*")}, {f"started-{i}" for i in expected})
+                for index in expected:
                     if str(index) == failing:
                         continue
                     out = root / f"test-shard-{pair}/shard-{index}"
@@ -1390,9 +1487,9 @@ sys.exit(17 if str(index) == os.environ["FAIL_SHARD"] else 0)
         workflow = read(".github/workflows/ci.yml")
         for name, needle, replacement in (
             ("count raised without a matrix entry", "TEST_SHARD_COUNT: '4'", "TEST_SHARD_COUNT: '5'"),
-            ("matrix entry dropped", "shard: [0, 1]", "shard: [0]"),
-            ("matrix entry added", "shard: [0, 1]", "shard: [0, 1, 2]"),
-            ("matrix hand-written", "        shard: [0, 1]\n",
+            ("matrix entry dropped", "shards='[0,1]'", "shards='[0]'"),
+            ("matrix entry added", "shards='[0,1]'", "shards='[0,1,2]'"),
+            ("matrix hand-written", "        shard: ${{ fromJSON(needs.change-scope.outputs.shards) }}\n",
              "        include:\n          - shard: 0\n"),
             ("throttled", "max-parallel: 2", "max-parallel: 1"),
             ("duplicated first shard", "PAIR + 2", "PAIR + 0"),
