@@ -442,7 +442,8 @@ struct ControlsViewBooleanParameterWriterTests {
         #expect(titleWasNotNeeded)
     }
 
-    @Test func describedEditorSliderWinsOverTheStrongestLabelControlTableShape() {
+    @Test(arguments: [0, 8])
+    func describedEditorSliderWinsOverTheStrongestLabelControlTableShape(_ depth: Int) {
         let builder = FakeAXRuntimeBuilder()
         let window = builder.element(29_910)
         let switcher = builder.element(29_911)
@@ -468,7 +469,16 @@ struct ControlsViewBooleanParameterWriterTests {
         builder.setChildren(browserRow, [browserCell])
         builder.setChildren(browserTable, [browserRow])
         builder.setAttribute(browserTable, kAXRowsAttribute as String, [browserRow])
-        builder.setChildren(window, [switcher, slider, browserTable])
+        // Keep the competing Controls table visible to a shallow traversal.
+        // Only the buried slider can prove the entry view is Editor.
+        var children = [slider]
+        for level in 0..<depth {
+            let group = builder.element(29_920 + level)
+            builder.setRole(group, kAXGroupRole as String)
+            builder.setChildren(group, children)
+            children = [group]
+        }
+        builder.setChildren(window, [switcher, browserTable] + children)
 
         let result = ControlsViewBooleanParameterWriter.prepareView(
             .editor,
@@ -482,6 +492,7 @@ struct ControlsViewBooleanParameterWriterTests {
             confirmedEditor = false
         }
         #expect(confirmedEditor)
+        #expect(builder.actionCalls.isEmpty)
     }
 
     @Test func failedSwitcherCensusRefusesBeforeItCanChooseASwitcherToPress() {
@@ -530,7 +541,7 @@ struct ControlsViewBooleanParameterWriterTests {
         #expect(refusedForDescriptionRead)
     }
 
-    @Test func describedSwitcherWinsOverAnUnrelatedSwitcherDescriptionReadFailure() {
+    @Test func describedSwitcherCannotExcludeAnUnreadableCompetitor() {
         let fixture = viewFixture(
             entry: .editor,
             title: "편집기",
@@ -545,15 +556,11 @@ struct ControlsViewBooleanParameterWriterTests {
             runtime: fixture.runtime
         )
 
-        let preparedControls: Bool
-        if case .ready = result {
-            preparedControls = true
-        } else {
-            preparedControls = false
+        guard case .refused(.viewEvidenceReadFailed(.switcherDescription), restoration: nil) = result else {
+            Issue.record("An unreadable menu button could be a second view switcher")
+            return
         }
-        let pressedOnlyTheDescribedSwitcher = fixture.switcherActions.value == [kAXPressAction as String]
-        #expect(preparedControls)
-        #expect(pressedOnlyTheDescribedSwitcher)
+        #expect(fixture.switcherActions.value.isEmpty)
     }
 
     @Test func failedSliderCensusRefusesRatherThanTreatingNoTableAsEditorEvidence() {

@@ -848,7 +848,7 @@ private func runLive(
         params: params,
         runtime: fixture.runtime,
         frontDocumentPath: { frontDoc },
-        pluginWindowOpener: opener ?? AccessibilityChannel.livePluginWindowOpener,
+        pluginWindowOpener: opener,
         // These are AX-tree fixtures, not a live CoreGraphics qualification.
         // Keep their default deterministic; popup-cleanup regressions inject
         // the exact non-clean outcome they need to exercise.
@@ -1212,6 +1212,73 @@ func testForwardWriteDoesNotOverwriteItsChangedBeforeValue(_ fault: String) asyn
     #expect(fixture.currentSliderValue == 38)
 }
 
+@Test(arguments: ["threshold", "limiter_on"], [false, true])
+func testIssue862ValueChangedDuringFinalControlLookup(_ param: String, _ saga: Bool) async throws {
+    let native = param == "threshold"
+    let samples = MutableBox(0)
+    let changed = MutableBox(false)
+    let fixture = LiveFixture(
+        beforeValue: 60,
+        onAttributeRead: { b, element, attribute in
+            let control = b.element(native ? 1005 : 100_908)
+            if CFEqual(element, control), attribute == kAXValueAttribute as String { samples.value += 1 }
+            guard samples.value >= 2, !changed.value,
+                  CFEqual(element, native ? control : b.element(100_907)),
+                  attribute == (native ? kAXDescriptionAttribute : kAXValueAttribute) as String else { return }
+            changed.value = true
+            if native { b.setAttribute(control, kAXValueAttribute as String, 75.0) }
+            else { b.setAttribute(control, kAXValueAttribute as String, true) }
+        },
+        controlsViewRowLabel: "Limiter On", controlsViewInitiallySelected: !native
+    )
+    let expected = PluginSagaExpectedBefore(track: 0, insert: 6, projectPath: expectedPath,
+        param: param, observed: native ? .double(60) : .bool(false))
+    let result = await PluginSagaExpectedBefore.$current.withValue(saga ? expected : nil) {
+        await runLive(fixture: fixture, params: native ? thresholdParams(value: "38") : controlsBooleanParams())
+    }
+    #expect(changed.value)
+    #expect(result["state"] as? String == "C")
+    #expect(!(try #require(result["write_attempted"] as? Bool)))
+    #expect(fixture.sliderWriteCount.value == 0)
+    #expect(fixture.controlsCheckboxPressCount.value == 0)
+    if native { #expect(fixture.currentSliderValue == 75) }
+    else {
+        let b = fixture.builder
+        #expect(try #require(b.attributeValue(b.element(100_908), kAXValueAttribute as String) as? Bool))
+    }
+}
+
+@Test func testIssue862InverseEQStopsWhenItsLastValueSampleLosesTheEditor() async throws {
+    func exercise(retitleAt: Int?) async throws -> Int {
+        let reads = MutableBox(0)
+        let fixture = LiveFixture(
+            thresholdDescription: channelEQFixtureAXDescription, pluginSlotName: "Channel EQ", beforeValue: 0,
+            sliderWriteBehavior: .scripted([1, 2, 2, 1, 0]),
+            onSliderAttributeRead: { b, _, attribute, writes in
+                guard writes == 4, attribute == kAXValueAttribute as String else { return }
+                reads.value += 1
+                if reads.value == retitleAt {
+                    b.setAttribute(b.element(1004), kAXTitleAttribute as String, "Other track")
+                }
+            }
+        )
+        let result = try await runChannelEQFixture(
+            fixture: fixture, params: channelEQFixtureParams(value: "3", unit: "raw_ax_value"),
+            writeMethod: "ax_slider_increment_walk"
+        )
+        #expect(result["state"] as? String == "C")
+        #expect(fixture.sliderWriteCount.value == (retitleAt == nil ? 5 : 4))
+        #expect(fixture.currentSliderValue == (retitleAt == nil ? 0 : 1))
+        let restored = try #require(result["rollback_succeeded"] as? Bool)
+        if retitleAt == nil { #expect(restored) } else { #expect(!restored) }
+        return reads.value
+    }
+    let last = try await exercise(retitleAt: nil)
+    try #require(last > 0)
+    let observed = try await exercise(retitleAt: last)
+    #expect(observed == last)
+}
+
 @Test func testSagaApprovedThresholdBeforeIsCheckedByTheActualWriter() async throws {
     let fixture = LiveFixture(beforeValue: 75)
     let expected = PluginSagaExpectedBefore(track: 0, insert: 6, projectPath: expectedPath,
@@ -1348,6 +1415,498 @@ func testSagaMatchingApprovedBeforeReachesItsActualParameterMutation(_ param: St
         #expect(fixture.currentSliderValue == 38)
         #expect(obj["observed_display"] as? String == "38 %")
     }
+}
+
+@Test(arguments: [("Bass", " Bass "), ("Caf\u{e9}", "Cafe\u{301}")], [false, true])
+func testIssue862OtherStripCannotSupplyAnIndistinguishableEditor(
+    _ names: (String, String), _ hostCollapsedTitle: Bool
+) async throws {
+    let (target, other) = names
+    let fixture = LiveFixture(
+        track: 11, insert: 0, trackDisplayName: target, pluginWindowPresent: false,
+        pluginSlotNamesByTrack: [3: [0: "Compressor"], 11: [0: "Compressor"]]
+    )
+    let b = fixture.builder
+    b.setAttribute(b.element(1103), kAXDescriptionAttribute as String, "1개의 ‘\(other)’ 트랙")
+    b.setAttribute(b.element(150_003), kAXValueAttribute as String, other)
+    let wrong = matchingCompressorEditorWindow(
+        fixture: fixture, baseID: 8_620, trackName: hostCollapsedTitle ? target : other
+    )
+    b.setAttribute(fixture.app, kAXWindowsAttribute as String, [b.element(1001), wrong.window])
+
+    if !hostCollapsedTitle {
+        // Both the initial matcher and the recheck must preserve the title.
+        let plugin = "logic.stock.effect.compressor"
+        if case .unique = AXLogicProElements.pluginWindowMatch(
+            forTrackName: target, matchingPluginID: plugin,
+            matchingSliderDescription: "Threshold", runtime: fixture.runtime
+        ) { Issue.record("A different track's editor matched") }
+        let own = try AXLogicProElements.matchingPluginEditorWindows(
+            forTrackName: other, matchingPluginID: plugin, runtime: fixture.runtime
+        ).get()
+        #expect(own.count == 1)
+    }
+
+    var params = thresholdParams(track: 11, insert: 0)
+    params["expected_track_name"] = target
+    params["expected_slot_read_status"] = "ok"
+    params["expected_plugin_identity"] = "logic.stock.effect.compressor"
+    let result = await runLive(
+        fixture: fixture, params: params, opener: AccessibilityChannel.liveNoOpPluginWindowOpener
+    )
+    #expect(result["state"] as? String == "C")
+    #expect(!(try #require(result["write_attempted"] as? Bool)))
+    #expect(fixture.currentSliderValue == 51)
+    #expect(b.attributeValue(wrong.slider, kAXValueAttribute as String) as? Double == 51)
+    #expect(!fixture.axActions.value.contains { $0.element == b.elementID(wrong.slider) })
+    #expect(fixture.sliderWriteCount.value == 0)
+}
+
+@Test(arguments: [false, true])
+func testIssue862DuplicateInsertRejectsEquivalentEditorTitles(_ alreadyVisible: Bool) async throws {
+    let fixture = LiveFixture(
+        trackDisplayName: " Bass ", pluginWindowPresent: false, openWindowOnSlotPress: true,
+        pluginSlotNamesByTrack: [0: [0: "Compressor", 6: "Compressor"]]
+    )
+    let b = fixture.builder
+    let sibling = matchingCompressorEditorWindow(
+        fixture: fixture, baseID: 8_640, trackName: alreadyVisible ? "Bass" : " Bass "
+    )
+    if alreadyVisible {
+        b.setAttribute(fixture.app, kAXWindowsAttribute as String, [b.element(1001), sibling.window])
+    } else {
+        // The slot press brings back a sibling with the exact title, while
+        // the requested editor lost its padding. Neither is safe to actuate.
+        b.setAttribute(b.element(1004), kAXTitleAttribute as String, "Bass")
+        fixture.windowsAddedOnSlotPress.value = [sibling.window]
+    }
+    let result = await runLive(fixture: fixture, params: thresholdParams())
+    #expect(result["state"] as? String == "C")
+    #expect(fixture.targetOpenControlPressCount.value == (alreadyVisible ? 0 : 1))
+    #expect(fixture.currentSliderValue == 51)
+    #expect(b.attributeValue(sibling.slider, kAXValueAttribute as String) as? Double == 51)
+    #expect(!fixture.axActions.value.contains { $0.element == b.elementID(sibling.slider) })
+    #expect(fixture.sliderWriteCount.value == 0)
+    #expect(!(try #require(result["write_attempted"] as? Bool)))
+    if !alreadyVisible {
+        #expect(try #require(result["editor_cleanup_unobserved"] as? Bool))
+        #expect(result["newly_observed_editor_count"] as? Int == 2)
+        #expect(fixture.pluginCloseControlPressCount.value == 0)
+    }
+}
+
+@Test(arguments: [1, 3])
+func testIssue862EQStopsOnRetitledEditor(_ changeAt: Int) async throws {
+    let reads = MutableBox(0)
+    let fixture = LiveFixture(
+        thresholdDescription: "Peak 1 Frequency", pluginSlotName: "Channel EQ", beforeValue: 0,
+        sliderWriteBehavior: .oneStepTowardRequest,
+        onSliderDisplayAfterWrite: { b, _ in
+            reads.value += 1
+            if reads.value == changeAt {
+                b.setAttribute(b.element(1004), kAXTitleAttribute as String, "Other track")
+            }
+        }
+    )
+    let result = await AccessibilityChannel.defaultSetEQBandVerified(
+        params: namedEQBandParams(), runtime: fixture.runtime, frontDocumentPath: { expectedPath },
+        pluginPopupMenuCleaner: { _ in .noPopupObserved }
+    )
+    let object = try #require(sharedJSONObject(result.message))
+    #expect(object["state"] as? String == "C")
+    #expect(fixture.sliderWriteCount.value == changeAt)
+    #expect(fixture.currentSliderValue == Double(changeAt))
+    #expect(try #require(object["write_attempted"] as? Bool))
+    #expect(!(try #require(object["safe_to_retry"] as? Bool)))
+}
+
+@Test(arguments: [false, true], [1, 3])
+func testIssue862CheckboxRequiresItsEditorBeforePressAndAfterReadback(_ afterPress: Bool, _ callback: Int) async throws {
+    let reads = MutableBox(0)
+    let changed = MutableBox(false)
+    let fixture = LiveFixture(
+        onAttributeRead: { b, element, attribute in
+            guard CFEqual(element, b.element(100_908)), attribute == kAXValueAttribute as String,
+                  let value = b.attributeValue(element, attribute) as? NSNumber,
+                  value.boolValue == afterPress else { return }
+            reads.value += 1
+            guard reads.value == callback else { return }
+            changed.value = true
+            b.setAttribute(b.element(1004), kAXTitleAttribute as String, "Other track")
+        },
+        controlsViewRowLabel: "Limiter On", controlsCheckboxBefore: false,
+        controlsViewInitiallySelected: true
+    )
+    let result = await runLive(fixture: fixture, params: controlsBooleanParams())
+    #expect(changed.value)
+    #expect(result["state"] as? String == "C")
+    #expect(fixture.controlsCheckboxPressCount.value == (afterPress ? 1 : 0))
+    let attempted = try #require(result["write_attempted"] as? Bool)
+    if afterPress { #expect(attempted) } else { #expect(!attempted) }
+}
+
+@Test(arguments: [true, false])
+func testIssue862NormalizedOnlyEditorMustNotToggleTheInsert(_ read: Bool) async throws {
+    let fixture = LiveFixture(trackDisplayName: " Bass ", openWindowOnSlotPress: true, viewSettleDelay: 0)
+    let builder = fixture.builder
+    builder.setAttribute(builder.element(1004), kAXTitleAttribute as String, "Bass")
+    builder.setAttribute(builder.element(1001), kAXDocumentAttribute as String,
+                         URL(fileURLWithPath: expectedPath).absoluteString)
+    let result: [String: Any]
+    if read {
+        var request = parameterReadParams()
+        request["expected_track_name"] = " Bass "
+        let response = await AccessibilityChannel.defaultGetParamVerified(
+            params: request, runtime: parameterReadRuntime(fixture)
+        )
+        result = try #require(sharedJSONObject(response.message))
+    } else {
+        result = await runLive(fixture: fixture, params: thresholdParams())
+    }
+    #expect(result["state"] as? String == "C")
+    #expect(fixture.targetOpenControlPressCount.value == 0)
+    #expect(fixture.pluginCloseControlPressCount.value == 0)
+    #expect(fixture.sliderWriteCount.value == 0)
+}
+
+@Test(arguments: [false, true], [false, true])
+func testIssue862HiddenDuplicateCannotAuthorizeAnEditorAction(_ switcher: Bool, _ unreadable: Bool) async throws {
+    let failures = MutableBox<[Int: AXHelpers.AXStatusError]>([:])
+    let fixture = LiveFixture(sliderDescriptionReadStatuses: failures, controlsViewRowLabel: "Limiter On",
+                              controlsViewInitiallySelected: false, viewSettleDelay: 0)
+    let b = fixture.builder
+    let duplicate = b.element(86_230)
+    b.setRole(duplicate, switcher ? kAXMenuButtonRole as String : kAXSliderRole as String)
+    b.setAttribute(duplicate, kAXDescriptionAttribute as String, switcher ? "보기" : "Threshold")
+    b.setAttribute(duplicate, kAXValueAttribute as String, 51.0)
+    if unreadable {
+        failures.value[b.elementID(b.element(switcher ? 1009 : 1005))] =
+            AXHelpers.AXStatusError(raw: AXError.cannotComplete.rawValue)
+    }
+    var child = duplicate
+    for id in 86_231...86_236 {
+        let group = b.element(id)
+        b.setRole(group, kAXGroupRole as String)
+        b.setChildren(group, [child])
+        child = group
+    }
+    let window = b.element(1004)
+    let direct = try AXHelpers.childrenResult(window, runtime: fixture.runtime.ax).get()
+    b.setChildren(window, direct + [child])
+    let result = await runLive(fixture: fixture, params: switcher ? controlsBooleanParams() : thresholdParams())
+    #expect(result["state"] as? String == "C")
+    #expect(fixture.sliderWriteCount.value == 0)
+    #expect(fixture.controlsViewMenuPressCount.value == 0)
+    #expect(fixture.controlsCheckboxPressCount.value == 0)
+    #expect(b.attributeValue(duplicate, kAXValueAttribute as String) as? Double == 51)
+    #expect(!fixture.axActions.value.contains { $0.element == b.elementID(duplicate) })
+}
+
+private func stockEditorRequest() -> [String: String] {
+    var params = parameterReadParams()
+    params["param"] = nil
+    params["expected_build_fingerprint"] = "unverified-build"
+    return params
+}
+
+@Test func testIssue862StockDuplicateDuringAcquisitionInvalidatesTheEditorBinding() async throws {
+    let fixture = LiveFixture(
+        controlsViewRowLabel: "Limiter On", controlsViewInitiallySelected: true, viewSettleDelay: 0
+    )
+    let builder = fixture.builder
+    builder.setAttribute(builder.element(1001), kAXDocumentAttribute as String,
+                         URL(fileURLWithPath: expectedPath).absoluteString)
+    let changed = MutableBox(false)
+    let runtime = parameterReadRuntime(fixture, onScreenWindowList: {
+        builder.setAttribute(builder.element(1300), kAXDescriptionAttribute as String, "Compressor")
+        changed.value = true
+        return []
+    })
+    let result = await AccessibilityChannel.defaultGetHostParameterManifest(params: stockEditorRequest(), runtime: runtime)
+    let object = try #require(sharedJSONObject(result.message))
+    #expect(changed.value)
+    #expect(object["state"] as? String == "C")
+    #expect(object["row_observations"] == nil)
+    #expect(fixture.axActions.value.isEmpty)
+}
+
+@Test(arguments: ["manifest", "threshold", "limiter_on", "duplicate"])
+func testIssue862CallerEditorIsNeverOwnedByAnOpenerThatOnlyRaisedIt(_ route: String) async throws {
+    // Replay an appearance at each census up to the first slot press. The caller
+    // retains ownership regardless of whether the opener tries a raise.
+    func read(appearAt: Int?) async throws -> Int {
+        let fixture = LiveFixture(
+            pluginWindowPresent: false, openWindowOnSlotPress: true,
+            pluginSlotNamesByTrack: route == "duplicate" ? [0: [0: "Compressor", 6: "Compressor"]] : [:],
+            controlsViewRowLabel: "Limiter On",
+            controlsViewInitiallySelected: route == "manifest" || route == "limiter_on", viewSettleDelay: 0
+        )
+        let builder = fixture.builder
+        builder.setAttribute(builder.element(1001), kAXDocumentAttribute as String,
+                             URL(fileURLWithPath: expectedPath).absoluteString)
+        let censuses = MutableBox(0)
+        let runtime = parameterReadRuntime(fixture, attributeRead: { element, attribute in
+            let editor = builder.element(1004)
+            if CFEqual(element, fixture.app), attribute == kAXWindowsAttribute as String,
+               fixture.targetOpenControlPressCount.value == 0 {
+                censuses.value += 1
+                if censuses.value == appearAt {
+                    builder.setAttribute(fixture.app, attribute, [builder.element(1001), editor])
+                    builder.setAttribute(editor, kAXMainAttribute as String, true)
+                }
+            }
+            if CFEqual(element, editor), attribute == kAXMainAttribute as String,
+               fixture.axActions.value.contains(where: {
+                   $0.element == builder.elementID(editor) && $0.name == kAXRaiseAction as String
+               }) {
+                return .success(NSNumber(value: true))
+            }
+            return nil
+        }, legacyAttributeRead: true)
+        let result: ChannelResult
+        if route == "manifest" {
+            result = await AccessibilityChannel.defaultGetHostParameterManifest(
+                params: stockEditorRequest(), runtime: runtime
+            )
+        } else {
+            result = await AccessibilityChannel.defaultSetParamVerified(
+                params: route == "limiter_on" ? controlsBooleanParams() : thresholdParams(),
+                runtime: runtime, frontDocumentPath: { expectedPath },
+                pluginPopupMenuCleaner: { _ in .noPopupObserved }
+            )
+        }
+        let object = try #require(sharedJSONObject(result.message))
+        if let appearAt {
+            #expect(censuses.value >= appearAt)
+            #expect(fixture.targetOpenControlPressCount.value == 0)
+            #expect(fixture.pluginCloseControlPressCount.value == 0)
+            #expect(object["editor_close_attempted"] == nil)
+        } else {
+            #expect(object["state"] as? String == "A")
+            #expect(fixture.targetOpenControlPressCount.value == 1)
+            #expect(fixture.pluginCloseControlPressCount.value == 1)
+        }
+        return censuses.value
+    }
+    let beforePress = try await read(appearAt: nil)
+    try #require(beforePress >= 3)
+    for position in 1...beforePress {
+        _ = try await read(appearAt: position)
+    }
+}
+
+@Test func testIssue862SliderRefusesRetitleDuringInitialSampling() async throws {
+    func exercise(retitleAt: Int?) async throws -> Int {
+        let reads = MutableBox(0)
+        let fixture = LiveFixture(onSliderAttributeRead: { builder, _, attribute, writes in
+            guard writes == 0, attribute == kAXValueAttribute as String else { return }
+            reads.value += 1
+            if reads.value == retitleAt {
+                builder.setAttribute(builder.element(1004), kAXTitleAttribute as String, "Other track")
+            }
+        })
+        let result = await runLive(fixture: fixture, params: thresholdParams())
+        if let retitleAt {
+            #expect(reads.value >= retitleAt)
+            #expect(result["state"] as? String == "C")
+            #expect(fixture.sliderWriteCount.value == 0)
+        } else {
+            #expect(result["state"] as? String == "A")
+            #expect(fixture.sliderWriteCount.value == 1)
+        }
+        return reads.value
+    }
+    // Include the final read just before actuation, irrespective of how many
+    // earlier observations the provider needed to establish the baseline.
+    let count = try await exercise(retitleAt: nil)
+    try #require(count > 0)
+    for position in 1...count {
+        _ = try await exercise(retitleAt: position)
+    }
+}
+
+@Test(arguments: [true, false])
+func testIssue862RollbackRefusalCannotCloseARetargetedEditor(_ removed: Bool) async throws {
+    let fixture = LiveFixture(
+        pluginWindowPresent: false, openWindowOnSlotPress: true, forcedAfterValue: 40,
+        onSliderDisplayAfterWrite: { builder, _ in
+            if removed {
+                builder.setAttribute(builder.element(1000), kAXWindowsAttribute as String, [builder.element(1001)])
+            } else {
+                builder.setAttribute(builder.element(1004), kAXTitleAttribute as String, "Other track")
+            }
+        }
+    )
+    let result = await runLive(fixture: fixture, params: thresholdParams())
+    #expect(result["state"] as? String == "C")
+    if removed {
+        #expect(result["editor_still_open"] == nil)
+        #expect(try #require(result["editor_cleanup_unobserved"] as? Bool))
+    }
+    #expect(fixture.targetOpenControlPressCount.value == 1)
+    #expect(fixture.sliderWriteCount.value == 1)
+    #expect(fixture.pluginCloseControlPressCount.value == 0)
+    #expect(try #require(result["write_attempted"] as? Bool))
+}
+
+@Test(arguments: [false, true])
+func testIssue299SharedCheckboxHasNoExclusiveOwner(_ omitted: Bool) async throws {
+    let fixture = LiveFixture(controlsViewRowLabel: "Limiter On", controlsViewInitiallySelected: true)
+    let b = fixture.builder
+    b.setAttribute(b.element(100_912), kAXValueAttribute as String, "Auto Release:")
+    b.setChildren(b.element(100_911), [b.element(100_912), b.element(100_908)])
+    if omitted { b.setAttribute(b.element(100_903), kAXRowsAttribute as String, [b.element(100_904)]) }
+    let result = await runLive(fixture: fixture, params: controlsBooleanParams())
+    #expect(result["state"] as? String == "C")
+    #expect(fixture.controlsCheckboxPressCount.value == 0)
+    #expect(!(try #require(result["write_attempted"] as? Bool)))
+}
+
+@Test(arguments: ["shared", "omitted", "distinct"])
+func testIssue299CompressorMixRejectsSharedControls(_ neighbor: String) throws {
+    let fixture = compressorScalarReadFixture(label: "Mix", raw: 58, display: "+2.0 dB", controls: true)
+    let b = fixture.builder
+    let other = b.element(299_610)
+    b.setRole(other, kAXSliderRole as String)
+    b.setAttribute(b.element(100_912), kAXValueAttribute as String, "Make Up:")
+    b.setChildren(b.element(100_911), neighbor == "distinct"
+        ? [b.element(100_912), other]
+        : [b.element(100_912), b.element(299_603), b.element(299_602)])
+    let column = b.element(100_990)
+    b.setRole(column, kAXColumnRole as String)
+    b.setChildren(column, [])
+    b.setChildren(b.element(100_903), [b.element(100_910), b.element(100_904), column])
+    if neighbor == "omitted" {
+        b.setAttribute(b.element(100_903), kAXRowsAttribute as String, [b.element(100_904)])
+    }
+    switch ControlsViewParameterReader.observe(
+        kind: .numericDisplay, label: "Mix", in: b.element(1004), runtime: fixture.runtime.ax
+    ) {
+    case let .read(raw, display):
+        #expect(neighbor == "distinct")
+        #expect(raw as? Double == 58)
+        #expect(display == "+2.0 dB")
+    case .unavailable:
+        #expect(neighbor != "distinct")
+    }
+    #expect(fixture.axActions.value.isEmpty)
+}
+
+@Test func testIssue862ManifestRejectsARowOmittedFromTheTableAttribute() {
+    let fixture = LiveFixture(controlsViewRowLabel: "Limiter On", controlsViewInitiallySelected: true)
+    let b = fixture.builder
+    let table = b.element(100_903)
+    func manifest() -> PluginCapabilityManifest? {
+        ControlsViewParameterEnumerator.manifest(
+            from: b.element(1004), buildFingerprint: "fixture", runtime: fixture.runtime.ax
+        )
+    }
+    #expect(manifest() != nil)
+    let column = b.element(100_990)
+    b.setRole(column, kAXColumnRole as String)
+    let rows = [b.element(100_910), b.element(100_904)]
+    b.setChildren(table, rows + [column])
+    b.setChildren(column, [])
+    #expect(manifest() != nil)
+    b.setAttribute(table, kAXRowsAttribute as String, [b.element(100_904)])
+    #expect(manifest() == nil)
+    b.setChildren(table, [b.element(100_904), column])
+    b.setChildren(column, [b.element(100_910)])
+    #expect(manifest() == nil)
+}
+
+@Test(arguments: ["shared_row", "shared_slider", "wrapped_row", "deep_control", "deep_table",
+                  "wrapped_fallback", "under_label"])
+func testIssue299AttackRefusesUnprovenControlOwnership(_ conflict: String) async throws {
+    let fixture = compressorScalarReadFixture(label: "Attack", raw: 64, display: "250 ms", controls: true)
+    let builder = fixture.builder
+    let group = builder.element(299_603)
+    let slider = builder.element(299_602)
+    if conflict == "under_label" {
+        let label = builder.element(100_907)
+        builder.setChildren(label, [group])
+        builder.setChildren(builder.element(100_905), [label, slider])
+    } else if conflict == "deep_table" {
+        let table = builder.element(299_620)
+        let row = builder.element(299_621)
+        let cell = builder.element(299_622)
+        let label = builder.element(299_623)
+        let other = builder.element(299_624)
+        builder.setRole(table, kAXTableRole as String)
+        builder.setRole(row, kAXRowRole as String)
+        builder.setRole(cell, kAXCellRole as String)
+        builder.setRole(label, kAXStaticTextRole as String)
+        builder.setRole(other, kAXSliderRole as String)
+        builder.setAttribute(label, kAXValueAttribute as String, "Attack:")
+        builder.setAttribute(other, kAXValueAttribute as String, 100.0)
+        builder.setAttribute(other, kAXValueDescriptionAttribute as String, "50.0 %")
+        builder.setChildren(cell, [label, other])
+        builder.setChildren(row, [cell])
+        builder.setChildren(table, [row])
+        builder.setAttribute(table, kAXRowsAttribute as String, [row])
+        var child = table
+        for id in 299_630...299_637 {
+            let wrapper = builder.element(id)
+            builder.setRole(wrapper, kAXGroupRole as String)
+            builder.setChildren(wrapper, [child])
+            child = wrapper
+        }
+        let window = builder.element(1004)
+        let visible = try AXHelpers.childrenResult(window, runtime: fixture.runtime.ax).get()
+        builder.setChildren(window, visible + [child])
+    } else if conflict == "deep_control" {
+        // A separate, intact pair proves Controls view independently of Attack.
+        builder.setAttribute(builder.element(100_912), kAXValueAttribute as String, "Limiter On:")
+        builder.setChildren(builder.element(100_911), [builder.element(100_912), builder.element(100_908)])
+        var child = builder.element(299_610)
+        builder.setRole(child, kAXSliderRole as String)
+        builder.setAttribute(child, kAXValueAttribute as String, 64.0)
+        builder.setAttribute(child, kAXValueDescriptionAttribute as String, "250 ms")
+        for id in 299_611...299_615 {
+            let nested = builder.element(id)
+            builder.setRole(nested, kAXGroupRole as String)
+            builder.setChildren(nested, [child])
+            child = nested
+        }
+        builder.setChildren(builder.element(100_905), [builder.element(100_907), group, slider, child])
+    } else {
+        // Reuse the heading as a competing parameter row before Attack.
+        let release = builder.element(100_912)
+        builder.setAttribute(release, kAXValueAttribute as String, "Release:")
+        builder.setChildren(builder.element(100_911),
+                            conflict == "shared_slider" ? [release, slider] : [release, group, slider])
+        if conflict == "wrapped_fallback" {
+            let table = builder.element(100_903)
+            builder.removeAttribute(table, kAXRowsAttribute as String)
+            let wrapper = builder.element(299_616)
+            builder.setRole(wrapper, kAXGroupRole as String)
+            builder.setChildren(wrapper, [builder.element(100_910)])
+            builder.setChildren(table, [wrapper, builder.element(100_904)])
+        } else if conflict == "wrapped_row" {
+            let wrapper = builder.element(299_616)
+            builder.setRole(wrapper, kAXGroupRole as String)
+            builder.setChildren(wrapper, [builder.element(100_911)])
+            builder.setChildren(builder.element(100_910), [wrapper])
+        }
+    }
+    let result = await AccessibilityChannel.defaultGetParamVerified(
+        params: parameterReadParams("attack"), runtime: parameterReadRuntime(fixture)
+    )
+    let object = try #require(sharedJSONObject(result.message))
+    let state = try #require(object["state"] as? String)
+    #expect(state == "C" || state == "B")
+    if conflict == "shared_row" || conflict == "shared_slider" {
+        #expect(state == "B")
+        #expect(object["parameter_read_status"] as? String == "controlAmbiguous")
+    }
+    if conflict == "deep_control" || conflict == "wrapped_row" {
+        #expect(object["parameter_read_status"] as? String == "rowStructureInvalid")
+    }
+    #expect(object["observed_raw"] == nil)
+    #expect(object["observed_display"] == nil)
+    #expect(!(try #require(object["write_attempted"] as? Bool)))
+    expectNoScalarActions(fixture)
+    #expect(fixture.controlsCheckboxPressCount.value == 0)
 }
 
 @Test func testThresholdPercentRequestOutsideRawScaleNeverWrites() async {
@@ -1783,6 +2342,30 @@ func testSagaMatchingApprovedBeforeReachesItsActualParameterMutation(_ param: St
     #expect(oneVerifiedPress)
 }
 
+@Test func testIssue862UnchangedCheckboxCannotProveRestorationOnAnotherEditor() async throws {
+    let fixture = LiveFixture(controlsViewRowLabel: "Limiter On",
+        controlsCheckboxWriteBehavior: .statusZeroUnchanged, controlsViewInitiallySelected: true)
+    let runtime = parameterReadRuntime(fixture, attributeRead: { element, attribute in
+        let b = fixture.builder
+        if fixture.controlsCheckboxPressCount.value == 1, CFEqual(element, b.element(100_908)),
+           attribute == kAXValueAttribute as String {
+            b.setAttribute(b.element(1004), kAXTitleAttribute as String, "Other track")
+        }
+        return nil
+    }, legacyAttributeRead: true)
+    let response = await AccessibilityChannel.defaultSetParamVerified(
+        params: controlsBooleanParams(), runtime: runtime, frontDocumentPath: { expectedPath },
+        pluginPopupMenuCleaner: { _ in .noPopupObserved }
+    )
+    let result = try #require(sharedJSONObject(response.message))
+    #expect(result["state"] as? String == "C")
+    #expect(try #require(result["write_attempted"] as? Bool))
+    #expect(result["restore_observed"] is NSNull)
+    #expect(result["restore_observed_boolean"] is NSNull)
+    #expect(result["parameter_left_changed"] is NSNull)
+    #expect(fixture.controlsCheckboxPressCount.value == 1)
+}
+
 @Test func testCompressorControlsViewStatusZeroUnchangedReadbackRefusesWithoutASecondPress() async throws {
     let fixture = LiveFixture(
         controlsViewRowLabel: "Limiter On",
@@ -1910,55 +2493,28 @@ func testSagaMatchingApprovedBeforeReachesItsActualParameterMutation(_ param: St
     #expect(leftChangedWasNotAsserted)
 }
 
-@Test func testNoTableConfirmsEditorBeforeTheFailedCompensatingRestore() async throws {
-    let fixture = LiveFixture(
-        controlsViewInitiallySelected: true,
-        viewMenuSelectionSetsUnconfirmedStructure: true,
-        viewMenuReadFailsAfterFirstSelection: true
-    )
-    let result = await runLive(fixture: fixture, params: thresholdParams())
-
-    let error = try #require(result["error"] as? String)
-    let restorationFailureWasVisible = reportsFailedPluginViewRestoration(result)
-    let noSliderWrite = fixture.sliderWriteCount.value == 0
-    let reportedMissingEditorControl = error == "param_control_not_found"
-    #expect(reportedMissingEditorControl)
-    #expect(restorationFailureWasVisible)
-    #expect(noSliderWrite)
-}
-
-@Test func testTargetRevalidationStateCReportsFailedViewRestore() async throws {
+@Test(arguments: ["switcher_only", "slot_changed", "header_changed"])
+func testLostEditorIdentityPreventsCompensatingViewActions(_ loss: String) async throws {
+    let native = loss == "switcher_only"
     let fixture = LiveFixture(
         controlsViewRowLabel: "Limiter On",
-        viewMenuReadFailsAfterFirstSelection: true,
-        invalidateTargetSlotAfterViewSelection: true
+        controlsViewInitiallySelected: native,
+        viewMenuSelectionSetsUnconfirmedStructure: native,
+        invalidateTargetSlotAfterViewSelection: loss == "slot_changed",
+        mutatePluginHeaderAfterViewSelection: loss == "header_changed",
+        viewSettleDelay: 0
     )
-    let result = await runLive(fixture: fixture, params: controlsBooleanParams())
-
-    let error = try #require(result["error"] as? String)
-    let restorationFailureWasVisible = reportsFailedPluginViewRestoration(result)
-    let noCheckboxPress = fixture.controlsCheckboxPressCount.value == 0
-    let reportedUnresolvedIdentity = error == "window_identity_unresolved"
-    #expect(reportedUnresolvedIdentity)
-    #expect(restorationFailureWasVisible)
-    #expect(noCheckboxPress)
-}
-
-@Test func testPluginIdentityFailureStateCReportsFailedViewRestore() async throws {
-    let fixture = LiveFixture(
-        controlsViewRowLabel: "Limiter On",
-        viewMenuReadFailsAfterFirstSelection: true,
-        mutatePluginHeaderAfterViewSelection: true
-    )
-    let result = await runLive(fixture: fixture, params: controlsBooleanParams())
-
-    let error = try #require(result["error"] as? String)
-    let restorationFailureWasVisible = reportsFailedPluginViewRestoration(result)
-    let noCheckboxPress = fixture.controlsCheckboxPressCount.value == 0
-    let reportedUnresolvedIdentity = error == "window_identity_unresolved"
-    #expect(reportedUnresolvedIdentity)
-    #expect(restorationFailureWasVisible)
-    #expect(noCheckboxPress)
+    let result = await runLive(fixture: fixture, params: native ? thresholdParams() : controlsBooleanParams())
+    #expect(result["state"] as? String == "C")
+    #expect(result["error"] as? String == (native ? "param_control_not_found" : "window_identity_unresolved"))
+    #expect(!(try #require(result["plugin_view_restore_attempted"] as? Bool)))
+    #expect(!(try #require(result["plugin_view_restore_observed"] as? Bool)))
+    #expect(try #require(result["plugin_view_restore_unobserved"] as? Bool))
+    #expect(fixture.editorViewMenuPressCount.value == (native ? 1 : 0))
+    #expect(fixture.controlsViewMenuPressCount.value == (native ? 0 : 1))
+    #expect(fixture.controlsCheckboxPressCount.value == 0)
+    #expect(fixture.sliderWriteCount.value == 0)
+    #expect(fixture.pluginCloseControlPressCount.value == 0)
 }
 
 @Test func testSliderAmbiguityStateCReportsFailedViewRestore() async throws {
@@ -3795,7 +4351,7 @@ func testSliderInverseReceiptUsesIndependentStateNotAttemptStatus(_ state: Strin
 
 // MARK: - State C: slider not found → param_control_not_found
 
-@Test func testMatchingSliderDescriptionWinsOverAnUnrelatedDescriptionReadFailure() async throws {
+@Test func testMatchingSliderDescriptionCannotExcludeAnUnreadableCompetitor() async throws {
     let descriptionStatuses = MutableBox<[Int: AXHelpers.AXStatusError]>([:])
     let fixture = LiveFixture(
         beforeValue: 51,
@@ -3814,13 +4370,10 @@ func testSliderInverseReceiptUsesIndependentStateNotAttemptStatus(_ state: Strin
 
     let result = await runLive(fixture: fixture, params: thresholdParams(value: "60"))
 
-    let state = try #require(result["state"] as? String)
-    let reachedVerifiedWrite = state == "A"
-    let writeWasAttempted = fixture.sliderWriteCount.value == 1
-    let matchingSliderWasWritten = fixture.currentSliderValue == 60
-    #expect(reachedVerifiedWrite)
-    #expect(writeWasAttempted)
-    #expect(matchingSliderWasWritten)
+    #expect(result["state"] as? String == "C")
+    #expect(fixture.sliderWriteCount.value == 0)
+    #expect(fixture.currentSliderValue == 51)
+    #expect(b.attributeValue(unreadableSlider, kAXValueAttribute as String) == nil)
 }
 
 @Test func testUnmatchedSliderDescriptionReadFailureRefusesAsUnknown() async throws {
@@ -4207,39 +4760,30 @@ private final class Counter: @unchecked Sendable {
 
 // MARK: - #726 the operation closes the editor it opened
 
-@Test func testNormalAcquisitionViewRefusalClosesTheEditorItOpened() async {
-    // This is the normal (non-duplicate) acquisition path: the target-slot
-    // press opens an editor, then View selection refuses before any parameter
-    // write. The operation owns that newly observed editor even on State C.
+@Test(arguments: [true, false])
+func testNormalAcquisitionViewRefusalClosesOnlyAStillIdentifiedEditor(_ lostIdentity: Bool) async throws {
+    // A stalled view switch leaves the header intact. A switcher alone
+    // cannot prove which plug-in would receive a second pick or a close.
     let fixture = LiveFixture(
         pluginWindowPresent: false,
         openWindowOnSlotPress: true,
         controlsViewRowLabel: "Limiter On",
-        viewMenuSelectionSetsUnconfirmedStructure: true,
+        viewMenuPressChangesStructure: false,
+        viewMenuSelectionSetsUnconfirmedStructure: lostIdentity,
         viewSettleDelay: 0
     )
-
-    let result = await runLive(
-        fixture: fixture,
-        params: controlsBooleanParams()
-    )
-    // Probe AXWindows directly instead of reusing the writer's plugin-editor
-    // classifier: the cleanup proof must still see an editor if that classifier
-    // is ever changed to omit one.
-    let independentAXProbeFoundNoEditor: Bool
-    if let windows = fixture.builder.attributeValue(
-        fixture.app,
-        kAXWindowsAttribute as String
-    ) as? [AXUIElement] {
-        independentAXProbeFoundNoEditor = windows.count == 1
-    } else {
-        independentAXProbeFoundNoEditor = false
-    }
-    let refusalClosedItsNewEditor = result["state"] as? String == "C"
-        && result["error"] as? String == "plugin_view_not_confirmed"
-        && fixture.pluginCloseControlPressCount.value == 1
-        && independentAXProbeFoundNoEditor
-    #expect(refusalClosedItsNewEditor)
+    let result = await runLive(fixture: fixture, params: controlsBooleanParams())
+    #expect(result["state"] as? String == "C")
+    #expect(result["error"] as? String == "plugin_view_not_confirmed")
+    #expect(fixture.controlsViewMenuPressCount.value == 1)
+    #expect(fixture.editorViewMenuPressCount.value == (lostIdentity ? 0 : 1))
+    #expect(fixture.pluginCloseControlPressCount.value == (lostIdentity ? 0 : 1))
+    #expect(fixture.controlsCheckboxPressCount.value == 0)
+    let windows = try #require(fixture.builder.attributeValue(
+        fixture.app, kAXWindowsAttribute as String
+    ) as? [AXUIElement])
+    let stillPresent = windows.contains { CFEqual($0, fixture.builder.element(1004)) }
+    if lostIdentity { #expect(stillPresent) } else { #expect(!stillPresent) }
 }
 
 @Test func testDuplicateAcquisitionClosesTheEditorItOpened() async throws {
@@ -4417,11 +4961,15 @@ private final class Counter: @unchecked Sendable {
     #expect(!remainingWindows.contains { CFEqual($0, editor) })
 }
 
-@Test func testIssue1417OwnedEditorCleanupRefusesTargetDriftDuringRetrySettlement() async throws {
+@Test(arguments: [1, 2], ["threshold", "limiter_on"])
+func testIssue1417OwnedEditorCleanupRefusesTargetDriftDuringRetrySettlement(
+    _ closedOn: Int, _ param: String
+) async throws {
     let fixture = LiveFixture(
         pluginWindowPresent: false,
         openWindowOnSlotPress: true,
-        pluginCloseControlFailsToClose: true
+        pluginCloseControlFailsToClose: true,
+        controlsViewRowLabel: "Limiter On", controlsViewInitiallySelected: param == "limiter_on"
     )
     let b = fixture.builder
     let arrange = b.element(1001)
@@ -4436,9 +4984,9 @@ private final class Counter: @unchecked Sendable {
            CFEqual(element, fixture.app),
            attribute == kAXWindowsAttribute as String {
             postPressWindowReads.value += 1
-            if postPressWindowReads.value == 2 {
+            if postPressWindowReads.value == closedOn {
                 // The exact owned editor settles closed while the retained
-                // insert identity changes during the existing retry wait.
+                // insert identity changes at the same observation.
                 b.setAttribute(fixture.app, kAXWindowsAttribute as String, [arrange])
                 b.setAttribute(b.element(1306), kAXDescriptionAttribute as String, "Noise Gate")
             }
@@ -4447,7 +4995,7 @@ private final class Counter: @unchecked Sendable {
     })
 
     let result = await AccessibilityChannel.defaultGetParamVerified(
-        params: parameterReadParams(), runtime: runtime
+        params: parameterReadParams(param), runtime: runtime
     )
     let object = try #require(sharedJSONObject(result.message))
     #expect(object["state"] as? String == "C")
@@ -4800,6 +5348,13 @@ private func compressorScalarReadFixture(
     builder.setChildren(rawSlider, [indicator])
     builder.setChildren(builder.element(100_905), [builder.element(100_907), displayGroup, rawSlider])
     return fixture
+}
+
+private func expectNoScalarActions(_ fixture: LiveFixture) {
+    let builder = fixture.builder
+    let controls = [299_601, 299_602, 299_604, 299_610, 299_624, 100_908].map { builder.elementID(builder.element($0)) }
+    let actions = fixture.axActions.value.filter { controls.contains($0.element) }
+    #expect(actions.isEmpty)
 }
 
 private func compressorPopupReadFixture(
@@ -6222,6 +6777,73 @@ func testIssue1396GainEditorDescriptionFailureStillReadsAndRestoresOwnedView(_ a
         b.attributeValue(fixture.app, kAXWindowsAttribute as String) as? [AXUIElement]
     )
     #expect(remainingWindows.contains { CFEqual($0, replacement) })
+}
+
+@Test func testIssue862AmbiguousRefreshCannotTransferAnOwnedEditor() async throws {
+    let fixture = LiveFixture(
+        pluginWindowPresent: false, openWindowOnSlotPress: true,
+        pluginWindowReplacementAfterRestoration: .duplicate,
+        controlsViewRowLabel: "Limiter On", viewSettleDelay: 0.15
+    )
+    let b = fixture.builder
+    let arrange = b.element(1001)
+    b.setAttribute(arrange, kAXDocumentAttribute as String, URL(fileURLWithPath: expectedPath).absoluteString)
+    let reads = MutableBox(0)
+    let runtime = parameterReadRuntime(fixture, attributeRead: { element, attribute in
+        guard fixture.editorViewMenuPressCount.value > 0,
+              CFEqual(element, fixture.app), attribute == kAXWindowsAttribute as String else { return nil }
+        reads.value += 1
+        // The detached original is still Controls-shaped. Only the caller's
+        // editor survives the first ambiguous confirmation observation.
+        if reads.value == 2 {
+            b.setAttribute(fixture.app, attribute, [arrange, b.element(100_916)])
+        }
+        return nil
+    })
+    let result = await AccessibilityChannel.defaultGetHostParameterManifest(params: stockEditorRequest(), runtime: runtime)
+    let object = try #require(sharedJSONObject(result.message))
+    #expect(reads.value >= 2)
+    #expect(fixture.editorViewMenuPressCount.value == 1)
+    #expect(object["state"] as? String == "C")
+    #expect(object["row_observations"] == nil)
+    #expect(fixture.pluginCloseControlPressCount.value == 0)
+    let remaining = try #require(b.attributeValue(fixture.app, kAXWindowsAttribute as String) as? [AXUIElement])
+    #expect(remaining.contains { CFEqual($0, b.element(100_916)) })
+}
+
+@Test func testIssue862RestorationCannotBeConfirmedByAnotherEditorsView() async throws {
+    // Replay an Editor-shaped lookalike at each census after the switch
+    // to Controls. No transient view may stand in for the original editor.
+    func read(substitution: Int?) async throws -> Int {
+        let fixture = LiveFixture(controlsViewRowLabel: "Limiter On", viewSettleDelay: 0)
+        let b = fixture.builder
+        let arrange = b.element(1001)
+        b.setAttribute(arrange, kAXDocumentAttribute as String, URL(fileURLWithPath: expectedPath).absoluteString)
+        let reads = MutableBox(0)
+        let runtime = parameterReadRuntime(fixture, attributeRead: { element, attribute in
+            guard fixture.controlsViewMenuPressCount.value > 0, fixture.editorViewMenuPressCount.value == 0,
+                  CFEqual(element, fixture.app), attribute == kAXWindowsAttribute as String else { return nil }
+            reads.value += 1
+            if substitution == reads.value {
+                return .success([arrange, b.element(100_916)] as NSArray)
+            }
+            return nil
+        })
+        let result = await AccessibilityChannel.defaultGetHostParameterManifest(params: stockEditorRequest(), runtime: runtime)
+        let object = try #require(sharedJSONObject(result.message))
+        if let substitution { #expect(reads.value >= substitution) }
+        else { #expect(object["state"] as? String == "A") }
+        if object["state"] as? String == "A" || object["plugin_view_restore_observed"] as? Bool == true {
+            #expect(fixture.editorViewMenuPressCount.value == 1)
+        }
+        #expect(fixture.pluginCloseControlPressCount.value == 0)
+        return reads.value
+    }
+    let count = try await read(substitution: nil)
+    try #require(count > 1)
+    for substitution in 1...count {
+        _ = try await read(substitution: substitution)
+    }
 }
 
 @Test func testOwnedReadCleanupNeverFollowsASecondReplacementDuringViewConfirmation() async throws {

@@ -946,7 +946,8 @@ private func makeSlotPopupInsertFixture(
     includeOtherMixerWindow: Bool = false,
     failBindingReadOnceAfterSelection: Bool = false,
     postOpenerDrift: PostOpenerDrift? = nil,
-    late1417Editor: Late1417Editor? = nil
+    late1417Editor: Late1417Editor? = nil,
+    unreadableSiblingAfterMount: Bool = false
 ) -> SlotPopupInsertFixture {
     let b = FakeAXRuntimeBuilder()
     let app = b.element(9000)
@@ -1188,6 +1189,7 @@ private func makeSlotPopupInsertFixture(
     let pickedAt = MutableBox<Date?>(nil)
     let lateMounted = MutableBox(false)
     let editorClosePresses = MutableBox(0)
+    let classifyingMountedSlots = MutableBox(false)
     let bindingReadFailure = SelectionBindingReadFailure()
     let popupOpened = SlotPopupOpenedState()
     if popupInitiallyVisible { popupOpened.markOpened() }
@@ -1200,6 +1202,10 @@ private func makeSlotPopupInsertFixture(
                 mountGain()
                 openEditor()
             }
+            if unreadableSiblingAfterMount, CFEqual(element, slot), attribute == kAXDescriptionAttribute as String,
+               b.attributeValue(slot, attribute) as? String == "Gain" {
+                classifyingMountedSlots.value = true
+            }
             if postOpenerDrift == .nameReadFailure, popupOpened.isOpened,
                CFEqual(element, stripName), attribute == kAXValueAttribute as String {
                 return .failure(AXHelpers.AXStatusError(raw: AXError.cannotComplete.rawValue))
@@ -1207,6 +1213,18 @@ private func makeSlotPopupInsertFixture(
             if failBindingReadOnceAfterSelection,
                CFEqual(element, stripName), attribute == kAXValueAttribute as String,
                bindingReadFailure.consume() {
+                return .failure(AXHelpers.AXStatusError(raw: AXError.cannotComplete.rawValue))
+            }
+            return nil
+        },
+        childrenHandler: { element in
+            // The optional reader flattens the failed read to an empty group.
+            unreadableSiblingAfterMount && CFEqual(element, b.element(9083)) ? [] : nil
+        },
+        childrenResultHandler: { element in
+            // Fail slot classification, not the separate Track Headers walk over the window.
+            if CFEqual(element, strip) { classifyingMountedSlots.value = false }
+            if classifyingMountedSlots.value, CFEqual(element, b.element(9083)) {
                 return .failure(AXHelpers.AXStatusError(raw: AXError.cannotComplete.rawValue))
             }
             return nil
@@ -1682,6 +1700,88 @@ private func testPlugin1108TerminalGuardReportsOnlyItsObservedSlotFacts(_ drift:
     let lateObserved = try #require(trace["late_mount_poll_observed"] as? Bool)
     #expect(lateObserved)
     #expect(fixture.editorClosePresses.value == 1)
+}
+
+@Test(arguments: ["strip", "opaque", "instance", "unreadable"], ["legacy", "immediate", "late"])
+func testIssue862AmbiguousStripCannotAuthorizePostInsertCleanup(_ collision: String, _ route: String) async throws {
+    let fixture = makeSlotPopupInsertFixture(
+        leafPickResult: true, mountGainOnLeafPick: route == "immediate",
+        late1417Editor: route == "late" ? .mountsLateWithItsEditor : .foreignEditorWithoutMount,
+        unreadableSiblingAfterMount: collision == "unreadable"
+    )
+    let b = fixture.builder
+    let strip = b.element(9005)
+    b.setAttribute(strip, kAXDescriptionAttribute as String, "Track 1")
+    if collision == "strip" || collision == "opaque" {
+        let sibling = b.element(9080)
+        let label = b.element(9081)
+        b.setRole(sibling, kAXLayoutItemRole as String)
+        b.setAttribute(sibling, kAXDescriptionAttribute as String, collision == "opaque" ? "1008 40 1" : " Track 1 ")
+        b.setRole(label, kAXTextFieldRole as String)
+        b.setAttribute(label, kAXDescriptionAttribute as String, "이름")
+        b.setAttribute(label, kAXValueAttribute as String, " Track 1 ")
+        b.setChildren(sibling, [label, addOccupiedSlot(b, 9082, name: "Gain")])
+        b.setChildren(b.element(9004), [strip, sibling])
+    } else {
+        let second = addOccupiedSlot(b, 9083, name: "Gain")
+        b.setAttribute(second, kAXPositionAttribute as String, axPoint(400, 320))
+        b.setAttribute(second, kAXSizeAttribute as String, axSize(70, 18))
+        b.setChildren(strip, [b.element(9050), b.element(9006), second])
+    }
+
+    let receipt: [String: Any]
+    if route == "legacy" {
+        let result = await AccessibilityChannel.defaultInsertPlugin(
+            params: ["track": "0", "slot": "0", "plugin": "Gain"], runtime: fixture.runtime,
+            selectPlugin: { _, app, _, _ in
+                fixture.slotOccupier.occupy()
+                b.setAttribute(b.element(9006), kAXDescriptionAttribute as String, "Gain")
+                b.setAttribute(app, kAXWindowsAttribute as String, [b.element(9001), b.element(9070)])
+                return .selected(.pressed(leaf: "Stereo"))
+            }
+        )
+        #expect(result.isSuccess)
+        receipt = try #require(sharedJSONObject(result.message))
+    } else {
+        let result = await run425Insert(fixture: fixture, slotOpenActions: [slotPopupOpenCustomAction])
+        #expect(result["state"] as? String == "A")
+        receipt = try #require(result["select_trace"] as? [String: Any])
+    }
+    #expect(fixture.editorClosePresses.value == 0)
+    #expect(!(try #require(receipt["post_insert_editor_cleanup_observed"] as? Bool)))
+    let attempted = receipt["post_insert_focus_restore_attempted"] as? Bool ?? false
+    #expect(!attempted)
+}
+
+@Test(arguments: [false, true])
+func testIssue862LegacyCleanupUsesNameFieldAndRecognizesChannelEQAlias(_ hasAlias: Bool) async throws {
+    let fixture = makeSlotPopupInsertFixture()
+    let b = fixture.builder
+    let strip = b.element(9005)
+    b.setAttribute(strip, kAXDescriptionAttribute as String, "1008 40 1")
+    if hasAlias {
+        let other = addOccupiedSlot(b, 9083, name: "ChannelEQ")
+        b.setAttribute(other, kAXPositionAttribute as String, axPoint(400, 320))
+        b.setAttribute(other, kAXSizeAttribute as String, axSize(70, 18))
+        b.setChildren(strip, [b.element(9050), b.element(9006), other])
+    }
+    let result = await AccessibilityChannel.defaultInsertPlugin(
+        params: ["track": "0", "slot": "0", "plugin": "Channel EQ"], runtime: fixture.runtime,
+        selectPlugin: { _, app, _, _ in
+            fixture.slotOccupier.occupy()
+            b.setAttribute(b.element(9006), kAXDescriptionAttribute as String, "Channel EQ")
+            b.setAttribute(b.element(9073), kAXValueAttribute as String, "Channel EQ")
+            b.setAttribute(app, kAXWindowsAttribute as String, [b.element(9001), b.element(9070)])
+            return .selected(.pressed(leaf: "Stereo"))
+        }
+    )
+    let receipt = try #require(sharedJSONObject(result.message))
+    #expect(receipt["state"] as? String == "A")
+    #expect(fixture.editorClosePresses.value == (hasAlias ? 0 : 1))
+    if hasAlias {
+        #expect(!(try #require(receipt["post_insert_editor_cleanup_observed"] as? Bool)))
+        #expect(receipt["post_insert_focus_restore_attempted"] == nil)
+    }
 }
 
 @Test func testPlugin1417TimeoutWithoutAMountClosesNoEditorAndReportsIt() async throws {
