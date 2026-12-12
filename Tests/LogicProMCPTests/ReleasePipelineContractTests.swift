@@ -148,7 +148,7 @@ import Testing
     #expect(wrapper.contains("readonly API_CALL_DEADLINE_SECONDS=600"))
     #expect(!wrapper.contains("API_SOCKET_TIMEOUT_SECONDS:-"))
     #expect(!wrapper.contains("API_CALL_DEADLINE_SECONDS:-"))
-    #expect(wrapper.contains("printf '%s\\n' \"$status_token\" | python3 -c"))
+    #expect(wrapper.contains("printf '%s\\n' \"$status_token\" | python3 -I -c"))
     #expect(!wrapper.contains("GH_TOKEN=\"$status_token\""))
     #expect(!wrapper.contains("trusted_gh"))
     #expect(wrapper.contains("class StripCrossOriginAuthorization"))

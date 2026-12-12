@@ -625,7 +625,7 @@ class RequiredVerificationWorkflow(unittest.TestCase):
         resolver = wrapper[wrapper.index("lookup_fork_pull_request() {"):
                            wrapper.index('trusted_api GET "repos/$REPO/actions/runs/$RUN_ID" > "$work/run.json"')]
         tail = wrapper[wrapper.index('trusted_api GET "repos/$REPO/actions/runs/$RUN_ID/artifacts?per_page=100" \\\n  > "$work/artifacts-success.json"'):]
-        tail = tail[:tail.index("succeeded=1\n")]
+        tail = tail[:tail.index("trap - EXIT INT TERM")]
         with tempfile.TemporaryDirectory() as tmp:
             repo = pathlib.Path(tmp, "repo")
             repo.mkdir()
@@ -663,7 +663,7 @@ class RequiredVerificationWorkflow(unittest.TestCase):
             (work / "artifact.json").write_text('{"id": 1}\n')
             harness = f"""set -euo pipefail
 SHA={merge} RUN_ID=7 REPO=o/r CANDIDATE_ROOT={repo} work={work}
-run_attempt=2 artifact_attempt=2 receipt=receipt run_ended=0 CANCEL_AT={cancel_at or "none"}
+run_attempt=2 artifact_attempt=2 receipt=receipt target_url=target run_ended=0 reuse_only=0 succeeded=0 CANCEL_AT={cancel_at or "none"}
 trusted_api() {{
   echo "$2" >> "$work/calls"
   case "$2" in
@@ -679,7 +679,9 @@ trusted_api() {{
 fetch_run_jobs() {{ :; }}
 select_artifact_attempt() {{ echo 2; }}
 validate_artifacts() {{ echo '{{"id": 1}}' > "$3"; }}
-post_status() {{ echo "$1" >> "$work/posts"; }}
+post_status() {{ echo "$1" >> "$work/posts"; echo '{{}}' > "$work/status-ack.json"; }}
+proof() {{ return 1; }}
+success_already_published() {{ :; }}
 {function}
 {tail}
 echo REACHED_THE_END_OF_THE_TAIL
@@ -1087,7 +1089,7 @@ echo REACHED_THE_END_OF_THE_TAIL
 
     def test_native_producer_selects_the_same_attempt_as_the_consumer(self):
         wrapper = read("Scripts/ci-native-qualify.sh")
-        match = re.search(r'select_artifact_attempt\(\) \{\n  python3 - .*?<<\'PY\'\n(.*?)\nPY\n', wrapper, re.S)
+        match = re.search(r'select_artifact_attempt\(\) \{\n  python3 -I - .*?<<\'PY\'\n(.*?)\nPY\n', wrapper, re.S)
         self.assertTrue(match, "producer attempt selector not found")
 
         def select(current, *jobs):

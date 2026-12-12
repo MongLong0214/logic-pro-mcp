@@ -855,6 +855,8 @@ def native(ctx, run_id, merged):
             code, output = run_native(ctx, merged, run_id, trusted, candidate)
             if code == 0:
                 return
+            if code == 79:
+                raise Stop("failed", "native status delivery uncertain; check this attempt before retrying")
             cause = classify_native(output)
             if cause is None:
                 raise Stop("failed", f"native failed (exit {code}) and it is not an environmental cause; not retried")

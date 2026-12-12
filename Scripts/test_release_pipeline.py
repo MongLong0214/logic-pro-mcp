@@ -615,6 +615,13 @@ class LandTests(unittest.TestCase):
         self.assertIn("update-branch-failed", caught.exception.detail)
         self.assertEqual((world.native_calls, world.merges()), ([], []))
 
+    def test_ambiguous_native_publication_never_retries_over_a_possible_success(self):
+        world = World(self, [(79, "HTTP Error 502: Bad Gateway"), (0, "overwrote the first status")])
+        with self.assertRaises(P.Stop) as caught:
+            P.land(ctx(), 7)
+        self.assertIn("delivery uncertain", caught.exception.detail)
+        self.assertEqual((len(world.native_calls), world.merges()), (1, []))
+
     def test_a_native_test_failure_is_never_retried(self):
         world = World(self, [(1, "✘ Test thing() recorded an issue\n✘ Test run with 3 tests failed after 2 seconds")])
         with self.assertRaises(P.Stop) as caught:
