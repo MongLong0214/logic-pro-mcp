@@ -2918,7 +2918,7 @@ extension AccessibilityChannel {
                 extras: ["operation": operation, "write_attempted": false]))
         }
         let contextIsCurrent: () -> Bool = {
-            if PluginsDispatcher.sagaLease != nil, !pluginRollbackOperationIsCurrent() { return false }
+            if PluginsDispatcher.sagaLease != nil, !pluginOperationIsCurrent() { return false }
             guard !Task.isCancelled, !AXLogicProElements.dialogPresent(runtime: runtime),
                   case .found(let currentWindow) = AXLogicProElements.arrangeWindowVerifiedRead(runtime: runtime),
                   CFEqual(currentWindow, projectWindow),
@@ -3186,7 +3186,8 @@ extension AccessibilityChannel {
         // then confirm the target header reads back as selected (a write that the
         // AX API accepted vacuously must not be trusted — v3.0.9 lesson).
         if !access.isRead {
-        guard AXLogicProElements.selectTrackViaAX(at: track, runtime: runtime) else {
+        guard AXLogicProElements.selectTrackViaAX(at: track, runtime: runtime, heldHeader: target.header,
+                permittingWrite: pluginOperationIsCurrent) else {
             return .error(trackSelectionFailedStateC(operation, identity, "AX track selection write failed for track \(track)"))
         }
         guard await verifiedTrackSelected(track: track, runtime: runtime) else {
@@ -3316,12 +3317,13 @@ extension AccessibilityChannel {
             )
         }
         func acquisitionAllowed() -> Bool {
+            guard pluginOperationIsCurrent() else { return false }
             guard let contextIsCurrent = access.readContextIsCurrent else { return true }
             guard !readContextEnded, contextIsCurrent(), retainedTargetIsCurrent() else {
                 readContextEnded = true
                 return false
             }
-            return true
+            return pluginOperationIsCurrent()
         }
         func validateEditorAbsence(_: AXUIElement) -> Bool {
             guard let contextIsCurrent = access.readContextIsCurrent else { return true }
@@ -3334,17 +3336,30 @@ extension AccessibilityChannel {
             }
             return true
         }
-        func beginSlotPress() -> Bool {
-            guard acquisitionAllowed(),
+        // Remember every handle before each candidate action, including
+        // temporarily unclassified windows and windows seen before a retry.
+        var priorWindows = AXHelpers.ElementIdentitySet()
+        func recordWindows(_ windows: [AXUIElement]) {
+            for window in windows { priorWindows.insert(window) }
+        }
+        func isNewWindow(_ window: AXUIElement) -> Bool { !priorWindows.contains(window) }
+        func beginSlotPress(_ button: SlotOpenControl?) -> Bool {
+            var sawWindowList = false
+            guard acquisitionAllowed(), retainedTargetIsCurrent(),
                   case .none = AXLogicProElements.pluginWindowMatch(
                     forTrackName: trackName, matchingPluginID: pluginID,
                     matchingObservedPluginName: matchesTargetBoundObservedPluginName ? pluginID : nil,
-                    matchingSliderDescription: nil, requiringMatchingSlider: false, runtime: runtime
-                  ),
+                    matchingSliderDescription: nil, requiringMatchingSlider: false,
+                    observingWindows: { windows in
+                        recordWindows(windows)
+                        sawWindowList = windows.contains { CFEqual($0, target.window) }
+                    }, runtime: runtime
+                  ), sawWindowList,
                   insertBindingIsStable(
                     strip: target.strip, insert: insert, pluginID: pluginID, originalSlots: slots,
-                    matchingObservedPluginName: matchesTargetBoundObservedPluginName, runtime: runtime.ax
-                  ) else { return false }
+                    matchingObservedPluginName: matchesTargetBoundObservedPluginName,
+                    opening: button, runtime: runtime.ax
+                  ), pluginOperationIsCurrent() else { return false }
             acquisitionActionAttempted = true
             return true
         }
@@ -3371,7 +3386,7 @@ extension AccessibilityChannel {
         // 2026-12-12). A retitled or replaced window is never closed.
         func ownedEditorCloseAllowed(_ window: AXUIElement) -> Bool {
             if editorCloseAllowed(window) { return true }
-            guard access.isRead, !restorationWindowLost, pluginRollbackOperationIsCurrent(),
+            guard access.isRead, !restorationWindowLost, pluginOperationIsCurrent(),
                   custodyConfirmedOwnedWindows.contains(where: { CFEqual($0, window) }),
                   case .success(let editors) = AXLogicProElements.matchingPluginEditorWindows(
                     forTrackName: trackName,
@@ -3430,8 +3445,8 @@ extension AccessibilityChannel {
         }
 
         func appendOwnedEditorCleanup(to extras: inout [String: Any]) {
+            extras["opener_action_attempted"] = acquisitionActionAttempted
             if access.isRead {
-                extras["opener_action_attempted"] = acquisitionActionAttempted
                 extras["editor_closed"] = false
                 if constructedWindowsNeedingCleanup.isEmpty, acquisitionActionAttempted, readContextEnded {
                     extras["editor_cleanup_unobserved"] = true
@@ -3535,7 +3550,7 @@ extension AccessibilityChannel {
                 forTrackName: trackName,
                 matchingPluginID: pluginID,
                 matchingObservedPluginName: matchesTargetBoundObservedPluginName ? pluginID : nil,
-                requireUnambiguousCensus: true, runtime: runtime
+                requireUnambiguousCensus: true, observingWindows: recordWindows, runtime: runtime
             ) {
             case let .success(observed):
                 matchingEditorsBeforePress = observed
@@ -3562,7 +3577,7 @@ extension AccessibilityChannel {
             guard let targetOpenControl = rankedPluginSlotOpenControls(
                 in: slots[insert].element,
                 runtime: runtime.ax
-            ).first(where: { $0.rank == 0 })?.element else {
+            ).first(where: { $0.rank == 0 }) else {
                 return .error(windowOpenFailedStateC(
                     operation,
                     identity,
@@ -3584,23 +3599,11 @@ extension AccessibilityChannel {
             // human or other automation opening the same-track sibling between
             // the snapshot and poll remains unprovable; the one-new-window rule
             // makes that uncertainty refuse rather than reuse an old editor.
-            let pluginEditorWindowsBeforePress: [AXUIElement]
-            switch AXLogicProElements.pluginEditorWindows(runtime: runtime) {
-            case let .success(observed):
-                pluginEditorWindowsBeforePress = observed
-            case let .failure(error):
-                return .error(pluginWindowReadFailureStateC(
-                    operation,
-                    identity,
-                    error,
-                    phase: "the complete editor census before target-slot AXPress"
-                ))
-            }
-            guard beginSlotPress() else {
+            guard beginSlotPress(targetOpenControl) else {
                 return .error(windowIdentityUnresolvedStateC(operation, identity,
                     "the target insert or empty editor census changed before the duplicate-instance press"))
             }
-            _ = pressElement(targetOpenControl, runtime: runtime.ax)
+            _ = pressElement(targetOpenControl.element, runtime: runtime.ax)
             let matchingEditorsAfterPress: [AXUIElement]
             switch await pollMatchingPluginEditorWindows(
                 trackName: trackName,
@@ -3620,20 +3623,15 @@ extension AccessibilityChannel {
                     "editor_cleanup_unobserved": true,
                     "editor_close_attempted": false,
                     "editor_close_observed": false,
-                    "opener_action_attempted": true,
                 ]
                 if case let .success(after) = AXLogicProElements.pluginEditorWindows(runtime: runtime) {
-                    diagnostics["newly_observed_editor_count"] = after.filter { candidate in
-                        !pluginEditorWindowsBeforePress.contains { CFEqual($0, candidate) }
-                    }.count
+                    diagnostics["newly_observed_editor_count"] = after.filter(isNewWindow).count
                 }
                 return .error(windowIdentityUnresolvedStateC(operation, identity,
                     "the duplicate-editor post-press census could not establish unambiguous ownership",
                     diagnostics: diagnostics))
             }
-            let newlyObservedMatchingEditors = matchingEditorsAfterPress.filter { candidate in
-                !pluginEditorWindowsBeforePress.contains { CFEqual($0, candidate) }
-            }
+            let newlyObservedMatchingEditors = matchingEditorsAfterPress.filter(isNewWindow)
             // A target press may have restored a hidden sibling as well. These
             // are newly observed during this operation's acquisition window;
             // install best-effort cleanup before any mismatch return can leave
@@ -3685,7 +3683,7 @@ extension AccessibilityChannel {
             matchingObservedPluginName: matchesTargetBoundObservedPluginName ? pluginID : nil,
             matchingSliderDescription: axDescription,
             requiringMatchingSlider: requiringWindowSlider,
-            runtime: runtime
+            observingWindows: constructedWindow == nil ? recordWindows : nil, runtime: runtime
         )
         switch preAcquisitionWindowMatch {
         case let .unreadable(error):
@@ -3701,7 +3699,6 @@ extension AccessibilityChannel {
                 axDescription: axDescription,
                 runtime: runtime
             )
-            diagnostics["opener_action_attempted"] = false
             diagnostics.merge(pluginPopupMenuCleanupDiagnostics(pluginPopupMenuCleaner(runtime))) { _, new in new }
             return .error(windowIdentityUnresolvedStateC(
                 operation,
@@ -3718,27 +3715,6 @@ extension AccessibilityChannel {
             ))
         case .none, .unique:
             break
-        }
-        // A reused editor belongs to the caller, so the cleanup defer may only
-        // own an editor that was absent from this complete pre-open census.
-        // Take the snapshot before the normal opener can press its target slot;
-        // this covers every later refusal, including a View-session refusal
-        // immediately after a successful acquisition.
-        let pluginEditorWindowsBeforeNormalAcquisition: [AXUIElement]?
-        if constructedWindow == nil, case .none = preAcquisitionWindowMatch {
-            switch AXLogicProElements.pluginEditorWindows(runtime: runtime) {
-            case let .success(observed):
-                pluginEditorWindowsBeforeNormalAcquisition = observed
-            case let .failure(error):
-                return .error(pluginWindowReadFailureStateC(
-                    operation,
-                    identity,
-                    error,
-                    phase: "the complete editor census before normal target-slot acquisition"
-                ))
-            }
-        } else {
-            pluginEditorWindowsBeforeNormalAcquisition = nil
         }
         // A window first seen before a retry belongs to the caller. Only
         // the successful poll of a specific press can hand us a new editor.
@@ -3779,14 +3755,13 @@ extension AccessibilityChannel {
             // The opener can observe the exact new editor and then refuse its
             // frontness. That refusal must not discard custody of a window this
             // read created. Never close a pre-existing or ambiguously new editor.
-            if let openedByPress,
-               let before = pluginEditorWindowsBeforeNormalAcquisition,
+            if let openedByPress, isNewWindow(openedByPress),
                case let .success(editors) = AXLogicProElements.matchingPluginEditorWindows(
                     forTrackName: trackName,
                     matchingPluginID: pluginID,
                     matchingObservedPluginName: matchesTargetBoundObservedPluginName ? pluginID : nil,
                     runtime: runtime) {
-                let created = editors.filter { candidate in !before.contains { CFEqual($0, candidate) } }
+                let created = editors.filter(isNewWindow)
                 if created.count == 1, CFEqual(openedByPress, created[0]) {
                     constructedWindowsNeedingCleanup = created
                     // A window first seen after context loss is never ours.
@@ -3844,12 +3819,11 @@ extension AccessibilityChannel {
                     phase: "the plugin-window acquisition retry census"
                 ))
             case .ambiguous:
-                var diagnostics = pluginWindowAcquisitionDiagnostics(
+                let diagnostics = pluginWindowAcquisitionDiagnostics(
                     trackName: trackName,
                     axDescription: axDescription,
                     runtime: runtime
                 )
-                diagnostics["opener_action_attempted"] = true
                 return .error(windowIdentityUnresolvedStateC(
                     operation,
                     identity,
@@ -3877,9 +3851,11 @@ extension AccessibilityChannel {
             ))
         }
         let window = opened.element
-        if let beforeNormalAcquisition = pluginEditorWindowsBeforeNormalAcquisition,
-           let openedByPress, CFEqual(openedByPress, window),
-           !beforeNormalAcquisition.contains(where: { CFEqual($0, window) }) {
+        if let openedByPress {
+            guard CFEqual(openedByPress, window), isNewWindow(window) else {
+                return .error(windowIdentityUnresolvedStateC(operation, identity,
+                    "the window observed after the slot press was already present"))
+            }
             // Register the acquired editor before popup or view setup can refuse.
             constructedWindowsNeedingCleanup = [window]
             if acquisitionAllowed() { custodyConfirmedOwnedWindows = [window] }
@@ -3920,16 +3896,15 @@ extension AccessibilityChannel {
                 runtime: runtime
             ) {
             case let .success(editors) where editors.count == 1:
-                if !restoringView || restorationPickIssued || CFEqual(window, editors[0]) {
+                if CFEqual(window, editors[0]) ||
+                    (restoringView && restorationPickIssued && isNewWindow(editors[0])) {
                     return editors[0]
                 }
             case .success, .failure:
                 break
             }
-            if restoringView {
-                restorationWindowLost = true
-                if access.isRead { readContextEnded = true } else { writeEditorLost = true }
-            }
+            if restoringView { restorationWindowLost = true }
+            if access.isRead { readContextEnded = true } else { writeEditorLost = true }
             return nil
         }
         let viewSession: ControlsViewBooleanParameterWriter.ViewSession
@@ -3943,12 +3918,12 @@ extension AccessibilityChannel {
                     forTrackName: trackName,
                     matchingPluginID: pluginID,
                     matchingObservedPluginName: matchesTargetBoundObservedPluginName ? pluginID : nil,
-                    runtime: runtime),
+                    observingWindows: restorationPickIssued ? nil : recordWindows, runtime: runtime),
                   editors.count == 1, CFEqual(editors[0], window) else {
                 if access.isRead { readContextEnded = true } else { writeEditorLost = true }
                 return false
             }
-            return true
+            return pluginOperationIsCurrent()
         }
         func readViewIsBound(_ view: ControlsViewBooleanParameterWriter.PluginWindowView) -> Bool {
             guard viewChangesAllowed() else { return false }
@@ -4060,9 +4035,9 @@ extension AccessibilityChannel {
                         guard access.isRead,
                               constructedWindowsNeedingCleanup.count == 1,
                               let original = constructedWindowsNeedingCleanup.first,
-                              currentAppWindows()?.contains(where: { CFEqual($0, original) }) == true else {
-                            return
-                        }
+                              let before = currentAppWindows(),
+                              before.contains(where: { CFEqual($0, original) }) else { return }
+                        recordWindows(before)
                         originalAtPick = original
                     case .didPick:
                         restorationPickIssued = true
@@ -4077,7 +4052,7 @@ extension AccessibilityChannel {
                         }
                     case let .didConfirm(confirmedWindow):
                         guard !restorationWindowLost, let original = originalAtPick,
-                              !confirmationWindowIdentityChanged,
+                              !confirmationWindowIdentityChanged, isNewWindow(confirmedWindow.element),
                               let firstReplacementObservedDuringConfirmation,
                               CFEqual(firstReplacementObservedDuringConfirmation, confirmedWindow.element),
                               let after = currentAppWindows(),
@@ -4385,27 +4360,19 @@ extension AccessibilityChannel {
                            projectPath: referenceParams["project_expected_path"] ?? "", observed: .bool(state)) {
                         return false
                     }
-                    guard pluginRollbackOperationIsCurrent(),
-                        case .success(.some(let latest)) = AXValueExtractors.extractButtonStateResult(
-                            checkbox, runtime: runtime.ax
-                        ), latest == state,
-                        targetPluginIdentityIsStable(target: target, insert: insert, pluginID: pluginID,
-                            originalSlots: slots,
-                            matchingObservedPluginName: matchesTargetBoundObservedPluginName,
-                            runtime: runtime),
-                        controlsViewAcquiredPluginWindowFailureStateC(acquiredWindow: window, operation: operation,
-                            identity: identity, pluginID: pluginID, trackName: trackName,
-                            matchingObservedPluginName: matchesTargetBoundObservedPluginName,
-                            runtime: runtime) == nil,
-                        case .found(.checkBox(let current)) = ControlsViewBooleanParameterWriter.locate(
-                            label: controlsViewRowLabel, in: window, runtime: runtime.ax), CFEqual(current, checkbox),
-                        case .success(.some(let confirmed)) = AXValueExtractors.extractButtonStateResult(
-                            checkbox, runtime: runtime.ax
-                        ), confirmed == state, viewChangesAllowed() else {
+                    guard pluginOperationIsCurrent(),
+                          AXValueExtractors.extractButtonState(checkbox, runtime: runtime.ax) == state,
+                          viewChangesAllowed(),
+                          case .found(.checkBox(let current)) = ControlsViewBooleanParameterWriter.locate(
+                            label: controlsViewRowLabel, in: window, runtime: runtime.ax),
+                          CFEqual(current, checkbox),
+                          let raw = pluginControlSample(checkbox, checking: kAXRoleAttribute as String,
+                            runtime: runtime.ax, matches: { $0 == kAXCheckBoxRole as String }),
+                          AXValueExtractors.buttonState(from: raw) == state else {
                         writeEditorLost = true
                         return false
                     }
-                    return pluginRollbackOperationIsCurrent()
+                    return true
                 }
             )
         }
@@ -4435,7 +4402,7 @@ extension AccessibilityChannel {
                     "param": paramAlias,
                     "slider_description_read_failure": error.diagnosticLabel,
                     "what_was_attempted": "locate the '\(axDescription)' AXSlider in the plugin window",
-                    "what_was_observed": "no slider with that AX description was observed, and another slider's AXDescription read failed (AX status \(error.diagnosticLabel)); the control was not treated as absent",
+                    "what_was_observed": "a unique match could not be established because a slider's AXDescription read failed (AX status \(error.diagnosticLabel)); the control was not treated as absent",
                     "safe_to_retry": false,
                     "write_attempted": false,
                 ]
@@ -4597,8 +4564,8 @@ extension AccessibilityChannel {
             ))
         }
 
-        func rollbackTargetIsCurrent() -> Bool {
-            guard pluginRollbackOperationIsCurrent(),
+        func sliderTargetIsCurrent() -> Bool {
+            guard pluginOperationIsCurrent(),
                   targetPluginIdentityIsStable(target: target, insert: insert, pluginID: pluginID,
                     originalSlots: slots,
                     matchingObservedPluginName: matchesTargetBoundObservedPluginName,
@@ -4609,26 +4576,29 @@ extension AccessibilityChannel {
                   case .unique(let current) = AXLogicProElements.pluginWindowSliderResolution(
                     in: window, axDescription: axDescription, runtime: runtime.ax),
                   CFEqual(current, slider) else { return false }
-            return pluginRollbackOperationIsCurrent()
+            return pluginOperationIsCurrent()
         }
 
-        // Identity reads can outlive the numeric before-read even while every
-        // original CF survives. A later user value is not this write's baseline.
+        // Identity traversal can itself outlive the previous equality
+        // check. Conclude it with one native read of both properties of
+        // this receiver. Separate final reads would reopen the same gap.
+        func heldSliderValue() -> Double? {
+            guard pluginOperationIsCurrent(),
+                  let initial = AXValueExtractors.extractSliderValue(slider, runtime: runtime.ax),
+                  initial.isFinite, sliderTargetIsCurrent(),
+                  let raw = pluginControlSample(slider, checking: kAXDescriptionAttribute as String,
+                    runtime: runtime.ax, matches: { label in
+                        label.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(
+                            axDescription.trimmingCharacters(in: .whitespacesAndNewlines)) == .orderedSame
+                    }),
+                  let current = finiteNumericValue(raw), current == initial else { return nil }
+            return current
+        }
         func beforeValueIsCurrent() -> Bool {
-            guard rollbackTargetIsCurrent(),
-                  let current = AXValueExtractors.extractSliderValue(slider, runtime: runtime.ax),
-                  current.isFinite, current == before else { return false }
             if let expected = PluginSagaExpectedBefore.current,
                !expected.matches(track: track, insert: insert, pluginID: pluginID, param: paramKey,
-                    projectPath: referenceParams["project_expected_path"] ?? "", observed: .double(current)) { return false }
-            return sliderStillHasValue(current)
-        }
-        // Looking up the control can itself outlive the approved value. Sample
-        // it again after lookup, then check the slot and header for retargeting.
-        func sliderStillHasValue(_ value: Double) -> Bool {
-            rollbackTargetIsCurrent()
-                && AXValueExtractors.extractSliderValue(slider, runtime: runtime.ax) == value
-                && viewChangesAllowed() && pluginRollbackOperationIsCurrent()
+                    projectPath: referenceParams["project_expected_path"] ?? "", observed: .double(before)) { return false }
+            return heldSliderValue() == before
         }
         func beforeValueRefusal() -> ChannelResult {
             .error(HonestContract.encodeV2StateC(error: .readbackUnavailable, extras: [
@@ -4662,7 +4632,7 @@ extension AccessibilityChannel {
                     slider,
                     to: before,
                     ownedAfter: nil,
-                    targetIsCurrent: rollbackTargetIsCurrent,
+                    heldValue: heldSliderValue,
                     writeMethod: writeMethod,
                     tolerance: tolerance,
                     runtime: runtime.ax
@@ -4694,7 +4664,7 @@ extension AccessibilityChannel {
                     slider,
                     to: before,
                     ownedAfter: nil,
-                    targetIsCurrent: rollbackTargetIsCurrent,
+                    heldValue: heldSliderValue,
                     writeMethod: writeMethod,
                     tolerance: tolerance,
                     runtime: runtime.ax
@@ -4722,7 +4692,7 @@ extension AccessibilityChannel {
 
             // Step 13 — tolerance gate.
             if abs(after - requested) <= tolerance {
-                guard rollbackTargetIsCurrent() else { return lostSliderIdentity() }
+                guard heldSliderValue() == after else { return lostSliderIdentity() }
                 return .success(verifiedParameterEnvelope(extras: [
                     "operation": operation,
                     "target_identity": identity,
@@ -4743,7 +4713,7 @@ extension AccessibilityChannel {
                 slider,
                 to: before,
                 ownedAfter: after,
-                targetIsCurrent: rollbackTargetIsCurrent,
+                heldValue: heldSliderValue,
                 writeMethod: writeMethod,
                 tolerance: tolerance,
                 runtime: runtime.ax
@@ -4811,7 +4781,7 @@ extension AccessibilityChannel {
                 },
                 nudge: { rawTarget in
                     if nudgeAttempted {
-                        guard !lostDuringWalk, sliderStillHasValue(lastReading) else {
+                        guard !lostDuringWalk, heldSliderValue() == lastReading else {
                             lostDuringWalk = true
                             return false
                         }
@@ -4832,7 +4802,7 @@ extension AccessibilityChannel {
             }
             switch outcome {
             case let .arrived(steps, final):
-                if nudgeAttempted, !rollbackTargetIsCurrent() { return lostSliderIdentity() }
+                if nudgeAttempted, heldSliderValue() != final.value { return lostSliderIdentity() }
                 var extras: [String: Any] = [
                     "operation": operation,
                     "target_identity": identity,
@@ -4862,7 +4832,7 @@ extension AccessibilityChannel {
                     slider,
                     to: before,
                     ownedAfter: ownedAfter,
-                    targetIsCurrent: rollbackTargetIsCurrent,
+                    heldValue: heldSliderValue,
                     writeMethod: writeMethod,
                     tolerance: tolerance,
                     runtime: runtime.ax,
@@ -5055,11 +5025,25 @@ extension AccessibilityChannel {
         }
     }
 
-    private static func pluginRollbackOperationIsCurrent() -> Bool {
+    static func pluginOperationIsCurrent() -> Bool {
         guard !Task.isCancelled else { return false }
         guard let context = OperationTraceContext.current else { return true }
         return context.ownsGate() && !context.cancellationRequested()
             && (context.deadline.map { ContinuousClock.now < $0 } ?? true)
+    }
+
+    /// The ownership traversal can outlive the first value sample. Finish
+    /// with the receiver's value and identifying attribute in one AX call.
+    /// A partial batch is never retried as independent, differently timed reads.
+    private static func pluginControlSample(
+        _ control: AXUIElement, checking attribute: String, runtime: AXHelpers.Runtime,
+        matches: (String) -> Bool
+    ) -> AnyObject? {
+        guard pluginOperationIsCurrent(), let batch = runtime.attributeValuesResult,
+              case let .success(values) = batch(control, [kAXValueAttribute as String, attribute]),
+              values.count == 2, let observed = values[1] as? String, matches(observed),
+              pluginOperationIsCurrent() else { return nil }
+        return values[0]
     }
 
     /// An inverse requires a finite observed after-state, the exact retained
@@ -5068,17 +5052,14 @@ extension AccessibilityChannel {
         _ slider: AXUIElement,
         to before: Double?,
         ownedAfter: Double?,
-        targetIsCurrent: () -> Bool,
+        heldValue: () -> Double?,
         writeMethod: String,
         tolerance: Double,
         runtime: AXHelpers.Runtime,
         incrementWalkBudget: Int = ChannelEQBandCatalog.incrementWalkBudget
     ) -> SliderRollback {
         guard let before, before.isFinite, let ownedAfter, ownedAfter.isFinite,
-              targetIsCurrent(),
-              let current = AXValueExtractors.extractSliderValue(slider, runtime: runtime),
-              current.isFinite, current == ownedAfter, targetIsCurrent(),
-              pluginRollbackOperationIsCurrent() else {
+              let current = heldValue(), current == ownedAfter else {
             return SliderRollback(attempted: false, succeeded: false, observed: nil, walkOutcome: nil)
         }
         if current == before {
@@ -5091,18 +5072,13 @@ extension AccessibilityChannel {
             let outcome = SliderIncrementWalk.walk(
                 to: .rawValue(before, tolerance: tolerance),
                 read: {
-                    guard targetIsCurrent(),
-                          let value = AXValueExtractors.extractSliderValue(slider, runtime: runtime),
-                          value.isFinite, (inverseAttempted || value == ownedCurrent),
-                          targetIsCurrent(), pluginRollbackOperationIsCurrent() else { return nil }
+                    guard let value = heldValue(), value.isFinite,
+                          inverseAttempted || value == ownedCurrent else { return nil }
                     ownedCurrent = value
                     return SliderIncrementWalk.Reading(value: value, display: "")
                 },
                 nudge: { rawTarget in
-                    guard targetIsCurrent(),
-                          let latest = AXValueExtractors.extractSliderValue(slider, runtime: runtime),
-                          latest.isFinite, latest == ownedCurrent,
-                          targetIsCurrent(), pluginRollbackOperationIsCurrent() else { return false }
+                    guard heldValue() == ownedCurrent else { return false }
                     inverseAttempted = true
                     return AXValueExtractors.setSliderValue(slider, rawTarget, runtime: runtime)
                 },
@@ -5126,9 +5102,7 @@ extension AccessibilityChannel {
             // ACK is not the resulting state. An accepted inverse can lose its
             // readback, and a rejected ACK can still leave the original value.
             _ = AXValueExtractors.setSliderValue(slider, before, runtime: runtime)
-            guard targetIsCurrent(), pluginRollbackOperationIsCurrent(),
-                  let restored = AXValueExtractors.extractSliderValue(slider, runtime: runtime),
-                  restored.isFinite, targetIsCurrent(), pluginRollbackOperationIsCurrent() else {
+            guard let restored = heldValue(), restored.isFinite else {
                 return SliderRollback(attempted: true, succeeded: false, observed: nil, walkOutcome: nil)
             }
             return SliderRollback(
@@ -5588,21 +5562,21 @@ extension AccessibilityChannel {
         axDescription: String,
         matchingObservedPluginName: Bool,
         runtime: AXLogicProElements.Runtime,
-        allowingChanges: () -> Bool,
+        allowingChanges: (SlotOpenControl?) -> Bool,
         contextIsCurrent: () -> Bool,
         observedAfterPress: (AXUIElement) -> Void
     ) async -> AXUIElementSendable? {
         // Reuse is resolved before the acquisition baseline. Any matching
         // window that appears before a press belongs to the caller.
         let rankedControls = rankedPluginSlotOpenControls(in: targetSlot, runtime: runtime.ax)
-        let openControls = rankedControls.filter { $0.rank == 0 }.map(\.element)
+        let openControls = rankedControls.filter { $0.rank == 0 }
         // Live measurement (Logic 13.0, fresh project): the first AXPress on a slot's `열기`
         // returns success at once and opens nothing; a second press opens the editor in
         // ~0.4 s. Press the open control again only after the poll saw no editor.
-        let attempts = openControls.flatMap { [$0, $0] }
-            + [targetSlot]
-            + rankedControls.filter { $0.rank != 0 }.map(\.element)
-        for element in attempts {
+        var attempts: [SlotOpenControl?] = openControls.flatMap { [$0, $0] }
+        attempts.append(nil) // the slot itself
+        attempts.append(contentsOf: rankedControls.filter { $0.rank != 0 }.map(Optional.some))
+        for button in attempts {
             // Fire AXPress but IGNORE its return code, then consult the observed
             // window poll REGARDLESS of that return. On real Logic 12.3 an AXPress
             // that actually opens the plugin window can still report a NON-ZERO AX
@@ -5610,8 +5584,8 @@ extension AccessibilityChannel {
             // continue`) skips past a control that DID open the window. Honest-
             // contract: trust the OBSERVED window, not the unreliable return —
             // only advance to the next ranked control if the poll shows no window.
-            guard allowingChanges() else { return nil }
-            _ = pressElement(element, runtime: runtime.ax)
+            guard allowingChanges(button) else { return nil }
+            _ = pressElement(button?.element ?? targetSlot, runtime: runtime.ax)
             switch await pollOpenPluginWindow(
                 pluginID: pluginID,
                 trackName: trackName,
@@ -5663,7 +5637,7 @@ extension AccessibilityChannel {
         return CFEqual(focusedWindow, window)
     }
 
-    private static func verifiedInsertSlots(
+    static func verifiedInsertSlots(
         in strip: AXUIElement, runtime: AXHelpers.Runtime
     ) -> [AXLogicProElements.PluginInsertSlot]? {
         // The classifier skips unrelated groups. A failed read inside a
@@ -5705,7 +5679,7 @@ extension AccessibilityChannel {
     private static func insertBindingIsStable(
         strip: AXUIElement, insert: Int, pluginID: String,
         originalSlots: [AXLogicProElements.PluginInsertSlot],
-        matchingObservedPluginName: Bool, runtime: AXHelpers.Runtime
+        matchingObservedPluginName: Bool, opening button: SlotOpenControl? = nil, runtime: AXHelpers.Runtime
     ) -> Bool {
         func matches(_ slot: AXLogicProElements.PluginInsertSlot) -> Bool {
             guard slot.readStatus == .occupiedReadable, let name = slot.name else { return false }
@@ -5720,33 +5694,48 @@ extension AccessibilityChannel {
               slots.allSatisfy({ $0.isEmpty || $0.readStatus == .occupiedReadable }) else { return false }
         let before = originalSlots.filter(matches)
         let now = slots.filter(matches)
-        return before.count == now.count && zip(before, now).allSatisfy {
+        guard before.count == now.count, zip(before, now).allSatisfy({
             $0.index == $1.index && CFEqual($0.element, $1.element)
+        }) else { return false }
+        guard let button else { return true }
+        let owner = slots[insert].element
+        let current = rankedPluginSlotOpenControls(in: owner, runtime: runtime).filter { $0.rank == button.rank }
+        guard current.count == 1, CFEqual(current[0].element, button.element),
+              current[0].actions == button.actions else { return false }
+        // Ranking may yield to a re-render. Confirm the actual receiver
+        // belongs to exactly this physical slot after capability discovery.
+        for slot in slots where slot.occupied {
+            guard case let .success(children) = AXHelpers.childrenResult(slot.element, runtime: runtime),
+                  children.filter({ CFEqual($0, button.element) }).count == (slot.index == insert ? 1 : 0)
+            else { return false }
         }
+        return true
     }
+
+    typealias SlotOpenControl = (rank: Int, element: AXUIElement, actions: [String])
 
     static func rankedPluginSlotOpenControls(
         in targetSlot: AXUIElement,
         runtime: AXHelpers.Runtime
-    ) -> [(rank: Int, element: AXUIElement)] {
+    ) -> [SlotOpenControl] {
         let children = AXHelpers.getChildren(targetSlot, runtime: runtime)
         let buttons = children.filter {
             (AXHelpers.getRole($0, runtime: runtime) ?? "") == (kAXButtonRole as String)
         }
-        return buttons.compactMap { button -> (rank: Int, element: AXUIElement)? in
+        return buttons.compactMap { button -> SlotOpenControl? in
             let text = AXLogicProElements.elementSearchText(button, runtime: runtime)
             guard !AXLocalePolicy.pluginBypassControl.containsAny(in: text) else { return nil }
             guard case let .success(actionNames) = AXHelpers.getActionNamesResult(button, runtime: runtime),
-                  !pluginSlotControlOpensMenu(actionNames: actionNames) else {
+                  actionNames.contains(kAXPressAction as String), !pluginSlotControlOpensMenu(actionNames: actionNames) else {
                 return nil
             }
             if AXLocalePolicy.pluginSlotOpenControl.containsAny(in: text) {
-                return (0, button)
+                return (0, button, actionNames)
             }
             if AXLocalePolicy.pluginSlotListControl.containsAny(in: text) {
-                return (1, button)
+                return (1, button, actionNames)
             }
-            return (2, button)
+            return (2, button, actionNames)
         }
         .sorted { lhs, rhs in lhs.rank < rhs.rank }
     }
@@ -5834,6 +5823,10 @@ extension AccessibilityChannel {
         guard let initialPopupCount = firstPopupCount ?? afterCancelCount else {
             return .popupCountUnavailable
         }
+        guard pluginOperationIsCurrent() else {
+            return .couldNotDismiss(initialPopupCount: initialPopupCount,
+                remainingPopupCount: afterCancelCount ?? initialPopupCount)
+        }
         runtime.postPopupMenuEscape()
 
         for attempt in 0..<3 {
@@ -5892,6 +5885,7 @@ extension AccessibilityChannel {
         var cancelled = 0
         for menu in menus where AXHelpers.getActionNames(menu, runtime: runtime.ax)
             .contains(kAXCancelAction as String) {
+            guard pluginOperationIsCurrent() else { break }
             _ = AXHelpers.performAction(menu, kAXCancelAction as String, runtime: runtime.ax)
             cancelled += 1
         }
@@ -6142,7 +6136,7 @@ extension AccessibilityChannel {
                 retainWindowMembership()
                 return outcome
             }
-            guard allowingChanges(window), pluginRollbackOperationIsCurrent() else {
+            guard allowingChanges(window), pluginOperationIsCurrent() else {
                 retainWindowMembership()
                 return outcome
             }
@@ -6231,25 +6225,40 @@ extension AccessibilityChannel {
                 owned = opened.filter { window in editors.contains { CFEqual($0, window) } }
             }
         }
-        let unowned = opened.filter { window in !owned.contains { CFEqual($0, window) } }
-        if ownershipReason == nil, !unowned.isEmpty { ownershipReason = "unowned_window_left_open" }
         let outcomes = closePluginEditorsOpenedByThisOperation(
             owned, trackName: trackName ?? "", pluginID: pluginID, runtime: runtime,
             allowingChanges: { window in
                 guard targetIsCurrent(), case .success(let editors)? = ownedEditors() else { return false }
                 return editors.contains { CFEqual($0, window) }
             })
-        // Read the absence back from a fresh AXWindows list, not from the close outcomes.
-        let closed: Bool
-        if case .success(.some(let after)) = AXHelpers.getAttributeResult(
-            app, kAXWindowsAttribute as String, runtime: runtime.ax) as Result<[AXUIElement]?, AXHelpers.AXStatusError> {
+        // A close callback can itself introduce a window. Recompute both
+        // sets from the same list before moving focus and when reporting it.
+        var closed = false
+        var unowned = 0
+        func windowsPermitFocus() -> Bool {
+            guard case .success(.some(let after)) = AXHelpers.getAttributeResult(
+                app, kAXWindowsAttribute as String, runtime: runtime.ax
+            ) as Result<[AXUIElement]?, AXHelpers.AXStatusError> else {
+                closed = false
+                ownershipReason = "windows_unreadable"
+                return false
+            }
             closed = !owned.contains { window in after.contains { CFEqual($0, window) } }
-        } else { closed = false }
+            unowned = after.filter { window in
+                !CFEqual(window, baseline.main) && !baseline.windows.contains { CFEqual($0, window) }
+                    && !owned.contains { CFEqual($0, window) }
+            }.count
+            return closed && unowned == 0
+        }
+        func mainIsFocused() -> Bool {
+            guard let focused: AXUIElement = AXHelpers.getAttribute(
+                app, kAXFocusedWindowAttribute as String, runtime: runtime.ax) else { return false }
+            return CFEqual(focused, baseline.main)
+        }
         var focusRestored = false
-        if closed, unowned.isEmpty, targetIsCurrent() {
+        if windowsPermitFocus(), targetIsCurrent(), pluginOperationIsCurrent() {
             for attempt in 0..<10 {
-                if let focused: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedWindowAttribute as String, runtime: runtime.ax),
-                   CFEqual(focused, baseline.main) { focusRestored = true; break }
+                if mainIsFocused() { focusRestored = true; break }
                 if attempt < 9 { Thread.sleep(forTimeInterval: 0.05) }
             }
         }
@@ -6266,7 +6275,7 @@ extension AccessibilityChannel {
         var elementFocusRestored = focusRestored && focusIsBaseline()
         if focusRestored, !elementFocusRestored, let original = baseline.focus,
            AXHelpers.isAttributeSettable(original, kAXFocusedAttribute as String, runtime: runtime.ax) == true,
-           targetIsCurrent() {
+           targetIsCurrent(), mainIsFocused(), windowsPermitFocus(), pluginOperationIsCurrent() {
             elementRestoreAttempted = true
             _ = AXHelpers.setAttribute(original, kAXFocusedAttribute as String, kCFBooleanTrue as CFTypeRef, runtime: runtime.ax)
             for attempt in 0..<10 {
@@ -6274,17 +6283,19 @@ extension AccessibilityChannel {
                 if attempt < 9 { Thread.sleep(forTimeInterval: 0.05) }
             }
         }
+        let settled = windowsPermitFocus()
+        if ownershipReason == nil, unowned > 0 { ownershipReason = "unowned_window_left_open" }
         var result: [String: Any] = [
             "post_insert_focus_baseline_read": baseline.focus != nil,
             "post_insert_focus_restore_attempted": elementRestoreAttempted,
             "post_insert_focus_restored": elementFocusRestored,
             "post_insert_editor_windows_opened": opened.count,
             "post_insert_editor_windows_owned": owned.count,
-            "post_insert_unowned_windows_left_open": unowned.count,
+            "post_insert_unowned_windows_left_open": unowned,
             "post_insert_editor_close_attempts": outcomes.reduce(0) { $0 + $1.attemptCount },
             "post_insert_editor_windows_closed": closed,
             "post_insert_main_window_focused": focusRestored,
-            "post_insert_editor_cleanup_observed": closed && unowned.isEmpty && focusRestored && elementFocusRestored,
+            "post_insert_editor_cleanup_observed": settled && focusRestored && elementFocusRestored,
         ]
         if let ownershipReason { result["post_insert_editor_cleanup_reason"] = ownershipReason }
         if !closed { result["post_insert_editor_cleanup_diagnostics"] = outcomes.map(\.diagnostics) }
@@ -6318,7 +6329,6 @@ extension AccessibilityChannel {
     ) -> [String: Any] {
         guard let app = AXLogicProElements.appRoot(runtime: runtime) else {
             return [
-                "opener_action_attempted": true,
                 "requested_window_title": trackName,
                 "requested_slider_description": axDescription,
                 "window_candidates": [],
@@ -6365,7 +6375,6 @@ extension AccessibilityChannel {
             return summary
         }
         return [
-            "opener_action_attempted": true,
             "requested_window_title": trackName,
             "requested_slider_description": axDescription,
             "window_candidates": Array(summaries),
@@ -6585,7 +6594,7 @@ extension AccessibilityChannel {
         if let refusal = pluginReferenceBindingGuard(
             params: params, target: target, operation: operation, identity: identity
         ) { return refusal }
-        guard let slots = AXLogicProElements.audioPluginInsertSlots(in: target.strip, runtime: runtime.ax) else {
+        guard let slots = verifiedInsertSlots(in: target.strip, runtime: runtime.ax) else {
             return refuseBeforeInsert("the strip's children did not read")
         }
         let built = pluginInventoryItems(for: slots)
@@ -6910,7 +6919,10 @@ extension AccessibilityChannel {
         trace["plugin_windows_hidden"] = await hideAllPluginWindows(runtime: runtime)
         try? await Task.sleep(for: .milliseconds(150))
 
-        let trackSelected = AXLogicProElements.selectTrackViaAX(at: track, runtime: runtime)
+        let trackSelected = AXLogicProElements.selectTrackViaAX(
+            at: track, runtime: runtime, heldHeader: authorizedPluginTrack?.header,
+            permittingWrite: pluginOperationIsCurrent
+        )
         trace["track_select_ok"] = trackSelected
         let selectedVerified = trackSelected
             ? await verifiedTrackSelected(track: track, runtime: runtime)
@@ -7000,6 +7012,9 @@ extension AccessibilityChannel {
             return (.transientSetupFailure(stage: "target_slot_element_replaced"), trace)
         }
 
+        guard pluginOperationIsCurrent() else {
+            return (.transientSetupFailure(stage: "operation_ended", safeToRetry: false), trace)
+        }
         switch authorisation {
         case .enumeratedAndPresent:
             // Live evidence: this can return `cannotComplete` (-25204) even when it opens the popup.
@@ -7038,7 +7053,7 @@ extension AccessibilityChannel {
         guard let rootMenu = await pollSlotPopupMenu(
             runtime: runtime, timeoutMs: 1_200, excluding: preexistingMenus
         ) else {
-            AXMouseHelper.pressEscape()
+            if pluginOperationIsCurrent() { AXMouseHelper.pressEscape() }
             return (.transientSetupFailure(stage: "slot_popup_menu_not_found", actuated: true), trace)
         }
         trace["slot_popup_menu_found"] = true
@@ -7053,7 +7068,7 @@ extension AccessibilityChannel {
         )
         trace["slot_popup_anchor_verified"] = anchorVerified
         guard anchorVerified else {
-            AXMouseHelper.pressEscape()
+            if pluginOperationIsCurrent() { AXMouseHelper.pressEscape() }
             return (.transientSetupFailure(stage: "slot_popup_not_anchored_to_target_slot", actuated: true), trace)
         }
 
@@ -7083,7 +7098,7 @@ extension AccessibilityChannel {
                 trace["slot_commit_read_status"] = fresh.readStatus.rawValue
                 trace["slot_commit_empty_observed"] = fresh.isEmpty
                 trace["slot_commit_same_physical_element"] = sameElement
-                guard fresh.isEmpty, sameElement else {
+                guard fresh.isEmpty, sameElement, pluginOperationIsCurrent() else {
                     commitTargetRefused = true
                     return false
                 }
@@ -7093,15 +7108,18 @@ extension AccessibilityChannel {
             if commitTargetRefused {
                 // Cancel only the menu this attempt observed after its opener. A target failure
                 // cannot authorize a global Escape or claim the popup is gone from AX's return.
-                trace["slot_popup_cancel_attempted"] = true
-                trace["slot_popup_cancel_returned"] = AXHelpers.performAction(
-                    rootMenu, kAXCancelAction as String, runtime: runtime.ax
-                )
+                let canCancel = pluginOperationIsCurrent()
+                trace["slot_popup_cancel_attempted"] = canCancel
+                if canCancel {
+                    trace["slot_popup_cancel_returned"] = AXHelpers.performAction(
+                        rootMenu, kAXCancelAction as String, runtime: runtime.ax
+                    )
+                }
                 return (.transientSetupFailure(
                     stage: "target_slot_changed_before_plugin_commit", actuated: true, safeToRetry: false
                 ), trace)
             }
-            AXMouseHelper.pressEscape()
+            if pluginOperationIsCurrent() { AXMouseHelper.pressEscape() }
             return (.transientSetupFailure(stage: "plugin_exact_leaf_not_found", actuated: true), trace)
         }
         trace["strategies_attempted"] = pluginClick.strategies
@@ -7287,7 +7305,8 @@ extension AccessibilityChannel {
             candidates: [AXLocalePolicy.hidePluginWindowsMenuPath],
             runtime: runtime,
             maxEnabledRetries: 1,
-            focusBetweenAttempts: false
+            focusBetweenAttempts: false,
+            permittingActuation: pluginOperationIsCurrent
         )
         return result.clicked
     }
@@ -7497,7 +7516,7 @@ extension AccessibilityChannel {
         onRefusal: ((String) -> Void)? = nil
     ) -> AXLogicProElements.PluginInsertSlot? {
         guard let target = boundPluginTrack(track: track, runtime: runtime, onRefusal: onRefusal) else { return nil }
-        guard let slots = AXLogicProElements.audioPluginInsertSlots(in: target.strip, runtime: runtime.ax) else {
+        guard let slots = verifiedInsertSlots(in: target.strip, runtime: runtime.ax) else {
             onRefusal?("slot_inventory_unavailable"); return nil
         }
         // #234 — a zero-slot result on this mid-flight re-resolution means the
@@ -8022,6 +8041,7 @@ extension AccessibilityChannel {
         guard let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: center, mouseButton: .left),
               let up = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: center, mouseButton: .left)
         else { return .postFailed }
+        guard pluginOperationIsCurrent() else { return .noTargetPoint }
         down.post(tap: .cghidEventTap)
         up.post(tap: .cghidEventTap)
         return .posted
@@ -8073,7 +8093,7 @@ extension AccessibilityChannel {
     ) -> [Int: InventoryEntry]? {
         guard let target = boundPluginTrack(track: track, runtime: runtime) else { return nil }
         // #982: a strip whose children did not read is not an empty chain.
-        guard let slots = AXLogicProElements.audioPluginInsertSlots(in: target.strip, runtime: runtime.ax),
+        guard let slots = verifiedInsertSlots(in: target.strip, runtime: runtime.ax),
               !slots.isEmpty,
               !slots.contains(where: { $0.readStatus == .occupiedUnreadable || $0.readStatus == .unclassified }) else {
             return nil

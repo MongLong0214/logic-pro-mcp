@@ -258,7 +258,7 @@ extension AXLogicProElements {
         return frame
     }
 
-    private static func elementFrame(_ element: AXUIElement, runtime: AXHelpers.Runtime) -> CGRect? {
+    static func elementFrame(_ element: AXUIElement, runtime: AXHelpers.Runtime) -> CGRect? {
         guard let position = AXHelpers.getPosition(element, runtime: runtime),
               let size = AXHelpers.getSize(element, runtime: runtime),
               position.x.isFinite, position.y.isFinite,
@@ -666,13 +666,14 @@ extension AXLogicProElements {
         matchingObservedPluginName: String? = nil,
         matchingSliderDescription axDescription: String?,
         requiringMatchingSlider: Bool = true,
+        observingWindows: (([AXUIElement]) -> Void)? = nil,
         runtime: Runtime = .production
     ) -> PluginWindowMatch {
         var match: AXUIElement?
         var mismatchedObservedNames: [String] = []
         var foundMismatchedCandidate = false
         let candidates: [PluginEditorWindowCandidate]
-        switch pluginEditorWindowCandidates(runtime: runtime) {
+        switch pluginEditorWindowCandidates(runtime: runtime, observingWindows: observingWindows) {
         case let .success(observed):
             candidates = observed
         case let .failure(error):
@@ -771,10 +772,11 @@ extension AXLogicProElements {
         matchingPluginID pluginID: String,
         matchingObservedPluginName: String? = nil,
         requireUnambiguousCensus: Bool = false,
+        observingWindows: (([AXUIElement]) -> Void)? = nil,
         runtime: Runtime = .production
     ) -> Result<[AXUIElement], AXHelpers.AXStatusError> {
         let candidates: [PluginEditorWindowCandidate]
-        switch pluginEditorWindowCandidates(runtime: runtime) {
+        switch pluginEditorWindowCandidates(runtime: runtime, observingWindows: observingWindows) {
         case let .success(observed):
             candidates = observed
         case let .failure(error):
@@ -811,9 +813,8 @@ extension AXLogicProElements {
         return .success(matches)
     }
 
-    /// Every currently open plug-in editor window. Duplicate-instance
-    /// acquisition snapshots this before it presses an insert control, then
-    /// requires its accepted candidate to be a newly observed AX element.
+    /// Currently recognized plug-in editors. This filtered list cannot prove
+    /// a handle was absent before an action.
     static func pluginEditorWindows(
         runtime: Runtime = .production
     ) -> Result<[AXUIElement], AXHelpers.AXStatusError> {
@@ -876,7 +877,7 @@ extension AXLogicProElements {
     /// the caller: a choice cannot safely discard an editor whose
     /// classification could not be completed.
     private static func pluginEditorWindowCandidates(
-        runtime: Runtime
+        runtime: Runtime, observingWindows: (([AXUIElement]) -> Void)? = nil
     ) -> Result<[PluginEditorWindowCandidate], AXHelpers.AXStatusError> {
         guard let app = appRoot(runtime: runtime) else { return .success([]) }
         let windows: [AXUIElement]
@@ -901,6 +902,9 @@ extension AXLogicProElements {
             return .failure(error)
         }
 
+        // A previously visible handle never becomes new just because its
+        // close button, bypass or title becomes readable for the first time.
+        observingWindows?(windows)
         var candidates: [PluginEditorWindowCandidate] = []
         for window in windows {
             let subrole: String?
@@ -1164,6 +1168,33 @@ extension AXLogicProElements {
         )
     }
 
+    /// A native knob may expose its noninteractive inner graphic as another
+    /// AXSlider. Only the matched control's own passive leaf is accounted for.
+    /// An unreadable sibling or a leaf with its own value remains a competitor.
+    private static func isPassiveSliderChild(
+        _ child: AXUIElement, of slider: AXUIElement, runtime: AXHelpers.Runtime
+    ) -> Bool {
+        guard !CFEqual(child, slider),
+              let children = childrenIfRead(slider, runtime: runtime),
+              children.count == 1, CFEqual(children[0], child),
+              case let .success(.some(parent)) = AXHelpers.getAttributeResult(
+                child, kAXParentAttribute as String, runtime: runtime
+              ) as Result<AnyObject?, AXHelpers.AXStatusError>,
+              CFGetTypeID(parent) == AXUIElementGetTypeID(), CFEqual(parent, slider),
+              childrenIfRead(child, runtime: runtime)?.isEmpty == true,
+              let outer = elementFrame(slider, runtime: runtime),
+              let inner = elementFrame(child, runtime: runtime), outer.contains(inner),
+              AXHelpers.isAttributeSettable(slider, kAXValueAttribute as String, runtime: runtime) == true,
+              AXHelpers.isAttributeSettable(child, kAXValueAttribute as String, runtime: runtime) == false,
+              case let .success(actions) = AXHelpers.getActionNamesResult(child, runtime: runtime),
+              actions.isEmpty,
+              case let .failure(status) = AXHelpers.getAttributeResult(
+                child, kAXValueAttribute as String, runtime: runtime
+              ) as Result<AnyObject?, AXHelpers.AXStatusError>,
+              status.raw == AXError.noValue.rawValue else { return false }
+        return true
+    }
+
     private static func pluginWindowSliderMatchResult(
         in window: AXUIElement,
         axDescription: String,
@@ -1179,7 +1210,7 @@ extension AXLogicProElements {
             return .failure(error)
         }
         var matches: [AXUIElement] = []
-        var firstDescriptionReadFailure: AXHelpers.AXStatusError?
+        var unreadable: [(control: AXUIElement, error: AXHelpers.AXStatusError)] = []
         for slider in sliders {
             let description: String?
             switch AXHelpers.getAttributeResult(
@@ -1192,7 +1223,7 @@ extension AXLogicProElements {
             case let .failure(error) where error.isDefinitiveAbsence:
                 description = nil
             case let .failure(error):
-                firstDescriptionReadFailure = firstDescriptionReadFailure ?? error
+                unreadable.append((slider, error))
                 continue
             }
             let trimmed = (description ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1201,7 +1232,11 @@ extension AXLogicProElements {
             }
         }
         if matches.count > 1 { return .success(.ambiguous) }
-        if let firstDescriptionReadFailure { return .failure(firstDescriptionReadFailure) }
+        if let failed = unreadable.first {
+            guard unreadable.count == 1, let owner = matches.first,
+                  isPassiveSliderChild(failed.control, of: owner, runtime: runtime)
+            else { return .failure(failed.error) }
+        }
         if let first = matches.first { return .success(.unique(first)) }
         return .success(.none)
     }

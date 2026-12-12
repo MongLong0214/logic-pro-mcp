@@ -107,9 +107,16 @@ extension AccessibilityChannel {
                 extras: ["requested_plugin_name": requestedPluginName]
             ))
         }
-        let mixerLookup = AXLogicProElements.mixerAreaLookup(runtime: runtime)
         guard let app = AXLogicProElements.appRoot(runtime: runtime),
-              mixerLookup.mixer != nil || mixerLookup.childrenUnread else {
+              let window = AXLogicProElements.mainWindow(runtime: runtime),
+              case let .success(document) = AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime) else {
+            return .error(HonestContract.encodeStateC(
+                error: .elementNotFound, hint: "Cannot retain the Mixer document for insert_plugin",
+                extras: ["write_attempted": false]
+            ))
+        }
+        let mixerLookup = AXLogicProElements.mixerAreaLookup(in: window, runtime: runtime)
+        guard mixerLookup.mixer != nil || mixerLookup.childrenUnread else {
             return .error(HonestContract.encodeStateC(
                 error: .elementNotFound,
                 hint: "Cannot locate visible mixer for insert_plugin"
@@ -155,7 +162,7 @@ extension AccessibilityChannel {
             ))
         }
         let strip = strips[track]
-        guard var slots = AXLogicProElements.audioPluginInsertSlots(in: strip, runtime: runtime.ax) else {
+        guard var slots = verifiedInsertSlots(in: strip, runtime: runtime.ax) else {
             return .error(HonestContract.encodeStateC(
                 error: .elementNotFound,
                 hint: "refusing insert_plugin: the strip's children did not read, so its insert slots "
@@ -234,43 +241,69 @@ extension AccessibilityChannel {
                 ]
             ))
         }
-        let slotsBefore = slots.map { $0.name }
-        if let appendStub {
-            beforePress()
-            // Immediately before the press: the complete census and the candidate are read again.
-            // A full-size empty row that has appeared, a changed row, or a candidate that moved or
-            // was replaced means the target this insert was authorised against is gone.
-            let fresh = AXLogicProElements.audioPluginInsertSlots(in: strip, runtime: runtime.ax)
-            let freshChildren = AXLogicProElements.childrenIfRead(strip, runtime: runtime.ax)
-            let candidate = fresh.flatMap { f in freshChildren.flatMap {
-                AXLogicProElements.trailingAppendStub(after: f, children: $0, runtime: runtime.ax)
-            } }
-            guard let fresh, fresh.map(InsertSlotSnapshot.init) == baseline,
-                  let candidate, CFEqual(candidate.element, appendStub.element),
-                  AXHelpers.getPosition(candidate.element, runtime: runtime.ax)
-                      == AXHelpers.getPosition(appendStub.element, runtime: runtime.ax),
-                  AXHelpers.getSize(candidate.element, runtime: runtime.ax)
-                      == AXHelpers.getSize(appendStub.element, runtime: runtime.ax) else {
-                return .error(HonestContract.encodeStateC(
-                    error: .elementNotFound,
-                    hint: "refusing insert_plugin: the strip's insert rows changed between the read and the "
-                        + "press, so the trailing row is no longer the verified next slot",
-                    extras: ["track": track, "slot": slotIndex, "append_target_changed": true,
-                             "write_attempted": false]
-                ))
-            }
-        }
-
-        // Logic 13 opens the new plug-in's editor window when an insert lands (measured, ko). Left
-        // open, it sits over the Mixer and the next insert's slot press opens no menu
-        // (`root_menu_not_found`). Close the editor this insert opened, by the same ownership proof
-        // insert_verified uses, and report what was read.
-        let preInsertWindows = insertEditorWindowBaseline(runtime: runtime)
-        let stripName = AXHelpers.getDescription(strip, runtime: runtime.ax)
         let stripNames = strips.map { AXHelpers.getDescription($0, runtime: runtime.ax) }
         let editorNames = strips.map { AXPluginInstanceIdentity.stripName($0, runtime: runtime.ax) }
+
+        // A first insert can replace a strip, but cannot transfer the operation to
+        // another Mixer, Arrange window or document with the same channel names.
+        func ownsMixer() -> Bool {
+            guard let current = AXLogicProElements.mainWindow(runtime: runtime), CFEqual(current, window),
+                  let area = AXLogicProElements.mixerAreaLookup(in: current, runtime: runtime).mixer,
+                  CFEqual(area, mixer),
+                  case let .success(now) = AXLogicProElements.projectPickerDocumentRead(current, runtime: runtime)
+            else { return false }
+            return now == document
+        }
+        func currentStrips() -> [AXUIElement]? {
+            guard ownsMixer(), let census = AXLogicProElements.stripEnumeration(in: mixer, runtime: runtime.ax),
+                  census.unreadableChildren == 0, census.strips.indices.contains(track) else { return nil }
+            return census.strips
+        }
+        func stableOrdinal() -> [AXUIElement]? {
+            guard stripNames[track] != nil, let current = currentStrips(),
+                  current.map({ AXHelpers.getDescription($0, runtime: runtime.ax) }) == stripNames else { return nil }
+            return current
+        }
+        func readChain() -> [InsertSlotSnapshot]? {
+            guard let current = currentStrips(),
+                  let rows = verifiedInsertSlots(in: current[track], runtime: runtime.ax),
+                  !rows.contains(where: { $0.readStatus == .unclassified }), ownsMixer() else { return nil }
+            return rows.map(InsertSlotSnapshot.init)
+        }
+
+        let appendFrame = appendStub.flatMap {
+            AXLogicProElements.elementFrame($0.element, runtime: runtime.ax)
+        }
+        let preInsertWindows = insertEditorWindowBaseline(runtime: runtime)
+        beforePress()
+        func currentSlot() -> AXLogicProElements.PluginInsertSlot? {
+            guard let current = currentStrips(), CFEqual(current[track], strip),
+                  let fresh = verifiedInsertSlots(in: strip, runtime: runtime.ax),
+                  fresh.map(InsertSlotSnapshot.init) == baseline else { return nil }
+            if appendStub == nil { return fresh.indices.contains(slotIndex) ? fresh[slotIndex] : nil }
+            guard let appendFrame,
+                  let children = AXLogicProElements.childrenIfRead(strip, runtime: runtime.ax),
+                  let stub = AXLogicProElements.trailingAppendStub(after: fresh, children: children, runtime: runtime.ax),
+                  AXLogicProElements.elementFrame(stub.element, runtime: runtime.ax) == appendFrame else { return nil }
+            return stub
+        }
+        guard let fresh = currentSlot(), fresh.isEmpty, CFEqual(fresh.element, targetSlot.element),
+              ownsMixer(), pluginOperationIsCurrent() else {
+            var details: [String: Any] = ["track": track, "slot": slotIndex, "write_attempted": false]
+            if appendStub != nil { details["append_target_changed"] = true }
+            return .error(HonestContract.encodeStateC(
+                error: .elementNotFound, hint: "The Mixer document or insert target changed before the slot press",
+                extras: details
+            ))
+        }
         _ = AXHelpers.performAction(targetSlot.element, kAXPressAction, runtime: runtime.ax)
         try? await Task.sleep(for: .milliseconds(250))
+        guard ownsMixer(), pluginOperationIsCurrent() else {
+            return .error(HonestContract.encodeStateC(
+                error: .elementNotFound, hint: "Lost the Mixer document or operation before plug-in selection",
+                extras: ["track": track, "slot": slotIndex, "write_attempted": false]
+            ))
+        }
         let selection = await selectPlugin(spec, app, configuration, runtime.ax)
         guard selection.succeeded else {
             // #1016 — the slot press opened a menu, and this refusal leaves it on screen unless it
@@ -305,12 +338,15 @@ extension AccessibilityChannel {
             ))
         }
 
-        let observed = await pollPluginSlotName(
-            track: track,
-            slot: slotIndex,
-            runtime: runtime,
-            timeoutMs: readbackTimeoutMs
-        )
+        // The reported name and chain verdict must describe the same complete inventory.
+        let deadline = Date().addingTimeInterval(Double(readbackTimeoutMs) / 1000)
+        var afterSnapshot = readChain()
+        while afterSnapshot.flatMap({ $0.indices.contains(slotIndex) ? $0[slotIndex].name : nil }) == nil,
+              Date() < deadline, ownsMixer(), pluginOperationIsCurrent() {
+            try? await Task.sleep(for: .milliseconds(100))
+            afterSnapshot = readChain()
+        }
+        let observed = afterSnapshot.flatMap { $0.indices.contains(slotIndex) ? $0[slotIndex].name : nil }
         var extras: [String: Any] = [
             "track": track,
             "slot": slotIndex,
@@ -325,7 +361,6 @@ extension AccessibilityChannel {
         // The whole chain of this strip is read back, with each row's read status: inserting must not
         // have moved, replaced or hidden any plug-in that was already there. An unreadable row is not
         // an empty one, and an unreadable row cannot show it is unchanged.
-        let afterSnapshot = pluginSlotSnapshot(track: track, runtime: runtime)
         let outcome = classifyInsertChain(before: baseline, after: afterSnapshot, slot: slotIndex, spec: spec)
         extras["slots_before"] = slots.map { $0.name.map { $0 as Any } ?? NSNull() }
         extras["slots_after"] = afterSnapshot.map { $0.map { $0.name.map { $0 as Any } ?? NSNull() } } ?? NSNull()
@@ -339,7 +374,7 @@ extension AccessibilityChannel {
             // strip, so only now may the editor it opened be closed. The editor is matched by the
             // REQUESTED plug-in's full name, never by what a slot read back, and only while this
             // ordinal still names the same strip in an unchanged Mixer strip list.
-            if stripStillTheTarget(track: track, name: stripName, names: stripNames, runtime: runtime) {
+            if stableOrdinal() != nil {
                 // #1618 — the call that undoes this insert, only while the ordinal still names the strip.
                 extras["inverse"] = [
                     "tool": "logic_mixer", "command": "remove_plugin",
@@ -352,15 +387,19 @@ extension AccessibilityChannel {
             // the extra uniqueness proof.
             func stillOwnsEditor() -> Bool {
                 guard let stripName = editorNames[track],
-                      let current = stableInsertStrip(track: track, names: editorNames, runtime: runtime),
+                      let current = stableOrdinal(),
+                      zip(current, editorNames).allSatisfy({ strip, original in
+                          guard let name = AXPluginInstanceIdentity.stripName(strip, runtime: runtime.ax) else { return false }
+                          return original?.utf8.elementsEqual(name.utf8) == true
+                      }),
                       editorNames.filter({
                           $0?.trimmingCharacters(in: .whitespacesAndNewlines) ==
                               stripName.trimmingCharacters(in: .whitespacesAndNewlines)
                       }).count == 1 else { return false }
                 let canonical = VerifiedPluginCatalog.pluginID(forObservedName: spec.canonicalName)
-                return insertEditorHasUniqueSlot(in: current, index: slotIndex, runtime: runtime.ax) { name in
+                return insertEditorHasUniqueSlot(in: current[track], index: slotIndex, runtime: runtime.ax) { name in
                     spec.matches(name) || (canonical != nil && VerifiedPluginCatalog.pluginID(forObservedName: name) == canonical)
-                }
+                } && ownsMixer() && pluginOperationIsCurrent()
             }
             if stillOwnsEditor() {
                 extras.merge(closeEditorsOpenedByInsert(
@@ -383,7 +422,9 @@ extension AccessibilityChannel {
         // only when the undo reported success AND a complete snapshot equals the pre-insert chain.
         let undoReason: String? = {
             switch outcome {
-            case .wrongPluginAtTarget: return nil
+            case .wrongPluginAtTarget:
+                guard readChain() == afterSnapshot, pluginOperationIsCurrent() else { return "chain_unreadable" }
+                return nil
             case .unchanged: return "chain_unchanged"
             case .unexpectedChange: return "unexpected_chain_change"
             case .unreadable: return "chain_unreadable"
@@ -400,7 +441,7 @@ extension AccessibilityChannel {
             var snapshotAfterRollback: [InsertSlotSnapshot]?
             let deadline = Date().addingTimeInterval(Double(readbackTimeoutMs) / 1000.0)
             repeat {
-                snapshotAfterRollback = pluginSlotSnapshot(track: track, runtime: runtime)
+                snapshotAfterRollback = readChain()
                 if let snapshotAfterRollback, chainRestored(before: baseline, after: snapshotAfterRollback) {
                     restored = true
                     break
@@ -485,7 +526,7 @@ extension AccessibilityChannel {
         guard let mixer = AXLogicProElements.getMixerArea(runtime: runtime),
               let strips = AXLogicProElements.mixerChannelStrips(in: mixer, runtime: runtime.ax),
               track < strips.count,
-              let slots = AXLogicProElements.audioPluginInsertSlots(in: strips[track], runtime: runtime.ax),
+              let slots = verifiedInsertSlots(in: strips[track], runtime: runtime.ax),
               !slots.contains(where: { $0.readStatus == .unclassified })
         else { return nil }
         return slots.map(InsertSlotSnapshot.init)
@@ -508,25 +549,6 @@ extension AccessibilityChannel {
         return strips.map { AXHelpers.getDescription($0, runtime: runtime.ax) } == names
     }
 
-    /// Editor titles come from the Name field. Strip descriptions can be
-    /// opaque, even when two strips would produce identical editor titles.
-    private static func stableInsertStrip(
-        track: Int, names: [String?], runtime: AXLogicProElements.Runtime
-    ) -> AXUIElement? {
-        let failures = AXPluginInstanceIdentity.FailedReads()
-        let ax = AXPluginInstanceIdentity.noting(failures, over: runtime.ax)
-        guard names.indices.contains(track),
-              let mixer = AXLogicProElements.getMixerArea(runtime: runtime),
-              let census = AXLogicProElements.stripEnumeration(in: mixer, runtime: ax),
-              !failures.any, census.unreadableChildren == 0, census.strips.count == names.count else { return nil }
-        for (index, strip) in census.strips.enumerated() {
-            guard let observed = AXPluginInstanceIdentity.stripName(strip, runtime: runtime.ax),
-                  names[index]?.utf8.elementsEqual(observed.utf8) == true
-            else { return nil }
-        }
-        return census.strips[track]
-    }
-
     /// The build the trailing row was measured on (Logic Pro 13.0, ko). It is a measured fact, not
     /// the declaration: a Logic update re-measures it and moves this constant.
     static let trailingRowMeasuredBuild = "7801"
@@ -542,29 +564,6 @@ extension AccessibilityChannel {
               let major = version.split(separator: ".").first.flatMap({ Int($0) }) else { return nil }
         if major < 13 { return .older }
         return version == "13.0" && build == trailingRowMeasuredBuild ? .measured : .unmeasured(build)
-    }
-
-    private static func pollPluginSlotName(
-        track: Int,
-        slot: Int,
-        runtime: AXLogicProElements.Runtime,
-        timeoutMs: Int
-    ) async -> String? {
-        let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1000.0)
-        while Date() < deadline {
-            if let mixer = AXLogicProElements.getMixerArea(runtime: runtime) {
-                if let strips = AXLogicProElements.mixerChannelStrips(in: mixer, runtime: runtime.ax),
-                   track < strips.count,
-                   let slots = AXLogicProElements.audioPluginInsertSlots(in: strips[track], runtime: runtime.ax) {
-                    if slot < slots.count, slots[slot].readStatus == .occupiedReadable,
-                       let name = slots[slot].name {
-                        return name
-                    }
-                }
-            }
-            try? await Task.sleep(for: .milliseconds(100))
-        }
-        return nil
     }
 
     /// The configuration actually pressed, or "" when nothing was.
@@ -729,6 +728,7 @@ extension AccessibilityChannel {
             if AXHelpers.getChildren(item, runtime: runtime).first(where: {
                 (AXHelpers.getRole($0, runtime: runtime) ?? "") == (kAXMenuRole as String)
             }) == nil {
+                guard pluginOperationIsCurrent() else { return .pressRefused(leaf: segment) }
                 _ = AXHelpers.performAction(item, kAXPressAction, runtime: runtime)
                 try? await Task.sleep(for: .milliseconds(200))
             }
@@ -747,7 +747,7 @@ extension AccessibilityChannel {
               let leaf = menuItem(named: wanted, in: menu, runtime: runtime) else {
             return .leafMissing(wanted: preferred, offered: offered)
         }
-        return AXHelpers.performAction(leaf, kAXPressAction, runtime: runtime)
+        return pluginOperationIsCurrent() && AXHelpers.performAction(leaf, kAXPressAction, runtime: runtime)
             ? .pressed(leaf: wanted)
             : .pressRefused(leaf: wanted)
     }

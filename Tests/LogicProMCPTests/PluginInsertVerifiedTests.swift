@@ -947,7 +947,9 @@ private func makeSlotPopupInsertFixture(
     failBindingReadOnceAfterSelection: Bool = false,
     postOpenerDrift: PostOpenerDrift? = nil,
     late1417Editor: Late1417Editor? = nil,
-    unreadableSiblingAfterMount: Bool = false
+    unreadableSiblingAfterMount: Bool = false,
+    missingFirstGroup: MutableBox<Bool>? = nil, failFirstGroupAtBaseline: Bool = false,
+    failedGroupReads: MutableBox<Int> = MutableBox(0)
 ) -> SlotPopupInsertFixture {
     let b = FakeAXRuntimeBuilder()
     let app = b.element(9000)
@@ -1190,12 +1192,26 @@ private func makeSlotPopupInsertFixture(
     let lateMounted = MutableBox(false)
     let editorClosePresses = MutableBox(0)
     let classifyingMountedSlots = MutableBox(false)
+    let groupRoleReads = MutableBox(0)
     let bindingReadFailure = SelectionBindingReadFailure()
     let popupOpened = SlotPopupOpenedState()
     if popupInitiallyVisible { popupOpened.markOpened() }
     let runtime = b.makeLogicRuntime(
         appElement: app,
+        attributeValueHandler: { element, attribute in
+            if failFirstGroupAtBaseline, CFEqual(element, app), attribute == kAXFocusedUIElementAttribute as String {
+                missingFirstGroup?.value = true
+            }
+            return nil
+        },
         attributeValueResultHandler: { element, attribute in
+            // The slot classifier tests the same group's empty and occupied roles
+            // before enumerating it. Keep the independent header walk readable.
+            if missingFirstGroup != nil {
+                if CFEqual(element, b.element(9082)), attribute == kAXRoleAttribute as String {
+                    groupRoleReads.value += 1
+                } else { groupRoleReads.value = 0 }
+            }
             if late1417Editor == .mountsLateWithItsEditor, !lateMounted.value,
                let picked = pickedAt.value, Date().timeIntervalSince(picked) > 2.4 {
                 lateMounted.value = true
@@ -1219,12 +1235,18 @@ private func makeSlotPopupInsertFixture(
         },
         childrenHandler: { element in
             // The optional reader flattens the failed read to an empty group.
-            unreadableSiblingAfterMount && CFEqual(element, b.element(9083)) ? [] : nil
+            if missingFirstGroup?.value == true, CFEqual(element, b.element(9082)) {
+                failedGroupReads.value += 1
+                return []
+            }
+            return unreadableSiblingAfterMount && CFEqual(element, b.element(9083)) ? [] : nil
         },
         childrenResultHandler: { element in
             // Fail slot classification, not the separate Track Headers walk over the window.
             if CFEqual(element, strip) { classifyingMountedSlots.value = false }
-            if classifyingMountedSlots.value, CFEqual(element, b.element(9083)) {
+            if (missingFirstGroup?.value == true && groupRoleReads.value >= 2 && CFEqual(element, b.element(9082))) ||
+                (classifyingMountedSlots.value && CFEqual(element, b.element(9083))) {
+                failedGroupReads.value += 1
                 return .failure(AXHelpers.AXStatusError(raw: AXError.cannotComplete.rawValue))
             }
             return nil
@@ -1272,6 +1294,7 @@ private func makeSlotPopupInsertFixture(
                 return slotOpenResult
             }
             if elementID == leafKey, action == pickAction {
+                missingFirstGroup?.value = true
                 if mountGainOnLeafPick { mountGain() }
                 if late1417Editor != nil { pickedAt.value = Date() }
                 if late1417Editor == .foreignEditorWithoutMount { openEditor() }
@@ -1310,10 +1333,10 @@ private func makeSlotPopupInsertFixture(
     )
 }
 
-private func runRealInsert(runtime: AXLogicProElements.Runtime) async -> [String: Any] {
+private func runRealInsert(runtime: AXLogicProElements.Runtime, insert: Int = 0) async -> [String: Any] {
     let result = await AccessibilityChannel.defaultInsertVerified(
         params: [
-            "track": "0", "insert": "0", "plugin": "Gain",
+            "track": "0", "insert": String(insert), "plugin": "Gain",
             "mode": "duplicate_applyback", "project_expected_path": coordFreeExpectedPath,
         ],
         runtime: runtime,
@@ -1702,12 +1725,102 @@ private func testPlugin1108TerminalGuardReportsOnlyItsObservedSlotFacts(_ drift:
     #expect(fixture.editorClosePresses.value == 1)
 }
 
+@Test(arguments: ["mixer", "document", "description", "replacedStrip"])
+func testIssue862LegacyReadbackStaysWithTheAcquiredMixer(_ change: String) async throws {
+    let fixture = makeSlotPopupInsertFixture()
+    let b = fixture.builder, picked = MutableBox(0)
+    let window = b.element(9001), mixer = b.element(9004), strip = b.element(9005)
+    b.setAttribute(strip, kAXDescriptionAttribute as String, "Original strip")
+    b.setAttribute(window, kAXDocumentAttribute as String, "file:///Original.logicx")
+    let result = await AccessibilityChannel.defaultInsertPlugin(
+        params: ["track": "0", "slot": "0", "plugin": "Gain"], runtime: fixture.runtime,
+        selectPlugin: { _, app, _, _ in
+            picked.value += 1
+            let current = change == "mixer" ? b.element(9061) : mixer
+            let main = change == "mixer" ? b.element(9060) : window
+            if change == "document" { b.setAttribute(window, kAXDocumentAttribute as String, "file:///Other.logicx") }
+            let replacement = b.element(9080), name = b.element(9081)
+            b.setRole(replacement, kAXLayoutItemRole as String)
+            let renamed = change == "description" || change == "mixer"
+            b.setAttribute(replacement, kAXDescriptionAttribute as String, renamed ? "Other strip" : "Original strip")
+            b.setRole(name, kAXTextFieldRole as String)
+            b.setAttribute(name, kAXDescriptionAttribute as String, "이름")
+            b.setAttribute(name, kAXValueAttribute as String, "Track 1")
+            b.setChildren(replacement, [name, addOccupiedSlot(b, 9082, name: "Gain")])
+            b.setChildren(current, [replacement])
+            b.setAttribute(app, kAXMainWindowAttribute as String, main)
+            b.setAttribute(app, kAXWindowsAttribute as String, [main, b.element(9070)])
+            return .selected(.pressed(leaf: "Stereo"))
+        }, rollback: { Issue.record("No global undo after a target change"); return false }, readbackTimeoutMs: 40)
+    let receipt = try #require(sharedJSONObject(result.message))
+    #expect(picked.value == 1)
+    #expect(fixture.editorClosePresses.value == (change == "replacedStrip" ? 1 : 0))
+    if change == "replacedStrip" {
+        #expect(receipt["state"] as? String == "A")
+        #expect(receipt["inverse"] != nil)
+    } else {
+        #expect(receipt["inverse"] == nil)
+        if change != "description" { #expect(receipt["state"] as? String != "A") }
+    }
+}
+
+@Test(arguments: ["preflight", "actuation", "readback"], ["legacy", "verified"])
+func testIssue862FailedEarlierGroupCannotShiftTheTarget(_ phase: String, _ route: String) async throws {
+    let fault = MutableBox(phase == "preflight"), failures = MutableBox(0)
+    let f = makeSlotPopupInsertFixture(missingFirstGroup: fault,
+        failFirstGroupAtBaseline: route == "legacy" && phase == "actuation", failedGroupReads: failures)
+    let b = f.builder, slot = b.element(9006), picked = MutableBox(0)
+    let first = addOccupiedSlot(b, 9082, name: "Compressor"), last = addOccupiedSlot(b, 9083, name: "Gain")
+    // A failed row before the target shifts it. After it, the same failure
+    // leaves the requested handle unchanged but still invalidates actuation.
+    let before = phase == "actuation" ? last : first, after = phase == "actuation" ? first : last
+    for (element, y) in [(before, 280), (after, 320)] {
+        b.setAttribute(element, kAXPositionAttribute as String, axPoint(400, CGFloat(y)))
+        b.setAttribute(element, kAXSizeAttribute as String, axSize(70, 18))
+    }
+    b.setChildren(b.element(9005), [b.element(9050), before, slot, after])
+    let requested = phase == "preflight" ? 0 : 1
+    let receipt: [String: Any]
+    if route == "legacy" {
+        let result = await AccessibilityChannel.defaultInsertPlugin(
+            params: ["track": "0", "slot": String(requested), "plugin": "Gain"], runtime: f.runtime,
+            selectPlugin: { _, _, _, _ in
+                picked.value += 1
+                #expect(phase == "readback")
+                #expect(!fault.value)
+                fault.value = true
+                return .selected(.pressed(leaf: "Stereo"))
+            }, rollback: { Issue.record("Partial inventory cannot authorize undo"); return false },
+            readbackTimeoutMs: 40)
+        receipt = try #require(sharedJSONObject(result.message))
+        #expect(picked.value == (phase == "readback" ? 1 : 0))
+    } else {
+        receipt = await AccessibilityChannel.withSlotPopupOpenActionNamesForTests([slotPopupOpenCustomAction]) {
+            await AccessibilityChannel.withSlotPopupOpenActionEnumerationHookForTests {
+                if phase == "actuation" { fault.value = true }
+            } operation: {
+                await runRealInsert(runtime: f.runtime, insert: requested)
+            }
+        }
+        let didPick = f.actions.contains(elementID: f.leafItemID, action: kAXPickAction as String)
+        if phase == "readback" { #expect(didPick) }
+        else { #expect(!didPick) }
+    }
+    #expect(failures.value > 0)
+    #expect(receipt["state"] as? String != "A")
+    #expect(receipt["inverse"] == nil)
+    #expect(f.editorClosePresses.value == 0)
+    if phase != "readback" { #expect(!f.actions.touched(elementID: f.slotItemID)) }
+    #expect(AXHelpers.getRole(slot, runtime: f.runtime.ax) == kAXButtonRole as String)
+}
+
 @Test(arguments: ["strip", "opaque", "instance", "unreadable"], ["legacy", "immediate", "late"])
 func testIssue862AmbiguousStripCannotAuthorizePostInsertCleanup(_ collision: String, _ route: String) async throws {
+    let failures = MutableBox(0)
     let fixture = makeSlotPopupInsertFixture(
         leafPickResult: true, mountGainOnLeafPick: route == "immediate",
         late1417Editor: route == "late" ? .mountsLateWithItsEditor : .foreignEditorWithoutMount,
-        unreadableSiblingAfterMount: collision == "unreadable"
+        unreadableSiblingAfterMount: collision == "unreadable", failedGroupReads: failures
     )
     let b = fixture.builder
     let strip = b.element(9005)
@@ -1740,15 +1853,24 @@ func testIssue862AmbiguousStripCannotAuthorizePostInsertCleanup(_ collision: Str
                 return .selected(.pressed(leaf: "Stereo"))
             }
         )
-        #expect(result.isSuccess)
         receipt = try #require(sharedJSONObject(result.message))
+        #expect(receipt["state"] as? String == (collision == "unreadable" ? "B" : "A"))
     } else {
         let result = await run425Insert(fixture: fixture, slotOpenActions: [slotPopupOpenCustomAction])
-        #expect(result["state"] as? String == "A")
+        #expect(fixture.actions.contains(elementID: fixture.leafItemID, action: kAXPickAction as String))
+        #expect(result["state"] as? String == (collision == "unreadable" ? "C" : "A"))
         receipt = try #require(result["select_trace"] as? [String: Any])
     }
+    #expect(b.attributeValue(b.element(9006), kAXDescriptionAttribute as String) as? String == "Gain")
     #expect(fixture.editorClosePresses.value == 0)
-    #expect(!(try #require(receipt["post_insert_editor_cleanup_observed"] as? Bool)))
+    if collision == "unreadable" {
+        #expect(failures.value > 0)
+        if let cleanup = receipt["post_insert_editor_cleanup_observed"] {
+            #expect(!(try #require(cleanup as? Bool)))
+        }
+    } else {
+        #expect(!(try #require(receipt["post_insert_editor_cleanup_observed"] as? Bool)))
+    }
     let attempted = receipt["post_insert_focus_restore_attempted"] as? Bool ?? false
     #expect(!attempted)
 }

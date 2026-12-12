@@ -145,7 +145,9 @@ enum ControlsViewParameterEnumerator {
         var observedRowStructures: [PhysicalRowStructure] = []
         var observedCells: [AXUIElement] = []
         var observedLabels: [AXUIElement] = []
-        var observedControls: [AXUIElement] = []
+        guard var ownership = ControlsViewBooleanParameterWriter.ControlOwnership(
+            in: editorWindow, runtime: runtime
+        ) else { return nil }
 
         for (rowIndex, row) in rows.enumerated() {
             // A failed AXValue read for a label has neither established an
@@ -172,12 +174,7 @@ enum ControlsViewParameterEnumerator {
                 observedLabels.append(label)
             }
             for control in rowRead.controls {
-                guard !observedControls.contains(where: {
-                    CFEqual($0, control.element)
-                }) else {
-                    return nil
-                }
-                observedControls.append(control.element)
+                guard ownership.record(control.element) else { return nil }
             }
 
             let classification: RowClassification
