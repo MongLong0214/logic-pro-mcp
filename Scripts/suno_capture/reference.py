@@ -255,30 +255,9 @@ def valid_parts(parts, epoch):
     return active
 
 
-def mix_options(root, finished, epoch, entries, paired, limits, original=None):
-    """Keep each take intact, replacing only missing whole parts from its sibling."""
-    require(not finished["silent"], "version_mismatch")
-    require(len({e["id"] for e in entries + paired}) == len(entries) + len(paired), "duplicate_source")
-    for group in (entries, paired):
-        require(len({e["group"] for e in group}) <= 1 and
-                len({(e["take"], e["part"]) for e in group}) == len(group), "version_mismatch")
-        for e in group:
-            same_format(finished, e["media"])
-    require(all(e["epoch"] == epoch and e["source_sha"] == finished["sha256"]
-                for e in entries + paired), "version_mismatch")
+def usable_takes(root, epoch, entries, required):
     table = {(e["take"], e["part"]): e for e in entries}
     require(len(table) == len(entries), "duplicate_part")
-    choices = []
-    clocks = {}
-
-    def synchronization(parts):
-        key = tuple(part["media"]["pcm_sha256"] for part in parts)
-        if key not in clocks:
-            rendered = aligned_sum(root, parts)
-            report = compare(root, finished, rendered, limits)
-            clocks[key] = report if aligned(report, finished["pcm_sha256"] == rendered["pcm_sha256"]) else None
-        return clocks[key]
-
     for take in (1, 2):
         selected, voices = [], []
         for name in PARTS["twelve"]:
@@ -295,6 +274,38 @@ def mix_options(root, finished, epoch, entries, paired, limits, original=None):
             if str(exc) not in ("reference_unresolved", "duplicate_source", "duplicate_part"):
                 raise
             continue
+        if set(required).issubset({item["part"] for item in active}):
+            yield take, selected, voices, active, observation
+
+
+def mix_options(root, finished, epoch, entries, paired, limits, original=None, *, required=()):
+    """Keep each take intact, replacing only missing whole parts from its sibling."""
+    require(not finished["silent"], "version_mismatch")
+    if callable(paired):
+        # Only dispatch the second operation if at least one entire instrument
+        # selection already satisfies the same viability checks used for ranking.
+        require(next(usable_takes(root, epoch, entries, required), None))
+        paired = paired()
+    require(len({e["id"] for e in entries + paired}) == len(entries) + len(paired), "duplicate_source")
+    for group in (entries, paired):
+        require(len({e["group"] for e in group}) <= 1 and
+                len({(e["take"], e["part"]) for e in group}) == len(group), "version_mismatch")
+        for e in group:
+            same_format(finished, e["media"])
+    require(all(e["epoch"] == epoch and e["source_sha"] == finished["sha256"]
+                for e in entries + paired), "version_mismatch")
+    choices = []
+    clocks = {}
+
+    def synchronization(parts):
+        key = tuple(part["media"]["pcm_sha256"] for part in parts)
+        if key not in clocks:
+            rendered = aligned_sum(root, parts)
+            report = compare(root, finished, rendered, limits)
+            clocks[key] = report if aligned(report, finished["pcm_sha256"] == rendered["pcm_sha256"]) else None
+        return clocks[key]
+
+    for take, selected, voices, active, observation in usable_takes(root, epoch, entries, required):
         candidates = [(0, original)] if original else [
             (e["take"], e["media"]) for e in paired
             if e["part"] == "instrumental" and not e["media"]["silent"]]

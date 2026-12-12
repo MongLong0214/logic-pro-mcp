@@ -74,8 +74,9 @@ def _select(provider, job, request, clip_id, browser, version, roles, instrument
         entries = list(_stem_media(provider, clip, full, "twelve"))
         # A second separation cannot reconstruct a missing instrument lane.
         require(eligible.issubset({entry["part"] for entry in entries}))
-        paired = [] if original else list(_stem_media(provider, clip, full, "two"))
-        selection = mix_options(provider.root, full, epoch, entries, paired, limits, original)
+        def paired():
+            return [] if original else list(_stem_media(provider, clip, full, "two"))
+        selection = mix_options(provider.root, full, epoch, entries, paired, limits, original, required=models)
     parts = selection["parts"]
     require(set(models).issubset({p["part"] for p in parts if not p["media"]["silent"]}),
             "invalid_instrument_model")

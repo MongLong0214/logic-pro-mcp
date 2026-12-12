@@ -486,6 +486,27 @@ class Capture(unittest.TestCase):
                     self.assertEqual(part["midi_failure"], "invalid_response")
                     self.assertIn("observation", part)
 
+    def test_silent_or_unusable_inventory_stops_before_two(self):
+        for case in ("silent", "clipped", "duplicate", "vocal"):
+            with self.subTest(case=case):
+                self.calls.clear()
+                self.prepare_finished_mix()
+                original = self.behavior["audio_download"]
+                def damaged(args):
+                    result = original(args)
+                    if args["id"].startswith(("guitar-", "bass-")):
+                        sample = {"silent": waveform()*0, "clipped": waveform()*10,
+                                  "duplicate": waveform(51),
+                                  "vocal": waveform(76) * int(args["id"].startswith("bass-"))}[case]
+                        self.urls[result["url"]] = wave(sample)
+                    return result
+                self.behavior["audio_download"] = damaged
+                host = Provider(self.root / case, self.call, lambda url: BytesIO(self.urls[url]),
+                                now=lambda: self.clock, sleep=self.sleep)
+                result = suno_capture(host, "test", clip_id="mix")
+                self.assertEqual(result["status"], "unavailable")
+                self.assertEqual([a["mode"] for n,a in self.calls if n == "audio_stems_create"], ["twelve"])
+
     def test_studio_rendered_midi_voice_cut_silence_and_cache(self):
         self.source["instruments"] = {"lane-0": {"instrument": "keys", "harmonics": [1, .1]}}
         result = suno_capture(self.provider, "job", **self.source)
