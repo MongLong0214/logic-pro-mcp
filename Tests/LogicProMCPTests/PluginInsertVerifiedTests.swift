@@ -1684,6 +1684,54 @@ private func testPlugin1108TerminalGuardReportsOnlyItsObservedSlotFacts(_ drift:
     #expect(fixture.editorClosePresses.value == 1)
 }
 
+@Test(arguments: ["strip", "instance"], ["legacy", "immediate", "late"])
+func testIssue862AmbiguousStripCannotAuthorizePostInsertCleanup(_ collision: String, _ route: String) async throws {
+    let fixture = makeSlotPopupInsertFixture(
+        leafPickResult: true, mountGainOnLeafPick: route == "immediate",
+        late1417Editor: route == "late" ? .mountsLateWithItsEditor : .foreignEditorWithoutMount
+    )
+    let b = fixture.builder
+    let strip = b.element(9005)
+    b.setAttribute(strip, kAXDescriptionAttribute as String, "Track 1")
+    if collision == "strip" {
+        let sibling = b.element(9080)
+        let label = b.element(9081)
+        b.setRole(sibling, kAXLayoutItemRole as String)
+        b.setAttribute(sibling, kAXDescriptionAttribute as String, " Track 1 ")
+        b.setRole(label, kAXTextFieldRole as String)
+        b.setAttribute(label, kAXDescriptionAttribute as String, "이름")
+        b.setAttribute(label, kAXValueAttribute as String, " Track 1 ")
+        b.setChildren(sibling, [label, addOccupiedSlot(b, 9082, name: "Gain")])
+        b.setChildren(b.element(9004), [strip, sibling])
+    } else {
+        let second = addOccupiedSlot(b, 9083, name: "Gain")
+        b.setAttribute(second, kAXPositionAttribute as String, axPoint(400, 320))
+        b.setAttribute(second, kAXSizeAttribute as String, axSize(70, 18))
+        b.setChildren(strip, [b.element(9050), b.element(9006), second])
+    }
+
+    let receipt: [String: Any]
+    if route == "legacy" {
+        let result = await AccessibilityChannel.defaultInsertPlugin(
+            params: ["track": "0", "slot": "0", "plugin": "Gain"], runtime: fixture.runtime,
+            selectPlugin: { _, app, _, _ in
+                fixture.slotOccupier.occupy()
+                b.setAttribute(b.element(9006), kAXDescriptionAttribute as String, "Gain")
+                b.setAttribute(app, kAXWindowsAttribute as String, [b.element(9001), b.element(9070)])
+                return .selected(.pressed(leaf: "Stereo"))
+            }
+        )
+        #expect(result.isSuccess)
+        receipt = try #require(sharedJSONObject(result.message))
+    } else {
+        let result = await run425Insert(fixture: fixture, slotOpenActions: [slotPopupOpenCustomAction])
+        #expect(result["state"] as? String == "A")
+        receipt = try #require(result["select_trace"] as? [String: Any])
+    }
+    #expect(fixture.editorClosePresses.value == 0)
+    #expect(!(try #require(receipt["post_insert_editor_cleanup_observed"] as? Bool)))
+}
+
 @Test func testPlugin1417TimeoutWithoutAMountClosesNoEditorAndReportsIt() async throws {
     let fixture = makeSlotPopupInsertFixture(leafPickResult: true, late1417Editor: .foreignEditorWithoutMount)
     let obj = await run425Insert(fixture: fixture, slotOpenActions: [slotPopupOpenCustomAction])

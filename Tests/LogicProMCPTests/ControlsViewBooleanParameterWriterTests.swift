@@ -442,7 +442,8 @@ struct ControlsViewBooleanParameterWriterTests {
         #expect(titleWasNotNeeded)
     }
 
-    @Test func describedEditorSliderWinsOverTheStrongestLabelControlTableShape() {
+    @Test(arguments: [0, 8])
+    func describedEditorSliderWinsOverTheStrongestLabelControlTableShape(_ depth: Int) {
         let builder = FakeAXRuntimeBuilder()
         let window = builder.element(29_910)
         let switcher = builder.element(29_911)
@@ -468,7 +469,14 @@ struct ControlsViewBooleanParameterWriterTests {
         builder.setChildren(browserRow, [browserCell])
         builder.setChildren(browserTable, [browserRow])
         builder.setAttribute(browserTable, kAXRowsAttribute as String, [browserRow])
-        builder.setChildren(window, [switcher, slider, browserTable])
+        var children = [slider, browserTable]
+        for level in 0..<depth {
+            let group = builder.element(29_920 + level)
+            builder.setRole(group, kAXGroupRole as String)
+            builder.setChildren(group, children)
+            children = [group]
+        }
+        builder.setChildren(window, [switcher] + children)
 
         let result = ControlsViewBooleanParameterWriter.prepareView(
             .editor,
@@ -482,6 +490,7 @@ struct ControlsViewBooleanParameterWriterTests {
             confirmedEditor = false
         }
         #expect(confirmedEditor)
+        #expect(builder.actionCalls.isEmpty)
     }
 
     @Test func failedSwitcherCensusRefusesBeforeItCanChooseASwitcherToPress() {
