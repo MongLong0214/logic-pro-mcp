@@ -1,9 +1,9 @@
 """Host-side Suno capture. No Logic process, credentials or network client."""
 
-from .media import Unavailable, file_hash, identity, require, same_format
+from .media import Unavailable, identity, require, same_format
 from .observations import dictionary, observe
 from .provider import PARTS, Provider, VOICE
-from .reference import bounds, freeze, mix_options, studio_mix
+from .reference import bounds, freeze, mix_options, studio_mix, validate_plan, validate_receipt
 from .studio import arrangement, export, lane_roles, observe_arrangement
 
 __all__ = ["Provider", "suno_capture"]
@@ -26,36 +26,13 @@ def _stem_media(provider, clip, full, mode):
         yield dict(**item, epoch=full["sha256"], media=media, role=role)
 
 
-def _artifacts(value):
-    if isinstance(value, dict):
-        if "sha256" in value and "file" in value:
-            yield value
-        for item in value.values():
-            yield from _artifacts(item)
-    elif isinstance(value, list):
-        for item in value:
-            yield from _artifacts(item)
-
-
 def _reuse(provider, job, request):
     with provider.transaction("reference", job) as (state, _):
         if not state:
             return None
         plan = state["plan"]
-        require(plan["request"] == request and identity(plan) == state["digest"], "reference_changed")
-        if plan["archive"]:
-            archive = provider.root / (plan["archive"] + ".zip")
-            require(archive.parent == provider.root and file_hash(archive) == plan["archive"],
-                    "artifact_changed")
-        for media in _artifacts(plan):
-            path = provider.root / media["file"]
-            require(path.parent == provider.root and path.name == media["sha256"] + path.suffix
-                    and file_hash(path) == media["sha256"], "artifact_changed")
-        for part in plan["parts"]:
-            if "observation" in part:
-                key = part["observation"]
-                with provider.transaction("observation", key) as (saved, _):
-                    require(identity(saved) == key, "artifact_changed")
+        require(plan.get("request") == request, "reference_changed")
+        validate_receipt(provider.root, identity(job), state)
         return {"digest": state["digest"], **plan}
 
 
@@ -102,6 +79,9 @@ def _select(provider, job, request, clip_id, browser, version, roles, instrument
     parts = selection["parts"]
     require(set(models).issubset({p["part"] for p in parts if not p["media"]["silent"]}),
             "invalid_instrument_model")
+    for part in parts:
+        if part["part"] in models:
+            part["instrument"] = models[part["part"]]["instrument"]
     return dict(selection, source=source, request=request, epoch=epoch, full=full,
                 provider_seconds=clip["seconds"], over_unity=selection["mix"]["peak"] > 1,
                 master_id=master_id, archive=archive, analysis=analysis, grid=grid,
@@ -153,19 +133,17 @@ def _capture(provider, job, *, clip_id=None, browser=None, version=None, roles=N
             plan = saved["plan"]
             require(saved.get("key") == identity(plan) and plan["request"] == request,
                     "reference_changed")
-            for media in _artifacts(plan):
-                path = provider.root / media["file"]
-                require(path.parent == provider.root and path.name == media["sha256"] + ".wav"
-                        and file_hash(path) == media["sha256"], "artifact_changed")
-            if plan["archive"]:
-                archive = provider.root / (plan["archive"] + ".zip")
-                require(archive.parent == provider.root and file_hash(archive) == plan["archive"],
-                        "artifact_changed")
         else:
             plan = _select(provider, job, request, clip_id, browser, version, roles, instrumental,
                            master_id, models, eligible)
             saved.update(key=identity(plan), plan=plan)
             commit()
+        with provider.transaction("intent", job) as (intent, save):
+            require(intent.get("selection", saved["key"]) == saved["key"], "reference_changed")
+            if "selection" not in intent:
+                intent["selection"] = saved["key"]
+                save()
+        validate_plan(provider.root, identity(job), plan, selecting=True)
     parts = plan["parts"]
     for part in parts:
         if part["media"]["silent"]:
@@ -178,8 +156,6 @@ def _capture(provider, job, *, clip_id=None, browser=None, version=None, roles=N
                     raise
                 part["midi_failure"] = str(exc)
         model = models.get(part["part"])
-        if model:
-            part["instrument"] = model["instrument"]
         observation = observe(provider.root, part, model=model["harmonics"] if model else None)
         with provider.transaction("observation", identity(observation)) as (state, commit):
             if state:

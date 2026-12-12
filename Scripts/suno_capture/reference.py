@@ -1,5 +1,6 @@
 """Select an immutable reference before any candidate is fitted."""
 import contextlib
+import json
 import tempfile
 
 import numpy as np
@@ -8,7 +9,7 @@ from scipy.ndimage import median_filter
 from scipy.signal import find_peaks
 
 from .media import (ACTIVE_PEAK, ACTIVE_POWER, Unavailable, copy_to_cache, file_hash, identity, inspect_wav,
-                    require, same_format)
+                    midi_observation, require, same_format, stable_file)
 from .provider import PARTS, VOICE
 
 
@@ -380,13 +381,103 @@ def studio_mix(root, full, parts, epoch, limits, original=None):
                 reference_class="matched_original" if original else "matched_stem_sum")
 
 
+def read_record(path):
+    require(path.is_file(), "artifact_changed")
+    sig = stable_file(path)
+    record = json.loads(path.read_bytes())
+    require(isinstance(record, dict) and stable_file(path) == sig, "artifact_changed")
+    return record
+
+
+def validate_plan(root, job_key, plan, *, selecting=False):
+    """Cross-check a receipt with the independent pre-transcription job records."""
+    selection = read_record(root / ("selection-" + job_key + ".json"))
+    intent = read_record(root / ("intent-" + job_key + ".json"))
+    require(intent.get("request") == plan.get("request") and
+            intent.get("selection") == selection.get("key") == identity(selection["plan"]),
+            "reference_changed")
+    # Only local evidence and provider MIDI are appended after selection.
+    additions = {"observation", "midi", "midi_failure"}
+    stripped = [dict((k, v) for k, v in p.items() if k not in additions) for p in plan["parts"]]
+    require(identity(dict(plan, parts=stripped)) == selection["key"], "reference_changed")
+    target = plan["reference_class"]
+    require(target in ("matched_original", "matched_stem_sum", "matched_separation"))
+    parts, mix = plan["parts"], plan["mix"]
+    active = valid_parts(parts, plan["epoch"])
+    checked = {}
+    for media in [mix, plan["full"]] + [p["media"] for p in parts]:
+        if media is None:
+            continue
+        same_format(mix, media)
+        digest = media["sha256"]
+        if digest not in checked:
+            checked[digest] = inspect_wav(checked_path(root, media))
+        require(checked[digest] == media, "artifact_changed")
+    over_unity = checked[mix["sha256"]]["peak"] > 1
+    require(plan["over_unity"] is over_unity, "reference_changed")
+    if plan["archive"]:
+        archive = root / (plan["archive"] + ".zip")
+        require(archive.parent == root and file_hash(archive) == plan["archive"], "artifact_changed")
+    if selecting:
+        require(identity(plan) == selection["key"], "reference_changed")
+        return
+
+    summary = dict(digest=identity(plan), reference_class=target, over_unity=over_unity,
+                   active=len(active), inactive=len(parts)-len(active), midi_files=0,
+                   provider_notes=0, local_observations=0, rendered_midi_lanes=0)
+    for part in parts:
+        if part["media"]["silent"]:
+            require(additions.isdisjoint(part), "artifact_changed")
+            continue
+        key = part.get("observation")
+        require(isinstance(key, str), "artifact_changed")
+        local = read_record(root / ("observation-" + identity(key) + ".json"))
+        require(identity(local) == key and local["source"] == part["media"]["pcm_sha256"]
+                and local["rate"] == mix["rate"] and (local["attacks"] or local["spans"] or local["notes"]),
+                "artifact_changed")
+        summary["local_observations"] += 1
+        if "index" in part:
+            require({"id", "midi", "midi_failure"}.isdisjoint(part), "artifact_changed")
+            if part["role"] == "midi":
+                summary["rendered_midi_lanes"] += 1
+            continue
+        require("id" in part and ("midi" in part) != ("midi_failure" in part), "artifact_changed")
+        if "midi" in part:
+            smf = part["midi"]
+            path = root / (smf["sha256"] + ".mid")
+            require(path.parent == root and midi_observation(path, smf["counts"]) == smf, "artifact_changed")
+            source = part["id"]
+            owner = read_record(root / ("audio_midi-" + identity(dict(id=source)) + ".json"))
+            require(owner.get("source") == source and owner.get("asset") == smf, "artifact_changed")
+            summary["midi_files"] += 1
+            summary["provider_notes"] += sum(smf["counts"])
+    return dict(summary, rate=mix["rate"], channels=mix["channels"], frames=mix["frames"],
+                checked_wavs=len(checked), mix_pcm_sha256=mix["pcm_sha256"])
+
+
+def validate_receipt(root, job_key, receipt):
+    plan = receipt["plan"]
+    require(identity(plan) == receipt["digest"], "reference_changed")
+    summary = validate_plan(root, job_key, plan)
+    intent = read_record(root / ("intent-" + job_key + ".json"))
+    require(intent.get("complete") == summary["digest"], "reference_changed")
+    return summary
+
+
 def freeze(provider, job, plan):
-    """Bind one source, class and set of observations. Never replace a prior digest."""
+    """Revalidate the frozen decisions and the actual artifacts before publication."""
     digest = identity(plan)
+    key = identity(job)
     with provider.transaction("reference", job) as (state, commit):
         if state:
-            require(state.get("digest") == digest and identity(state["plan"]) == digest, "reference_changed")
+            require(state.get("digest") == digest, "reference_changed")
+            validate_receipt(provider.root, key, state)
         else:
+            validate_plan(provider.root, key, plan)
+            with provider.transaction("intent", job) as (intent, save):
+                require(intent.get("complete", digest) == digest, "reference_changed")
+                intent["complete"] = digest
+                save()
             state.update(digest=digest, plan=plan)
             commit()
     return {"digest": digest, **plan}

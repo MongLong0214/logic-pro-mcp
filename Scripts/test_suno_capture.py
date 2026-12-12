@@ -418,6 +418,56 @@ class Capture(unittest.TestCase):
         self.assertEqual(selection["key"], identity(selection["plan"]))
         self.assertNotIn("observation", selection["plan"]["parts"][0])
 
+    def test_receipt_cannot_reclassify_or_swap_artifacts_by_rehashing(self):
+        self.prepare_finished_mix()
+        job = "integrity"
+        self.assertEqual(suno_capture(self.provider, job, clip_id="mix")["status"], "ok")
+        path = self.root / ("reference-" + identity(job) + ".json")
+        original = path.read_bytes()
+        for change in ("class", "observations", "midi", "level", "text"):
+            plan = json.loads(original)["plan"]
+            first, second = [p for p in plan["parts"] if not p["media"]["silent"]]
+            if change == "class":
+                plan["reference_class"] = "matched_original"
+            elif change == "observations":
+                first["observation"], second["observation"] = second["observation"], first["observation"]
+            elif change == "midi":
+                second.pop("midi_failure")
+                second["midi"] = first["midi"]
+            else:
+                plan["over_unity"] = "untrusted" if change == "text" else True
+            path.write_text(json.dumps(dict(plan=plan, digest=identity(plan))))
+            with self.subTest(change=change, mode="verify"), self.assertRaises(Unavailable):
+                verify(path)
+            with self.subTest(change=change, mode="resume"):
+                self.assertEqual(suno_capture(self.provider, job, clip_id="mix")["status"], "unavailable")
+        path.write_bytes(original)
+        self.assertEqual(verify(path)["provider_notes"], 1)
+
+    def test_changed_artifact_during_observation_blocks_publication(self):
+        def tamper(root, part, **options):
+            result = observe(root, part, **options)
+            (root / part["media"]["file"]).write_bytes(b"changed")
+            return result
+        with patch("Scripts.suno_capture.observe", side_effect=tamper):
+            result = suno_capture(self.provider, "changed", **self.source)
+        self.assertEqual(result["status"], "unavailable")
+        self.assertFalse(list(self.root.glob("reference-*.json")))
+
+    def test_frozen_selection_cannot_be_rehashed_to_match_a_changed_receipt(self):
+        result = suno_capture(self.provider, "class", **self.source)
+        self.assertEqual(result["manifest"]["reference_class"], "matched_stem_sum")
+        path = next(self.root.glob("reference-*.json"))
+        selection = next(self.root.glob("selection-*.json"))
+        for record, name in [(path, "digest"), (selection, "key")]:
+            value = json.loads(record.read_bytes())
+            value["plan"]["reference_class"] = "matched_original"
+            value[name] = identity(value["plan"])
+            record.write_text(json.dumps(value))
+        with self.assertRaises(Unavailable):
+            verify(path)
+        self.assertEqual(suno_capture(self.provider, "class", **self.source)["status"], "unavailable")
+
     def test_studio_rendered_midi_voice_cut_silence_and_cache(self):
         self.source["instruments"] = {"lane-0": {"instrument": "keys", "harmonics": [1, .1]}}
         result = suno_capture(self.provider, "job", **self.source)
@@ -647,9 +697,8 @@ class Capture(unittest.TestCase):
         with self.assertRaisesRegex(Unavailable, "reference_unresolved"):
             mix_options(self.root, full, "e", [e for e in entries if e["part"] != "guitar"],
                         pair, [0, 48000])
-        freeze(self.provider, "locked", dict(result, reference_class="matched_original"))
-        with self.assertRaisesRegex(Unavailable, "reference_changed"):
-            freeze(self.provider, "locked", result)
+        with self.assertRaisesRegex(Unavailable, "artifact_changed"):
+            freeze(self.provider, "locked", dict(result, reference_class="matched_original"))
 
     def test_voice_copy_and_truncated_audio_are_not_valid_parts(self):
         vocal = self.asset(waveform())

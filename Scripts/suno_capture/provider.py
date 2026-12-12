@@ -62,7 +62,7 @@ class Provider:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
             require(not path.is_symlink(), "artifact_changed")
-            guarded = operation in {"stems", "audio_download", "audio_midi", "binding", "studio"}
+            guarded = operation in {"stems", "audio_download", "audio_midi", "binding", "studio", "intent", "selection"}
             checkpoint = path.with_suffix(".checkpoint")
             guard = {}
             try:
