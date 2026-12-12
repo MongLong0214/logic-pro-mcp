@@ -71,6 +71,15 @@ SHIPPED_LABELS = {
     "SAVE_PANEL_CANCEL_BUTTONS": ("cancelButton",),
     "FILE_MENU_BAR_ITEM": ("fileMenuBar",),
     "BOUNCE_PROJECT_OR_SECTION": ("projectOrSectionMenuItem",),
+    # #1695: the PCM contract's popups, destination row and Add to Project checkbox.
+    "BOUNCE_FILE_TYPE_POPUP": ("bounceFileTypeLabel",),
+    "BOUNCE_BIT_DEPTH_POPUP": ("bounceBitDepthLabel",),
+    "BOUNCE_SAMPLE_RATE_POPUP": ("bounceSampleRateLabel",),
+    "BOUNCE_PCM_DESTINATION": ("bounceUncompressedDestination",),
+    "BOUNCE_ADD_TO_PROJECT": ("bounceAddToProjectSetting",),
+    "BOUNCE_FILE_TYPE_WAV": ("bounceFileTypeWave",),
+    "BOUNCE_FILE_TYPE_AIFF": ("bounceFileTypeAiff",),
+    "BOUNCE_FILE_TYPE_CAF": ("bounceFileTypeCaf",),
 }
 
 

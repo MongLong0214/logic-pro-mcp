@@ -960,8 +960,8 @@ enum WorkflowSkillCatalog {
         makeWorkflow(
             id: "logic.workflow.bounce.readiness",
             title: "Bounce Readiness Checklist",
-            intent: "Check project state before an unsupported bounce/export request.",
-            scope: "Read-only checklist; unsupported export mutation terminates before any write.",
+            intent: "Check project state before a bounce or export request.",
+            scope: "Read-only checklist; the bounce itself is logic_project bounce (PCM contract, overwrite refuse|replace|unique).",
             prerequisites: ["Open project", "Project info readable"],
             allowedTools: ["logic_project", "logic_transport"],
             allowedResources: ["logic://project/info", "logic://transport/state", "logic://tracks", "logic://mixer"],
