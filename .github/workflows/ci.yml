@@ -59,16 +59,16 @@ jobs:
           # existing regular roadmap file's content edit can omit the Swift suites.
           # Capture the diff first so a Git failure cannot publish a successful scope.
           git diff --no-renames --raw --no-abbrev "$BASE_SHA" "$GITHUB_SHA" > "$changes"
-          if [ "$(wc -l < "$changes")" -eq 1 ] &&
+          # An integration needs the release runtime and native receipt even for a scripts-only batch.
+          if [[ "$GITHUB_HEAD_REF" != batch/* ]] && [ "$(wc -l < "$changes")" -eq 1 ] &&
              LC_ALL=C grep -Eq '^:100644 100644 [0-9a-f]{40} [0-9a-f]{40} M[[:space:]]docs/roadmap/README[.]md$' "$changes"; then
             mode=docs-only
           fi
           if [ "$mode" = full ]; then full_validation=true; else full_validation=false; fi
-          # Native Logic qualification covers the release binary built from Sources, so it is
-          # required only when a change touches Sources/, Tests/, Package.swift or Package.resolved.
-          # An empty diff or a symlink/submodule entry still requires it.
+          # Individual PRs can omit native qualification for regular changes outside the build inputs.
+          # An empty diff, symlink, submodule or integration always requires it.
           native_required=true
-          if [ -s "$changes" ] &&
+          if [[ "$GITHUB_HEAD_REF" != batch/* ]] && [ -s "$changes" ] &&
              ! LC_ALL=C grep -Ev '^:(100644|100755|000000) (100644|100755|000000) [0-9a-f]{40} [0-9a-f]{40} [A-Z][[:space:]][^[:space:]]+$' "$changes" > /dev/null &&
              ! LC_ALL=C grep -Eq '^:[^[:space:]]+ [^[:space:]]+ [0-9a-f]{40} [0-9a-f]{40} [A-Z][[:space:]](Sources/|Tests/|Package[.]swift$|Package[.]resolved$)' "$changes"; then
             native_required=false

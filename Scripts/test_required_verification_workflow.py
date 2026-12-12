@@ -296,6 +296,8 @@ class RequiredVerificationWorkflow(unittest.TestCase):
                              "Classify changed paths")
         mutations = {
             "roadmap": lambda root: (root / "docs/roadmap/README.md").write_text("updated\n"),
+            "batch_roadmap": lambda root: (root / "docs/roadmap/README.md").write_text("updated\n"),
+            "batch_script": lambda root: (root / "Scripts/tool.py").write_text("updated\n"),
             "consumed_readme": lambda root: (root / "README.md").write_text("updated\n"),
             "canon": lambda root: (root / "docs/canon/MANIFEST.json").write_text("{}\n"),
             "locale": lambda root: (root / "docs/locale/ui-labels.json").write_text("{}\n"),
@@ -320,7 +322,7 @@ class RequiredVerificationWorkflow(unittest.TestCase):
                 def git(*args):
                     return subprocess.check_output(["git", *args], cwd=root, env=env, text=True)
                 git("init", "-q")
-                for path in ("docs/roadmap/README.md", "README.md", "Sources/source.swift",
+                for path in ("docs/roadmap/README.md", "README.md", "Sources/source.swift", "Scripts/tool.py",
                              "docs/canon/MANIFEST.json", "docs/locale/ui-labels.json"):
                     file = root / path
                     file.parent.mkdir(parents=True, exist_ok=True)
@@ -336,6 +338,7 @@ class RequiredVerificationWorkflow(unittest.TestCase):
                 result = subprocess.run(["bash", "-c", script], cwd=root, text=True,
                     capture_output=True, env=dict(env, BASE_SHA="missing" if case == "diff_failure" else base,
                         GITHUB_SHA=git("rev-parse", "HEAD").strip(),
+                        GITHUB_HEAD_REF="batch/2026-12-12-1" if case.startswith("batch_") else "feat/source",
                         GITHUB_OUTPUT=str(output), RUNNER_TEMP=str(root)))
                 if case == "diff_failure":
                     self.assertNotEqual(result.returncode, 0, result.stderr)
@@ -344,7 +347,7 @@ class RequiredVerificationWorkflow(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stderr)
                     expected = "docs-only" if case == "roadmap" else "full"
                     self.assertIn(f"mode={expected}\n", output.read_text())
-                    native = "true" if case in ("source_to_docs", "symlink", "empty") else "false"
+                    native = "true" if case in ("source_to_docs", "symlink", "empty", "batch_script", "batch_roadmap") else "false"
                     self.assertIn(f"native-required={native}\n", output.read_text())
 
     def test_real_locale_refusals_reach_the_required_gate_even_for_docs_only(self):
@@ -1028,7 +1031,7 @@ echo REACHED_THE_END_OF_THE_TAIL
                 NativeDeferral(41, handoff.candidate, 123, 2, n, sha)
 
     def native_wait(self, *, number="41", ref="feat/source", repo="MongLong0214/logic-pro-mcp",
-                    marker=None, actor=97578200, state="error", attempt="2", newer=None):
+                    marker=None, actor=97578200, state="error", attempt="2", newer=None, status_sha=None, missing=False):
         """Run the workflow's actual poll loop; neither the network nor a real sleep is allowed."""
         sha, run_id = "a" * 40, "123"
         target = f"https://github.com/MongLong0214/logic-pro-mcp/actions/runs/{run_id}/attempts/2"
@@ -1042,7 +1045,7 @@ echo REACHED_THE_END_OF_THE_TAIL
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             write_attempt(directory, 2)
-            for name, body in (("combined", {"sha": sha}), ("statuses", [rows]), ("artifacts", {"artifacts": [runtime]}),
+            for name, body in (("combined", {"sha": status_sha or sha}), ("statuses", [[]] if missing else [rows]), ("artifacts", {"artifacts": [runtime]}),
                                ("jobs", release_jobs_pages((1, 1, "success"), (2, 1, "success")))):
                 (root / name).write_text(json.dumps(body))
             fake = r"""
@@ -1104,6 +1107,16 @@ echo REACHED_THE_END_OF_THE_TAIL
             "state": "success", "description": "Native PASS a=2 id=41 d=" + "d" * 64})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(output)
+
+    def test_integration_requires_its_own_native_receipt(self):
+        batch = dict(ref="batch/2026-12-12-1", number="65", state="success",
+                     marker="Native PASS a=2 id=41 d=" + "d" * 64)
+        for change, expected in (({}, 0), (dict(missing=True), 98), (dict(status_sha="b" * 40), 1),
+                                 (dict(actor=123), 1), (dict(attempt="1"), 98)):
+            with self.subTest(change=change):
+                result, output = self.native_wait(**batch, **change)
+                self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertFalse(output)
 
     def test_native_consumer_waits_on_pending_for_this_attempt(self):
         result = self.run_native_consumer([(None, "pending")])
