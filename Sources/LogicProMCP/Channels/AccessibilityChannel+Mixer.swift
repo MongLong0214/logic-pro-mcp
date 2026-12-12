@@ -668,6 +668,7 @@ extension AccessibilityChannel {
             return nil
         }
 
+        let detentRawStep = 10
         let startRaw = readSlider()
         var current = startRaw
         var steps = 0
@@ -694,6 +695,20 @@ extension AccessibilityChannel {
                 }
                 break
             }
+            // A measured header detent can already be closer than the next
+            // one. Crossing and reversing risks leaving the fader farther away
+            // if the crossing read fails. Account for clipping at either rail.
+            let delta = goingUp ? Double(detentRawStep) : -Double(detentRawStep)
+            let following = min(range.max, max(range.min, next + delta))
+            if headerVolume, next == cur + delta, abs(next - targetRaw) >= 0.5,
+               abs(next - targetRaw) < abs(following - targetRaw) {
+                // An ignored nudge can briefly report the requested movement.
+                // Repeat only if the starting position independently settles
+                // again. Otherwise let the fine phase read its own position.
+                guard MixerSettle.read(after: nil, sleep: sampleWait, read: readSlider) == cur,
+                      readSlider() == cur else { break }
+                next = cur
+            }
             if next == cur { stagnant += 1; if stagnant >= 2 { break } } else { stagnant = 0 }
             current = next
         }
@@ -705,7 +720,6 @@ extension AccessibilityChannel {
         var fineSteps = 0
         var lastFineWriteFrom: Double?
         var fineWriteReadMovingAway = false
-        let detentRawStep = 10
         let maxFineSteps = detentRawStep
         while rawUnitRange, fineSteps < maxFineSteps, let cur = readSlider(), cur.rounded() != targetRaw.rounded() {
             guard controlIsCurrent() else { break }

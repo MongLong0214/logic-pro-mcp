@@ -5603,10 +5603,13 @@ private func headerRaw(_ builder: FakeAXRuntimeBuilder, _ element: AXUIElement) 
 }
 
 @Test(arguments: [
-    (start: 173.0, end: 149.0, nudges: 3, fine: 4),
-    (start: 149.0, end: 173.0, nudges: 3, fine: 4),
+    (start: 173.0, end: 149.0, nudges: 2, fine: 4),
+    (start: 149.0, end: 173.0, nudges: 2, fine: 4),
     (start: 173.0, end: 147.0, nudges: 3, fine: 4),
     (start: 149.0, end: 175.0, nudges: 3, fine: 4),
+    // Clipping makes the next detent closer even within a half step.
+    (start: 13.0, end: 0.0, nudges: 2, fine: 0),
+    (start: 220.0, end: 233.0, nudges: 2, fine: 0),
 ])
 func testMixerVolumeCrossesToTheNearestDetent(
     start: Double, end: Double, nudges: Int, fine: Int
@@ -5668,8 +5671,8 @@ func testIssue1606FirstNudgeMustSettleBeforeSkippingCoarseMovement(_ sample: Str
     #expect(headerRaw(builder, controls.volume) == 98)
 }
 
-@Test(arguments: [111.0, 85.0], [false, true])
-func testIssue1606StaleSampleCannotChooseTheFartherDetent(_ start: Double, _ missing: Bool) async throws {
+@Test(arguments: [111.0, 85.0], ["stale", "stalePair", "missing", "dropout", "lagging"])
+func testIssue1606StaleSampleCannotChooseTheFartherDetent(_ start: Double, _ sample: String) async throws {
     let builder = FakeAXRuntimeBuilder()
     let app = builder.element(1_606_610)
     let window = builder.element(1_606_611)
@@ -5680,16 +5683,38 @@ func testIssue1606StaleSampleCannotChooseTheFartherDetent(_ start: Double, _ mis
         pan: (value: 64, min: 0, max: 127)
     )
     let nearer = start > 98 ? 101.0 : 95.0
-    let samples = FirstNudgeReadback([nearer, nearer, missing ? nil : start], firstNudgeMoves: true)
-    let runtime = nudgeResponsiveLogicRuntime(builder, app: app, valueWrites: .ignored, transient: samples)
+    let direction = start > 98 ? -1.0 : 1.0
+    let values: [Double?]
+    switch sample {
+    case "stalePair":
+        values = [nearer, nearer, start, start]
+    case "dropout":
+        values = [nearer, nearer, nil, nil, nil, nil]
+    case "lagging":
+        // The display lags one fine movement behind the physical control.
+        let second = nearer + direction, third = second + direction
+        values = [nearer, nearer, nearer, second, second, second, third, third]
+    default:
+        values = [nearer, nearer, sample == "missing" ? nil : start]
+    }
+    let samples = FirstNudgeReadback(values, firstNudgeMoves: true)
+    let runtime = nudgeResponsiveLogicRuntime(builder, app: app,
+        valueWrites: sample == "lagging" ? .oneRawTowardWritten : .ignored, transient: samples)
     let channel = makeAXBackedAccessibilityChannel(builder: builder, app: app, logicRuntime: runtime)
     let result = await channel.execute(
         operation: "mixer.set_volume", params: ["index": "0", "value": "0.5"]
     )
     let receipt = decodeAccessibilityJSON(result.message)
     #expect(receipt["state"] as? String == "A")
-    #expect(!(try #require(receipt["reached_exact"] as? Bool)))
-    #expect(headerRaw(builder, controls.volume) == nearer)
+    #expect(receipt["nudge_steps"] as? Int == 1)
+    let exact = try #require(receipt["reached_exact"] as? Bool)
+    if sample == "lagging" {
+        #expect(exact)
+        #expect(headerRaw(builder, controls.volume) == 98)
+    } else {
+        #expect(!exact)
+        #expect(headerRaw(builder, controls.volume) == nearer)
+    }
     #expect(headerRaw(builder, controls.pan) == 64)
 }
 
