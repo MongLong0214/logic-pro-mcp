@@ -694,7 +694,7 @@ enum ControlsViewParameterEnumerator {
         return .refusedUnpairedLabelAndControl
     }
 
-    private static func identityEvidence(
+    static func identityEvidence(
         for editorWindow: AXUIElement,
         runtime: AXHelpers.Runtime
     ) -> IdentityEvidence? {
@@ -707,7 +707,7 @@ enum ControlsViewParameterEnumerator {
             runtime: runtime
         )
         guard case .success(.some(let rawTitle)) = titleRead,
-              let windowTitle = trimmed(rawTitle as? String) else {
+              let windowTitle = rawTitle as? String, let trackLabel = trimmed(windowTitle) else {
             return nil
         }
         guard case .success(let children) = AXHelpers.childrenResult(
@@ -730,7 +730,7 @@ enum ControlsViewParameterEnumerator {
                 runtime: runtime
             )
             guard case .success(.some(let rawValue)) = valueRead,
-                  let value = trimmed(rawValue as? String) else {
+                  let value = rawValue as? String, trimmed(value) != nil else {
                 return nil
             }
             staticTextValues.append(value)
@@ -739,7 +739,8 @@ enum ControlsViewParameterEnumerator {
         // plug-in display name. It is recognized structurally by its trailing
         // colon; the actual name is still read from a direct AXStaticText.
         let pluginCandidates = staticTextValues.filter { value in
-            value != windowTitle && !value.hasSuffix(":")
+            guard let label = trimmed(value) else { return false }
+            return label != trackLabel && !label.hasSuffix(":")
         }
         guard pluginCandidates.count == 1, let pluginName = pluginCandidates.first else {
             return nil
