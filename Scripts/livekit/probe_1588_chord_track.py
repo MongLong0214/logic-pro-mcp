@@ -78,11 +78,32 @@ def measure(ax, path):
 
         contents = only((e for e in nodes if role(e) == "AXGroup"
                          and matches(value(e, "AXDescription"), "trackContentExplicit")), "track contents")
-        tracks_areas = reads[contents]["elements"]
+        track_nodes = set()
+        outer_areas = []
+        selections = []
+
+        def enumerate_regions(item, parent=None, outer=None):
+            # Reuse this capture's edges. Track areas may be nested inside
+            # one arrangement area or appear as disjoint siblings.
+            track_nodes.add(item)
+            kind = role(item)
+            if kind == "AXLayoutArea" and outer is None:
+                outer = item
+                outer_areas.append(item)
+            if kind == "AXLayoutItem":
+                require(outer is not None, "Missing region area")
+                selected = value(item, "AXSelected")
+                require(isinstance(selected, bool), "Unknown region selection")
+                if selected:
+                    selections.append((item, parent, outer))
+            for child in reads.get(item, {}).get("elements") or []:
+                enumerate_regions(child, item, outer)
+
+        enumerate_regions(contents)
 
         def find(kind, names):
             return only((e for e in nodes if role(e) == kind
-                         and not any(ax.same(e, a) for a in tracks_areas)
+                         and e not in track_nodes
                          and value(e, "AXDescription") in names), kind)
 
         lane = find("AXLayoutArea", ("코드 트랙", "Chord Track"))
@@ -95,12 +116,18 @@ def measure(ax, path):
         require(all(labels) and len(set(labels)) == 4, "Ambiguous track labels")
         header = only(children(rail, "AXSelectedChildren"), "selected header")
         selected = only((i + 1 for i, h in enumerate(tracks) if ax.same(h, header)), "header index")
-        region = only((e for e in walk(contents, reads)
-                       if role(e) == "AXLayoutItem" and value(e, "AXSelected")), "selected region")
+        region, area, outer = only(selections, "selected region")
+        # With one visible selection the owning aggregate must be exactly
+        # that element. Every other aggregate must be readable and empty.
+        for root in outer_areas:
+            aggregate = children(root, "AXSelectedChildren")
+            if ax.same(root, outer):
+                require(len(aggregate) == 1 and ax.same(aggregate[0], region), "Selection identity disagrees")
+            else:
+                require(not aggregate, "Additional selected region outside the viewport")
         require(matches(value(region, "AXHelp"), "regionKindMidi"), "Expected a MIDI region")
-        area = ax.copy(region, "AXParent")[1]
-        require(area and role(area) == "AXLayoutArea" and any(ax.same(area, item) for item in tracks_areas)
-                and ax.same(only(children(area, "AXSelectedChildren"), "owner selection"), region),
+        status, parent = ax.copy(region, "AXParent")
+        require(status == 0 and parent and role(area) == "AXLayoutArea" and ax.same(parent, area),
                 "MIDI region parent disagrees")
         owner = only((i + 1 for i, title in enumerate(labels) if title == value(area, "AXDescription")), "owner")
         require((selected, owner) == (3, 4), "Unexpected selection")
@@ -114,7 +141,7 @@ def measure(ax, path):
             require(read["elements"] is not None, "Invalid child list")
             result["child_roles"] = [role(item) for item in read["elements"]]
         require(ax.same(win, window()), "Project changed")
-        return (lane, control, region), result
+        return (lane, control, region, area, outer), result
 
     first, before = capture()
     second, after = capture()

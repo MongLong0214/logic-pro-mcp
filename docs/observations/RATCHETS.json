@@ -1278,7 +1278,8 @@
       "2026-11-28-logic13-track-select-mixer-strip",
       "2026-11-29-logic13-focus-settle-times",
       "2026-11-29-logic13-toggle-rung-order",
-      "2026-11-30-logic13-export-sidebar-rebuilds-on-volume-selection"
+      "2026-11-30-logic13-export-sidebar-rebuilds-on-volume-selection",
+      "2026-12-12-chord-track-actions-at-bar-five"
     ],
     "records_from_a_superseded_build": [
       "2026-09-03-sort-settle-witness-accepts-prescroll-order",
@@ -2181,11 +2182,11 @@
       "reason": "ko-KR re-read on 13.0 (7801)"
     },
     "manual_reverify": {
-      "date": "2026-11-30",
+      "date": "2026-12-13",
       "members": [
-        "2026-11-30-logic13-export-sidebar-rebuilds-on-volume-selection"
+        "2026-12-12-chord-track-actions-at-bar-five"
       ],
-      "reason": "#1553: admit exactly the named Logic 13.0 build 7801 / ko-KR observation (the export panel's sidebar replacing its row elements when the volume row is selected in List view) as a manual-reverification gap. Its evidence files stay in the author's cache; replay needs a live Logic 13 and a disposable project copy. No other build, locale or browser view is claimed."
+      "reason": "#1588. Replaying Create Chord and a context request needs supervised disposable projects. The passive child census cannot verify either action."
     },
     "records_from_a_superseded_build": {
       "date": "2026-11-17",

@@ -61,7 +61,7 @@
   "conclusion": "Both recorded lane reads returned no value. The number and properties of chord events remain unknown.",
   "limits": [
     "The read-only script records the controls at the prepared playhead. It does not independently measure the position or classify all project chords.",
-    "A separate pair of historical action attempts is inconclusive. See the manual steps in the evidence file. The passive command does not repeat or validate either action."
+    "The separate action record 2026-12-12-chord-track-actions-at-bar-five covers the two historical requests. This passive command does not repeat or validate either action."
   ],
   "canon_not_applicable": {
     "reason": "Action outcomes, selected element relationships and child-list return codes are runtime observations."

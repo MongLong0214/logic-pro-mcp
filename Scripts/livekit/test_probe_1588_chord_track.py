@@ -13,6 +13,9 @@ class Fixture:
         self.statuses = iter(statuses)
         self.samples = 0
         self.mixed = mixed
+        self.nested = False
+        self.aggregates = dict(rail=["h3"], area=["selected-midi"], arrangement=["selected-midi"],
+                               peer=["peer-audio"] if mixed else [])
         self.labels = dict(rail="Tracks header", tracks="Tracks contents", lane="Chord Track",
                            button="Create Chord") if english else dict(
             rail="트랙 헤더", tracks="트랙 콘텐츠", lane="코드 트랙", button="코드 생성")
@@ -25,7 +28,8 @@ class Fixture:
 
     def value(self, element, key):
         roles = dict(window="AXWindow", rail="AXGroup", tracks="AXGroup", lane="AXLayoutArea",
-                     button="AXButton", area="AXLayoutArea", peer="AXLayoutArea")
+                     button="AXButton", area="AXLayoutArea", peer="AXLayoutArea",
+                     arrangement="AXLayoutArea")
         attrs = {"AXRole": roles.get(element, "AXLayoutItem"),
                  "AXDescription": self.labels.get(element, "h4" if element == "area" else element),
                  "AXDocument": self.project.as_uri(), "AXMain": True, "AXEnabled": True,
@@ -41,8 +45,11 @@ class Fixture:
         children = dict(app=["window"], window=["tracks", "rail", "lane", "button"],
                         tracks=["area", "peer"], area=["selected-midi"], peer=["peer-audio"] if self.mixed else [],
                         rail=["h1", "h2", "h3", "h4"])
+        if self.nested:
+            children["tracks"] = ["arrangement"]
+            children["arrangement"] = ["area", "peer"]
         if key == "AXSelectedChildren":
-            children["rail"] = ["h3"]
+            children = self.aggregates
         return {"status": status, "elements": None if status else children.get(element, [])}
 
 
@@ -70,6 +77,27 @@ class ChordTrackTests(unittest.TestCase):
         ax = Fixture(statuses=(-25204,))
         with self.assertRaisesRegex(RuntimeError, "-25204"):
             probe.measure(ax, ax.project)
+
+    def test_nested_selection_uses_the_outer_arrangement(self):
+        ax = Fixture()
+        ax.nested = True
+        ax.aggregates.pop("area")
+        self.assertEqual(probe.measure(ax, ax.project)["first"]["region_owner"], 4)
+
+    def test_offscreen_peer_selection_is_not_exclusive(self):
+        ax = Fixture()
+        ax.aggregates["peer"] = ["offscreen-audio"]
+        with self.assertRaises(RuntimeError):
+            probe.measure(ax, ax.project)
+
+    def test_aggregate_identity_is_required_even_at_the_same_count(self):
+        for nested in (False, True):
+            with self.subTest(nested=nested):
+                ax = Fixture()
+                ax.nested = nested
+                ax.aggregates["arrangement" if nested else "area"] = ["unrelated-midi"]
+                with self.assertRaises(RuntimeError):
+                    probe.measure(ax, ax.project)
 
     def test_mixed_selection_is_not_one_region(self):
         ax = Fixture(mixed=True)
