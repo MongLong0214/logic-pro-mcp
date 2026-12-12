@@ -1,0 +1,70 @@
+{
+  "schema": 3,
+  "id": "2026-12-12-chord-track-actions-at-bar-five",
+  "date": "2026-12-12",
+  "issues": [
+    1588
+  ],
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "ko-KR",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "surface": "arrange.area_controls",
+  "subject": "Create Chord and Chord Track context-menu requests at bar five",
+  "question": "Can either a button result or a context-menu request establish a chord at the stopped playhead?",
+  "verdict": "inconclusive",
+  "supersedes": null,
+  "depends": [],
+  "evidence": [
+    "evidence/2026-12-12-chord-track-at-bar-five.runs.json"
+  ],
+  "reverify": {
+    "kind": "manual",
+    "command": "Supervise two fresh disposable copies. In each, stop at bar five beat one with the same header and MIDI region selected and the Chord Track visible. Inspect the initial chord events and Undo item. Press Create Chord once on one copy. Request the lane context menu once on the other. Record each action status, any menu or popover, the subsequent child status, chord positions and properties and Undo item. Discard both copies without saving.",
+    "expected": "Both original calls returned success without independent proof of a new chord. A new claim requires a readable before and after event comparison including position, root, quality and bass."
+  },
+  "method": "On separate disposable Korean projects, stopped at bar five beat one and sent AXPress to Create Chord or AXShowMenu to the lane. Inspected visible menus, child items and the first Edit menu entry. Neither attempt retained the lane child status.",
+  "observations": [
+    {
+      "positions": [
+        "12.4",
+        "5.1"
+      ],
+      "stopped": true,
+      "tracked_focus": "tracks_content_group",
+      "selected_header": 3,
+      "action": "AXPress",
+      "status": 0,
+      "observed_popovers": 0,
+      "observed_items": 0,
+      "first_edit_item_title_unchanged": true,
+      "child_status_available": false
+    },
+    {
+      "positions": [
+        "12.4",
+        "5.1"
+      ],
+      "stopped": true,
+      "tracked_focus": "tracks_content_group",
+      "selected_header": 3,
+      "action": "AXShowMenu",
+      "status": 0,
+      "observed_menus": 0,
+      "observed_items": 0,
+      "first_edit_item_title_unchanged": true,
+      "child_status_available": false
+    }
+  ],
+  "conclusion": "Both calls returned success. Neither attempt established a new chord, its properties or a verified Undo action.",
+  "limits": [
+    "The first two probes did not preserve the status of the child read. Zero observed items is not a verified empty lane.",
+    "The first Edit menu item was a diagnostic only. No independent chord readback or qualified Undo was established."
+  ],
+  "canon_not_applicable": {
+    "reason": "Action outcomes, selected element relationships and child-list return codes are runtime observations."
+  }
+}

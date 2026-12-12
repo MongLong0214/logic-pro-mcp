@@ -1,0 +1,69 @@
+{
+  "schema": 3,
+  "id": "2026-12-12-chord-track-at-bar-five",
+  "date": "2026-12-12",
+  "issues": [
+    1588
+  ],
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "ko-KR",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "surface": "arrange.area_controls",
+  "subject": "Chord Track controls and child-list status at bar five",
+  "question": "Does the prepared Chord Track expose a readable child list on two consecutive observations?",
+  "verdict": "inconclusive",
+  "supersedes": null,
+  "depends": [
+    "Scripts/livekit/probe_1588_chord_track.py"
+  ],
+  "evidence": [
+    "evidence/2026-12-12-chord-track-at-bar-five.runs.json"
+  ],
+  "reverify": {
+    "kind": "script",
+    "command": "python3 Scripts/livekit/probe_1588_chord_track.py <copy.logicx>",
+    "expected": "Header three and the MIDI region on track four are selected. The creation button is enabled. Each capture returns children_status -25212 and child_roles null. A readable empty list is a different result.",
+    "cost": "Read-only script on a saved four-track disposable project with one selected MIDI region, the Chord Track shown, and transport stopped at bar five beat one. The script does not change the playhead or repeat the actions. Discard the copy."
+  },
+  "method": "Stopped a disposable project at bar five beat one and showed the Chord Track. Read the retained controls twice without pressing them. Track numbers are one-based. The historical script recorded its final lane read in each capture. It did not retain intermediate traversal statuses.",
+  "observations": [
+    {
+      "positions": [
+        "12.4",
+        "5.1"
+      ],
+      "stopped": true,
+      "tracked_focus": "tracks_content_group",
+      "selected_header": 3,
+      "action": "read",
+      "first": {
+        "selected_header": 3,
+        "region_owner": 4,
+        "create_enabled": true,
+        "children_status": -25212,
+        "child_roles": null,
+        "observed_popovers": 0
+      },
+      "second": {
+        "selected_header": 3,
+        "region_owner": 4,
+        "create_enabled": true,
+        "children_status": -25212,
+        "child_roles": null,
+        "observed_popovers": 0
+      }
+    }
+  ],
+  "conclusion": "Both recorded lane reads returned no value. The number and properties of chord events remain unknown.",
+  "limits": [
+    "The read-only script records the controls at the prepared playhead. It does not independently measure the position or classify all project chords.",
+    "The separate action record 2026-12-12-chord-track-actions-at-bar-five covers the two historical requests. This passive command does not repeat or validate either action."
+  ],
+  "canon_not_applicable": {
+    "reason": "Action outcomes, selected element relationships and child-list return codes are runtime observations."
+  }
+}
