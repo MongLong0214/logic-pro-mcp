@@ -92,7 +92,8 @@ def observe(ax, project):
         for window in result:
             url = urllib.parse.urlsplit(value(window, "AXDocument") or "")
             require(url.scheme == FILE_SCHEME and url.netloc in ("", "localhost") and not url.query
-                    and not url.fragment and urllib.parse.unquote(url.path).rstrip("/") == str(project),
+                    and not url.fragment and url.path.startswith("/")
+                    and pathlib.Path(urllib.parse.unquote(url.path)).resolve() == project.resolve(),
                     "Unexpected project")
         event = only((w for w in result if "Track Automation Root Folder:" in (value(w, "AXTitle") or "")),
                      "dedicated window")
@@ -109,16 +110,35 @@ def observe(ax, project):
         finally:
             ax.cf.CFRelease(attr)
 
+    def track_name(header):
+        names = set()
+        for field in nodes(header):
+            if role(field) != "AXTextField":
+                continue
+            for key in ("AXDescription", "AXTitle", "AXValue"):
+                text = value(field, key)
+                if isinstance(text, str) and text.strip() and text.strip() != "0":
+                    names.add(text)
+                    break
+        return only(names, "track name field")
+
+    def flag(cell):
+        items = children(cell)
+        if not items:
+            return None
+        item = only(items, "event flag")
+        state = {"AXRole": role(item)}
+        for key in ("AXTitle", "AXDescription", "AXValue", "AXValueDescription", "AXSelected"):
+            state[key] = value(item, key)
+        return state
+
     def read():
         arrange, event = windows()
         rail = only((e for e in nodes(arrange) if role(e) == "AXGroup"
                      and matches(value(e, "AXDescription"), "trackHeadersDescription")), "header rail")
         headers = children(rail)
         require(len(headers) == 4 and all(role(h) == "AXLayoutItem" for h in headers), "Unexpected fixture")
-        names = []
-        for h in headers:
-            name = only(re.findall("[‘“]([^‘’“”]+)[’”]", value(h, "AXDescription") or ""), "quoted track name")
-            names.append(name)
+        names = [track_name(h) for h in headers]
         selected = only(children(rail, "AXSelectedChildren"), "selected header")
         require(ax.same(selected, headers[3]) and [value(h, "AXSelected") for h in headers]
                 == [False, False, False, True], "Select track four")
@@ -134,7 +154,8 @@ def observe(ax, project):
         elements = list(nodes(event))
         path = only((e for e in elements if role(e) == "AXStaticText"
                      and matches(value(e, "AXHelp"), "eventListRegionPathHelp")), "region path")
-        owner(value(path, "AXValue"), names, 3)
+        path_text = value(path, "AXValue")
+        owner(path_text, names, 3)
         table = only((e for e in elements if role(e) == "AXTable"), "event table")
         header = ax.copy(table, "AXHeader")[1]
         require(header, "Missing header")
@@ -153,16 +174,20 @@ def observe(ax, project):
             ch, num, raw = [slider(role(c), value(c, "AXValue"), value(c, "AXValueDescription"))
                             for c in (channel, number, level)]
             data.append({"position": position(value(pos, "AXDescription")), "channel": ch, "number": num,
-                         "raw": raw, "value_settable": settable(level)})
+                         "raw": raw, "value_settable": settable(level), "lock": flag(cells[0]), "mute": flag(cells[1])})
             sliders.append(level)
-        return [arrange, event, selected, table, *rows, *sliders], {
+        return [arrange, event, selected, table, *rows, *sliders], (names[3], path_text, parameter), {
             "selected_header": 4, "path_matches_header": True, "headers": titles, "events": data
         }
 
-    before, first = read()
-    after, second = read()
+    before, binding, first = read()
+    after, repeated, second = read()
     require(len(before) == len(after) and all(ax.same(a, b) for a, b in zip(before, after))
-            and first == second, "Changing automation list")
+            and binding == repeated and first == second, "Changing automation list")
+    expected = [[0, 4, 4, 240], [1, 1, 1, 1], [1, 4, 4, 240], [2, 1, 1, 1]]
+    require([row["position"] for row in first["events"]] == expected
+            and all((row["channel"], row["number"], row["raw"]) == (1, 7, 90) for row in first["events"]),
+            "Expected the four original Volume events")
     return {"first": first, "second": second}
 
 

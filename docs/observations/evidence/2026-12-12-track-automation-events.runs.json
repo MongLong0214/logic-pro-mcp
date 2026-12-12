@@ -652,7 +652,27 @@
   ],
   "write_status": 0,
   "inverse_status": 0,
-  "retained_elements_equal": true
+  "retained_elements_equal": true,
+  "address": {
+   "window": "Track Automation Event List",
+   "selected_header": 4,
+   "row_one_based": 4,
+   "position": [
+    2,
+    1,
+    1,
+    1
+   ],
+   "channel": 1,
+   "number": 7,
+   "field": "value",
+   "role": "AXSlider",
+   "attribute": "AXValue"
+  },
+  "captured_fields": "Position, status, channel, number, value and info only. Lock and Mute were not retained.",
+  "requested": 89,
+  "inverse_requested": 90,
+  "historical_procedure": "Prepare a fresh unsaved working copy as in the observation. Confirm the saved project URL on both windows and the unique selected track name in the dedicated path. Retain the fourth row value slider. Compare two initial reads then two immediate pre-action reads. Set AXValue on that slider once using the requested integer. Reacquire all rows and confirm the same references, positions and numeric fields twice. Only if the last value reads 89 twice and the first three still read 90, renew the same references and values twice. Set that same slider to 90, repeat both reads and discard unsaved."
  },
  {
   "initial": [
@@ -1053,6 +1073,24 @@
    "-0.2 dB 1493172224"
   ],
   "inverse_attempted": false,
-  "discarded_unsaved": true
+  "discarded_unsaved": true,
+  "address": {
+   "window": "Track Automation Event List",
+   "selected_header": 4,
+   "row_one_based": 4,
+   "position": [
+    2,
+    1,
+    1,
+    1
+   ],
+   "channel": 1,
+   "number": 7,
+   "field": "value",
+   "role": "AXSlider",
+   "attribute": "AXValue"
+  },
+  "captured_fields": "Position, status, channel, number, value and info only. Lock and Mute were not retained.",
+  "historical_procedure": "Prepare a fresh unsaved working copy as in the observation. Confirm the saved project URL on both windows and the unique selected track name in the dedicated path. Retain the fourth row value slider. Compare two initial reads then two immediate pre-action reads. Set AXValue on that slider once using the requested integer. Reacquire all rows and confirm the same references, positions and numeric fields twice. The requested zero was not observed. Stop on mismatch, send no inverse and discard unsaved."
  }
 ]
