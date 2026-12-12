@@ -127,14 +127,16 @@ struct SMFWriter {
     static func generatePerformance(_ score: SMFReader.Performance) throws -> Data {
         guard score.format == 1, (1...0x7fff).contains(score.ticksPerQuarter),
               (2...0xffff).contains(score.tracks.count) else { throw SMFReaderError.malformedHeader }
+        for type: UInt8 in [0x51, 0x58] {
+            let ticks = score.tracks[0].filter { $0.bytes.starts(with: [0xff, type]) }.map(\.tick)
+            guard SMFReader.validPositions(ticks) else { throw SMFReaderError.malformedEvent }
+        }
         var result = header(ticksPerQuarter: score.ticksPerQuarter, trackCount: score.tracks.count)
         var names: Set<String> = []
         for (index, track) in score.tracks.enumerated() {
             var chunk = Data()
             var previous = 0
             var hasName = false
-            var hasTempo = false
-            var hasMeter = false
             for event in track {
                 guard event.tick >= previous, event.tick - previous <= 0x0fff_ffff,
                       let status = event.bytes.first else { throw SMFReaderError.malformedEvent }
@@ -143,9 +145,6 @@ struct SMFWriter {
                     let type = event.bytes[1]
                     if type == 0x51 || type == 0x58 {
                         guard index == 0 else { throw SMFReaderError.malformedEvent }
-                        if event.tick == 0 {
-                            if type == 0x51 { hasTempo = true } else { hasMeter = true }
-                        }
                     }
                     if type == 0x03 {
                         let nameBytes = event.bytes.dropFirst(3)
@@ -170,7 +169,7 @@ struct SMFWriter {
                 chunk.append(contentsOf: event.bytes)
                 previous = event.tick
             }
-            guard index == 0 ? (hasTempo && hasMeter) : hasName,
+            guard index == 0 || hasName,
                   chunk.count <= Int(UInt32.max) else { throw SMFReaderError.malformedEvent }
             result.append(trackChunk(chunk))
         }

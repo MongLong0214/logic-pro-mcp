@@ -81,6 +81,12 @@ struct SMFReader {
         let tracks: [[Event]]
     }
 
+    /// An editable conductor has one effective value at the origin and
+    /// strictly later changes. Raw exports remain available for inspection.
+    static func validPositions<T: BinaryInteger>(_ ticks: [T]) -> Bool {
+        ticks.first == 0 && zip(ticks, ticks.dropFirst()).allSatisfy { $0 < $1 }
+    }
+
     static func parsePerformance(_ data: Data) throws -> Performance {
         var tracks: [[Event]] = []
         let file = try parseFile(data) { tracks.append($0) }

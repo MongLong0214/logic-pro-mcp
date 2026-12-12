@@ -48,6 +48,30 @@ struct SMFPerformanceTests {
         }
     }
 
+    @Test(arguments: [true, false])
+    func conflictingConductorCannotVerifyItself(tempo: Bool) throws {
+        let conflict = E(tick: 0, bytes: tempo ? conductor[2].bytes : conductor[3].bytes)
+        let events = [conductor[0], conductor[1], conflict, E(tick: 0, bytes: [255,47,0])]
+        #expect(throws: SMFReaderError.malformedEvent) {
+            try SMFWriter.generatePerformance(.init(format: 1, ticksPerQuarter: 480, tracks: [events, part]))
+        }
+
+        // Parse an independent external file even when generation is correctly refused.
+        let chunk: [UInt8] = events.flatMap { [UInt8(0)] + $0.bytes }
+        let data = Data([77,84,104,100,0,0,0,6,0,0,0,1,1,224,77,84,114,107,0,0,0,UInt8(chunk.count)] + chunk)
+        let timeline = try SMFReader.parseDocument(data)
+        let observed = TempoMapSnapshot(
+            events: timeline.tempoChanges.map {
+                .init(tick: Int64($0.tick), bpm: 60_000_000 / Double($0.microsecondsPerQuarter))
+            },
+            timeSignatures: timeline.timeSignatures.map {
+                .init(tick: Int64($0.tick), numerator: $0.signature.numerator, denominator: $0.signature.denominator)
+            }, ppq: 480, complete: true, partialReason: nil)
+        #expect(throws: ScoreReadback.Failure.conductorMismatch) {
+            try ScoreReadback.verifyTempo(observed, in: timeline)
+        }
+    }
+
     @Test func refusesUnownedOrAmbiguousEvents() {
         var program = part
         program.insert(E(tick: 0, bytes: [192, 33]), at: 1)

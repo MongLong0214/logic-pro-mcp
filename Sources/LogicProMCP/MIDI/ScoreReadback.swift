@@ -23,8 +23,11 @@ enum ScoreReadback {
 
     static func verifyTempo(_ observed: TempoMapSnapshot, in file: SMFReader.Document) throws {
         guard observed.complete else { throw Failure.incompleteObservation }
-        guard observed.ppq > 0, file.ticksPerQuarter > 0, !observed.events.isEmpty,
-              !observed.timeSignatures.isEmpty, observed.events.count == file.tempoChanges.count,
+        guard isValidTempoMap(observed), file.ticksPerQuarter > 0,
+              SMFReader.validPositions(observed.timeSignatures.map(\.tick)),
+              SMFReader.validPositions(file.tempoChanges.map(\.tick)),
+              SMFReader.validPositions(file.timeSignatures.map(\.tick)),
+              observed.events.count == file.tempoChanges.count,
               observed.timeSignatures.count == file.timeSignatures.count else {
             throw Failure.conductorMismatch
         }
