@@ -266,8 +266,8 @@ extension AccessibilityChannel {
         // (`root_menu_not_found`). Close the editor this insert opened, by the same ownership proof
         // insert_verified uses, and report what was read.
         let preInsertWindows = insertEditorWindowBaseline(runtime: runtime)
-        let stripName = AXHelpers.getDescription(strip, runtime: runtime.ax)
-        let stripNames = strips.map { AXHelpers.getDescription($0, runtime: runtime.ax) }
+        let stripNames = strips.map { AXPluginInstanceIdentity.stripName($0, runtime: runtime.ax) }
+        let stripName = stripNames[track]
         _ = AXHelpers.performAction(targetSlot.element, kAXPressAction, runtime: runtime.ax)
         try? await Task.sleep(for: .milliseconds(250))
         let selection = await selectPlugin(spec, app, configuration, runtime.ax)
@@ -343,17 +343,17 @@ extension AccessibilityChannel {
             // the extra uniqueness proof.
             func stillOwnsEditor() -> Bool {
                 guard let stripName,
-                      stripStillTheTarget(track: track, name: stripName, names: stripNames, runtime: runtime),
+                      let current = stableInsertStrip(track: track, names: stripNames, runtime: runtime),
                       stripNames.filter({
                           $0?.trimmingCharacters(in: .whitespacesAndNewlines) ==
                               stripName.trimmingCharacters(in: .whitespacesAndNewlines)
-                      }).count == 1,
-                      let chain = pluginSlotSnapshot(track: track, runtime: runtime),
-                      chain.indices.contains(slotIndex), chain[slotIndex].name.map(spec.matches) == true,
-                      chain.allSatisfy(\.proves) else { return false }
-                return chain.filter { $0.name.map(spec.matches) == true }.count == 1
+                      }).count == 1 else { return false }
+                let canonical = VerifiedPluginCatalog.pluginID(forObservedName: spec.canonicalName)
+                return insertEditorHasUniqueSlot(in: current, index: slotIndex, runtime: runtime.ax) { name in
+                    spec.matches(name) || (canonical != nil && VerifiedPluginCatalog.pluginID(forObservedName: name) == canonical)
+                }
             }
-            if stripStillTheTarget(track: track, name: stripName, names: stripNames, runtime: runtime) {
+            if stillOwnsEditor() {
                 extras.merge(closeEditorsOpenedByInsert(
                     since: preInsertWindows, pluginID: spec.canonicalName,
                     trackName: stripName, observedPluginName: spec.canonicalName,
@@ -492,18 +492,30 @@ extension AccessibilityChannel {
     private static func stripStillTheTarget(
         track: Int, name: String?, names: [String?], runtime: AXLogicProElements.Runtime
     ) -> Bool {
-        guard let name, names.indices.contains(track), names[track]?.utf8.elementsEqual(name.utf8) == true,
+        guard let name, track < names.count, names[track] == name,
               let mixer = AXLogicProElements.getMixerArea(runtime: runtime),
-              let census = AXLogicProElements.stripEnumeration(in: mixer, runtime: runtime.ax),
-              census.unreadableChildren == 0, census.strips.count == names.count else { return false }
-        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return false }
+              let strips = AXLogicProElements.mixerChannelStrips(in: mixer, runtime: runtime.ax)
+        else { return false }
+        return strips.map { AXHelpers.getDescription($0, runtime: runtime.ax) } == names
+    }
+
+    /// Editor titles come from the Name field. Strip descriptions can be
+    /// opaque, even when two strips would produce identical editor titles.
+    private static func stableInsertStrip(
+        track: Int, names: [String?], runtime: AXLogicProElements.Runtime
+    ) -> AXUIElement? {
+        let failures = AXPluginInstanceIdentity.FailedReads()
+        let ax = AXPluginInstanceIdentity.noting(failures, over: runtime.ax)
+        guard names.indices.contains(track),
+              let mixer = AXLogicProElements.getMixerArea(runtime: runtime),
+              let census = AXLogicProElements.stripEnumeration(in: mixer, runtime: ax),
+              !failures.any, census.unreadableChildren == 0, census.strips.count == names.count else { return nil }
         for (index, strip) in census.strips.enumerated() {
-            guard let observed = AXHelpers.getDescription(strip, runtime: runtime.ax),
+            guard let observed = AXPluginInstanceIdentity.stripName(strip, runtime: runtime.ax),
                   names[index]?.utf8.elementsEqual(observed.utf8) == true
-            else { return false }
+            else { return nil }
         }
-        return true
+        return census.strips[track]
     }
 
     /// The build the trailing row was measured on (Logic Pro 13.0, ko). It is a measured fact, not

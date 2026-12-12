@@ -946,7 +946,8 @@ private func makeSlotPopupInsertFixture(
     includeOtherMixerWindow: Bool = false,
     failBindingReadOnceAfterSelection: Bool = false,
     postOpenerDrift: PostOpenerDrift? = nil,
-    late1417Editor: Late1417Editor? = nil
+    late1417Editor: Late1417Editor? = nil,
+    unreadableSiblingAfterMount: Bool = false
 ) -> SlotPopupInsertFixture {
     let b = FakeAXRuntimeBuilder()
     let app = b.element(9000)
@@ -1207,6 +1208,17 @@ private func makeSlotPopupInsertFixture(
             if failBindingReadOnceAfterSelection,
                CFEqual(element, stripName), attribute == kAXValueAttribute as String,
                bindingReadFailure.consume() {
+                return .failure(AXHelpers.AXStatusError(raw: AXError.cannotComplete.rawValue))
+            }
+            return nil
+        },
+        childrenHandler: { element in
+            // The optional reader flattens the failed read to an empty group.
+            unreadableSiblingAfterMount && CFEqual(element, b.element(9083)) ? [] : nil
+        },
+        childrenResultHandler: { element in
+            if unreadableSiblingAfterMount, CFEqual(element, b.element(9083)),
+               b.attributeValue(slot, kAXDescriptionAttribute as String) as? String == "Gain" {
                 return .failure(AXHelpers.AXStatusError(raw: AXError.cannotComplete.rawValue))
             }
             return nil
@@ -1684,20 +1696,21 @@ private func testPlugin1108TerminalGuardReportsOnlyItsObservedSlotFacts(_ drift:
     #expect(fixture.editorClosePresses.value == 1)
 }
 
-@Test(arguments: ["strip", "instance"], ["legacy", "immediate", "late"])
+@Test(arguments: ["strip", "opaque", "instance", "unreadable"], ["legacy", "immediate", "late"])
 func testIssue862AmbiguousStripCannotAuthorizePostInsertCleanup(_ collision: String, _ route: String) async throws {
     let fixture = makeSlotPopupInsertFixture(
         leafPickResult: true, mountGainOnLeafPick: route == "immediate",
-        late1417Editor: route == "late" ? .mountsLateWithItsEditor : .foreignEditorWithoutMount
+        late1417Editor: route == "late" ? .mountsLateWithItsEditor : .foreignEditorWithoutMount,
+        unreadableSiblingAfterMount: collision == "unreadable"
     )
     let b = fixture.builder
     let strip = b.element(9005)
     b.setAttribute(strip, kAXDescriptionAttribute as String, "Track 1")
-    if collision == "strip" {
+    if collision == "strip" || collision == "opaque" {
         let sibling = b.element(9080)
         let label = b.element(9081)
         b.setRole(sibling, kAXLayoutItemRole as String)
-        b.setAttribute(sibling, kAXDescriptionAttribute as String, " Track 1 ")
+        b.setAttribute(sibling, kAXDescriptionAttribute as String, collision == "opaque" ? "1008 40 1" : " Track 1 ")
         b.setRole(label, kAXTextFieldRole as String)
         b.setAttribute(label, kAXDescriptionAttribute as String, "이름")
         b.setAttribute(label, kAXValueAttribute as String, " Track 1 ")
@@ -1730,6 +1743,8 @@ func testIssue862AmbiguousStripCannotAuthorizePostInsertCleanup(_ collision: Str
     }
     #expect(fixture.editorClosePresses.value == 0)
     #expect(!(try #require(receipt["post_insert_editor_cleanup_observed"] as? Bool)))
+    let attempted = receipt["post_insert_focus_restore_attempted"] as? Bool ?? false
+    #expect(!attempted)
 }
 
 @Test func testPlugin1417TimeoutWithoutAMountClosesNoEditorAndReportsIt() async throws {

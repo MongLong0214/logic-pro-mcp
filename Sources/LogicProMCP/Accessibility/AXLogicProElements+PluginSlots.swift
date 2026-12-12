@@ -1200,12 +1200,9 @@ extension AXLogicProElements {
                 matches.append(slider)
             }
         }
-        if let first = matches.first {
-            return .success(matches.count == 1 ? .unique(first) : .ambiguous)
-        }
-        if let firstDescriptionReadFailure {
-            return .failure(firstDescriptionReadFailure)
-        }
+        if matches.count > 1 { return .success(.ambiguous) }
+        if let firstDescriptionReadFailure { return .failure(firstDescriptionReadFailure) }
+        if let first = matches.first { return .success(.unique(first)) }
         return .success(.none)
     }
 

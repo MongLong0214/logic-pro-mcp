@@ -823,13 +823,11 @@ enum ControlsViewBooleanParameterWriter {
                 measured.append(menuButton)
             }
         }
-        guard measured.count == 1, let switcher = measured.first else {
-            if measured.count > 1 {
-                return .refused(.viewSwitcherAmbiguous)
-            }
-            if let firstSwitcherDescriptionReadFailure {
-                return .refused(.viewEvidenceReadFailed(.switcherDescription(firstSwitcherDescriptionReadFailure)))
-            }
+        if measured.count > 1 { return .refused(.viewSwitcherAmbiguous) }
+        if let firstSwitcherDescriptionReadFailure {
+            return .refused(.viewEvidenceReadFailed(.switcherDescription(firstSwitcherDescriptionReadFailure)))
+        }
+        guard let switcher = measured.first else {
             return .refused(menuButtons.isEmpty ? .viewSwitcherNotFound : .unmeasuredLocale)
         }
         return .found(switcher)
@@ -1543,7 +1541,7 @@ enum ControlsViewBooleanParameterWriter {
     /// `noValue`/`attributeUnsupported` AX statuses. Only those answers may use
     /// AXChildren as the alternate table representation; every other status is
     /// a read failure and therefore cannot establish a Controls table.
-    private static func controlsRows(
+    static func controlsRows(
         in table: AXUIElement,
         runtime: AXHelpers.Runtime
     ) -> Result<[AXUIElement], AXHelpers.AXStatusError> {
@@ -1557,7 +1555,15 @@ enum ControlsViewBooleanParameterWriter {
         }
         switch AXHelpers.getAXUIElementArrayRead(table, kAXRowsAttribute as String, runtime: runtime) {
         case let .success(.elements(rows)):
-            return .success(rows)
+            // A populated AXRows can omit a second row that owns the same
+            // control. Compare physical rows before trusting either list.
+            return directRows().flatMap { children in
+                guard children.count == rows.count,
+                      zip(children, rows).allSatisfy({ CFEqual($0, $1) }) else {
+                    return .failure(.malformedAttribute)
+                }
+                return .success(rows)
+            }
         case .success(.absent):
             return directRows()
         case .failure(let error) where error.isDefinitiveAbsence:

@@ -539,7 +539,7 @@ struct ControlsViewBooleanParameterWriterTests {
         #expect(refusedForDescriptionRead)
     }
 
-    @Test func describedSwitcherWinsOverAnUnrelatedSwitcherDescriptionReadFailure() {
+    @Test func describedSwitcherCannotExcludeAnUnreadableCompetitor() {
         let fixture = viewFixture(
             entry: .editor,
             title: "편집기",
@@ -554,15 +554,11 @@ struct ControlsViewBooleanParameterWriterTests {
             runtime: fixture.runtime
         )
 
-        let preparedControls: Bool
-        if case .ready = result {
-            preparedControls = true
-        } else {
-            preparedControls = false
+        guard case .refused(.viewEvidenceReadFailed(.switcherDescription), restoration: nil) = result else {
+            Issue.record("An unreadable menu button could be a second view switcher")
+            return
         }
-        let pressedOnlyTheDescribedSwitcher = fixture.switcherActions.value == [kAXPressAction as String]
-        #expect(preparedControls)
-        #expect(pressedOnlyTheDescribedSwitcher)
+        #expect(fixture.switcherActions.value.isEmpty)
     }
 
     @Test func failedSliderCensusRefusesRatherThanTreatingNoTableAsEditorEvidence() {
