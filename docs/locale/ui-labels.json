@@ -9,16 +9,16 @@
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 145, "superseded": 12, "unknown_version": 0, "unverified": 0, "derived": 98, "unmeasured": 1, "retired": 1, "not_measured_on_current": 111},
-  "ko-KR": {"current": 172, "superseded": 9, "unknown_version": 0, "unverified": 0, "derived": 74, "unmeasured": 1, "retired": 1, "not_measured_on_current": 84},
-  "ja-JP": {"current": 157, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 94, "unmeasured": 3, "retired": 1, "not_measured_on_current": 99},
-  "de-DE": {"current": 151, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 99, "unmeasured": 3, "retired": 1, "not_measured_on_current": 105},
-  "es-ES": {"current": 155, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 95, "unmeasured": 4, "retired": 1, "not_measured_on_current": 101},
-  "fr-FR": {"current": 148, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 103, "unmeasured": 4, "retired": 1, "not_measured_on_current": 108},
-  "it-IT": {"current": 146, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 98, "unmeasured": 11, "retired": 1, "not_measured_on_current": 110},
-  "pt-BR": {"current": 123, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 122, "unmeasured": 11, "retired": 1, "not_measured_on_current": 133},
-  "zh-CN": {"current": 160, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 89, "unmeasured": 5, "retired": 1, "not_measured_on_current": 96},
-  "zh-TW": {"current": 144, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 95, "unmeasured": 15, "retired": 1, "not_measured_on_current": 112}
+  "en-US": {"current": 145, "superseded": 12, "unknown_version": 0, "unverified": 0, "derived": 105, "unmeasured": 1, "retired": 1, "not_measured_on_current": 118},
+  "ko-KR": {"current": 172, "superseded": 9, "unknown_version": 0, "unverified": 0, "derived": 81, "unmeasured": 1, "retired": 1, "not_measured_on_current": 91},
+  "ja-JP": {"current": 157, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 101, "unmeasured": 3, "retired": 1, "not_measured_on_current": 106},
+  "de-DE": {"current": 151, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 106, "unmeasured": 3, "retired": 1, "not_measured_on_current": 112},
+  "es-ES": {"current": 155, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 102, "unmeasured": 4, "retired": 1, "not_measured_on_current": 108},
+  "fr-FR": {"current": 148, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 110, "unmeasured": 4, "retired": 1, "not_measured_on_current": 115},
+  "it-IT": {"current": 146, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 105, "unmeasured": 11, "retired": 1, "not_measured_on_current": 117},
+  "pt-BR": {"current": 123, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 129, "unmeasured": 11, "retired": 1, "not_measured_on_current": 140},
+  "zh-CN": {"current": 160, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 96, "unmeasured": 5, "retired": 1, "not_measured_on_current": 103},
+  "zh-TW": {"current": 144, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 102, "unmeasured": 15, "retired": 1, "not_measured_on_current": 119}
  },
  "labels": {
   "allMIDITracksAsMIDIFileMenuItem": {
@@ -683,6 +683,14 @@
    "coverage_record_sha256": {"en-US": "26b6e0c0beb6397f00b273e4468f3b85f22713e1c1fa8d185f7479381836eec9"},
    "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
   },
+  "createTrackStackMenuItem": {
+   "canonical": "Create Track Stack…",
+   "variants": ["Track Stack 생성…", "Track Stackを作成…", "Spurstapel erzeugen …", "Spurstapel erzeugen …", "Crear Track Stack…", "Créer une Track Stack…", "Crea pila di tracce…", "Criar Track Stack…", "创建 Track Stack…", "製作音軌堆疊⋯"],
+   "rationale": "Track-menu leaf, derived from the row Apple keys it under so every language ",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Create Track Stack…", "ko-KR": "strings:ko:ships_up_to_case:Track Stack 생성…", "ja-JP": "strings:ja:ships_up_to_case:Track Stackを作成…", "de-DE": "strings:de:ships_up_to_case:Spurstapel erzeugen …", "es-ES": "strings:es:ships_up_to_case:Crear Track Stack…", "fr-FR": "strings:fr:ships_up_to_case:Créer une Track Stack…", "it-IT": "strings:it:ships_up_to_case:Crea pila di tracce…", "pt-BR": "strings:pt:ships_up_to_case:Criar Track Stack…", "zh-CN": "strings:zh_CN:ships_up_to_case:创建 Track Stack…", "zh-TW": "strings:zh_TW:ships_up_to_case:製作音軌堆疊⋯"}
+  },
   "cycleRangeEnd": {
    "canonical": "End",
    "variants": ["종료", "終了", "Ende", "Fin", "Fine", "Fim", "结束", "結束", "끝"],
@@ -808,6 +816,22 @@
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "26b6e0c0beb6397f00b273e4468f3b85f22713e1c1fa8d185f7479381836eec9"},
    "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+  },
+  "editRepeatMenuItem": {
+   "canonical": "Repeat",
+   "variants": ["반복", "Wiederholen", "Repetir", "Répéter", "Ripeti", "リピート", "重复", "重複"],
+   "rationale": "Edit menu submenu holding Once and Multiple…. Read off the Edit menu in the Logic 13.0 (7801) navigation-free censuses of 2026-11-18 (en-US, ko-KR) and 2026-11-20 (the other eight); in each it is the one top-level Edit item with that title. German Wiederholen is also the stem of the Redo row, which reads Wiederholen nicht möglich or Wiederholen: …, so the match is exact, never contains.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "quickhelp:en:ships_up_to_case:Repeat", "ko-KR": "quickhelp:ko:ships_up_to_case:Repeat", "ja-JP": "strings:ja:ships_up_to_case:リピート", "de-DE": "niblabels:de:ships_up_to_case:Wiederholen", "es-ES": "quickhelp:es:ships_up_to_case:Repetir", "fr-FR": "strings:fr:ships_up_to_case:Répéter", "it-IT": "strings:it:ships_up_to_case:Ripeti", "pt-BR": "strings:pt:ships_up_to_case:Repetir", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:重复", "zh-TW": "strings:zh_TW:ships_up_to_case:重複"}
+  },
+  "editRepeatOnceMenuItem": {
+   "canonical": "Once",
+   "variants": ["한 번", "Einmal", "Una vez", "Une fois", "Una volta", "1回", "Uma Vez", "一次", "1 次"],
+   "rationale": "Leaf of Edit > Repeat that duplicates the region selection once. Read off the Edit menu in the Logic 13.0 (7801) navigation-free censuses of 2026-11-18 (en-US, ko-KR) and 2026-11-20 (the other eight); its identifier is the shared localMenuItemAction:, so the title is the only thing that tells it from Multiple….",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Once", "ko-KR": "strings:ko:ships_up_to_case:한 번", "ja-JP": "strings:ja:ships_up_to_case:1回", "de-DE": "strings:de:ships_up_to_case:Einmal", "es-ES": "strings:es:ships_up_to_case:Una vez", "fr-FR": "strings:fr:ships_up_to_case:Une fois", "it-IT": "strings:it:ships_up_to_case:Una volta", "pt-BR": "strings:pt:ships_up_to_case:Uma Vez", "zh-CN": "strings:zh_CN:ships_up_to_case:一次", "zh-TW": "niblabels:zh_TW:ships_up_to_case:1 次"}
   },
   "eventListColumnChannel": {
    "canonical": "Ch",
@@ -1320,6 +1344,22 @@
    "coverage_logic_build": {"en-US": "7801", "it-IT": "7801"},
    "coverage_record_sha256": {"en-US": "26b6e0c0beb6397f00b273e4468f3b85f22713e1c1fa8d185f7479381836eec9", "it-IT": "b0e7a33818867d85eb98a49960555ac59328b617833ca7c1803c82001ac9cd24"},
    "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+  },
+  "flattenStackMenuItem": {
+   "canonical": "Flatten Stack",
+   "variants": ["스택 평탄화", "スタックをフラット化", "Spurstapel reduzieren", "Compactar pila", "Aplatir la pile", "Compatta pila", "Nivelar Stack", "展平堆栈", "壓平堆疊"],
+   "rationale": "Track-menu leaf, derived from the row Apple keys it under so every language ",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Flatten Stack", "ko-KR": "strings:ko:ships_up_to_case:스택 평탄화", "ja-JP": "strings:ja:ships_up_to_case:スタックをフラット化", "de-DE": "strings:de:ships_up_to_case:Spurstapel reduzieren", "es-ES": "strings:es:ships_up_to_case:Compactar pila", "fr-FR": "strings:fr:ships_up_to_case:Aplatir la pile", "it-IT": "strings:it:ships_up_to_case:Compatta pila", "pt-BR": "strings:pt:ships_up_to_case:Nivelar Stack", "zh-CN": "strings:zh_CN:ships_up_to_case:展平堆栈", "zh-TW": "strings:zh_TW:ships_up_to_case:壓平堆疊"}
+  },
+  "folderStackRadio": {
+   "canonical": "Folder stack",
+   "variants": ["Folder Stack", "폴더 스택", "フォルダスタック", "Ordnerstapel", "Pila de carpetas", "Pile de dossiers", "Pila cartella", "Conjunto de pastas", "文件夹堆栈", "檔案夾堆疊"],
+   "rationale": "New Track Stack sheet radio button, derived from the row Apple keys it under so every language ",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Folder stack", "ko-KR": "strings:ko:ships_up_to_case:폴더 스택", "ja-JP": "strings:ja:ships_up_to_case:フォルダスタック", "de-DE": "strings:de:ships_up_to_case:Ordnerstapel", "es-ES": "strings:es:ships_up_to_case:Pila de carpetas", "fr-FR": "strings:fr:ships_up_to_case:Pile de dossiers", "it-IT": "strings:it:ships_up_to_case:Pila cartella", "pt-BR": "strings:pt:ships_up_to_case:Conjunto de pastas", "zh-CN": "strings:zh_CN:ships_up_to_case:文件夹堆栈", "zh-TW": "strings:zh_TW:ships_up_to_case:檔案夾堆疊"}
   },
   "goToMenuItem": {
    "canonical": "Go To",
@@ -2112,6 +2152,14 @@
    "coverage_record_sha256": {"en-US": "d6d630253a4ec3a380a2b489aaa35335e217d1f6e036a62c43d7e11e6190c342"},
    "coverage_derived": {"pt-BR": "niblabels:pt:ships_up_to_case:Nome"},
    "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "zh-CN": "current", "zh-TW": "current"}
+  },
+  "mixerTrackStackSwitch": {
+   "canonical": "Track Stack",
+   "variants": ["Pila di tracce", "音軌堆疊", "Spurstapel"],
+   "rationale": "Mixer strip AXSwitch description, derived from the row Apple keys it under so every language ",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Track Stack", "ko-KR": "strings:ko:ships_up_to_case:Track Stack", "ja-JP": "strings:ja:ships_up_to_case:Track Stack", "de-DE": "strings:de:ships_up_to_case:Track Stack", "es-ES": "strings:es:ships_up_to_case:Track Stack", "fr-FR": "strings:fr:ships_up_to_case:Track Stack", "it-IT": "strings:it:ships_up_to_case:Pila di tracce", "pt-BR": "strings:pt:ships_up_to_case:Track Stack", "zh-CN": "strings:zh_CN:ships_up_to_case:Track Stack", "zh-TW": "strings:zh_TW:ships_up_to_case:音軌堆疊"}
   },
   "mixerTypeFilterAudio": {
    "canonical": "Audio",
@@ -4074,6 +4122,14 @@
    "coverage_record_sha256": {"en-US": "26b6e0c0beb6397f00b273e4468f3b85f22713e1c1fa8d185f7479381836eec9", "fr-FR": "7ecf1af255820d5b7d175d9751e2601a3ff60686cc043f6d6d79beb2352051b7"},
    "coverage_derived": {"zh-CN": "strings:zh_CN:ships_up_to_case:个等份", "zh-TW": "strings:zh_TW:ships_up_to_case:細分"},
    "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current"}
+  },
+  "summingStackRadio": {
+   "canonical": "Summing stack",
+   "variants": ["Summing Stack", "서밍 스택", "サミングスタック", "Summenstapel", "Pila de suma", "Pile de sommation", "Pila somma", "Conjunto de soma", "总和堆栈", "匯合堆疊"],
+   "rationale": "New Track Stack sheet radio button, derived from the row Apple keys it under so every language ",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Summing stack", "ko-KR": "strings:ko:ships_up_to_case:서밍 스택", "ja-JP": "strings:ja:ships_up_to_case:サミングスタック", "de-DE": "strings:de:ships_up_to_case:Summenstapel", "es-ES": "strings:es:ships_up_to_case:Pila de suma", "fr-FR": "strings:fr:ships_up_to_case:Pile de sommation", "it-IT": "strings:it:ships_up_to_case:Pila somma", "pt-BR": "strings:pt:ships_up_to_case:Conjunto de soma", "zh-CN": "strings:zh_CN:ships_up_to_case:总和堆栈", "zh-TW": "strings:zh_TW:ships_up_to_case:匯合堆疊"}
   },
   "systemOverloadAlertText": {
    "canonical": "System Overload\nThe audio engine was unable to process all required data in time.",

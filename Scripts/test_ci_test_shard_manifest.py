@@ -457,7 +457,14 @@ class HostedNotRunRuleTests(XUnitFixture):
             "LogicProMCPTests.testProcessUtilsBundleURLResolvesWithoutAppKitRunloop()":
                 ("logic_host", None),
             "LogicProMCPTests.testProcessUtilsLogicProVersionResolvesOffMain()":
-                ("logic_host", None),
+                ("logic_host", None),            "LogicProMCPTests.testCoreMIDIAvailabilityProbeAnswersForItselfRatherThanExcusingAnything()":
+                ("live", "release"),
+            "LogicProMCPTests.testMIDIEngineProductionRuntimeStartStopSmoke()":
+                ("live", "release"),
+            "LogicProMCPTests.testMIDIPortManagerProductionRuntimeSmokeCreatesAndStopsPorts()":
+                ("live", "release"),
+            "LogicProMCPTests.testProductionKeyCmdTransportDefaultPacketSinkSmoke()":
+                ("live", "release"),
         })
         self.assertEqual(
             {test_id for test_id, entry in entries.items() if entry.kind == "operator"},
