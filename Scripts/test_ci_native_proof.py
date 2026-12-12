@@ -33,7 +33,7 @@ def fixture(sha, head, base, digest, shards=len(SHARDS)):
                head_sha=head, run_attempt=2, status="in_progress", conclusion=None, run_started_at=at(40),
                pull_requests=[dict(head={"sha": head}, base=dict(sha=base, ref="main",
                               repo={"url": f"https://api.github.com/repos/{proof.REPO}"}))])
-    previous = dict(run, status="completed", conclusion="failure", run_attempt=1,
+    previous = dict(copy.deepcopy(run), status="completed", conclusion="failure", run_attempt=1,
                     run_started_at=at(0), updated_at=at(35))
     status = dict(context=proof.CONTEXT, id=40, state="success",
                   target_url=f"https://github.com/{proof.REPO}/actions/runs/7/attempts/1",
@@ -54,7 +54,7 @@ def fixture(sha, head, base, digest, shards=len(SHARDS)):
     jobs.append(dict(next(j for j in jobs if j["name"] == "release-build"), run_attempt=2))
     return dict(run=run, previous=previous, jobs=[dict(total_count=len(jobs), jobs=jobs)],
                 artifact={"id": 9, "digest": "sha256:" + digest}, manifest={"logic": {"version": IMAGE[1], "build": IMAGE[2]}},
-                combined=dict(sha=sha, repository=run["repository"], statuses=[status]),
+                combined=dict(sha=sha, repository=run["repository"].copy(), statuses=[status]),
                 statuses=[dict(status, creator=creator), start])
 
 
@@ -140,6 +140,7 @@ class NativeProof(unittest.TestCase):
     def test_status_artifact_release_and_attempt_mismatches_require_a_new_run(self):
         for path, value in (
             ("combined.sha", "e" * 40), ("combined.repository.full_name", "other/repo"),
+            ("previous.repository.full_name", "other/repo"),
             ("previous.id", 99), ("previous.run_attempt", 0), ("previous.status", "queued"),
             ("previous.head_sha", "d" * 40), ("previous.conclusion", "cancelled"),
             ("previous.path", ".github/workflows/other.yml"), ("previous.updated_at", at(14)),
@@ -348,6 +349,41 @@ git() {
         self.assertEqual(done.returncode, 76, done.stderr)
         self.assertFalse(publisher.post.exists())
 
+    def test_failed_only_live_retry_does_not_need_a_rebuilt_release(self):
+        publisher = self.publisher()
+        for mode in ("native", "test-build", "too-early"):
+            with self.subTest(mode=mode):
+                page = copy.deepcopy(publisher.data["jobpage"])
+                rows = page["jobs"]
+                carried = rows.pop()
+                active = dict(carried, runner_id=105, status="in_progress", conclusion=None,
+                              started_at=at(41), completed_at=None)
+                previous = {j["name"]: j for j in rows}
+                if mode == "native":
+                    for name in ("test-shards (1)", "product-validation"):
+                        previous[name].update(status="completed", conclusion="success", steps=[], runner_id=57)
+                    rows.append(dict(active, name="native-logic-e2e", steps=[
+                        dict(name=proof.CONSUMERS["native-logic-e2e"], status="in_progress", conclusion=None)]))
+                else:
+                    previous["test-build"].update(conclusion="failure")
+                    rows.append(dict(active, name="test-build", status="completed",
+                                     conclusion="success", completed_at=at(42)))
+                    if mode == "test-build":
+                        rows.append(dict(active, name="test-shards (0)", started_at=at(43)))
+                page["total_count"] = len(rows)
+                write(self.root, {"jobpage": page})
+                publisher.post.unlink(missing_ok=True)
+                live = self.root / "live"
+                live.unlink(missing_ok=True)
+                done = publisher.invoke(response="full", reuse=False)
+                if mode == "too-early":
+                    self.assertEqual(done.returncode, 75, done.stderr)
+                    self.assertFalse(publisher.post.exists() or live.exists())
+                else:
+                    self.assertEqual(done.returncode, 0, done.stderr)
+                    self.assertTrue(live.exists())
+                    self.assertIn(publisher.message, publisher.post.read_text())
+
     def test_early_rerun_with_no_release_information_cannot_reuse(self):
         publisher = self.publisher()
         pages = publisher.data["jobpage"]
@@ -434,11 +470,20 @@ git() {
         git("checkout", "-q", "--detach", base, repo=candidate)
         git("merge", "--no-ff", "-qm", "other merge", changed, repo=candidate)
         other = git("rev-parse", "HEAD", repo=candidate)
-        alternate = fixture(other, changed, base, digest)
+        original_zip = (self.root / "runtime.zip").read_bytes()
+        with zipfile.ZipFile(self.root / "runtime.zip", "w") as archive:
+            archive.writestr("candidate-sha.txt", other)
+            archive.writestr("LogicProMCP", '#!/bin/sh\ntouch "$FIXTURE/executed"\n')
+        alternate_digest = hashlib.sha256((self.root / "runtime.zip").read_bytes()).hexdigest()
+        alternate = fixture(other, changed, base, alternate_digest)
         write(self.root, {"run": alternate["run"], "previous": alternate["previous"],
-                          "jobpage": alternate["jobs"][0], "combined": alternate["combined"]})
+                          "jobpage": alternate["jobs"][0], "combined": alternate["combined"],
+                          "statuses": alternate["statuses"],
+                          "artifacts": {"artifacts": [dict(alternate["artifact"], name="release-runtime-7-1",
+                                                           expired=False)]}})
         self.assertEqual(invoke(merge=other).returncode, 76)
         self.assertFalse((self.root / "post").exists())
+        (self.root / "runtime.zip").write_bytes(original_zip)
         git("checkout", "-q", "--detach", sha, repo=candidate)
         write(self.root, data)
         done = invoke("lock")

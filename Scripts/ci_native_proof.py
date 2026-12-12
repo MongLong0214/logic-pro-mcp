@@ -88,7 +88,7 @@ def verify_resources(manifest):
     require(not problems, f"installed resources have changed: {problems}")
 
 
-def verify_carry(work, run_id, attempt, origin):
+def verify_carry(work, run_id, attempt, origin, *, live=False):
     """An absent release producer alone says nothing while jobs are still appearing."""
     run = json.loads((work / "run.json").read_text(encoding="utf-8"))
     current = json.loads((work / "attempt.json").read_text(encoding="utf-8"))
@@ -117,13 +117,26 @@ def verify_carry(work, run_id, attempt, origin):
         require(all(carried[k] == source[k] for k in ("started_at", "completed_at", "status", "conclusion")),
                 "the current release is not a carried success")
         return
-    # A full rerun starts change-scope from scratch. A failed-only retry may
-    # omit completed jobs, but cannot have freshly run the earlier producers.
+    # A new change-scope means that a full rerun could still produce a new
+    # release. A rebuilt test binary is independent of the release binary.
     for name in ("change-scope", "test-build"):
         if name in active:
             job = active[name]
             require(job["status"] == "completed" and job["conclusion"] == "success"
-                    and timestamp(job["completed_at"]) < started, "producer ran on this attempt")
+                    and (live and name == "test-build" or timestamp(job["completed_at"]) < started),
+                    "producer cannot be carried on this attempt")
+    # A retry of just native and build has no new shard. Its running native
+    # consumer and a successful prior aggregate can authorize a fresh live run.
+    # They cannot authorize reuse of the previous native result.
+    consumer = active.get("native-logic-e2e", {})
+    if (live and consumer.get("status") == "in_progress" and consumer.get("runner_id")
+            and timestamp(consumer["started_at"]) >= started
+            and any(s.get("name") == CONSUMERS["native-logic-e2e"] and s.get("status") == "in_progress"
+                    for s in consumer.get("steps", []))):
+        previous = [j for j in rows if j["name"] == "product-validation" and j["run_attempt"] == attempt - 1]
+        if (len(previous) == 1 and previous[0]["conclusion"] == "success"
+                and timestamp(previous[0]["completed_at"]) < started):
+            return
     # Shards require a successful release. An aggregate can also run on
     # failure, so only a completed successful aggregate proves that edge.
     require(any((re.fullmatch(r"test-shards \([0-9]+\)", name)
@@ -220,7 +233,7 @@ if __name__ == "__main__":
             require(trusted(json.load(sys.stdin), sys.argv[2], "success", sys.argv[3]),
                     "unexpected status acknowledgement")
         elif sys.argv[1] == "carry":
-            verify_carry(Path(sys.argv[2]), *map(int, sys.argv[3:6]))
+            verify_carry(Path(sys.argv[2]), *map(int, sys.argv[3:6]), live=sys.argv[6:] == ["0"])
         elif sys.argv[1] == "check":
             workflow = Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml"
             check(Path(sys.argv[2]), sys.argv[3], int(sys.argv[4]), int(sys.argv[5]), installation()[1],

@@ -426,7 +426,7 @@ PY
 }
 validate_artifacts() {
   if [ "$2" -lt "$run_attempt" ]; then
-    if ! proof carry "$work" "$RUN_ID" "$run_attempt" "$2"; then
+    if ! proof carry "$work" "$RUN_ID" "$run_attempt" "$2" "$reuse_only"; then
       [ "$reuse_only" = 1 ] && return 76
       return 75
     fi
