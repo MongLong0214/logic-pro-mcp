@@ -26,9 +26,10 @@ class AXComparisonTests(unittest.TestCase):
     def test_live_references_use_cfequal_even_when_addresses_differ(self):
         for result in (True, False):
             with self.subTest(result=result):
+                self.ax.cf.CFEqual.reset_mock()
                 self.ax.cf.CFEqual.return_value = result
                 self.assertIs(self.ax.same(1, 2), result)
-                self.ax.cf.CFEqual.assert_called_with(1, 2)
+                self.ax.cf.CFEqual.assert_called_once_with(1, 2)
 
 
 if __name__ == "__main__":
