@@ -1786,7 +1786,8 @@ func testIssue862FailedEarlierGroupCannotShiftTheTarget(_ phase: String, _ route
             params: ["track": "0", "slot": String(requested), "plugin": "Gain"], runtime: f.runtime,
             selectPlugin: { _, _, _, _ in
                 picked.value += 1
-                #expect(fault.value == (phase != "readback"))
+                #expect(phase == "readback")
+                #expect(!fault.value)
                 fault.value = true
                 return .selected(.pressed(leaf: "Stereo"))
             }, rollback: { Issue.record("Partial inventory cannot authorize undo"); return false },
@@ -1802,7 +1803,8 @@ func testIssue862FailedEarlierGroupCannotShiftTheTarget(_ phase: String, _ route
             }
         }
         let didPick = f.actions.contains(elementID: f.leafItemID, action: kAXPickAction as String)
-        #expect(didPick == (phase == "readback"))
+        if phase == "readback" { #expect(didPick) }
+        else { #expect(!didPick) }
     }
     #expect(failures.value > 0)
     #expect(receipt["state"] as? String != "A")
@@ -1863,7 +1865,9 @@ func testIssue862AmbiguousStripCannotAuthorizePostInsertCleanup(_ collision: Str
     #expect(fixture.editorClosePresses.value == 0)
     if collision == "unreadable" {
         #expect(failures.value > 0)
-        #expect(receipt["post_insert_editor_cleanup_observed"] as? Bool != true)
+        if let cleanup = receipt["post_insert_editor_cleanup_observed"] {
+            #expect(!(try #require(cleanup as? Bool)))
+        }
     } else {
         #expect(!(try #require(receipt["post_insert_editor_cleanup_observed"] as? Bool)))
     }

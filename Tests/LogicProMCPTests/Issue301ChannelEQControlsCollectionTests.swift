@@ -106,7 +106,7 @@ struct Issue301ChannelEQControlsCollectionTests {
         for field in affected {
             let observed = try #require(field as? [String: Any])
             #expect(observed["read_status"] as? String != "read")
-            #expect(observed["observed_raw"] as? Bool == nil)
+            #expect(observed["observed_raw"] is NSNull)
         }
         #expect((low["frequency"] as? [String: Any])?["observed_raw"] as? Double == 240)
     }

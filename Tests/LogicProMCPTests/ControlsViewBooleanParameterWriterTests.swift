@@ -1373,7 +1373,11 @@ struct ControlsViewBooleanParameterWriterTests {
         let fixture = viewFixture(
             entry: .controls,
             title: "[100%]",
-            behavior: .becomesUnconfirmedThenControlsRestores
+            behavior: .becomesUnconfirmedThenControlsRestores,
+            // Observe the empty structure before restoring. A deferred
+            // update can otherwise leave the original Controls tree visible.
+            menuRevealAfterPolls: 0,
+            viewSettleDelay: 0
         )
 
         let result = ControlsViewBooleanParameterWriter.prepareView(
@@ -1383,15 +1387,17 @@ struct ControlsViewBooleanParameterWriterTests {
             runtime: fixture.runtime
         )
 
-        let refused: Bool
-        if case .refused(.viewStructureDidNotConfirm(.editor, _), restoration: _) = result {
-            refused = true
-        } else {
-            refused = false
+        guard case let .refused(.viewStructureDidNotConfirm(.editor, missing), restoration: .some(restoration)) = result else {
+            Issue.record("The missing editor structure must trigger a restoration")
+            return
         }
+        #expect(fixture.editorSelections.value == 1)
+        #expect(missing.tableCount == 0)
+        #expect(missing.describedSliderCount == 0)
+        #expect(restoration.attempted)
+        #expect(restoration.confirmed)
         let restoredControlsStructure = controlsStructureIsPresent(fixture)
         let attemptedCompensatingControlsSelection = fixture.controlsSelections.value == 1
-        #expect(refused)
         #expect(restoredControlsStructure)
         #expect(attemptedCompensatingControlsSelection)
     }

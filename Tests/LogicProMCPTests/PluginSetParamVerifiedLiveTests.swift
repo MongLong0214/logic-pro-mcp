@@ -1276,7 +1276,8 @@ func testIssue862ValueReadCannotRelabelTheOwnedControl(_ param: String) async th
             return nil
         }, legacyAttributeRead: true)
         let result = await runLive(fixture: f, params: native ? thresholdParams() : controlsBooleanParams(), runtime: runtime)
-        #expect(changed.value == (changeAt != nil))
+        if changeAt == nil { #expect(!changed.value) }
+        else { #expect(changed.value) }
         #expect(f.sliderWriteCount.value == (native && changeAt == nil ? 1 : 0))
         #expect(f.controlsCheckboxPressCount.value == (!native && changeAt == nil ? 1 : 0))
         #expect(result["state"] as? String == (changeAt == nil ? "A" : "C"))
@@ -1304,13 +1305,18 @@ func testIssue862CheckboxMustStillMatchAfterItsFinalLabelRead(_ afterPress: Bool
             return nil
         }, legacyAttributeRead: true)
         let result = await runLive(fixture: f, params: controlsBooleanParams(), runtime: runtime)
-        #expect(changed.value == (changeAt != nil))
+        if changeAt == nil { #expect(!changed.value) }
+        else { #expect(changed.value) }
         #expect(result["state"] as? String == (changeAt == nil ? "A" : "C"))
         let pressExpected = afterPress || changeAt == nil
         #expect(f.controlsCheckboxPressCount.value == (pressExpected ? 1 : 0))
-        #expect(result["write_attempted"] as? Bool == pressExpected)
+        let attempted = try #require(result["write_attempted"] as? Bool)
+        if pressExpected { #expect(attempted) }
+        else { #expect(!attempted) }
         if changeAt != nil {
-            #expect(b.attributeValue(b.element(100_908), kAXValueAttribute as String) as? Bool == !afterPress)
+            let latest = try #require(b.attributeValue(b.element(100_908), kAXValueAttribute as String) as? Bool)
+            if afterPress { #expect(!latest) }
+            else { #expect(latest) }
         }
         return count.value
     }
@@ -1365,12 +1371,14 @@ func testIssue862FinalSliderSampleMustBindLabelValueAndPermission(_ fault: Strin
         let result = try await runChannelEQFixture(
             fixture: f, params: channelEQFixtureParams(value: "3", unit: "raw_ax_value"),
             writeMethod: "ax_slider_increment_walk")
-        #expect(changed.value == (changeAfter != nil))
+        if changeAfter == nil { #expect(!changed.value) }
+        else { #expect(changed.value) }
         #expect(f.sliderWriteCount.value == (changeAfter == nil ? 5 : 4))
         #expect(f.currentSliderValue == (changeAfter == nil ? 0 : 75))
         #expect(result["state"] as? String == "C")
         let restored = try #require(result["rollback_succeeded"] as? Bool)
-        #expect(restored == (changeAfter == nil))
+        if changeAfter == nil { #expect(restored) }
+        else { #expect(!restored) }
         return lookups.value
     }
     // Cover the last lookup even if the number of validation reads changes.
@@ -1913,10 +1921,14 @@ func testIssue862RollbackRefusalCannotCloseARetargetedEditor(_ removed: Bool) as
     let f = LiveFixture(controlsViewRowLabel: "Limiter On", controlsViewInitiallySelected: true)
     let b = f.builder, window = b.element(1004), checkbox = b.element(100_908)
     let direct = try AXHelpers.childrenResult(window, runtime: f.runtime.ax).get()
+    func manifest() -> PluginCapabilityManifest? {
+        ControlsViewParameterEnumerator.manifest(from: window, buildFingerprint: "fixture", runtime: f.runtime.ax)
+    }
+    let distinct = try #require(manifest())
+    #expect(distinct.parameters.contains { $0.name == "Limiter On" })
     b.setAttribute(checkbox, kAXDescriptionAttribute as String, "바이패스")
     b.setChildren(window, direct.map { CFEqual($0, b.element(1007)) ? checkbox : $0 })
-    let manifest = ControlsViewParameterEnumerator.manifest(from: window, buildFingerprint: "fixture", runtime: f.runtime.ax)
-    #expect(manifest?.parameters.contains { $0.name == "Limiter On" } != true)
+    #expect(manifest() == nil)
     let result = await runLive(fixture: f, params: controlsBooleanParams())
     #expect(result["state"] as? String == "C")
     #expect(f.controlsCheckboxPressCount.value == 0)
@@ -3073,7 +3085,7 @@ func testLostEditorIdentityPreventsCompensatingViewActions(_ loss: String) async
     let result = await runLive(fixture: fixture, params: thresholdParams())
     #expect(result["state"] as? String == "C")
     #expect(result["error"] as? String == "window_identity_unresolved")
-    #expect(result["write_attempted"] as? Bool == false)
+    #expect(!(try #require(result["write_attempted"] as? Bool)))
     #expect(fixture.targetOpenControlPressCount.value == 0)
     #expect(fixture.pluginCloseControlPressCount.value == 0)
     #expect(fixture.currentSliderValue == 51)
@@ -6992,7 +7004,7 @@ func testIssue1396GainEditorDescriptionFailureStillReadsAndRestoresOwnedView(_ a
     #expect(observed.value > 0)
     #expect(f.editorViewMenuPressCount.value == 1)
     #expect(f.pluginCloseControlPressCount.value == 0)
-    #expect(receipt["editor_close_observed"] as? Bool != true)
+    #expect(!(try #require(receipt["editor_close_observed"] as? Bool)))
     let windows = try #require(b.attributeValue(f.app, kAXWindowsAttribute as String) as? [AXUIElement])
     #expect(windows.contains { CFEqual($0, other) })
 }
