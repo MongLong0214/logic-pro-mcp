@@ -204,13 +204,14 @@ struct Issue1618InsertReviewTests {
     // the fixture already held one, so the Mixer read ["오디오 1", "오디오 2", "Deluxe Classic",
     // "Deluxe Classic", "Studio Grand", "Stereo Out", "Master"]. A same-named strip elsewhere does
     // not make the pressed strip a different one.
-    @Test func aSecondStripWithTheSameNameStillClosesTheEditor() async throws {
+    @Test func aSecondStripWithTheSameNamePreservesTheMountButRefusesEditorCleanup() async throws {
         let f = Fixture(rows: [.occupied("Channel EQ"), .empty], secondStripNamed: "Audio 1")
         let r = await run(f, plugin: "Gain", pressing: [.occupied("Channel EQ"), .occupied("Gain")])
         #expect(r["state"] as? String == "A")
-        // The cleanup ran (the fake has no window list, so it reports what it read, not a refusal).
-        #expect(r["post_insert_editor_cleanup_reason"] == nil)
-        #expect(r["post_insert_editor_cleanup_observed"] is Bool)
+        let inverse = try #require(r["inverse"] as? [String: Any])
+        #expect(inverse["command"] as? String == "remove_plugin")
+        #expect(r["post_insert_editor_cleanup_reason"] as? String == "target_not_stable")
+        #expect(try !flag(r, "post_insert_editor_cleanup_observed"))
     }
 
     @Test func aDifferentStripWithTheSameNameAtTheOrdinalLeavesTheEditorOpen() async throws {

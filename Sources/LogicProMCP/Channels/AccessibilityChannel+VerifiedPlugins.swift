@@ -4203,8 +4203,7 @@ extension AccessibilityChannel {
             case let .unavailable(status):
                 extras["parameter_read_status"] = status
                 typealias LocatorFailure = ControlsViewBooleanParameterWriter.LocatorFailure
-                if status == LocatorFailure.controlAmbiguous.rawValue
-                    || status == LocatorFailure.rowStructureInvalid.rawValue {
+                if status == LocatorFailure.rowStructureInvalid.rawValue {
                     return .error(stateCWithPluginViewRestoration(error: .readbackUnavailable, extras: extras))
                 }
                 // State B is a successful transport response, so explicitly

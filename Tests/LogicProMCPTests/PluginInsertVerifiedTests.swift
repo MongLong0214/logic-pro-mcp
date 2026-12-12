@@ -1189,6 +1189,7 @@ private func makeSlotPopupInsertFixture(
     let pickedAt = MutableBox<Date?>(nil)
     let lateMounted = MutableBox(false)
     let editorClosePresses = MutableBox(0)
+    let classifyingMountedSlots = MutableBox(false)
     let bindingReadFailure = SelectionBindingReadFailure()
     let popupOpened = SlotPopupOpenedState()
     if popupInitiallyVisible { popupOpened.markOpened() }
@@ -1200,6 +1201,10 @@ private func makeSlotPopupInsertFixture(
                 lateMounted.value = true
                 mountGain()
                 openEditor()
+            }
+            if unreadableSiblingAfterMount, CFEqual(element, slot), attribute == kAXDescriptionAttribute as String,
+               b.attributeValue(slot, attribute) as? String == "Gain" {
+                classifyingMountedSlots.value = true
             }
             if postOpenerDrift == .nameReadFailure, popupOpened.isOpened,
                CFEqual(element, stripName), attribute == kAXValueAttribute as String {
@@ -1217,8 +1222,9 @@ private func makeSlotPopupInsertFixture(
             unreadableSiblingAfterMount && CFEqual(element, b.element(9083)) ? [] : nil
         },
         childrenResultHandler: { element in
-            if unreadableSiblingAfterMount, CFEqual(element, b.element(9083)),
-               b.attributeValue(slot, kAXDescriptionAttribute as String) as? String == "Gain" {
+            // Fail slot classification, not the separate Track Headers walk over the window.
+            if CFEqual(element, strip) { classifyingMountedSlots.value = false }
+            if classifyingMountedSlots.value, CFEqual(element, b.element(9083)) {
                 return .failure(AXHelpers.AXStatusError(raw: AXError.cannotComplete.rawValue))
             }
             return nil
@@ -1745,6 +1751,37 @@ func testIssue862AmbiguousStripCannotAuthorizePostInsertCleanup(_ collision: Str
     #expect(!(try #require(receipt["post_insert_editor_cleanup_observed"] as? Bool)))
     let attempted = receipt["post_insert_focus_restore_attempted"] as? Bool ?? false
     #expect(!attempted)
+}
+
+@Test(arguments: [false, true])
+func testIssue862LegacyCleanupUsesNameFieldAndRecognizesChannelEQAlias(_ hasAlias: Bool) async throws {
+    let fixture = makeSlotPopupInsertFixture()
+    let b = fixture.builder
+    let strip = b.element(9005)
+    b.setAttribute(strip, kAXDescriptionAttribute as String, "1008 40 1")
+    if hasAlias {
+        let other = addOccupiedSlot(b, 9083, name: "ChannelEQ")
+        b.setAttribute(other, kAXPositionAttribute as String, axPoint(400, 320))
+        b.setAttribute(other, kAXSizeAttribute as String, axSize(70, 18))
+        b.setChildren(strip, [b.element(9050), b.element(9006), other])
+    }
+    let result = await AccessibilityChannel.defaultInsertPlugin(
+        params: ["track": "0", "slot": "0", "plugin": "Channel EQ"], runtime: fixture.runtime,
+        selectPlugin: { _, app, _, _ in
+            fixture.slotOccupier.occupy()
+            b.setAttribute(b.element(9006), kAXDescriptionAttribute as String, "Channel EQ")
+            b.setAttribute(b.element(9073), kAXValueAttribute as String, "Channel EQ")
+            b.setAttribute(app, kAXWindowsAttribute as String, [b.element(9001), b.element(9070)])
+            return .selected(.pressed(leaf: "Stereo"))
+        }
+    )
+    let receipt = try #require(sharedJSONObject(result.message))
+    #expect(receipt["state"] as? String == "A")
+    #expect(fixture.editorClosePresses.value == (hasAlias ? 0 : 1))
+    if hasAlias {
+        #expect(!(try #require(receipt["post_insert_editor_cleanup_observed"] as? Bool)))
+        #expect(receipt["post_insert_focus_restore_attempted"] == nil)
+    }
 }
 
 @Test func testPlugin1417TimeoutWithoutAMountClosesNoEditorAndReportsIt() async throws {

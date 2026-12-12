@@ -1882,6 +1882,10 @@ func testIssue299AttackRefusesUnprovenControlOwnership(_ conflict: String) async
     let object = try #require(sharedJSONObject(result.message))
     let state = try #require(object["state"] as? String)
     #expect(state == "C" || state == "B")
+    if conflict == "shared_row" || conflict == "shared_slider" {
+        #expect(state == "B")
+        #expect(object["parameter_read_status"] as? String == "controlAmbiguous")
+    }
     if conflict == "deep_control" || conflict == "wrapped_row" {
         #expect(object["parameter_read_status"] as? String == "rowStructureInvalid")
     }
