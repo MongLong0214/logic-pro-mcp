@@ -54,14 +54,13 @@ def verify_midi(path, change, *, exported=False):
     if document.ticks_per_beat != (480 if exported else 960):
         raise ValueError("unexpected MIDI resolution")
     scale = Fraction(960, document.ticks_per_beat)
-    sounding = []
+    sounding = {}
     tempo = set()
     metre = set()
-    parts = []
     for lane in document.tracks:
         active = {}
         tick = 0
-        count = 0
+        notes = []
         expression = []
         for event in lane:
             tick += event.time
@@ -76,31 +75,32 @@ def verify_midi(path, change, *, exported=False):
                 if event.note in active:
                     raise ValueError("duplicate Note On")
                 active[event.note] = (frame, event.velocity)
-                count += 1
             elif event.type in ("note_off", "note_on"):
                 start, velocity = active.pop(event.note)
-                sounding.append((start, event.note, velocity, frame - start))
+                notes.append((start, event.note, velocity, frame - start))
         if active:
             raise ValueError("hanging note")
-        if count:
-            lead = count == 1
-            if lane.name != ("QA1750Lead" if lead else "QA1750Bass"):
+        if notes or expression:
+            if lane.name not in ("QA1750Lead", "QA1750Bass") or lane.name in sounding:
                 raise ValueError("part assignment changed")
+            lead = lane.name == "QA1750Lead"
             if exported:
                 lead_patch = "Solid Soul Electric Bass" if change == "instrument" else "Studio Grand"
                 names = [message.name for message in lane if message.type == "instrument_name"]
                 if names != [lead_patch if lead else "Epic Cloud Formation"]:
                     raise ValueError("instrument assignment changed")
-            first, end = (3840, 7680) if count == 1 else (0, 15360)
+            first, end = (3840, 7680) if lead else (0, 15360)
             if expression != [(first, 110), (end - 2, 110)]:
                 raise ValueError("part boundaries changed")
-            parts.append(count)
-    if tempo != {(0, 480000)} or metre != {(0, 4, 4)} or sorted(parts) != [1, 4]:
-        raise ValueError("unexpected tempo map or note lanes")
-    expected = [(480, 43, 82, 1080), (2160, 48, 88, 960),
-                (8160, 45, 92, 1200), (10080, 48, 80, 960)]
-    expected.append((4380 if change == "timing" else 4320, 70 if change == "pitch" else 69,
-                     76 if change == "velocity" else 96, 1440))
-    if sorted(sounding) != sorted(expected):
-        raise ValueError("unexpected note export")
-    return sorted(expected)
+            sounding[lane.name] = sorted(notes)
+    if tempo != {(0, 480000)} or metre != {(0, 4, 4)}:
+        raise ValueError("unexpected tempo map")
+    expected = {
+        "QA1750Bass": [(480, 43, 82, 1080), (2160, 48, 88, 960),
+                       (8160, 45, 92, 1200), (10080, 48, 80, 960)],
+        "QA1750Lead": [(4380 if change == "timing" else 4320, 70 if change == "pitch" else 69,
+                       76 if change == "velocity" else 96, 1440)],
+    }
+    if sounding != expected:
+        raise ValueError("unexpected note export by lane")
+    return sounding

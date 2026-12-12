@@ -400,10 +400,11 @@ class Qualification(Host):
         for area in self.find(contents, "LayoutArea", depth=1):
             for region in self.find(area, "LayoutItem", depth=1):
                 name = self.value(region, "Description").split(",")[0]
-                check(name in ("QA1750Lead", "QA1750Bass") and name not in parts, "generated regions")
+                key = name[6:].lower()
+                check(name in ("QA1750Lead", "QA1750Bass") and key not in parts, "generated regions")
                 row = by_name[self.value(area, "Description")]
                 check(not self.value(self.one(row, "CheckBox", "솔로"), "Value"), "solo")
-                parts[name[6:].lower()] = (row, region)
+                parts[key] = (row, region)
         check(set(parts) == {"lead", "bass"}, "two parts")
         check(not self.ax.same(parts["lead"][0], parts["bass"][0]), "separate instruments")
         return parts
