@@ -428,14 +428,24 @@ extension AccessibilityChannel {
         from result: RegionEnumerationResult,
         runtime: AXHelpers.Runtime
     ) -> SelectedRegionEventListReader.SelectionObservation? {
-        var selected: [SelectedRegionEventListReader.RegionIdentity] = []
+        selectedRegionEntries(from: result, runtime: runtime).map { entries in
+            .init(scopeComplete: result.coversWholePopulation, selected: entries.map { $0.identity })
+        }
+    }
+
+    /// The selected regions with the exact elements whose `AXSelected` read said so, from one read.
+    static func selectedRegionEntries(
+        from result: RegionEnumerationResult,
+        runtime: AXHelpers.Runtime
+    ) -> [(item: AXUIElement, identity: SelectedRegionEventListReader.RegionIdentity)]? {
+        var selected: [(item: AXUIElement, identity: SelectedRegionEventListReader.RegionIdentity)] = []
         for entry in result.regions {
             let read: Result<NSNumber?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
                 entry.item, kAXSelectedAttribute, runtime: runtime
             )
             switch read {
             case .success(.some(let flag)) where flag == 1:
-                selected.append(.init(
+                selected.append((entry.item, .init(
                     name: entry.info.name,
                     trackIndex: entry.info.trackIndex,
                     startBar: entry.info.startBar,
@@ -443,14 +453,14 @@ extension AccessibilityChannel {
                     // The editable display name remains useful for inventory search,
                     // but cannot supply the type of a selected MIDI target.
                     kind: classifyRegionKind(name: "", help: entry.info.rawHelp ?? "")
-                ))
+                )))
             case .success(.some(let flag)) where flag == 0:
                 continue
             default:
                 return nil
             }
         }
-        return .init(scopeComplete: result.coversWholePopulation, selected: selected)
+        return selected
     }
 
     /// Currently selected region (AXLayoutItem with AXSelected=true) inside

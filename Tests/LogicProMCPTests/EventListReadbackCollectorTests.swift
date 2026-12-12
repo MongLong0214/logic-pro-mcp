@@ -753,7 +753,7 @@ import Testing
             return true
         }, performActionHandler: { _, _ in true })
         if legacy {
-            #expect(throws: EventListReadbackCollectorError.rowSelectionRestorationFailed(primary: nil)) {
+            #expect(throws: EventListReadbackCollectorError.rowSelectionRestorationFailed(primary: .contextChanged)) {
                 _ = try Self.collect(f, runtime: runtime)
             }
         } else {
@@ -1099,6 +1099,310 @@ import Testing
                     _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
                 }
             }
+            #expect(b.setCalls.isEmpty)
+        }
+    }
+
+    // MARK: - One rule per class (#302): renewed lists, exact selection, revoked cleanup
+
+    private final class Probe: @unchecked Sendable {
+        var reads = 0
+        var writes = 0
+        var violations = 0
+        var armed = false
+        var pending = false
+    }
+
+    /// Our forward write materializes row 1. `violates` says whether that write would act on a
+    /// state the read must have refused.
+    private static func materializingRuntime(
+        _ f: Fixture, probe: Probe, violates: @escaping @Sendable () -> Bool = { false },
+        attributeValueHandler: (@Sendable (AXUIElement, String) -> AnyObject??)? = nil
+    ) -> AXLogicProElements.Runtime {
+        let b = f.builder
+        return b.makeLogicRuntime(appElement: f.app, attributeValueHandler: attributeValueHandler,
+                                  setAttributeHandler: { element, key, value in
+            probe.writes += 1
+            if let rows = value as? [AXUIElement], rows.first.map({ !CFEqual($0, f.rows[0]) }) == true, violates() {
+                probe.violations += 1
+            }
+            b.setAttribute(element, key, value)
+            let field = f.rowFields[1]
+            b.setAttribute(field.position, kAXDescriptionAttribute as String, "1 1 1 1")
+            b.setAttribute(field.number, kAXValueAttribute as String, 60)
+            b.setAttribute(field.value, kAXValueDescriptionAttribute as String, "100")
+            return true
+        }, performActionHandler: { _, _ in true })
+    }
+
+    /// MIDI-302-02: a sampled scrollbar list is no proof once its membership changed. The reported
+    /// case replaces the vertical bar while the horizontal one is read; the variant replaces the
+    /// bar that was already sampled. A detached bar keeps answering disabled with its old parent.
+    @Test(arguments: [false, true])
+    func replacedScrollbarCannotAuthorizeMaterialization(replaceSampledBar: Bool) throws {
+        for k in 1...8 {
+            let f = try Self.arrangeFixture(hollow: true)
+            let b = f.builder
+            let workspace = b.element(5012), content = b.element(5002)
+            let vertical = b.element(5013), horizontal = b.element(5014), replacement = b.element(5030)
+            let trigger = replaceSampledBar ? vertical : horizontal
+            let probe = Probe()
+            let runtime = Self.materializingRuntime(f, probe: probe, violates: { probe.armed },
+                                                    attributeValueHandler: { element, key in
+                guard CFEqual(element, trigger), key == kAXValueAttribute as String else { return nil }
+                probe.reads += 1
+                guard probe.reads == k else { return nil }
+                let orientation = replaceSampledBar ? kAXHorizontalOrientationValue : kAXVerticalOrientationValue
+                b.setRole(replacement, kAXScrollBarRole as String)
+                b.setAttribute(replacement, kAXOrientationAttribute as String, orientation as String)
+                b.setAttribute(replacement, kAXEnabledAttribute as String, true)
+                b.setAttribute(replacement, kAXValueAttribute as String, 0)
+                b.setAttribute(replacement, kAXWindowAttribute as String, b.element(2))
+                b.setChildren(workspace, replaceSampledBar ? [content, replacement, vertical] : [content, horizontal, replacement])
+                probe.armed = true
+                return nil
+            })
+            _ = try? SelectedRegionEventListReader.readProduction(runtime: runtime)
+            #expect(probe.violations == 0, "replacement at read \(k)")
+        }
+    }
+
+    private static func addSecondLane(_ f: Fixture) -> (lane: AXUIElement, region: AXUIElement) {
+        let b = f.builder
+        let header = b.element(5040), lane = b.element(5041), region = b.element(5042)
+        b.setNamedContainer(header, role: kAXLayoutItemRole, description: "Bass", x: 10, y: 150, width: 80, height: 40)
+        b.setNamedContainer(lane, role: kAXLayoutAreaRole, description: "Bass", x: 10, y: 150, width: 80, height: 40)
+        b.setNamedContainer(region, role: kAXLayoutItemRole, description: "Region 2", x: 10, y: 150, width: 80, height: 40)
+        b.setAttribute(region, kAXHelpAttribute as String, "Region starts at 3 bars and ends at 4 bars, MIDI region.")
+        b.setAttribute(region, kAXSelectedAttribute as String, false)
+        b.setAttribute(lane, kAXSelectedChildrenAttribute as String, [AXUIElement]())
+        b.setChildren(lane, [region])
+        b.setChildren(b.element(5000), [b.element(5001), header])
+        b.setChildren(b.element(5002), [b.element(5003), lane])
+        return (lane, region)
+    }
+
+    /// MIDI-302-03: equal selection counts are not the same selection. The inventory sees A, the
+    /// lane aggregate sees B, then A is reselected while B stays selected. Every read position is
+    /// tried, so the swap lands in each observation, including the renewal right before a write.
+    @Test func swappedSelectionWithTheSameCountCannotAuthorizeMaterialization() throws {
+        do {
+            let f = try Self.arrangeFixture(hollow: true)
+            _ = Self.addSecondLane(f)
+            let probe = Probe()
+            let result = try SelectedRegionEventListReader.readProduction(
+                runtime: Self.materializingRuntime(f, probe: probe))
+            let body = try #require(sharedJSONObject(SelectedRegionEventListReader.responseJSON(result)))
+            #expect(try #require(body["event_list_owner_proven"] as? Bool))
+            #expect(probe.writes == 2)
+        }
+        for k in 1...12 {
+            let f = try Self.arrangeFixture(hollow: true)
+            let b = f.builder
+            let (laneB, regionB) = Self.addSecondLane(f)
+            let laneA = b.element(5003), regionA = b.element(5004)
+            let probe = Probe()
+            let runtime = Self.materializingRuntime(f, probe: probe, violates: {
+                (b.attributeValue(regionB, kAXSelectedAttribute as String) as? Bool) == true
+            }, attributeValueHandler: { element, key in
+                if CFEqual(element, laneA), key == kAXSelectedChildrenAttribute as String {
+                    probe.reads += 1
+                    guard probe.reads == k else { return nil }
+                    b.setAttribute(regionA, kAXSelectedAttribute as String, false)
+                    b.setAttribute(laneA, key, [AXUIElement]())
+                    b.setAttribute(regionB, kAXSelectedAttribute as String, true)
+                    b.setAttribute(laneB, key, [regionB])
+                    probe.pending = true
+                } else if probe.pending, CFEqual(element, regionB), key == kAXSelectedAttribute as String {
+                    probe.pending = false
+                    b.setAttribute(regionA, key, true)
+                    b.setAttribute(laneA, kAXSelectedChildrenAttribute as String, [regionA])
+                }
+                return nil
+            })
+            _ = try? SelectedRegionEventListReader.readProduction(runtime: runtime)
+            #expect(probe.violations == 0, "swap at lane read \(k)")
+        }
+    }
+
+    /// MIDI-302-03: "no region selected" is a claim about the whole population, so it needs the
+    /// same hidden-track and single-page proof as an owner.
+    @Test(arguments: ["hiddenTracks", "scrollable"])
+    func emptySelectionNeedsTheWholePopulation(gap: String) throws {
+        let f = try Self.arrangeFixture()
+        let b = f.builder
+        b.setAttribute(b.element(5004), kAXSelectedAttribute as String, false)
+        b.setAttribute(b.element(5003), kAXSelectedChildrenAttribute as String, [AXUIElement]())
+        let runtime = b.makeLogicRuntime(appElement: f.app)
+        #expect(throws: SelectedRegionEventListReader.Refusal.noRegionSelected) {
+            _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        }
+        if gap == "hiddenTracks" {
+            b.setAttribute(b.element(5010), kAXValueAttribute as String, 0)
+        } else {
+            b.setAttribute(b.element(5013), kAXEnabledAttribute as String, true)
+        }
+        #expect(throws: SelectedRegionEventListReader.Refusal.selectionScopeIncomplete) {
+            _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        }
+        #expect(b.setCalls.isEmpty)
+    }
+
+    /// MIDI-302-04: a context check that fails after our confirmed write revokes cleanup for good,
+    /// even when the original pane returns with that row, now possibly the user's, selected.
+    @Test(arguments: [true, false])
+    func driftAfterAConfirmedWriteRevokesCleanup(legacy: Bool) throws {
+        let f = Self.fixture(hollowRows: [1])
+        let b = f.builder
+        b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+        let other = b.element(9000)
+        b.setRole(other, kAXWindowRole as String)
+        let probe = Probe()
+        let runtime = Self.materializingRuntime(f, probe: probe, attributeValueHandler: { element, key in
+            if CFEqual(element, f.rowFields[0].number), key == kAXValueAttribute as String {
+                probe.reads += 1
+                // Pass A reads twice around our write; the third read completes pass B.
+                if probe.reads == 3 { probe.armed = true }
+            } else if probe.armed, CFEqual(element, f.app), key == kAXWindowsAttribute as String {
+                probe.armed = false
+                return .some([other] as NSArray)
+            }
+            return nil
+        })
+        if legacy {
+            #expect(throws: EventListReadbackCollectorError.rowSelectionRestorationFailed(primary: .contextChanged)) {
+                _ = try Self.collect(f, runtime: runtime)
+            }
+        } else {
+            let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+            #expect(throws: EventListReadbackCollectorError.rowSelectionRestorationFailed(primary: nil)) {
+                _ = try attempt.result.get()
+            }
+            #expect(attempt.rowSelectionWriteAttempted)
+            #expect(!attempt.rowSelectionRestored)
+        }
+        #expect(probe.reads >= 3)
+        #expect(probe.writes == 1)
+        let selected = try #require(b.attributeValue(f.table, kAXSelectedRowsAttribute as String) as? [AXUIElement])
+        #expect(selected == [f.rows[1]])
+    }
+
+    /// MIDI-302-12: the Logic 13 Korean recording. Four lanes match the rail, and a trailing empty
+    /// spacer answers -25201 for its description and -25212 for its children, on a scrolled view.
+    @Test func recordedKoreanSpacerLaneKeepsTheUnboundRead() throws {
+        let f = try Self.arrangeFixture()
+        let b = f.builder
+        var headers: [AXUIElement] = [], lanes: [AXUIElement] = []
+        for (offset, name) in ["드럼", "베이스", "키보드"].enumerated() {
+            let header = b.element(5060 + offset), lane = b.element(5070 + offset)
+            let y = CGFloat(offset * 30)
+            b.setNamedContainer(header, role: kAXLayoutItemRole, description: name, x: 10, y: y, width: 80, height: 20)
+            b.setNamedContainer(lane, role: kAXLayoutAreaRole, description: name, x: 10, y: y, width: 80, height: 20)
+            b.setAttribute(lane, kAXSelectedChildrenAttribute as String, [AXUIElement]())
+            headers.append(header)
+            lanes.append(lane)
+        }
+        let spacer = b.element(5011)
+        b.setRole(spacer, kAXLayoutAreaRole as String)
+        b.setAttribute(spacer, kAXSelectedChildrenAttribute as String, [AXUIElement]())
+        b.setChildren(b.element(5000), headers + [b.element(5001)])
+        b.setChildren(b.element(5002), lanes + [b.element(5003), spacer])
+        for (id, value) in [(5013, 0.41), (5014, 0.0)] {
+            b.setAttribute(b.element(id), kAXEnabledAttribute as String, true)
+            b.setAttribute(b.element(id), kAXValueAttribute as String, value)
+        }
+        let empty = Set((lanes + [spacer]).map { b.elementID($0) })
+        let runtime = b.makeLogicRuntime(appElement: f.app, attributeValueResultHandler: { element, key in
+            guard CFEqual(element, spacer), key == kAXDescriptionAttribute as String else { return nil }
+            return .failure(.init(raw: AXError.illegalArgument.rawValue))
+        }, childrenResultHandler: { element in
+            empty.contains(b.elementID(element)) ? .failure(.init(raw: AXError.noValue.rawValue)) : nil
+        }, setAttributeHandler: nil, performActionHandler: nil)
+        let result = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        #expect(result.selectedRegionObservation.trackIndex == 3)
+        let body = try #require(sharedJSONObject(SelectedRegionEventListReader.responseJSON(result)))
+        #expect((body["raw_rows"] as? [Any])?.count == 2)
+        #expect(body["region_ref"] == nil)
+        #expect(!(try #require(body["event_list_owner_proven"] as? Bool)))
+        #expect(!(try #require(body["write_attempted"] as? Bool)))
+        #expect(try #require(body["row_selection_restored"] as? Bool))
+        #expect(b.setCalls.isEmpty)
+    }
+
+    /// MIDI-302-13: a text field cannot hold an Arrange workspace, and native Logic answers -25200
+    /// for its children. The same failure on a structural group still refuses.
+    @Test(arguments: [2, 5007])
+    func unreadableTextFieldIsNotAWorkspaceFailure(parentID: Int) throws {
+        let f = try Self.arrangeFixture()
+        let b = f.builder
+        let field = b.element(5030), parent = b.element(parentID)
+        b.setRole(field, kAXTextFieldRole as String)
+        b.setChildren(parent, b.makeAXRuntime().children(parent) + [field])
+        let runtime = b.makeLogicRuntime(appElement: f.app, childrenResultHandler: { element in
+            CFEqual(element, field) ? .failure(.init(raw: AXError.failure.rawValue)) : nil
+        }, setAttributeHandler: nil, performActionHandler: nil)
+        let result = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        let body = try #require(sharedJSONObject(SelectedRegionEventListReader.responseJSON(result)))
+        #expect(try #require(body["event_list_owner_proven"] as? Bool))
+        b.setRole(field, kAXGroupRole as String)
+        #expect(throws: SelectedRegionEventListReader.Refusal.selectionUnreadable) {
+            _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        }
+        #expect(b.setCalls.isEmpty)
+    }
+
+    private static func providerError(
+        _ f: Fixture, runtime: AXLogicProElements.Runtime
+    ) async -> (any Error)? {
+        let region = MIDIRegionReference(targetRef: TargetReference(rawValue: "trk_event_list"), regionIndex: 0)
+        let provider = EventListMIDINoteReadbackProvider(
+            resolvedIdentity: RegionIdentityRegistrySeam.mint(
+                boundRegion: region, identity: ResolvedRegionIdentity(name: "Region 1", ordinal: 0, startTick: 0)
+            ),
+            projectEpochBefore: 7, projectEpochAfter: 7, ppq: 480, runtime: runtime
+        )
+        do {
+            _ = try await provider.readNotes(target: region, context: ReadbackContext())
+            return nil
+        } catch {
+            return error
+        }
+    }
+
+    /// MIDI-302-14: an acknowledged press that leaves the tab inactive changed no row. The
+    /// provider reports the activation failure itself, not a restoration failure.
+    @Test func providerReportsTheFailedTabActivationItself() async throws {
+        let f = Self.fixture()
+        let runtime = f.builder.makeLogicRuntime(appElement: f.app, setAttributeHandler: nil,
+                                                 performActionHandler: { _, _ in true })
+        let error = await Self.providerError(f, runtime: runtime)
+        #expect(error as? EventListMIDINoteReadbackProviderError == .eventTabActivationFailed)
+        #expect(f.builder.setCalls.isEmpty)
+    }
+
+    /// MIDI-302-14: a window that is not ours at any single context check is a typed provider
+    /// failure, and with no row written it is never reported as a restoration failure.
+    @Test func providerTypesEveryContextFailure() async throws {
+        for k in 1...9 {
+            let f = Self.fixture()
+            let b = f.builder
+            b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+            let other = b.element(9000)
+            b.setRole(other, kAXWindowRole as String)
+            let probe = Probe()
+            let runtime = b.makeLogicRuntime(appElement: f.app, attributeValueHandler: { element, key in
+                guard CFEqual(element, f.app), key == kAXWindowsAttribute as String else { return nil }
+                probe.reads += 1
+                return probe.reads == k ? .some([other] as NSArray) : nil
+            }, setAttributeHandler: nil, performActionHandler: { _, _ in true })
+            guard let error = await Self.providerError(f, runtime: runtime) else { continue }
+            let typed = error as? EventListMIDINoteReadbackProviderError
+            #expect(typed != nil, "window drift at read \(k): \(error)")
+            if case .rowSelectionRestorationFailed = typed {
+                Issue.record("no row was written, yet drift at read \(k) reported a restoration failure")
+            }
+            // The first read binds the collector to the other window, which has no Event tab.
+            #expect(typed == (k == 1 ? .eventTabNotFound : .contextChanged), "window drift at read \(k)")
             #expect(b.setCalls.isEmpty)
         }
     }

@@ -48,13 +48,25 @@ enum EventListReadbackCollector {
         let rowSelectionRestored: Bool
     }
 
+    /// Row-selection authority of one attempt. Restoration is owed only for this attempt's own
+    /// confirmed write, and every context or selection check that fails revokes it for good: a
+    /// later match may be the user's own selection.
     private struct RowSelectionTelemetry {
         let original: [AXUIElement]
         let population: [AXUIElement]
+        let isCurrent: () -> Bool
         var permitsMaterialization = true
         var writeAttempted = false
         var lastConfirmed: AXUIElement?
         var lostAuthority = false
+
+        mutating func contextHolds() -> Bool {
+            guard !lostAuthority, isCurrent() else {
+                lostAuthority = true
+                return false
+            }
+            return true
+        }
 
         mutating func ownsSelection(
             in table: AXUIElement, runtime: AXHelpers.Runtime, confirming requested: AXUIElement? = nil
@@ -110,7 +122,7 @@ enum EventListReadbackCollector {
         let rows = try readRows(rowElements, headers: headers, runtime: runtime.ax)
         let verification = try readRows(rowElements, headers: headers, runtime: runtime.ax)
         guard paneMatches(window: mainWindow, tab: eventTab, pair: paneAndTable, runtime: runtime),
-              try checkedState(of: eventTab, runtime: runtime.ax) else { throw EventListProbeRefusal.contextChanged }
+              try checkedState(of: eventTab, runtime: runtime.ax) else { throw EventListReadbackCollectorError.contextChanged }
         return ProbeObservation(
             liveHeaderTitles: sortButtonTitles(of: paneAndTable.table, runtime: runtime.ax),
             rows: rows,
@@ -194,7 +206,7 @@ enum EventListReadbackCollector {
         }
 
         if let target, !target.matches(window: mainWindow, path: baseline.path, runtime: runtime) {
-            return refusal(EventListProbeRefusal.contextChanged)
+            return refusal(EventListReadbackCollectorError.contextChanged)
         }
 
         // The table can be reused for a different region, even one with identical notes.
@@ -216,17 +228,17 @@ enum EventListReadbackCollector {
         }
 
         var telemetry = RowSelectionTelemetry(original: originalRows, population: baseline.rows,
+                                              isCurrent: stillCurrent,
                                               permitsMaterialization: target?.permitsMaterialization ?? true)
         guard telemetry.ownsSelection(in: table, runtime: runtime.ax) else {
-            return refusal(EventListProbeRefusal.contextChanged)
+            return refusal(EventListReadbackCollectorError.contextChanged)
         }
         let result = Result<ProbeObservation, Error> {
             let firstRowCellChildren = baseline.rows.first.map {
                 cellChildCounts(of: $0, headers: baseline.headers, runtime: runtime.ax)
             } ?? [:]
             let harvest = try harvestRows(
-                from: table, headers: baseline.headers, runtime: runtime.ax,
-                telemetry: &telemetry, stillCurrent: stillCurrent
+                from: table, headers: baseline.headers, runtime: runtime.ax, telemetry: &telemetry
             )
             return ProbeObservation(
                 liveHeaderTitles: baseline.titles,
@@ -238,14 +250,7 @@ enum EventListReadbackCollector {
             )
         }
 
-        guard stillCurrent() else {
-            return PartialProbeAttempt(
-                result: .failure(EventListProbeRefusal.contextChanged),
-                rowSelectionWriteAttempted: telemetry.writeAttempted,
-                rowSelectionRestored: false
-            )
-        }
-        let restored = restoreRowSelection(
+        let restored = !telemetry.writeAttempted || restoreRowSelection(
             originalRows, table: table, runtime: runtime.ax, telemetry: &telemetry
         )
         guard restored else {
@@ -263,9 +268,12 @@ enum EventListReadbackCollector {
                 rowSelectionRestored: false
             )
         }
-        let preserved = stillCurrent() && telemetry.ownsSelection(in: table, runtime: runtime.ax)
+        // Selection unchanged before and after. A primary failure stays the reported one.
+        let preserved = telemetry.contextHolds() && telemetry.ownsSelection(in: table, runtime: runtime.ax)
+        let outcome: Result<ProbeObservation, Error> = preserved
+            ? result : result.flatMap { _ in .failure(EventListReadbackCollectorError.contextChanged) }
         return PartialProbeAttempt(
-            result: preserved ? result : .failure(EventListProbeRefusal.contextChanged),
+            result: outcome,
             rowSelectionWriteAttempted: telemetry.writeAttempted,
             rowSelectionRestored: preserved
         )
@@ -492,7 +500,7 @@ enum EventListReadbackCollector {
             }
         }
         guard paneMatches(window: mainWindow, tab: eventTab, pair: paneAndTable, runtime: runtime),
-              try checkedState(of: eventTab, runtime: runtime.ax) else { throw EventListProbeRefusal.contextChanged }
+              try checkedState(of: eventTab, runtime: runtime.ax) else { throw EventListReadbackCollectorError.contextChanged }
         return WindowObservation(
             totalRows: rowElements.count,
             readable: readable,
@@ -572,12 +580,15 @@ enum EventListReadbackCollector {
         guard let population: [AXUIElement] = AXHelpers.getAttribute(table, "AXRows", runtime: runtime.ax) else {
             throw EventListReadbackCollectorError.rowsUnavailable
         }
-        var rowSelectionTelemetry = RowSelectionTelemetry(original: originalRows, population: population)
         func stillCurrent() -> Bool {
             paneMatches(window: mainWindow, tab: eventTab, pair: paneAndTable, runtime: runtime)
         }
+        // From the confirmed Event tab on, the context is this pane with that tab selected.
+        var rowSelectionTelemetry = RowSelectionTelemetry(original: originalRows, population: population, isCurrent: {
+            stillCurrent() && (try? checkedState(of: eventTab, runtime: runtime.ax)) == true
+        })
         guard stillCurrent(), rowSelectionTelemetry.ownsSelection(in: table, runtime: runtime.ax) else {
-            throw EventListProbeRefusal.contextChanged
+            throw EventListReadbackCollectorError.contextChanged
         }
         var activatedTab = false
         defer {
@@ -587,7 +598,7 @@ enum EventListReadbackCollector {
         }
         let result = Result<EventListReadbackEvidence, Error> {
             guard try checkedState(of: eventTab, runtime: runtime.ax) == eventTabWasSelected else {
-                throw EventListProbeRefusal.contextChanged
+                throw EventListReadbackCollectorError.contextChanged
             }
             if !eventTabWasSelected {
                 guard AXHelpers.performAction(eventTab, kAXPressAction, runtime: runtime.ax) else {
@@ -600,7 +611,7 @@ enum EventListReadbackCollector {
                     throw EventListReadbackCollectorError.eventTabActivationFailed
                 }
             }
-            guard stillCurrent() else { throw EventListProbeRefusal.contextChanged }
+            guard rowSelectionTelemetry.contextHolds() else { throw EventListReadbackCollectorError.contextChanged }
 
             let headers = try readHeaders(of: paneAndTable.table, runtime: runtime.ax)
             let filter = try readFilters(in: paneAndTable.pane, runtime: runtime.ax)
@@ -626,11 +637,9 @@ enum EventListReadbackCollector {
                 from: paneAndTable.table,
                 headers: headers,
                 runtime: runtime.ax,
-                telemetry: &rowSelectionTelemetry, stillCurrent: {
-                    stillCurrent() && (try? checkedState(of: eventTab, runtime: runtime.ax)) == true
-                }
+                telemetry: &rowSelectionTelemetry
             )
-            guard stillCurrent() else { throw EventListProbeRefusal.contextChanged }
+            guard rowSelectionTelemetry.contextHolds() else { throw EventListReadbackCollectorError.contextChanged }
             try refuseTimeDisplayIfNeeded(
                 pane: paneAndTable.pane,
                 runtime: runtime,
@@ -670,13 +679,9 @@ enum EventListReadbackCollector {
             )
         }
 
-        guard stillCurrent(), (try? checkedState(of: eventTab, runtime: runtime.ax)) == true,
-              restoreRowSelection(
-            originalRows,
-            table: paneAndTable.table,
-            runtime: runtime.ax,
-            telemetry: &rowSelectionTelemetry
-        ) else {
+        if rowSelectionTelemetry.writeAttempted, !restoreRowSelection(
+            originalRows, table: table, runtime: runtime.ax, telemetry: &rowSelectionTelemetry
+        ) {
             let primary: EventListReadbackCollectorError?
             if case let .failure(error as EventListReadbackCollectorError) = result {
                 primary = error
@@ -685,10 +690,12 @@ enum EventListReadbackCollector {
             }
             throw EventListReadbackCollectorError.rowSelectionRestorationFailed(primary: primary)
         }
-        guard stillCurrent(), rowSelectionTelemetry.ownsSelection(in: table, runtime: runtime.ax) else {
-            throw EventListProbeRefusal.contextChanged
+        // Selection unchanged before and after. A primary failure stays the reported one.
+        let evidence = try result.get()
+        guard rowSelectionTelemetry.contextHolds(), rowSelectionTelemetry.ownsSelection(in: table, runtime: runtime.ax) else {
+            throw EventListReadbackCollectorError.contextChanged
         }
-        return try result.get()
+        return evidence
     }
 
     // MARK: - Event pane identity
@@ -877,7 +884,7 @@ enum EventListReadbackCollector {
         runtime: AXHelpers.Runtime,
         telemetry: inout RowSelectionTelemetry
     ) -> Bool {
-        guard telemetry.ownsSelection(in: table, runtime: runtime) else { return false }
+        guard telemetry.contextHolds(), telemetry.ownsSelection(in: table, runtime: runtime) else { return false }
         guard let last = telemetry.lastConfirmed else { return !telemetry.writeAttempted }
         if rowSelectionsMatch([last], originalRows) { return true }
         guard rowSelectionRestorationWritePermitted() else { return false }
@@ -1039,8 +1046,7 @@ enum EventListReadbackCollector {
         from table: AXUIElement,
         headers: HeaderBinding,
         runtime: AXHelpers.Runtime,
-        telemetry: inout RowSelectionTelemetry,
-        stillCurrent: () -> Bool
+        telemetry: inout RowSelectionTelemetry
     ) throws -> RowHarvest {
         let rows = telemetry.population
         let passA = try harvestVirtualWindowPass(
@@ -1048,18 +1054,15 @@ enum EventListReadbackCollector {
             table: table,
             headers: headers,
             runtime: runtime,
-            telemetry: &telemetry, stillCurrent: stillCurrent
+            telemetry: &telemetry
         )
-        guard stillCurrent() else {
-            telemetry.lostAuthority = true
-            throw EventListProbeRefusal.contextChanged
-        }
+        guard telemetry.contextHolds() else { throw EventListReadbackCollectorError.contextChanged }
         let passB = try harvestVirtualWindowPass(
             rows: rows,
             table: table,
             headers: headers,
             runtime: runtime,
-            telemetry: &telemetry, stillCurrent: stillCurrent
+            telemetry: &telemetry
         )
         return try stitchVirtualWindows([passA, passB])
     }
@@ -1069,8 +1072,7 @@ enum EventListReadbackCollector {
         table: AXUIElement,
         headers: HeaderBinding,
         runtime: AXHelpers.Runtime,
-        telemetry: inout RowSelectionTelemetry,
-        stillCurrent: () -> Bool
+        telemetry: inout RowSelectionTelemetry
     ) throws -> [VirtualWindowObservation] {
         var windows: [VirtualWindowObservation] = []
         var observedKeys: Set<RowKey> = []
@@ -1098,9 +1100,8 @@ enum EventListReadbackCollector {
                     passes: selections
                 )
             }
-            guard stillCurrent(), telemetry.ownsSelection(in: table, runtime: runtime) else {
-                telemetry.lostAuthority = true
-                throw EventListProbeRefusal.contextChanged
+            guard telemetry.contextHolds(), telemetry.ownsSelection(in: table, runtime: runtime) else {
+                throw EventListReadbackCollectorError.contextChanged
             }
             guard telemetry.permitsMaterialization, rowSelectionForwardWritePermitted() else {
                 throw EventListReadbackCollectorError.rowSelectionFailed(index: nextIndex)
@@ -1115,7 +1116,7 @@ enum EventListReadbackCollector {
                 throw EventListReadbackCollectorError.rowSelectionFailed(index: nextIndex)
             }
             guard telemetry.ownsSelection(in: table, runtime: runtime, confirming: rows[nextIndex]) else {
-                throw EventListProbeRefusal.contextChanged
+                throw EventListReadbackCollectorError.contextChanged
             }
             selections += 1
         }
@@ -1443,12 +1444,9 @@ enum EventListReadbackCollector {
 /// this way — a case there would be an absence dressed as a possibility.
 enum EventListProbeRefusal: Error, Equatable, Sendable, CustomStringConvertible {
     case eventTabNotSelected
-    case contextChanged
 
     var description: String {
         switch self {
-        case .contextChanged:
-            return "Event List context changed during collection."
         case .eventTabNotSelected:
             return "Event List tab is not selected. This read-only probe terminated without changing the Event List; no observation was produced."
         }
@@ -1457,6 +1455,7 @@ enum EventListProbeRefusal: Error, Equatable, Sendable, CustomStringConvertible 
 
 enum EventListReadbackCollectorError: Error, Equatable, Sendable, CustomStringConvertible {
     case mainWindowUnavailable
+    case contextChanged
     case eventTabNotFound
     case eventTabAmbiguous(count: Int)
     case eventTabStateUnavailable
@@ -1486,6 +1485,7 @@ enum EventListReadbackCollectorError: Error, Equatable, Sendable, CustomStringCo
     var description: String {
         switch self {
         case .mainWindowUnavailable: return "Logic Pro main window is unavailable."
+        case .contextChanged: return "Event List context changed during collection."
         case .eventTabNotFound:
             // The labels the lookup ACTUALLY used, not a literal it stopped using. The message said
             // `AXDescription Event`, which on a Korean Logic names a description that does not

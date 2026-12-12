@@ -178,7 +178,7 @@ enum SelectedRegionEventListReader {
             observation = try attempt.result.get()
         } catch {
             throw ReadAttemptFailure(
-                refusal: (error as? EventListProbeRefusal) == .contextChanged
+                refusal: (error as? EventListReadbackCollectorError) == .contextChanged
                     ? .eventListContextChanged : .eventListObservationUnavailable,
                 rowSelectionWriteAttempted: attempt.rowSelectionWriteAttempted,
                 rowSelectionRestored: attempt.rowSelectionRestored
