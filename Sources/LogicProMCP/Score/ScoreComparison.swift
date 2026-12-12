@@ -32,6 +32,27 @@ enum ScoreComparison {
         let centers = transientCenters(boundaries)
         var transients = Array(repeating: ScoreDistance(), count: centers.count)
         var bar = 0, firstWindow = 0, segment = 0, silentBar = 0
+        // A bar can span many read blocks. Establish both whole-bar masks
+        // before extracting even the first tonal peak, using bounded reads.
+        func addStereo(_ r: ScorePCM.Block, _ y: ScorePCM.Block, start: Int, end: Int, pad: Int) {
+            var position = start
+            while position < end {
+                while position >= boundaries[segment+1] { segment += 1 }
+                let stop = min(end, boundaries[segment+1])
+                let range = (position - start + pad)..<(stop - start + pad)
+                stats[segment].r.add(r, range)
+                stats[segment].y.add(y, range)
+                position = stop
+            }
+        }
+        if binding.tonal {
+            for start in stride(from: 0, to: length, by: 48_000) {
+                try Task.checkCancellation()
+                let end = min(start + 48_000, length)
+                try addStereo(reference.read(start..<end), candidate.read(start..<end),
+                              start: start, end: end, pad: 0)
+            }
+        }
         var nextTail = length
         let pad = 4096
         for start in stride(from: 0, to: candidate.count, by: 48_000) {
@@ -45,15 +66,7 @@ enum ScoreComparison {
                 rLoudness.consume(r.map { Array($0[pad..<(pad + refEnd - start)]) })
             }
 
-            var position = start
-            while position < refEnd {
-                while position >= boundaries[segment+1] { segment += 1 }
-                let stop = min(refEnd, boundaries[segment+1])
-                let range = (position - start + pad)..<(stop - start + pad)
-                stats[segment].r.add(r, range)
-                stats[segment].y.add(y, range)
-                position = stop
-            }
+            if !binding.tonal { addStereo(r, y, start: start, end: refEnd, pad: pad) }
 
             for frame in stride(from: start, to: refEnd, by: 1200) {
                 let offset = frame - start + pad
@@ -95,9 +108,9 @@ enum ScoreComparison {
                 // closes prior trajectories without allocating any peak matches.
                 let lo = max(frame - 2400, boundaries[bar]) - start + pad
                 let hi = min(frame + 2400, boundaries[bar+1]) - start + pad
-                let eligible = binding.tonal && !Stereo(r, lo..<hi).silent
+                let eligible = binding.tonal && !stats[bar].r.silent && !Stereo(r, lo..<hi).silent
                 let c = long.frame(r, center: offset, tonal: eligible)
-                let matchable = !c.peaks.isEmpty && !Stereo(y, lo..<hi).silent
+                let matchable = !c.peaks.isEmpty && !stats[bar].y.silent && !Stereo(y, lo..<hi).silent
                 let d = long.frame(y, center: offset, tonal: matchable)
                 stats[bar].long.add(ScoreDistance.compare(c.bands, d.bands))
                 if binding.tonal { try partials.observe(c.peaks, d.peaks, bar: bar) }

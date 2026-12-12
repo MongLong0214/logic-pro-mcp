@@ -433,4 +433,27 @@ extension ScoreMeasurementTests {
             #expect(bar.failed.contains("worst_100ms_db"), "length \(length)")
         }
     }
+
+    @Test func silentGolayBarCannotExhaustThePartialMatcher() throws {
+        var a = [1.0], b = [1.0]
+        while a.count < 128 { (a, b) = (a + b, a + b.map { -$0 }) }
+        var samples = signal()
+        for (ch, code) in [a, b].enumerated() {
+            for i in 0..<24_000 { samples[ch][i] = 0 }
+            for start in [9888, 13_984] {
+                for i in code.indices {
+                    let n = start + i - 12_000 + 4096
+                    let hann = 0.5 - 0.5 * cos(2 * .pi * Double(n) / 8191)
+                    samples[ch][start+i] = code[i] * 0.00043 / hann
+                }
+            }
+            let energy = samples[ch][..<24_000].reduce(0.0) { $0 + $1 * $1 }
+            #expect(energy / 24_000 < 3.162277660168379e-8)
+            #expect(energy / 4800 > 3.162277660168379e-8)
+            #expect(samples[ch][..<24_000].allSatisfy { abs($0) < 0.001 })
+        }
+        let result = try compare(samples, samples, stem: true)
+        #expect(result.pass && result.bars[0].silent && result.bars[0].pitchCents == nil)
+        #expect(result.bars[1].pitchCents == 0)
+    }
 }
