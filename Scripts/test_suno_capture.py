@@ -563,6 +563,23 @@ class Capture(unittest.TestCase):
         self.assertFalse(tab.actions)
         self.assertFalse(self.calls)
 
+    def test_equal_browser_instances_do_not_share_a_tab_identity(self):
+        class EqualBrowser(Browser):
+            def __hash__(self):
+                return hash(self.data["name"])
+            def __eq__(self, other):
+                return isinstance(other, EqualBrowser) and self.data == other.data
+        self.browser = EqualBrowser(self.root)
+        args = dict(self.source, browser=self.browser)
+        result = suno_capture(self.provider, "equal", **args)
+        self.assertEqual(result["status"], "ok")
+        tab = EqualBrowser(self.root)
+        self.assertEqual(tab, self.browser)
+        self.assertIsNot(tab, self.browser)
+        self.assertEqual(suno_capture(self.provider, "equal", **dict(args, browser=tab)).get("reason"),
+                         "version_mismatch")
+        self.assertEqual(tab.actions, [])
+
     def test_studio_rendered_midi_voice_cut_silence_and_cache(self):
         self.source["instruments"] = {"lane-0": {"instrument": "keys", "harmonics": [1, .1]}}
         result = suno_capture(self.provider, "job", **self.source)

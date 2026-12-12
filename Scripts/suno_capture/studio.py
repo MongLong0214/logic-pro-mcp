@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
-from weakref import WeakKeyDictionary
+from weakref import ref
 
 from .media import Unavailable, copy_to_cache, file_hash, identity, require, stable_file, unpack_lanes
 
@@ -34,7 +34,7 @@ def snapshot(browser):
     return data
 
 
-_sessions = WeakKeyDictionary()
+_sessions = {}
 
 
 def arrangement(browser, data):
@@ -43,10 +43,22 @@ def arrangement(browser, data):
         return identity(["revision", project, revision])
     # With no durable revision the adapter lifetime is a single pinned tab.
     # Never serialize an object address or reuse display metadata across tabs.
+    address = id(browser)
+    existing = _sessions.get(address)
+    if existing and existing[0]() is browser:
+        return existing[1]
+
+    def forget(expired):
+        current = _sessions.get(address)
+        if current and current[0] is expired:
+            del _sessions[address]
+
     try:
-        return _sessions.setdefault(browser, uuid4().hex)
+        entry = ref(browser, forget), uuid4().hex
     except TypeError:
         raise Unavailable("version_mismatch") from None
+    _sessions[address] = entry
+    return entry[1]
 
 
 def observe_arrangement(browser, state, commit):
