@@ -18,6 +18,7 @@ Prints a one-line JSON result.
 import argparse
 import glob
 import json
+import re
 import os
 import shutil
 import sys
@@ -31,9 +32,16 @@ from logic_bounce_ui import (
     OSA_TIMEOUT_SEC,
     bounce_dialog_present,
     bounce_focus_diagnostics,
+    bounce_owner_identity,
     bounce_project_identity,
     bounce_settings_present,
     click_bounce_settings_confirm,
+    configure_pcm_settings,
+    cycle_state,
+    set_cycle,
+    set_save_panel_destination,
+    click_save_panel_confirm,
+    cancel_open_bounce_ui,
     open_bounce_dialog,
     osa,
     save_panel_present,
@@ -155,7 +163,18 @@ def main() -> int:
     ap.add_argument("--name", help="legacy filename without extension")
     ap.add_argument("--output-dir", help="legacy final destination dir (absolute)")
     ap.add_argument("--staging", default=os.path.expanduser("~/Downloads"))
+    # #1695: the explicit PCM contract. The file is written exactly at --target-path.
+    ap.add_argument("--exact-destination", action="store_true")
+    ap.add_argument("--file-type", choices=("wav", "aiff", "caf"))
+    ap.add_argument("--bit-depth", type=_bit_depth_arg)
+    ap.add_argument("--sample-rate", type=int)
+    ap.add_argument("--range", choices=("project", "cycle"), default="project")
+    ap.add_argument("--budget-seconds", type=float, default=BOUNCE_HELPER_BUDGET_SECONDS)
     args = ap.parse_args()
+    if args.exact_destination:
+        if not (args.target_path and args.file_type and args.bit_depth and args.sample_rate):
+            ap.error("--exact-destination needs --target-path, --file-type, --bit-depth and --sample-rate")
+        return contract_bounce(args)
 
     if args.target_path:
         target_path = os.path.abspath(args.target_path)
@@ -332,6 +351,133 @@ def main() -> int:
     result["artifact"] = final
     result["size_bytes"] = os.path.getsize(final)
     print(json.dumps(result)); return 0
+
+
+def _bit_depth_arg(value: str) -> str:
+    """16, 24 or 32f, the Swift contract's spelling (checked by shape, not by a table of strings)."""
+    if re.fullmatch(r"(?:1[6]|2[4]|3[2]f)", value) is None:
+        raise argparse.ArgumentTypeError("bit depth must be 16, 24 or 32f")
+    return value
+
+
+def _emit(result: dict, code: int) -> int:
+    print(json.dumps(result))
+    return code
+
+
+def contract_bounce(args) -> int:
+    """#1695: settings, destination and name set through AX and read back; nothing typed blind.
+
+    Writes exactly at --target-path or nowhere: on any failure or when the budget runs out, the
+    open dialog is cancelled and a partial file at the target is removed.
+    """
+    target = os.path.abspath(args.target_path)
+    folder, filename = os.path.split(target)
+    deadline = time.monotonic() + args.budget_seconds
+    result = {"target_path": target, "bounce_fired": False, "success": False}
+
+    cycle = {"before": None, "done": True}
+
+    def restore_cycle() -> None:
+        # Restore Cycle only on the project it was read from, and only once.
+        if cycle["done"]:
+            return
+        cycle["done"] = True
+        if bounce_project_identity() == project_identity:
+            set_cycle(cycle["before"])
+        else:
+            result["cycle_restore"] = "skipped_project_changed"
+
+    def fail(error: str, **extra) -> int:
+        cancelled = cancel_open_bounce_ui()
+        restore_cycle()
+        removed = _remove_partial(target)
+        result.update(extra, error=error, dialog_cancelled=cancelled, partial_removed=removed,
+                      target_present=os.path.lexists(target))
+        return _emit(result, 1)
+
+    def still_owned() -> bool:
+        return bounce_owner_identity() == project_identity
+
+    if os.path.lexists(target):
+        return _emit({**result, "error": "target_exists"}, 1)
+    project_identity = bounce_project_identity()
+    if project_identity is None:
+        return _emit({**result, "error": "bounce_project_window_unavailable"}, 1)
+    if not set_input_abc():
+        return _emit({**result, "error": "input_source_switch_failed"}, 1)
+    cycle_before = cycle_state()
+    if cycle_before is None:
+        return _emit({**result, "error": "cycle_state_unreadable"}, 1)
+    want_cycle = args.range == "cycle"
+    if set_cycle(want_cycle) is not want_cycle:
+        set_cycle(cycle_before)
+        return _emit({**result, "error": "cycle_state_not_set"}, 1)
+    result["cycle_was"] = cycle_before
+    cycle.update(before=cycle_before, done=False)
+    try:
+        if bounce_project_identity() != project_identity:
+            return fail("bounce_project_changed")
+        dialog_up, strategies = open_bounce_dialog()
+        result["dialog_open_strategies"] = strategies
+        if not dialog_up:
+            return fail("bounce_dialog_did_not_appear")
+        ok, report = configure_pcm_settings(args.file_type, args.bit_depth, args.sample_rate)
+        result["settings"] = report
+        if not ok:
+            return fail("bounce_setting_not_applied")
+        if time.monotonic() >= deadline:
+            return fail("bounce_timed_out")
+        if not still_owned():
+            return fail("bounce_project_changed")
+        if not click_bounce_settings_confirm():
+            return fail("bounce_confirm_button_not_found")
+        for _ in range(20):
+            if save_panel_present():
+                break
+            time.sleep(0.25)
+        else:
+            return fail("bounce_save_panel_did_not_appear")
+        ok, panel = set_save_panel_destination(folder, filename)
+        result["save_panel"] = panel
+        if not ok:
+            return fail("save_panel_destination_not_set")
+        if time.monotonic() >= deadline:
+            return fail("bounce_timed_out")
+        if not still_owned():
+            return fail("bounce_project_changed")
+        if not click_save_panel_confirm():
+            return fail("bounce_button_not_found")
+        result["bounce_fired"] = True
+        pending = None
+        while time.monotonic() < deadline:
+            observed = bounce_project_identity()
+            signature = None
+            if observed == project_identity and os.path.isfile(target) and not os.path.islink(target):
+                try:
+                    info = os.stat(target)
+                    signature = (info.st_size, info.st_mtime_ns)
+                except OSError:
+                    signature = None
+            if signature is not None and signature[0] > 0 and signature == pending:
+                result.update(success=True, artifact=target, size_bytes=signature[0])
+                restore_cycle()
+                return _emit(result, 0)
+            pending = signature
+            time.sleep(0.5)
+        return fail("bounce_timed_out")
+    finally:
+        restore_cycle()
+
+
+def _remove_partial(path: str) -> bool:
+    try:
+        if os.path.isfile(path) and not os.path.islink(path):
+            os.unlink(path)
+            return True
+    except OSError:
+        pass
+    return False
 
 
 if __name__ == "__main__":

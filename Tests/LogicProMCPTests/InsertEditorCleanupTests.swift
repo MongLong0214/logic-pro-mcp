@@ -208,6 +208,16 @@ private func unrelatedWindow(_ f: EditorFixture) -> (window: AXUIElement, close:
     return (window, close)
 }
 
+@Test func testIssue862LostInsertIdentityPreventsFocusRestoration() throws {
+    let f = EditorFixture(closeTakesEffect: true, focusReturnsToMain: true)
+    let runtime = f.runtime(closeTakesEffect: true, focusReturnsToMain: true)
+    let baseline = try #require(AccessibilityChannel.insertEditorWindowBaseline(runtime: runtime))
+    f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, f.strip)
+    let result = f.cleanup(baseline, runtime: runtime, targetIsCurrent: { false })
+    #expect(f.focusWrites.value == 0)
+    #expect(!(try #require(result["post_insert_focus_restored"] as? Bool)))
+}
+
 @Test func anUnrelatedWindowAppearingDuringMountPollingIsLeftOpenAndReported() throws {
     let f = EditorFixture(closeTakesEffect: true, focusReturnsToMain: true)
     let other = unrelatedWindow(f)

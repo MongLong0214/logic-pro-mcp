@@ -1045,7 +1045,7 @@ struct SemanticOracleCensusTests {
     @Test func unsupportedExclusionsAreDocumentedAndFilteredOut() {
         let unsupported = SemanticOracleTable.unsupportedExcludedMutatingOperationIDs
         #expect(unsupported[.transportSetCycleRange] != nil)
-        #expect(unsupported[.projectBounce] != nil)
+        #expect(unsupported[.projectBounce] == nil)  // #1695: supported, with a State-A oracle
         for (id, reason) in unsupported {
             let spec = OperationRegistry.specs.first { $0.id == id }
             // Registered mutating, but `.unsupported` — so filtered from the surface.

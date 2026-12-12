@@ -637,6 +637,18 @@ extension AXLogicProElements {
         return names
     }
 
+    /// A host-normalized title cannot authorize an editor. It can still
+    /// conceal a competing instance, even when a sibling has the exact title.
+    private static func hasEditorTitleAlias(
+        _ candidates: [PluginEditorWindowCandidate], trackName: String
+    ) -> Bool {
+        let trimmed = trackName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return candidates.contains {
+            !$0.title.utf8.elementsEqual(trackName.utf8)
+                && $0.title.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed
+        }
+    }
+
     /// Find an OPEN plug-in editor whose title equals `trackName` and whose
     /// direct `AXStaticText` children contain a plug-in name for `pluginID`
     /// through the verified catalog's observed-name aliases. A slider
@@ -656,7 +668,6 @@ extension AXLogicProElements {
         requiringMatchingSlider: Bool = true,
         runtime: Runtime = .production
     ) -> PluginWindowMatch {
-        let target = trackName.trimmingCharacters(in: .whitespacesAndNewlines)
         var match: AXUIElement?
         var mismatchedObservedNames: [String] = []
         var foundMismatchedCandidate = false
@@ -668,7 +679,7 @@ extension AXLogicProElements {
             return .unreadable(error)
         }
         for candidate in candidates {
-            guard candidate.title == target else { continue }
+            guard candidate.title.utf8.elementsEqual(trackName.utf8) else { continue }
             let headerEvidence: PluginWindowHeaderStaticTextEvidence
             switch pluginWindowHeaderStaticTextValues(in: candidate, runtime: runtime.ax) {
             case let .success(observed):
@@ -682,7 +693,7 @@ extension AXLogicProElements {
                 containPluginID: pluginID,
                 matchingObservedPluginName: matchingObservedPluginName,
                 excludingTrackName: candidate.title,
-                callerTrackName: target
+                callerTrackName: trackName
             )
             if !headerMatchesPlugin, let error = headerEvidence.firstReadFailure {
                 return .unreadable(error)
@@ -735,9 +746,10 @@ extension AXLogicProElements {
             guard match == nil else { return .ambiguous }
             match = candidate.element
         }
-        if let match {
-            return .unique(match)
-        }
+        // Absence can authorize a slot toggle. An alias on its own must
+        // therefore refuse acquisition just like an alias beside a match.
+        guard !hasEditorTitleAlias(candidates, trackName: trackName) else { return .ambiguous }
+        if let match { return .unique(match) }
         if foundMismatchedCandidate {
             return .pluginIdentityMismatch(observedNames: Array(Set(mismatchedObservedNames)).sorted())
         }
@@ -758,9 +770,9 @@ extension AXLogicProElements {
         forTrackName trackName: String,
         matchingPluginID pluginID: String,
         matchingObservedPluginName: String? = nil,
+        requireUnambiguousCensus: Bool = false,
         runtime: Runtime = .production
     ) -> Result<[AXUIElement], AXHelpers.AXStatusError> {
-        let target = trackName.trimmingCharacters(in: .whitespacesAndNewlines)
         let candidates: [PluginEditorWindowCandidate]
         switch pluginEditorWindowCandidates(runtime: runtime) {
         case let .success(observed):
@@ -769,7 +781,7 @@ extension AXLogicProElements {
             return .failure(error)
         }
         var matches: [AXUIElement] = []
-        for candidate in candidates where candidate.title == target {
+        for candidate in candidates where candidate.title.utf8.elementsEqual(trackName.utf8) {
             let headerEvidence: PluginWindowHeaderStaticTextEvidence
             switch pluginWindowHeaderStaticTextValues(in: candidate, runtime: runtime.ax) {
             case let .success(observed):
@@ -783,12 +795,18 @@ extension AXLogicProElements {
                 containPluginID: pluginID,
                 matchingObservedPluginName: matchingObservedPluginName,
                 excludingTrackName: candidate.title,
-                callerTrackName: target
+                callerTrackName: trackName
             ) {
                 matches.append(candidate.element)
             } else if let error = headerEvidence.firstReadFailure {
                 return .failure(error)
             }
+        }
+        // A pre-press census must also refuse an alias on its own. An
+        // empty exact-match list does not prove that no sibling is open.
+        if (requireUnambiguousCensus || !matches.isEmpty),
+           hasEditorTitleAlias(candidates, trackName: trackName) {
+            return .failure(.malformedAttribute)
         }
         return .success(matches)
     }
@@ -834,10 +852,12 @@ extension AXLogicProElements {
             // Noise Gate window as Compressor merely because both have a
             // Threshold slider. Keep both values here: the caller-resolved
             // track name is a second defense if Logic normalizes AXTitle.
-            guard observedName != title, observedName != target else { return false }
+            // Header text is trimmed by its reader. Exclude even a normalized
+            // spelling of the track here. Only raw titles can authorize reuse.
+            guard observedName != title.trimmingCharacters(in: .whitespacesAndNewlines),
+                  observedName != target.trimmingCharacters(in: .whitespacesAndNewlines) else { return false }
             if let expectedObservedName {
-                return observedName.trimmingCharacters(in: .whitespacesAndNewlines)
-                    == expectedObservedName
+                return observedName.utf8.elementsEqual(expectedObservedName.utf8)
             }
             return VerifiedPluginCatalog.pluginID(forObservedName: observedName) == pluginID
         }
@@ -989,7 +1009,7 @@ extension AXLogicProElements {
             }
             candidates.append(PluginEditorWindowCandidate(
                 element: window,
-                title: (title ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
+                title: title ?? "",
                 directChildren: directChildren
             ))
         }
@@ -1133,6 +1153,17 @@ extension AXLogicProElements {
         case ambiguous
     }
 
+    // Editor classification and control selection must see the same scope.
+    // A branch extending beyond the bound cannot prove uniqueness.
+    static func pluginEditorCensus(
+        in window: AXUIElement, role: String, runtime: AXHelpers.Runtime
+    ) -> Result<AXHelpers.Census, AXHelpers.AXStatusError> {
+        AXHelpers.censusDescendantResult(
+            of: window, role: role, maxDepth: 13, runtime: runtime,
+            requiresCompleteTraversal: true
+        )
+    }
+
     private static func pluginWindowSliderMatchResult(
         in window: AXUIElement,
         axDescription: String,
@@ -1141,12 +1172,7 @@ extension AXLogicProElements {
         let target = axDescription.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !target.isEmpty else { return .success(.none) }
         let sliders: [AXUIElement]
-        switch AXHelpers.censusDescendantResult(
-            of: window,
-            role: kAXSliderRole,
-            maxDepth: 4,
-            runtime: runtime
-        ) {
+        switch pluginEditorCensus(in: window, role: kAXSliderRole, runtime: runtime) {
         case let .success(census):
             sliders = census.matches
         case let .failure(error):
@@ -1174,12 +1200,9 @@ extension AXLogicProElements {
                 matches.append(slider)
             }
         }
-        if let first = matches.first {
-            return .success(matches.count == 1 ? .unique(first) : .ambiguous)
-        }
-        if let firstDescriptionReadFailure {
-            return .failure(firstDescriptionReadFailure)
-        }
+        if matches.count > 1 { return .success(.ambiguous) }
+        if let firstDescriptionReadFailure { return .failure(firstDescriptionReadFailure) }
+        if let first = matches.first { return .success(.unique(first)) }
         return .success(.none)
     }
 

@@ -349,33 +349,9 @@ enum ControlsViewParameterEnumerator {
         in table: AXUIElement,
         runtime: AXHelpers.Runtime
     ) -> [AXUIElement]? {
-        let candidates: [AXUIElement]
-        switch AXHelpers.getAXUIElementArrayRead(
-            table,
-            kAXRowsAttribute as String,
-            runtime: runtime
-        ) {
-        case .success(.elements(let rows)):
-            candidates = rows
-        case .success(.absent):
-            // AXChildren is an alternate table representation only when every
-            // direct child proves to be an AXRow. It is never a general child
-            // fallback for an unrelated table.
-            switch AXHelpers.childrenResult(table, runtime: runtime) {
-            case .success(let children):
-                candidates = children
-            case .failure:
-                return nil
-            }
-        case .success(.malformed), .failure:
-            return nil
-        }
-        guard !candidates.isEmpty,
-              candidates.allSatisfy({
-                  role(of: $0, runtime: runtime) == (kAXRowRole as String)
-              }) else {
-            return nil
-        }
+        guard case let .success(candidates) = ControlsViewBooleanParameterWriter.controlsRows(
+            in: table, runtime: runtime
+        ), !candidates.isEmpty else { return nil }
         for (index, candidate) in candidates.enumerated() {
             guard !candidates[..<index].contains(where: {
                 CFEqual($0, candidate)
