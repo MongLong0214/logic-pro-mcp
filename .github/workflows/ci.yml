@@ -201,7 +201,8 @@ jobs:
         with:
           name: release-runtime-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/release-runtime
-          retention-days: 1
+          # Failed-only retries may still need this exact binary up to 30 days later.
+          retention-days: 30
           if-no-files-found: error
           overwrite: true
 
@@ -397,7 +398,7 @@ jobs:
         with:
           name: test-runtime-${{ github.run_id }}
           path: ${{ runner.temp }}/test-runtime
-          retention-days: 1
+          retention-days: 30
           if-no-files-found: error
           overwrite: true
 
@@ -531,7 +532,7 @@ jobs:
         with:
           name: test-shard-${{ matrix.shard }}-${{ github.run_id }}
           path: ${{ runner.temp }}/test-shard-${{ matrix.shard }}
-          retention-days: 7
+          retention-days: 30
           if-no-files-found: warn
           overwrite: true
 

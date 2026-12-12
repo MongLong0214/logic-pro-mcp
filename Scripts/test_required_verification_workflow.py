@@ -812,6 +812,16 @@ echo REACHED_THE_END_OF_THE_TAIL
         self.assertEqual(shards.count("needs.release-build.outputs.runtime-artifact"), 2)
         self.assertNotIn("github.run_attempt", re.sub(r"(?m)^\s*#.*$", "", shards))
 
+    def test_a_delayed_failed_shard_can_still_read_its_producers_and_successful_sibling(self):
+        workflow = read(".github/workflows/ci.yml")
+        uploads = [block for block in re.split(r"^      - ", workflow, flags=re.M)
+                   if "uses: actions/upload-artifact@" in block]
+        for prefix in ("release-runtime-", "listing-macos-", "test-runtime-", "test-shard-"):
+            with self.subTest(input=prefix):
+                transfer, = [block for block in uploads if "          name: " + prefix in block]
+                days = int(re.search(r"^          retention-days: (\d+)$", transfer, re.M).group(1))
+                self.assertGreaterEqual(days, 30, f"{prefix} can expire before a failed-only rerun")
+
     def test_linux_listing_uses_the_producing_attempt_and_blocks_required_success(self):
         workflow = read(".github/workflows/ci.yml")
         compare = step_script(workflow, "linux-listing", "Diff the listing against the macOS server's")
