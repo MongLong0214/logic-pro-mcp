@@ -1,850 +1,1575 @@
-[
- {
-  "locale": "ko",
-  "scenario": "baseline",
-  "before": {
-   "index": 3
-  },
-  "same_region_element": true,
-  "lane": {
-   "parameter": "볼륨",
-   "mode": "Read",
-   "raw": 1509949440,
-   "display": "+0.0 dB",
-   "settable": false
-  },
-  "undo_before": "템포 변경 실행 취소",
-  "event_document_matches": true,
-  "first": {
-   "headers": [
-    "L",
-    "M",
-    "위치",
-    "상태",
-    "채널",
-    "번호",
-    "값",
-    "길이/정보"
-   ],
-   "rows": [
-    [
-     "1 1 1 1 ",
-     "노트",
-     "1",
-     "C3",
-     "100",
-     "0 0 3 48"
+{
+  "date": "2026-12-13",
+  "runs": [
+    {
+      "locale": "ko",
+      "scenario": "baseline",
+      "before": {
+        "index": 3
+      },
+      "same_region_element": true,
+      "lane": {
+        "parameter": "볼륨",
+        "mode": "Read",
+        "raw": 1509949440,
+        "display": "+0.0 dB",
+        "settable": false
+      },
+      "undo_before": "템포 변경 실행 취소",
+      "event_document_matches": true,
+      "first": {
+        "headers": [
+          "L",
+          "M",
+          "위치",
+          "상태",
+          "채널",
+          "번호",
+          "값",
+          "길이/정보"
+        ],
+        "rows": [
+          [
+            "1 1 1 1 ",
+            "노트",
+            "1",
+            "C3",
+            "100",
+            "0 0 3 48"
+          ],
+          [
+            "1 2 1 1 ",
+            "노트",
+            "1",
+            "D3",
+            "100",
+            "0 0 3 48"
+          ],
+          [
+            "1 3 1 1 ",
+            "노트",
+            "1",
+            "E3",
+            "100",
+            "0 0 3 48"
+          ],
+          [
+            "1 4 1 1 ",
+            "노트",
+            "1",
+            "F3",
+            "100",
+            "0 0 3 48"
+          ]
+        ],
+        "flags": [
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ]
+        ]
+      },
+      "second": {
+        "headers": [
+          "L",
+          "M",
+          "위치",
+          "상태",
+          "채널",
+          "번호",
+          "값",
+          "길이/정보"
+        ],
+        "rows": [
+          [
+            "1 1 1 1 ",
+            "노트",
+            "1",
+            "C3",
+            "100",
+            "0 0 3 48"
+          ],
+          [
+            "1 2 1 1 ",
+            "노트",
+            "1",
+            "D3",
+            "100",
+            "0 0 3 48"
+          ],
+          [
+            "1 3 1 1 ",
+            "노트",
+            "1",
+            "E3",
+            "100",
+            "0 0 3 48"
+          ],
+          [
+            "1 4 1 1 ",
+            "노트",
+            "1",
+            "F3",
+            "100",
+            "0 0 3 48"
+          ]
+        ],
+        "flags": [
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ]
+        ]
+      },
+      "error": "Unreadable flag AXChildren (-25200)"
+    },
+    {
+      "locale": "ko",
+      "scenario": "create",
+      "before": {
+        "index": 3
+      },
+      "same_region_element": true,
+      "lane": {
+        "parameter": "볼륨",
+        "mode": "Read",
+        "raw": 1509949440,
+        "display": "+0.0 dB",
+        "settable": false
+      },
+      "undo_before": "템포 변경 실행 취소",
+      "undo_create": "리전 경계에 2개의 트랙 오토메이션 포인트 생성 실행 취소",
+      "after_create": {
+        "parameter": "볼륨",
+        "mode": "Read",
+        "raw": 1509949440,
+        "display": "+0.0 dB",
+        "settable": false
+      },
+      "census": {
+        "before": {
+          "nodes": 22,
+          "sha256": "bd23b80f7f960c3cc19833e0e3b8be2114b48121037921b569f2364c27b5ce87"
+        },
+        "after": {
+          "nodes": 22,
+          "sha256": "36ad8f8563f5c3b05bcc2b82f66f6b9729bceba07490bde5b9d58062400798b2"
+        },
+        "identical": false
+      },
+      "event_document_matches": true,
+      "first": {
+        "headers": [
+          "L",
+          "M",
+          "위치",
+          "상태",
+          "채널",
+          "번호",
+          "값",
+          "길이/정보"
+        ],
+        "rows": [
+          [
+            "1 1 1 1 ",
+            "노트",
+            "1",
+            "C3",
+            "100",
+            "0 0 3 48"
+          ],
+          [
+            "1 2 1 1 ",
+            "노트",
+            "1",
+            "D3",
+            "100",
+            "0 0 3 48"
+          ],
+          [
+            "1 3 1 1 ",
+            "노트",
+            "1",
+            "E3",
+            "100",
+            "0 0 3 48"
+          ],
+          [
+            "1 4 1 1 ",
+            "노트",
+            "1",
+            "F3",
+            "100",
+            "0 0 3 48"
+          ]
+        ],
+        "flags": [
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ]
+        ]
+      },
+      "second": {
+        "headers": [
+          "L",
+          "M",
+          "위치",
+          "상태",
+          "채널",
+          "번호",
+          "값",
+          "길이/정보"
+        ],
+        "rows": [
+          [
+            "1 1 1 1 ",
+            "노트",
+            "1",
+            "C3",
+            "100",
+            "0 0 3 48"
+          ],
+          [
+            "1 2 1 1 ",
+            "노트",
+            "1",
+            "D3",
+            "100",
+            "0 0 3 48"
+          ],
+          [
+            "1 3 1 1 ",
+            "노트",
+            "1",
+            "E3",
+            "100",
+            "0 0 3 48"
+          ],
+          [
+            "1 4 1 1 ",
+            "노트",
+            "1",
+            "F3",
+            "100",
+            "0 0 3 48"
+          ]
+        ],
+        "flags": [
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ]
+        ]
+      },
+      "error": "Unreadable flag AXChildren (-25200)"
+    },
+    {
+      "locale": "ko",
+      "scenario": "convert",
+      "before": {
+        "index": 3
+      },
+      "same_region_element": true,
+      "lane": {
+        "parameter": "볼륨",
+        "mode": "Read",
+        "raw": 1509949440,
+        "display": "+0.0 dB",
+        "settable": false
+      },
+      "undo_before": "템포 변경 실행 취소",
+      "undo_create": "리전 경계에 2개의 트랙 오토메이션 포인트 생성 실행 취소",
+      "after_create": {
+        "parameter": "볼륨",
+        "mode": "Read",
+        "raw": 1509949440,
+        "display": "+0.0 dB",
+        "settable": false
+      },
+      "census": {
+        "before": {
+          "nodes": 22,
+          "sha256": "bd23b80f7f960c3cc19833e0e3b8be2114b48121037921b569f2364c27b5ce87"
+        },
+        "after": {
+          "nodes": 22,
+          "sha256": "36ad8f8563f5c3b05bcc2b82f66f6b9729bceba07490bde5b9d58062400798b2"
+        },
+        "identical": false
+      },
+      "undo_convert": "트랙 오토메이션 변환 실행 취소",
+      "after_conversion": {
+        "parameter": "볼륨",
+        "mode": "Read",
+        "raw": 1509949440,
+        "display": "+0.0 dB",
+        "settable": false
+      },
+      "event_document_matches": true,
+      "first": {
+        "headers": [
+          "L",
+          "M",
+          "위치",
+          "상태",
+          "채널",
+          "번호",
+          "값",
+          "길이/정보"
+        ],
+        "rows": [
+          [
+            "1 1 1 1 ",
+            "페이더",
+            "1",
+            "7",
+            "90",
+            "볼륨"
+          ],
+          [
+            "1 1 1 1 ",
+            "노트",
+            "1",
+            "C3",
+            "100",
+            "0 0 3 48"
+          ],
+          [
+            "1 2 1 1 ",
+            "노트",
+            "1",
+            "D3",
+            "100",
+            "0 0 3 48"
+          ],
+          [
+            "1 3 1 1 ",
+            "노트",
+            "1",
+            "E3",
+            "100",
+            "0 0 3 48"
+          ],
+          [
+            "1 4 1 1 ",
+            "노트",
+            "1",
+            "F3",
+            "100",
+            "0 0 3 48"
+          ],
+          [
+            "1 4 4 240 ",
+            "페이더",
+            "1",
+            "7",
+            "90",
+            "볼륨"
+          ],
+          [
+            "2 1 1 1 ",
+            "페이더",
+            "1",
+            "7",
+            "90",
+            "볼륨"
+          ]
+        ],
+        "flags": [
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ]
+        ]
+      },
+      "second": {
+        "headers": [
+          "L",
+          "M",
+          "위치",
+          "상태",
+          "채널",
+          "번호",
+          "값",
+          "길이/정보"
+        ],
+        "rows": [
+          [
+            "1 1 1 1 ",
+            "페이더",
+            "1",
+            "7",
+            "90",
+            "볼륨"
+          ],
+          [
+            "1 1 1 1 ",
+            "노트",
+            "1",
+            "C3",
+            "100",
+            "0 0 3 48"
+          ],
+          [
+            "1 2 1 1 ",
+            "노트",
+            "1",
+            "D3",
+            "100",
+            "0 0 3 48"
+          ],
+          [
+            "1 3 1 1 ",
+            "노트",
+            "1",
+            "E3",
+            "100",
+            "0 0 3 48"
+          ],
+          [
+            "1 4 1 1 ",
+            "노트",
+            "1",
+            "F3",
+            "100",
+            "0 0 3 48"
+          ],
+          [
+            "1 4 4 240 ",
+            "페이더",
+            "1",
+            "7",
+            "90",
+            "볼륨"
+          ],
+          [
+            "2 1 1 1 ",
+            "페이더",
+            "1",
+            "7",
+            "90",
+            "볼륨"
+          ]
+        ],
+        "flags": [
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ]
+        ]
+      },
+      "error": "Unreadable flag AXChildren (-25200)"
+    },
+    {
+      "locale": "en",
+      "scenario": "baseline",
+      "before": {
+        "index": 3
+      },
+      "same_region_element": true,
+      "lane": {
+        "parameter": "Volume",
+        "mode": "Read",
+        "raw": 1509949440,
+        "display": "+0.0 dB",
+        "settable": false
+      },
+      "undo_before": "Undo 템포 변경",
+      "event_document_matches": true,
+      "first": {
+        "headers": [
+          "L",
+          "M",
+          "Position",
+          "Status",
+          "Ch",
+          "Num",
+          "Val",
+          "Length/Info"
+        ],
+        "rows": [
+          [
+            "1 1 1 1 ",
+            "Note",
+            "1",
+            "C3",
+            "100",
+            "0 0 3 48"
+          ],
+          [
+            "1 2 1 1 ",
+            "Note",
+            "1",
+            "D3",
+            "100",
+            "0 0 3 48"
+          ],
+          [
+            "1 3 1 1 ",
+            "Note",
+            "1",
+            "E3",
+            "100",
+            "0 0 3 48"
+          ],
+          [
+            "1 4 1 1 ",
+            "Note",
+            "1",
+            "F3",
+            "100",
+            "0 0 3 48"
+          ]
+        ],
+        "flags": [
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ]
+        ]
+      },
+      "second": {
+        "headers": [
+          "L",
+          "M",
+          "Position",
+          "Status",
+          "Ch",
+          "Num",
+          "Val",
+          "Length/Info"
+        ],
+        "rows": [
+          [
+            "1 1 1 1 ",
+            "Note",
+            "1",
+            "C3",
+            "100",
+            "0 0 3 48"
+          ],
+          [
+            "1 2 1 1 ",
+            "Note",
+            "1",
+            "D3",
+            "100",
+            "0 0 3 48"
+          ],
+          [
+            "1 3 1 1 ",
+            "Note",
+            "1",
+            "E3",
+            "100",
+            "0 0 3 48"
+          ],
+          [
+            "1 4 1 1 ",
+            "Note",
+            "1",
+            "F3",
+            "100",
+            "0 0 3 48"
+          ]
+        ],
+        "flags": [
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ]
+        ]
+      },
+      "error": "Unreadable flag AXChildren (-25200)"
+    },
+    {
+      "locale": "en",
+      "scenario": "create",
+      "before": {
+        "index": 3
+      },
+      "same_region_element": true,
+      "lane": {
+        "parameter": "Volume",
+        "mode": "Read",
+        "raw": 1509949440,
+        "display": "+0.0 dB",
+        "settable": false
+      },
+      "undo_before": "Undo 템포 변경",
+      "undo_create": "Undo Create 2 Track Automation Points at Region Borders",
+      "after_create": {
+        "parameter": "Volume",
+        "mode": "Read",
+        "raw": 1509949440,
+        "display": "+0.0 dB",
+        "settable": false
+      },
+      "census": {
+        "before": {
+          "nodes": 22,
+          "sha256": "d01c48913f05ca0f46607dca511db99f4793690046679a52aad7794a1ff12ca7"
+        },
+        "after": {
+          "nodes": 22,
+          "sha256": "6083739aa56660f5b4109d2433bed706390f763dc19e899e58985c9f852ae470"
+        },
+        "identical": false
+      },
+      "event_document_matches": true,
+      "first": {
+        "headers": [
+          "L",
+          "M",
+          "Position",
+          "Status",
+          "Ch",
+          "Num",
+          "Val",
+          "Length/Info"
+        ],
+        "rows": [
+          [
+            "1 1 1 1 ",
+            "Note",
+            "1",
+            "C3",
+            "100",
+            "0 0 3 48"
+          ],
+          [
+            "1 2 1 1 ",
+            "Note",
+            "1",
+            "D3",
+            "100",
+            "0 0 3 48"
+          ],
+          [
+            "1 3 1 1 ",
+            "Note",
+            "1",
+            "E3",
+            "100",
+            "0 0 3 48"
+          ],
+          [
+            "1 4 1 1 ",
+            "Note",
+            "1",
+            "F3",
+            "100",
+            "0 0 3 48"
+          ]
+        ],
+        "flags": [
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ]
+        ]
+      },
+      "second": {
+        "headers": [
+          "L",
+          "M",
+          "Position",
+          "Status",
+          "Ch",
+          "Num",
+          "Val",
+          "Length/Info"
+        ],
+        "rows": [
+          [
+            "1 1 1 1 ",
+            "Note",
+            "1",
+            "C3",
+            "100",
+            "0 0 3 48"
+          ],
+          [
+            "1 2 1 1 ",
+            "Note",
+            "1",
+            "D3",
+            "100",
+            "0 0 3 48"
+          ],
+          [
+            "1 3 1 1 ",
+            "Note",
+            "1",
+            "E3",
+            "100",
+            "0 0 3 48"
+          ],
+          [
+            "1 4 1 1 ",
+            "Note",
+            "1",
+            "F3",
+            "100",
+            "0 0 3 48"
+          ]
+        ],
+        "flags": [
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ]
+        ]
+      },
+      "error": "Unreadable flag AXChildren (-25200)"
+    },
+    {
+      "locale": "en",
+      "scenario": "convert",
+      "before": {
+        "index": 3
+      },
+      "same_region_element": true,
+      "lane": {
+        "parameter": "Volume",
+        "mode": "Read",
+        "raw": 1509949440,
+        "display": "+0.0 dB",
+        "settable": false
+      },
+      "undo_before": "Undo 템포 변경",
+      "undo_create": "Undo Create 2 Track Automation Points at Region Borders",
+      "after_create": {
+        "parameter": "Volume",
+        "mode": "Read",
+        "raw": 1509949440,
+        "display": "+0.0 dB",
+        "settable": false
+      },
+      "census": {
+        "before": {
+          "nodes": 22,
+          "sha256": "d01c48913f05ca0f46607dca511db99f4793690046679a52aad7794a1ff12ca7"
+        },
+        "after": {
+          "nodes": 22,
+          "sha256": "6083739aa56660f5b4109d2433bed706390f763dc19e899e58985c9f852ae470"
+        },
+        "identical": false
+      },
+      "undo_convert": "Undo Convert Track Automation",
+      "after_conversion": {
+        "parameter": "Volume",
+        "mode": "Read",
+        "raw": 1509949440,
+        "display": "+0.0 dB",
+        "settable": false
+      },
+      "event_document_matches": true,
+      "first": {
+        "headers": [
+          "L",
+          "M",
+          "Position",
+          "Status",
+          "Ch",
+          "Num",
+          "Val",
+          "Length/Info"
+        ],
+        "rows": [
+          [
+            "1 1 1 1 ",
+            "Fader",
+            "1",
+            "7",
+            "90",
+            "Volume"
+          ],
+          [
+            "1 1 1 1 ",
+            "Note",
+            "1",
+            "C3",
+            "100",
+            "0 0 3 48"
+          ],
+          [
+            "1 2 1 1 ",
+            "Note",
+            "1",
+            "D3",
+            "100",
+            "0 0 3 48"
+          ],
+          [
+            "1 3 1 1 ",
+            "Note",
+            "1",
+            "E3",
+            "100",
+            "0 0 3 48"
+          ],
+          [
+            "1 4 1 1 ",
+            "Note",
+            "1",
+            "F3",
+            "100",
+            "0 0 3 48"
+          ],
+          [
+            "1 4 4 240 ",
+            "Fader",
+            "1",
+            "7",
+            "90",
+            "Volume"
+          ],
+          [
+            "2 1 1 1 ",
+            "Fader",
+            "1",
+            "7",
+            "90",
+            "Volume"
+          ]
+        ],
+        "flags": [
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ]
+        ]
+      },
+      "second": {
+        "headers": [
+          "L",
+          "M",
+          "Position",
+          "Status",
+          "Ch",
+          "Num",
+          "Val",
+          "Length/Info"
+        ],
+        "rows": [
+          [
+            "1 1 1 1 ",
+            "Fader",
+            "1",
+            "7",
+            "90",
+            "Volume"
+          ],
+          [
+            "1 1 1 1 ",
+            "Note",
+            "1",
+            "C3",
+            "100",
+            "0 0 3 48"
+          ],
+          [
+            "1 2 1 1 ",
+            "Note",
+            "1",
+            "D3",
+            "100",
+            "0 0 3 48"
+          ],
+          [
+            "1 3 1 1 ",
+            "Note",
+            "1",
+            "E3",
+            "100",
+            "0 0 3 48"
+          ],
+          [
+            "1 4 1 1 ",
+            "Note",
+            "1",
+            "F3",
+            "100",
+            "0 0 3 48"
+          ],
+          [
+            "1 4 4 240 ",
+            "Fader",
+            "1",
+            "7",
+            "90",
+            "Volume"
+          ],
+          [
+            "2 1 1 1 ",
+            "Fader",
+            "1",
+            "7",
+            "90",
+            "Volume"
+          ]
+        ],
+        "flags": [
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ],
+          [
+            {
+              "status": -25200,
+              "unreadable": true
+            },
+            {
+              "status": -25200,
+              "unreadable": true
+            }
+          ]
+        ]
+      },
+      "error": "Unreadable flag AXChildren (-25200)"
+    }
+  ],
+  "readings_by_sha256": {
+    "bd23b80f7f960c3cc19833e0e3b8be2114b48121037921b569f2364c27b5ce87": [
+      {"AXRole": {"status": 0, "value": "AXLayoutItem"}, "AXDescription": {"status": 0, "value": "4개의 ‘Studio Grand’ 트랙"}, "AXValue": {"status": -25212, "value": null}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": 0, "value": false}, "AXHelp": {"status": 0, "value": "트랙 헤더. 트랙의 채널 스트립 신호를 솔로 또는 음소거하고 녹음을 위해 트랙을 활성화하며 볼륨 또는 패닝을 조절합니다. Control-클릭하고 트랙 헤더 구성요소를 선택하여 보거나 가릴 컨트롤을 선택합니다. "}, "path": [0], "child_status": 0, "child_count": 14},
+      {"AXRole": {"status": 0, "value": "AXRadioButton"}, "AXDescription": {"status": 0, "value": "포커스 있음"}, "AXValue": {"status": 0, "value": 0}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "트랙 헤더. 트랙의 채널 스트립 신호를 솔로 또는 음소거하고 녹음을 위해 트랙을 활성화하며 볼륨 또는 패닝을 조절합니다. Control-클릭하고 트랙 헤더 구성요소를 선택하여 보거나 가릴 컨트롤을 선택합니다. "}, "path": [0, 0], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXSplitter"}, "AXDescription": {"status": 0, "value": "개별 트랙 확대/축소"}, "AXValue": {"status": 0, "value": 0}, "AXValueDescription": {"status": 0, "value": "0"}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "개별 트랙 확대/축소. 트랙 하단의 분리선을 드래그하여 수직 트랙 확대/축소 레벨을 조절합니다. 동일한 트랙 유형의 모든 트랙을 조절하려면 Command-드래그합니다. 모든 트랙을 기본 확대/축소 레벨로 재설정하려면 Shift-클릭합니다. "}, "path": [0, 1], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXCheckBox"}, "AXDescription": {"status": 0, "value": "음소거"}, "AXValue": {"status": 0, "value": 0}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "음소거 버튼. 트랙 신호를 음소거하여 프로젝트 재생에서 트랙 신호를 제거합니다. 믹서에 있는 채널 스트립의 음소거 버튼에 해당하므로 하나를 변경하면 다른 것도 변경됩니다. "}, "path": [0, 2], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXCheckBox"}, "AXDescription": {"status": 0, "value": "솔로"}, "AXValue": {"status": 0, "value": 0}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "솔로 버튼. 다른 트랙 없이 트랙 신호를 단독으로 들을 수 있도록 분리합니다. Aux 채널 스트립 또는 출력 채널 스트립에 사용하여 믹스의 해당 부분을 분리합니다. "}, "path": [0, 3], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXCheckBox"}, "AXDescription": {"status": 0, "value": "녹음 활성화"}, "AXValue": {"status": 0, "value": 0}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "녹음 활성화 버튼. 녹음을 위해 트랙을 준비하거나 녹음 준비된 트랙을 비활성화합니다. 버튼이 변경되어 트랙이 비활성 상태인지, 녹음 활성화 상태인지, 현재 녹음 중인지 나타냅니다. "}, "path": [0, 4], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXCheckBox"}, "AXDescription": {"status": 0, "value": "입력 모니터링"}, "AXValue": {"status": 0, "value": 0}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "입력 모니터링 버튼. 녹음 활성화가 되지 않은 오디오 또는 소프트웨어 악기 트랙에서 수신 신호를 들을 수 있습니다. 녹음 전에 레벨을 설정하거나 파트를 연습할 때 유용합니다. "}, "path": [0, 5], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXCheckBox"}, "AXDescription": {"status": 0, "value": "오토메이션 활성화"}, "AXValue": {"status": 0, "value": 1}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "오토메이션 켬/끔 버튼. 해당 트랙의 모든 리전 및 트랙 오토메이션을 켜거나 끕니다. "}, "path": [0, 6], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXSlider"}, "AXDescription": {"status": 0, "value": ""}, "AXValue": {"status": 0, "value": 64}, "AXValueDescription": {"status": 0, "value": "패닝 0"}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "패닝 노브 및 밸런스 노브. 트랙 신호를 스테레오 필드에 위치하려면 수직으로 드래그합니다. "}, "path": [0, 7], "child_status": 0, "child_count": 1},
+      {"AXRole": {"status": 0, "value": "AXValueIndicator"}, "AXDescription": {"status": 0, "value": "패닝 0"}, "AXValue": {"status": -25212, "value": null}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": -25212, "value": null}, "path": [0, 7, 0], "child_status": 0, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXSlider"}, "AXDescription": {"status": 0, "value": "볼륨"}, "AXValue": {"status": 0, "value": 173}, "AXValueDescription": {"status": 0, "value": "+0.0dB"}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "볼륨 페이더. 트랙의 재생 볼륨을 설정합니다. Aux 채널 스트립 또는 출력 채널 스트립에서 사용하여 믹스의 해당 파트 볼륨을 조절하거나, 출력 채널 스트립에서 사용하여 전체 프로젝트 볼륨을 설정합니다. "}, "path": [0, 8], "child_status": 0, "child_count": 1},
+      {"AXRole": {"status": 0, "value": "AXValueIndicator"}, "AXDescription": {"status": 0, "value": "볼륨"}, "AXValue": {"status": -25212, "value": null}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": -25212, "value": null}, "path": [0, 8, 0], "child_status": 0, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXTextField"}, "AXDescription": {"status": 0, "value": "Studio Grand"}, "AXValue": {"status": 0, "value": 0}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "이름 필드. 트랙 이름을 변경하려면 두 번 클릭합니다. "}, "path": [0, 9], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXButton"}, "AXDescription": {"status": -25212, "value": null}, "AXValue": {"status": 0, "value": 0}, "AXValueDescription": {"status": 0, "value": "0"}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "오토메이션 레인 펼침 화살표. 오토메이션 레인을 보거나 가립니다. 동일한 트랙에 대해 여러 개의 채널 스트립 및 플러그인 파라미터를 오토메이션하는 데 사용됩니다. "}, "path": [0, 10], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXButton"}, "AXDescription": {"status": 0, "value": "오토메이션 값"}, "AXValue": {"status": 0, "value": 1509949440}, "AXValueDescription": {"status": 0, "value": "+0.0 dB"}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "오토메이션 값/다듬기 필드. 트랙의 모든 오토메이션을 한 번에 조절하려면 드래그합니다. 포인터를 필드 밖으로 이동하여 재생헤드 위치의 파라미터 값을 봅니다. "}, "path": [0, 11], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXPopUpButton"}, "AXDescription": {"status": 0, "value": "오토메이션 모드"}, "AXValue": {"status": 0, "value": "Read"}, "AXValueDescription": {"status": 0, "value": "Read"}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "오토메이션 모드 팝업 메뉴. 녹음 및 재생 중에 채널 스트립 및 플러그인 변경 사항을 처리하는 방법을 설정합니다. "}, "path": [0, 12], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXPopUpButton"}, "AXDescription": {"status": 0, "value": "오토메이션 파라미터"}, "AXValue": {"status": 0, "value": "볼륨"}, "AXValueDescription": {"status": 0, "value": "볼륨"}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "오토메이션 파라미터 팝업 메뉴. 오토메이션할 채널 스트립, Smart Control 또는 플러그인 파라미터를 선택합니다. "}, "path": [0, 13], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXLayoutItem"}, "AXDescription": {"status": 0, "value": "MIDI 리전"}, "AXValue": {"status": -25212, "value": null}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": 0, "value": true}, "AXHelp": {"status": 0, "value": "리전은 1 마디 에서 시작하여 2 마디 에서 끝납니다., MIDI 리전. MIDI 노트 및 컨트롤러 이벤트를 포함합니다. 가운데를 드래그하여 이동하고, 하단 가장자리를 드래그하여 크기를 조정하며, 상단 오른쪽 모서리를 드래그하여 루핑합니다. 도구를 사용하여 그 외의 편집을 수행합니다. "}, "path": [1], "child_status": 0, "child_count": 4},
+      {"AXRole": {"status": 0, "value": "AXTextField"}, "AXDescription": {"status": 0, "value": "MIDI 리전"}, "AXValue": {"status": -25212, "value": null}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": 0, "value": false}, "AXHelp": {"status": -25212, "value": null}, "path": [1, 0], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXHandle"}, "AXDescription": {"status": 0, "value": "왼쪽 경계 이동"}, "AXValue": {"status": -25212, "value": null}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": 0, "value": false}, "AXHelp": {"status": -25212, "value": null}, "path": [1, 1], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXHandle"}, "AXDescription": {"status": 0, "value": "오른쪽 경계 이동"}, "AXValue": {"status": -25212, "value": null}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": 0, "value": false}, "AXHelp": {"status": -25212, "value": null}, "path": [1, 2], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXHandle"}, "AXDescription": {"status": 0, "value": "루프"}, "AXValue": {"status": -25212, "value": null}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": 0, "value": false}, "AXHelp": {"status": -25212, "value": null}, "path": [1, 3], "child_status": -25212, "child_count": 0}
     ],
-    [
-     "1 2 1 1 ",
-     "노트",
-     "1",
-     "D3",
-     "100",
-     "0 0 3 48"
+    "36ad8f8563f5c3b05bcc2b82f66f6b9729bceba07490bde5b9d58062400798b2": [
+      {"AXRole": {"status": 0, "value": "AXLayoutItem"}, "AXDescription": {"status": 0, "value": "4개의 ‘Studio Grand’ 트랙"}, "AXValue": {"status": -25212, "value": null}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": 0, "value": false}, "AXHelp": {"status": 0, "value": "트랙 헤더. 트랙의 채널 스트립 신호를 솔로 또는 음소거하고 녹음을 위해 트랙을 활성화하며 볼륨 또는 패닝을 조절합니다. Control-클릭하고 트랙 헤더 구성요소를 선택하여 보거나 가릴 컨트롤을 선택합니다. "}, "path": [0], "child_status": 0, "child_count": 14},
+      {"AXRole": {"status": 0, "value": "AXRadioButton"}, "AXDescription": {"status": 0, "value": "포커스 있음"}, "AXValue": {"status": 0, "value": 0}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "트랙 헤더. 트랙의 채널 스트립 신호를 솔로 또는 음소거하고 녹음을 위해 트랙을 활성화하며 볼륨 또는 패닝을 조절합니다. Control-클릭하고 트랙 헤더 구성요소를 선택하여 보거나 가릴 컨트롤을 선택합니다. "}, "path": [0, 0], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXSplitter"}, "AXDescription": {"status": 0, "value": "개별 트랙 확대/축소"}, "AXValue": {"status": 0, "value": 0}, "AXValueDescription": {"status": 0, "value": "0"}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "개별 트랙 확대/축소. 트랙 하단의 분리선을 드래그하여 수직 트랙 확대/축소 레벨을 조절합니다. 동일한 트랙 유형의 모든 트랙을 조절하려면 Command-드래그합니다. 모든 트랙을 기본 확대/축소 레벨로 재설정하려면 Shift-클릭합니다. "}, "path": [0, 1], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXCheckBox"}, "AXDescription": {"status": 0, "value": "음소거"}, "AXValue": {"status": 0, "value": 0}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "음소거 버튼. 트랙 신호를 음소거하여 프로젝트 재생에서 트랙 신호를 제거합니다. 믹서에 있는 채널 스트립의 음소거 버튼에 해당하므로 하나를 변경하면 다른 것도 변경됩니다. "}, "path": [0, 2], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXCheckBox"}, "AXDescription": {"status": 0, "value": "솔로"}, "AXValue": {"status": 0, "value": 0}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "솔로 버튼. 다른 트랙 없이 트랙 신호를 단독으로 들을 수 있도록 분리합니다. Aux 채널 스트립 또는 출력 채널 스트립에 사용하여 믹스의 해당 부분을 분리합니다. "}, "path": [0, 3], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXCheckBox"}, "AXDescription": {"status": 0, "value": "녹음 활성화"}, "AXValue": {"status": 0, "value": 0}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "녹음 활성화 버튼. 녹음을 위해 트랙을 준비하거나 녹음 준비된 트랙을 비활성화합니다. 버튼이 변경되어 트랙이 비활성 상태인지, 녹음 활성화 상태인지, 현재 녹음 중인지 나타냅니다. "}, "path": [0, 4], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXCheckBox"}, "AXDescription": {"status": 0, "value": "입력 모니터링"}, "AXValue": {"status": 0, "value": 0}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "입력 모니터링 버튼. 녹음 활성화가 되지 않은 오디오 또는 소프트웨어 악기 트랙에서 수신 신호를 들을 수 있습니다. 녹음 전에 레벨을 설정하거나 파트를 연습할 때 유용합니다. "}, "path": [0, 5], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXCheckBox"}, "AXDescription": {"status": 0, "value": "오토메이션 활성화"}, "AXValue": {"status": 0, "value": 1}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "오토메이션 켬/끔 버튼. 해당 트랙의 모든 리전 및 트랙 오토메이션을 켜거나 끕니다. "}, "path": [0, 6], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXSlider"}, "AXDescription": {"status": 0, "value": ""}, "AXValue": {"status": 0, "value": 64}, "AXValueDescription": {"status": 0, "value": "패닝 0"}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "패닝 노브 및 밸런스 노브. 트랙 신호를 스테레오 필드에 위치하려면 수직으로 드래그합니다. "}, "path": [0, 7], "child_status": 0, "child_count": 1},
+      {"AXRole": {"status": 0, "value": "AXValueIndicator"}, "AXDescription": {"status": 0, "value": "패닝 0"}, "AXValue": {"status": -25212, "value": null}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": -25212, "value": null}, "path": [0, 7, 0], "child_status": 0, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXSlider"}, "AXDescription": {"status": 0, "value": "볼륨"}, "AXValue": {"status": 0, "value": 173}, "AXValueDescription": {"status": 0, "value": "+0.0dB"}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "볼륨 페이더. 트랙의 재생 볼륨을 설정합니다. Aux 채널 스트립 또는 출력 채널 스트립에서 사용하여 믹스의 해당 파트 볼륨을 조절하거나, 출력 채널 스트립에서 사용하여 전체 프로젝트 볼륨을 설정합니다. "}, "path": [0, 8], "child_status": 0, "child_count": 1},
+      {"AXRole": {"status": 0, "value": "AXValueIndicator"}, "AXDescription": {"status": 0, "value": "볼륨"}, "AXValue": {"status": -25212, "value": null}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": -25212, "value": null}, "path": [0, 8, 0], "child_status": 0, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXTextField"}, "AXDescription": {"status": 0, "value": "Studio Grand"}, "AXValue": {"status": 0, "value": 0}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "이름 필드. 트랙 이름을 변경하려면 두 번 클릭합니다. "}, "path": [0, 9], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXButton"}, "AXDescription": {"status": -25212, "value": null}, "AXValue": {"status": 0, "value": 0}, "AXValueDescription": {"status": 0, "value": "0"}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "오토메이션 레인 펼침 화살표. 오토메이션 레인을 보거나 가립니다. 동일한 트랙에 대해 여러 개의 채널 스트립 및 플러그인 파라미터를 오토메이션하는 데 사용됩니다. "}, "path": [0, 10], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXButton"}, "AXDescription": {"status": 0, "value": "오토메이션 값"}, "AXValue": {"status": 0, "value": 1509949440}, "AXValueDescription": {"status": 0, "value": "+0.0 dB"}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "오토메이션 값/다듬기 필드. 트랙의 모든 오토메이션을 한 번에 조절하려면 드래그합니다. 포인터를 필드 밖으로 이동하여 재생헤드 위치의 파라미터 값을 봅니다. "}, "path": [0, 11], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXPopUpButton"}, "AXDescription": {"status": 0, "value": "오토메이션 모드"}, "AXValue": {"status": 0, "value": "Read"}, "AXValueDescription": {"status": 0, "value": "Read"}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "오토메이션 모드 팝업 메뉴. 녹음 및 재생 중에 채널 스트립 및 플러그인 변경 사항을 처리하는 방법을 설정합니다. "}, "path": [0, 12], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXPopUpButton"}, "AXDescription": {"status": 0, "value": "오토메이션 파라미터"}, "AXValue": {"status": 0, "value": "볼륨"}, "AXValueDescription": {"status": 0, "value": "볼륨"}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "오토메이션 파라미터 켬/끔. 해당 오토메이션 파라미터의 오토메이션 데이터를 켜거나 끕니다. "}, "path": [0, 13], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXLayoutItem"}, "AXDescription": {"status": 0, "value": "MIDI 리전"}, "AXValue": {"status": -25212, "value": null}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": 0, "value": true}, "AXHelp": {"status": 0, "value": "리전은 1 마디 에서 시작하여 2 마디 에서 끝납니다., MIDI 리전. MIDI 노트 및 컨트롤러 이벤트를 포함합니다. 가운데를 드래그하여 이동하고, 하단 가장자리를 드래그하여 크기를 조정하며, 상단 오른쪽 모서리를 드래그하여 루핑합니다. 도구를 사용하여 그 외의 편집을 수행합니다. "}, "path": [1], "child_status": 0, "child_count": 4},
+      {"AXRole": {"status": 0, "value": "AXTextField"}, "AXDescription": {"status": 0, "value": "MIDI 리전"}, "AXValue": {"status": -25212, "value": null}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": 0, "value": false}, "AXHelp": {"status": -25212, "value": null}, "path": [1, 0], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXHandle"}, "AXDescription": {"status": 0, "value": "왼쪽 경계 이동"}, "AXValue": {"status": -25212, "value": null}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": 0, "value": false}, "AXHelp": {"status": -25212, "value": null}, "path": [1, 1], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXHandle"}, "AXDescription": {"status": 0, "value": "오른쪽 경계 이동"}, "AXValue": {"status": -25212, "value": null}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": 0, "value": false}, "AXHelp": {"status": -25212, "value": null}, "path": [1, 2], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXHandle"}, "AXDescription": {"status": 0, "value": "루프"}, "AXValue": {"status": -25212, "value": null}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": 0, "value": false}, "AXHelp": {"status": -25212, "value": null}, "path": [1, 3], "child_status": -25212, "child_count": 0}
     ],
-    [
-     "1 3 1 1 ",
-     "노트",
-     "1",
-     "E3",
-     "100",
-     "0 0 3 48"
+    "d01c48913f05ca0f46607dca511db99f4793690046679a52aad7794a1ff12ca7": [
+      {"AXRole": {"status": 0, "value": "AXLayoutItem"}, "AXDescription": {"status": 0, "value": "Track 4 “Studio Grand”"}, "AXValue": {"status": -25212, "value": null}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": 0, "value": false}, "AXHelp": {"status": 0, "value": "Track header. Mute or solo the track’s channel strip signal, enable the track for recording, and adjust volume or pan. Control-click and choose Track Header Components to select which controls to show or hide. "}, "path": [0], "child_status": 0, "child_count": 14},
+      {"AXRole": {"status": 0, "value": "AXRadioButton"}, "AXDescription": {"status": 0, "value": "Has Focus"}, "AXValue": {"status": 0, "value": 0}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "Track header. Mute or solo the track’s channel strip signal, enable the track for recording, and adjust volume or pan. Control-click and choose Track Header Components to select which controls to show or hide. "}, "path": [0, 0], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXSplitter"}, "AXDescription": {"status": 0, "value": "Individual Track Zoom"}, "AXValue": {"status": 0, "value": 0}, "AXValueDescription": {"status": 0, "value": "0"}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "Individual track zoom. Drag the track’s bottom divider line to adjust its vertical track zoom level. Command-drag to adjust all tracks of the same track type. Shift-click to reset all tracks to the default zoom level. "}, "path": [0, 1], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXCheckBox"}, "AXDescription": {"status": 0, "value": "Mute"}, "AXValue": {"status": 0, "value": 0}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "Mute button. Silence a track’s signal, audibly removing it from project playback. Corresponds to the Mute button on the channel strip in the Mixer, so that changing one also changes the other. "}, "path": [0, 2], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXCheckBox"}, "AXDescription": {"status": 0, "value": "Solo"}, "AXValue": {"status": 0, "value": 0}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "Solo button. Isolate a track’s signal so that it can be heard without other tracks. Use on an aux or output channel strip to isolate that part of the mix. "}, "path": [0, 3], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXCheckBox"}, "AXDescription": {"status": 0, "value": "Record Enable"}, "AXValue": {"status": 0, "value": 0}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "Record Enable button. Prepare the track for recording, or deactivate a record-ready track. The button changes to indicate whether the track is inactive, record enabled, or currently recording. "}, "path": [0, 4], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXCheckBox"}, "AXDescription": {"status": 0, "value": "Input Monitoring"}, "AXValue": {"status": 0, "value": 0}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "Input Monitoring button. Hear incoming signals on audio or software instrument tracks that aren’t record enabled. This is useful when setting levels or practicing parts before recording. "}, "path": [0, 5], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXCheckBox"}, "AXDescription": {"status": 0, "value": "Enable Automation"}, "AXValue": {"status": 0, "value": 1}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "Automation On/Off button. Turn all region and track automation on or off on that track. "}, "path": [0, 6], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXSlider"}, "AXDescription": {"status": 0, "value": ""}, "AXValue": {"status": 0, "value": 64}, "AXValueDescription": {"status": 0, "value": "0 Pan"}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "Pan/Balance knob. Drag vertically to position the track signal in the stereo field. "}, "path": [0, 7], "child_status": 0, "child_count": 1},
+      {"AXRole": {"status": 0, "value": "AXValueIndicator"}, "AXDescription": {"status": 0, "value": "0 Pan"}, "AXValue": {"status": -25212, "value": null}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": -25212, "value": null}, "path": [0, 7, 0], "child_status": 0, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXSlider"}, "AXDescription": {"status": 0, "value": "Volume"}, "AXValue": {"status": 0, "value": 173}, "AXValueDescription": {"status": 0, "value": "+0.0 dB"}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "Volume fader. Set a track’s playback volume. Use on an aux or output channel strip to adjust the volume of that part of the mix, or on the output channel strip to set the overall project volume. "}, "path": [0, 8], "child_status": 0, "child_count": 1},
+      {"AXRole": {"status": 0, "value": "AXValueIndicator"}, "AXDescription": {"status": 0, "value": "Volume"}, "AXValue": {"status": -25212, "value": null}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": -25212, "value": null}, "path": [0, 8, 0], "child_status": 0, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXTextField"}, "AXDescription": {"status": 0, "value": "Studio Grand"}, "AXValue": {"status": 0, "value": 0}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "Name field. Double-click to rename the track. "}, "path": [0, 9], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXButton"}, "AXDescription": {"status": -25212, "value": null}, "AXValue": {"status": 0, "value": 0}, "AXValueDescription": {"status": 0, "value": "0"}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "Automation lane disclosure arrow. Show or hide automation lanes. Use to automate multiple channel strip and plug-in parameters for the same track. "}, "path": [0, 10], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXButton"}, "AXDescription": {"status": 0, "value": "Automation Value"}, "AXValue": {"status": 0, "value": 1509949440}, "AXValueDescription": {"status": 0, "value": "+0.0 dB"}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "Automation value/trim field. Drag to adjust all automation on the track in one go. Move the pointer off the field to see the value of the parameter at the playhead position. "}, "path": [0, 11], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXPopUpButton"}, "AXDescription": {"status": 0, "value": "Automation Mode"}, "AXValue": {"status": 0, "value": "Read"}, "AXValueDescription": {"status": 0, "value": "Read"}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "Automation Mode pop-up menu. Set how channel strip and plug-in changes are handled during recording and playback. "}, "path": [0, 12], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXPopUpButton"}, "AXDescription": {"status": 0, "value": "Automation Parameter"}, "AXValue": {"status": 0, "value": "Volume"}, "AXValueDescription": {"status": 0, "value": "Volume"}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "Automation Parameter pop-up menu. Choose the channel strip, Smart Control, or plug-in parameter that you want to automate. "}, "path": [0, 13], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXLayoutItem"}, "AXDescription": {"status": 0, "value": "MIDI 리전"}, "AXValue": {"status": -25212, "value": null}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": 0, "value": true}, "AXHelp": {"status": 0, "value": "Region starts at 1 bar  and ends at 2 bars , MIDI region. Contains MIDI note and controller events. Drag the middle to move, the lower edges to resize, and the upper-right edge to loop. Use the tools to perform other edits. "}, "path": [1], "child_status": 0, "child_count": 4},
+      {"AXRole": {"status": 0, "value": "AXTextField"}, "AXDescription": {"status": 0, "value": "MIDI 리전"}, "AXValue": {"status": -25212, "value": null}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": 0, "value": false}, "AXHelp": {"status": -25212, "value": null}, "path": [1, 0], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXHandle"}, "AXDescription": {"status": 0, "value": "move left border"}, "AXValue": {"status": -25212, "value": null}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": 0, "value": false}, "AXHelp": {"status": -25212, "value": null}, "path": [1, 1], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXHandle"}, "AXDescription": {"status": 0, "value": "move right border"}, "AXValue": {"status": -25212, "value": null}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": 0, "value": false}, "AXHelp": {"status": -25212, "value": null}, "path": [1, 2], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXHandle"}, "AXDescription": {"status": 0, "value": "loop"}, "AXValue": {"status": -25212, "value": null}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": 0, "value": false}, "AXHelp": {"status": -25212, "value": null}, "path": [1, 3], "child_status": -25212, "child_count": 0}
     ],
-    [
-     "1 4 1 1 ",
-     "노트",
-     "1",
-     "F3",
-     "100",
-     "0 0 3 48"
+    "6083739aa56660f5b4109d2433bed706390f763dc19e899e58985c9f852ae470": [
+      {"AXRole": {"status": 0, "value": "AXLayoutItem"}, "AXDescription": {"status": 0, "value": "Track 4 “Studio Grand”"}, "AXValue": {"status": -25212, "value": null}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": 0, "value": false}, "AXHelp": {"status": 0, "value": "Track header. Mute or solo the track’s channel strip signal, enable the track for recording, and adjust volume or pan. Control-click and choose Track Header Components to select which controls to show or hide. "}, "path": [0], "child_status": 0, "child_count": 14},
+      {"AXRole": {"status": 0, "value": "AXRadioButton"}, "AXDescription": {"status": 0, "value": "Has Focus"}, "AXValue": {"status": 0, "value": 0}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "Track header. Mute or solo the track’s channel strip signal, enable the track for recording, and adjust volume or pan. Control-click and choose Track Header Components to select which controls to show or hide. "}, "path": [0, 0], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXSplitter"}, "AXDescription": {"status": 0, "value": "Individual Track Zoom"}, "AXValue": {"status": 0, "value": 0}, "AXValueDescription": {"status": 0, "value": "0"}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "Individual track zoom. Drag the track’s bottom divider line to adjust its vertical track zoom level. Command-drag to adjust all tracks of the same track type. Shift-click to reset all tracks to the default zoom level. "}, "path": [0, 1], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXCheckBox"}, "AXDescription": {"status": 0, "value": "Mute"}, "AXValue": {"status": 0, "value": 0}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "Mute button. Silence a track’s signal, audibly removing it from project playback. Corresponds to the Mute button on the channel strip in the Mixer, so that changing one also changes the other. "}, "path": [0, 2], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXCheckBox"}, "AXDescription": {"status": 0, "value": "Solo"}, "AXValue": {"status": 0, "value": 0}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "Solo button. Isolate a track’s signal so that it can be heard without other tracks. Use on an aux or output channel strip to isolate that part of the mix. "}, "path": [0, 3], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXCheckBox"}, "AXDescription": {"status": 0, "value": "Record Enable"}, "AXValue": {"status": 0, "value": 0}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "Record Enable button. Prepare the track for recording, or deactivate a record-ready track. The button changes to indicate whether the track is inactive, record enabled, or currently recording. "}, "path": [0, 4], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXCheckBox"}, "AXDescription": {"status": 0, "value": "Input Monitoring"}, "AXValue": {"status": 0, "value": 0}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "Input Monitoring button. Hear incoming signals on audio or software instrument tracks that aren’t record enabled. This is useful when setting levels or practicing parts before recording. "}, "path": [0, 5], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXCheckBox"}, "AXDescription": {"status": 0, "value": "Enable Automation"}, "AXValue": {"status": 0, "value": 1}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "Automation On/Off button. Turn all region and track automation on or off on that track. "}, "path": [0, 6], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXSlider"}, "AXDescription": {"status": 0, "value": ""}, "AXValue": {"status": 0, "value": 64}, "AXValueDescription": {"status": 0, "value": "0 Pan"}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "Pan/Balance knob. Drag vertically to position the track signal in the stereo field. "}, "path": [0, 7], "child_status": 0, "child_count": 1},
+      {"AXRole": {"status": 0, "value": "AXValueIndicator"}, "AXDescription": {"status": 0, "value": "0 Pan"}, "AXValue": {"status": -25212, "value": null}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": -25212, "value": null}, "path": [0, 7, 0], "child_status": 0, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXSlider"}, "AXDescription": {"status": 0, "value": "Volume"}, "AXValue": {"status": 0, "value": 173}, "AXValueDescription": {"status": 0, "value": "+0.0 dB"}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "Volume fader. Set a track’s playback volume. Use on an aux or output channel strip to adjust the volume of that part of the mix, or on the output channel strip to set the overall project volume. "}, "path": [0, 8], "child_status": 0, "child_count": 1},
+      {"AXRole": {"status": 0, "value": "AXValueIndicator"}, "AXDescription": {"status": 0, "value": "Volume"}, "AXValue": {"status": -25212, "value": null}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": -25212, "value": null}, "path": [0, 8, 0], "child_status": 0, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXTextField"}, "AXDescription": {"status": 0, "value": "Studio Grand"}, "AXValue": {"status": 0, "value": 0}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "Name field. Double-click to rename the track. "}, "path": [0, 9], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXButton"}, "AXDescription": {"status": -25212, "value": null}, "AXValue": {"status": 0, "value": 0}, "AXValueDescription": {"status": 0, "value": "0"}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "Automation lane disclosure arrow. Show or hide automation lanes. Use to automate multiple channel strip and plug-in parameters for the same track. "}, "path": [0, 10], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXButton"}, "AXDescription": {"status": 0, "value": "Automation Value"}, "AXValue": {"status": 0, "value": 1509949440}, "AXValueDescription": {"status": 0, "value": "+0.0 dB"}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "Automation value/trim field. Drag to adjust all automation on the track in one go. Move the pointer off the field to see the value of the parameter at the playhead position. "}, "path": [0, 11], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXPopUpButton"}, "AXDescription": {"status": 0, "value": "Automation Mode"}, "AXValue": {"status": 0, "value": "Read"}, "AXValueDescription": {"status": 0, "value": "Read"}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "Automation Mode pop-up menu. Set how channel strip and plug-in changes are handled during recording and playback. "}, "path": [0, 12], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXPopUpButton"}, "AXDescription": {"status": 0, "value": "Automation Parameter"}, "AXValue": {"status": 0, "value": "Volume"}, "AXValueDescription": {"status": 0, "value": "Volume"}, "AXSelected": {"status": -25212, "value": null}, "AXHelp": {"status": 0, "value": "Automation Parameter On/Off. Turn the automation data for that automation parameter on or off. "}, "path": [0, 13], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXLayoutItem"}, "AXDescription": {"status": 0, "value": "MIDI 리전"}, "AXValue": {"status": -25212, "value": null}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": 0, "value": true}, "AXHelp": {"status": 0, "value": "Region starts at 1 bar  and ends at 2 bars , MIDI region. Contains MIDI note and controller events. Drag the middle to move, the lower edges to resize, and the upper-right edge to loop. Use the tools to perform other edits. "}, "path": [1], "child_status": 0, "child_count": 4},
+      {"AXRole": {"status": 0, "value": "AXTextField"}, "AXDescription": {"status": 0, "value": "MIDI 리전"}, "AXValue": {"status": -25212, "value": null}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": 0, "value": false}, "AXHelp": {"status": -25212, "value": null}, "path": [1, 0], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXHandle"}, "AXDescription": {"status": 0, "value": "move left border"}, "AXValue": {"status": -25212, "value": null}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": 0, "value": false}, "AXHelp": {"status": -25212, "value": null}, "path": [1, 1], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXHandle"}, "AXDescription": {"status": 0, "value": "move right border"}, "AXValue": {"status": -25212, "value": null}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": 0, "value": false}, "AXHelp": {"status": -25212, "value": null}, "path": [1, 2], "child_status": -25212, "child_count": 0},
+      {"AXRole": {"status": 0, "value": "AXHandle"}, "AXDescription": {"status": 0, "value": "loop"}, "AXValue": {"status": -25212, "value": null}, "AXValueDescription": {"status": -25212, "value": null}, "AXSelected": {"status": 0, "value": false}, "AXHelp": {"status": -25212, "value": null}, "path": [1, 3], "child_status": -25212, "child_count": 0}
     ]
-   ]
-  },
-  "second": {
-   "headers": [
-    "L",
-    "M",
-    "위치",
-    "상태",
-    "채널",
-    "번호",
-    "값",
-    "길이/정보"
-   ],
-   "rows": [
-    [
-     "1 1 1 1 ",
-     "노트",
-     "1",
-     "C3",
-     "100",
-     "0 0 3 48"
-    ],
-    [
-     "1 2 1 1 ",
-     "노트",
-     "1",
-     "D3",
-     "100",
-     "0 0 3 48"
-    ],
-    [
-     "1 3 1 1 ",
-     "노트",
-     "1",
-     "E3",
-     "100",
-     "0 0 3 48"
-    ],
-    [
-     "1 4 1 1 ",
-     "노트",
-     "1",
-     "F3",
-     "100",
-     "0 0 3 48"
-    ]
-   ]
-  },
-  "stable": true
- },
- {
-  "locale": "ko",
-  "scenario": "create",
-  "before": {
-   "index": 3
-  },
-  "same_region_element": true,
-  "lane": {
-   "parameter": "볼륨",
-   "mode": "Read",
-   "raw": 1509949440,
-   "display": "+0.0 dB",
-   "settable": false
-  },
-  "undo_before": "템포 변경 실행 취소",
-  "undo_create": "리전 경계에 2개의 트랙 오토메이션 포인트 생성 실행 취소",
-  "after_create": {
-   "parameter": "볼륨",
-   "mode": "Read",
-   "raw": 1509949440,
-   "display": "+0.0 dB",
-   "settable": false
-  },
-  "census": {
-   "before": {
-    "nodes": 22,
-    "sha256": "ae505358df6b9662d24c432dbf3a3e8362c8ccbc0ee57cdeb3a7d7c0b5c2050a"
-   },
-   "after": {
-    "nodes": 22,
-    "sha256": "ae505358df6b9662d24c432dbf3a3e8362c8ccbc0ee57cdeb3a7d7c0b5c2050a"
-   },
-   "identical": true
-  },
-  "event_document_matches": true,
-  "first": {
-   "headers": [
-    "L",
-    "M",
-    "위치",
-    "상태",
-    "채널",
-    "번호",
-    "값",
-    "길이/정보"
-   ],
-   "rows": [
-    [
-     "1 1 1 1 ",
-     "노트",
-     "1",
-     "C3",
-     "100",
-     "0 0 3 48"
-    ],
-    [
-     "1 2 1 1 ",
-     "노트",
-     "1",
-     "D3",
-     "100",
-     "0 0 3 48"
-    ],
-    [
-     "1 3 1 1 ",
-     "노트",
-     "1",
-     "E3",
-     "100",
-     "0 0 3 48"
-    ],
-    [
-     "1 4 1 1 ",
-     "노트",
-     "1",
-     "F3",
-     "100",
-     "0 0 3 48"
-    ]
-   ]
-  },
-  "second": {
-   "headers": [
-    "L",
-    "M",
-    "위치",
-    "상태",
-    "채널",
-    "번호",
-    "값",
-    "길이/정보"
-   ],
-   "rows": [
-    [
-     "1 1 1 1 ",
-     "노트",
-     "1",
-     "C3",
-     "100",
-     "0 0 3 48"
-    ],
-    [
-     "1 2 1 1 ",
-     "노트",
-     "1",
-     "D3",
-     "100",
-     "0 0 3 48"
-    ],
-    [
-     "1 3 1 1 ",
-     "노트",
-     "1",
-     "E3",
-     "100",
-     "0 0 3 48"
-    ],
-    [
-     "1 4 1 1 ",
-     "노트",
-     "1",
-     "F3",
-     "100",
-     "0 0 3 48"
-    ]
-   ]
-  },
-  "stable": true
- },
- {
-  "locale": "ko",
-  "scenario": "convert",
-  "before": {
-   "index": 3
-  },
-  "same_region_element": true,
-  "lane": {
-   "parameter": "볼륨",
-   "mode": "Read",
-   "raw": 1509949440,
-   "display": "+0.0 dB",
-   "settable": false
-  },
-  "undo_before": "템포 변경 실행 취소",
-  "undo_create": "리전 경계에 2개의 트랙 오토메이션 포인트 생성 실행 취소",
-  "after_create": {
-   "parameter": "볼륨",
-   "mode": "Read",
-   "raw": 1509949440,
-   "display": "+0.0 dB",
-   "settable": false
-  },
-  "census": {
-   "before": {
-    "nodes": 22,
-    "sha256": "ae505358df6b9662d24c432dbf3a3e8362c8ccbc0ee57cdeb3a7d7c0b5c2050a"
-   },
-   "after": {
-    "nodes": 22,
-    "sha256": "ae505358df6b9662d24c432dbf3a3e8362c8ccbc0ee57cdeb3a7d7c0b5c2050a"
-   },
-   "identical": true
-  },
-  "undo_convert": "트랙 오토메이션 변환 실행 취소",
-  "after_conversion": {
-   "parameter": "볼륨",
-   "mode": "Read",
-   "raw": 1509949440,
-   "display": "+0.0 dB",
-   "settable": false
-  },
-  "event_document_matches": true,
-  "first": {
-   "headers": [
-    "L",
-    "M",
-    "위치",
-    "상태",
-    "채널",
-    "번호",
-    "값",
-    "길이/정보"
-   ],
-   "rows": [
-    [
-     "1 1 1 1 ",
-     "페이더",
-     "1",
-     "7",
-     "90",
-     "볼륨"
-    ],
-    [
-     "1 1 1 1 ",
-     "노트",
-     "1",
-     "C3",
-     "100",
-     "0 0 3 48"
-    ],
-    [
-     "1 2 1 1 ",
-     "노트",
-     "1",
-     "D3",
-     "100",
-     "0 0 3 48"
-    ],
-    [
-     "1 3 1 1 ",
-     "노트",
-     "1",
-     "E3",
-     "100",
-     "0 0 3 48"
-    ],
-    [
-     "1 4 1 1 ",
-     "노트",
-     "1",
-     "F3",
-     "100",
-     "0 0 3 48"
-    ],
-    [
-     "1 4 4 240 ",
-     "페이더",
-     "1",
-     "7",
-     "90",
-     "볼륨"
-    ],
-    [
-     "2 1 1 1 ",
-     "페이더",
-     "1",
-     "7",
-     "90",
-     "볼륨"
-    ]
-   ]
-  },
-  "second": {
-   "headers": [
-    "L",
-    "M",
-    "위치",
-    "상태",
-    "채널",
-    "번호",
-    "값",
-    "길이/정보"
-   ],
-   "rows": [
-    [
-     "1 1 1 1 ",
-     "페이더",
-     "1",
-     "7",
-     "90",
-     "볼륨"
-    ],
-    [
-     "1 1 1 1 ",
-     "노트",
-     "1",
-     "C3",
-     "100",
-     "0 0 3 48"
-    ],
-    [
-     "1 2 1 1 ",
-     "노트",
-     "1",
-     "D3",
-     "100",
-     "0 0 3 48"
-    ],
-    [
-     "1 3 1 1 ",
-     "노트",
-     "1",
-     "E3",
-     "100",
-     "0 0 3 48"
-    ],
-    [
-     "1 4 1 1 ",
-     "노트",
-     "1",
-     "F3",
-     "100",
-     "0 0 3 48"
-    ],
-    [
-     "1 4 4 240 ",
-     "페이더",
-     "1",
-     "7",
-     "90",
-     "볼륨"
-    ],
-    [
-     "2 1 1 1 ",
-     "페이더",
-     "1",
-     "7",
-     "90",
-     "볼륨"
-    ]
-   ]
-  },
-  "stable": true
- },
- {
-  "locale": "en",
-  "scenario": "baseline",
-  "before": {
-   "index": 3
-  },
-  "same_region_element": true,
-  "lane": {
-   "parameter": "Volume",
-   "mode": "Read",
-   "raw": 1509949440,
-   "display": "+0.0 dB",
-   "settable": false
-  },
-  "undo_before": "Undo 템포 변경",
-  "event_document_matches": true,
-  "first": {
-   "headers": [
-    "L",
-    "M",
-    "Position",
-    "Status",
-    "Ch",
-    "Num",
-    "Val",
-    "Length/Info"
-   ],
-   "rows": [
-    [
-     "1 1 1 1 ",
-     "Note",
-     "1",
-     "C3",
-     "100",
-     "0 0 3 48"
-    ],
-    [
-     "1 2 1 1 ",
-     "Note",
-     "1",
-     "D3",
-     "100",
-     "0 0 3 48"
-    ],
-    [
-     "1 3 1 1 ",
-     "Note",
-     "1",
-     "E3",
-     "100",
-     "0 0 3 48"
-    ],
-    [
-     "1 4 1 1 ",
-     "Note",
-     "1",
-     "F3",
-     "100",
-     "0 0 3 48"
-    ]
-   ]
-  },
-  "second": {
-   "headers": [
-    "L",
-    "M",
-    "Position",
-    "Status",
-    "Ch",
-    "Num",
-    "Val",
-    "Length/Info"
-   ],
-   "rows": [
-    [
-     "1 1 1 1 ",
-     "Note",
-     "1",
-     "C3",
-     "100",
-     "0 0 3 48"
-    ],
-    [
-     "1 2 1 1 ",
-     "Note",
-     "1",
-     "D3",
-     "100",
-     "0 0 3 48"
-    ],
-    [
-     "1 3 1 1 ",
-     "Note",
-     "1",
-     "E3",
-     "100",
-     "0 0 3 48"
-    ],
-    [
-     "1 4 1 1 ",
-     "Note",
-     "1",
-     "F3",
-     "100",
-     "0 0 3 48"
-    ]
-   ]
-  },
-  "stable": true
- },
- {
-  "locale": "en",
-  "scenario": "create",
-  "before": {
-   "index": 3
-  },
-  "same_region_element": true,
-  "lane": {
-   "parameter": "Volume",
-   "mode": "Read",
-   "raw": 1509949440,
-   "display": "+0.0 dB",
-   "settable": false
-  },
-  "undo_before": "Undo 템포 변경",
-  "undo_create": "Undo Create 2 Track Automation Points at Region Borders",
-  "after_create": {
-   "parameter": "Volume",
-   "mode": "Read",
-   "raw": 1509949440,
-   "display": "+0.0 dB",
-   "settable": false
-  },
-  "census": {
-   "before": {
-    "nodes": 22,
-    "sha256": "2d5ee2dd5911f9e3d0eb09c5beab655aefded902113cbbe713aacc3a810e5935"
-   },
-   "after": {
-    "nodes": 22,
-    "sha256": "2d5ee2dd5911f9e3d0eb09c5beab655aefded902113cbbe713aacc3a810e5935"
-   },
-   "identical": true
-  },
-  "event_document_matches": true,
-  "first": {
-   "headers": [
-    "L",
-    "M",
-    "Position",
-    "Status",
-    "Ch",
-    "Num",
-    "Val",
-    "Length/Info"
-   ],
-   "rows": [
-    [
-     "1 1 1 1 ",
-     "Note",
-     "1",
-     "C3",
-     "100",
-     "0 0 3 48"
-    ],
-    [
-     "1 2 1 1 ",
-     "Note",
-     "1",
-     "D3",
-     "100",
-     "0 0 3 48"
-    ],
-    [
-     "1 3 1 1 ",
-     "Note",
-     "1",
-     "E3",
-     "100",
-     "0 0 3 48"
-    ],
-    [
-     "1 4 1 1 ",
-     "Note",
-     "1",
-     "F3",
-     "100",
-     "0 0 3 48"
-    ]
-   ]
-  },
-  "second": {
-   "headers": [
-    "L",
-    "M",
-    "Position",
-    "Status",
-    "Ch",
-    "Num",
-    "Val",
-    "Length/Info"
-   ],
-   "rows": [
-    [
-     "1 1 1 1 ",
-     "Note",
-     "1",
-     "C3",
-     "100",
-     "0 0 3 48"
-    ],
-    [
-     "1 2 1 1 ",
-     "Note",
-     "1",
-     "D3",
-     "100",
-     "0 0 3 48"
-    ],
-    [
-     "1 3 1 1 ",
-     "Note",
-     "1",
-     "E3",
-     "100",
-     "0 0 3 48"
-    ],
-    [
-     "1 4 1 1 ",
-     "Note",
-     "1",
-     "F3",
-     "100",
-     "0 0 3 48"
-    ]
-   ]
-  },
-  "stable": true
- },
- {
-  "locale": "en",
-  "scenario": "convert",
-  "before": {
-   "index": 3
-  },
-  "same_region_element": true,
-  "lane": {
-   "parameter": "Volume",
-   "mode": "Read",
-   "raw": 1509949440,
-   "display": "+0.0 dB",
-   "settable": false
-  },
-  "undo_before": "Undo 템포 변경",
-  "undo_create": "Undo Create 2 Track Automation Points at Region Borders",
-  "after_create": {
-   "parameter": "Volume",
-   "mode": "Read",
-   "raw": 1509949440,
-   "display": "+0.0 dB",
-   "settable": false
-  },
-  "census": {
-   "before": {
-    "nodes": 22,
-    "sha256": "2d5ee2dd5911f9e3d0eb09c5beab655aefded902113cbbe713aacc3a810e5935"
-   },
-   "after": {
-    "nodes": 22,
-    "sha256": "2d5ee2dd5911f9e3d0eb09c5beab655aefded902113cbbe713aacc3a810e5935"
-   },
-   "identical": true
-  },
-  "undo_convert": "Undo Convert Track Automation",
-  "after_conversion": {
-   "parameter": "Volume",
-   "mode": "Read",
-   "raw": 1509949440,
-   "display": "+0.0 dB",
-   "settable": false
-  },
-  "event_document_matches": true,
-  "first": {
-   "headers": [
-    "L",
-    "M",
-    "Position",
-    "Status",
-    "Ch",
-    "Num",
-    "Val",
-    "Length/Info"
-   ],
-   "rows": [
-    [
-     "1 1 1 1 ",
-     "Fader",
-     "1",
-     "7",
-     "90",
-     "Volume"
-    ],
-    [
-     "1 1 1 1 ",
-     "Note",
-     "1",
-     "C3",
-     "100",
-     "0 0 3 48"
-    ],
-    [
-     "1 2 1 1 ",
-     "Note",
-     "1",
-     "D3",
-     "100",
-     "0 0 3 48"
-    ],
-    [
-     "1 3 1 1 ",
-     "Note",
-     "1",
-     "E3",
-     "100",
-     "0 0 3 48"
-    ],
-    [
-     "1 4 1 1 ",
-     "Note",
-     "1",
-     "F3",
-     "100",
-     "0 0 3 48"
-    ],
-    [
-     "1 4 4 240 ",
-     "Fader",
-     "1",
-     "7",
-     "90",
-     "Volume"
-    ],
-    [
-     "2 1 1 1 ",
-     "Fader",
-     "1",
-     "7",
-     "90",
-     "Volume"
-    ]
-   ]
-  },
-  "second": {
-   "headers": [
-    "L",
-    "M",
-    "Position",
-    "Status",
-    "Ch",
-    "Num",
-    "Val",
-    "Length/Info"
-   ],
-   "rows": [
-    [
-     "1 1 1 1 ",
-     "Fader",
-     "1",
-     "7",
-     "90",
-     "Volume"
-    ],
-    [
-     "1 1 1 1 ",
-     "Note",
-     "1",
-     "C3",
-     "100",
-     "0 0 3 48"
-    ],
-    [
-     "1 2 1 1 ",
-     "Note",
-     "1",
-     "D3",
-     "100",
-     "0 0 3 48"
-    ],
-    [
-     "1 3 1 1 ",
-     "Note",
-     "1",
-     "E3",
-     "100",
-     "0 0 3 48"
-    ],
-    [
-     "1 4 1 1 ",
-     "Note",
-     "1",
-     "F3",
-     "100",
-     "0 0 3 48"
-    ],
-    [
-     "1 4 4 240 ",
-     "Fader",
-     "1",
-     "7",
-     "90",
-     "Volume"
-    ],
-    [
-     "2 1 1 1 ",
-     "Fader",
-     "1",
-     "7",
-     "90",
-     "Volume"
-    ]
-   ]
-  },
-  "stable": true
- }
-]
+  }
+}

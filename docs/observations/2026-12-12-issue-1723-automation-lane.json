@@ -20,7 +20,7 @@
   "reverify": {
     "kind": "script",
     "command": "python3 Scripts/livekit/probe_1723_automation_lane.py <ko|en> <copy.logicx> <baseline|create|convert> <out.json>",
-    "expected": "For each locale, verify the same original MIDI region after showing automation, exact Undo operation names and two identical event-level reads per scenario. Expect four notes at baseline and after creation, then the same notes and three fader rows after conversion.",
+    "expected": "In both languages, check the retained MIDI region and enabled Undo entries. Compare the six data fields across both passes. Expect four notes before and after creation and three additional faders after conversion. A failed Lock or Mute read must leave stable absent and exit with an error. Keep both diagnostic snapshots.",
     "cost": "Mutating. Use a fresh saved disposable copy of the four-track R11 qualification fixture for each scenario with the only MIDI region selected and automation hidden. Discard every copy without saving."
   },
   "depends": [
@@ -29,7 +29,7 @@
   "evidence": [
     "evidence/2026-12-12-issue-1723-automation-lane.runs.json"
   ],
-  "method": "Used a fresh copy per scenario. Confirmed one desktop process, the saved project URL, a single MIDI region on the fourth track and the visible Volume parameter in Read mode. Checked the enabled Cmd-Z entry against the localized operation name after each automation command. Compared ordered role, description, value, value description, selection and help attributes of the fourth track header and the selected region, including their descendants. This census excludes the lane container and other tracks. Read the event-level headers and required cells twice in a separate document-bound Event List. The stored track index starts at zero.",
+  "method": "Repeated all six scenarios on 2026-12-13, each on a fresh saved copy. Checked the desktop process, project, selected region, fourth track, visible Volume lane and localized Undo entries. In both creation and conversion trials, recorded all attributes, statuses and children of the bound header and selected region before and after creating points. Each census digest indexes the matching array in readings_by_sha256. Hash the UTF-8 JSON array with sorted keys, unescaped Unicode and default Python separators. Read the separate Event List twice, including Lock and Mute.",
   "observations": [
     {
       "locale": "ko-KR",
@@ -41,20 +41,19 @@
       "before_and_after_point_creation": {
         "before": {
           "nodes": 22,
-          "sha256": "ae505358df6b9662d24c432dbf3a3e8362c8ccbc0ee57cdeb3a7d7c0b5c2050a"
+          "sha256": "bd23b80f7f960c3cc19833e0e3b8be2114b48121037921b569f2364c27b5ce87"
         },
         "after": {
           "nodes": 22,
-          "sha256": "ae505358df6b9662d24c432dbf3a3e8362c8ccbc0ee57cdeb3a7d7c0b5c2050a"
+          "sha256": "36ad8f8563f5c3b05bcc2b82f66f6b9729bceba07490bde5b9d58062400798b2"
         },
-        "identical": true
+        "identical": false
       },
       "event_rows_by_scenario": {
         "baseline": 4,
         "create": 4,
         "convert": 7
       },
-      "original_note_rows_preserved": true,
       "additional_volume_fader_rows": 3,
       "fader_positions": [
         "1 1 1 1",
@@ -65,7 +64,10 @@
         "90",
         "90",
         "90"
-      ]
+      ],
+      "six_note_fields_match_across_scenarios": true,
+      "lock_and_mute_observed": false,
+      "only_census_change": "AXHelp on the header button at path [0, 13] changed from a parameter menu hint to a parameter activation hint."
     },
     {
       "locale": "en-US",
@@ -77,20 +79,19 @@
       "before_and_after_point_creation": {
         "before": {
           "nodes": 22,
-          "sha256": "2d5ee2dd5911f9e3d0eb09c5beab655aefded902113cbbe713aacc3a810e5935"
+          "sha256": "d01c48913f05ca0f46607dca511db99f4793690046679a52aad7794a1ff12ca7"
         },
         "after": {
           "nodes": 22,
-          "sha256": "2d5ee2dd5911f9e3d0eb09c5beab655aefded902113cbbe713aacc3a810e5935"
+          "sha256": "6083739aa56660f5b4109d2433bed706390f763dc19e899e58985c9f852ae470"
         },
-        "identical": true
+        "identical": false
       },
       "event_rows_by_scenario": {
         "baseline": 4,
         "create": 4,
         "convert": 7
       },
-      "original_note_rows_preserved": true,
       "additional_volume_fader_rows": 3,
       "fader_positions": [
         "1 1 1 1",
@@ -101,14 +102,17 @@
         "90",
         "90",
         "90"
-      ]
+      ],
+      "six_note_fields_match_across_scenarios": true,
+      "lock_and_mute_observed": false,
+      "only_census_change": "AXHelp on the header button at path [0, 13] changed from a parameter menu hint to a parameter activation hint."
     }
   ],
-  "conclusion": "The creation command changed the Undo entry but left the four notes in the Event List. Only the conversion scenario exposed three additional volume fader rows. Those rows do not establish a one-to-one mapping to the two requested points.",
+  "conclusion": "The Undo entry and one automation button help text changed after creation in both languages. The six readable note fields matched. Conversion exposed three extra Volume fader rows. Every Lock and Mute child read returned AX error -25200, so all six probes refused full row verification.",
   "limits": [
-    "This observation covers a single visible Volume lane. Plug-in insertion, parameters and relative trim were not tested.",
-    "Conversion changes the project. The Event List does not establish identity or decibel values for the original track points.",
-    "No playback, recording, automation mode change, multi-track edit or marker-range offset was attempted. The two readings compare exposed rows only."
+    "The two snapshots document six data columns. Lock and Mute are unknown. An unreadable flag cannot establish an empty cell or an unchanged row.",
+    "The census covers the header and selected region. It excludes the lane container and other tracks.",
+    "Conversion changes the copy. The three fader rows do not establish the identity or level of the two original points. No relative trim, plug-in or marker-range operation was tested."
   ],
   "supersedes": null,
   "canon_groups": [

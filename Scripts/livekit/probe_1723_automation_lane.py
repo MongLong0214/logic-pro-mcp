@@ -246,15 +246,61 @@ def probe(lang, project, scenario, out):
         return {"parameter": labels["Volume"], "mode": mode_value, "raw": value(button, "AXValue"),
                 "display": value(button, "AXValueDescription"), "settable": bool(flag.value)}
 
+    def readings(item, keys):
+        attributes = {key: ax.value(item, key) for key in keys}
+        for key, read in attributes.items():
+            answer(read, key)
+        return attributes
+
     def snapshot():
-        keys = ["AXRole", "AXDescription", "AXValue", "AXValueDescription", "AXSelected", "AXHelp"]
         current, lane = selected()
         require(ax.same(current, region) and ax.same(lane, owner), "Region changed during observation")
-        header = find_header(owner_title)
-        values = [[value(el, key) for key in keys] for root in (header, current) for el in walk(root)]
-        encoded = json.dumps(values, sort_keys=True, ensure_ascii=False).encode()
-        return {"nodes": len(values), "sha256": hashlib.sha256(encoded).hexdigest()}
+        bound = find_header(owner_title)
+        require(ax.same(bound, header), "Track header changed")
+        values = []
 
+        def capture(item, path):
+            require(len(path) <= 26, "Unexpected census depth")
+            row = readings(item, ("AXRole", "AXDescription", "AXValue", "AXValueDescription", "AXSelected", "AXHelp"))
+            kind = row["AXRole"]["value"]
+            require(kind and kind not in ("AXSheet", "AXDialog"), "Missing role or open dialog")
+            child_read = ax.elements(item, "AXChildren")
+            if child_read["status"] in cb.AX_ANSWERS and kind in {
+                "AXButton", "AXStaticText", "AXTextField", "AXSlider", "AXHandle", "AXCheckBox",
+                "AXImage", "AXPopUpButton", "AXMenuButton", "AXValueIndicator", "AXRadioButton", "AXSplitter"
+            }:
+                nodes = []
+            else:
+                nodes = array(child_read, "header AXChildren" if path == [0] else f"{kind} AXChildren")
+            row.update(path=path, child_status=child_read["status"], child_count=len(nodes))
+            values.append(row)
+            for index, child in enumerate(nodes):
+                capture(child, path + [index])
+
+        capture(bound, [0])
+        capture(current, [1])
+        controls = [row for row in values if len(row["path"]) == 2 and row["path"][0] == 0]
+        parameter, mode, button = [only((row for row in controls if row["AXDescription"]["value"] == labels[name]), name)
+                                   for name in ("Automation Parameter", "Automation Mode", "Automation Value")]
+        require(parameter["AXValue"]["value"] == labels["Volume"]
+                and matches(mode["AXValue"]["value"], "automationModeRead")
+                and button["AXValueDescription"]["value"] and button["AXValue"]["status"] == cb.AX_SUCCESS,
+                "Incomplete automation snapshot")
+        encoded = json.dumps(values, sort_keys=True, ensure_ascii=False).encode()
+        return {"nodes": len(values), "sha256": hashlib.sha256(encoded).hexdigest(), "readings": values}
+
+    def flag(cell):
+        read = ax.elements(cell, "AXChildren")
+        if read["status"] != cb.AX_SUCCESS or read["elements"] is None:
+            # Keep both independent diagnostics without certifying a missing child as an unset flag.
+            return {"status": read["status"], "unreadable": True}
+        nodes = read["elements"]
+        if not nodes:
+            return None
+        item = only(nodes, "flag")
+        state = readings(item, ("AXRole", "AXDescription", "AXValue", "AXValueDescription", "AXTitle", "AXSelected"))
+        require(state["AXRole"]["value"], "Missing flag role")
+        return state
 
     try:
         win = only(project_windows(), "initial window")
@@ -312,18 +358,24 @@ def probe(lang, project, scenario, out):
                 require(role(button) == "AXButton" and value(button, "AXSubrole") == "AXSortButton",
                         "Unexpected header element")
                 titles.append(value(button, "AXTitle"))
-            result = []
+            result, flags = [], []
             for row in rows_of(ax.elements(table, "AXRows")):
                 cells = children(row)
                 require(len(cells) == 8 and all(role(cell) == "AXCell" for cell in cells),
                         "Incomplete event row")
+                flags.append([flag(cell) for cell in cells[:2]])
                 fields = [only(children(cell), "event field") for cell in cells[2:]]
                 result.append([value(el, "AXDescription") or value(el, "AXValueDescription") for el in fields])
             validate_events(lang, titles, result)
-            return {"headers": titles, "rows": result}
+            return {"headers": titles, "rows": result, "flags": flags}
 
         out["first"] = events()
         out["second"] = events()
+        for sample in (out["first"], out["second"]):
+            for pair in sample["flags"]:
+                for state in pair:
+                    if state and state.get("unreadable"):
+                        raise RuntimeError(f"Unreadable flag AXChildren ({state['status']})")
         require(out["first"] == out["second"] and owned(event_window), "Changing event rows")
         out["stable"] = True
     finally:
