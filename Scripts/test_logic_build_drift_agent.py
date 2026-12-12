@@ -484,7 +484,7 @@ with tempfile.TemporaryDirectory() as tmp:
                              path=f"AXMenuBar/AXMenuBarItem[Fixture]/AXMenu/AXMenuItem[Read {n}]") for n in range(8)]
                 rows[0]["identifier"] = "openSetup:"
                 source = census = dict(host=record["host"], kind=kind,
-                                       census=rows + [{"surface": "arrange.window", "role": "AXWindow", "path": "AXWindow"}])
+                                       census=rows + [{"surface": "arrange.window", "role": "AXWindow", "path": "AXWindow", "identifier": "project"}])
             else:
                 rows = [dict(surface="system.midi", role="AXButton", step="setup", title=f"Read {n}",
                              path=f"AXWindow[Setup]/AXButton[Read {n}]") for n in range(8)]

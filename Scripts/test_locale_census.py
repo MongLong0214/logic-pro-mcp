@@ -133,7 +133,7 @@ def refusal_problems(module):
            "description": None, "help": None, "value": None, "identifier": None}
     unplaced = ["편집", "it's  two\tspaced ", "line one\nit's a \\ line two"]
     doc = census_doc(rows=[dict(row, title=t) for t in unplaced])
-    doc["census"].append({"surface": "arrange.window", "role": "AXWindow", "path": "AXWindow"})
+    doc["census"].append({"surface": "arrange.window", "role": "AXWindow", "path": "AXWindow", "identifier": "project"})
     module._module("census_evidence").retain_live_menu(repo, doc)
     path = repo / "census.json"
     path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
@@ -250,7 +250,7 @@ def main():
     # ---- filing: the record carries the Logic version and build, or nothing is filed --------------
     repo = repo_with_swift()
     source = census_doc(menu_bar=["Apple", "Logic Pro", "파일", "편집", "트랙", "윈도우", "도움말"])
-    source["census"].append({"surface": "arrange.window", "role": "AXWindow", "path": "AXWindow"})
+    source["census"].append({"surface": "arrange.window", "role": "AXWindow", "path": "AXWindow", "identifier": "project"})
     case("an unobserved import cannot file a live reading",
          census.ingest("ko-KR", source, str(repo), True, date="2026-11-17", labels_mod=labels) != 0
          and not list((repo / "docs/observations").glob("*.json")))
@@ -303,7 +303,7 @@ def main():
          rc == 0 and list((empty / "docs/observations").glob("*.json")), rc)
 
     live = census_doc(menu_bar=["편집"])
-    live["census"].append({"surface": "arrange.window", "role": "AXWindow", "path": "AXWindow"})
+    live["census"].append({"surface": "arrange.window", "role": "AXWindow", "path": "AXWindow", "identifier": "project"})
     census.check_capture(live, DECLARED)
     for bad in (dict(live, menu_bar=["File", "Edit", "Track"]), dict(live, host=dict(live["host"], app="Other")),
                 dict(live, host=dict(live["host"], process="a" * 64)),

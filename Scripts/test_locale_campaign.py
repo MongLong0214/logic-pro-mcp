@@ -404,7 +404,7 @@ def main():
     absent_text = "Spur-zzq 4711 Fixture Track"
     observed = census([row("AXMenuItem", "AXMenuBar/AXMenuBarItem[a]/AXMenu/AXMenuItem[x]", title=shipped["value"]),
                        row("AXMenuItem", "AXMenuBar/AXMenuBarItem[a]/AXMenu/AXMenuItem[y]", title=absent_text)])
-    observed["census"].append(dict(surface="arrange.window", role="AXWindow", path="AXWindow"))
+    observed["census"].append(dict(surface="arrange.window", role="AXWindow", path="AXWindow", identifier="project"))
     json.dump(observed, open(cpath, "w"))
     gspec = importlib.util.spec_from_file_location("canon_guard_for_records", HERE / "check-canon-citations.py")
     canon_guard = importlib.util.module_from_spec(gspec); gspec.loader.exec_module(canon_guard)

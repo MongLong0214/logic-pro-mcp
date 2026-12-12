@@ -451,7 +451,7 @@ with tempfile.TemporaryDirectory() as temp:
     menu = dict(kind="navigation-free", host=host, census=[
         dict(ROWS[0], identifier="saveDocumentAs:"), dict(ROWS[2], identifier="globalMenuItemCall:"),
         dict(ROWS[3], title=title, identifier="globalMenuItemCall:", path=prefix + "[" + title + "]"),
-        dict(surface="arrange.window", role="AXWindow", path="AXWindow")])
+        dict(surface="arrange.window", role="AXWindow", path="AXWindow", identifier="project")])
     (folder / "2026-11-18-ko-KR-navigation-free.census.jsonl").write_text(evidence.dumps(menu), encoding="utf-8")
     evidence.retain_live_menu(root, menu)
     for exact in (False, True):
@@ -520,7 +520,7 @@ with tempfile.TemporaryDirectory() as temp:
     original["labels"].pop("savePanelWindowTitle")
     subset = samples["ko-KR"]
     menu = dict(host=host, kind="navigation-free", menu_bar=[],
-                census=[*subset["menu"], dict(role="AXWindow", path="AXWindow", surface="arrange.window")])
+                census=[*subset["menu"], dict(role="AXWindow", path="AXWindow", surface="arrange.window", identifier="project")])
     steps = [by_id["save_as"], by_id["step_input_keyboard"]]
     saved = steps[0]
     keyboard = steps[1]
@@ -608,7 +608,7 @@ with tempfile.TemporaryDirectory() as temp:
     (repo / "docs/locale").mkdir()
     (repo / "docs/locale/ui-labels.json").write_text(json.dumps(projection), encoding="utf-8")
     menu = dict(CENSUS, host=dict(app="Logic Pro", locale="ko-KR", process="vnode-v1:" + "5" * 64, version="fixture", build="test"),
-                kind="navigation-free", census=[*ROWS, {"surface": "arrange.window", "role": "AXWindow", "path": "AXWindow"}])
+                kind="navigation-free", census=[*ROWS, {"surface": "arrange.window", "role": "AXWindow", "path": "AXWindow", "identifier": "project"}])
     (folder / "2026-11-18-ko-KR-navigation-free.census.jsonl").write_text(evidence.dumps(menu), encoding="utf-8")
     keyboard = by_id["key_commands"]
     target, _ = evidence.open_spec(keyboard, menu, projection)
@@ -672,6 +672,11 @@ with tempfile.TemporaryDirectory() as temp:
         except ValueError:
             return False
 
+    bare = dict(fields, path=base + "/AXGroup", role="AXGroup")
+    case("a search field is reported even without text", accepts_batch(reading))
+    case("bare structure cannot add a navigated reading", not accepts_batch([*reading, bare]))
+    case("a nested object cannot supply a reading", not accepts_batch([*reading, dict(bare, help=reading[1])]))
+    case("a root cannot smuggle a nested reading", not accepts_batch([dict(reading[0], description=bare), *reading[1:]]))
     for leaf in ("AXTable", "AXOutline", "AXBrowser"):
         container = dict(fields, path=base + "/" + leaf, role=leaf, description="List")
         case(f"the probe can report a {leaf} container", accepts_batch([*reading, container]))
@@ -694,6 +699,9 @@ with tempfile.TemporaryDirectory() as temp:
 
     inventory = menu["census"]
     case("both inventories together are valid", accepts_inventory(inventory))
+    for extra in ({}, {"subrole": "AXSearchField"}, {"description": ROWS[0]}):
+        unread = dict(surface="arrange.window", role="AXWindow", path="AXWindow", **extra)
+        case("a project inventory needs a string-bearing row", not accepts_inventory([*ROWS, unread]))
     case("the menu tree alone is not a read-only census", not accepts_inventory(inventory[:-1]))
     case("the window alone is not a read-only census", not accepts_inventory(inventory[-1:]))
     for path in ("AXMenuBar/AXMenuBarItem[File]/AXSheet/AXMenuItem",

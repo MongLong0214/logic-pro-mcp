@@ -387,7 +387,7 @@ for second in ("missing", "learned", "read", "relaunched"):
     source = dict(host=host, kind="navigation-free", census=[
         dict(surface="arrange.menus", role="AXMenuItem", path=f"AXMenuBar/AXMenuBarItem[Fixture]/AXMenu/AXMenuItem[{key}]",
              identifier=key, shortcut=key, modifiers=0)
-        for key in ("A", "B")] + [dict(surface="arrange.window", role="AXWindow", path="AXWindow")])
+        for key in ("A", "B")] + [dict(surface="arrange.window", role="AXWindow", path="AXWindow", identifier="project")])
     steps = [dict(id="one", surface="s", open=[{"identifier": "A", "shortcut": {"char": "A", "mods": 0}}]),
              dict(id="two", surface="s", open=[{"identifier": "missing"}] if second == "missing"
                   else [{"identifier": "B", "shortcut": {"char": "B", "mods": 0}}])]

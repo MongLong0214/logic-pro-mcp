@@ -2762,7 +2762,7 @@
     "每個音軌一個檔案": {"attribute": "value", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-TW", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "每個音軌一個檔案", "record": "2026-12-12-zh-TW-project-export-navigated-census", "record_sha256": "9baa980a75a168ddec81dddb0a0552a32847f02adcd637a3f517d4a58de8a694", "role": "AXPopUpButton"}
    },
    "roles": ["AXPopUpButton"],
-   "evidence_scope": {"path_contains": "/AXPopUpButton{_NS:317}", "reason": "Only the per-track export setting carries this value. A destination folder can have the same name.", "surfaces": ["project.export"]},
+   "evidence_scope": {"path_contains": "/AXPopUpButton{_NS:317}", "reason": "Read the value from the per-track export setting. A destination folder can have the same name.", "surfaces": ["project.export"]},
    "match": "exact",
    "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "measured", "es-ES": "measured", "fr-FR": "measured", "it-IT": "measured", "pt-BR": "measured", "zh-CN": "measured", "zh-TW": "measured"},
    "coverage_records": {"en-US": "2026-12-12-en-US-project-export-navigated-census"},

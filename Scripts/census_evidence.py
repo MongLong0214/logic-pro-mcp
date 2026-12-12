@@ -235,6 +235,15 @@ _SURFACES = {"AXWindow", "AXSheet", "AXMenuBar", "AXMenu", "AXAlert", "AXDialog"
 _CONTENT = {"AXOutline", "AXTable", "AXBrowser"}
 
 
+def _emitted_reading(row, *, navigation=False):
+    """Mirror record() and readSurface(): bare structure is traversed but not recorded."""
+    attributes = ("title", "description", "help", "value", "identifier")
+    if any(row.get(key) is not None and not isinstance(row[key], str) for key in attributes):
+        return False
+    return (any(row.get(key) is not None for key in attributes)
+            or navigation and row.get("subrole") == "AXSearchField")
+
+
 def _path_roles(row):
     """Roles actually traversed. A slash in a menu title (e.g. Sub/VCA) is not a step."""
     path = row.get("path")
@@ -290,7 +299,7 @@ def publishable_rows(rows):
 def matched_surface(target, rows, appeared, closed_by, *, fixture=None, published=False):
     """Recheck the actual root, descendant rows and the close action against the resolved plan."""
     expected = target["identity"]
-    if not rows:
+    if not rows or not _emitted_reading(rows[0]):
         return False
     root = rows[0]
     key = {k: root.get(k) or "" for k in ("role", "subrole", "title")}
@@ -332,7 +341,8 @@ def matched_surface(target, rows, appeared, closed_by, *, fixture=None, publishe
         roles = _path_roles(row)
         # readSurface records the child at remaining == 0, and the content
         # container itself, but never any descendants of that container.
-        if (not roles or not row["path"].startswith(path + "/AX") or len(roles) > depth + 2
+        if (not roles or not _emitted_reading(row, navigation=True)
+                or not row["path"].startswith(path + "/AX") or len(roles) > depth + 2
                 or _SURFACES.intersection(roles[1:]) or _CONTENT.intersection(roles[1:-1])):
             return False
     if expected.get("stem_options"):
@@ -480,7 +490,7 @@ def verify_menu_source(doc):
         raise ValueError("expected both read-only inventories")
     for row in rows:
         roles = _path_roles(row)
-        if "step" in row or not roles:
+        if "step" in row or not roles or not _emitted_reading(row):
             raise ValueError("a read-only row has the wrong source")
         if row["surface"] == "arrange.menus":
             # Bar item plus walkMenu depths 0 through 6.
