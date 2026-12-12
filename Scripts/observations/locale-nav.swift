@@ -48,7 +48,7 @@ func children(_ e: AXUIElement) -> [AXUIElement]? {
 
 func menuChildren(_ parent: AXUIElement) -> [AXUIElement]? {
     guard let items = children(parent) else { return nil }
-    return role(parent) == "AXMenuBar" ? items : LogicProbeIdentity.menuEntries(items)
+    return LogicProbeIdentity.menuEntries(items, below: role(parent))
 }
 
 let app = LogicProbeIdentity.running()

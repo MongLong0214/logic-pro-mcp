@@ -67,39 +67,60 @@ struct LogicProbeIdentity: Equatable {
         }
     }
 
-    // An AX menu can contain an unnamed leaf with no role. It contributes
-    // neither a reading nor a command only if every relevant field is absent
-    // and the child inventory is explicitly empty. Never filter project UI.
+    // Only a direct command path can supply menu evidence. AppKit also places
+    // view content under menus. Never read its text. If it hides a command,
+    // another surface or an unreadable branch, refuse the whole inventory.
     static func menuEntries<Item>(
-        _ items: [Item], read: (Item, String, inout CFTypeRef?) -> AXError
+        _ items: [Item], below parent: String, read: (Item, String, inout CFTypeRef?) -> AXError
     ) -> [Item]? {
-        var result: [Item] = []
-        for item in items {
-            var role: CFTypeRef?
-            switch read(item, "AXRole", &role) {
-            case .success:
-                guard let name = role as? String, !name.isEmpty, name != "?" else { return nil }
-                result.append(item)
-            case .noValue:
-                guard role == nil else { return nil }
-                for field in ["AXTitle", "AXDescription", "AXHelp", "AXValue", "AXIdentifier",
-                              "AXEnabled", "AXSubrole", "AXMenuItemCmdChar", "AXMenuItemCmdModifiers",
-                              "AXMenuItemCmdVirtualKey", "AXMenuItemCmdGlyph", "AXMenuItemMarkChar"] {
-                    var value: CFTypeRef?
-                    let status = read(item, field, &value)
-                    guard (status == .noValue || status == .attributeUnsupported), value == nil else { return nil }
-                }
-                let descendants = children(inventory: true) { read(item, "AXChildren", &$0) }
-                guard descendants?.isEmpty == true, read(item, "AXRole", &role) == .noValue,
-                      role == nil else { return nil }
-            default: return nil
+        let expected: String
+        switch parent {
+        case "AXMenuBar": expected = "AXMenuBarItem"
+        case "AXMenuBarItem", "AXMenuItem": expected = "AXMenu"
+        case "AXMenu": expected = "AXMenuItem"
+        default: return nil
+        }
+
+        let keys = ["AXMenuItemCmdChar", "AXMenuItemCmdModifiers", "AXMenuItemCmdVirtualKey",
+                    "AXMenuItemCmdGlyph", "AXMenuItemMarkChar"]
+        func absent(_ item: Item, _ fields: [String]) -> Bool {
+            fields.allSatisfy { field in
+                var value: CFTypeRef?
+                let status = read(item, field, &value)
+                return (status == .noValue || status == .attributeUnsupported) && value == nil
             }
         }
-        return result
+        var result: [Item] = []
+        func inspect(_ item: Item, depth: Int) -> Bool {
+            var role: CFTypeRef?
+            let status = read(item, "AXRole", &role)
+            if status == .noValue && parent != "AXMenuBar" {
+                // A role-less leaf needs positive evidence that it is empty.
+                guard role == nil, absent(item, keys),
+                      absent(item, ["AXTitle", "AXDescription", "AXHelp", "AXValue", "AXIdentifier",
+                                    "AXEnabled", "AXSubrole"]) else { return false }
+                let descendants = children(inventory: true) { read(item, "AXChildren", &$0) }
+                return descendants?.isEmpty == true && read(item, "AXRole", &role) == .noValue && role == nil
+            }
+            guard status == .success, let name = role as? String, name.hasPrefix("AX"), name.count > 2 else { return false }
+            if name == expected && depth == 0 {
+                result.append(item)
+                return true
+            }
+            guard parent != "AXMenuBar", depth < 32, !isSurface(name),
+                  !["AXApplication", "AXSystemWide", "AXMenuBar", "AXMenuBarItem", "AXMenuItem"].contains(name),
+                  absent(item, keys) else { return false }
+            var raw: CFTypeRef?
+            guard read(item, "AXChildren", &raw) == .success, let nested = raw as? [Item],
+                  nested.allSatisfy({ inspect($0, depth: depth + 1) }) else { return false }
+            var confirmed: CFTypeRef?
+            return read(item, "AXRole", &confirmed) == .success && confirmed as? String == name
+        }
+        return items.allSatisfy { inspect($0, depth: 0) } ? result : nil
     }
 
-    static func menuEntries(_ items: [AXUIElement]) -> [AXUIElement]? {
-        menuEntries(items) { AXUIElementCopyAttributeValue($0, $1 as CFString, &$2) }
+    static func menuEntries(_ items: [AXUIElement], below parent: String) -> [AXUIElement]? {
+        menuEntries(items, below: parent) { AXUIElementCopyAttributeValue($0, $1 as CFString, &$2) }
     }
 
     static func isSurface(_ role: String) -> Bool {

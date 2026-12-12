@@ -14,6 +14,7 @@ struct LocaleProbeTests {
         }
         actionTests()
         menuInventoryTests()
+        embeddedMenuContentTests()
         try surfaceTests()
         try lookalikes()
         print("Checked surface identity, close ownership and baseline restoration.")
@@ -27,7 +28,7 @@ struct LocaleProbeTests {
         // have a readable, empty child list. Missing evidence is not enough.
         func inventory(_ changed: String = "", status: AXError = .success, value: CFTypeRef? = nil) -> [Int]? {
             var roles = 0
-            return LogicProbeIdentity.menuEntries([1, 2, 3]) { item, key, out in
+            return LogicProbeIdentity.menuEntries([1, 2, 3], below: "AXMenu") { item, key, out in
                 if item != 2 {
                     precondition(key == "AXRole")
                     out = "AXMenuItem" as NSString
@@ -61,6 +62,46 @@ struct LocaleProbeTests {
         precondition(inventory("late role", value: "AXMenuItem" as NSString) == nil)
         precondition(inventory("AXMenuItemCmdChar", status: .noValue, value: "N" as NSString) == nil)
         precondition(LogicProbeIdentity.children(inventory: false) { _ in .failure } == nil)
+    }
+
+    static func embeddedMenuContentTests() {
+        func project(_ leaf: String, fault: String = "", parent: String = "AXMenu") -> [Int]? {
+            var leafReads = 0
+            return LogicProbeIdentity.menuEntries([1, 2, 3], below: parent) { item, key, out in
+                if key == "AXRole" {
+                    let role = item == 2 ? "AXGroup" : (item == 4 ? leaf : "AXMenuItem")
+                    if item == 4 { leafReads += 1 }
+                    out = (item == 4 && leafReads > 1 && fault == "role change" ? "AXMenuItem" : role) as NSString
+                    return .success
+                }
+                // No view title, identifier or value is needed to exclude a custom control.
+                precondition(!["AXTitle", "AXValue", "AXIdentifier", "AXDescription", "AXHelp"].contains(key))
+                if key == "AXChildren" {
+                    if item == 2 || fault == "cycle" { out = NSArray(object: NSNumber(value: 4)) }
+                    else if fault == "children" { return .failure }
+                    else if fault == "unsupported" { return .attributeUnsupported }
+                    else if fault == "empty" { return .noValue }
+                    else if fault == "type" { out = "wrong type" as NSString }
+                    else { out = NSArray() }
+                    return .success
+                }
+                if item == 4 && key == "AXMenuItemCmdChar" {
+                    if fault == "key" { out = "K" as NSString; return .success }
+                    if fault == "key read" { return .cannotComplete }
+                }
+                return .attributeUnsupported
+            }
+        }
+        precondition(project("AXTextField") == [1, 3])
+        precondition(project("AXTextField", parent: "AXMenuItem") == nil)
+        precondition(project("AXTextField", parent: "AXMenuBar") == nil)
+        for role in ["?", "AX", "AXApplication", "AXSystemWide", "AXWindow", "AXSheet", "AXAlert", "AXDialog", "AXPopover",
+                     "AXMenuBar", "AXMenuBarItem", "AXMenu", "AXMenuItem"] {
+            precondition(project(role) == nil)
+        }
+        for fault in ["children", "type", "cycle", "key", "key read", "unsupported", "empty", "role change"] {
+            precondition(project("AXTextField", fault: fault) == nil)
+        }
     }
 
     static func actionTests() {
