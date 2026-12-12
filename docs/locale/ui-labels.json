@@ -1351,7 +1351,7 @@
    "rationale": "Track-menu leaf, derived from the row Apple keys it under so every language ",
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
-   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Flatten Stack", "ko-KR": "strings:ko:ships_up_to_case:스택 평탄화", "ja-JP": "strings:ja:ships_up_to_case:スタックをフラット化", "de-DE": "strings:de:ships_up_to_case:Spurstapel reduzieren", "es-ES": "strings:es:ships_up_to_case:Compactar pila", "fr-FR": "strings:fr:ships_up_to_case:Aplatir la pile", "it-IT": "strings:it:ships_up_to_case:Compatta pila", "pt-BR": "strings:pt:ships_up_to_case:Nivelar Stack", "zh-CN": "strings:zh_CN:ships_up_to_case:展平堆栈", "zh-TW": "strings:zh_TW:ships_up_to_case:壓平堆疊"}
+   "coverage_derived": {"en-US": "quickhelp:en:ships_up_to_case:Flatten Stack", "ko-KR": "quickhelp:ko:ships_up_to_case:스택 평탄화", "ja-JP": "quickhelp:ja:ships_up_to_case:スタックをフラット化", "de-DE": "strings:de:ships_up_to_case:Spurstapel reduzieren", "es-ES": "quickhelp:es:ships_up_to_case:Compactar pila", "fr-FR": "strings:fr:ships_up_to_case:Aplatir la pile", "it-IT": "strings:it:ships_up_to_case:Compatta pila", "pt-BR": "strings:pt:ships_up_to_case:Nivelar Stack", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:展平堆栈", "zh-TW": "strings:zh_TW:ships_up_to_case:壓平堆疊"}
   },
   "folderStackRadio": {
    "canonical": "Folder stack",
@@ -4129,7 +4129,7 @@
    "rationale": "New Track Stack sheet radio button, derived from the row Apple keys it under so every language ",
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
-   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Summing stack", "ko-KR": "strings:ko:ships_up_to_case:서밍 스택", "ja-JP": "strings:ja:ships_up_to_case:サミングスタック", "de-DE": "strings:de:ships_up_to_case:Summenstapel", "es-ES": "strings:es:ships_up_to_case:Pila de suma", "fr-FR": "strings:fr:ships_up_to_case:Pile de sommation", "it-IT": "strings:it:ships_up_to_case:Pila somma", "pt-BR": "strings:pt:ships_up_to_case:Conjunto de soma", "zh-CN": "strings:zh_CN:ships_up_to_case:总和堆栈", "zh-TW": "strings:zh_TW:ships_up_to_case:匯合堆疊"}
+   "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:Summing stack", "ko-KR": "niblabels:ko:ships_up_to_case:서밍 스택", "ja-JP": "strings:ja:ships_up_to_case:サミングスタック", "de-DE": "niblabels:de:ships_up_to_case:Summenstapel", "es-ES": "niblabels:es:ships_up_to_case:Pila de suma", "fr-FR": "niblabels:fr:ships_up_to_case:Pile de sommation", "it-IT": "niblabels:it:ships_up_to_case:Pila somma", "pt-BR": "niblabels:pt:ships_up_to_case:Conjunto de soma", "zh-CN": "niblabels:zh_CN:ships_up_to_case:总和堆栈", "zh-TW": "niblabels:zh_TW:ships_up_to_case:匯合堆疊"}
   },
   "systemOverloadAlertText": {
    "canonical": "System Overload\nThe audio engine was unable to process all required data in time.",
