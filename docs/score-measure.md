@@ -56,7 +56,7 @@ The loudness and peak implementation follows [ITU-R BS.1770-5](https://www.itu.i
 
 Hosted CI reports this test as skipped. The release lane in `Tests/not-run-on-hosted.json` runs the exact isolated test under `LOGIC_PRO_MCP_RUN_LIVE_QA=1`. Its child creates fresh evidence and the parent requires a successful exit. Only that single parent with the exact release filter may wait for its own driver. Other test bundles and servers still block capture. The launcher must provide the live lock for the entire test. Local offline scoring can also reuse a completed receipt with `LOGIC_SCORE_E2E_DIR`.
 
-The live fixture targets Logic Pro 13 with the Korean interface. Run it from the repository root through the host's exclusive Logic launcher with Python 3, PyObjC, mido and soundfile. The launcher supplies an absolute `LPM_LIVE_LOCK` path. The live verifier refuses concurrent servers or test bundles. Set `LOGIC_RUN` to that launcher and `PRIVATE_OUTPUT` to an existing private output directory outside the checkout. The generator creates its own subdirectory. It prints that path locally, so keep the log private.
+The live fixture uses the Korean interface on the build supported by `AXLocalePolicy`. Run it from the repository root through the host's exclusive Logic launcher with Python 3, PyObjC, mido and soundfile. The launcher supplies an absolute `LPM_LIVE_LOCK` path. The live verifier refuses concurrent servers or test bundles. Set `LOGIC_RUN` to that launcher and `PRIVATE_OUTPUT` to an existing private output directory outside the checkout. The generator creates its own subdirectory. It prints that path locally, so keep the log private.
 
 ```sh
 set -eu

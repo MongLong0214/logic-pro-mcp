@@ -1,4 +1,4 @@
-"""Logic 13 (Korean) live qualification for ScoreMeasurement. Run under the live lock."""
+"""Korean Logic Pro live qualification for ScoreMeasurement. Run under the live lock."""
 import argparse
 import ctypes
 from hashlib import sha256
