@@ -534,7 +534,8 @@ def validate_receipt(root, job_key, receipt):
     require(identity(plan) == receipt["digest"], "reference_changed")
     summary = validate_plan(root, job_key, plan)
     intent = read_record(root / ("intent-" + job_key + ".json"))
-    require(intent.get("complete") == summary["digest"], "reference_changed")
+    require(intent.get("complete") == summary["digest"] == identity(intent.get("publication")),
+            "reference_changed")
     return summary
 
 
@@ -549,9 +550,12 @@ def freeze(provider, job, plan):
         else:
             validate_plan(provider.root, key, plan)
             with provider.transaction("intent", job) as (intent, save):
-                require(intent.get("complete", digest) == digest, "reference_changed")
-                intent["complete"] = digest
-                save()
+                if "complete" in intent:
+                    require(intent["complete"] == digest == identity(intent.get("publication")),
+                            "reference_changed")
+                else:
+                    intent.update(complete=digest, publication=plan)
+                    save()
             state.update(digest=digest, plan=plan)
             commit()
     return {"digest": digest, **plan}

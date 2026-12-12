@@ -28,12 +28,20 @@ def _stem_media(provider, clip, full, mode):
 
 def _reuse(provider, job, request):
     with provider.transaction("reference", job) as (state, _):
-        if not state:
+        if state:
+            plan = state["plan"]
+            require(plan.get("request") == request, "reference_changed")
+            validate_receipt(provider.root, identity(job), state)
+            return {"digest": state["digest"], **plan}
+    # The final intent may have reached disk just before the receipt. Replay
+    # only its exact plan, including unavailable transcriptions.
+    with provider.transaction("intent", job) as (intent, _):
+        if "complete" not in intent:
             return None
-        plan = state["plan"]
-        require(plan.get("request") == request, "reference_changed")
-        validate_receipt(provider.root, identity(job), state)
-        return {"digest": state["digest"], **plan}
+        plan = intent.get("publication")
+        require(isinstance(plan, dict) and plan.get("request") == request
+                and identity(plan) == intent["complete"], "reference_changed")
+    return freeze(provider, job, plan)
 
 
 def _select(provider, job, request, clip_id, browser, version, roles, instrumental,
