@@ -219,6 +219,11 @@ extension OperationRegistry {
             "mixer.bank": .init(params: ["direction": .enforced(.scalar, .string("right"), allowed: MixerDispatcher.bankDirections),
                                          "count": index(1)],
                                 required: [["direction"]]),
+            "mixer.remove_plugin": .init(params: [
+                "track": index(), "slot": index(),
+                "plugin_name": .enforced(.string, .string("Gain")),
+                "confirmed": .enforced(.boolean, .bool(false)),
+            ], required: [["track"], ["slot"], ["plugin_name"]]),
             "mixer.insert_plugin": .init(params: [
                 "track": index(), "track_index": index(), "index": index(),
                 "slot": index(), "insert": index(),
