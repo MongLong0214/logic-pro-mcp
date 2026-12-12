@@ -469,14 +469,16 @@ struct ControlsViewBooleanParameterWriterTests {
         builder.setChildren(browserRow, [browserCell])
         builder.setChildren(browserTable, [browserRow])
         builder.setAttribute(browserTable, kAXRowsAttribute as String, [browserRow])
-        var children = [slider, browserTable]
+        // Keep the competing Controls table visible to a shallow traversal.
+        // Only the buried slider can prove the entry view is Editor.
+        var children = [slider]
         for level in 0..<depth {
             let group = builder.element(29_920 + level)
             builder.setRole(group, kAXGroupRole as String)
             builder.setChildren(group, children)
             children = [group]
         }
-        builder.setChildren(window, [switcher] + children)
+        builder.setChildren(window, [switcher, browserTable] + children)
 
         let result = ControlsViewBooleanParameterWriter.prepareView(
             .editor,

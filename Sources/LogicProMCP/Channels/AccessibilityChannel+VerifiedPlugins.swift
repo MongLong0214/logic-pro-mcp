@@ -3309,13 +3309,26 @@ extension AccessibilityChannel {
         var restorationWindowLost = false
         var writeEditorLost = false
         var acquisitionActionAttempted = false
+        func retainedTargetIsCurrent() -> Bool {
+            targetPluginIdentityIsStable(
+                target: target, insert: insert, pluginID: pluginID, originalSlots: slots,
+                matchingObservedPluginName: matchesTargetBoundObservedPluginName, runtime: runtime
+            )
+        }
         func acquisitionAllowed() -> Bool {
             guard let contextIsCurrent = access.readContextIsCurrent else { return true }
-            guard !readContextEnded, contextIsCurrent(),
-                  targetPluginIdentityIsStable(target: target, insert: insert, pluginID: pluginID,
-                    originalSlots: slots,
-                    matchingObservedPluginName: matchesTargetBoundObservedPluginName,
-                    runtime: runtime) else {
+            guard !readContextEnded, contextIsCurrent(), retainedTargetIsCurrent() else {
+                readContextEnded = true
+                return false
+            }
+            return true
+        }
+        func validateEditorAbsence(_: AXUIElement) -> Bool {
+            guard let contextIsCurrent = access.readContextIsCurrent else { return true }
+            // Bind the window-list observation to the slot immediately. A later
+            // change during the document check invalidates the samples at the
+            // terminal check without erasing an already observed closure.
+            guard !readContextEnded, retainedTargetIsCurrent(), contextIsCurrent() else {
                 readContextEnded = true
                 return false
             }
@@ -3385,7 +3398,7 @@ extension AccessibilityChannel {
                     trackName: trackName,
                     pluginID: pluginID,
                     runtime: runtime,
-                    validatingObservedAbsence: { _ in acquisitionAllowed() },
+                    validatingObservedAbsence: validateEditorAbsence,
                     allowingChanges: ownedEditorCloseAllowed
                 )
             }
@@ -3431,7 +3444,7 @@ extension AccessibilityChannel {
                 trackName: trackName,
                 pluginID: pluginID,
                 runtime: runtime,
-                validatingObservedAbsence: { _ in acquisitionAllowed() },
+                validatingObservedAbsence: validateEditorAbsence,
                 allowingChanges: ownedEditorCloseAllowed
             )
             let closeAttempted = closeOutcomes.contains { $0.attemptCount > 0 }
@@ -4890,12 +4903,7 @@ extension AccessibilityChannel {
             return parameterReadContextFailure(finished, error: .windowIdentityUnresolved, operation: operation)
         }
         if let contextIsCurrent = access.readContextIsCurrent,
-           (!contextIsCurrent() || !targetPluginIdentityIsStable(
-                target: target, insert: insert, pluginID: pluginID,
-                originalSlots: slots,
-                matchingObservedPluginName: matchesTargetBoundObservedPluginName,
-                runtime: runtime
-           )) {
+           (!contextIsCurrent() || !retainedTargetIsCurrent()) {
             // Cleanup can yield after collection. Revalidate the occupied
             // instance, not just the project document, without requiring an
             // operation-owned editor to remain open after its successful close.
