@@ -2,7 +2,7 @@
  "name": "live_942_post_leaf_settlement_in_every_locale",
  "head": "a7913248ceaea139bd135ce2a62db288f00896bc",
  "artifact": {
-  "path": "/Users/isaac/lpm-evidence/942/bin-a7913248/candidate/LogicProMCP",
+  "path": "/Users/user/lpm-evidence/942/bin-a7913248/candidate/LogicProMCP",
   "sha256": "fc6e1a9f8193c88a8a6030859e6c00f580c375b164644df5a44e67242ea13f9a",
   "built_from": "a7913248ceaea139bd135ce2a62db288f00896bc",
   "worktree_clean": true,
@@ -18,9 +18,9 @@
    "kind": "observation",
    "tag": "942/binaries",
    "payload": {
-    "candidate": "/Users/isaac/lpm-evidence/942/bin-a7913248/candidate/LogicProMCP",
+    "candidate": "/Users/user/lpm-evidence/942/bin-a7913248/candidate/LogicProMCP",
     "candidate_sha256": "fc6e1a9f8193c88a8a6030859e6c00f580c375b164644df5a44e67242ea13f9a",
-    "control": "/Users/isaac/lpm-evidence/942/bin-a7913248/control/LogicProMCP",
+    "control": "/Users/user/lpm-evidence/942/bin-a7913248/control/LogicProMCP",
     "control_sha256": "f94b2d785a7fc0ec1a32a5e5808d9e4c39656e1f7fb0099e5b1661ce85f8781f",
     "lprojs": [
      "de",
@@ -894,7 +894,7 @@
   {
    "kind": "capture",
    "tag": "942/de/control/dialog-after-reply",
-   "file": "/Users/isaac/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_de_control_dialog-after-reply.png",
+   "file": "/Users/user/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_de_control_dialog-after-reply.png",
    "window": {
     "id": 1837,
     "title": "Zu Position",
@@ -921,7 +921,7 @@
   {
    "kind": "capture",
    "tag": "942/de/control/dialog-after-survival",
-   "file": "/Users/isaac/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_de_control_dialog-after-survival.png",
+   "file": "/Users/user/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_de_control_dialog-after-survival.png",
    "window": {
     "id": 1837,
     "title": "Zu Position",
@@ -955,8 +955,8 @@
     125
    ],
    "subject": "the Logic window the window server listed with a measured Go To Position title after the control binary's reply",
-   "before": "/Users/isaac/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_de_control_dialog-after-reply.png",
-   "after": "/Users/isaac/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_de_control_dialog-after-survival.png",
+   "before": "/Users/user/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_de_control_dialog-after-reply.png",
+   "after": "/Users/user/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_de_control_dialog-after-survival.png",
    "expected": "region does not change \u2014 the control sends no Escape after the reply, so the Go To Position dialog the harness opened during the hold stays as it was",
    "observed": "before a529b8a8eea9b011 after a529b8a8eea9b011 changed=False",
    "passed": true
@@ -2395,7 +2395,7 @@
   {
    "kind": "capture",
    "tag": "942/en/control/dialog-after-reply",
-   "file": "/Users/isaac/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_en_control_dialog-after-reply.png",
+   "file": "/Users/user/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_en_control_dialog-after-reply.png",
    "window": {
     "id": 1870,
     "title": "Go To Position",
@@ -2422,7 +2422,7 @@
   {
    "kind": "capture",
    "tag": "942/en/control/dialog-after-survival",
-   "file": "/Users/isaac/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_en_control_dialog-after-survival.png",
+   "file": "/Users/user/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_en_control_dialog-after-survival.png",
    "window": {
     "id": 1870,
     "title": "Go To Position",
@@ -2456,8 +2456,8 @@
     125
    ],
    "subject": "the Logic window the window server listed with a measured Go To Position title after the control binary's reply",
-   "before": "/Users/isaac/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_en_control_dialog-after-reply.png",
-   "after": "/Users/isaac/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_en_control_dialog-after-survival.png",
+   "before": "/Users/user/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_en_control_dialog-after-reply.png",
+   "after": "/Users/user/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_en_control_dialog-after-survival.png",
    "expected": "region does not change \u2014 the control sends no Escape after the reply, so the Go To Position dialog the harness opened during the hold stays as it was",
    "observed": "before 0f3842e338c2c3b3 after 0f3842e338c2c3b3 changed=False",
    "passed": true
@@ -3810,7 +3810,7 @@
   {
    "kind": "capture",
    "tag": "942/es/control/dialog-after-reply",
-   "file": "/Users/isaac/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_es_control_dialog-after-reply.png",
+   "file": "/Users/user/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_es_control_dialog-after-reply.png",
    "window": {
     "id": 1903,
     "title": "Ir a la posici\u00f3n",
@@ -3837,7 +3837,7 @@
   {
    "kind": "capture",
    "tag": "942/es/control/dialog-after-survival",
-   "file": "/Users/isaac/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_es_control_dialog-after-survival.png",
+   "file": "/Users/user/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_es_control_dialog-after-survival.png",
    "window": {
     "id": 1903,
     "title": "Ir a la posici\u00f3n",
@@ -3871,8 +3871,8 @@
     125
    ],
    "subject": "the Logic window the window server listed with a measured Go To Position title after the control binary's reply",
-   "before": "/Users/isaac/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_es_control_dialog-after-reply.png",
-   "after": "/Users/isaac/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_es_control_dialog-after-survival.png",
+   "before": "/Users/user/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_es_control_dialog-after-reply.png",
+   "after": "/Users/user/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_es_control_dialog-after-survival.png",
    "expected": "region does not change \u2014 the control sends no Escape after the reply, so the Go To Position dialog the harness opened during the hold stays as it was",
    "observed": "before 54af7cc48c8987e4 after 54af7cc48c8987e4 changed=False",
    "passed": true
@@ -5267,7 +5267,7 @@
   {
    "kind": "capture",
    "tag": "942/fr/control/dialog-after-reply",
-   "file": "/Users/isaac/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_fr_control_dialog-after-reply.png",
+   "file": "/Users/user/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_fr_control_dialog-after-reply.png",
    "window": {
     "id": 1936,
     "title": "Aller \u00e0 la position",
@@ -5294,7 +5294,7 @@
   {
    "kind": "capture",
    "tag": "942/fr/control/dialog-after-survival",
-   "file": "/Users/isaac/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_fr_control_dialog-after-survival.png",
+   "file": "/Users/user/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_fr_control_dialog-after-survival.png",
    "window": {
     "id": 1936,
     "title": "Aller \u00e0 la position",
@@ -5328,8 +5328,8 @@
     125
    ],
    "subject": "the Logic window the window server listed with a measured Go To Position title after the control binary's reply",
-   "before": "/Users/isaac/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_fr_control_dialog-after-reply.png",
-   "after": "/Users/isaac/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_fr_control_dialog-after-survival.png",
+   "before": "/Users/user/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_fr_control_dialog-after-reply.png",
+   "after": "/Users/user/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_fr_control_dialog-after-survival.png",
    "expected": "region does not change \u2014 the control sends no Escape after the reply, so the Go To Position dialog the harness opened during the hold stays as it was",
    "observed": "before 79fad28baaaf09ad after 79fad28baaaf09ad changed=False",
    "passed": true
@@ -6724,7 +6724,7 @@
   {
    "kind": "capture",
    "tag": "942/it/control/dialog-after-reply",
-   "file": "/Users/isaac/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_it_control_dialog-after-reply.png",
+   "file": "/Users/user/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_it_control_dialog-after-reply.png",
    "window": {
     "id": 1975,
     "title": "Vai a posizione",
@@ -6751,7 +6751,7 @@
   {
    "kind": "capture",
    "tag": "942/it/control/dialog-after-survival",
-   "file": "/Users/isaac/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_it_control_dialog-after-survival.png",
+   "file": "/Users/user/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_it_control_dialog-after-survival.png",
    "window": {
     "id": 1975,
     "title": "Vai a posizione",
@@ -6785,8 +6785,8 @@
     125
    ],
    "subject": "the Logic window the window server listed with a measured Go To Position title after the control binary's reply",
-   "before": "/Users/isaac/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_it_control_dialog-after-reply.png",
-   "after": "/Users/isaac/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_it_control_dialog-after-survival.png",
+   "before": "/Users/user/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_it_control_dialog-after-reply.png",
+   "after": "/Users/user/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_it_control_dialog-after-survival.png",
    "expected": "region does not change \u2014 the control sends no Escape after the reply, so the Go To Position dialog the harness opened during the hold stays as it was",
    "observed": "before c33271b01f992d5f after c33271b01f992d5f changed=False",
    "passed": true
@@ -8139,7 +8139,7 @@
   {
    "kind": "capture",
    "tag": "942/ja/control/dialog-after-reply",
-   "file": "/Users/isaac/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_ja_control_dialog-after-reply.png",
+   "file": "/Users/user/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_ja_control_dialog-after-reply.png",
    "window": {
     "id": 2008,
     "title": "\u4f4d\u7f6e\u306e\u79fb\u52d5",
@@ -8166,7 +8166,7 @@
   {
    "kind": "capture",
    "tag": "942/ja/control/dialog-after-survival",
-   "file": "/Users/isaac/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_ja_control_dialog-after-survival.png",
+   "file": "/Users/user/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_ja_control_dialog-after-survival.png",
    "window": {
     "id": 2008,
     "title": "\u4f4d\u7f6e\u306e\u79fb\u52d5",
@@ -8200,8 +8200,8 @@
     125
    ],
    "subject": "the Logic window the window server listed with a measured Go To Position title after the control binary's reply",
-   "before": "/Users/isaac/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_ja_control_dialog-after-reply.png",
-   "after": "/Users/isaac/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_ja_control_dialog-after-survival.png",
+   "before": "/Users/user/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_ja_control_dialog-after-reply.png",
+   "after": "/Users/user/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_ja_control_dialog-after-survival.png",
    "expected": "region does not change \u2014 the control sends no Escape after the reply, so the Go To Position dialog the harness opened during the hold stays as it was",
    "observed": "before 128f59c40f1e0183 after 128f59c40f1e0183 changed=False",
    "passed": true
@@ -9638,7 +9638,7 @@
   {
    "kind": "capture",
    "tag": "942/ko/control/dialog-after-reply",
-   "file": "/Users/isaac/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_ko_control_dialog-after-reply.png",
+   "file": "/Users/user/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_ko_control_dialog-after-reply.png",
    "window": {
     "id": 2041,
     "title": "\uc704\uce58\ub85c \uc774\ub3d9",
@@ -9665,7 +9665,7 @@
   {
    "kind": "capture",
    "tag": "942/ko/control/dialog-after-survival",
-   "file": "/Users/isaac/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_ko_control_dialog-after-survival.png",
+   "file": "/Users/user/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_ko_control_dialog-after-survival.png",
    "window": {
     "id": 2041,
     "title": "\uc704\uce58\ub85c \uc774\ub3d9",
@@ -9699,8 +9699,8 @@
     125
    ],
    "subject": "the Logic window the window server listed with a measured Go To Position title after the control binary's reply",
-   "before": "/Users/isaac/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_ko_control_dialog-after-reply.png",
-   "after": "/Users/isaac/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_ko_control_dialog-after-survival.png",
+   "before": "/Users/user/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_ko_control_dialog-after-reply.png",
+   "after": "/Users/user/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_ko_control_dialog-after-survival.png",
    "expected": "region does not change \u2014 the control sends no Escape after the reply, so the Go To Position dialog the harness opened during the hold stays as it was",
    "observed": "before f372d60ccb8d9f42 after f372d60ccb8d9f42 changed=False",
    "passed": true
@@ -11032,7 +11032,7 @@
   {
    "kind": "capture",
    "tag": "942/pt/control/dialog-after-reply",
-   "file": "/Users/isaac/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_pt_control_dialog-after-reply.png",
+   "file": "/Users/user/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_pt_control_dialog-after-reply.png",
    "window": {
     "id": 2074,
     "title": "Ir para a posi\u00e7\u00e3o",
@@ -11059,7 +11059,7 @@
   {
    "kind": "capture",
    "tag": "942/pt/control/dialog-after-survival",
-   "file": "/Users/isaac/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_pt_control_dialog-after-survival.png",
+   "file": "/Users/user/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_pt_control_dialog-after-survival.png",
    "window": {
     "id": 2074,
     "title": "Ir para a posi\u00e7\u00e3o",
@@ -11093,8 +11093,8 @@
     125
    ],
    "subject": "the Logic window the window server listed with a measured Go To Position title after the control binary's reply",
-   "before": "/Users/isaac/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_pt_control_dialog-after-reply.png",
-   "after": "/Users/isaac/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_pt_control_dialog-after-survival.png",
+   "before": "/Users/user/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_pt_control_dialog-after-reply.png",
+   "after": "/Users/user/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_pt_control_dialog-after-survival.png",
    "expected": "region does not change \u2014 the control sends no Escape after the reply, so the Go To Position dialog the harness opened during the hold stays as it was",
    "observed": "before ac41d1070404d4f7 after ac41d1070404d4f7 changed=False",
    "passed": true
@@ -12531,7 +12531,7 @@
   {
    "kind": "capture",
    "tag": "942/zh_CN/control/dialog-after-reply",
-   "file": "/Users/isaac/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_zh_CN_control_dialog-after-reply.png",
+   "file": "/Users/user/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_zh_CN_control_dialog-after-reply.png",
    "window": {
     "id": 2107,
     "title": "\u524d\u5f80\u4f4d\u7f6e",
@@ -12558,7 +12558,7 @@
   {
    "kind": "capture",
    "tag": "942/zh_CN/control/dialog-after-survival",
-   "file": "/Users/isaac/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_zh_CN_control_dialog-after-survival.png",
+   "file": "/Users/user/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_zh_CN_control_dialog-after-survival.png",
    "window": {
     "id": 2107,
     "title": "\u524d\u5f80\u4f4d\u7f6e",
@@ -12592,8 +12592,8 @@
     125
    ],
    "subject": "the Logic window the window server listed with a measured Go To Position title after the control binary's reply",
-   "before": "/Users/isaac/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_zh_CN_control_dialog-after-reply.png",
-   "after": "/Users/isaac/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_zh_CN_control_dialog-after-survival.png",
+   "before": "/Users/user/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_zh_CN_control_dialog-after-reply.png",
+   "after": "/Users/user/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_zh_CN_control_dialog-after-survival.png",
    "expected": "region does not change \u2014 the control sends no Escape after the reply, so the Go To Position dialog the harness opened during the hold stays as it was",
    "observed": "before 6848bd34bb78afd8 after 6848bd34bb78afd8 changed=False",
    "passed": true
@@ -13946,7 +13946,7 @@
   {
    "kind": "capture",
    "tag": "942/zh_TW/control/dialog-after-reply",
-   "file": "/Users/isaac/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_zh_TW_control_dialog-after-reply.png",
+   "file": "/Users/user/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_zh_TW_control_dialog-after-reply.png",
    "window": {
     "id": 2140,
     "title": "\u524d\u5f80\u4f4d\u7f6e",
@@ -13973,7 +13973,7 @@
   {
    "kind": "capture",
    "tag": "942/zh_TW/control/dialog-after-survival",
-   "file": "/Users/isaac/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_zh_TW_control_dialog-after-survival.png",
+   "file": "/Users/user/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_zh_TW_control_dialog-after-survival.png",
    "window": {
     "id": 2140,
     "title": "\u524d\u5f80\u4f4d\u7f6e",
@@ -14007,8 +14007,8 @@
     125
    ],
    "subject": "the Logic window the window server listed with a measured Go To Position title after the control binary's reply",
-   "before": "/Users/isaac/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_zh_TW_control_dialog-after-reply.png",
-   "after": "/Users/isaac/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_zh_TW_control_dialog-after-survival.png",
+   "before": "/Users/user/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_zh_TW_control_dialog-after-reply.png",
+   "after": "/Users/user/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__942_zh_TW_control_dialog-after-survival.png",
    "expected": "region does not change \u2014 the control sends no Escape after the reply, so the Go To Position dialog the harness opened during the hold stays as it was",
    "observed": "before d48daf9c85962fb8 after d48daf9c85962fb8 changed=False",
    "passed": true
@@ -14548,7 +14548,7 @@
   },
   {
    "kind": "recording",
-   "file": "/Users/isaac/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__run.mov",
+   "file": "/Users/user/lpm-evidence/942/live-a7913248-all/a7913248ceaea139bd135ce2a62db288f00896bc/live_942_post_leaf_settlement_in_every_locale__run.mov",
    "exists": true,
    "bytes": 849681327
   },

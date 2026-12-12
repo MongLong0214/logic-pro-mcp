@@ -174,7 +174,70 @@ def refusal_problems(module):
     return problems
 
 
+class AbsentCanon(UnconfirmedCanon):
+    """A canon that ships none of the strings, so every one is filed as absent."""
+
+    @staticmethod
+    def presence(_source, _locale, _text):
+        return UnconfirmedCanon.ABSENT
+
+
+#: What a live capture reads off this machine rather than Logic, and must never reach a published file.
+MACHINE_STATE = ("Jane 로그아웃…", "Move to ACME Display 27", "private-song", "SecretApp", "/Users/jane",
+                 "draft-mix")
+
+
+def published_leaks(module):
+    """File a census carrying this machine's state through `module.main`; return what reached the files."""
+    apple, window = "AXMenuBar/AXMenuBarItem[Apple]", "AXMenuBar/AXMenuBarItem[윈도우]/AXMenu/AXMenuItem"
+    recent = "AXMenuBar/AXMenuBarItem[파일]/AXMenu/AXMenuItem[최근 사용]"
+
+    def item(path, title, identifier=None, surface="arrange.menus", role="AXMenuItem", **more):
+        return {"surface": surface, "path": f"{path}[{title}]" if title else path, "role": role,
+                "title": title, "identifier": identifier, **more}
+
+    rows = [item("AXMenuBar/AXMenuBarItem", "Apple", role="AXMenuBarItem"),
+            item(f"{apple}/AXMenu/AXMenuItem", "Jane 로그아웃…", "_logOutRequested:"),
+            item(f"{apple}/AXMenu/AXMenuItem[최근 사용 항목]/AXMenu/AXMenuItem", "Finder에서 ‘SecretApp’ 보기",
+                 "_recentItemRequested:"),
+            item(window, "Move to ACME Display 27", "_moveToDisplay:"),
+            item(window, "draft-mix - 트랙", "makeKeyAndOrderFront:"),
+            item("AXMenuBar/AXMenuBarItem[파일]/AXMenu/AXMenuItem", "최근 사용"),
+            item(f"{recent}/AXMenu/AXMenuItem", "private-song", "_openRecentDocument:"),
+            item(f"{recent}/AXMenu/AXMenuItem", "메뉴 지우기", "clearRecentDocuments:"),
+            item("AXWindow[fixture - 트랙]/AXGroup", None, surface="arrange.window", role="AXGroup",
+                 value="file:///Users/jane/Music/fixture.logicx/")]
+    repo = repo_with_swift()
+    path = repo / "census.json"
+    doc = census_doc(rows=rows)
+    module._EVIDENCE.retain_live_menu(repo, doc)
+    path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    import contextlib
+    import io
+    with contextlib.redirect_stdout(io.StringIO()):
+        rc = module.main(str(path), str(repo), True, canon=AbsentCanon)
+    written = "".join(p.read_text(encoding="utf-8") for p in (repo / "docs/observations").rglob("*.json*"))
+    kept = rc == 0 and "메뉴 지우기" in written and "/Users/user/Music/" in written
+    return [s for s in MACHINE_STATE if s in written] + ([] if kept else [f"exit {rc}, or Logic's own rows were lost"])
+
+
 def main():
+    # ---- a published census carries Logic, never this machine ------------------------------------
+    leaks = published_leaks(records_mod)
+    case("the account, a display, an Open Recent entry, an app in Finder, an open window and a home path "
+         "never reach the filed evidence or records", leaks == [], leaks)
+    from unittest.mock import patch
+    with patch.object(records_mod._EVIDENCE, "publishable", side_effect=lambda doc: doc):
+        leaked = published_leaks(records_mod)
+        case("MUTANT: bypassing the publication projection exposes machine state",
+             all(value in leaked for value in MACHINE_STATE), leaked)
+    evidence_mod = load(HERE / "census_evidence.py", "census_evidence_for_census_test")
+    stepped = evidence_mod.publishable({"census": [
+        {"step": "open", "path": "AXWindow/AXMenuItem[a]", "identifier": "_openRecentDocument:"},
+        {"step": "open", "path": "AXWindow/AXMenuItem[b]"}], "steps": [{"id": "open", "rows": 2}]})
+    case("a dropped row leaves its navigation step's count matching the evidence",
+         stepped["steps"] == [{"id": "open", "rows": 1}] and len(stepped["census"]) == 1, stepped)
+
     # ---- the census is READ-ONLY: no path to Logic but the probe, and the probe only reads ---------
     tree = ast.parse(CENSUS_PY.read_text(encoding="utf-8"))
     tree.body = [n for n in tree.body if not (isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant))]

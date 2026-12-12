@@ -46,32 +46,32 @@
      "name": "손쉬운 사용 접근 권한"
     },
     {
-     "owner": "Cua Driver",
+     "owner": "Other App",
      "pid": 19918,
      "id": 1762,
      "layer": 0,
      "name": ""
     },
     {
-     "owner": "iTerm2",
+     "owner": "Other App",
      "pid": 645,
      "id": 1609,
      "layer": 0,
-     "name": "isaac@Isaacui-Macmini:~"
+     "name": "terminal session"
     },
     {
-     "owner": "iTerm2",
+     "owner": "Other App",
      "pid": 645,
      "id": 86,
      "layer": 0,
-     "name": "✳ Agent-control-plane PR 3개, 이슈 7개 완벽 해결"
+     "name": "terminal session"
     },
     {
-     "owner": "Google Chrome",
+     "owner": "Other App",
      "pid": 628,
      "id": 293,
      "layer": 0,
-     "name": "Jev Gate · 실행 관측"
+     "name": "browser window"
     }
    ]
   },
@@ -127,25 +127,25 @@
      "name": "손쉬운 사용 접근 권한"
     },
     {
-     "owner": "Cua Driver",
+     "owner": "Other App",
      "pid": 19918,
      "id": 1762,
      "layer": 0,
      "name": ""
     },
     {
-     "owner": "iTerm2",
+     "owner": "Other App",
      "pid": 645,
      "id": 1609,
      "layer": 0,
-     "name": "isaac@Isaacui-Macmini:~"
+     "name": "terminal session"
     },
     {
-     "owner": "iTerm2",
+     "owner": "Other App",
      "pid": 645,
      "id": 86,
      "layer": 0,
-     "name": "✳ Agent-control-plane PR 3개, 이슈 7개 완벽 해결"
+     "name": "terminal session"
     }
    ]
   },
@@ -201,25 +201,25 @@
      "name": "손쉬운 사용 접근 권한"
     },
     {
-     "owner": "Cua Driver",
+     "owner": "Other App",
      "pid": 19918,
      "id": 1762,
      "layer": 0,
      "name": ""
     },
     {
-     "owner": "iTerm2",
+     "owner": "Other App",
      "pid": 645,
      "id": 1609,
      "layer": 0,
-     "name": "isaac@Isaacui-Macmini:~"
+     "name": "terminal session"
     },
     {
-     "owner": "iTerm2",
+     "owner": "Other App",
      "pid": 645,
      "id": 86,
      "layer": 0,
-     "name": "✳ Agent-control-plane PR 3개, 이슈 7개 완벽 해결"
+     "name": "terminal session"
     }
    ]
   },
@@ -236,7 +236,7 @@
     "pid": 665,
     "id": 3389,
     "layer": 0,
-    "name": "Isaac의 Mac mini"
+    "name": "Computer"
    },
    "rows": [
     {
@@ -251,7 +251,7 @@
      "pid": 665,
      "id": 3389,
      "layer": 0,
-     "name": "Isaac의 Mac mini"
+     "name": "Computer"
     },
     {
      "owner": "Logic Pro",
@@ -282,18 +282,18 @@
      "name": "손쉬운 사용 접근 권한"
     },
     {
-     "owner": "Cua Driver",
+     "owner": "Other App",
      "pid": 19918,
      "id": 1762,
      "layer": 0,
      "name": ""
     },
     {
-     "owner": "iTerm2",
+     "owner": "Other App",
      "pid": 645,
      "id": 1609,
      "layer": 0,
-     "name": "isaac@Isaacui-Macmini:~"
+     "name": "terminal session"
     }
    ]
   },
@@ -349,25 +349,25 @@
      "name": "손쉬운 사용 접근 권한"
     },
     {
-     "owner": "Cua Driver",
+     "owner": "Other App",
      "pid": 19918,
      "id": 1762,
      "layer": 0,
      "name": ""
     },
     {
-     "owner": "iTerm2",
+     "owner": "Other App",
      "pid": 645,
      "id": 1609,
      "layer": 0,
-     "name": "isaac@Isaacui-Macmini:~"
+     "name": "terminal session"
     },
     {
-     "owner": "iTerm2",
+     "owner": "Other App",
      "pid": 645,
      "id": 86,
      "layer": 0,
-     "name": "✳ Agent-control-plane PR 3개, 이슈 7개 완벽 해결"
+     "name": "terminal session"
     }
    ]
   },
@@ -423,25 +423,25 @@
      "name": "손쉬운 사용 접근 권한"
     },
     {
-     "owner": "Cua Driver",
+     "owner": "Other App",
      "pid": 19918,
      "id": 1762,
      "layer": 0,
      "name": ""
     },
     {
-     "owner": "iTerm2",
+     "owner": "Other App",
      "pid": 645,
      "id": 1609,
      "layer": 0,
-     "name": "isaac@Isaacui-Macmini:~"
+     "name": "terminal session"
     },
     {
-     "owner": "iTerm2",
+     "owner": "Other App",
      "pid": 645,
      "id": 86,
      "layer": 0,
-     "name": "✳ Agent-control-plane PR 3개, 이슈 7개 완벽 해결"
+     "name": "terminal session"
     }
    ]
   },
@@ -490,32 +490,32 @@
      "name": "손쉬운 사용 접근 권한"
     },
     {
-     "owner": "Cua Driver",
+     "owner": "Other App",
      "pid": 19918,
      "id": 1762,
      "layer": 0,
      "name": ""
     },
     {
-     "owner": "iTerm2",
+     "owner": "Other App",
      "pid": 645,
      "id": 1609,
      "layer": 0,
-     "name": "isaac@Isaacui-Macmini:~"
+     "name": "terminal session"
     },
     {
-     "owner": "iTerm2",
+     "owner": "Other App",
      "pid": 645,
      "id": 86,
      "layer": 0,
-     "name": "✳ Agent-control-plane PR 3개, 이슈 7개 완벽 해결"
+     "name": "terminal session"
     },
     {
-     "owner": "Google Chrome",
+     "owner": "Other App",
      "pid": 628,
      "id": 293,
      "layer": 0,
-     "name": "Jev Gate · 실행 관측"
+     "name": "browser window"
     }
    ]
   }

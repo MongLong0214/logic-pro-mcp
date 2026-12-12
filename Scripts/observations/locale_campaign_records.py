@@ -484,6 +484,9 @@ def main(census_path, repo, write, date=None, canon=None):
     kind = census.get("kind") or "navigation-free"
     ev_rel = f"evidence/{date}-{locale}-{kind}.census.jsonl"
 
+    # Validate the original receipt first. Preview, summaries and evidence all
+    # use the same projection the trusted probes registered.
+    census = _EVIDENCE.publishable(census)
     buckets, unclassified, frame = group_rows(census)
 
     canon = canon or _load_canon()

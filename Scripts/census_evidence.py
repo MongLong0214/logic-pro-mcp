@@ -17,7 +17,8 @@ single row, or the header, changes `record_sha256` and every reading resting on 
 
     load(path)             a census document {"host", "menu_bar", "kind", "census": [rows]} from a `.jsonl`
                            or a legacy `.json` evidence file; ValueError when the file is not one
-    dumps(doc)             the JSONL text of a census document
+    publishable(doc)       the census without the rows that describe this machine instead of Logic
+    dumps(doc)             the JSONL text of the publishable census document
     EXTENSIONS             the suffixes that name census evidence
 """
 import datetime
@@ -34,9 +35,51 @@ from unicodedata import normalize
 FORMAT = "census-jsonl/1"
 EXTENSIONS = (".census.jsonl", ".census.json")
 
+# --------------------------------------------------------------------------------------------------
+# PUBLISHING: a census is committed to a public repository, so it carries Logic and not this machine
+# --------------------------------------------------------------------------------------------------
+#: The Apple menu is macOS's, in the system language: the account name, recent applications, documents
+#: and servers, and the App Store's update count. None of it is a Logic label (`locale-align.py`).
+SYSTEM_MENU = "AXMenuBar/AXMenuBarItem[Apple]"
+#: Items AppKit fills from this machine's state: recent documents and items with their Finder entries,
+#: a display's model name, the account name, the Window menu's list of open windows and documents.
+#: Dropped with everything under them.
+MACHINE_STATE_IDENTIFIERS = frozenset({
+    "_openRecentDocument:", "_recentItemRequested:", "_moveToDisplay:", "_logOutRequested:",
+    "_logOutNowRequested:", "makeKeyAndOrderFront:"})
+#: An absolute path under a home directory names the account; the rest of the path is kept.
+HOME = re.compile(r"/Users/[^/\s\"'\[\]]+")
+HOME_PLACEHOLDER = "/Users/user"
+
+
+def publishable(doc):
+    """`doc` without the Apple menu and the machine-state items, home paths neutralised.
+
+    A navigation step's `rows` count drops with its rows, so the report still matches the evidence."""
+    # Evidence discovery can also encounter a handwritten JSON document.
+    # Treat it like any other non-census input before projecting rows.
+    if (not isinstance(doc, dict) or not isinstance(doc.get("census"), list)
+            or any(not isinstance(row, dict) for row in doc["census"])):
+        raise ValueError("expected a census row list")
+    kept, cut, dropped = [], {}, [SYSTEM_MENU]
+    for row in doc["census"]:
+        path = row.get("path") or ""
+        if (path == SYSTEM_MENU or row.get("identifier") in MACHINE_STATE_IDENTIFIERS
+                or any(path.startswith(prefix + "/") for prefix in dropped)):
+            dropped.append(path)
+            if "step" in row:
+                cut[row["step"]] = cut.get(row["step"], 0) + 1
+            continue
+        kept.append({k: HOME.sub(HOME_PLACEHOLDER, v) if isinstance(v, str) else v for k, v in row.items()})
+    out = dict(doc, census=kept)
+    if cut:
+        out["steps"] = [dict(s, rows=s["rows"] - cut[s["id"]]) if s.get("id") in cut else s for s in doc["steps"]]
+    return out
+
 
 def dumps(doc):
-    """The census document as JSONL text: header line, then one line per row, trailing newline."""
+    """The publishable census document as JSONL text: header line, then one line per row, trailing newline."""
+    doc = publishable(doc)
     rows = doc["census"]
     header = {"format": FORMAT, "host": doc["host"], "kind": doc.get("kind") or "navigation-free",
               "menu_bar": doc.get("menu_bar") or [], "rows": len(rows)}
@@ -174,11 +217,13 @@ def measured_menu_path(strategy, census, labels):
 
 def resolve(strategy, census, labels, menu_titles=None):
     """`(path, why)`: the unique menu path a strategy names in this census, else None and the reason."""
+    # Only select commands from the same projection that may supply labels.
+    # open_spec still checks shortcut uniqueness against all available rows.
+    census = publishable(census)
     if strategy.get("under") == "bounceMenuItem":
         return measured_menu_path(strategy, census, labels)
     rows = [r for r in menu_rows(census)
-            if r.get("identifier") not in ("makeKeyAndOrderFront:", "_openRecentDocument:")
-            and ("identifier" not in strategy or r.get("identifier") == strategy["identifier"])]
+            if "identifier" not in strategy or r.get("identifier") == strategy["identifier"]]
     if "identifier" in strategy and "label" not in strategy:
         hits = [r["path"] for r in rows]
     elif "label" in strategy:
@@ -473,6 +518,10 @@ def _retain(path, text):
 
 
 def _digest(doc):
+    # dumps projects away machine state. Never let a replay acquire the same
+    # receipt by inserting extra private rows that serialization would omit.
+    if publishable(doc) != doc:
+        raise ValueError("unexpected machine state in a retained census")
     return hashlib.sha256(dumps(doc).encode("utf-8")).hexdigest()
 
 
@@ -498,6 +547,8 @@ def _check_stamp(doc, measured):
 
 def retain_live_menu(repo, doc):
     """Called only after the Swift image check and observed menu language agree."""
+    verify_menu_source(doc)
+    doc.update(publishable(doc))
     verify_menu_source(doc)
     folder = _receipt_dir(repo, doc["host"])
     _retain(folder / "launch", json.dumps(doc["host"], sort_keys=True))
@@ -529,6 +580,7 @@ def retain_live_navigation(repo, doc, menu, labels):
     if doc.get("kind") != "navigation" or menu["host"] != doc["host"]:
         raise ValueError("navigation does not belong to the verified menu")
     retained_menu(repo, menu)
+    doc.update(publishable(doc))
     context = {"menu": _digest(menu), "projection": labels, "fixture": fixture_identity(), "at": _stamp(doc)}
     _retain(_receipt_dir(repo, doc["host"]) / (_digest(doc) + ".navigation"),
             json.dumps(context, sort_keys=True, separators=(",", ":")))

@@ -510,6 +510,15 @@ for dynamic in ("makeKeyAndOrderFront:", "_openRecentDocument:"):
             {"surface": "x", "identity": EXPECTED, "open": [strategy]},
             dict(CENSUS, census=[collision]), LABELS)[0])
 
+# A private container can also have ordinary-looking descendants. A
+# command must come from the same public tree as the labels used to find it.
+parent = dict(ROWS[0], identifier="_recentItemRequested:", title="Recent",
+              path="AXMenuBar/AXMenuBarItem[File]/AXMenu/AXMenuItem[Recent]")
+child = dict(ROWS[0], path=parent["path"] + "/AXMenu/AXMenuItem[" + ROWS[0]["title"] + "]")
+for rows in ([parent, child], [dict(ROWS[0], identifier="_recentItemRequested:")]):
+    case("a dynamic menu and its descendants cannot supply a command",
+         evidence.resolve({"label": "saveAsMenuItem"}, dict(CENSUS, census=rows), LABELS)[0] is None)
+
 # These are the menu leaves and identifying rows of the November 18 and 20
 # captures at 025150fd. A repeat campaign prunes those files before checks.
 # Only the key equivalent is simulated here: older captures did not include it.
@@ -583,6 +592,56 @@ def matches_archive(target, rows, shown, methods):
     with patch.dict(os.environ, LPM_LOCALE_FIXTURE="Different.logicx"):
         return evidence.matched_surface(target, rows, shown, methods, fixture=evidence.fixture_identity("QualFixtureR11"))
 
+
+# Private dynamic rows must not be learned from raw input or survive in any filed object.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    (root / ".git").mkdir()
+    (root / "docs/observations/evidence").mkdir(parents=True)
+    host = dict(app="Logic Pro", version="fixture", build="test", locale="ko-KR", process="vnode-v1:" + "9" * 64)
+    data = dict(kind="navigation-free", host=host, census=[dict(ROWS[0]),
+                dict(surface="arrange.window", role="AXWindow", path="AXWindow", identifier="fixture")])
+    for i, selector in enumerate(("_openRecentDocument:", "makeKeyAndOrderFront:")):
+        value = f"Private-document-{i}"
+        data["census"].append(dict(ROWS[0], identifier=selector, title=value,
+                                   path=f"AXMenuBar/AXMenuBarItem[File]/AXMenu/AXMenuItem[{value}]"))
+    path = root / "raw.json"
+    labels_path = root / "labels.json"
+    labels_path.write_text(json.dumps({"labels": {"demoMenuItem": dict(canonical=ROWS[0]["title"],
+        variants=["Private-document-0", "Private-document-1"], roles=["AXMenuItem"], match="exact")}}))
+    path.write_text(json.dumps(data))
+    proposer = load(OBS / "locale-propose.py", "menu_proposal")
+    def menu_values(path):
+        return [h["string"] for h in proposer.main(path, labels_path)[2]["demoMenuItem"]]
+    case("proposal excludes dynamic document entries before filing", menu_values(path) == [ROWS[0]["title"]])
+    # Regeneration examines every evidence reference, including handwritten
+    # JSON documents. Only a real census can supply a projected label.
+    regen = load(OBS / "locale-regenerate.py", "menu_regenerate")
+    note = root / "note.json"
+    for other in ({"window": {"title": "Private-document-0"}}, [], {"host": host, "census": None}):
+        note.write_text(json.dumps(other))
+        origin, projected = regen._evidence_census({"evidence": [note.name, path.name]}, temp)
+        case("regeneration skips non-census evidence and uses the public rows",
+             origin == str(path) and projected is not None and "Private-document-" not in json.dumps(projected))
+    evidence.retain_live_menu(root, data)
+    extra = dict(ROWS[0], title="Private-after-retention", identifier="_openRecentDocument:",
+                 path="AXMenuBar/AXMenuBarItem[File]/AXMenu/AXMenuItem[Private-after-retention]")
+    tampered = dict(data, census=data["census"] + [extra])
+    path.write_text(json.dumps(tampered))
+    with patch.object(records, "canon_blocks", return_value=({}, [], [])), patch("builtins.print"):
+        refused = records.main(path, root, True, canon=object())
+    case("replay rejects unmeasured rows even when publication would hide them",
+         refused == 1 and not list((root / "docs/observations").rglob("*.json*")))
+    path.write_text(json.dumps(data))
+    with patch.object(records, "canon_blocks", return_value=({}, [], [])), patch("builtins.print"):
+        filed = records.main(path, root, True, canon=object())
+    case("a menu with recent and open documents can be recorded safely", filed == 0)
+    files = list((root / "docs/observations").rglob("*.json*"))
+    case("dynamic document names stay out of both records and evidence",
+         len(files) == 2 and all("Private-document-" not in file.read_text() for file in files))
+    for file in files:
+        if file.suffix == ".jsonl":
+            case("the published menu alone yields the same safe proposals", menu_values(file) == [ROWS[0]["title"]])
 
 # A location named after an export setting must not become evidence, even after filing.
 proposer = load(OBS / "locale-propose.py", "panel_proposal")

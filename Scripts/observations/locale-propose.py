@@ -24,7 +24,7 @@ def _read_census(path):
                                                  "census_evidence.py"))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.load(path)
+    return module.publishable(module.load(path))
 
 
 ROLE_HINTS = [

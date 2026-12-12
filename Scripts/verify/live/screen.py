@@ -69,7 +69,9 @@ def read_screen_locked():
     if not isinstance(session, dict):
         return obs.unreadable("CGSessionCopyCurrentDictionary returned no dictionary",
                               raw=session)
-    return obs.readable(bool(session.get("CGSSessionScreenIsLocked", False)), session=session)
+    # The rest of the dictionary names the account, and the reading is published as evidence.
+    kept = {k: session[k] for k in ("CGSSessionScreenIsLocked", "kCGSSessionOnConsoleKey") if k in session}
+    return obs.readable(bool(session.get("CGSSessionScreenIsLocked", False)), session=kept)
 
 
 def read_windows():
