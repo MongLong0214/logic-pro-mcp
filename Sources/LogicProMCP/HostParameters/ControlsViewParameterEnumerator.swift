@@ -122,6 +122,8 @@ enum ControlsViewParameterEnumerator {
     static func enumerate(
         in editorWindow: AXUIElement,
         buildFingerprint: String,
+        expectedWindowTitle: String? = nil,
+        exactPluginName: String? = nil,
         runtime: AXHelpers.Runtime = .production
     ) -> Result? {
         let trimmedBuildFingerprint = buildFingerprint.trimmingCharacters(
@@ -130,8 +132,8 @@ enum ControlsViewParameterEnumerator {
         guard !trimmedBuildFingerprint.isEmpty,
               role(of: editorWindow, runtime: runtime) == (kAXWindowRole as String),
               let identityEvidence = identityEvidence(
-                  for: editorWindow,
-                  runtime: runtime
+                  for: editorWindow, expectedWindowTitle: expectedWindowTitle,
+                  exactPluginName: exactPluginName, runtime: runtime
               ),
               let table = controlsTable(in: editorWindow, runtime: runtime),
               let rows = rows(in: table, runtime: runtime),
@@ -696,6 +698,8 @@ enum ControlsViewParameterEnumerator {
 
     static func identityEvidence(
         for editorWindow: AXUIElement,
+        expectedWindowTitle: String?,
+        exactPluginName: String?,
         runtime: AXHelpers.Runtime
     ) -> IdentityEvidence? {
         // A missing, empty, malformed, or unreadable title cannot establish
@@ -707,7 +711,8 @@ enum ControlsViewParameterEnumerator {
             runtime: runtime
         )
         guard case .success(.some(let rawTitle)) = titleRead,
-              let windowTitle = rawTitle as? String, let trackLabel = trimmed(windowTitle) else {
+              let title = rawTitle as? String, let trackLabel = trimmed(title),
+              expectedWindowTitle.map({ title.utf8.elementsEqual($0.utf8) }) ?? true else {
             return nil
         }
         guard case .success(let children) = AXHelpers.childrenResult(
@@ -733,7 +738,7 @@ enum ControlsViewParameterEnumerator {
                   let value = rawValue as? String, trimmed(value) != nil else {
                 return nil
             }
-            staticTextValues.append(value)
+            staticTextValues.append(exactPluginName == nil ? value.trimmingCharacters(in: .whitespacesAndNewlines) : value)
         }
         // A view-menu label such as "보기:" is direct header text but not the
         // plug-in display name. It is recognized structurally by its trailing
@@ -742,7 +747,8 @@ enum ControlsViewParameterEnumerator {
             guard let label = trimmed(value) else { return false }
             return label != trackLabel && !label.hasSuffix(":")
         }
-        guard pluginCandidates.count == 1, let pluginName = pluginCandidates.first else {
+        guard pluginCandidates.count == 1, let pluginName = pluginCandidates.first,
+              exactPluginName.map({ pluginName.utf8.elementsEqual($0.utf8) }) ?? true else {
             return nil
         }
 
@@ -769,7 +775,7 @@ enum ControlsViewParameterEnumerator {
         return IdentityEvidence(
             pluginName: pluginName,
             pluginNameSource: .directWindowStaticText,
-            windowTitle: windowTitle,
+            windowTitle: expectedWindowTitle ?? trackLabel,
             directStaticTextValues: staticTextValues,
             observedWindowAXIdentifier: observedWindowAXIdentifier,
             // The measured AX fields are display/header evidence only. Do not

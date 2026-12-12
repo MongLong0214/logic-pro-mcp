@@ -182,7 +182,6 @@ enum ControlsViewBooleanParameterWriter {
         case viewSwitcherAmbiguous
         case unmeasuredLocale
         case entryViewNotConfirmed
-        case viewSwitchNotAllowed
         case viewEvidenceReadFailed(ViewEvidenceReadFailure)
         case viewMenuDidNotAppearBeforeDeadline
         case viewMenuReadFailed(AXHelpers.AXStatusError)
@@ -201,8 +200,6 @@ enum ControlsViewBooleanParameterWriter {
                 return "more than one AXMenuButton matched the measured View AXDescription"
             case .unmeasuredLocale:
                 return "the plugin-window View AXDescription is not measured for this locale; no view name was guessed"
-            case .viewSwitchNotAllowed:
-                return "the read requires the existing Controls view and cannot switch views"
             case .entryViewNotConfirmed:
                 return "the bound plugin window exposed neither a described native-editor AXSlider, an absent AXTable, nor one Controls-view AXTable with a label-and-sibling-control row; its entry view was not confirmed"
             case let .viewEvidenceReadFailed(error):
@@ -257,8 +254,6 @@ enum ControlsViewBooleanParameterWriter {
                 return ["plugin_view_switch_phase": "switcher_ambiguous"]
             case .unmeasuredLocale:
                 return ["plugin_view_switch_phase": "switcher_locale_unmeasured"]
-            case .viewSwitchNotAllowed:
-                return ["plugin_view_switch_phase": "existing_controls_required"]
             case .entryViewNotConfirmed:
                 return ["plugin_view_switch_phase": "entry_view_not_confirmed"]
             case let .viewEvidenceReadFailed(error):
@@ -468,7 +463,6 @@ enum ControlsViewBooleanParameterWriter {
     static func prepareView(
         _ targetView: PluginWindowView,
         in window: AXUIElement,
-        allowViewSwitch: Bool = true,
         menuAppearanceTimeout: TimeInterval = viewMenuAppearanceTimeout,
         confirmationTimeout: TimeInterval = viewConfirmationTimeout,
         windowRefresher: (() -> AXUIElement?)? = nil,
@@ -538,9 +532,6 @@ enum ControlsViewBooleanParameterWriter {
             ))
         }
 
-        guard allowViewSwitch else {
-            return .refused(.viewSwitchNotAllowed, restoration: nil)
-        }
         switch switchView(
             to: targetView,
             in: window,
