@@ -38,6 +38,36 @@ struct TempoMapAXTests {
         }
     }
 
+    @Test("a segmented tempo uses a freshly resolved units slider for each direction")
+    func segmentedTempoRoundTrip() {
+        let fixture = TempoListFixture(tempo: 120, peerTempo: 115, segments: Array(0...6))
+        for (start, target) in [(120.0, 119.0), (119.0, 120.0)] {
+            let outcome = TempoMapAX.setExistingTempo(
+                at: 0, to: target, in: fixture.window, localeIdentifier: "ko-KR", runtime: fixture.runtime()
+            )
+            #expect(outcome == .converged(initial: start, observed: target, writes: 1))
+        }
+        #expect(fixture.writeElementIDs.isEmpty)
+        #expect(fixture.unitActions == [kAXDecrementAction as String, kAXIncrementAction as String])
+        #expect(fixture.currentTempo == 120)
+    }
+
+    @Test("missing, duplicated and reordered slider descriptions refuse before any control action")
+    func malformedSegmentsDoNotFallBackToGroupWrites() throws {
+        for segments in [Array(0...5), [0, 1, 2, 2, 4, 5, 6], [0, 1, 3, 2, 4, 5, 6]] {
+            let fixture = TempoListFixture(tempo: 120, segments: segments)
+            let outcome = TempoMapAX.setExistingTempo(
+                at: 0, to: 119, in: fixture.window, localeIdentifier: "ko-KR", runtime: fixture.runtime()
+            )
+            let refused = try #require(refusal(from: outcome))
+            #expect(refused.failure == .tempoControlUnavailable)
+            #expect(refused.forward.attempts == 0)
+            #expect(fixture.writeElementIDs.isEmpty)
+            #expect(fixture.unitActions.isEmpty)
+            #expect(fixture.currentTempo == 120)
+        }
+    }
+
     @Test("one-BPM writes converge and report the actual number of writes")
     func writeConvergesInDistanceDerivedSteps() {
         let fixture = TempoListFixture(tempo: 118, steps: [.toward, .toward])
@@ -781,6 +811,31 @@ struct TempoMapAXTests {
         }
     }
 
+    @Test("equal event counts cannot hide a changed BPM between passes")
+    func equalCountContentDriftRefuses() {
+        let fixture = TempoListFixture(tempo: 118, targetDriftPhase: .betweenInitialPasses)
+        #expect(throws: TempoMapAX.ReadRefusal.eventContentChanged) {
+            _ = try TempoMapAX.read(in: fixture.window, localeIdentifier: "ko-KR", runtime: fixture.runtime())
+        }
+        #expect(fixture.currentTempo == 119)
+    }
+
+    @Test("a changing initial list cannot supply a baseline for a write or rollback")
+    func equalCountContentDriftPreventsWrite() throws {
+        let fixture = TempoListFixture(tempo: 118, steps: [.toward], targetDriftPhase: .betweenInitialPasses)
+        let outcome = TempoMapAX.setExistingTempo(
+            at: 0, to: 120, in: fixture.window, localeIdentifier: "ko-KR", runtime: fixture.runtime()
+        )
+        let refused = try #require(refusal(from: outcome))
+        #expect(refused.failure == .readFailed(.eventContentChanged))
+        #expect(refused.forward.attempts == 0)
+        #expect(refused.forward.acceptedWrites == 0)
+        #expect(refused.forward.finalObserved == nil)
+        #expect(refused.rollback == .notNeeded(writes: 0, finalObserved: nil))
+        #expect(fixture.currentTempo == 119)
+        #expect(fixture.writeElementIDs.isEmpty)
+    }
+
     @Test("two agreeing but changing row/count witnesses refuse as unstable")
     func changingWitnessPairRefuses() {
         let fixture = TempoListFixture(
@@ -1181,6 +1236,7 @@ private final class TempoListFixture: @unchecked Sendable {
     }
 
     enum TargetDriftPhase {
+        case betweenInitialPasses
         case beforeFirstFreshWrite
         case beforeSecondFreshWrite
         case firstSettleAfterFirstAcceptedWrite
@@ -1203,6 +1259,9 @@ private final class TempoListFixture: @unchecked Sendable {
     private var steps: [Step]
     private var stepIndex = 0
     private var generation = 0
+    private let segments: [Int]
+    private var unitsSlider: AXUIElement?
+    private(set) var unitActions: [String] = []
     private var activeTempoGroup: AXUIElement?
     private var activeTempoCell: AXUIElement?
     private var activeRow: AXUIElement?
@@ -1265,8 +1324,10 @@ private final class TempoListFixture: @unchecked Sendable {
         peerTempo: Double? = nil,
         peerDriftPhase: PeerDriftPhase? = nil,
         targetDriftPhase: TargetDriftPhase? = nil,
-        cancelAfterAcceptedWriteCount: Int? = nil
+        cancelAfterAcceptedWriteCount: Int? = nil,
+        segments: [Int] = []
     ) {
+        self.segments = segments
         self.currentTempo = tempo
         self.steps = steps
         self.axRowsReadFailures = axRowsReadFailures
@@ -1461,7 +1522,17 @@ private final class TempoListFixture: @unchecked Sendable {
                 }
                 return true
             },
-            performActionHandler: nil
+            performActionHandler: { [self] element, action in
+                unitActions.append(action)
+                guard let unitsSlider, CFEqual(element, unitsSlider),
+                      action == kAXIncrementAction as String || action == kAXDecrementAction as String
+                else { return false }
+                currentTempo += action == kAXIncrementAction as String ? 1 : -1
+                acceptedWriteCount += 1
+                inventoryPassesSinceLastAcceptedWrite = 0
+                scheduleCurrentRowRender()
+                return true
+            }
         )
     }
 
@@ -1490,6 +1561,14 @@ private final class TempoListFixture: @unchecked Sendable {
         builder.setAttribute(tempoGroup, kAXDescriptionAttribute as String, String(format: "%.4f", currentTempo))
         builder.setAttribute(smpteGroup, kAXDescriptionAttribute as String, "01:00:00:00.00")
         builder.setChildren(positionCell, [positionGroup])
+        let controls = segments.enumerated().map { offset, segment in
+            let slider = builder.element(901_000 + generation * 10 + offset)
+            builder.setRole(slider, kAXSliderRole as String)
+            builder.setAttribute(slider, kAXDescriptionAttribute as String, "Segment \(segment)")
+            return slider
+        }
+        unitsSlider = controls.indices.contains(3) ? controls[3] : nil
+        builder.setChildren(tempoGroup, controls)
         builder.setChildren(tempoCell, [tempoGroup])
         builder.setChildren(smpteCell, [smpteGroup])
         builder.setChildren(row, [positionCell, tempoCell, smpteCell])
@@ -1639,6 +1718,8 @@ private final class TempoListFixture: @unchecked Sendable {
 
         let shouldDrift: Bool
         switch targetDriftPhase {
+        case .betweenInitialPasses:
+            shouldDrift = acceptedWriteCount == 0 && inventoryPassesObserved == 1
         case .beforeFirstFreshWrite:
             shouldDrift = acceptedWriteCount == 0 && inventoryPassesObserved >= 2
         case .beforeSecondFreshWrite:

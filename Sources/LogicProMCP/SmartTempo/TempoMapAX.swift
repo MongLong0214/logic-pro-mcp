@@ -54,6 +54,7 @@ enum TempoMapAX {
         case itemCountMissing
         case invalidItemCount(String)
         case incompleteRead(reportedEventCount: Int, observedRowCount: Int)
+        case eventContentChanged
         case inventoryUnstable(
             firstReportedEventCount: Int,
             firstObservedRowCount: Int,
@@ -102,6 +103,8 @@ enum TempoMapAX {
                 return "Tempo List item-count value '\(value)' has no leading count."
             case let .incompleteRead(reportedEventCount, observedRowCount):
                 return "Tempo List read is incomplete: item-count says \(reportedEventCount), table exposes \(observedRowCount) rows."
+            case .eventContentChanged:
+                return "Tempo List event values changed between passes."
             case let .inventoryUnstable(firstCount, firstRows, secondCount, secondRows):
                 return "Tempo List witnesses changed between passes: (\(firstCount), \(firstRows)) became (\(secondCount), \(secondRows))."
             }
@@ -110,6 +113,9 @@ enum TempoMapAX {
         /// A rebuilding tree invalidates this observation, not the operation. The settle poll
         /// obtains a fresh inventory instead of treating this as a permanent Tempo List failure.
         var isTransientDuringRebuild: Bool {
+            // A write can land between two passes. Only the bounded post-write poll
+            // retries this observation. A reader or pre-write check refuses it.
+            if case .eventContentChanged = self { return true }
             guard case let .axReadFailed(_, status) = self else { return false }
             return status.isTransientDuringRebuild
         }
@@ -125,6 +131,7 @@ enum TempoMapAX {
             expected: [UnrelatedEventWitness],
             observed: [UnrelatedEventWitness]
         )
+        case tempoControlUnavailable
         case axWriteFailed
         case readFailed(ReadRefusal)
         case didNotMove(previous: Double, observed: Double, target: Double)
@@ -149,8 +156,10 @@ enum TempoMapAX {
                 return "Selected Tempo List event changed from \(expectedTempo) to \(observedTempo) outside the owned write observation."
             case let .unrelatedEventsChanged(expected, observed):
                 return "Unrelated Tempo List events changed during the selected-event write: expected \(expected), observed \(observed)."
+            case .tempoControlUnavailable:
+                return "The Tempo List control could not be resolved for a whole BPM step."
             case .axWriteFailed:
-                return "Tempo List AXValue write failed before a new value could be observed."
+                return "Tempo List control action failed before a new value could be observed."
             case let .readFailed(refusal):
                 return "Tempo List read failed after a write: \(refusal.description)"
             case let .didNotMove(previous, observed, target):
@@ -224,8 +233,8 @@ enum TempoMapAX {
     /// not evidence that all valid distances can be driven in one request.
     private static let maximumConvergenceWrites = 64
     private static let convergenceDeadline: TimeInterval = 3.0
-    /// ASSUMED, not yet measured live: the first live Tempo List drive must replace these settle
-    /// numbers with measured values. They bound two consecutive fresh observations after a write.
+    /// These are limits, not a promise of convergence. The two-event observation in
+    /// docs/observations/2026-12-12-tempo-list-control-readback.json includes a slower pair.
     private static let postWriteSettleDeadline: TimeInterval = 0.5
     private static let postWriteSettlePollMicros: useconds_t = 20_000
 
@@ -473,6 +482,11 @@ enum TempoMapAX {
                 secondReportedEventCount: secondWitness.reportedEventCount,
                 secondObservedRowCount: secondWitness.observedRowCount
             )
+        }
+        // Positions, BPM and displayed SMPTE must agree within one observation.
+        // Across an edit SMPTE can legitimately move and remains outside peer custody.
+        guard first.snapshot.events == second.snapshot.events else {
+            throw ReadRefusal.eventContentChanged
         }
         return second
     }
@@ -771,6 +785,35 @@ enum TempoMapAX {
         case failure(WriteFailure, receipt: ForwardWriteReceipt)
     }
 
+    private enum TempoControl {
+        case scalar(AXUIElement)
+        case units(AXUIElement)
+
+        func step(from current: Double, toward target: Double, runtime: AXHelpers.Runtime) -> Bool {
+            switch self {
+            case .scalar(let group):
+                return AXHelpers.setAttribute(group, kAXValueAttribute, NSNumber(value: target), runtime: runtime)
+            case .units(let slider):
+                let action = target > current ? kAXIncrementAction : kAXDecrementAction
+                return AXHelpers.performAction(slider, action, runtime: runtime)
+            }
+        }
+    }
+
+    /// A segmented group can acknowledge AXValue while its tempo stays put. The measured
+    /// whole-BPM control is the fourth slider. Bind all seven ordered segments afresh on
+    /// each forward and inverse step. A malformed row must never fall back to another write.
+    private static func tempoControl(_ group: AXUIElement, runtime: AXHelpers.Runtime) -> TempoControl? {
+        guard case .success(let children) = AXHelpers.childrenResult(group, runtime: runtime) else { return nil }
+        if children.isEmpty { return .scalar(group) }
+        guard children.count == 7 else { return nil }
+        for (index, child) in children.enumerated() {
+            guard AXHelpers.getRole(child, runtime: runtime) == kAXSliderRole as String,
+                  AXHelpers.getDescription(child, runtime: runtime) == "Segment \(index)" else { return nil }
+        }
+        return .units(children[3])
+    }
+
     private static func converge(
         at index: Int,
         from initial: Event,
@@ -900,13 +943,20 @@ enum TempoMapAX {
                     receipt: receipt(finalObserved: current.tempo)
                 )
             }
+            guard let control = tempoControl(fresh.tempoGroups[index], runtime: runtime.ax) else {
+                return .failure(.tempoControlUnavailable, receipt: receipt(finalObserved: current.tempo))
+            }
+            guard Date() < deadline else {
+                return .failure(
+                    .deadlineExceeded(observed: current.tempo, target: target),
+                    receipt: receipt(finalObserved: current.tempo)
+                )
+            }
+            guard !observesCancellation || !Task.isCancelled else {
+                return .failure(.cancelled, receipt: receipt(finalObserved: current.tempo))
+            }
             attempts += 1
-            guard AXHelpers.setAttribute(
-                fresh.tempoGroups[index],
-                kAXValueAttribute,
-                NSNumber(value: target),
-                runtime: runtime.ax
-            ) else {
+            guard control.step(from: current.tempo, toward: target, runtime: runtime.ax) else {
                 return .failure(
                     .axWriteFailed,
                     receipt: receipt(finalObserved: current.tempo)
