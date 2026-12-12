@@ -86,6 +86,12 @@ class ProbeTests(unittest.TestCase):
 
 
 class AdapterTests(unittest.TestCase):
+    modal_results = {
+        "sheet": {"state": "detected", "kind": "sheet", "signal": "ax_sheet", "host_title": "", "pid": 42},
+        "incomplete": {"state": "cannot_tell", "kind": "cannot_tell",
+                       "signal": "accessibility", "reason": "unreadable child list"},
+    }
+
     def setUp(self):
         fx = self.fx = object.__new__(probe.Fixture)
         fx.running = Mock()
@@ -153,7 +159,8 @@ class AdapterTests(unittest.TestCase):
         self.fx.ax.set.assert_called_with("mixer", "AXSelectedChildren", [12])
 
     def test_lost_custody_after_menu_press_blocks_restoration(self):
-        for change, message in (("sheet", "incomplete sheet search"), ("focus", "editing focus")):
+        for change in (*self.modal_results, "focus"):
+            message = "editing focus" if change == "focus" else "incomplete sheet search"
             with self.subTest(change=change), patch.object(probe, "blocking_modal", return_value=None) as modal, \
                     patch.object(probe.time, "sleep"):
                 self.values["focus", "AXRole"] = "AXGroup"
@@ -161,8 +168,8 @@ class AdapterTests(unittest.TestCase):
                 self.fx.ax.reset_mock()
 
                 def lose_custody(*args):
-                    if change == "sheet":
-                        modal.return_value = {"cannot_tell": True}
+                    if change in self.modal_results:
+                        modal.return_value = self.modal_results[change]
                     else:
                         self.values["focus", "AXRole"] = "AXTextField"
                     return 0
@@ -188,8 +195,10 @@ class AdapterTests(unittest.TestCase):
         self.fx.ax.perform.assert_not_called()
 
     def test_blocking_sheet_or_incomplete_scan_prevents_writes(self):
-        for result in ({"sheet": True}, {"cannot_tell": True}):
-            with patch.object(probe, "blocking_modal", return_value=result):
+        for name, result in self.modal_results.items():
+            with self.subTest(change=name), patch.object(probe, "blocking_modal", return_value=result):
+                self.select_rows(2)
+                self.fx.ax.reset_mock()
                 self.assert_selection_and_press_refused("incomplete sheet search")
 
     def test_unreadable_or_editing_focus_prevents_writes(self):
