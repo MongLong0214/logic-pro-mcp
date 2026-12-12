@@ -115,7 +115,7 @@ with tempfile.TemporaryDirectory() as gate_dir:
     original_run, original_alive = agent.subprocess.run, agent.live_lock.exclusive.pid_alive
     children = []
     def launch(args, **_kwargs):
-        child = subprocess.Popen(["/bin/bash", "-c", args[-1]])
+        child = subprocess.Popen(["/bin/bash", "-c", args[-1]], start_new_session=True)
         children.append(child)
         return subprocess.CompletedProcess(args, 0, str(child.pid), "")
     assert live.acquire("detached campaign")
@@ -135,18 +135,39 @@ with tempfile.TemporaryDirectory() as gate_dir:
     case("a stale launch cannot begin work after a failed send", subprocess.run(["/bin/bash", "-c", cmd]).returncode != 0)
 
 assert live.acquire("drift")
-with subprocess.Popen(["sleep", "10"]) as pane:
+with subprocess.Popen(["sleep", "10"], start_new_session=True) as pane:
     try:
         assert live.delegate(pane.pid)
         info = live.exclusive.read_lock(alive=lambda pid: pid == pane.pid)
         case("a detached pane outliving the agent prevents both stale recovery and early release",
              not info["stale"] and not live.exclusive.release(live._taken[live.lock_path()])["released"])
-        case("a lease is recoverable once both processes are gone",
-             live.exclusive.read_lock(alive=lambda pid: False)["stale"])
+        case("a living process group also prevents stale recovery",
+             not live.exclusive.read_lock(alive=lambda pid: False)["stale"])
     finally:
         pane.terminate()
         pane.wait()
+        case("a lease is recoverable once both processes are gone",
+             live.exclusive.read_lock(alive=lambda pid: False)["stale"])
         live.release()
+
+with tempfile.TemporaryDirectory() as scratch:
+    guard = Path(scratch) / "active"
+    guard.touch()
+    with subprocess.Popen(["/bin/bash", "-c", 'while test -e "$1"; do sleep 0.05; done & read -r ready',
+                           "pane", str(guard)], stdin=subprocess.PIPE, start_new_session=True) as pane:
+        try:
+            assert live.acquire("guarded work") and live.delegate(pane.pid)
+            pane.communicate(b"go\n", timeout=3)
+            case("losing the pane while its worker is alive cannot free the live lease",
+                 live.exclusive.pane_alive(pane.pid) is True and
+                 not live.exclusive.release(live._taken[live.lock_path()])["released"])
+        finally:
+            guard.unlink()
+            for _ in range(100):
+                if live.exclusive.pane_alive(pane.pid) is False:
+                    break
+                agent.time.sleep(0.05)
+            case("the lease can be released after the orphan finishes", live.release())
 
 # ---- a real run: lock, runner, post -------------------------------------------------------------------
 spy, lines = Spy(), []
@@ -412,6 +433,9 @@ with tempfile.TemporaryDirectory() as tmp:
     results = agent.run_plan(pushed, lambda _l: None)
     case("a rejected saved result also blocks a PR-only retry",
          pushed.get("unpublished") and results[-1].startswith("RESULT: FAIL"))
+    failure = agent.campaign.result_line("FAIL", dict(locale=loc, failed_step="switch", reason="another project"))
+    last_log.write_text(failure, encoding="utf-8")
+    case("a failed switch keeps its diagnosis", agent.checked_result(work, last) == failure)
     last_log.write_text(good, encoding="utf-8")
     before_gate = Path(last["gate"]["exit"] + ".before")
     before_gate.write_text(commits[-1], encoding="utf-8")
@@ -485,6 +509,18 @@ with tempfile.TemporaryDirectory() as tmp:
     g("push", "-q", "origin", work["branch"])
     case("a pushed branch resumes at the pull request", agent.pending(work) == "pushed"
          and [s_["step"] for s_ in agent.resume(work)["steps"]] == ["pr"])
+    before_gate.unlink()
+    try:
+        for response, state in (("[]", "incomplete"), ("[{}]", "pushed"), ("", "pushed")):
+            def list_pr(argv, **kwargs):
+                if argv[:3] == ["gh", "pr", "list"]:
+                    return subprocess.CompletedProcess(argv, 0, response, "")
+                return real_run(argv, **kwargs)
+            agent.subprocess.run = list_pr
+            case("legacy proof is recollected only if the pushed branch lacks a PR", agent.pending(work) == state)
+    finally:
+        agent.subprocess.run = real_run
+        before_gate.write_text(commits[-2], encoding="utf-8")
     g("checkout", "-q", "-b", "elsewhere")
     case("another branch checked out in the worktree is not resumed", agent.pending(work) is None)
     g("checkout", "-q", work["branch"])
@@ -511,6 +547,20 @@ with tempfile.TemporaryDirectory() as tmp:
     last_exit.write_text("10", encoding="utf-8")
     case("a HOLD with matching saved readings remains publishable",
          agent.checked_result(work, last, fresh=True) == agent.checked_result(work, last) == held)
+    path.unlink()
+    menu = docs / "observations" / f"day-{loc}-arrange-menus-census.json"
+    proof["coverage_records"][loc] = menu.stem
+    proof["coverage_record_sha256"][loc] = agent.locale_labels.record_facts(menu.stem, str(menu.parent))["sha256"]
+    (docs / "locale/ui-labels.json").write_text(json.dumps(projection), encoding="utf-8")
+    census["census"] = []
+    census["steps"] = [dict(plan["steps"][0], status="UNRESOLVED", rows=0)]
+    raw.write_text(agent.census_evidence.dumps(census), encoding="utf-8")
+    g("commit", "--amend", "-qam", "all steps unresolved")
+    no_rows = agent.campaign.result_line("HOLD", dict(json.loads(hold.split(" ", 2)[2]),
+                                                      commit=g("rev-parse", "HEAD"), navigation_gaps=["setup"]))
+    last_log.write_text(no_rows, encoding="utf-8")
+    case("no resolved step still preserves an honest HOLD without a surface record",
+         agent.checked_result(work, last, fresh=True) == no_rows)
     g("checkout", "-q", work["branch"])
 
     # No citable evidence: nothing is pushed, the run fails, and the tree is dropped so a retry starts over.

@@ -71,8 +71,13 @@ def delegate(pane_pid):
     taken = _taken.get(path)
     if not taken or taken["holder"]["pid"] != os.getpid() or type(pane_pid) is not int or pane_pid <= 1:
         return False
+    try:
+        if os.getpgid(pane_pid) != pane_pid:
+            return False
+    except OSError:
+        return False
     current = exclusive.read_lock(path).get("holder")
-    if current != taken["holder"] or ("pane_pid" in current and exclusive.pid_alive(current["pane_pid"]) is not False):
+    if current != taken["holder"] or ("pane_pid" in current and exclusive.pane_alive(current["pane_pid"]) is not False):
         return False
     updated = dict(current, pane_pid=pane_pid)
     with tempfile.NamedTemporaryFile("w", dir=os.path.dirname(path), delete=False, encoding="utf-8") as tmp:

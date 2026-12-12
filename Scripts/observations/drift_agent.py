@@ -114,7 +114,7 @@ def gate_command(inner, tag, log_dir):
     log, exit_file = os.path.join(log_dir, f"{tag}.log"), os.path.join(log_dir, f"{tag}.exit")
     # If the launch response is lost, the pane must never begin a campaign without a waiting owner.
     start = shlex.quote(exit_file + ".start")
-    typed = (f'for i in {{1..30}}; do [ -s {start} ] && break; sleep 1; done; '
+    typed = (f'set +m; for i in {{1..30}}; do [ -s {start} ] && break; sleep 1; done; '
              f'[ "$(cat {start})" = "$$" ] || exit 1; '
              f"( {inner} ) > {shlex.quote(log)} 2>&1; echo $? > {shlex.quote(exit_file)}")
     send = shlex.join((*GATE, "new-window", "-d", "-t", "gate", "-n", tag, "-P", "-F", "#{pane_pid}", typed))
@@ -139,7 +139,7 @@ def run_gate(gate):
         with open(gate["exit"] + ".start", "x", encoding="utf-8") as handle:
             handle.write(pid)
     finally:
-        while live_lock.exclusive.pid_alive(int(pid)) is not False:
+        while live_lock.exclusive.pane_alive(int(pid), live_lock.exclusive.pid_alive) is not False:
             time.sleep(1)
     return os.path.isfile(gate["exit"])
 
@@ -248,6 +248,17 @@ def pending(work):
     head = git_out("-C", tree, "rev-parse", "HEAD")
     remote = git_out("-C", tree, "ls-remote", "origin", f"refs/heads/{work['branch']}").split("\t")[0]
     if head and head == remote:
+        # A previous version could push, then fail to create the PR without recording
+        # pre-gate commits. Obtain fresh evidence on the existing branch only if it
+        # has no open PR. An unavailable remote is never permission to amend it.
+        if any(not os.path.isfile(s["gate"]["exit"] + ".before") for s in work["steps"] if "gate" in s):
+            try:
+                existing = subprocess.run(["gh", "pr", "list", "--head", work["branch"], "--base", "main",
+                                           "--state", "open", "--json", "url"], cwd=tree, capture_output=True, text=True)
+                if not existing.returncode and json.loads(existing.stdout) == []:
+                    return "incomplete"
+            except (ValueError, OSError):
+                pass
         return "pushed"
     if head and all(has_log(s) for s in work["steps"] if "gate" in s):
         return "unpushed"
@@ -328,7 +339,15 @@ def committed_readings(tree, data, fresh):
             if re.fullmatch(rf"evidence/[^/]+-{locale}-{kind}\.census\.jsonl", rel):
                 evidence["docs/observations/" + rel] = kind
                 hosts.setdefault(kind, []).append(host)
-    if len(evidence) != 2 or set(evidence.values()) != {"navigation-free", "navigation"}:
+    # With no resolved step the writer still files the complete step report, but
+    # has no navigated surface record. Discover the changed raw files independently.
+    raw = git_out("-C", tree, "diff-tree", "--no-commit-id", "-r", "--name-only", "--diff-filter=AM",
+                  commit, "--", f"docs/observations/evidence/*-{locale}-*.census.jsonl").splitlines()
+    if data["navigation_gaps"] and "navigation" not in hosts:
+        for path in raw:
+            if path.endswith(f"-{locale}-navigation.census.jsonl"):
+                evidence[path] = "navigation"
+    if set(raw) != set(evidence) or len(evidence) != 2 or set(evidence.values()) != {"navigation-free", "navigation"}:
         return False
     # Read the materialized LFS rows. A record alone cannot tell whether a census was
     # truncated, filed under the wrong language, or replaced after the reported commit.
@@ -337,7 +356,9 @@ def committed_readings(tree, data, fresh):
         if subprocess.run(["git", "-C", tree, "cat-file", "-e", f"{commit}:{path}"], capture_output=True).returncode:
             return False
         census = census_evidence.load(os.path.join(tree, path))
-        if any(h != census["host"] for h in hosts[kind]):
+        if kind not in hosts and census["census"]:
+            return False
+        if any(h != census["host"] for h in hosts.get(kind, [])):
             return False
         readings[kind] = census
     gaps = campaign.check_pair(readings, locale, facts["logic"], read("Scripts/observations/nav-plan.json", "HEAD"))
@@ -353,6 +374,10 @@ def checked_result(work, step, fresh=False):
     line = logged_result(step)
     reason = "missing or inconsistent campaign result"
     try:
+        if line and line.startswith("RESULT: FAIL "):
+            failure = json.loads(line.split(" ", 2)[2], object_pairs_hook=campaign.locale_holds.unique_keys)
+            if failure["locale"] == locale and failure["result"] == "FAIL":
+                return line
         data = payload(line, work["logic"])
         if data and data["locale"] == locale:
             reason = "campaign exit was missing or inconsistent"

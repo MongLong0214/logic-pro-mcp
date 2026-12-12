@@ -7,7 +7,7 @@ Two things make a live run's readings belong to that run, and this module is bot
    coordinator exports as `$S/LIVE.lock` and the tests point elsewhere. There is no default: a
    default names one scratchpad, and a process started with another would take another lock and
    lose exclusivity without a word (plan-p0b2 D7). Unset, empty or relative, `lock_path` refuses.
-   A lock whose pid is dead on this host is STALE, and is reported as such. A lock that names no
+   A lock is STALE once its pid and any delegated pane group are gone on this host. A lock with no
    pid (`touch LIVE.lock`, which is how scratchpad/live291.sh takes it) cannot be proven stale and
    is treated as held.
 2. No other LogicProMCP server and no `.xctest` bundle may be running. Either one opens virtual MCU
@@ -72,6 +72,24 @@ def pid_alive(pid):
     return True
 
 
+def pane_alive(pid, alive=pid_alive):
+    """Noninteractive tmux commands share their pane's group. A child can outlive the shell."""
+    if type(pid) is not int or pid <= 1:
+        return None
+    living = alive(pid)
+    if living is not False:
+        return living
+    try:
+        os.killpg(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return None
+    return True
+
+
 def read_lock(path=None, alive=pid_alive):
     """What the lock file says, raw, and whether its holder is provably gone.
 
@@ -101,7 +119,7 @@ def read_lock(path=None, alive=pid_alive):
     # A detached Aqua pane can outlive the drift agent. Recovery requires both to be gone.
     if living is False and "pane_pid" in holder:
         pane = holder["pane_pid"]
-        living = alive(pane) if type(pane) is int and pane > 1 else None
+        living = pane_alive(pane, alive)
     return {"path": path, "exists": True, "raw": text, "holder": holder, "pid": pid, "host": host,
             "same_host": same_host, "pid_alive": living, "stale": living is False,
             "identity": [stat.st_dev, stat.st_ino]}
@@ -205,7 +223,7 @@ def release(taken):
     if (found.get("holder") or {}).get("token") != token:
         return {"released": False, "cause": "the lock now belongs to someone else", "found": found}
     pane = (found.get("holder") or {}).get("pane_pid")
-    if pane is not None and pid_alive(pane) is not False:
+    if pane is not None and pane_alive(pane) is not False:
         return {"released": False, "cause": "the delegated pane is still live", "found": found}
     try:
         os.unlink(path)
