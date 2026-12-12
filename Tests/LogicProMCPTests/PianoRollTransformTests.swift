@@ -636,14 +636,12 @@ struct PianoRollTransformTests {
             notes: plan.predictedAfter
         )
 
-        guard case .stateBUnverified = verifyTransform(
+        let verdict = verifyTransform(
             plan: plan,
             observedAfter: observed,
-            expected: .unproven
-        ) else {
-            Issue.record("An incomplete post-write snapshot must never be State A")
-            return
-        }
+            expected: independentExpected(region: observed.regionReference, notes: [note(pitch: 67)])
+        )
+        #expect(verdict == .stateBUnverified(reason: "timingUnproven"))
     }
 
     @Test func unexpectedGenerationIsNeverStateA() throws {
@@ -654,14 +652,12 @@ struct PianoRollTransformTests {
             notes: plan.predictedAfter
         )
 
-        guard case .stateBUnverified = verifyTransform(
+        let verdict = verifyTransform(
             plan: plan,
             observedAfter: observed,
-            expected: .unproven
-        ) else {
-            Issue.record("State A requires the expected generation transition")
-            return
-        }
+            expected: independentExpected(region: observed.regionReference, notes: [note(pitch: 67)])
+        )
+        #expect(verdict == .stateBUnverified(reason: "Post-write project epoch transition is not verified"))
     }
 
     @Test func observedRegionMismatchIsNeverStateA() throws {
@@ -672,14 +668,12 @@ struct PianoRollTransformTests {
             notes: plan.predictedAfter
         )
 
-        guard case .stateBUnverified = verifyTransform(
+        let verdict = verifyTransform(
             plan: plan,
             observedAfter: observed,
-            expected: .unproven
-        ) else {
-            Issue.record("State A requires the same region reference")
-            return
-        }
+            expected: independentExpected(region: observed.regionReference, notes: [note(pitch: 67)])
+        )
+        #expect(verdict == .stateBUnverified(reason: "Post-write region does not match the transform plan"))
     }
 
     @Test func multisetMismatchReportsUnexpectedEvents() throws {
