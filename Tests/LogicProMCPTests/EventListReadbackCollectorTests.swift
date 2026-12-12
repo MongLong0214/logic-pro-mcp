@@ -952,6 +952,50 @@ import Testing
         }
     }
 
+    @Test(arguments: [AXError.illegalArgument, .cannotComplete, .failure], [false, true])
+    func emptyAreasBeyondTheRailAllowOnlyUnboundRows(error: AXError, hollow: Bool) throws {
+        let f = try Self.arrangeFixture(hollow: hollow)
+        let b = f.builder
+        let tail = b.element(5011)
+        b.setRole(tail, kAXLayoutAreaRole as String)
+        b.setAttribute(tail, kAXSelectedChildrenAttribute as String, [AXUIElement]())
+        b.setChildren(b.element(5002), [b.element(5003), tail])
+        let runtime = b.makeLogicRuntime(appElement: f.app, attributeValueResultHandler: { element, key in
+            guard CFEqual(element, tail), key == kAXDescriptionAttribute as String else { return nil }
+            return .failure(.init(raw: error.rawValue))
+        }, childrenResultHandler: { element in
+            guard CFEqual(element, tail) else { return nil }
+            return .failure(.init(raw: AXError.noValue.rawValue))
+        }, setAttributeHandler: nil, performActionHandler: nil)
+        if hollow {
+            let failure = try #require(throws: SelectedRegionEventListReader.ReadAttemptFailure.self) {
+                _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+            }
+            #expect(failure.refusal == .eventListObservationUnavailable)
+            #expect(!failure.rowSelectionWriteAttempted)
+        } else {
+            let result = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+            let body = try #require(sharedJSONObject(SelectedRegionEventListReader.responseJSON(result)))
+            #expect((body["raw_rows"] as? [Any])?.count == 2)
+            #expect(body["region_ref"] == nil)
+            #expect(!(try #require(body["event_list_owner_proven"] as? Bool)))
+            #expect(!(try #require(body["write_attempted"] as? Bool)))
+        }
+
+        // The same area cannot stand in for a track or prove an empty selection.
+        b.setChildren(b.element(5002), [tail, b.element(5003)])
+        #expect(throws: SelectedRegionEventListReader.Refusal.regionBindingUnavailable) {
+            _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        }
+        b.setChildren(b.element(5002), [b.element(5003), tail])
+        b.setAttribute(b.element(5004), kAXSelectedAttribute as String, false)
+        b.setAttribute(b.element(5003), kAXSelectedChildrenAttribute as String, [AXUIElement]())
+        #expect(throws: SelectedRegionEventListReader.Refusal.selectionScopeIncomplete) {
+            _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        }
+        #expect(b.setCalls.isEmpty)
+    }
+
     @Test func emptyLaneWithoutChildrenDiffersFromAReadFailure() throws {
         let fixture = try Self.arrangeFixture()
         let b = fixture.builder

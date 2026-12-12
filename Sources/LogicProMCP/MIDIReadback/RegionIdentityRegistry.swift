@@ -80,12 +80,13 @@ struct SelectedMIDIRegion {
         // The lane aggregate includes offscreen children that the visible inventory omits.
         guard selection.scopeComplete else { throw Reader.Refusal.selectionScopeIncomplete }
         guard case .read(let headers) = AXLogicProElements.allTrackHeadersVerifiedRead(in: window, runtime: runtime),
-              case .success(let lanes) = AXHelpers.childrenResult(content, runtime: runtime.ax),
-              aggregateMatches(lanes: lanes, inventory: inventory, expected: selection.selected.count, ax: runtime.ax)
+              case .success(let lanes) = AXHelpers.childrenResult(content, runtime: runtime.ax)
         else { throw Reader.Refusal.selectionUnreadable }
         let rail = headers.compactMap { AXHelpers.getDescription($0, runtime: runtime.ax) }
+        let coverage = try laneCoverage(lanes, rail: rail, inventory: inventory,
+                                        expected: selection.selected.count, ax: runtime.ax)
         guard headers.count == inventory.trackHeaderCount, rail.count == headers.count,
-              laneLabels(lanes, ax: runtime.ax) == rail else {
+              coverage != .mismatch, coverage == .complete || !selection.selected.isEmpty else {
             if selection.selected.isEmpty { throw Reader.Refusal.selectionScopeIncomplete }
             throw Reader.Refusal.regionBindingUnavailable
         }
@@ -93,7 +94,8 @@ struct SelectedMIDIRegion {
         guard let document: String = AXHelpers.getAttribute(window, kAXDocumentAttribute, runtime: runtime.ax),
               let url = URL(string: document), url.isFileURL, !url.path.isEmpty,
               let binding = bind(region: region, inventory: inventory, headers: headers, rail: rail,
-                                 window: window, content: content, document: document, runtime: runtime)
+                                 lanes: lanes, coverage: coverage, window: window, content: content,
+                                 document: document, runtime: runtime)
         else { throw Reader.Refusal.regionBindingUnavailable }
         return (selection, binding)
     }
@@ -131,59 +133,55 @@ struct SelectedMIDIRegion {
         return scan(window, depth: 0) ? content : nil
     }
 
-    private static func laneLabels(_ lanes: [AXUIElement], ax: AXHelpers.Runtime) -> [String]? {
-        var labels: [String] = []
-        for lane in lanes {
-            let read: Result<String?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
-                lane, kAXDescriptionAttribute, runtime: ax
-            )
-            if case .failure(let error) = read, !error.isDefinitiveAbsence { return nil }
-            if let label = try? read.get(), !label.isEmpty {
-                labels.append(label)
-                continue
-            }
-            // An unlabeled spacer may be skipped only if it is conclusively empty.
-            switch AXHelpers.childrenResult(lane, runtime: ax) {
-            case .success(let children) where children.isEmpty: continue
-            case .failure(let error) where error.isDefinitiveAbsence: continue
-            default: return nil
-            }
-        }
-        return labels
-    }
+    private enum LaneCoverage { case complete, observationOnly, mismatch }
 
-    // Check membership even for an empty set of flags. A selected child
-    // outside its reported lane is an unreadable selection, never an empty one.
-    private static func aggregateMatches(
-        lanes: [AXUIElement], inventory: AccessibilityChannel.RegionEnumerationResult, expected: Int,
-        ax: AXHelpers.Runtime
-    ) -> Bool {
-        guard !lanes.isEmpty else { return false }
+    // Header i must describe lane i. Extra areas can contain neither regions nor selections.
+    // An unreadable label on an empty extra area cannot prove the population complete,
+    // but it does not change the owner of a visible selection within the matched rail.
+    private static func laneCoverage(
+        _ lanes: [AXUIElement], rail: [String], inventory: AccessibilityChannel.RegionEnumerationResult,
+        expected: Int, ax: AXHelpers.Runtime
+    ) throws -> LaneCoverage {
+        var matches = !rail.isEmpty && lanes.count >= rail.count
+        var uncertain = false
         var count = 0
         var items: [AXUIElement] = []
-        for lane in lanes {
+        for (index, lane) in lanes.enumerated() {
             guard AXHelpers.getRole(lane, runtime: ax) == kAXLayoutAreaRole as String,
                   let selected: [AXUIElement] = AXHelpers.getAttribute(lane, kAXSelectedChildrenAttribute, runtime: ax)
-            else { return false }
+            else { throw Reader.Refusal.selectionUnreadable }
             let children: [AXUIElement]
             switch AXHelpers.childrenResult(lane, runtime: ax) {
             case .success(let list): children = list
-            case .failure(let error) where error.raw == AXError.noValue.rawValue && selected.isEmpty: continue
-            case .failure: return false
+            case .failure(let error) where error.raw == AXError.noValue.rawValue && selected.isEmpty: children = []
+            case .failure: throw Reader.Refusal.selectionUnreadable
+            }
+            let label: Result<String?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
+                lane, kAXDescriptionAttribute, runtime: ax
+            )
+            if rail.indices.contains(index) {
+                if rail[index].isEmpty || (try? label.get()) != rail[index] { matches = false }
+            } else {
+                if !children.isEmpty || (try? label.get())?.isEmpty == false { matches = false }
+                if case .failure(let error) = label, !error.isDefinitiveAbsence { uncertain = true }
             }
             var flags = 0
             for child in children {
                 guard let flag: NSNumber = AXHelpers.getAttribute(child, kAXSelectedAttribute, runtime: ax),
                       flag == 0 || flag == 1,
-                      selected.filter({ CFEqual($0, child) }).count == flag.intValue else { return false }
+                      selected.filter({ CFEqual($0, child) }).count == flag.intValue
+                else { throw Reader.Refusal.selectionUnreadable }
                 flags += flag.intValue
             }
-            guard flags == selected.count else { return false }
+            guard flags == selected.count else { throw Reader.Refusal.selectionUnreadable }
             count += flags
             items.append(contentsOf: children)
         }
-        return count == expected && items.count == inventory.regions.count
-            && zip(items, inventory.regions).allSatisfy { CFEqual($0, $1.item) }
+        guard count == expected, items.count == inventory.regions.count,
+              zip(items, inventory.regions).allSatisfy({ CFEqual($0, $1.item) })
+        else { throw Reader.Refusal.selectionUnreadable }
+        guard matches else { return .mismatch }
+        return uncertain ? .observationOnly : .complete
     }
 
     // Only a single page on both axes rules out another virtualized row
@@ -228,7 +226,8 @@ struct SelectedMIDIRegion {
     // corroborate its complete track description against the rail, independently of geometry.
     private static func bind(
         region: Reader.RegionIdentity, inventory: AccessibilityChannel.RegionEnumerationResult,
-        headers: [AXUIElement], rail: [String], window: AXUIElement, content: AXUIElement,
+        headers: [AXUIElement], rail: [String], lanes: [AXUIElement], coverage: LaneCoverage,
+        window: AXUIElement, content: AXUIElement,
         document: String, runtime: AXLogicProElements.Runtime
     ) -> Self? {
         let ax = runtime.ax
@@ -249,6 +248,8 @@ struct SelectedMIDIRegion {
               let owner: AXUIElement = AXHelpers.getAttribute(content, kAXWindowAttribute, runtime: ax),
               CFEqual(owner, window),
               case .success(let areas) = AXHelpers.childrenResult(content, runtime: ax),
+              areas.elementsEqual(lanes, by: { CFEqual($0, $1) }),
+              areas.indices.contains(region.trackIndex), CFEqual(areas[region.trackIndex], area),
               areas.filter({ CFEqual($0, area) }).count == 1,
               let members: [AXUIElement] = AXHelpers.getAttribute(area, kAXSelectedChildrenAttribute, runtime: ax),
               members.count == 1, CFEqual(members[0], entry.item),
@@ -261,7 +262,7 @@ struct SelectedMIDIRegion {
         guard rail.filter({ $0 == title }).count == 1, rail[region.trackIndex] == title else { return nil }
         return Self(window: window, document: document, header: headers[region.trackIndex],
                     area: area, item: entry.item, region: region, ordinal: ordinal,
-                    populationProven: AXLogicProElements.hiddenTrackViewRead(
+                    populationProven: coverage == .complete && AXLogicProElements.hiddenTrackViewRead(
                         headers: headers, in: window, runtime: runtime
                     )?.shown == true && singlePage(content: content, headers: headers, window: window, runtime: runtime))
     }
