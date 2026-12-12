@@ -388,6 +388,66 @@ struct CoordFreeTrackToggleTests {
         }
     }
 
+    /// The write guard, not the read-back, must refuse: in both variants the target reads as the
+    /// only selected row afterwards, so only the guard's refusal keeps the key from being posted.
+    /// `beforeRetry == false`: the user selects the target themselves before our first write, so
+    /// the selection no longer matches the snapshot. `beforeRetry == true`: Logic replaces the
+    /// rail (same rows) after our first write, before the re-confirm's write.
+    @Test(arguments: ["mute", "solo", "arm"], [false, true])
+    func refusedSelectionWriteGuardPostsNoKey(_ command: String, beforeRetry: Bool) async throws {
+        let f = makeToggleFixture(trackCount: 3, selected: [2])
+        let keys = KeyMouseRecorder()
+        let target = command == "mute" ? f.mute[0] : command == "solo" ? f.solo[0] : f.arm[0]
+        keys.onKeyEvent = { _ in f.builder.setAttribute(target, kAXValueAttribute as String, 1) }
+        keys.onFlaggedKey = { _, _ in f.builder.setAttribute(target, kAXValueAttribute as String, 1) }
+        let builder = f.builder, headers = f.headers
+        let window = builder.element(9001), controlBar = builder.element(9003)
+        final class Counter: @unchecked Sendable { var reads = 0; var writes = 0 }
+        let counter = Counter()
+        @Sendable func select(_ rows: [AXUIElement]) {
+            for header in headers {
+                builder.setAttribute(header, kAXSelectedAttribute as String, rows.contains { CFEqual(header, $0) })
+            }
+        }
+        let channel = makeChannel(f, keyRuntime: keys.runtime(), setAttribute: { element, attribute, value in
+            if attribute == kAXSelectedChildrenAttribute as String, let rows = value as? [AXUIElement] {
+                counter.writes += 1
+                select(rows)
+                if beforeRetry && counter.writes == 1 {
+                    let rail = builder.element(9700)
+                    builder.setAttribute(rail, kAXRoleAttribute as String, kAXListRole as String)
+                    builder.setAttribute(rail, kAXIdentifierAttribute as String, "Track Headers")
+                    builder.setChildren(rail, headers)
+                    builder.setChildren(window, [rail, controlBar])
+                }
+                return true
+            }
+            builder.setAttribute(element, attribute, value)
+            return true
+        }, attributeValueHandler: { element, attribute in
+            // Read 1 of the target's AXSelected is the snapshot; read 2 is the first write guard.
+            if !beforeRetry, attribute == kAXSelectedAttribute as String, CFEqual(element, headers[0]) {
+                counter.reads += 1
+                if counter.reads == 2 { select([headers[0]]) }
+            }
+            return nil
+        })
+
+        let result = await channel.execute(operation: "track.set_\(command)",
+                                           params: ["index": "0", "enabled": "true"])
+
+        #expect(!result.isSuccess)
+        let obj = object(result.message)
+        #expect(obj?["state"] as? String == "C")
+        #expect(obj?["error"] as? String == "selection_not_exclusive")
+        #expect(keys.keyEvents.isEmpty)
+        #expect(keys.flaggedKeyEvents.isEmpty)
+        let value = try #require(boolValue(f, target))
+        #expect(!value)
+        #expect(selectedRows(f) == [0])
+        #expect(counter.writes == (beforeRetry ? 1 : 0))
+    }
+
     @Test(arguments: [true, false])
     func incompleteToggleSnapshotRefusesBeforeSelection(unreadableRole: Bool) async throws {
         let f = makeToggleFixture(trackCount: 3, selected: [1, 2], nilSelected: unreadableRole ? [] : [2])
