@@ -252,8 +252,6 @@ extension ProjectSessionAudit {
                   receivingAux(bus: bus, graph: graph) != .unverified else { return result() }
             let busIDs = Set(graph.nodes.filter { $0.kind == .bus && $0.busNumber == bus }.map(\.id))
             let edges = graph.edges.filter { $0.kind == .inputAssignment && busIDs.contains($0.source) }
-            guard Set(edges.map(\.destination)).count == edges.count,
-                  edges.allSatisfy({ $0.send == nil && graph.provenance.contains($0.provenance) }) else { return result() }
             let nodesByID = Dictionary(grouping: graph.nodes, by: \.id)
             var candidates: [Value] = []
             for edge in edges.sorted(by: { $0.destination < $1.destination }) {
@@ -883,8 +881,8 @@ extension ProjectSessionAudit {
     /// bus-to-aux reading; anything less is unverified, never absent (ADR-021 section 4).
     ///
     /// Each endpoint must be attributable (#1090 review R3, R1090-003): at most one node may carry
-    /// bus `bus`, and its id no other node. Only the input edges leaving that node are examined;
-    /// each must end at exactly one node, an aux, or the answer is unverified. A bus no node
+    /// bus `bus`, and its id no other node. Each receiving aux must have exactly one
+    /// observed input across all sources, even on a partial graph. A bus no node
     /// carries has no edge leaving it, so a complete bus-to-aux reading reads it as absent: nothing
     /// is observed reading it (#1090 supplementary review S003).
     static func receivingAux(bus: Int, graph: RoutingGraph) -> ReceivingAux {
@@ -894,9 +892,13 @@ extension ProjectSessionAudit {
             return .unverified
         }
         let busIDs = Set(busNodes.map(\.id))
-        let receivers = graph.edges.filter { $0.kind == .inputAssignment && busIDs.contains($0.source) }
+        let inputs = graph.edges.filter { $0.kind == .inputAssignment }
+        let receivers = inputs.filter { busIDs.contains($0.source) }
+        let byReceiver = Dictionary(grouping: inputs, by: \.destination)
         for edge in receivers {
-            guard let ends = nodesByID[edge.destination], ends.count == 1, ends[0].kind == .aux else {
+            guard byReceiver[edge.destination]?.count == 1,
+                  edge.send == nil, edge.observedSendOrdinal == nil, graph.provenance.contains(edge.provenance),
+                  let ends = nodesByID[edge.destination], ends.count == 1, ends[0].kind == .aux else {
                 return .unverified
             }
         }
