@@ -2,7 +2,7 @@
 import numpy as np
 from scipy.signal import butter, firwin, lfilter, resample_poly, sosfilt
 
-from .model import FRAMES, RATE, loop_for, require, validate
+from .model import RATE, cycles_for, frames_for, loop_for, partials_for, require, validate
 
 
 def _attack(t, length):
@@ -18,7 +18,7 @@ _DECIMATE = firwin(321, .47, window=("kaiser", 10))
 
 def _dry(z, rng):
     rate = 2*RATE
-    t = np.arange(2*FRAMES) / rate
+    t = np.arange(2*frames_for(z)) / rate
     start, stop = loop_for(z)
     attack, decay, sustain, _ = z["envelope"]
     ratio, glide = z["sweep"]
@@ -39,16 +39,12 @@ def _dry(z, rng):
         band = np.clip((RATE/2 - hz*(1 + rate_offset))/(.04*RATE), 0., 1.)
         return band * np.sin(2*np.pi*hz*phase_time + rng.uniform(-np.pi, np.pi))
 
-    f0 = 440 * 2**((z["root"] - 69) / 12)
     tone = np.zeros_like(t)
-    for k, amount in enumerate(z["partials"], 1):
-        hz = k * f0 * np.sqrt(1 + z["stiffness"] * k * k)
-        if not amount or hz >= RATE/2:
-            continue
+    for hz, amount in partials_for(z):
         if sustain:
             # Each stretched partial must also meet its own phase at the
             # loop boundary. A crossfade of opposing phases loses amplitude.
-            cycles = round(hz * (stop-start)/RATE)
+            cycles = cycles_for(hz, stop-start)
             hz = cycles * RATE / (stop-start)
         tone += amount * oscillator(hz)
     require(not sustain or np.any(tone[2*start:2*stop]), "no_audible_partial")
@@ -125,7 +121,7 @@ def sample(model, index):
         signal = np.column_stack((left * np.sqrt(1 - z["pan"]), right * np.sqrt(1 + z["pan"])))
     if z["articulation"] == "sustain":
         start, stop = loop_for(z)
-        signal[stop:] = signal[start:start+FRAMES-stop]
+        signal[stop:] = signal[start:start+len(signal)-stop]
     else:
         signal[-RATE//20:] *= np.linspace(1., 0., RATE//20)[:, None]
     maximum = np.abs(signal).max()

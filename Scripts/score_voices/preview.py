@@ -8,7 +8,7 @@ from scipy.signal import fftconvolve, firwin
 import soundfile as sf
 
 from .exs import sample_name, verified_media
-from .model import FRAMES, RATE, loop_for, number, require, select
+from .model import RATE, frames_for, loop_for, number, require, select
 
 
 def _transpose(data, positions, ratio):
@@ -57,11 +57,12 @@ def play(dest, model, events, seconds, *, named=False):
         index = select(model, key, velocity)
         if velocity == 0:
             continue
+        z = model["zones"][index]
         if index not in samples:
             raw = media[sample_name(stem, index)]
             samples[index], rate = sf.read(BytesIO(raw), always_2d=True)
-            require(rate == RATE and samples[index].shape == (FRAMES, model["channels"]), "invalid_media")
-        z = model["zones"][index]
+            require(rate == RATE and samples[index].shape == (frames_for(z), model["channels"]),
+                    "invalid_media")
         release = _frame(z["envelope"][3])
         b = min(len(result), end + release)
         t = np.arange(b - a)

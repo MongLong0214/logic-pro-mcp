@@ -2,6 +2,7 @@
 from collections import defaultdict
 
 import numpy as np
+from scipy.ndimage import maximum_filter1d
 from scipy.optimize import least_squares, nnls
 from scipy.signal import find_peaks
 
@@ -53,6 +54,15 @@ def _spectrum(signal, rate):
     return np.fft.rfftfreq(size, 1/rate), amp
 
 
+def _above_leakage(amplitude, bin_width, spacing, peaks):
+    # The first Hann side lobe is 0.0267 of the main lobe. Allow for
+    # sampling that maximum off-centre. Beyond eight unpadded bins even
+    # the envelope of the side lobes is below the 0.001 noise floor.
+    radius = int(np.ceil(8 * bin_width / spacing))
+    local = maximum_filter1d(amplitude, 2*radius+1)
+    return amplitude[peaks] > .032 * local[peaks]
+
+
 def _envelope(samples, rate, sustained):
     hop = max(1, rate//200)
     block = samples[:len(samples)//hop*hop].reshape(-1, hop, 2)
@@ -97,6 +107,7 @@ def _estimate(row):
     signal = np.interp(t[t <= phase[-1]], phase, signal)
     freq, amp = _spectrum(signal, rate)
     peaks = find_peaks(amp, height=amp.max()*.025)[0]
+    peaks = peaks[_above_leakage(amp, rate/len(signal), freq[1], peaks)]
     weights, bend = np.zeros(24), []
     residual = amp.copy()
     for i in range(1, len(weights)+1):
@@ -146,6 +157,10 @@ def _attribute(row, templates):
     resolution = 2 * rate / len(x)
     peaks, _ = find_peaks(energy, distance=resolution / freq[1],
                           height=max(1e-8, energy.max() * .001))
+    # A quiet note in one channel can still be independent of a louder
+    # neighbour in the other. Test leakage in each channel separately.
+    peaks = peaks[_above_leakage(left, rate/len(x), freq[1], peaks)
+                  | _above_leakage(right, rate/len(x), freq[1], peaks)]
     require(len(peaks) >= len(keys), "unresolved_overlap")
     centers = freq[peaks]
     observed = np.column_stack((left[peaks], right[peaks]))

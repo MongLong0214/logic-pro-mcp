@@ -12,7 +12,7 @@ import wave
 import numpy as np
 
 from .generate import sample
-from .model import FRAMES, RATE, InvalidInstrument, loop_for, parameters, require
+from .model import RATE, InvalidInstrument, frames_for, loop_for, parameters, require
 
 
 def _text(value, width):
@@ -32,12 +32,12 @@ def _wave(model, index):
     packed = pcm.view(np.uint8).reshape(-1, 4)[:, :3].tobytes()
     buf = BytesIO()
     with wave.open(buf, "wb") as output:
-        output.setparams((model["channels"], 3, RATE, FRAMES, "NONE", "not compressed"))
+        output.setparams((model["channels"], 3, RATE, len(pcm), "NONE", "not compressed"))
         output.writeframes(packed)
     return buf.getvalue()
 
 
-def _data(raw, channels):
+def _data(raw, channels, frames):
     require(raw[:4] == b"RIFF" and raw[8:12] == b"WAVE" and
             struct.unpack_from("<I", raw, 4)[0] == len(raw) - 8, "invalid_riff")
     start, data, fmt = 12, None, None
@@ -49,7 +49,7 @@ def _data(raw, channels):
             require(fmt is None and size == 16, "invalid_format")
             fmt = struct.unpack_from("<HHIIHH", raw, start)
         if kind == b"data":
-            require(data is None and size == FRAMES * channels * 3, "invalid_size")
+            require(data is None and size == frames * channels * 3, "invalid_size")
             data = start
         start += size + (size & 1)
     require(start == len(raw) and data and fmt == (1, channels, RATE, RATE * 3 * channels,
@@ -62,16 +62,16 @@ def _zone(index, z):
     body[:2] = bytes((8, z["root"]))
     body[6:8], body[9:11] = bytes(z["keys"]), bytes(z["velocities"])
     sustain = z["articulation"] == "sustain"
-    struct.pack_into("<4I", body, 12, 0, FRAMES, *loop_for(z))
+    struct.pack_into("<4I", body, 12, 0, frames_for(z), *loop_for(z))
     body[33], body[82] = int(sustain), 255
     struct.pack_into("<iI", body, 88, -1, index)
     return _block(1, index, f"Zone{index:03d}", body)
 
 
-def _reference(index, name, raw, channels):
+def _reference(index, name, raw, channels, frames):
     body = bytearray(600)
-    offset = _data(raw, channels)
-    struct.pack_into("<6I", body, 0, offset, FRAMES, RATE, 24, channels, channels)
+    offset = _data(raw, channels, frames)
+    struct.pack_into("<6I", body, 0, offset, frames, RATE, 24, channels, channels)
     struct.pack_into("<4sII", body, 28, b"EVAW", len(raw), 0)
     struct.pack_into("<I", body, 44, 16)
     body[80:336], body[336:592] = _text(".", 256), _text(name, 256)
@@ -95,10 +95,10 @@ def _files(model, stem):
     instrument = bytearray(_block(0, 0, stem, header))
     for i, z in enumerate(model["zones"]):
         instrument.extend(_zone(i, z))
-    for i in range(count):
+    for i, z in enumerate(model["zones"]):
         name = sample_name(stem, i)
         raw = _wave(model, i)
-        instrument.extend(_reference(i, name, raw, model["channels"]))
+        instrument.extend(_reference(i, name, raw, model["channels"], frames_for(z)))
         yield name, raw
     yield stem + ".exs", bytes(instrument)
 

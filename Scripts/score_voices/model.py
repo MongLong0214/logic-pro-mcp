@@ -1,6 +1,7 @@
 """The complete input vocabulary for a reusable voice. No song state is accepted."""
 import json
-from math import ceil, isfinite
+from functools import lru_cache
+from math import ceil, floor, isfinite, sqrt
 
 
 RATE = 44100
@@ -26,8 +27,49 @@ def zone(*, root=69, keys=(0,127), velocities=(0,127), articulation="sustain", p
                 noise=[list(row) for row in noise], room=list(room))
 
 
+def partials_for(z):
+    """Return the same audible, stretched partials for tuning and synthesis."""
+    root = 440 * 2**((z["root"] - 69) / 12)
+    for k, weight in enumerate(z["partials"], 1):
+        hz = root * k * sqrt(1 + z["stiffness"] * k * k)
+        if weight and hz < RATE/2:
+            yield hz, weight
+
+
+def cycles_for(hz, length):
+    # A tone just below Nyquist must remain below it after rounding.
+    return min(round(hz * length / RATE), (length-1)//2)
+
+
+@lru_cache(maxsize=256)
+def _period(frequencies, available):
+    # Whole cycles m fit when (1-e)*f*length/RATE <= m <=
+    # (1+e)*f*length/RATE. The symmetric bound is under one cent
+    # in either direction. Jump to the next possible interval when a
+    # partial fails, instead of synthesizing or scanning every frame.
+    tolerance = 0.00057
+    # Once the lowest partial spans 878 cycles, rounding by half a
+    # cycle is within tolerance. The upper bound is always sufficient.
+    limit = max(available, ceil(.5 * RATE / (tolerance * frequencies[0])))
+    for down in (True, False):
+        length = available if down else available+1
+        while .75*available <= length <= limit:
+            for hz in frequencies:
+                exact = hz * length / RATE
+                if abs(cycles_for(hz, length)-exact) <= tolerance*exact:
+                    continue
+                if down:
+                    length = min(length-1, floor(floor(exact)*RATE / ((1-tolerance)*hz)))
+                else:
+                    length = max(length+1, ceil(ceil(exact)*RATE / ((1+tolerance)*hz)))
+                break
+            else:
+                return length
+    raise InvalidInstrument("unresolved_tuning")
+
+
 def loop_for(z):
-    """Reserve a one-shot transient, then a whole number of root cycles."""
+    """Reserve a one-shot transient and tune every partial to a common period."""
     if z["articulation"] != "sustain":
         return 0, 0
     attack, decay, sustain, _ = z["envelope"]
@@ -39,13 +81,27 @@ def loop_for(z):
     transients.extend(rise + 5*tau for _, _, _, rise, tau in z["noise"])
     # Reserve room for the filter and the transition to periodic reflections.
     earliest = max(LOOP[0], ceil(min(1.5, max(transients))*RATE) + RATE//40)
-    frequency = 440 * 2**((z["root"] - 69) / 12)
-    longest = int((LOOP[1] - earliest) * frequency / RATE)
-    # In the longest quarter of the available lengths, minimise tuning
-    # error after the loop endpoints are quantised to whole sample frames.
-    candidates = ((n, round(n * RATE / frequency)) for n in range(longest, ceil(.75*longest)-1, -1))
-    _, length = min(candidates, key=lambda pair: abs(pair[0]*RATE/pair[1] - frequency))
-    return LOOP[1] - length, LOOP[1]
+    available = LOOP[1] - earliest
+    frequencies = tuple(hz for hz, _ in partials_for(z))
+    require(frequencies, "no_audible_partial")
+    if not z["stiffness"]:
+        # For a harmonic series, minimising root error also minimises
+        # the common detuning. Keep exact periods where possible.
+        root = 440 * 2**((z["root"] - 69) / 12)
+        longest = int(available * root / RATE)
+        candidates = ((n, round(n*RATE/root)) for n in range(longest, ceil(.75*longest)-1, -1))
+        _, length = min(candidates, key=lambda pair: abs(pair[0]*RATE/pair[1] - root))
+    else:
+        length = _period(frequencies, available)
+    stop = max(LOOP[1], earliest+length)
+    return stop-length, stop
+
+
+def frames_for(z):
+    # Keep the original guard interval. Even frame counts also keep
+    # mono 24-bit data on a RIFF word boundary.
+    extra = max(0, loop_for(z)[1]-LOOP[1])
+    return FRAMES + extra + extra%2
 
 
 def number(value, low, high):

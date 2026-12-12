@@ -223,6 +223,72 @@ class Voices(unittest.TestCase):
                 with self.assertRaisesRegex(InvalidInstrument, "unresolved_overlap"):
                     fit([*solo, both], seed=702)
 
+    def test_hann_leakage_cannot_substitute_for_a_missing_contributor(self):
+        from .score_voices.fit import fit
+
+        def observation(key, hz, count):
+            signal = .23*np.sin(2*np.pi*hz*np.arange(count)/RATE)
+            return dict(key=key, velocity=88, rate=RATE, articulation="decay",
+                        samples=np.column_stack((signal, signal)))
+
+        for key, partial, other, seconds in [(57,1,58,.5), (40,5,68,.6), (40,5,68,1.)]:
+            with self.subTest(key=key, seconds=seconds):
+                hz = partial*440*2**((key-69)/12)
+                solos = [observation(key, hz, RATE), observation(other, 440*2**((other-69)/12), RATE)]
+                single = observation(key, hz, round(seconds*RATE))
+                with self.assertRaisesRegex(InvalidInstrument, "unresolved_overlap"):
+                    fit([*solos, dict(single, others=[(other,88)])], seed=708)
+
+    def test_real_nearby_contributors_are_resolved_in_the_same_channel(self):
+        from .score_voices.fit import fit
+
+        def observation(key, sound):
+            return dict(key=key, velocity=88 if key == 57 else 120, rate=RATE,
+                        articulation="decay", samples=np.column_stack((sound, sound)))
+
+        t = np.arange(RATE)/RATE
+        low = .23*np.sin(2*np.pi*220*t)
+        high = .05*np.sin(2*np.pi*220*2**(1/12)*t)
+        for seconds in (.19, .23, .28):
+            # The weaker tone is 2.49 to 3.66 unpadded bins away from the first.
+            with self.subTest(seconds=seconds):
+                mixture = observation(57, (low+high)[:round(seconds*RATE)])
+                result = fit([observation(57, low), observation(58, high),
+                              dict(mixture, others=[(58,120)])], seed=709)
+                self.assertEqual(len(result["decay"]["zones"]), 2)
+
+    def test_short_sustain_loop_keeps_each_stretched_partial_in_tune(self):
+        import soundfile as sf
+
+        for root, stiffness in [(57,.0004), (45,.0021), (69,.004), (40,.0004)]:
+            with self.subTest(root=root):
+                z = zone(root=root, partials=(1,.6,.4,.2), stiffness=stiffness, sweep=(2,.5))
+                model = dict(seed=710, channels=1, zones=[z])
+                dest = self.root / str(root)
+                patch = generate(model, dest).read_bytes()
+                frames, start, stop = struct.unpack_from("<III", patch, 172+84+16)
+                pcm, rate = sf.read(dest/"Zone000.wav")
+                self.assertEqual((len(pcm),rate), (frames,RATE))
+                self.assertEqual(struct.unpack_from("<I", patch, 172+232+84+4)[0], frames)
+                self.assertGreaterEqual(start, 1.5*RATE)
+                self.assertGreater(frames, stop)
+                # One exact period gives integer cycle counts, independent of
+                # the generator's choice of duration and phase.
+                spectrum = np.abs(np.fft.rfft(pcm[start:stop]))
+                bins = np.fft.rfftfreq(stop-start, 1/RATE)
+                base = 440*2**((root-69)/12)
+                errors = []
+                for k in range(1,5):
+                    nominal = base*k*np.sqrt(1+stiffness*k*k)
+                    band = np.flatnonzero(abs(bins-nominal) < .3*base)
+                    peak = band[np.argmax(spectrum[band])]
+                    self.assertGreater(spectrum[peak], .1*spectrum.max())
+                    errors.append(abs(1200*np.log2(bins[peak]/nominal)))
+                self.assertLess(max(errors), 1., errors)
+                seconds = (stop+512)/RATE
+                held = play(dest, model, [(0,root,127,seconds)], seconds)[:,0]
+                np.testing.assert_array_equal(held[stop:], pcm[start:start+512])
+
     def test_concurrent_key_has_the_same_voice_in_the_model_and_exs(self):
         from .score_voices.fit import fit
         from .score_voices.model import select
