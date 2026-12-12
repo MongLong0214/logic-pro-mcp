@@ -109,7 +109,7 @@
     "index/pluginsettings.values.tsv": "81c2945e23ef803ec6c80a4b3b1dab6f4d4d7f16554dc07956accb89e667190f",
     "index/quickhelp.tsv": "c7137fa138879937177d7a89744a05e3de1156887d4e51a931cafa9744e23782",
     "index/quickhelp.values.tsv": "45943193a34f7e45674cfee168c4d7f51b4cde5d5cc43ac11b86cdfe1408edb7",
-    "index/strings.tsv": "ceb5c43e194a820c5713527c56a2ed803e2635ed80a96d5bd5cadf47293e40da",
+    "index/strings.tsv": "b5dd15879b25c87ca01af1ab29c5e6556f44e058ecc791bacddccfddce8ad4c5",
     "index/strings.values.tsv": "fb1479b115b4a84b309fb0915d96ef5737a1f4a5ae62bb4d0fb14dc2d4c7f4b0",
     "index/stringsdict.tsv": "538081502dfdd84fb916e331a08b1682b64807cdbc2adbfe6faf9c70a983a511",
     "index/stringsdict.values.tsv": "81c2945e23ef803ec6c80a4b3b1dab6f4d4d7f16554dc07956accb89e667190f",
@@ -845,7 +845,7 @@
         "zh_CN": 1.232489e-05,
         "zh_TW": 1.1653407e-05
       },
-      "cited_rows": 8070,
+      "cited_rows": 8100,
       "cited_values": 5030,
       "corpus_digest": "be163333a326c4ef3d9e1b4923e399cc1fcf01fd04652a26f3b849a6d8a7c641",
       "english_equal_rows_in_translated_units": {
