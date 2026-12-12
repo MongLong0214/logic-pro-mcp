@@ -1,0 +1,68 @@
+{
+  "schema": 3,
+  "id": "2026-12-12-issue-1723-automation-lane",
+  "date": "2026-12-12",
+  "subject": "What the Accessibility tree exposes for a track automation lane on Logic 13.0 (parameter selector, points and values, selection, relative trim)",
+  "question": "Can an automation lane's parameter be chosen, its points and values be read, and a relative trim be applied through AX, the event list or a menu command?",
+  "verdict": "wall",
+  "issues": [
+    1723
+  ],
+  "surface": "arrange.track_headers",
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "ko-KR",
+    "os": "macOS 26.3"
+  },
+  "reverify": {
+    "kind": "script",
+    "command": "python3 Scripts/livekit/probe_1723_automation_lane.py <LogicProMCP> ko <out.json>",
+    "expected": "undo label names the 2-point creation; whole-window census row count and rows identical before and after the points; '오토메이션 값' AXButton AXValue 1509949440 with AXPress only; parameter popup AXPress returns 0 and exposes no AXMenu; Cmd-7 opens the MIDI region event list with note rows only.",
+    "cost": "Logic 13 with a disposable copy of the R11 fixture frontmost, inside logic-run.sh; about 1 minute; close without saving."
+  },
+  "depends": [
+    "Scripts/livekit/probe_1723_automation_lane.py"
+  ],
+  "evidence": [
+    "evidence/2026-12-12-issue-1723-automation-lane.runs.json"
+  ],
+  "method": "Two runs on disposable copies of QualFixtureR11 under logic-run.sh in the Aqua tmux, ko-KR. Gain inserted on track 1 with the v3.20.3 binary (sha256 ac3cb9409fdd14e4fbb78733ac4532fe625aa9d011a45c62f257af3d4e4ac5e3) via logic_mixer insert_plugin (run 1 refused without configuration; run 2 with configuration 모노 inserted it). Automation shown with the 'a' key, track-1 popups pressed with AXPress, Select All, then Mix > 트랙 오토메이션 생성 > 리전 경계에 2개의 오토메이션 포인트 생성 by AXPress, whole main-window census (depth 22) before and after, menu bar scanned for automation/event-list/trim titles, then the Cmd-7 item (이벤트 목록 열기) pressed and every window censused.",
+  "observations": [
+    {
+      "what": "lane header elements per track",
+      "shape": "AXPopUpButton '오토메이션 모드' (AXValue 'Read'), AXPopUpButton '오토메이션 파라미터' (AXValue '볼륨'), AXButton '오토메이션 값' (AXValue 1509949440, actions AXPress only, AXHelp '오토메이션 값/다듬기 필드. 트랙의 모든 오토메이션을 한 번에 조절하려면 드래그합니다.'), AXCheckBox '오토메이션', AXGroup '읽기, 오토메이션이 활성화됨'"
+    },
+    {
+      "what": "parameter selector",
+      "shape": "AXPress on '오토메이션 파라미터' returns 0 in both runs but no AXMenu appears as the popup's child or under the application within depth 3; the AXValue stayed '볼륨', so the Gain parameter could not be selected through AX"
+    },
+    {
+      "what": "points and values",
+      "shape": "after the creation (Edit menu reads '리전 경계에 2개의 트랙 오토메이션 포인트 생성 실행 취소') the main-window census is identical: 610 rows before and after in run 1, 614 and 614 in run 2, zero rows added or removed. No element represents a point, its time or its value"
+    },
+    {
+      "what": "relative trim",
+      "shape": "Logic's trim is the '오토메이션 값/다듬기 필드' button, a drag-only control: no AXIncrement/AXDecrement, no settable AXValue. No menu-bar item titled with 트림/상대/오프셋 exists. Automation mode popup offers no readable menu (same AXPress result)"
+    },
+    {
+      "what": "menu commands",
+      "shape": "Mix menu offers 트랙 오토메이션 생성 (6 leaves), 오토메이션 변환 (4), 오토메이션 삭제 (5), 트랙 오토메이션을 리전과 함께 이동, 오토메이션 보기 (cmd char A, modifiers 8), 오토메이션에 빠르게 접근 활성화, 읽기 모드에서 오토메이션 파라미터 자동 선택; none reads or offsets values"
+    },
+    {
+      "what": "event list",
+      "shape": "이벤트 목록 열기 (Cmd-7) opens a window 'F1723ko - MIDI 리전 - 이벤트 목록' listing the selected MIDI region: AXTable with 8 AXRow, cells described '노트' only; no track-automation rows"
+    }
+  ],
+  "conclusion": "On this host in ko-KR an automation lane is not readable or relatively editable through Accessibility: points produce no AX elements, the parameter popup's menu is not exposed, and the trim field is drag-only. The menu commands create, convert or delete automation but neither read nor offset it, and the event list reached by Cmd-7 shows the region's MIDI events, not track automation. Recommended write path: not the lane UI. The candidates left are (1) region automation: convert the displayed track automation to region automation (오토메이션 변환 > 표시된 트랙 오토메이션을 리전 오토메이션으로 변환) and read/edit it in the region's event list, which was not measured here; (2) MCU/control-surface Trim-mode writes during playback, readback not available. automation.read_lane is not implemented: there is no readback.",
+  "limits": [
+    "ko-KR only; en-US was not measured in this record.",
+    "The Gain parameter was never shown in the lane because the parameter popup exposed no menu; the points were created on 볼륨.",
+    "Region automation in the event list after conversion was not tried.",
+    "A popup menu opened by a mouse click (not AXPress) was not tried; this repository does not use coordinates for writes.",
+    "The '오토메이션 값' AXValue 1509949440 matches the 12.3 record and did not change with the points; what it encodes is not established."
+  ],
+  "canon_not_applicable": "labels are recorded as read from Logic in ko-KR; no product code depends on them yet",
+  "supersedes": null
+}

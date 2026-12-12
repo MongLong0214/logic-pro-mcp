@@ -1,0 +1,671 @@
+{
+ "runs": {
+  "ko": {
+   "insert_gain_reply_head": "{\"id\": 2, \"method\": \"tools/call\", \"sent\": true, \"reply\": {\"id\": 2, \"jsonrpc\": \"2.0\", \"result\": {\"content\": [{\"text\": \"{\\\"error\\\":\\\"ax_write_failed\\\",\\\"hint\\\":\\\"Gain was found, but this strip offers 모노, 모노->스테레오 for it — the last segment of a menu path is the CHANNEL CONFIGURATION, which belongs to t",
+   "lane_header_track1": [
+    {
+     "path": "/AXGroup[8]/AXGroup[1]/AXSplitGroup[0]/AXSplitGroup[1]/AXScrollArea[0]/AXGroup[0]/AXLayoutItem[0]/AXButton[11]",
+     "AXRole": "AXButton",
+     "AXDescription": "오토메이션 값",
+     "AXValue": 1509949440,
+     "AXHelp": "오토메이션 값/다듬기 필드. 트랙의 모든 오토메이션을 한 번에 조절하려면 드래그합니다. 포인터를 필드 밖으로 이동하여 재생헤드 위치의 파라미터 값을 봅니다. ",
+     "AXRoleDescription": "버튼",
+     "AXEnabled": true,
+     "actions": [
+      "AXPress"
+     ]
+    },
+    {
+     "path": "/AXGroup[8]/AXGroup[1]/AXSplitGroup[0]/AXSplitGroup[1]/AXScrollArea[0]/AXGroup[0]/AXLayoutItem[0]/AXPopUpButton[12]",
+     "AXRole": "AXPopUpButton",
+     "AXDescription": "오토메이션 모드",
+     "AXValue": "Read",
+     "AXHelp": "오토메이션 모드 팝업 메뉴. 녹음 및 재생 중에 채널 스트립 및 플러그인 변경 사항을 처리하는 방법을 설정합니다. ",
+     "AXRoleDescription": "팝업 버튼",
+     "AXEnabled": true,
+     "actions": [
+      "AXPress",
+      "AXShowMenu"
+     ]
+    },
+    {
+     "path": "/AXGroup[8]/AXGroup[1]/AXSplitGroup[0]/AXSplitGroup[1]/AXScrollArea[0]/AXGroup[0]/AXLayoutItem[0]/AXPopUpButton[13]",
+     "AXRole": "AXPopUpButton",
+     "AXDescription": "오토메이션 파라미터",
+     "AXValue": "볼륨",
+     "AXHelp": "오토메이션 파라미터 팝업 메뉴. 오토메이션할 채널 스트립, Smart Control 또는 플러그인 파라미터를 선택합니다. ",
+     "AXRoleDescription": "팝업 버튼",
+     "AXEnabled": true,
+     "actions": [
+      "AXPress",
+      "AXShowMenu"
+     ]
+    }
+   ],
+   "popup_press": [
+    [
+     "오토메이션 모드",
+     0,
+     0
+    ],
+    [
+     "오토메이션 파라미터",
+     0,
+     0
+    ]
+   ],
+   "param_value_after": "볼륨",
+   "create_submenu_titles": [
+    "리전 경계에 1개의 오토메이션 포인트 생성",
+    "리전 경계에 2개의 오토메이션 포인트 생성",
+    null,
+    "볼륨, 패닝, 센드에 대해 각 1개의 오토메이션 포인트 생성",
+    "볼륨, 패닝, 센드에 대해 각 2개의 오토메이션 포인트 생성",
+    "표시된 파라미터에 대해 1개의 오토메이션 포인트 생성",
+    "표시된 파라미터에 대해 2개의 오토메이션 포인트 생성",
+    null,
+    "메인 출력에 대해 볼륨 페이드 아웃 생성"
+   ],
+   "undo_label_after_create": "리전 경계에 2개의 트랙 오토메이션 포인트 생성 실행 취소",
+   "census_rows_before_points": 610,
+   "census_rows_after_points": 610,
+   "rows_only_after_points": [],
+   "rows_only_before_points": [],
+   "menubar_keyword_items": [
+    {
+     "trail": [
+      "Logic Pro",
+      "설정",
+      "오토메이션…"
+     ],
+     "enabled": true,
+     "cmd_char": null,
+     "cmd_mods": 10
+    },
+    {
+     "trail": [
+      "편집",
+      "리전 경계에 2개의 트랙 오토메이션 포인트 생성 실행 취소"
+     ],
+     "enabled": true,
+     "cmd_char": "Z",
+     "cmd_mods": 0
+    },
+    {
+     "trail": [
+      "Mix",
+      "오토메이션 보기"
+     ],
+     "enabled": true,
+     "cmd_char": "A",
+     "cmd_mods": 8
+    },
+    {
+     "trail": [
+      "Mix",
+      "트랙 오토메이션 생성"
+     ],
+     "enabled": true,
+     "cmd_char": null,
+     "cmd_mods": 0
+    },
+    {
+     "trail": [
+      "Mix",
+      "트랙 오토메이션 생성",
+      "리전 경계에 1개의 오토메이션 포인트 생성"
+     ],
+     "enabled": true,
+     "cmd_char": "1",
+     "cmd_mods": 5
+    },
+    {
+     "trail": [
+      "Mix",
+      "트랙 오토메이션 생성",
+      "리전 경계에 2개의 오토메이션 포인트 생성"
+     ],
+     "enabled": true,
+     "cmd_char": "2",
+     "cmd_mods": 5
+    },
+    {
+     "trail": [
+      "Mix",
+      "트랙 오토메이션 생성",
+      "볼륨, 패닝, 센드에 대해 각 1개의 오토메이션 포인트 생성"
+     ],
+     "enabled": true,
+     "cmd_char": null,
+     "cmd_mods": 8
+    },
+    {
+     "trail": [
+      "Mix",
+      "트랙 오토메이션 생성",
+      "볼륨, 패닝, 센드에 대해 각 2개의 오토메이션 포인트 생성"
+     ],
+     "enabled": true,
+     "cmd_char": null,
+     "cmd_mods": 8
+    },
+    {
+     "trail": [
+      "Mix",
+      "트랙 오토메이션 생성",
+      "표시된 파라미터에 대해 1개의 오토메이션 포인트 생성"
+     ],
+     "enabled": true,
+     "cmd_char": null,
+     "cmd_mods": 8
+    },
+    {
+     "trail": [
+      "Mix",
+      "트랙 오토메이션 생성",
+      "표시된 파라미터에 대해 2개의 오토메이션 포인트 생성"
+     ],
+     "enabled": true,
+     "cmd_char": null,
+     "cmd_mods": 8
+    },
+    {
+     "trail": [
+      "Mix",
+      "오토메이션 변환"
+     ],
+     "enabled": true,
+     "cmd_char": null,
+     "cmd_mods": 0
+    },
+    {
+     "trail": [
+      "Mix",
+      "오토메이션 변환",
+      "표시된 트랙 오토메이션을 리전 오토메이션으로 변환"
+     ],
+     "enabled": true,
+     "cmd_char": "",
+     "cmd_mods": 4
+    },
+    {
+     "trail": [
+      "Mix",
+      "오토메이션 변환",
+      "표시된 리전 오토메이션을 트랙 오토메이션으로 변환"
+     ],
+     "enabled": true,
+     "cmd_char": "",
+     "cmd_mods": 4
+    },
+    {
+     "trail": [
+      "Mix",
+      "오토메이션 변환",
+      "모든 트랙 오토메이션을 리전 오토메이션으로 변환"
+     ],
+     "enabled": true,
+     "cmd_char": "",
+     "cmd_mods": 5
+    },
+    {
+     "trail": [
+      "Mix",
+      "오토메이션 변환",
+      "모든 리전 오토메이션을 트랙 오토메이션으로 변환"
+     ],
+     "enabled": true,
+     "cmd_char": "",
+     "cmd_mods": 5
+    },
+    {
+     "trail": [
+      "Mix",
+      "오토메이션 삭제"
+     ],
+     "enabled": true,
+     "cmd_char": null,
+     "cmd_mods": 0
+    },
+    {
+     "trail": [
+      "Mix",
+      "오토메이션 삭제",
+      "선택한 트랙에서 표시된 오토메이션 삭제"
+     ],
+     "enabled": true,
+     "cmd_char": "\b",
+     "cmd_mods": 4
+    },
+    {
+     "trail": [
+      "Mix",
+      "오토메이션 삭제",
+      "선택한 트랙에서 모든 오토메이션 삭제"
+     ],
+     "enabled": true,
+     "cmd_char": "\b",
+     "cmd_mods": 5
+    },
+    {
+     "trail": [
+      "Mix",
+      "오토메이션 삭제",
+      "선택한 트랙에서 고립된 오토메이션 삭제"
+     ],
+     "enabled": true,
+     "cmd_char": "\b",
+     "cmd_mods": 13
+    },
+    {
+     "trail": [
+      "Mix",
+      "오토메이션 삭제",
+      "중복 오토메이션 포인트 삭제"
+     ],
+     "enabled": true,
+     "cmd_char": "\b",
+     "cmd_mods": 12
+    },
+    {
+     "trail": [
+      "Mix",
+      "오토메이션 삭제",
+      "모든 트랙 오토메이션 삭제"
+     ],
+     "enabled": true,
+     "cmd_char": null,
+     "cmd_mods": 8
+    },
+    {
+     "trail": [
+      "Mix",
+      "트랙 오토메이션을 리전과 함께 이동"
+     ],
+     "enabled": true,
+     "cmd_char": null,
+     "cmd_mods": 0
+    },
+    {
+     "trail": [
+      "Mix",
+      "오토메이션에 빠르게 접근 활성화"
+     ],
+     "enabled": true,
+     "cmd_char": "A",
+     "cmd_mods": 6
+    },
+    {
+     "trail": [
+      "Mix",
+      "읽기 모드에서 오토메이션 파라미터 자동 선택"
+     ],
+     "enabled": true,
+     "cmd_char": null,
+     "cmd_mods": 8
+    },
+    {
+     "trail": [
+      "Mix",
+      "오토메이션 설정…"
+     ],
+     "enabled": true,
+     "cmd_char": null,
+     "cmd_mods": 0
+    },
+    {
+     "trail": [
+      "윈도우",
+      "이벤트 목록 열기"
+     ],
+     "enabled": true,
+     "cmd_char": "7",
+     "cmd_mods": 0
+    }
+   ],
+   "event_list": null
+  },
+  "ko2": {
+   "insert_gain_reply_head": "{\"id\": 2, \"method\": \"tools/call\", \"sent\": true, \"reply\": {\"id\": 2, \"jsonrpc\": \"2.0\", \"result\": {\"content\": [{\"text\": \"{\\\"menu_leaf_chosen\\\":\\\"모노\\\",\\\"observed_plugin_name\\\":\\\"Gain\\\",\\\"plugin_name\\\":\\\"Gain\\\",\\\"post_insert_editor_cleanup_observed\\\":true,\\\"post_insert_editor_close_attempts\\\":1,\\\"post_in",
+   "lane_header_track1": [
+    {
+     "path": "/AXGroup[8]/AXGroup[1]/AXSplitGroup[0]/AXSplitGroup[1]/AXScrollArea[0]/AXGroup[0]/AXLayoutItem[0]/AXButton[11]",
+     "AXRole": "AXButton",
+     "AXDescription": "오토메이션 값",
+     "AXValue": 1509949440,
+     "AXHelp": "오토메이션 값/다듬기 필드. 트랙의 모든 오토메이션을 한 번에 조절하려면 드래그합니다. 포인터를 필드 밖으로 이동하여 재생헤드 위치의 파라미터 값을 봅니다. ",
+     "AXRoleDescription": "버튼",
+     "AXEnabled": true,
+     "actions": [
+      "AXPress"
+     ]
+    },
+    {
+     "path": "/AXGroup[8]/AXGroup[1]/AXSplitGroup[0]/AXSplitGroup[1]/AXScrollArea[0]/AXGroup[0]/AXLayoutItem[0]/AXPopUpButton[12]",
+     "AXRole": "AXPopUpButton",
+     "AXDescription": "오토메이션 모드",
+     "AXValue": "Read",
+     "AXHelp": "오토메이션 모드 팝업 메뉴. 녹음 및 재생 중에 채널 스트립 및 플러그인 변경 사항을 처리하는 방법을 설정합니다. ",
+     "AXRoleDescription": "팝업 버튼",
+     "AXEnabled": true,
+     "actions": [
+      "AXPress",
+      "AXShowMenu"
+     ]
+    },
+    {
+     "path": "/AXGroup[8]/AXGroup[1]/AXSplitGroup[0]/AXSplitGroup[1]/AXScrollArea[0]/AXGroup[0]/AXLayoutItem[0]/AXPopUpButton[13]",
+     "AXRole": "AXPopUpButton",
+     "AXDescription": "오토메이션 파라미터",
+     "AXValue": "볼륨",
+     "AXHelp": "오토메이션 파라미터 팝업 메뉴. 오토메이션할 채널 스트립, Smart Control 또는 플러그인 파라미터를 선택합니다. ",
+     "AXRoleDescription": "팝업 버튼",
+     "AXEnabled": true,
+     "actions": [
+      "AXPress",
+      "AXShowMenu"
+     ]
+    }
+   ],
+   "popup_press": [
+    [
+     "오토메이션 모드",
+     0,
+     0
+    ],
+    [
+     "오토메이션 파라미터",
+     0,
+     0
+    ]
+   ],
+   "param_value_after": "볼륨",
+   "create_submenu_titles": [
+    "리전 경계에 1개의 오토메이션 포인트 생성",
+    "리전 경계에 2개의 오토메이션 포인트 생성",
+    null,
+    "볼륨, 패닝, 센드에 대해 각 1개의 오토메이션 포인트 생성",
+    "볼륨, 패닝, 센드에 대해 각 2개의 오토메이션 포인트 생성",
+    "표시된 파라미터에 대해 1개의 오토메이션 포인트 생성",
+    "표시된 파라미터에 대해 2개의 오토메이션 포인트 생성",
+    null,
+    "메인 출력에 대해 볼륨 페이드 아웃 생성"
+   ],
+   "undo_label_after_create": "리전 경계에 2개의 트랙 오토메이션 포인트 생성 실행 취소",
+   "census_rows_before_points": 614,
+   "census_rows_after_points": 614,
+   "rows_only_after_points": [],
+   "rows_only_before_points": [],
+   "menubar_keyword_items": [
+    {
+     "trail": [
+      "Logic Pro",
+      "설정",
+      "오토메이션…"
+     ],
+     "enabled": true,
+     "cmd_char": null,
+     "cmd_mods": 10
+    },
+    {
+     "trail": [
+      "편집",
+      "리전 경계에 2개의 트랙 오토메이션 포인트 생성 실행 취소"
+     ],
+     "enabled": true,
+     "cmd_char": "Z",
+     "cmd_mods": 0
+    },
+    {
+     "trail": [
+      "Mix",
+      "오토메이션 보기"
+     ],
+     "enabled": true,
+     "cmd_char": "A",
+     "cmd_mods": 8
+    },
+    {
+     "trail": [
+      "Mix",
+      "트랙 오토메이션 생성"
+     ],
+     "enabled": true,
+     "cmd_char": null,
+     "cmd_mods": 0
+    },
+    {
+     "trail": [
+      "Mix",
+      "트랙 오토메이션 생성",
+      "리전 경계에 1개의 오토메이션 포인트 생성"
+     ],
+     "enabled": true,
+     "cmd_char": "1",
+     "cmd_mods": 5
+    },
+    {
+     "trail": [
+      "Mix",
+      "트랙 오토메이션 생성",
+      "리전 경계에 2개의 오토메이션 포인트 생성"
+     ],
+     "enabled": true,
+     "cmd_char": "2",
+     "cmd_mods": 5
+    },
+    {
+     "trail": [
+      "Mix",
+      "트랙 오토메이션 생성",
+      "볼륨, 패닝, 센드에 대해 각 1개의 오토메이션 포인트 생성"
+     ],
+     "enabled": true,
+     "cmd_char": null,
+     "cmd_mods": 8
+    },
+    {
+     "trail": [
+      "Mix",
+      "트랙 오토메이션 생성",
+      "볼륨, 패닝, 센드에 대해 각 2개의 오토메이션 포인트 생성"
+     ],
+     "enabled": true,
+     "cmd_char": null,
+     "cmd_mods": 8
+    },
+    {
+     "trail": [
+      "Mix",
+      "트랙 오토메이션 생성",
+      "표시된 파라미터에 대해 1개의 오토메이션 포인트 생성"
+     ],
+     "enabled": true,
+     "cmd_char": null,
+     "cmd_mods": 8
+    },
+    {
+     "trail": [
+      "Mix",
+      "트랙 오토메이션 생성",
+      "표시된 파라미터에 대해 2개의 오토메이션 포인트 생성"
+     ],
+     "enabled": true,
+     "cmd_char": null,
+     "cmd_mods": 8
+    },
+    {
+     "trail": [
+      "Mix",
+      "오토메이션 변환"
+     ],
+     "enabled": true,
+     "cmd_char": null,
+     "cmd_mods": 0
+    },
+    {
+     "trail": [
+      "Mix",
+      "오토메이션 변환",
+      "표시된 트랙 오토메이션을 리전 오토메이션으로 변환"
+     ],
+     "enabled": true,
+     "cmd_char": "",
+     "cmd_mods": 4
+    },
+    {
+     "trail": [
+      "Mix",
+      "오토메이션 변환",
+      "표시된 리전 오토메이션을 트랙 오토메이션으로 변환"
+     ],
+     "enabled": true,
+     "cmd_char": "",
+     "cmd_mods": 4
+    },
+    {
+     "trail": [
+      "Mix",
+      "오토메이션 변환",
+      "모든 트랙 오토메이션을 리전 오토메이션으로 변환"
+     ],
+     "enabled": true,
+     "cmd_char": "",
+     "cmd_mods": 5
+    },
+    {
+     "trail": [
+      "Mix",
+      "오토메이션 변환",
+      "모든 리전 오토메이션을 트랙 오토메이션으로 변환"
+     ],
+     "enabled": true,
+     "cmd_char": "",
+     "cmd_mods": 5
+    },
+    {
+     "trail": [
+      "Mix",
+      "오토메이션 삭제"
+     ],
+     "enabled": true,
+     "cmd_char": null,
+     "cmd_mods": 0
+    },
+    {
+     "trail": [
+      "Mix",
+      "오토메이션 삭제",
+      "선택한 트랙에서 표시된 오토메이션 삭제"
+     ],
+     "enabled": true,
+     "cmd_char": "\b",
+     "cmd_mods": 4
+    },
+    {
+     "trail": [
+      "Mix",
+      "오토메이션 삭제",
+      "선택한 트랙에서 모든 오토메이션 삭제"
+     ],
+     "enabled": true,
+     "cmd_char": "\b",
+     "cmd_mods": 5
+    },
+    {
+     "trail": [
+      "Mix",
+      "오토메이션 삭제",
+      "선택한 트랙에서 고립된 오토메이션 삭제"
+     ],
+     "enabled": true,
+     "cmd_char": "\b",
+     "cmd_mods": 13
+    },
+    {
+     "trail": [
+      "Mix",
+      "오토메이션 삭제",
+      "중복 오토메이션 포인트 삭제"
+     ],
+     "enabled": true,
+     "cmd_char": "\b",
+     "cmd_mods": 12
+    },
+    {
+     "trail": [
+      "Mix",
+      "오토메이션 삭제",
+      "모든 트랙 오토메이션 삭제"
+     ],
+     "enabled": true,
+     "cmd_char": null,
+     "cmd_mods": 8
+    },
+    {
+     "trail": [
+      "Mix",
+      "트랙 오토메이션을 리전과 함께 이동"
+     ],
+     "enabled": true,
+     "cmd_char": null,
+     "cmd_mods": 0
+    },
+    {
+     "trail": [
+      "Mix",
+      "오토메이션에 빠르게 접근 활성화"
+     ],
+     "enabled": true,
+     "cmd_char": "A",
+     "cmd_mods": 6
+    },
+    {
+     "trail": [
+      "Mix",
+      "읽기 모드에서 오토메이션 파라미터 자동 선택"
+     ],
+     "enabled": true,
+     "cmd_char": null,
+     "cmd_mods": 8
+    },
+    {
+     "trail": [
+      "Mix",
+      "오토메이션 설정…"
+     ],
+     "enabled": true,
+     "cmd_char": null,
+     "cmd_mods": 0
+    },
+    {
+     "trail": [
+      "윈도우",
+      "이벤트 목록 열기"
+     ],
+     "enabled": true,
+     "cmd_char": "7",
+     "cmd_mods": 0
+    }
+   ],
+   "event_list": {
+    "item_title": "이벤트 목록 열기",
+    "press": 0,
+    "windows_before_after": [
+     1,
+     2
+    ],
+    "window_titles": [
+     "F1723ko - MIDI 리전 - 이벤트 목록",
+     "F1723ko - 트랙"
+    ],
+    "role_description_counts": {
+     "AXTable|None": 2,
+     "AXRow|None": 8,
+     "AXCell|None": 64,
+     "AXCell|노트": 8
+    }
+   }
+  }
+ }
+}
