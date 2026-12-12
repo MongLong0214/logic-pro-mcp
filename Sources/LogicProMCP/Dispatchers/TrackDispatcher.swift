@@ -800,7 +800,8 @@ struct TrackDispatcher: OperationTraceDispatching {
             // boundary on whichever of those routes dispatches a channel first
             // (a disarm hop when other tracks are armed, else the target arm).
             let armSequence = await withWriteBoundaryArmed(traceID) {
-                () async -> (disarmed: [Int], unverified: [Int], failed: [Int], armResult: ChannelResult) in
+                () async -> (disarmed: [Int], unverified: [Int], failed: [Int],
+                             targetAttempted: Bool, armResult: ChannelResult) in
                 var disarmed: [Int] = []
                 var unverifiedDisarm: [Int] = []
                 var failedDisarm: [Int] = []
@@ -825,31 +826,47 @@ struct TrackDispatcher: OperationTraceDispatching {
                         unverifiedDisarm.append(t.id)
                     }
                     if armSelectionFailure(r) != nil {
-                        return (disarmed, unverifiedDisarm, failedDisarm, r)
+                        return (disarmed, unverifiedDisarm, failedDisarm, false, r)
                     }
                 }
                 let armResult = await router.route(
                     operation: "track.set_arm",
                     params: ["index": String(index), "enabled": "true"]
                 )
-                return (disarmed, unverifiedDisarm, failedDisarm, armResult)
+                return (disarmed, unverifiedDisarm, failedDisarm, true, armResult)
             }
             let disarmed = armSequence.disarmed
             let unverifiedDisarm = armSequence.unverified
             let failedDisarm = armSequence.failed
             let armResult = armSequence.armResult
-            // Return the original failure, even when a peer disarm ended the sequence.
-            if var failure = armSelectionFailure(armResult) {
-                failure["operation"] = "track.arm_only"
-                failure["target_track"] = index
-                failure["armedSuccess"] = false
-                failure["verified"] = false
-                failure["disarmed"] = disarmed
-                failure["unverifiedDisarm"] = unverifiedDisarm
-                failure["failedDisarm"] = failedDisarm
-                return await finalizeTrace(toolTextResult(
-                    HonestContract.jsonString(failure), isError: !armResult.isSuccess
-                ), traceID: traceID)
+            // A channel can verify its own checkbox and still lose selection. That does
+            // not verify arm_only, especially when a peer disarm stopped the whole sweep.
+            if let evidence = armSelectionFailure(armResult) {
+                var failure: [String: Any] = [
+                    "operation": "track.arm_only", "target_track": index,
+                    "target_attempted": armSequence.targetAttempted,
+                    "armedSuccess": false, "verified": false, "fallback_unsafe": true,
+                    "disarmed": disarmed, "unverifiedDisarm": unverifiedDisarm,
+                    "failedDisarm": failedDisarm, "channel_result": evidence,
+                ]
+                for field in ["selection_restored", "selection_error", "write_attempted"] {
+                    failure[field] = evidence[field]
+                }
+                if !armResult.isSuccess {
+                    return await finalizeTrace(toolTextResult(
+                        HonestContract.jsonString(evidence.merging(failure) { _, aggregate in aggregate }),
+                        isError: true), traceID: traceID)
+                }
+                if armSequence.targetAttempted, evidence["state"] as? String == "B" {
+                    return await finalizeTrace(toolTextResult(.success(HonestContract.encodeStateB(
+                        reason: armOnlyUncertainReason(from: armResult), extras: failure))), traceID: traceID)
+                }
+                return await finalizeTrace(toolStateCResult(
+                    .trackSelectionFailed,
+                    hint: armSequence.targetAttempted
+                        ? "The target arm did not preserve the track selection."
+                        : "A peer disarm lost track selection. The target arm was not attempted.",
+                    extras: failure), traceID: traceID)
             }
             // If the primary arm action failed, return an explicit error instead
             // of a structured success payload. Partial-disarm visibility still

@@ -2316,12 +2316,7 @@ extension AccessibilityChannel {
                 processRuntime: processRuntime,
                 environment: environment,
                 includePress: includePress,
-                prepareSelection: {
-                    guard let prior = ToggleSelection(runtime: runtime), prior.headers.indices.contains(index)
-                    else { return false }
-                    originalSelection = prior
-                    return true
-                },
+                captureSelection: { originalSelection = $0 },
                 onSelectionWrite: { selectionWritten = true },
                 onKeyPosting: { lastKeyPosting = $0 }
             )
@@ -2363,10 +2358,10 @@ extension AccessibilityChannel {
         // Restore before handling any outcome, including a refused or exhausted key.
         let selectionRestored = !selectionWritten || originalSelection?.restore(
             afterSelecting: index, runtime: runtime, processRuntime: processRuntime) == true
+        if selectionWritten { baseExtras["write_attempted"] = true }
         if !selectionRestored {
             baseExtras["selection_restored"] = false
             baseExtras["fallback_unsafe"] = true
-            baseExtras["write_attempted"] = true
         }
 
         // A key posted after a press whose whole poll window passed without a change is the
@@ -2391,7 +2386,8 @@ extension AccessibilityChannel {
                 return .error(HonestContract.encodeStateC(
                     error: refusal.error,
                     hint: refusal.hint,
-                    extras: baseExtras.merging(refusal.extras) { _, new in new }
+                    // A refusal describes the key rung. It cannot undo a prior selection write.
+                    extras: refusal.extras.merging(baseExtras) { _, actual in actual }
                 ))
             }
             // A retry was refused after a key had been posted: the control may have changed, and for
@@ -2455,16 +2451,17 @@ extension AccessibilityChannel {
                     ))
                 }
             }
-            guard selectionRestored else {
-                return .success(HonestContract.encodeStateB(reason: .readbackMismatch, extras: baseExtras.merging([
-                    "action": action, "observed": desired
-                ].merging(restoreFailedExtras(lastKeyPosting)) { _, new in new }) { _, new in new }))
+            // A selection setter can itself change the control. Only the retained control's
+            // final value, after all cleanup, can verify the requested effect.
+            let finalValue = selectionWritten ? readValue() : desired
+            baseExtras["action"] = action
+            baseExtras["observed"] = finalValue.map { $0 as Any } ?? NSNull()
+            baseExtras.merge(restoreFailedExtras(lastKeyPosting)) { _, new in new }
+            guard selectionRestored, finalValue == desired else {
+                return .success(HonestContract.encodeStateB(
+                    reason: finalValue == nil ? .readbackUnavailable : .readbackMismatch, extras: baseExtras))
             }
-            // IME-02: a landed toggle whose key left the input source changed says so.
-            return .success(HonestContract.encodeStateA(extras: baseExtras.merging([
-                "observed": desired,
-                "action": action
-            ].merging(restoreFailedExtras(lastKeyPosting)) { _, new in new }) { _, new in new }))
+            return .success(HonestContract.encodeStateA(extras: baseExtras))
 
         case .exhausted:
             // Even a FAILED arm may have started transport Record via a
@@ -2494,13 +2491,13 @@ extension AccessibilityChannel {
     }
 
     // Keep the unfiltered rail. A missing role must not silently drop a selected peer.
-    private struct ToggleSelection {
+    struct ToggleSelection {
         let rail: AXUIElement
         let headers: [AXUIElement]
         let selected: [Bool]
 
-        init?(runtime: AXLogicProElements.Runtime) {
-            guard let rail = TrackRailSession.fresh({ AXLogicProElements.getTrackHeaders(runtime: runtime) }),
+        init?(on discovered: AXUIElement? = nil, runtime: AXLogicProElements.Runtime) {
+            guard let rail = discovered ?? TrackRailSession.fresh({ AXLogicProElements.getTrackHeaders(runtime: runtime) }),
                   case .success(let rows) = AXHelpers.childrenResult(rail, runtime: runtime.ax),
                   !rows.isEmpty else { return nil }
             var states: [Bool] = []
@@ -2515,34 +2512,59 @@ extension AccessibilityChannel {
             selected = states
         }
 
+        private func current(on discovered: AXUIElement? = nil, runtime: AXLogicProElements.Runtime) -> [Bool]? {
+            guard let live = ToggleSelection(on: discovered, runtime: runtime), CFEqual(rail, live.rail),
+                  headers.elementsEqual(live.headers, by: { CFEqual($0, $1) }) else { return nil }
+            return live.selected
+        }
+
+        private func permits(_ expected: [Bool], on discovered: AXUIElement? = nil,
+                     runtime: AXLogicProElements.Runtime, processRuntime: ProcessUtils.Runtime) -> Bool {
+            current(on: discovered, runtime: runtime) == expected
+                && syntheticKeyFocusRefusal(runtime: runtime) == nil && processRuntime.logicIsFrontmost()
+        }
+
+        func guardWrite(at index: Int, expecting states: [Bool], runtime: AXLogicProElements.Runtime,
+                        processRuntime: ProcessUtils.Runtime) -> AXLogicProElements.SelectionWriteGuard {
+            { rail, row in
+                CFEqual(row, headers[index])
+                    && permits(states, on: rail, runtime: runtime, processRuntime: processRuntime)
+            }
+        }
+
         func restore(afterSelecting target: Int, runtime: AXLogicProElements.Runtime,
                      processRuntime: ProcessUtils.Runtime) -> Bool {
-            func liveSelection() -> [Bool]? {
-                guard let live = ToggleSelection(runtime: runtime), CFEqual(rail, live.rail),
-                      headers.elementsEqual(live.headers, by: { CFEqual($0, $1) }) else { return nil }
-                return live.selected
-            }
+            if current(runtime: runtime) == selected { return true }
             let temporary = headers.indices.map { $0 == target }
-            func canRestore() -> Bool {
-                processRuntime.logicIsFrontmost() && syntheticKeyFocusRefusal(runtime: runtime) == nil
-                    && liveSelection() == temporary
-            }
-            if liveSelection() == selected { return true }
             let original = selected.indices.filter { selected[$0] }
+            func settled() -> Bool {
+                ReadbackPoll.until(bound: 240_000, step: 8_000, confirm: false) {
+                    current(runtime: runtime) == selected
+                }
+            }
+            guard permits(temporary, runtime: runtime, processRuntime: processRuntime) else { return false }
             if original.count == 1, let index = original.first {
-                // The Mixer can move a single selection when the rail acknowledges a no-op.
-                guard canRestore() else { return false }
-                _ = AXLogicProElements.selectTrackOutcome(at: index, runtime: runtime,
-                    heldHeader: headers[index], permittingWrite: canRestore)
-            } else {
-                // One write for the whole selection. Per-row writes could clobber a newer choice.
-                let rows = original.map { headers[$0] }
-                guard canRestore() else { return false }
-                _ = AXHelpers.setAttribute(rail, kAXSelectedChildrenAttribute, rows as CFArray, runtime: runtime.ax)
+                let outcome = AXLogicProElements.selectTrackOutcome(
+                    at: index, runtime: runtime,
+                    validateSelection: guardWrite(at: index, expecting: temporary, runtime: runtime,
+                                                  processRuntime: processRuntime))
+                return outcome.permitsReadback && settled()
             }
-            return ReadbackPoll.until(bound: 240_000, step: 8_000, confirm: false) {
-                liveSelection() == selected
+            let rows = original.map { headers[$0] }
+            _ = AXHelpers.setAttribute(rail, kAXSelectedChildrenAttribute, rows as CFArray, runtime: runtime.ax)
+            if settled() { return true }
+
+            // Recover an ignored bulk setter only from the exact selection we left behind.
+            // Each row must produce the expected intermediate selection before another write.
+            var expected = temporary
+            for index in headers.indices where expected[index] != selected[index] {
+                guard permits(expected, runtime: runtime, processRuntime: processRuntime) else { return false }
+                _ = AXHelpers.setAttribute(headers[index], kAXSelectedAttribute,
+                    selected[index] ? kCFBooleanTrue : kCFBooleanFalse, runtime: runtime.ax)
+                expected[index] = selected[index]
+                if current(runtime: runtime) == selected { return true }
             }
+            return settled()
         }
     }
 
@@ -3129,7 +3151,7 @@ extension AccessibilityChannel {
         processRuntime: ProcessUtils.Runtime,
         environment: [String: String] = ProcessInfo.processInfo.environment,
         includePress: Bool = true,
-        prepareSelection: (() -> Bool)? = nil,
+        captureSelection: ((ToggleSelection) -> Void)? = nil,
         onSelectionWrite: (() -> Void)? = nil,
         onKeyPosting: ((KeyCommandInputSource.Posting) -> Void)? = nil
     ) -> [TrackToggleRung] {
@@ -3152,7 +3174,7 @@ extension AccessibilityChannel {
                 runtime: runtime,
                 processRuntime: processRuntime,
                 sleepMicros: keyRuntime.sleepMicros,
-                prepareSelection: prepareSelection,
+                captureSelection: captureSelection,
                 onSelectionWrite: onSelectionWrite
             ) { return .refused(refusal) }
 
@@ -3287,13 +3309,15 @@ extension AccessibilityChannel {
         runtime: AXLogicProElements.Runtime,
         heldHeader: AXUIElement? = nil,
         permittingWrite: (() -> Bool)? = nil,
-        willWrite: (() -> Void)? = nil
+        willWrite: (() -> Void)? = nil,
+        validateSelection: AXLogicProElements.SelectionWriteGuard? = nil
     ) -> Bool {
         // A Mixer write that did not settle on the held header is not a selection to confirm by
         // ordinal: the row may now hold another header.
-        guard AXLogicProElements.selectTrackOutcome(at: index, runtime: runtime,
-            heldHeader: heldHeader, permittingWrite: permittingWrite, willWrite: willWrite) != .mixerUnsettled
-        else { return false }
+        let outcome = AXLogicProElements.selectTrackOutcome(at: index, runtime: runtime,
+            heldHeader: heldHeader, permittingWrite: permittingWrite, willWrite: willWrite,
+            validateSelection: validateSelection)
+        guard outcome != .mixerUnsettled, validateSelection == nil || outcome.permitsReadback else { return false }
         var permitted = true
         let exclusive = ReadbackPoll.until(bound: 240_000, step: 8_000, confirm: false) {
             guard permittingWrite?() ?? true else { permitted = false; return true }
@@ -3313,12 +3337,14 @@ extension AccessibilityChannel {
         runtime: AXLogicProElements.Runtime,
         owning control: AXUIElement? = nil
     ) -> Bool {
+        if let control {
+            guard let live = ToggleSelection(runtime: runtime), live.headers.indices.contains(index),
+                  AXLogicProElements.isElement(control, within: live.headers[index], runtime: runtime)
+            else { return false }
+            return live.selected == live.headers.indices.map { $0 == index }
+        }
         let headers = AXLogicProElements.allTrackHeaders(runtime: runtime)
         guard index >= 0, index < headers.count else { return false }
-        // The control the caller will read its result from must lie in the row that is selected.
-        if let control, !AXLogicProElements.isElement(control, within: headers[index], runtime: runtime) {
-            return false
-        }
         let states = headers.map { AXValueExtractors.extractSelectedState($0, runtime: runtime.ax) }
         return selectionStatesAreExclusive(states, index: index)
     }
@@ -3343,7 +3369,7 @@ extension AccessibilityChannel {
         runtime: AXLogicProElements.Runtime,
         processRuntime: ProcessUtils.Runtime,
         sleepMicros: (useconds_t) -> Void,
-        prepareSelection: (() -> Bool)? = nil,
+        captureSelection: ((ToggleSelection) -> Void)? = nil,
         onSelectionWrite: (() -> Void)? = nil
     ) -> RungRefusal? {
         // Logic is brought to the front only when a read says it is not there. Activation costs about
@@ -3391,25 +3417,40 @@ extension AccessibilityChannel {
             elapsedMicros += logicFrontmostPollIntervalMicros
         }
         guard frontmostSettled else { return logicNotFrontmostRefusal(index: index) }
-        guard prepareSelection?() ?? true else {
-            return RungRefusal(
-                error: .selectionNotExclusive,
-                hint: "The original track selection could not be read completely. No selection or key was sent.",
-                extras: terminalNoHumanExtras([
-                    "selection_error": "selection_snapshot_unreadable", "fallback_unsafe": true
-                ])
-            )
-        }
-        // Both confirms prepare the gate that sits directly in front of the key, which reads the rail
-        // afresh and decides; they may share the rail their first lookup found.
-        let confirmed = TrackRailSession.scoped { () -> Bool in
-            guard confirmExclusiveSelection(index: index, runtime: runtime, willWrite: onSelectionWrite) else {
-                return false
+        let prior: ToggleSelection?
+        if let captureSelection {
+            // Activation can put a text editor in front. Refuse before even looking
+            // up the rail, since touching a header can end the edit.
+            if let refusal = syntheticKeyFocusRefusal(runtime: runtime) { return refusal }
+            guard let snapshot = ToggleSelection(runtime: runtime), snapshot.headers.indices.contains(index)
+            else {
+                return RungRefusal(
+                    error: .selectionNotExclusive,
+                    hint: "The original track selection could not be read completely. No selection or key was sent.",
+                    extras: terminalNoHumanExtras([
+                        "selection_error": "selection_snapshot_unreadable", "fallback_unsafe": true
+                    ])
+                )
             }
-            // Re-confirm atomically right before the key — selection can change
-            // between the first confirm and the post (multi-select, user shift-click,
-            // Logic reselection). If it no longer holds, fail closed without posting.
-            return confirmExclusiveSelection(index: index, runtime: runtime, willWrite: onSelectionWrite)
+            captureSelection(snapshot)
+            prior = snapshot
+        } else {
+            prior = nil
+        }
+        // Every setter in the first attempt must still see the original rows and selection.
+        // After confirmation only our exclusive selection permits re-confirmation.
+        let confirmed = TrackRailSession.scoped { () -> Bool in
+            let first = prior.map {
+                $0.guardWrite(at: index, expecting: $0.selected, runtime: runtime, processRuntime: processRuntime)
+            }
+            guard confirmExclusiveSelection(index: index, runtime: runtime, willWrite: onSelectionWrite,
+                                            validateSelection: first) else { return false }
+            let second = prior.map { snapshot in
+                snapshot.guardWrite(at: index, expecting: snapshot.headers.indices.map { $0 == index },
+                                    runtime: runtime, processRuntime: processRuntime)
+            }
+            return confirmExclusiveSelection(index: index, runtime: runtime, willWrite: onSelectionWrite,
+                                             validateSelection: second)
         }
         guard confirmed else {
             return selectionNotExclusiveRefusal(index: index)

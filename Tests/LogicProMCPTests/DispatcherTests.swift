@@ -162,15 +162,19 @@ private actor TrackArmEnvelopeChannel: Channel {
     nonisolated let id: ChannelID
     let unverifiedIndices: Set<Int>
     let failedIndices: Set<Int>
+    let lostSelection: Set<Int>
+    private(set) var attempts: [Int] = []
 
     init(
         id: ChannelID = .accessibility,
         unverifiedIndices: Set<Int> = [],
-        failedIndices: Set<Int> = []
+        failedIndices: Set<Int> = [],
+        lostSelection: Set<Int> = []
     ) {
         self.id = id
         self.unverifiedIndices = unverifiedIndices
         self.failedIndices = failedIndices
+        self.lostSelection = lostSelection
     }
 
     func start() async throws {}
@@ -188,6 +192,12 @@ private actor TrackArmEnvelopeChannel: Channel {
             "function": "recArm",
             "verification_source": "mock_ax_readback",
         ]
+        attempts.append(index)
+        if lostSelection.contains(index) {
+            return .success(HonestContract.encodeStateA(extras: extras.merging([
+                "observed": enabled, "selection_restored": false,
+            ]) { _, new in new }))
+        }
         if failedIndices.contains(index) {
             return .error("Mock failure: track.set_arm \(index)")
         }
@@ -3244,6 +3254,26 @@ private func liveRows(_ rows: [(String?, Bool?)]) -> @Sendable () -> [AXLogicPro
     #expect(try #require(object["requested_enabled"] as? Bool))
     #expect(object["observed_enabled"] is NSNull)
     #expect(object["verification_source"] as? String == "mock_ax_readback")
+}
+
+@Test(arguments: [0, 1])
+func testArmOnlyNeverForwardsSuccessfulChannelAfterLostSelection(_ lost: Int) async throws {
+    let router = ChannelRouter()
+    let channel = TrackArmEnvelopeChannel(id: .mcu, lostSelection: [lost])
+    await router.register(channel)
+    let result = await TrackDispatcher.handle(
+        command: "arm_only", params: ["index": .int(1)], router: router, cache: StateCache(),
+        liveTrackArms: { [.init(name: "Peer", isArmed: true), .init(name: "Target", isArmed: false)] })
+    let body = try #require(parseDispatcherObject(dispatcherText(result)))
+    #expect(await channel.attempts == (lost == 0 ? [0] : [0, 1]))
+    #expect(body["state"] as? String == "C")
+    let failed = try #require(result.isError as Bool?)
+    #expect(failed)
+    let succeeded = try #require(body["success"] as? Bool)
+    #expect(!succeeded)
+    let evidence = try #require(body["channel_result"] as? [String: Any])
+    #expect(evidence["state"] as? String == "A")
+    #expect(evidence["track"] as? Int == lost)
 }
 
 @Test func testArmOnlyTreatsUnverifiedDisarmAsStateB() async throws {
