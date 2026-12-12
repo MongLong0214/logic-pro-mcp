@@ -611,6 +611,17 @@ class Capture(unittest.TestCase):
             with self.subTest(event=meta.hex()), self.assertRaisesRegex(Unavailable, "invalid_midi"):
                 midi_observation(add(meta), [1])
 
+    def test_short_final_power_window_at_noninteger_hop_rate(self):
+        samples = np.zeros((44100, 2))
+        samples[-1, 0] = .0009
+        media = self.asset(samples, rate=44100)
+        self.assertFalse(media["silent"])
+        observed = observe(self.root, dict(media=media, role="noise"))
+        self.assertTrue(any(a <= 44099 < b for a, b in observed["spans"]))
+        self.assertTrue(any(0 <= 44099 - at < 221 for at in observed["attacks"]))
+        samples[-1, 0] = .0005
+        self.assertTrue(self.asset(samples, rate=44100)["silent"])
+
     def test_studio_rendered_midi_voice_cut_silence_and_cache(self):
         self.source["instruments"] = {"lane-0": {"instrument": "keys", "harmonics": [1, .1]}}
         result = suno_capture(self.provider, "job", **self.source)

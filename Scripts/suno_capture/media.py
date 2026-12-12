@@ -109,6 +109,33 @@ def _wave_length(path, size):
     return data
 
 
+def active_windows(source, start, end, rate):
+    """100 ms windows every 25 ms, including every partial final window."""
+    width, hop = round(.1*rate), round(.025*rate)
+    source.seek(start)
+    pending = np.empty((0, 2))
+    position = start
+    while position < end:
+        if source.tell() < end:
+            block = source.read(min(65536, end-source.tell()))
+            require(len(block), "incomplete_audio")
+            pending = np.vstack((pending, block))
+        stop = len(pending) if source.tell() == end else max(0, len(pending)-width+1)
+        consumed = 0
+        for i in range(0, stop, hop):
+            window = pending[i:i+width]
+            peaks = np.max(np.abs(window), axis=1)
+            if np.max(peaks) >= ACTIVE_PEAK or np.any(np.mean(window**2, axis=0) >= ACTIVE_POWER):
+                # Keep the supported sample range. A single edge transient
+                # must not turn into a full window of fabricated activity.
+                active = np.flatnonzero(peaks >= np.sqrt(ACTIVE_POWER))
+                if len(active):
+                    yield position + i + int(active[0]), position + i + int(active[-1]) + 1
+            consumed = i+hop
+        pending = pending[consumed:]
+        position += consumed
+
+
 def inspect_wav(path):
     """Verify the entire stream. A quiet part remains active if any hop is active."""
     sig = stable_file(path)
@@ -125,25 +152,12 @@ def inspect_wav(path):
             require(src.format in ("WAV", "WAVEX") and src.channels == 2 and
                     src.subtype in ("FLOAT", "PCM_16", "PCM_24", "PCM_32") and
                     8000 <= rate <= 192000 and 0 < frames <= 7200 * rate, "invalid_wav")
-            width, hop = round(0.1 * rate), round(0.025 * rate)
-            tail = np.empty((0, 2))
             for block in src.blocks(blocksize=65536, dtype="float64"):
                 require(np.isfinite(block).all(), "nonfinite_audio")
                 pcm.update(block.astype("<f8", copy=False).tobytes())
                 count += len(block)
                 peak = max(peak, float(np.max(np.abs(block))))
-                if silent:
-                    data = np.vstack((tail, block))
-                    total = np.vstack((np.zeros(2), np.cumsum(data * data, axis=0)))
-                    starts = np.arange(0, max(0, len(data) - width + 1), hop)
-                    level = total[starts + width] - total[starts]
-                    silent = peak < ACTIVE_PEAK and not np.any(level >= width * ACTIVE_POWER)
-                    tail = data[len(starts)*hop:]
-            if silent:
-                for start in range(0, len(tail), hop):
-                    if np.any(np.mean(tail[start:] ** 2, axis=0) >= ACTIVE_POWER):
-                        silent = False
-                        break
+            silent = next(active_windows(src, 0, frames, rate), None) is None
             byte_width = {"PCM_16": 2, "PCM_24": 3, "FLOAT": 4, "PCM_32": 4}
             require(count == frames and length == frames * 2 * byte_width[src.subtype], "incomplete_audio")
             subtype = src.subtype

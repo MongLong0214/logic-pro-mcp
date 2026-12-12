@@ -3,7 +3,7 @@ import numpy as np
 import soundfile as sf
 from scipy.sparse import csr_matrix
 
-from .media import ACTIVE_PEAK, ACTIVE_POWER, require
+from .media import ACTIVE_POWER, active_windows, require
 from .reference import checked_path, onsets, spectral_blocks
 
 
@@ -70,14 +70,10 @@ def observe(root, part, *, model=None):
     previous = np.zeros((1, short//2 + 1))
     # A short impulse can cross the acquisition peak limit with almost
     # no windowed power. Keep raw hop support, including the final partial hop.
-    support = []
+    support = np.zeros((length + hop - 1) // hop, dtype=bool)
     with sf.SoundFile(path) as src:
-        for block in src.blocks(blocksize=hop * 256):
-            starts = np.arange(0, len(block), hop)
-            widths = np.diff(np.r_[starts, len(block)])
-            peaks = np.maximum.reduceat(np.max(np.abs(block), axis=1), starts)
-            power = np.add.reduceat(block * block, starts, axis=0) / widths[:, None]
-            support.extend((peaks >= ACTIVE_PEAK) | np.any(power >= ACTIVE_POWER, axis=1))
+        for start, end in active_windows(src, 0, length, rate):
+            support[start // hop:(end + hop - 1) // hop] = True
         for _, (power,) in spectral_blocks([src], rate, length, short, hop):
             mag = np.sqrt(power.sum(axis=1))
             flux.extend(np.maximum(0, np.diff(mag, axis=0, prepend=previous)).sum(axis=1))

@@ -8,7 +8,7 @@ import soundfile as sf
 from scipy.ndimage import median_filter
 from scipy.signal import find_peaks
 
-from .media import (ACTIVE_PEAK, ACTIVE_POWER, Unavailable, copy_to_cache, file_hash, identity, inspect_wav,
+from .media import (Unavailable, active_windows, copy_to_cache, file_hash, identity, inspect_wav,
                     midi_observation, require, same_format, stable_file)
 from .provider import PARTS, VOICE
 
@@ -116,21 +116,7 @@ def pairing(a, b, tolerance):
 
 
 def third_activity(source, start, end, rate):
-    source.seek(start)
-    width, hop = round(.1 * rate), round(.025 * rate)
-    buffer = np.empty((0, 2))
-    while source.tell() < end:
-        block = source.read(min(65536, end - source.tell()))
-        require(len(block), "incomplete_audio")
-        if np.max(np.abs(block)) >= ACTIVE_PEAK:
-            return True
-        buffer = np.vstack((buffer, block))
-        energy = np.vstack((np.zeros(2), np.cumsum(buffer * buffer, axis=0)))
-        starts = np.arange(0, max(0, len(buffer) - width + 1), hop)
-        if np.any(energy[starts + width] - energy[starts] >= width * ACTIVE_POWER):
-            return True
-        buffer = buffer[len(starts)*hop:]
-    return any(np.any(np.mean(buffer[i:]**2, axis=0) >= ACTIVE_POWER) for i in range(0, len(buffer), hop))
+    return next(active_windows(source, start, end, rate), None) is not None
 
 
 def compare(root, master, observation, limits, voice=None):
