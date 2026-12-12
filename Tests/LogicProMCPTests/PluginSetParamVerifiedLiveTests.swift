@@ -5374,6 +5374,86 @@ func testIssue299CompressorCircuitUncertainCurrentValueRemainsUnknown(_ kind: St
     #expect(object["observed_display"] == nil)
 }
 
+// A same-title editor that first appears after the read's project or slot
+// context ended is not the read's editor, whichever path observed it: normal
+// acquisition, recovery after the opener refused, or the duplicate-insert poll.
+@Test(arguments: ["project", "slot", "opener_refused", "duplicate_insert"])
+func testEditorFirstSeenAfterContextLossIsNeverClosedByARead(_ path: String) async throws {
+    let fixture = LiveFixture(
+        pluginWindowPresent: false,
+        openWindowOnSlotPress: true,
+        pluginSlotNamesByTrack: path == "duplicate_insert" ? [0: [0: "Compressor", 6: "Compressor"]] : [:],
+        controlsViewRowLabel: "Circuit Type",
+        controlsViewInitiallySelected: true,
+        viewSettleDelay: 0
+    )
+    let b = fixture.builder
+    let arrange = b.element(1001), editor = b.element(1004)
+    b.setAttribute(arrange, kAXDocumentAttribute as String, URL(fileURLWithPath: expectedPath).absoluteString)
+    let runtime = parameterReadRuntime(fixture, attributeRead: { element, attribute in
+        guard CFEqual(element, editor), fixture.targetOpenControlPressCount.value > 0 else { return nil }
+        // Context ends as the window first appears: it was never confirmed ours.
+        if path == "project" {
+            b.setAttribute(arrange, kAXDocumentAttribute as String, URL(fileURLWithPath: "/tmp/Other.logicx").absoluteString)
+        } else {
+            b.setAttribute(b.element(1306), kAXDescriptionAttribute as String, "Noise Gate")
+        }
+        // A window that is not front makes the opener refuse; recovery then censuses it.
+        if path == "opener_refused",
+           attribute == kAXMainAttribute as String || attribute == kAXFocusedAttribute as String {
+            return .success(NSNumber(value: false))
+        }
+        return nil
+    }, legacyAttributeRead: path == "opener_refused")
+    let result = await AccessibilityChannel.defaultGetParamVerified(
+        params: parameterReadParams("circuit_type"), runtime: runtime)
+    let object = try #require(sharedJSONObject(result.message))
+    #expect(object["state"] as? String == "C", "\(object)")
+    #expect(object["observed_raw"] == nil)
+    #expect(object["editor_closed"] as? Bool != true, "\(object)")
+    #expect(fixture.targetOpenControlPressCount.value == 1)
+    #expect(fixture.pluginCloseControlPressCount.value == 0)
+    let remaining = try #require(b.attributeValue(fixture.app, kAXWindowsAttribute as String) as? [AXUIElement])
+    #expect(remaining.contains { CFEqual($0, editor) })
+}
+
+// State B needs the Controls table reached with unreadable rows, whether at
+// entry or after this read's own Controls pick. A View-menu item whose AXEnabled
+// cannot be read never authorizes the pick, so the table was never reached.
+@Test(arguments: ["menu_enabled_unreadable", "rows_unreadable_after_pick"])
+func testControlsReadViewSetupFailureStateMatchesWhetherTheTableWasReached(_ kind: String) async throws {
+    let fixture = compressorCircuitReadFixture(controls: false)
+    let b = fixture.builder
+    let runtime = parameterReadRuntime(fixture, attributeRead: { element, attribute in
+        if kind == "menu_enabled_unreadable", CFEqual(element, b.element(100_902)),
+           attribute == kAXEnabledAttribute as String {
+            return .failure(AXHelpers.AXStatusError(raw: AXError.cannotComplete.rawValue))
+        }
+        if kind == "rows_unreadable_after_pick", fixture.controlsViewMenuPressCount.value > 0,
+           CFEqual(element, b.element(100_903)), attribute == kAXRowsAttribute as String {
+            return .failure(AXHelpers.AXStatusError(raw: AXError.cannotComplete.rawValue))
+        }
+        return nil
+    })
+    let result = await AccessibilityChannel.defaultGetParamVerified(
+        params: parameterReadParams("circuit_type"), runtime: runtime)
+    let object = try #require(sharedJSONObject(result.message))
+    #expect(object["observed_raw"] == nil)
+    #expect(object["observed_display"] == nil)
+    if kind == "menu_enabled_unreadable" {
+        #expect(object["state"] as? String == "C", "\(object)")
+        #expect(object["success"] as? Bool == false)
+        #expect(object["parameter_read_status"] == nil)
+        #expect(fixture.controlsViewMenuPressCount.value == 0)
+    } else {
+        #expect(object["state"] as? String == "B", "\(object)")
+        #expect(object["success"] as? Bool == true)
+        #expect(object["parameter_read_status"] as? String == "unreadable")
+        #expect(fixture.controlsViewMenuPressCount.value == 1)
+    }
+    #expect(!fixture.axActions.value.contains { $0.element == 299_701 })
+}
+
 // #1396: measured Gain Controls view has a display-bearing slider, a raw-only
 // sibling slider and its value indicator. Boolean rows contain two named radio
 // buttons. These reads must not borrow the writer's single-control authority.
