@@ -21,6 +21,11 @@ import sys
 import tempfile
 from pathlib import Path
 
+# A shell startup file or inherited function could override the UI stubs below.
+for key, value in list(os.environ.items()):
+    if key in ("BASH_ENV", "ENV") or key.startswith("BASH_FUNC_") or value.startswith("() {"):
+        del os.environ[key]
+
 HERE = Path(__file__).resolve().parent
 OBS = HERE / "observations"
 ENGINE = OBS / "locale_campaign.py"
@@ -63,7 +68,13 @@ def fixture(fail_at=None, holds=None, dirty=False):
     subprocess.run(["git", "init", "-q"], cwd=root, check=True)
     (root / "docs/locale").mkdir(parents=True)
     (root / "docs/locale/holds.json").write_text(
-        json.dumps({"holds": {"ko-KR": holds or {}}}), encoding="utf-8")
+        json.dumps({"schema": 1, "holds": {"ko-KR": holds or {}}}), encoding="utf-8")
+    release = {"version": "98.7", "build": "65432"}
+    cells = dict(current=48, superseded=0, unknown_version=0, unverified=0, derived=194, unmeasured=0,
+                 retired=1, not_measured_on_current=194)
+    (root / "docs/locale/ui-labels.json").write_text(
+        json.dumps({"logic": dict(release, app="Logic Pro"), "canon_logic": release, "currency": {"ko-KR": cells}}),
+        encoding="utf-8")
     subprocess.run(["git", "add", "-A"], cwd=root, check=True)
     subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "x"], cwd=root, check=True)
     if dirty:
@@ -74,7 +85,7 @@ def fixture(fail_at=None, holds=None, dirty=False):
     plan = {}
     for step in STEPS:
         plan[step] = f"echo {step} >> {log}" + (" && false" if step == fail_at else "")
-    plan["report"] = "echo 'ko-KR 48 12 0 0 194 1 1 207'"
+    plan["regenerate"] += " && echo 'wrote 0 provenance block(s) and 0 coverage citation(s)'"
     # The real precheck shells out to macOS's pgrep; procps pgrep on Linux prints an error for a name over
     # 15 characters, which the precheck reads as a live dialog source. The fixture must not depend on the
     # host OS, so it stubs the step (the dedicated pre-check cases below put it back, behind a fake pgrep).
@@ -114,6 +125,46 @@ case("the JSON names the locale, the result, the commit flag and the cells",
      payload["locale"] == "ko-KR" and payload["result"] == "PASS" and payload["pushed"] is True
      and payload["cells"]["current"] == 48, payload)
 case("the lock is released after a run", live.holder() is None, live.holder())
+case("a result identifies the measured Logic, the scope and the full commit",
+     payload.get("logic") == {"version": "98.7", "build": "65432"} and payload.get("mode") == "substituted"
+     and re.fullmatch(r"[a-f0-9]{40}", payload["commit"]), payload)
+
+# The same structured output checked by the locale guards is what the campaign must publish.
+for label, corrupt in (
+    ("missing projection", "rm docs/locale/ui-labels.json"),
+    ("truncated holds", "echo '{' > docs/locale/holds.json"),
+    ("missing holds", "rm docs/locale/holds.json"),
+    ("invalid hold section", """echo '{"schema":1,"holds":{"ko-KR":[]}}' > docs/locale/holds.json"""),
+    ("missing locale", """sed 's/ko-KR/ja-JP/'"""),
+    ("boolean count", """sed 's/"current": 48/"current": true/'"""),
+    ("bad count total", """sed 's/"derived": 194/"derived": 193/'"""),
+    ("canon on another build", """sed 's/65432/65433/'"""),
+):
+    root, log, plan = fixture()
+    if corrupt.startswith("sed "):
+        corrupt += " docs/locale/ui-labels.json > projected && mv projected docs/locale/ui-labels.json"
+    plan["checks"] += " && " + corrupt
+    result, facts, _l, _last = run(engine, root, plan)
+    case(f"{label} cannot become a PASS or a commit",
+         result == "FAIL" and facts.get("failed_step") == "report" and "commit" not in logged(log), facts)
+
+root, log, plan = fixture()
+plan["checks"] += """ && sed 's/"current": 48/"current": 0/' docs/locale/ui-labels.json > projected && mv projected docs/locale/ui-labels.json"""
+result, facts, _l, _last = run(engine, root, plan)
+case("a valid census without a current policy cell preserves its evidence as HOLD",
+     result == "HOLD" and facts["cells"]["current"] == 0 and facts["pushed"], facts)
+
+root, log, plan = fixture()
+plan["regenerate"] = f"echo regenerate >> {log} && echo 'wrote 1 provenance block(s) and 0 coverage citation(s)'"
+result, facts, _l, _last = run(engine, root, plan)
+case("regeneration still changing the ledger on its last pass stops before commit",
+     result == "FAIL" and facts.get("failed_step") == "regenerate" and "commit" not in logged(log), facts)
+
+root, log, plan = fixture()
+plan["navigate"] = f"echo navigate >> {log}"
+result, facts, _l, _last = run(engine, root, plan, evidence="saved.json", navigate=True)
+case("replaying evidence cannot navigate without a live lock",
+     result == "FAIL" and not logged(log), (facts, logged(log)))
 
 # ---- the first failure stops the run, whichever step it is ------------------------------------------
 for step in STEPS:
@@ -149,7 +200,8 @@ case("MUTANT: ignoring a step's exit status commits after a failed check",
 root, log, plan = fixture()
 holder = subprocess.Popen(["sleep", "30"])
 try:
-    assert live.acquire("another campaign", pid=holder.pid)
+    if not live.acquire("another campaign", pid=holder.pid):
+        raise RuntimeError("could not reserve the test lock")
     plan = {k: v for k, v in plan.items() if k != "lock"}
     result, facts, _l, last = run(engine, root, plan)
     case("a lock held by a live run is a HOLD that touches nothing", result == "HOLD" and logged(log) == [],
@@ -182,22 +234,101 @@ case("MUTANT: skipping the clean check runs over somebody's uncommitted work",
 
 # ---- the pre-check ----------------------------------------------------------------------------------
 os.environ["LPM_CAMPAIGN_PRECHECK_WAIT"] = "0"
-fake = Path(tempfile.mkdtemp())
-for name, body in (("pgrep", 'echo "999 UserNotificationCenter"\nexit 0\n'),
-                   ("pkill", "exit 0\n")):
+
+
+def stub_dir(*commands):
+    # No fallback to the host's UI tools or compiler, even if a stub is missing.
+    directory = Path(tempfile.mkdtemp())
+    if os.pathsep in str(directory):
+        raise RuntimeError("temporary directory cannot be a PATH entry")
+    for command in commands:
+        (directory / command).symlink_to(shutil.which(command) or sys.exit(f"missing {command}"))
+    return directory
+
+
+fake = stub_dir("git", "touch", "dirname")
+notification_pids = """if [ "$2" = UserNotificationCenter ]; then
+    [ "$DIALOG" = 0 ] || exit "$DIALOG"
+    if [ -f "$(dirname "$0")/counted" ]; then
+        [ -n "$FINAL_PID" ] || exit 1
+        echo "$FINAL_PID"
+    else
+        echo "$UNC_PID"
+    fi
+    exit 0
+fi
+"""
+notification_count = """if [ "$#" = 3 ] && [ "$1" = -e ] && [ "$3" = "$UNC_PID" ] && [ "$2" = 'on run argv
+    set wanted to (item 1 of argv) as integer
+    tell application "System Events"
+        if (unix id of every process whose name is "UserNotificationCenter") is not {wanted} then error "ambiguous service"
+        set checkedProcess to first process whose unix id is wanted and name is "UserNotificationCenter"
+        set n to count of windows of checkedProcess
+        set actual to unix id of checkedProcess
+        if (unix id of every process whose name is "UserNotificationCenter") is not {wanted} then error "service changed"
+    end tell
+    return (actual as text) & ":" & (n as text)
+end run' ]; then
+    touch "$(dirname "$0")/counted"
+    if [ -n "$ALERT_AT" ]; then
+        echo check >> "$MARKER.checks"
+        if [ "$(wc -l < "$MARKER.checks")" -ge "$ALERT_AT" ]; then echo "$COUNT_PID:1"; exit 0; fi
+    fi
+    [ -z "$WINDOWS" ] || echo "$COUNT_PID:$WINDOWS"
+    [ -z "$COUNT_ERR" ] || echo "$COUNT_ERR" >&2
+    exit "$COUNT_RC"
+fi
+"""
+for name, body in (("pgrep", notification_pids + 'exit "$CRAWLER"\n'),
+                   ("osascript", notification_count + 'touch "$(dirname "$0")/killed"; exit 91\n'),
+                   ("pkill", 'touch "$(dirname "$0")/killed"\n')):
     (fake / name).write_text("#!/bin/sh\n" + body, encoding="utf-8")
     (fake / name).chmod(0o755)
 old_path = os.environ["PATH"]
-os.environ["PATH"] = f"{fake}:{old_path}"
-root, log, plan = fixture()
-plan = {k: v for k, v in plan.items() if k != "precheck"}
-result, facts, _l, _last = run(engine, root, plan)
+os.environ["PATH"] = str(fake)
+window_cases = (
+    # process list, stdout, exit code, stderr, allowed
+    ("", "", "1", "", True), ("unknown", "0", "0", "", False), ("123\n456", "0", "0", "", False),
+    ("0", "0", "0", "", False), ("001", "0", "0", "", False),
+    # Initial PID, window count, query status, diagnostic, allowed, System Events PID, final process list.
+    ("123", "0", "0", "", False, "456", "123"),
+    ("123", "0", "0", "", False, "123", ""),
+    ("123", "0", "0", "", False, "123", "456"),
+    ("123", "0", "0", "", False, "123", "123\n456"),
+    ("123", "0", "0", "", True), ("123", "1", "0", "", False), ("123", "2", "0", "", False),
+    ("123", "", "0", "", False), ("123", "unknown", "0", "", False), ("123", "0", "1", "", False),
+    ("123", "0", "0", "diagnostic", True), ("123", "", "0", "0", False))
+
+
+def notification_env(env, pid, windows, status, err, drift):
+    (Path(env["PATH"]) / "counted").unlink(missing_ok=True)
+    observed, final = drift or (pid, pid)
+    env.update(UNC_PID=pid, DIALOG="0" if pid else "1", WINDOWS=windows, COUNT_RC=status, COUNT_ERR=err,
+               COUNT_PID=observed, FINAL_PID=final, ALERT_AT="")
+
+
+for pid, windows, rc, err, allowed, *drift in window_cases:
+    notification_env(os.environ, pid, windows, rc, err, drift)
+    os.environ["CRAWLER"] = "1"
+    root, log, plan = fixture()
+    plan.pop("precheck")
+    result, facts, _l, _last = run(engine, root, plan)
+    case(f"campaign checks the window count before any switch ({pid!r}, {windows!r}, {err!r}, {drift}, exit {rc})",
+         (result == "PASS" and "switch" in logged(log) if allowed else
+          result == "FAIL" and facts.get("failed_step") == "precheck" and logged(log) == [])
+         and not (fake / "killed").exists(), facts)
+os.environ.update(WINDOWS="1", COUNT_RC="0")
+for dialog, crawler in (("1", "0"), ("2", "1"), ("1", "2"), ("0", "1")):
+    os.environ.update(DIALOG=dialog, CRAWLER=crawler)
+    root, log, plan = fixture()
+    plan.pop("precheck")
+    result, facts, _l, _last = run(engine, root, plan)
+    case(f"precheck stops without a signal, dialog rc={dialog} crawler rc={crawler}", result == "FAIL"
+         and facts.get("failed_step") == "precheck" and logged(log) == [] and not (fake / "killed").exists(), facts)
 os.environ["PATH"] = old_path
-case("a system dialog source that survives the attempt to end it is FAIL", result == "FAIL"
-     and facts.get("failed_step") == "precheck" and logged(log) == [], (result, facts))
-m = mutated("            if not unc and not crawler:\n                return\n",
-            "            return\n", "mut_precheck")
-os.environ["PATH"] = f"{fake}:{old_path}"
+m = mutated("        if not unc and not crawler:\n            return\n",
+            "        return\n", "mut_precheck")
+os.environ["PATH"] = str(fake)
 result, _f, _l, _last = run(m, root, plan)
 os.environ["PATH"] = old_path
 case("MUTANT: a pre-check that always passes drives Logic past a system dialog",
@@ -213,6 +344,98 @@ case("the HOLD line counts what was held",
 m = mutated("        if held:\n            self.facts[\"reason\"]", "        if False:\n            self.facts[\"reason\"]", "mut_hold_is_pass")
 result, _f, _l, _last = run(m, root, plan)
 case("MUTANT: reporting PASS over held readings hides them", result == "PASS", result)
+
+for gap in engine.GAPS:
+    root, log, plan = fixture()
+    path = root / "docs/locale/ui-labels.json"
+    ledger = json.loads(path.read_text(encoding="utf-8"))
+    cells = ledger["currency"]["ko-KR"]
+    cells.update({gap: 1, "derived": 193})
+    plan["checks"] += f" && echo '{json.dumps(ledger)}' > docs/locale/ui-labels.json"
+    result, facts, _l, _last = run(engine, root, plan)
+    case(f"one {gap} cell holds coverage even with an empty holds section",
+         result == "HOLD" and facts["cells"][gap] == 1 and facts["pushed"], facts)
+
+root, log, plan = fixture()
+ledger_path = root / "docs/locale/holds.json"
+ledger_path.write_text("{", encoding="utf-8")
+try:
+    engine.locale_holds.record(str(root), "ja-JP", {})
+    refused = False
+except ValueError:
+    refused = True
+case("regeneration cannot silently replace a damaged ledger and drop other locales",
+     refused and ledger_path.read_text(encoding="utf-8") == "{")
+
+for broken in (None, '{"schema":1,"holds":{"ko_KR":{}}}', '{"schema":1,"holds":{"ko-KR":{},"ko-KR":{}}}'):
+    if broken is None:
+        ledger_path.unlink()
+    else:
+        ledger_path.write_text(broken, encoding="utf-8")
+    try:
+        engine.locale_holds.record(str(root), "ja-JP", {})
+        refused = False
+    except (OSError, ValueError):
+        refused = True
+    case("the writer cannot reinitialize missing, misspelled or duplicate holds",
+         refused and (ledger_path.read_text(encoding="utf-8") if ledger_path.exists() else None) == broken, broken)
+
+# Navigated campaigns reread both filed censuses. One unresolved step is a HOLD even without cell gaps.
+for second in ("missing", "learned", "read", "relaunched"):
+    root, log, plan = fixture()
+    host = dict(version="98.7", build="65432", locale="ko-KR", process="a" * 64)
+    source = dict(host=host, kind="navigation-free", census=[
+        dict(surface="arrange.menus", role="AXMenuItem", path=key, shortcut=key, modifiers=0)
+        for key in ("A", "B")] + [{"surface": "arrange.window"}])
+    steps = [dict(id="one", surface="s", open=[{"shortcut": {"char": "A", "mods": 0}}]),
+             dict(id="two", surface="s", open=[{"identifier": "missing"}] if second == "missing"
+                  else [{"shortcut": {"char": "B", "mods": 0}}])]
+    if second == "learned":
+        steps[1]["open"] = [{"label": "setup"}]
+        source["census"][1]["path"] = "AXMenuBar/AXMenuItem[설정]"
+        projection_path = root / "docs/locale/ui-labels.json"
+        projection = json.loads(projection_path.read_text(encoding="utf-8"))
+        projection["labels"] = {"setup": {"canonical": "Setup", "variants": []}}
+        projection_path.write_text(json.dumps(projection), encoding="utf-8")
+        subprocess.run(["git", "add", "docs"], cwd=root, check=True)
+        projection["labels"]["setup"]["variants"].append("설정")
+        plan["regenerate"] += f" && printf '%s' '{json.dumps(projection)}' > docs/locale/ui-labels.json"
+    nav = dict(host=host, kind="navigation", steps=[], census=[])
+    for step in steps:
+        target, _ = engine.census_evidence.open_spec(step, source, {})
+        report = dict(id=step["id"], surface="s", plan=step, target=target)
+        if target is None:
+            nav["steps"].append(dict(report, rows=0, status="UNRESOLVED"))
+        else:
+            nav["steps"].append(dict(report, rows=1, status="OPENED", restored=True, project_untouched=True))
+            nav["census"].append(dict(surface="s", step=step["id"], role="AXButton", path="p"))
+    if second == "relaunched":
+        nav["host"] = dict(host, process="b" * 64)
+    (root / "Scripts/observations").mkdir(parents=True)
+    (root / "Scripts/observations/nav-plan.json").write_text(json.dumps(dict(steps=steps)), encoding="utf-8")
+    subprocess.run(["git", "add", "Scripts"], cwd=root, check=True)
+    subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "plan"], cwd=root, check=True)
+    plan["navigate"] = "mkdir -p docs/observations/evidence"
+    for doc in (source, nav):
+        path = f"docs/observations/evidence/day-ko-KR-{doc['kind']}.census.jsonl"
+        plan["navigate"] += f" && printf '%s' '{engine.census_evidence.dumps(doc)}' > {path}"
+    if second in ("missing", "learned"):
+        plan["navigate"] += " && exit 10"
+    previous = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+    if second in ("read", "learned"):
+        plan["commit"] += " && git add docs && git -c user.name=test -c user.email=t@t commit -qm readings"
+    result, facts, _l, _last = run(engine, root, plan, navigate=True, push=False)
+    if second == "read":
+        case("a substituted navigation with a real new commit never claims live evidence",
+             result == "PASS" and facts.get("commit") != previous and facts["mode"] == "substituted", facts)
+    if second == "learned":
+        after = json.loads(projection_path.read_text(encoding="utf-8"))
+        case("a newly resolvable label stays committed and its unmeasured opener stays on HOLD",
+             facts.get("commit") != previous and facts.get("navigation_gaps") == ["two"]
+             and engine.census_evidence.open_spec(steps[1], source, after)[0] is not None, facts)
+    case(f"navigation with second step {second} gives an honest verdict",
+         {"read": "PASS", "missing": "HOLD", "learned": "HOLD", "relaunched": "FAIL"}[second] == result
+         and ("commit" in logged(log)) == (second != "relaunched"), (result, facts))
 
 # ---- --no-push --------------------------------------------------------------------------------------
 root, log, plan = fixture()
@@ -265,7 +488,7 @@ def writing_fixture(fail_at="checks", preexisting=False):
     if preexisting:
         (root / "docs/locale/pre.txt").write_text("somebody else's, already there", encoding="utf-8")
         plan["clean"] = "true"
-    plan["census"] = (f"echo census >> {log} && echo new > docs/observations/new.json && echo changed >> docs/locale/holds.json"
+    plan["census"] = (f"echo census >> {log} && echo new > docs/observations/new.json && echo >> docs/locale/holds.json"
                       " && rm docs/observations/seed.json && echo outside > stray.txt")
     return root, log, plan
 
@@ -333,20 +556,23 @@ case("MUTANT: a campaign without the reclassify step reaches the checks with an 
      "reclassify" not in [x.split(":")[0][3:] for x in dry_steps(m)])
 
 # ---- concurrency: every entry point that drives Logic refuses while another holds the lock -----------------
-tools = Path(tempfile.mkdtemp())
-for name, body in (("defaults", "exit 1\n"),):
+tools = stub_dir("dirname", "python3", "seq", "wc", "grep", "tr", "touch", "cat")
+for name, body in (("defaults", "exit 1\n"), ("pgrep", "exit 1\n"), ("osascript", "exit 1\n"),
+                   ("sleep", "exit 0\n"), ("open", "exit 1\n"), ("pkill", 'touch "$(dirname "$0")/unexpected"\n')):
     (tools / name).write_text("#!/bin/sh\n" + body, encoding="utf-8")
     (tools / name).chmod(0o755)
+(tools / "killall").symlink_to(tools / "pkill")
 shadow = Path(tempfile.mkdtemp())
 shutil.copytree(HERE, shadow / "Scripts", ignore=shutil.ignore_patterns("__pycache__"))
 lockdir = str(Path(tempfile.mkdtemp()) / "lock")
 os.environ["LPM_LIVE_LOCK"] = lockdir
 other = subprocess.Popen(["sleep", "30"])
 fixdir = tempfile.mkdtemp()
-env = dict(os.environ, LPM_LIVE_LOCK=lockdir, LPM_LOCALE_FIXTURE=fixdir, PATH=f"{tools}:{os.environ['PATH']}")
+env = dict(os.environ, LPM_LIVE_LOCK=lockdir, LPM_LOCALE_FIXTURE=fixdir, PATH=str(tools))
 env.pop("LPM_LIVE_LOCK_INHERITED", None)
 try:
-    assert live.acquire("a nav-census from another session", pid=other.pid)
+    if not live.acquire("a nav-census from another session", pid=other.pid):
+        raise RuntimeError("cannot test the live entry points without their lock")
     def tool(root_dir, *argv):
         done = subprocess.run(list(argv), cwd=root_dir, capture_output=True, text=True, env=env, timeout=60)
         return done.returncode, done.stdout + done.stderr
@@ -358,10 +584,11 @@ try:
     case("label-census.py run refuses while another holds Logic", rc == 2 and "REFUSED" in out and "another live run" in out, (rc, out))
     rc, out = tool(HERE, "/bin/bash", at(HERE.parent, "locale-switch.sh"), "ja-JP")
     case("locale-switch.sh refuses while another holds Logic", rc == 6 and "REFUSED" in out, (rc, out))
-    # the campaign hands its lock down: a child of the holder is not refused
+    # Knowing another live job’s pid does not make this sibling its child.
     env["LPM_LIVE_LOCK_INHERITED"] = str(other.pid)
     rc, out = tool(HERE, "/bin/bash", at(HERE.parent, "locale-switch.sh"), "ja-JP")
-    case("a child of the lock's holder is let through (defaults stub ends it at exit 3)", rc == 3, (rc, out))
+    case("a sibling cannot inherit the lock by naming its owner", rc == 6 and "REFUSED" in out, (rc, out))
+    case("an inherited switch leaves the parent lock intact", live.holder().get("pid") == other.pid)
     env.pop("LPM_LIVE_LOCK_INHERITED")
     # mutants: the same entry points with their lock lines removed go on to do their work
     nav = (HERE.parent / "Scripts/observations/nav-census.py")
@@ -382,7 +609,7 @@ try:
     case("MUTANT: label-census.py run without the lock goes on to read Logic", rc == 99, (rc, out))
     sw = HERE.parent / "Scripts/observations/locale-switch.sh"
     src = sw.read_text(encoding="utf-8")
-    old = 'python3 "$HERE/live_lock.py" acquire "locale-switch $LOCALE" >/dev/null ||'
+    old = 'LOCK_TOKEN=$(python3 "$HERE/live_lock.py" acquire "locale-switch $LOCALE") ||'
     assert src.count(old) == 1
     (shadow / "Scripts/observations/locale-switch.sh").write_text(src.replace(old, "true ||"), encoding="utf-8")
     rc, out = tool(shadow, "/bin/bash", at(shadow, "locale-switch.sh"), "ja-JP")
@@ -394,7 +621,97 @@ finally:
     live.release(pid=other.pid)
     other.kill()
     other.wait()
+
+if not live.acquire("parent campaign"):
+    raise RuntimeError("could not reserve the parent lock")
+try:
+    env["LPM_LIVE_LOCK_INHERITED"] = str(os.getpid())
+    rc, out = tool(HERE, "/bin/bash", at(HERE.parent, "locale-switch.sh"), "ja-JP")
+    case("a real descendant inherits the lease through the shell", rc == 3 and live.holder()["pid"] == os.getpid(), (rc, out))
+finally:
+    env.pop("LPM_LIVE_LOCK_INHERITED")
+    live.release()
+
+# All system commands are stubs. The script may not change settings until the document is known.
+marker = tools / "writes"
+# Allow only the fixture guard. Do not derive the expected script from the switch under test.
+env["FIXTURE_SCRIPT"] = '''on run argv
+    set wanted to item 1 of argv
+    set phase to item 2 of argv
+    tell application id "com.apple.logic10"
+        set n to count of documents
+        if n > 1 then error "another project is open"
+        if n = 1 then
+            set actual to path of front document
+            if actual is missing value then error "unknown project"
+            considering case
+                if actual is not wanted and actual is not (wanted & "/") then error "another project is open"
+            end considering
+        else if phase is "verify" then
+            error "the fixture is not open"
+        end if
+        if phase is "quit" then quit saving no
+    end tell
+end run'''
+for name, body in (
+    ("pgrep", notification_pids + """if grep -q quit "$MARKER"; then exit 1; fi
+exit "$RUNNING"
+"""),
+    ("defaults", 'echo "$1" >> "$MARKER"; if [ "$1" = read ]; then echo "$PREF"; fi'),
+    ("osascript", notification_count + """
+if [ "$#" = 2 ] && [ "$1" = -e ] && [ "$2" = 'tell application "System Events" to tell process "Logic Pro" to get count of windows' ]; then
+    echo 1
+elif [ "$#" = 3 ] && [ "$1" = - ] && [ "$2" = "$LPM_LOCALE_FIXTURE" ] && [ "$(cat)" = "$FIXTURE_SCRIPT" ]; then
+    case "$3" in
+        verify) exit "$FIXTURE";;
+        quit) [ -n "$ALERT_AT" ] || exit 1; echo quit >> "$MARKER";;
+        *) touch "$(dirname "$0")/unexpected"; exit 1;;
+    esac
+else
+    touch "$(dirname "$0")/unexpected"; exit 1
+fi"""),
+    ("open", 'echo open >> "$MARKER"'),
+):
+    (tools / name).write_text("#!/bin/sh\n" + body + "\n", encoding="utf-8")
+for pid, windows, status, err, allowed, *drift in window_cases:
+    marker.write_text("", encoding="utf-8")
+    notification_env(env, pid, windows, status, err, drift)
+    env.update(RUNNING="1", PREF="(ja-JP)", FIXTURE="0", MARKER=str(marker))
+    rc, out = tool(HERE, "/bin/bash", at(HERE.parent, "locale-switch.sh"), "ja-JP")
+    case(f"switch checks the window count before touching preferences ({pid!r}, {windows!r}, {err!r}, {drift}, exit {status})",
+         rc == (0 if allowed else 4) and marker.read_text().split() == (["write", "read", "open"] if allowed else [])
+         and live.holder() is None, (rc, out))
+for check, writes in ((1, []), (2, ["quit"]), (3, ["quit"]),
+                      (4, ["quit", "write", "read", "open"]), (5, ["quit", "write", "read", "open"])):
+    marker.write_text("")
+    (tools / "writes.checks").write_text("")
+    env.update(WINDOWS="0", COUNT_RC="0", COUNT_ERR="", RUNNING="0", ALERT_AT=str(check))
+    rc, out = tool(HERE, "/bin/bash", at(HERE.parent, "locale-switch.sh"), "ja-JP")
+    case(f"switch stops if a notification appears at check {check}",
+         rc == 4 and marker.read_text().split() == writes and live.holder() is None, (rc, out))
+env.update(WINDOWS="1", COUNT_RC="0", ALERT_AT="")
+for dialog, running, preference, verified, expected, writes in (
+    ("0", "1", "(ja-JP)", "0", 4, []),
+    ("1", "2", "(ja-JP)", "0", 4, []),
+    ("1", "0", "(ja-JP)", "0", 4, []),
+    ("1", "1", "(ko-KR)", "0", 3, ["write", "read"]),
+    ("1", "1", "(ja-JP)", "1", 5, ["write", "read", "open"]),
+    ("1", "1", '("ja-JP")', "0", 0, ["write", "read", "open"]),
+):
+    marker.write_text("", encoding="utf-8")
+    env.update(DIALOG=dialog, RUNNING=running, PREF=preference, FIXTURE=verified, MARKER=str(marker))
+    rc, out = tool(HERE, "/bin/bash", at(HERE.parent, "locale-switch.sh"), "ja-JP")
+    case("the switch requires permission to quit and reads back preference and project before success",
+         rc == expected and marker.read_text().split() == writes and live.holder() is None, (rc, out, writes))
     shutil.rmtree(shadow, ignore_errors=True)
+case("no switch signals a process or issues an unexpected AppleScript", not (tools / "unexpected").exists())
+for args in (["-e", 'tell application "System Events" to count windows of process "UserNotificationCenter"',
+              "-e", "return 0"], ["-", fixdir, "verify"]):
+    done = subprocess.run([str(tools / "osascript"), *args], input=env["FIXTURE_SCRIPT"] + "\nreturn 0",
+                          text=True, env=env, timeout=5)
+    case("the AppleScript stub refuses extra commands and foreign input",
+         done.returncode != 0 and (tools / "unexpected").is_file())
+    (tools / "unexpected").unlink(missing_ok=True)
 
 # ---- the real script: the last line ------------------------------------------------------------------
 def wrapper(args, env_extra):
