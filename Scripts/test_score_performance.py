@@ -99,6 +99,23 @@ class TimelineTests(unittest.TestCase):
         with self.assertRaisesRegex(InvalidScore, "changed_event"):
             compare_export(original, other)
 
+    def test_source_channel_is_kept_for_every_channel_message(self):
+        clock = Timeline(48000, 48000, [], [(0,4,4)])
+        for channel in (0, 9, 15):
+            with self.subTest(channel=channel):
+                song = mido.MidiFile(type=0, ticks_per_beat=480)
+                lane = song.add_track()
+                lane.extend([mido.Message("pitchwheel", pitch=112, channel=channel),
+                             mido.Message("note_on", note=60, velocity=89, channel=channel),
+                             mido.Message("control_change", control=64, value=127, time=480, channel=channel),
+                             mido.Message("note_off", note=60, velocity=17, channel=channel)])
+                notes = source_notes(song, clock.rate, "take")
+                proof = Evidence("keys", "midi", "v1", "take", tuple(notes), (0,), ((0,24000),))
+                out, plan = export_score(os.environ["SCORE_IO"], clock, "v1", ["keys"], [proof], dict(keys=notes))
+                wire = [e["bytes"] for e in inspect_song(out)["tracks"][1] if e["bytes"][0] != 255]
+                self.assertEqual(wire, [[176+channel,11,127], *[msg.bytes() for msg in lane], [176+channel,11,127]])
+                self.assertEqual(plan["voices"][notes[0].uid]["channel"], channel+1)
+
     def test_pedal_and_both_note_boundaries_retain_source_order(self):
         clock = Timeline(48000, 48000, [], [(0,4,4)])
         for pedal_first in (True, False):

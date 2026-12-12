@@ -16,7 +16,7 @@ from .score_performance.timeline import InvalidScore
 RATE = 48000
 
 
-def source(flat=False, straight=False):
+def source(flat=False, straight=False, first_us=500000):
     # The MIDI deliberately carries no tempo or meter events.
     pattern = list(map(Q, range(3, 8))) + [Q(i, 2) for i in range(16, 35)]
     events = mido.MidiFile(type=1, ticks_per_beat=960)
@@ -32,7 +32,7 @@ def source(flat=False, straight=False):
         notes.append(mido.Message("note_on", note=key, velocity=88, time=tick-at))
         notes.append(mido.Message("note_off", note=key, velocity=22, time=240))
         at = tick + 240
-        frame = int((q-3)*24000 if q < 8 else 120000+(q-8)*28800)
+        frame = round(min(q-3, 5) * first_us * RATE / 1_000_000 + max(0,q-8)*28800)
         accent = q in (4,8,11,14,17)
         secondary = q >= 8 and (q-8)%3 == Q(3,2)
         volume = .1 if flat else .65 if accent else .31 if secondary and not straight else .12
@@ -53,6 +53,82 @@ def run(data, samples, baseline):
 
 
 class Alignment(unittest.TestCase):
+    def test_unknown_metadata_does_not_erase_delta(self):
+        data, samples, baseline = source()
+        slot = data.rindex(b"MTrk")
+        # Write the fixture as raw bytes. The unknown message has a 96-tick delta.
+        event = bytes.fromhex("60 FF 7E 01 41 00 B0 40 00")
+        raw = data[slot+8:-4] + event + data[-4:]
+        data = data[:slot+4] + len(raw).to_bytes(4, "big") + raw
+        baseline["export"] = sha256(data).hexdigest()
+        output, plan = run(data, samples, baseline)
+        self.assertTrue(plan["complete"])
+        for blob in (data, output):
+            track = inspect_song(blob)["tracks"][1]
+            self.assertEqual(track[-3]["bytes"], [255,126,1,65])
+            self.assertEqual(track[-2]["bytes"], [176,64,0])
+            self.assertEqual([x["tick"] for x in track[-3:]], [17*960+240+96]*3)
+            self.assertIn(event, blob)
+
+    def test_pickup_onsets_between_hops(self):
+        data, samples, baseline = source(first_us=501000)
+        out, plan = run(data, samples, baseline)
+        self.assertEqual(plan["timeline"]["tempi"], [["0",501000], ["8",600000]])
+        self.assertEqual(plan["timeline"]["origin"], "3")
+        self.assertEqual([s["frame"] for s in plan["timeline"]["sections"]], [24048,120240])
+        self.assertEqual(min(v["start_frame"] for v in plan["voices"].values()), 0)
+        self.assertEqual(inspect_song(out)["tracks"][1], inspect_song(data)["tracks"][1])
+
+    def test_zero_duration_trigger_preserves_same_tick_and_channel(self):
+        data, samples, baseline = source()
+        song = mido.MidiFile(file=BytesIO(data))
+        track = song.tracks[1]
+        track[1].channel = track[2].channel = 9
+        track[3].time += track[2].time
+        track[2].time = 0
+        buf = BytesIO()
+        song.save(file=buf)
+        raw = buf.getvalue()
+        baseline["export"] = sha256(raw).hexdigest()
+        output, plan = run(raw, samples, baseline)
+        self.assertEqual(inspect_song(output)["tracks"][1], inspect_song(raw)["tracks"][1])
+        trigger = min(plan["voices"].values(), key=lambda n: n["start"])
+        self.assertEqual(trigger["start"], trigger["end"])
+        self.assertEqual(trigger["channel"], 10)
+        self.assertEqual(trigger["start_frame"], trigger["end_frame"])
+        self.assertGreater(trigger["analysis_end_frame"], trigger["start_frame"])
+
+    def test_bound_controller_lane_retains_order_without_extra_attacks(self):
+        data, samples, baseline = source()
+        song = mido.MidiFile(file=BytesIO(data))
+        lane = song.add_track("Pedal")
+        lane.append(mido.Message("control_change", control=64, value=127, time=2880))
+        lane.append(mido.Message("control_change", control=64, value=0, time=4800))
+        buf = BytesIO()
+        song.save(file=buf)
+        raw = buf.getvalue()
+        baseline["export"] = sha256(raw).hexdigest()
+        with self.assertRaisesRegex(InvalidScore, "incomplete_parts"):
+            run(raw, samples, baseline)
+        baseline["tracks"].append(dict(baseline["tracks"][0], region="pedal", strip="pedal", slot=2))
+        output, plan = run(raw, samples, baseline)
+        self.assertEqual(inspect_song(output)["tracks"][1:], inspect_song(raw)["tracks"][1:])
+        self.assertTrue(plan["complete"])
+        self.assertEqual(len(plan["voices"]), 24)
+
+    def test_track_name_alone_keeps_rest_slot(self):
+        data, samples, baseline = source()
+        song = mido.MidiFile(file=BytesIO(data))
+        song.tracks.insert(1, mido.MidiTrack([mido.MetaMessage("track_name", name="Rest")]))
+        buf = BytesIO()
+        song.save(file=buf)
+        raw = buf.getvalue()
+        baseline["export"] = sha256(raw).hexdigest()
+        baseline["tracks"][0]["slot"] = 2
+        output, plan = run(raw, samples, baseline)
+        self.assertEqual(inspect_song(raw)["tracks"][1:], inspect_song(output)["tracks"][1:])
+        self.assertEqual({n["output_slot"] for n in plan["voices"].values()}, {2})
+
     def test_folder_binds_only_included_parts_and_rechecks_the_digest(self):
         from pathlib import Path
         import tempfile

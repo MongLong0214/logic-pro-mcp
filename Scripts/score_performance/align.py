@@ -43,10 +43,9 @@ def _observed(data, baseline, parts):
     notes, markers = {}, []
     quarters = defaultdict(set)
     for index, track in enumerate(song.tracks):
-        at = 0
         pending = defaultdict(deque)
         for ordinal, msg in enumerate(track):
-            at += msg.time
+            at = before["tracks"][index][ordinal]["tick"]
             if msg.type == "marker":
                 markers.append((msg.text, Q(at, song.ticks_per_beat)))
             if index not in active:
@@ -62,15 +61,17 @@ def _observed(data, baseline, parts):
                 pending[key].append(uid)
                 quarters[slot["part"]].add(Q(at, song.ticks_per_beat))
                 notes[uid] = dict(slot=index, region=slot["region"], strip=slot["strip"],
-                                  part=slot["part"], key=msg.note, channel=msg.channel,
+                                  part=slot["part"], key=msg.note, channel=msg.channel+1,
                                   velocity=msg.velocity, start=at, parent=uid, layer="main")
             else:
                 insist(pending[key], "unpaired_release")
                 note = notes[pending[key].popleft()]
-                insist(at > note["start"], "invalid_note")
+                insist(at >= note["start"], "invalid_note")
                 note.update(end=at, release=msg.velocity, zero_off=msg.type=="note_on")
         insist(not any(pending.values()), "hanging_note")
-        insist(index not in active or any(note["slot"] == index for note in notes.values()), "empty_part")
+    # Bound controller lanes belong to the part but contribute no attacks.
+    # Every audible reference part still needs at least one played note.
+    insist(set(quarters) == set(parts), "empty_part")
     return before, conductor, music, quarters, notes, markers
 
 
@@ -78,6 +79,15 @@ def _pulses(samples, rate, frames):
     insist(samples.shape == (frames, 2) and np.isfinite(samples).all(), "changed_clock")
     spans, times = regions(samples, rate, percussive=True)
     insist(spans and times, "silent_substitution")
+    # A support boundary is rounded down to the start of a detector hop.
+    # Recover the first active sample in that hop before fitting a pickup.
+    starts = {start for start, _ in spans}
+    hop = max(1, round(rate * .002))
+    for index, at in enumerate(times):
+        if at in starts:
+            active = np.flatnonzero(np.max(np.abs(samples[at:at+hop]), axis=1) >= 10**-3.75)
+            if len(active):
+                times[index] = at + int(active[0])
     # An inverted right channel must not cancel the attack in the left.
     strengths = np.array([np.max(np.abs(samples[t:t+round(.035*rate)])) for t in times])
     return times, strengths / max(1e-10, np.percentile(strengths, 95))
@@ -213,7 +223,10 @@ def align_project(data, baseline, mix, parts, rate, tool):
         note.update(track=names[str(note["slot"])], output_slot=output_slots[note["slot"]],
                     start_frame=clock.frame(Q(note["start"],ppq)),
                     end_frame=clock.frame(Q(note["end"],ppq)))
-        insist(0 <= note["start_frame"] < note["end_frame"] <= len(mix), "note_out_of_range")
+        # Preserve same-tick triggers on the wire. Only coverage uses a
+        # nonempty analysis span for a note shorter than one audio frame.
+        note["analysis_end_frame"] = max(note["end_frame"], note["start_frame"]+1)
+        insist(0 <= note["start_frame"] < note["analysis_end_frame"] <= len(mix), "note_out_of_range")
     # Diagnose the supplied performance separately from recovering its
     # clock. A pitch discrepancy is input to repair, never a silent rewrite.
     diagnostics, coverage, recordings = [], {}, set()
@@ -223,7 +236,7 @@ def align_project(data, baseline, mix, parts, rate, tool):
         row = infer(parts[part], rate, part, roles.pop(), baseline["epoch"])
         insist(row.recording not in recordings, "duplicate_observation", part=part)
         recordings.add(row.recording)
-        played = [Note(uid, n["start_frame"], n["end_frame"], n["key"], n["velocity"], "project")
+        played = [Note(uid, n["start_frame"], n["analysis_end_frame"], n["key"], n["velocity"], "project")
                   for uid,n in notes.items() if n["part"] == part]
         try:
             coverage.update(validate_coverage(clock, baseline["epoch"], [part], [row], {part:played}))
