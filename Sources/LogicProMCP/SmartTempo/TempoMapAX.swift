@@ -187,7 +187,8 @@ enum TempoMapAX {
 
         var disprovesSelectedEventCustody: Bool {
             switch self {
-            case .selectedEventChanged, .movedAway, .unmeasuredStep:
+            case .selectedEventChanged, .movedAway, .unmeasuredStep, .ambiguousPosition,
+                 .positionChanged, .unrelatedEventsChanged, .eventIndexOutOfRange:
                 return true
             default:
                 return false
@@ -436,12 +437,15 @@ enum TempoMapAX {
         switch forward {
         case let .success(observed, writes):
             return .converged(initial: initial.tempo, observed: observed, writes: writes)
+        case let .unresolved(failure, receipt):
+            return .refused(
+                failure: failure,
+                forward: receipt,
+                rollback: .failed(failure: failure, writes: 0, finalObserved: receipt.finalObserved)
+            )
         case let .failure(failure, receipt):
             let rollback: RollbackOutcome
-            if case .actionUnconfirmed = failure {
-                // A lost acknowledgement proves neither absence nor ownership of an effect.
-                rollback = .failed(failure: failure, writes: 0, finalObserved: receipt.finalObserved)
-            } else if receipt.acceptedWrites == 0 {
+            if receipt.acceptedWrites == 0 {
                 rollback = .notNeeded(writes: 0, finalObserved: receipt.finalObserved)
             } else if failure.disprovesSelectedEventCustody {
                 // A fresh pre-write inventory disproved target custody. Its observed value is not
@@ -799,6 +803,8 @@ enum TempoMapAX {
     private enum Convergence {
         case success(observed: Double, writes: Int)
         case failure(WriteFailure, receipt: ForwardWriteReceipt)
+        /// The last dispatch may have taken effect. Diagnostic readback cannot authorize an inverse.
+        case unresolved(WriteFailure, receipt: ForwardWriteReceipt)
     }
 
     /// A segmented group can acknowledge AXValue while its tempo stays put. The measured
@@ -961,7 +967,9 @@ enum TempoMapAX {
             switch acknowledgement {
             case .success:
                 acceptedWrites += 1
-            case .failure(.status(let status)) where status.raw == AXError.actionUnsupported.rawValue:
+            case .failure(.status(let status)) where status.raw == AXError.actionUnsupported.rawValue
+                || status.raw == AXError.invalidUIElement.rawValue:
+                // Definite rejection. Only earlier corroborated steps are eligible for recovery.
                 return .failure(.axWriteFailed, receipt: receipt(finalObserved: current.tempo))
             case .failure:
                 // The action may already have landed. Reconcile on the normal bounded read path.
@@ -981,29 +989,22 @@ enum TempoMapAX {
             ) {
             case let .success(observed):
                 if case .failure(let error) = acknowledgement {
-                    return .failure(.actionUnconfirmed(error), receipt: receipt(finalObserved: observed.tempo))
+                    return .unresolved(.actionUnconfirmed(error), receipt: receipt(finalObserved: observed.tempo))
                 }
                 next = observed
             case let .failure(failure, lastObserved):
                 if case .failure(let error) = acknowledgement {
-                    return .failure(.actionUnconfirmed(error), receipt: receipt(finalObserved: nil))
+                    return .unresolved(.actionUnconfirmed(error), receipt: receipt(finalObserved: nil))
                 }
-                // A diagnostic value can only authorize recovery if it matches the last
-                // owned value or the exact single step, confirmed again on rollback entry.
+                // Even the expected one-BPM value can belong to an external edit.
                 let expected = current.tempo + (target > current.tempo ? 1 : -1)
                 if lastObserved != current.tempo && lastObserved != expected {
-                    return .failure(
+                    return .unresolved(
                         .unmeasuredStep(previous: current.tempo, observed: lastObserved, target: target),
                         receipt: receipt(finalObserved: lastObserved)
                     )
                 }
-                return .failure(failure, receipt: receipt(finalObserved: lastObserved))
-            }
-            if next.tempo == current.tempo {
-                return .failure(
-                    .didNotMove(previous: current.tempo, observed: next.tempo, target: target),
-                    receipt: receipt(finalObserved: next.tempo)
-                )
+                return .unresolved(failure, receipt: receipt(finalObserved: lastObserved))
             }
             guard distance(current.tempo, next.tempo) == 1 else {
                 return .failure(
@@ -1117,7 +1118,9 @@ enum TempoMapAX {
                         lastObserved: observed.tempo
                     )
                 }
-                if corroborationCandidate == observed {
+                // Logic can return several identical pre-action snapshots during a rebuild.
+                // Only a changed value seen twice can complete this step.
+                if observed.tempo != current.tempo, corroborationCandidate == observed, Date() < deadline {
                     return .success(observed)
                 }
                 corroborationCandidate = observed
@@ -1136,6 +1139,12 @@ enum TempoMapAX {
                 )
             }
             if Date() < deadline { usleep(postWriteSettlePollMicros) }
+        }
+        if corroborationCandidate?.tempo == current.tempo {
+            return .failure(
+                .didNotMove(previous: current.tempo, observed: lastObservedTempo, target: target),
+                lastObserved: lastObservedTempo
+            )
         }
         return .failure(
             .deadlineExceeded(observed: lastObservedTempo, target: target),
@@ -1244,7 +1253,7 @@ enum TempoMapAX {
         ) {
         case let .success(observed, writes):
             return .restored(writes: writes, finalObserved: observed)
-        case let .failure(failure, receipt):
+        case let .failure(failure, receipt), let .unresolved(failure, receipt):
             return .failed(
                 failure: failure,
                 writes: receipt.acceptedWrites,

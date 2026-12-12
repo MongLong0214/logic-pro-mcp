@@ -13,7 +13,7 @@ import sys
 import urllib.parse
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "verify"))
-from live import cfbridge
+from live import cfbridge, exclusive
 from logic_live_ax import matches
 
 FILE_SCHEME = "file"
@@ -32,6 +32,12 @@ def require(condition, reason):
 
 
 def measure(ax, path):
+    with exclusive.claim("tempo control measurement", timeout_s=0, record={}) as held:
+        require(held, "Exclusive live lane unavailable")
+        return _measure(ax, path)
+
+
+def _measure(ax, path):
     def value(item, key):
         read = ax.value(item, key)
         require(read["status"] in (cfbridge.AX_SUCCESS, *cfbridge.AX_ANSWERS), f"Unreadable {key}")
@@ -47,10 +53,10 @@ def measure(ax, path):
         yield item
         role = value(item, "AXRole")
         require(role and role not in ("AXSheet", "AXDialog"), "Unknown role or modal window")
-        if role in ("AXCell", "AXRow"):
-            return
+        require(value(item, "AXSubrole") not in ("AXDialog", "AXSystemDialog"), "Modal subrole")
         read = ax.elements(item, "AXChildren")
-        if read["status"] in (-25205, -25212):
+        if read["status"] in cfbridge.AX_ANSWERS:
+            require(role not in ("AXWindow", "AXGroup", "AXSplitGroup", "AXScrollArea"), "Missing subtree")
             return
         require(read["status"] == 0 and read["elements"] is not None, "Tree traversal failed")
         for child in read["elements"]:
@@ -72,13 +78,20 @@ def measure(ax, path):
 
     def clear(window):
         sheets = ax.elements(window, "AXSheets")
-        return sheets["status"] in (cfbridge.AX_SUCCESS, *cfbridge.AX_ANSWERS) and not sheets["elements"]
+        if sheets["status"] == cfbridge.AX_SUCCESS:
+            require(sheets["elements"] == [], "Sheet present or unreadable")
+        else:
+            require(sheets["status"] in cfbridge.AX_ANSWERS, "Sheet query failed")
+        # AXSheets can be unsupported even while a sheet is visible.
+        for _ in walk(window):
+            pass
+        return value(window, "AXRole") == "AXWindow" and value(window, "AXModal") is False
 
     def guard():
         current = windows()
-        require(value(ax.app, "AXFrontmost") and len(current) == 2
+        require(len(current) == 2 and not ax.same(*current)
                 and all(owned(w) and any(ax.same(w, p) for p in pair)
-                        and clear(w) for w in current),
+                        and clear(w) for w in current) and value(ax.app, "AXFrontmost"),
                 "Project or foreground context changed")
 
     guard()
