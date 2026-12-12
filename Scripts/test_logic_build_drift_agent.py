@@ -118,6 +118,7 @@ with tempfile.TemporaryDirectory() as gate_dir:
         child = subprocess.Popen(["/bin/bash", "-c", args[-1]])
         children.append(child)
         return subprocess.CompletedProcess(args, 0, str(child.pid), "")
+    assert live.acquire("detached campaign")
     agent.subprocess.run = launch
     agent.live_lock.exclusive.pid_alive = lambda pid: children[-1].pid == pid and children[-1].poll() is None
     try:
@@ -125,12 +126,27 @@ with tempfile.TemporaryDirectory() as gate_dir:
     finally:
         agent.subprocess.run = original_run
         agent.live_lock.exclusive.pid_alive = original_alive
+        live.release()
     case("the owner waits through detached work and keeps the actual exit and log",
          finished and children[0].returncode == 0 and Path(gate["exit"]).read_text().strip() == "10"
          and Path(gate["log"]).read_text().strip() == "captured")
     Path(gate["exit"] + ".start").write_text("unacknowledged", encoding="utf-8")
     cmd = agent.shlex.split(gate["send"])[-1]
     case("a stale launch cannot begin work after a failed send", subprocess.run(["/bin/bash", "-c", cmd]).returncode != 0)
+
+assert live.acquire("drift")
+with subprocess.Popen(["sleep", "10"]) as pane:
+    try:
+        assert live.delegate(pane.pid)
+        info = live.exclusive.read_lock(alive=lambda pid: pid == pane.pid)
+        case("a detached pane outliving the agent prevents both stale recovery and early release",
+             not info["stale"] and not live.exclusive.release(live._taken[live.lock_path()])["released"])
+        case("a lease is recoverable once both processes are gone",
+             live.exclusive.read_lock(alive=lambda pid: False)["stale"])
+    finally:
+        pane.terminate()
+        pane.wait()
+        live.release()
 
 # ---- a real run: lock, runner, post -------------------------------------------------------------------
 spy, lines = Spy(), []
@@ -376,6 +392,7 @@ with tempfile.TemporaryDirectory() as tmp:
         proof["coverage_logic_build"][loc] = RELEASE["build"]
         (docs / "locale/ui-labels.json").write_text(json.dumps(projection), encoding="utf-8")
         g("add", "docs", "Scripts")
+        Path(gate["exit"] + ".before").write_text(g("rev-parse", "HEAD"), encoding="utf-8")
         g("commit", "-q", "-m", loc)
         commits.append(g("rev-parse", "HEAD"))
         Path(gate["exit"]).write_text("0\n", encoding="utf-8")
@@ -383,17 +400,34 @@ with tempfile.TemporaryDirectory() as tmp:
                                      encoding="utf-8")
     case("every campaign logged, the push not landed: the next run resumes the push", agent.pending(work) == "unpushed")
     resumed = agent.resume(work, "unpushed")
-    case("an unpushed resume runs the push and then the pull request",
-         [s_["step"] for s_ in resumed["steps"]] == ["push", "pr"], resumed["steps"])
+    case("a rejected saved result must run again before an unpushed branch can publish",
+         [s_["step"] for s_ in resumed["steps"]] == [steps[-1]["step"], "push", "pr"], resumed["steps"])
     case("a saved PASS whose commit is not on the branch is not verified",
          "NOT fully verified: 9/10" in agent.verdict(resumed["logged"], "13.0.1 (7900)")
          and resumed["logged"][0].startswith("RESULT: PASS"), resumed["logged"][-1])
     last, loc = steps[-1], agent.LOCALES[-1]
     last_log, last_exit = Path(last["gate"]["log"]), Path(last["gate"]["exit"])
     good = passed(loc, commit=commits[-1])
+    pushed = agent.resume(work, "pushed")
+    results = agent.run_plan(pushed, lambda _l: None)
+    case("a rejected saved result also blocks a PR-only retry",
+         pushed.get("unpublished") and results[-1].startswith("RESULT: FAIL"))
     last_log.write_text(good, encoding="utf-8")
+    before_gate = Path(last["gate"]["exit"] + ".before")
+    before_gate.write_text(commits[-1], encoding="utf-8")
+    case("replaying the current HEAD without creating a new commit cannot pass",
+         agent.checked_result(work, last, fresh=True).startswith("RESULT: FAIL"))
+    before_gate.write_text(commits[-2], encoding="utf-8")
     case("the last campaign proves a live pass on its own commit",
          agent.checked_result(work, last, fresh=True) == good)
+    hold = passed(loc, commit=commits[-1], result="HOLD", holds={"changed": 1}).replace("RESULT: PASS", "RESULT: HOLD")
+    for invalid, code in ((hold, "0"), (hold.replace(loc, agent.LOCALES[0]), "10"), (hold, "10")):
+        last_log.write_text(invalid, encoding="utf-8")
+        last_exit.write_text(code, encoding="utf-8")
+        case("wrong exit, locale or ledger cannot authorize a HOLD",
+             agent.checked_result(work, last).startswith("RESULT: FAIL"))
+    last_log.write_text(good, encoding="utf-8")
+    last_exit.write_text("0", encoding="utf-8")
     for name, filename, change in (
         ("a later hold", "holds.json", lambda doc: doc["holds"].update({loc: {"changed": {"x": {}}}})),
         ("a lost binding with unchanged totals", "ui-labels.json",
@@ -447,6 +481,7 @@ with tempfile.TemporaryDirectory() as tmp:
          and [s["step"] for s in retry["steps"]] == [last["step"], "push", "pr"])
     last_log.write_text(good, encoding="utf-8")
     last_exit.write_text("0", encoding="utf-8")
+    before_gate.write_text(commits[-2], encoding="utf-8")
     g("push", "-q", "origin", work["branch"])
     case("a pushed branch resumes at the pull request", agent.pending(work) == "pushed"
          and [s_["step"] for s_ in agent.resume(work)["steps"]] == ["pr"])
@@ -465,6 +500,19 @@ with tempfile.TemporaryDirectory() as tmp:
     case("a refused preflight blocks the agent's push and leaves the commits local",
          fake_push.get("unpublished") and not Path(tree, "should-not-push").exists()
          and "preflight" in refused[-1] and g("rev-parse", "HEAD"))
+    # File a genuine partial result in the same temporary repository, with a matching parent and exit.
+    g("checkout", "-q", "-b", "held", commits[-2])
+    g("checkout", commits[-1], "--", "docs")
+    (docs / "locale/holds.json").write_text(json.dumps({
+        "schema": 1, "holds": {loc: {"changed": {"x": {}}}}}), encoding="utf-8")
+    g("commit", "-qam", "held reading")
+    held = hold.replace(commits[-1], g("rev-parse", "HEAD"))
+    last_log.write_text(held, encoding="utf-8")
+    last_exit.write_text("10", encoding="utf-8")
+    case("a HOLD with matching saved readings remains publishable",
+         agent.checked_result(work, last, fresh=True) == agent.checked_result(work, last) == held)
+    g("checkout", "-q", work["branch"])
+
     # No citable evidence: nothing is pushed, the run fails, and the tree is dropped so a retry starts over.
     fresh = dict(work, steps=[s_ for s_ in work["steps"] if s_["step"] == "push"], repo=tree)
     saved_first = agent.first_citation

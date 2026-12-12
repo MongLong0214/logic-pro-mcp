@@ -159,17 +159,20 @@ func menuBarRoot() -> AXUIElement? { attr(ax, kAXMenuBarAttribute as String).map
 func resolveMenuPath(_ path: String) -> AXUIElement? {
     let steps = parsePath(path)
     guard steps.first?.0 == "AXMenuBar", var current = menuBarRoot() else { return nil }
-    for (r, name) in steps.dropFirst() {
+    guard steps.last?.0 == "AXMenuItem" else { return nil }
+    for (index, part) in steps.enumerated().dropFirst() {
+        let (r, name) = part
         let candidates: [AXUIElement]
         if r == "AXMenu" {
             candidates = kids(current).filter { role($0) == "AXMenu" }
         } else {
             candidates = kids(current).filter { role($0) == r && (name == nil || str($0, kAXTitleAttribute as String) == name) }
         }
-        guard let next = candidates.first else { return nil }
-        if r == "AXMenuBarItem" || r == "AXMenuItem" {
-            // Opening the parent is what makes the child present itself in some Logic menus.
-            if next != candidates.last || true { _ = AXUIElementPerformAction(next, kAXPressAction as CFString) }
+        guard candidates.count == 1, let next = candidates.first else { return nil }
+        // Only open ancestors here. The caller actuates the resolved leaf exactly once.
+        if index < steps.count - 1 && (r == "AXMenuBarItem" || r == "AXMenuItem") {
+            identity.confirm(app)
+            guard AXUIElementPerformAction(next, kAXPressAction as CFString) == .success else { return nil }
             sleepFor(0.15)
         }
         current = next
@@ -367,6 +370,7 @@ default: error = "unknown open kind \(spec.open.kind)"
 }
 if target == nil && error == nil { error = "the element to open was not found (\(spec.open.kind))" }
 if let t = target {
+    identity.confirm(app)
     let action = spec.open.action ?? kAXPressAction as String
     let result = AXUIElementPerformAction(t, action as CFString)
     if result != .success { error = "the opening action \(action) returned \(result.rawValue)" }

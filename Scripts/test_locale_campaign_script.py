@@ -472,10 +472,10 @@ try:
     case("label-census.py run refuses while another holds Logic", rc == 2 and "REFUSED" in out and "another live run" in out, (rc, out))
     rc, out = tool(HERE, "/bin/bash", at(HERE.parent, "locale-switch.sh"), "ja-JP")
     case("locale-switch.sh refuses while another holds Logic", rc == 6 and "REFUSED" in out, (rc, out))
-    # the campaign hands its lock down: a child of the holder is not refused
+    # Knowing another live job’s pid does not make this sibling its child.
     env["LPM_LIVE_LOCK_INHERITED"] = str(other.pid)
     rc, out = tool(HERE, "/bin/bash", at(HERE.parent, "locale-switch.sh"), "ja-JP")
-    case("a child of the lock's holder is let through (defaults stub ends it at exit 3)", rc == 3, (rc, out))
+    case("a sibling cannot inherit the lock by naming its owner", rc == 6 and "REFUSED" in out, (rc, out))
     case("an inherited switch leaves the parent lock intact", live.holder().get("pid") == other.pid)
     env.pop("LPM_LIVE_LOCK_INHERITED")
     # mutants: the same entry points with their lock lines removed go on to do their work
@@ -509,6 +509,15 @@ finally:
     live.release(pid=other.pid)
     other.kill()
     other.wait()
+
+assert live.acquire("parent campaign")
+try:
+    env["LPM_LIVE_LOCK_INHERITED"] = str(os.getpid())
+    rc, out = tool(HERE, "/bin/bash", at(HERE.parent, "locale-switch.sh"), "ja-JP")
+    case("a real descendant inherits the lease through the shell", rc == 3 and live.holder()["pid"] == os.getpid(), (rc, out))
+finally:
+    env.pop("LPM_LIVE_LOCK_INHERITED")
+    live.release()
 
 # All system commands are stubs. The script may not change settings until the document is known.
 marker = tools / "writes"

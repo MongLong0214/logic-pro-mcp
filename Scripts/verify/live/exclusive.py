@@ -98,6 +98,10 @@ def read_lock(path=None, alive=pid_alive):
     host = holder.get("host") if holder else None
     same_host = host == socket.gethostname() if host is not None else None
     living = alive(pid) if isinstance(pid, int) and same_host else None
+    # A detached Aqua pane can outlive the drift agent. Recovery requires both to be gone.
+    if living is False and "pane_pid" in holder:
+        pane = holder["pane_pid"]
+        living = alive(pane) if type(pane) is int and pane > 1 else None
     return {"path": path, "exists": True, "raw": text, "holder": holder, "pid": pid, "host": host,
             "same_host": same_host, "pid_alive": living, "stale": living is False,
             "identity": [stat.st_dev, stat.st_ino]}
@@ -200,6 +204,9 @@ def release(taken):
         return {"released": False, "cause": "the lock was already gone", "found": found}
     if (found.get("holder") or {}).get("token") != token:
         return {"released": False, "cause": "the lock now belongs to someone else", "found": found}
+    pane = (found.get("holder") or {}).get("pane_pid")
+    if pane is not None and pid_alive(pane) is not False:
+        return {"released": False, "cause": "the delegated pane is still live", "found": found}
     try:
         os.unlink(path)
     except OSError as exc:

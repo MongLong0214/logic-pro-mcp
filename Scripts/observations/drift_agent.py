@@ -134,6 +134,8 @@ def run_gate(gate):
     if sent.returncode or not pid.isdigit() or int(pid) <= 1:
         return False
     try:
+        if not live_lock.delegate(int(pid)):
+            return False
         with open(gate["exit"] + ".start", "x", encoding="utf-8") as handle:
             handle.write(pid)
     finally:
@@ -247,7 +249,7 @@ def pending(work):
     remote = git_out("-C", tree, "ls-remote", "origin", f"refs/heads/{work['branch']}").split("\t")[0]
     if head and head == remote:
         return "pushed"
-    if head and all(completed(s) for s in work["steps"] if "gate" in s):
+    if head and all(has_log(s) for s in work["steps"] if "gate" in s):
         return "unpushed"
     if head and os.path.exists(tree + ".logs/declared"):
         with open(tree + ".logs/declared", encoding="utf-8") as handle:
@@ -258,25 +260,30 @@ def pending(work):
     return None
 
 
-def completed(step):
-    line = logged_result(step)
-    return line and line.startswith(("RESULT: PASS ", "RESULT: HOLD ")) and os.path.isfile(step["gate"]["exit"])
+def has_log(step):
+    return bool(logged_result(step) and os.path.isfile(step["gate"]["exit"]))
 
 
-def pass_payload(line, logic):
-    """A PASS must describe a live, navigated run of the requested release with no outstanding gaps."""
-    if not line or not line.startswith("RESULT: PASS "):
+def payload(line, logic):
+    """Accept only a live, navigated result with a verdict implied by the reported counts."""
+    if not line or not line.startswith(("RESULT: PASS ", "RESULT: HOLD ")):
         return None
     try:
-        data = json.loads(line[len("RESULT: PASS "):], object_pairs_hook=campaign.locale_holds.unique_keys)
+        _, status, raw = line.split(" ", 2)
+        data = json.loads(raw, object_pairs_hook=campaign.locale_holds.unique_keys)
         release, cells = data["logic"], data["cells"]
-        if (data["result"] == "PASS" and data["locale"] in LOCALES and data["mode"] == "live-navigation"
+        holds, gaps = data["holds"], data["navigation_gaps"]
+        if (data["result"] == status and data["locale"] in LOCALES and data["mode"] == "live-navigation"
                 and f"{release['version']} ({release['build']})" == logic
                 and data["pushed"] is False and not data.get("failed_step")
                 and re.fullmatch(r"[0-9a-f]{40}", data["commit"])
-                and data["holds"] == {} and data["navigation_gaps"] == [] and campaign.valid_cells(cells)
-                and cells["current"] > 0 and not any(cells[k] for k in campaign.GAPS)):
-            return data
+                and isinstance(holds, dict) and all(k in campaign.locale_holds.KINDS and type(n) is int and n > 0
+                                                   for k, n in holds.items())
+                and isinstance(gaps, list) and all(isinstance(g, str) and g for g in gaps)
+                and campaign.valid_cells(cells)):
+            complete = not holds and not gaps and cells["current"] > 0 and not any(cells[k] for k in campaign.GAPS)
+            if complete == (status == "PASS"):
+                return data
     except (KeyError, TypeError, ValueError):
         pass
     return None
@@ -333,7 +340,8 @@ def committed_readings(tree, data, fresh):
         if any(h != census["host"] for h in hosts[kind]):
             return False
         readings[kind] = census
-    if campaign.check_pair(readings, locale, facts["logic"], read("Scripts/observations/nav-plan.json", "HEAD")):
+    gaps = campaign.check_pair(readings, locale, facts["logic"], read("Scripts/observations/nav-plan.json", "HEAD"))
+    if gaps != data["navigation_gaps"]:
         return False
     return subprocess.run(["git", "-C", tree, "diff", "--quiet", commit, "--", *paths.splitlines(), *evidence],
                           capture_output=True).returncode == 0
@@ -343,18 +351,23 @@ def checked_result(work, step, fresh=False):
     """Apply the same checks before counting a live gate or a saved gate on publication retry."""
     locale = step["locale"]
     line = logged_result(step)
-    if line and line.startswith(("RESULT: FAIL ", "RESULT: HOLD ")):
-        return line
     reason = "missing or inconsistent campaign result"
     try:
-        data = pass_payload(line, work["logic"])
+        data = payload(line, work["logic"])
         if data and data["locale"] == locale:
-            reason = "campaign exit was missing or unsuccessful"
+            reason = "campaign exit was missing or inconsistent"
+            code = "0" if data["result"] == "PASS" else "10"
             with open(step["gate"]["exit"], encoding="utf-8") as handle:
-                if handle.read().strip() == "0":
-                    reason = "campaign readings do not match the recorded commit on this branch"
-                    if committed_readings(work["worktree"], data, fresh):
-                        return line
+                actual = handle.read().strip()
+            if actual == code:
+                reason = "campaign readings do not match a new commit by this gate"
+                with open(step["gate"]["exit"] + ".before", encoding="utf-8") as handle:
+                    before = handle.read().strip()
+                tree, commit = work["worktree"], data["commit"]
+                if (re.fullmatch("[0-9a-f]{40}", before) and before != commit
+                        and git_out("-C", tree, "show", "-s", "--format=%P", commit) == before
+                        and committed_readings(tree, data, fresh)):
+                    return line
     except (OSError, KeyError, ValueError, TypeError, IndexError, AttributeError):
         pass
     return campaign.result_line("FAIL", {"locale": locale, "reason": reason})
@@ -363,8 +376,13 @@ def checked_result(work, step, fresh=False):
 def resume(work, state="pushed"):
     """The publication steps left, with the checked RESULT lines the campaigns logged."""
     gates = [s for s in work["steps"] if "gate" in s]
-    remaining = [s for s in gates if state == "incomplete" and not completed(s)]
-    logged = [checked_result(work, s) for s in gates if s not in remaining]
+    remaining, logged = [], []
+    for step in gates:
+        result = checked_result(work, step)
+        if state != "pushed" and result.startswith("RESULT: FAIL "):
+            remaining.append(step)
+        else:
+            logged.append(result)
     keep = ("pr",) if state == "pushed" else ("push", "pr")
     return dict(work, steps=remaining + [s for s in work["steps"] if s["step"] in keep],
                 logged=logged, gates=gates)
@@ -383,8 +401,8 @@ def verdict(results, logic):
         if locale in seen:
             duplicate.add(locale)
         seen.add(locale)
-        data = pass_payload(line, logic)
-        if data:
+        data = payload(line, logic)
+        if data and data["result"] == "PASS":
             passed[locale] = data["cells"]
     for loc in duplicate:
         passed.pop(loc, None)
@@ -480,20 +498,18 @@ def run_plan(work, out):
     for step in work["steps"]:
         out(f"agent: {step['step']}")
         if "gate" in step:
-            if not run_gate(step["gate"]):
+            before = git_out("-C", work["worktree"], "rev-parse", "HEAD")
+            with open(step["gate"]["exit"] + ".before", "w", encoding="utf-8") as handle:
+                handle.write(before)
+            if not re.fullmatch("[0-9a-f]{40}", before) or not run_gate(step["gate"]):
                 results.append(campaign.result_line("FAIL", {"locale": step["locale"], "reason": "Aqua gate failed"}))
                 work["unpublished"] = True
                 break
             result = checked_result(work, step, fresh=True)
             results.append(result)
             if result.startswith("RESULT: FAIL "):
-                try:
-                    failed = json.loads(result.split(" ", 2)[2])["failed_step"]
-                except (KeyError, TypeError, ValueError):
-                    failed = None
-                if failed in ("precheck", "clean", "lock", "switch", "navigate", "preflight", "engine", None):
-                    work["unpublished"] = True
-                    break
+                work["unpublished"] = True
+                break
             continue
         if step["step"] == "push" and not first_citation(step["cwd"]):
             # Nothing citable means no campaign produced evidence: publish nothing, and drop the tree so
@@ -509,6 +525,9 @@ def run_plan(work, out):
             if checked_head is None:
                 if gates:
                     results = [checked_result(work, s) for s in gates]
+                    if any(line.startswith("RESULT: FAIL ") for line in results):
+                        work["unpublished"] = True
+                        break
                 base = git_out("-C", tree, "merge-base", head, "origin/main")
                 if (not base or git_out("-C", tree, "status", "--porcelain")
                         or subprocess.run([campaign.PREFLIGHT, tree, base, head], cwd=tree).returncode):

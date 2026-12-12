@@ -15,7 +15,9 @@ protocol. An unreadable file is busy. In particular a partial write is never per
 """
 import json
 import os
+import subprocess
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -34,7 +36,7 @@ def holder(path=None):
     if found["exists"] is False:
         return None
     info = found.get("holder") or {}
-    return {"owner": info.get("purpose", "unknown"), "pid": found.get("pid"),
+    return {"owner": info.get("purpose", "unknown"), "pid": found.get("pid"), "pane_pid": info.get("pane_pid"),
             "stale": found.get("stale", False), "live": found.get("pid_alive") is True}
 
 
@@ -63,11 +65,41 @@ def release(pid=None, path=None):
     return exclusive.release(_taken.pop(path))["released"]
 
 
+def delegate(pane_pid):
+    """Name the detached pane on our live lease before acknowledging its launch."""
+    path = lock_path()
+    taken = _taken.get(path)
+    if not taken or taken["holder"]["pid"] != os.getpid() or type(pane_pid) is not int or pane_pid <= 1:
+        return False
+    current = exclusive.read_lock(path).get("holder")
+    if current != taken["holder"] or ("pane_pid" in current and exclusive.pid_alive(current["pane_pid"]) is not False):
+        return False
+    updated = dict(current, pane_pid=pane_pid)
+    with tempfile.NamedTemporaryFile("w", dir=os.path.dirname(path), delete=False, encoding="utf-8") as tmp:
+        json.dump(updated, tmp)
+    os.replace(tmp.name, path)
+    taken["holder"] = updated
+    return True
+
+
 def inherited(path=None):
-    """True when a live holder started this process and handed the lock down (`LPM_LIVE_LOCK_INHERITED`)."""
+    """An environment PID alone never authorizes an unrelated process to drive Logic."""
     value = os.environ.get("LPM_LIVE_LOCK_INHERITED", "")
     info = holder(path)
-    return bool(value.isdigit() and info and info.get("live") and info.get("pid") == int(value))
+    if not info or not info.get("live") or value != str(info["pid"]):
+        return False
+    # tmux panes are not children of the agent. During a gate only that pane's
+    # own tree inherits the lease, even if the agent dies before the pane exits.
+    owner = info.get("pane_pid") or info["pid"]
+    pid = os.getpid()
+    while pid > 1:
+        if pid == owner:
+            return True
+        parent = subprocess.run(["/bin/ps", "-p", str(pid), "-o", "ppid="], capture_output=True, text=True)
+        if parent.returncode or not parent.stdout.strip().isdigit() or int(parent.stdout) == pid:
+            return False
+        pid = int(parent.stdout)
+    return False
 
 
 def take(owner):
