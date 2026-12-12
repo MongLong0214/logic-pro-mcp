@@ -52,6 +52,9 @@ private final class TrackSortActionProbe: @unchecked Sendable {
     var displayed: [AXUIElement] = []
     var scrollValue = 0.0
     var scrollWrites = 0
+    var walks = 0
+    var previousVisible: [Int] = []
+    var overlapMutated = false
     private var enabledReadCallbacks = 0
     private var helpReads = 0
     var viewEvents: [String] = []
@@ -107,6 +110,14 @@ private struct TrackSortAXFixture: @unchecked Sendable {
         case competingRailAfterCensusShapes, recordingAtPress, renameWhileScrolling
     }
     enum StackAppearance: Sendable { case initial, menuValidation, afterPress }
+    /// Changes rows inside the overlap between two consecutive pages of one
+    /// scroll walk (the walk that starts with the `walk`-th write of value 0).
+    struct OverlapMutation: Sendable {
+        enum Kind: Sendable { case rename, insert, reorder }
+        let kind: Kind
+        let walk: Int
+        let fromRow: Int
+    }
 
     let builder: FakeAXRuntimeBuilder
     let app: AXUIElement
@@ -138,7 +149,8 @@ private struct TrackSortAXFixture: @unchecked Sendable {
         stackAt: Int = 0,
         pageSize: Int? = nil,
         virtualized: Bool = false,
-        initialScroll: Double = 0
+        initialScroll: Double = 0,
+        overlapMutation: OverlapMutation? = nil
     ) {
         precondition(!names.isEmpty)
         let builder = FakeAXRuntimeBuilder()
@@ -421,6 +433,42 @@ private struct TrackSortAXFixture: @unchecked Sendable {
                 guard drift != .scrollable, let number = value as? NSNumber else { return false }
                 probe.scrollValue = number.doubleValue
                 probe.scrollWrites += 1
+                if number.doubleValue == 0 { probe.walks += 1; probe.previousVisible = [] }
+                if let page = pageSize {
+                    let rows = probe.displayed
+                    let offset = number.doubleValue * Double(max(0, rows.count - page) * 44)
+                    let visible = rows.indices.filter {
+                        let y = Double($0 * 44) - offset
+                        return y >= 0 && y + 44 <= Double(page * 44)
+                    }
+                    // Mirror the walk: a page joins only when its first row was already
+                    // accepted; the overlap is what it shares with the accepted rows.
+                    let joins = visible.first.map(probe.previousVisible.contains) ?? false
+                    let overlap = joins ? visible.filter(probe.previousVisible.contains) : []
+                    if let mutation = overlapMutation, probe.walks == mutation.walk, !probe.overlapMutated,
+                       overlap.count >= 3, overlap.count < visible.count, overlap[0] >= mutation.fromRow {
+                        probe.overlapMutated = true
+                        let row = overlap[1]
+                        var mutated = rows
+                        switch mutation.kind {
+                        case .rename:
+                            builder.setAttribute(rows[row], kAXTitleAttribute as String, "Renamed in overlap")
+                        case .insert:
+                            let inserted = builder.element(448_900)
+                            builder.setRole(inserted, kAXLayoutItemRole as String)
+                            builder.setAttribute(inserted, kAXTitleAttribute as String, "Inserted in overlap")
+                            builder.setAttribute(inserted, kAXSelectedAttribute as String, false)
+                            builder.setChildren(inserted, [])
+                            mutated.insert(inserted, at: row + 1)
+                        case .reorder:
+                            mutated.swapAt(row, row + 1)
+                        }
+                        probe.displayed = mutated
+                    }
+                    if number.doubleValue == 0 || joins {
+                        probe.previousVisible = Array(Set(probe.previousVisible + visible)).sorted()
+                    }
+                }
                 builder.setAttribute(vertical, kAXValueAttribute as String, number)
                 if drift == .renameWhileScrolling, probe.menuRead, number.doubleValue > 0, !probe.driftInjected {
                     probe.driftInjected = true
@@ -494,6 +542,8 @@ private struct TrackSortAXFixture: @unchecked Sendable {
         )!
     }
 }
+
+enum OverlapCase { enum Phase: Sendable { case prePress, postPress } }
 
 @Suite("#448 verified track sort")
 struct Issue448TrackSortVerifiedTests {
@@ -1390,6 +1440,35 @@ struct Issue448TrackSortVerifiedTests {
             #expect(f.actionProbe.pressCount == 0)
             #expect(body["state"] as? String == "C")
             #expect(f.actionProbe.scrollValue == session.scroll)
+        }
+    }
+
+    /// Pre-press: walk 2 is the renewal at the press. Post-press: walks 3 and 4
+    /// settle the order and walk 5 confirms it. A start offset of 0.5 keeps the
+    /// restoring write from counting as a walk.
+    @Test(arguments: [OverlapCase.Phase.prePress, .postPress], [false, true])
+    func scrollWalkPagesMustAgreeInTheirOverlap(phase: OverlapCase.Phase, virtualized: Bool) throws {
+        // Eight-row pages over 24 rows: the walk's quarter steps overlap by four rows.
+        let count = 24, page = 8
+        for kind in [TrackSortAXFixture.OverlapMutation.Kind.rename, .insert, .reorder] {
+            for fromRow in [0, count / 2 - page / 2, count - page] {
+                let names = (0..<count).map { "Track \($0)" }
+                let f = TrackSortAXFixture(orderAfterPress: [1, 0] + Array(2..<count), names: names,
+                    pageSize: page, virtualized: virtualized, initialScroll: 0.5,
+                    overlapMutation: .init(kind: kind, walk: phase == .prePress ? 2 : 5, fromRow: fromRow))
+                let result = AccessibilityChannel.defaultSortTracks(
+                    params: ["criterion": "track_name", "expected_order_json": f.expectedOrderJSON], runtime: f.runtime)
+                let body = try #require(sharedJSONObject(result.message))
+                #expect(f.actionProbe.overlapMutated, "\(kind) at \(fromRow) must land inside an overlap")
+                if phase == .prePress {
+                    #expect(f.actionProbe.pressCount == 0, "\(kind) at \(fromRow)")
+                    #expect(body["state"] as? String == "C", "\(kind) at \(fromRow)")
+                } else {
+                    #expect(f.actionProbe.pressCount == 1, "\(kind) at \(fromRow)")
+                    #expect(body["state"] as? String == "B", "\(kind) at \(fromRow)")
+                    #expect(body["after_order"] is NSNull, "\(kind) at \(fromRow)")
+                }
+            }
         }
     }
 
