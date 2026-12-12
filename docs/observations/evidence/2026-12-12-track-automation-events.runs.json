@@ -1,0 +1,1058 @@
+[
+ {
+  "initial": [
+   {
+    "selected_header": 4,
+    "path_matches_header": true,
+    "headers": [
+     "L",
+     "M",
+     "위치",
+     "상태",
+     "채널",
+     "번호",
+     "값",
+     "길이/정보"
+    ],
+    "events": [
+     {
+      "position": [
+       0,
+       4,
+       4,
+       240
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       1,
+       1,
+       1,
+       1
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       1,
+       4,
+       4,
+       240
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       2,
+       1,
+       1,
+       1
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     }
+    ]
+   },
+   {
+    "selected_header": 4,
+    "path_matches_header": true,
+    "headers": [
+     "L",
+     "M",
+     "위치",
+     "상태",
+     "채널",
+     "번호",
+     "값",
+     "길이/정보"
+    ],
+    "events": [
+     {
+      "position": [
+       0,
+       4,
+       4,
+       240
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       1,
+       1,
+       1,
+       1
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       1,
+       4,
+       4,
+       240
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       2,
+       1,
+       1,
+       1
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     }
+    ]
+   }
+  ],
+  "prior_to_write": [
+   {
+    "selected_header": 4,
+    "path_matches_header": true,
+    "headers": [
+     "L",
+     "M",
+     "위치",
+     "상태",
+     "채널",
+     "번호",
+     "값",
+     "길이/정보"
+    ],
+    "events": [
+     {
+      "position": [
+       0,
+       4,
+       4,
+       240
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       1,
+       1,
+       1,
+       1
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       1,
+       4,
+       4,
+       240
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       2,
+       1,
+       1,
+       1
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     }
+    ]
+   },
+   {
+    "selected_header": 4,
+    "path_matches_header": true,
+    "headers": [
+     "L",
+     "M",
+     "위치",
+     "상태",
+     "채널",
+     "번호",
+     "값",
+     "길이/정보"
+    ],
+    "events": [
+     {
+      "position": [
+       0,
+       4,
+       4,
+       240
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       1,
+       1,
+       1,
+       1
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       1,
+       4,
+       4,
+       240
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       2,
+       1,
+       1,
+       1
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     }
+    ]
+   }
+  ],
+  "changed": [
+   {
+    "selected_header": 4,
+    "path_matches_header": true,
+    "headers": [
+     "L",
+     "M",
+     "위치",
+     "상태",
+     "채널",
+     "번호",
+     "값",
+     "길이/정보"
+    ],
+    "events": [
+     {
+      "position": [
+       0,
+       4,
+       4,
+       240
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       1,
+       1,
+       1,
+       1
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       1,
+       4,
+       4,
+       240
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       2,
+       1,
+       1,
+       1
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 89,
+      "value_settable": true
+     }
+    ]
+   },
+   {
+    "selected_header": 4,
+    "path_matches_header": true,
+    "headers": [
+     "L",
+     "M",
+     "위치",
+     "상태",
+     "채널",
+     "번호",
+     "값",
+     "길이/정보"
+    ],
+    "events": [
+     {
+      "position": [
+       0,
+       4,
+       4,
+       240
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       1,
+       1,
+       1,
+       1
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       1,
+       4,
+       4,
+       240
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       2,
+       1,
+       1,
+       1
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 89,
+      "value_settable": true
+     }
+    ]
+   }
+  ],
+  "prior_to_inverse": [
+   {
+    "selected_header": 4,
+    "path_matches_header": true,
+    "headers": [
+     "L",
+     "M",
+     "위치",
+     "상태",
+     "채널",
+     "번호",
+     "값",
+     "길이/정보"
+    ],
+    "events": [
+     {
+      "position": [
+       0,
+       4,
+       4,
+       240
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       1,
+       1,
+       1,
+       1
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       1,
+       4,
+       4,
+       240
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       2,
+       1,
+       1,
+       1
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 89,
+      "value_settable": true
+     }
+    ]
+   },
+   {
+    "selected_header": 4,
+    "path_matches_header": true,
+    "headers": [
+     "L",
+     "M",
+     "위치",
+     "상태",
+     "채널",
+     "번호",
+     "값",
+     "길이/정보"
+    ],
+    "events": [
+     {
+      "position": [
+       0,
+       4,
+       4,
+       240
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       1,
+       1,
+       1,
+       1
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       1,
+       4,
+       4,
+       240
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       2,
+       1,
+       1,
+       1
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 89,
+      "value_settable": true
+     }
+    ]
+   }
+  ],
+  "restored": [
+   {
+    "selected_header": 4,
+    "path_matches_header": true,
+    "headers": [
+     "L",
+     "M",
+     "위치",
+     "상태",
+     "채널",
+     "번호",
+     "값",
+     "길이/정보"
+    ],
+    "events": [
+     {
+      "position": [
+       0,
+       4,
+       4,
+       240
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       1,
+       1,
+       1,
+       1
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       1,
+       4,
+       4,
+       240
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       2,
+       1,
+       1,
+       1
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     }
+    ]
+   },
+   {
+    "selected_header": 4,
+    "path_matches_header": true,
+    "headers": [
+     "L",
+     "M",
+     "위치",
+     "상태",
+     "채널",
+     "번호",
+     "값",
+     "길이/정보"
+    ],
+    "events": [
+     {
+      "position": [
+       0,
+       4,
+       4,
+       240
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       1,
+       1,
+       1,
+       1
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       1,
+       4,
+       4,
+       240
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       2,
+       1,
+       1,
+       1
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     }
+    ]
+   }
+  ],
+  "write_status": 0,
+  "inverse_status": 0,
+  "retained_elements_equal": true
+ },
+ {
+  "initial": [
+   {
+    "selected_header": 4,
+    "path_matches_header": true,
+    "headers": [
+     "L",
+     "M",
+     "위치",
+     "상태",
+     "채널",
+     "번호",
+     "값",
+     "길이/정보"
+    ],
+    "events": [
+     {
+      "position": [
+       0,
+       4,
+       4,
+       240
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       1,
+       1,
+       1,
+       1
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       1,
+       4,
+       4,
+       240
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       2,
+       1,
+       1,
+       1
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     }
+    ]
+   },
+   {
+    "selected_header": 4,
+    "path_matches_header": true,
+    "headers": [
+     "L",
+     "M",
+     "위치",
+     "상태",
+     "채널",
+     "번호",
+     "값",
+     "길이/정보"
+    ],
+    "events": [
+     {
+      "position": [
+       0,
+       4,
+       4,
+       240
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       1,
+       1,
+       1,
+       1
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       1,
+       4,
+       4,
+       240
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       2,
+       1,
+       1,
+       1
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     }
+    ]
+   }
+  ],
+  "prior_to_write": [
+   {
+    "selected_header": 4,
+    "path_matches_header": true,
+    "headers": [
+     "L",
+     "M",
+     "위치",
+     "상태",
+     "채널",
+     "번호",
+     "값",
+     "길이/정보"
+    ],
+    "events": [
+     {
+      "position": [
+       0,
+       4,
+       4,
+       240
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       1,
+       1,
+       1,
+       1
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       1,
+       4,
+       4,
+       240
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       2,
+       1,
+       1,
+       1
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     }
+    ]
+   },
+   {
+    "selected_header": 4,
+    "path_matches_header": true,
+    "headers": [
+     "L",
+     "M",
+     "위치",
+     "상태",
+     "채널",
+     "번호",
+     "값",
+     "길이/정보"
+    ],
+    "events": [
+     {
+      "position": [
+       0,
+       4,
+       4,
+       240
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       1,
+       1,
+       1,
+       1
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       1,
+       4,
+       4,
+       240
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       2,
+       1,
+       1,
+       1
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     }
+    ]
+   }
+  ],
+  "requested": 0,
+  "write_status": 0,
+  "unexpected_result": [
+   {
+    "selected_header": 4,
+    "path_matches_header": true,
+    "headers": [
+     "L",
+     "M",
+     "위치",
+     "상태",
+     "채널",
+     "번호",
+     "값",
+     "길이/정보"
+    ],
+    "events": [
+     {
+      "position": [
+       0,
+       4,
+       4,
+       240
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       1,
+       1,
+       1,
+       1
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       1,
+       4,
+       4,
+       240
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       2,
+       1,
+       1,
+       1
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 89,
+      "value_settable": true
+     }
+    ]
+   },
+   {
+    "selected_header": 4,
+    "path_matches_header": true,
+    "headers": [
+     "L",
+     "M",
+     "위치",
+     "상태",
+     "채널",
+     "번호",
+     "값",
+     "길이/정보"
+    ],
+    "events": [
+     {
+      "position": [
+       0,
+       4,
+       4,
+       240
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       1,
+       1,
+       1,
+       1
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       1,
+       4,
+       4,
+       240
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 90,
+      "value_settable": true
+     },
+     {
+      "position": [
+       2,
+       1,
+       1,
+       1
+      ],
+      "channel": 1,
+      "number": 7,
+      "raw": 89,
+      "value_settable": true
+     }
+    ]
+   }
+  ],
+  "lane_displays_and_raw": [
+   "+0.0 dB 1509949440",
+   "+0.0 dB 1509949440",
+   "-0.2 dB 1493172224"
+  ],
+  "inverse_attempted": false,
+  "discarded_unsaved": true
+ }
+]
