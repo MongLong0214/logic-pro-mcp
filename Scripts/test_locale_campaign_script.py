@@ -317,6 +317,10 @@ for second in ("missing", "learned", "read", "relaunched"):
         subprocess.run(["git", "add", "docs"], cwd=root, check=True)
         projection["labels"]["setup"]["variants"].append("설정")
         plan["regenerate"] += f" && printf '%s' '{json.dumps(projection)}' > docs/locale/ui-labels.json"
+    window = dict(role="AXWindow", subrole="AXDialog", title="Test")
+    for step in steps:
+        step["identity"] = dict(role="AXWindow", subrole="AXDialog", identifier=step["id"],
+                                control={"role": "AXButton", "identifier": "CancelButton"})
     nav = dict(host=host, kind="navigation", steps=[], census=[])
     for step in steps:
         target, _ = engine.census_evidence.open_spec(step, source, {})
@@ -324,8 +328,11 @@ for second in ("missing", "learned", "read", "relaunched"):
         if target is None:
             nav["steps"].append(dict(report, rows=0, status="UNRESOLVED"))
         else:
-            nav["steps"].append(dict(report, rows=1, status="OPENED", restored=True, project_untouched=True))
-            nav["census"].append(dict(surface="s", step=step["id"], role="AXButton", path="p"))
+            nav["steps"].append(dict(report, rows=2, status="OPENED", restored=True, project_untouched=True,
+                                     appeared=[window], closed_by=["CancelButton(AXWindow)"]))
+            nav["census"].append(dict(window, surface="s", step=step["id"], path="AXWindow[Test]", identifier=step["id"]))
+            nav["census"].append(dict(surface="s", step=step["id"], role="AXButton",
+                                      path="AXWindow[Test]/AXButton", identifier="CancelButton"))
     if second == "relaunched":
         nav["host"] = dict(host, process="b" * 64)
     (root / "Scripts/observations").mkdir(parents=True)

@@ -431,7 +431,10 @@ with tempfile.TemporaryDirectory() as tmp:
     docs = Path(tree, "docs")
     (docs / "locale").mkdir(parents=True)
     (docs / "observations/evidence").mkdir(parents=True)
-    plan = {"steps": [{"id": "setup", "surface": "system.midi", "open": [{"identifier": "openSetup:"}, {"label": "derived-0"}]}]}
+    plan = {"steps": [{"id": "setup", "surface": "system.midi",
+                       "identity": {"role": "AXWindow", "subrole": "AXStandardWindow", "identifier": "setup",
+                                    "control": {"role": "AXButton", "identifier": "choose"}},
+                       "open": [{"identifier": "openSetup:"}, {"label": "derived-0"}]}]}
     policy = Path(tree, "Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift")
     policy.parent.mkdir(parents=True)
     policy.write_text('static let currentLogicVersion = "13.0.1"\nstatic let currentLogicBuild = "7900"\n')
@@ -473,9 +476,14 @@ with tempfile.TemporaryDirectory() as tmp:
             else:
                 rows = [dict(surface="system.midi", role="AXButton", step="setup", title=f"Read {n}",
                              path=f"AXWindow[Setup]/AXButton[Read {n}]") for n in range(8)]
+                root = dict(role="AXWindow", subrole="AXStandardWindow", title="Setup")
+                rows[0]["identifier"] = "choose"
+                rows.insert(0, dict(root, surface="system.midi", step="setup", path="AXWindow[Setup]", identifier="setup"))
+                record["observations"][0]["rows"] = len(rows)
                 action = plan["steps"][0]
                 target, _ = agent.census_evidence.open_spec(action, source, projection)
                 report = dict(id="setup", surface="system.midi", plan=action, target=target,
+                              appeared=[root], closed_by=["AXCloseButton(AXWindow)"],
                               status="OPENED", rows=len(rows), restored=True, project_untouched=True)
                 census = dict(host=record["host"], kind=kind, steps=[report], census=rows)
             raw.write_text(agent.census_evidence.dumps(census), encoding="utf-8")

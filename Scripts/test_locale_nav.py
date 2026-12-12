@@ -71,6 +71,11 @@ LABELS = {"labels": {"saveAsMenuItem": {"canonical": "Save As…", "variants": [
                      "midiFileMenuItem": {"canonical": "MIDI File…", "variants": ["MIDI 파일…"]},
                      "importMenuItem": {"canonical": "Import", "variants": ["가져오기"]}}}
 
+EXPECTED = {"role": "AXWindow", "subrole": "AXDialog", "title": "saveTitle"}
+LABELS["labels"]["saveTitle"] = {"canonical": "Save", "variants": ["저장"],
+                               "provenance": {"저장": {"locale": "ko-KR"}}}
+APPEARED = {"role": "AXWindow", "subrole": "AXDialog", "title": "저장"}
+
 # ---- resolving ---------------------------------------------------------------------------------------
 path, why = nav.resolve({"label": "saveAsMenuItem"}, CENSUS, LABELS)
 case("a label resolves through the locale's own strings", path and path.endswith("AXMenuItem[별도 저장…]"), (path, why))
@@ -82,14 +87,14 @@ path, why = nav.resolve({"label": "midiFileMenuItem", "under": "importMenuItem"}
 case("`under` names the parent menu and makes it one", path and "[가져오기]" in path, (path, why))
 case("a label with no set is refused", nav.resolve({"label": "nope"}, CENSUS, LABELS)[0] is None)
 case("an ellipsis spelt three dots is the same title", nav.fold("Save As...") == nav.fold("Save As…"))
-spec, why = nav.open_spec({"id": "s", "surface": "x", "open": [{"label": "nope"}, {"shortcut": {"char": "N", "mods": 2}}]}, CENSUS, LABELS)
+spec, why = nav.open_spec({"id": "s", "surface": "x", "identity": EXPECTED, "open": [{"label": "nope"}, {"shortcut": {"char": "N", "mods": 2}}]}, CENSUS, LABELS)
 case("the next strategy resolves to an exact menu item",
      spec and spec["open"]["kind"] == "menu-shortcut" and spec["open"]["path"] == ROWS[0]["path"], (spec, why))
 ambiguous = dict(CENSUS, census=ROWS + [dict(ROWS[0], path="another command")])
 case("a duplicate shortcut is never pressed", nav.open_spec(
-    {"id": "duplicate", "surface": "x", "open": [{"shortcut": {"char": "n", "mods": 2}}]},
+    {"id": "duplicate", "surface": "x", "identity": EXPECTED, "open": [{"shortcut": {"char": "n", "mods": 2}}]},
     ambiguous, LABELS)[0] is None)
-spec, why = nav.open_spec({"id": "s", "surface": "x", "open": [{"label": "nope"}]}, CENSUS, LABELS)
+spec, why = nav.open_spec({"id": "s", "surface": "x", "identity": EXPECTED, "open": [{"label": "nope"}]}, CENSUS, LABELS)
 case("no strategy resolving is UNRESOLVED, with the reason", spec is None and why, why)
 
 # ---- the way back ------------------------------------------------------------------------------------
@@ -98,9 +103,12 @@ fixture = Path(tempfile.mkdtemp()) / "P.logicx"
 (fixture / "Alternatives/x").write_text("a", encoding="utf-8")
 
 
+MAIN = {"role": "AXWindow", "subrole": "AXStandardWindow", "title": "main"}
+
+
 def fake_run(module, after_windows, touch, opened=True, probe_restored=True):
     """Run one step with fakes: `windows` answers `[before, after]` in turn; `touch` moves the project."""
-    answers = [[{"title": "main"}]] + (after_windows if after_windows and isinstance(after_windows[0], list)
+    answers = [[MAIN]] + (after_windows if after_windows and isinstance(after_windows[0], list)
                                        else [after_windows])
     module.windows = lambda _binary: answers.pop(0) if len(answers) > 1 else answers[0]
     module.sleep = lambda _s: None
@@ -110,32 +118,31 @@ def fake_run(module, after_windows, touch, opened=True, probe_restored=True):
             (fixture / "Alternatives/x").write_text("changed", encoding="utf-8")
             os.utime(fixture / "Alternatives/x", None)
         body = {"opened": opened, "restored": probe_restored, "census": [{"surface": "s", "path": "p", "role": "r", "title": "t"}],
-                "closed_by": ["AXCancelButton"]}
+                "closed_by": ["AXCancelButton"], "before": [MAIN], "after": [MAIN]}
         return types.SimpleNamespace(stdout=json.dumps(body), stderr="", returncode=0)
     with tempfile.TemporaryDirectory() as scratch:
         return module.run_step("bin", {"surface": "s"}, scratch, str(fixture), runner)
 
 
-good = fake_run(nav, [{"title": "main"}], touch=False)
+good = fake_run(nav, [MAIN], touch=False)
 case("a step that restores the windows and leaves the project alone is restored",
      good["restored"] and good["project_untouched"], good)
-left = fake_run(nav, [{"title": "main"}, {"title": "sheet"}], touch=False)
+left = fake_run(nav, [MAIN, {"title": "sheet"}], touch=False)
 case("a window left open is NOT restored", left["restored"] is False, left)
-late = fake_run(nav, [[{"title": "main"}, {"title": "sheet"}], [{"title": "main"}]], touch=False)
+late = fake_run(nav, [[MAIN, {"title": "sheet"}], [MAIN]], touch=False)
 case("a sheet that closes late, within the bounded settle, is restored", late["restored"] is True, late)
-moved = fake_run(nav, [{"title": "main"}], touch=True)
+moved = fake_run(nav, [MAIN], touch=True)
 case("a project whose modification time moved is flagged", moved["project_untouched"] is False, moved)
-case("the probe's own `restored: false` is believed", fake_run(nav, [{"title": "main"}], False, probe_restored=False)["restored"] is False)
+case("the probe's own `restored: false` is believed", fake_run(nav, [MAIN], False, probe_restored=False)["restored"] is False)
 
-m = mutated('    result["restored"] = bool(result.get("restored")) and after_windows == before_windows\n',
-            '    result["restored"] = bool(result.get("restored"))\n', "mut_nav_windows")
-case("MUTANT: trusting the probe alone misses a window left open", fake_run(m, [{"title": "main"}, {"title": "sheet"}], False)["restored"] is True)
+m = mutated(' and after_windows == before_windows)\n', ')\n', "mut_nav_windows")
+case("MUTANT: trusting the probe alone misses a window left open", fake_run(m, [MAIN, {"title": "sheet"}], False)["restored"] is True)
 m = mutated('    result["project_untouched"] = after_mtime == before_mtime\n', '    result["project_untouched"] = True\n', "mut_nav_mtime")
-case("MUTANT: ignoring the modification time misses a touched project", fake_run(m, [{"title": "main"}], True)["project_untouched"] is True)
+case("MUTANT: ignoring the modification time misses a touched project", fake_run(m, [MAIN], True)["project_untouched"] is True)
 
 # a run stops at the first step that was not undone, and keeps nothing from it
-plan = {"steps": [{"id": "a", "surface": "s", "open": [{"shortcut": {"char": "A", "mods": 0}}]},
-                  {"id": "b", "surface": "s", "open": [{"shortcut": {"char": "B", "mods": 0}}]}]}
+plan = {"steps": [{"id": "a", "surface": "s", "identity": EXPECTED, "open": [{"shortcut": {"char": "A", "mods": 0}}]},
+                  {"id": "b", "surface": "s", "identity": EXPECTED, "open": [{"shortcut": {"char": "B", "mods": 0}}]}]}
 calls = []
 
 
@@ -148,8 +155,9 @@ def stepper(module, results):
     module.run_step = one
 
 
-bad = {"census": [{"path": "x"}], "restored": False, "project_untouched": True, "opened": True}
-fine = {"census": [{"path": "y"}], "restored": True, "project_untouched": True, "opened": True}
+fine = {"census": [dict(APPEARED, surface="s", path="AXWindow[저장]")], "restored": True,
+        "project_untouched": True, "opened": True, "appeared": [APPEARED], "closed_by": ["AXCancelButton(AXWindow)"]}
+bad = dict(fine, restored=False)
 nav2 = load(NAV, "nav_run_a")
 stepper(nav2, [bad, fine])
 rows, reports, ok = nav2.run("ko-KR", plan, CENSUS, LABELS, "bin", "scratch", out=lambda _l: None)
@@ -163,7 +171,7 @@ case("MUTANT: without the stop a run goes on past a window it could not close", 
 
 # The evidence must say which step supplied each row, even with two dialogs on the same surface.
 evidence = load(HERE / "census_evidence.py", "navigation_evidence")
-valid = dict(fine, census=[{"surface": "s", "role": "AXButton", "path": "p"}])
+valid = fine
 
 
 def projected(steps, results):
@@ -213,6 +221,24 @@ for mutation in (lambda d: d["steps"].pop(), lambda d: d["census"].reverse(),
         refused = True
     case("the filed step reports must match the plan, restoration, and raw rows", refused, broken)
 
+for name, mutate in (
+        ("unrelated alert", lambda b: b["census"][0].update(subrole="AXSystemDialog")),
+        ("wrong locale", lambda b: b["census"][0].update(title="Save", path="AXWindow[Save]")),
+        ("different path", lambda b: b["census"][0].update(path="AXWindow[other]")),
+        ("second sheet", lambda b: b["steps"][0].update(appeared=[APPEARED, dict(role="AXSheet")])),
+        ("another window", lambda b: b["steps"][0].update(appeared=[dict(APPEARED, title="other")])),
+        ("missing close", lambda b: b["steps"][0].update(closed_by=[])),
+        ("global cancellation", lambda b: b["steps"][0].update(closed_by=["AXCancel(menu)"])),
+        ("double close", lambda b: b["steps"][0]["closed_by"].append("AXCloseButton(AXWindow)"))):
+    broken = evidence.loads(evidence.dumps(full))
+    mutate(broken)
+    try:
+        evidence.navigation_gaps(broken, plan, CENSUS, LABELS)
+        refused = False
+    except ValueError:
+        refused = True
+    case(f"reject the wrong surface even after restoration ({name})", refused)
+
 # ---- filing ------------------------------------------------------------------------------------------
 nav_row = {"surface": "project.lifecycle", "path": "AXWindow[저장]/AXButton", "role": "AXButton", "title": "취소",
            "description": None, "help": None, "value": None, "identifier": "CancelButton"}
@@ -225,6 +251,61 @@ case("every step names a surface the taxonomy knows",
      all(f"`{s['surface']}`" in (HERE.parent / "docs/observations/SURFACES.md").read_text(encoding="utf-8") for s in plan_json["steps"]),
      [s["surface"] for s in plan_json["steps"]])
 case("no step carries a localised string", all(not any(ord(c) > 0x2FF for c in json.dumps(s)) for s in plan_json["steps"]))
+
+# Resolve a menu and a key equivalent against the actual label projection in each supported locale.
+# The openers below are fixtures. They do not claim that a probe reached a window on this release.
+projection = json.loads((HERE.parent / "docs/locale/ui-labels.json").read_text(encoding="utf-8"))
+by_id = {s["id"]: s for s in plan_json["steps"]}
+for locale in projection["supported_locales"]:
+    captured = dict(CENSUS, host={"locale": locale})
+    for step in plan_json["steps"]:
+        identity = evidence.surface_identity(step, captured, projection)
+        case(f"{locale} can identify {step['id']} before pressing", bool(identity))
+    for name, kind in (("save_as", "menu-path"), ("new_tracks", "menu-shortcut")):
+        target, reason = evidence.open_spec(by_id[name], captured, projection)
+        case(f"{locale} resolves the {kind} fixture", target and target["open"]["kind"] == kind, reason)
+        if target is None:
+            continue
+        expected = target["identity"]
+        key = dict(role=expected["role"], subrole=expected["subrole"], title=expected.get("title", ""))
+        path = key["role"] + (f"[{key['title']}]" if key["title"] else "")
+        root = {k: v for k, v in expected.items() if k != "control"}
+        child = dict(expected["control"], surface=target["surface"], path=path + "/" + expected["control"]["role"])
+        rows = [dict(root, surface=target["surface"], path=path), child]
+        close = [f"AXCancelButton({key['role']})"]
+        case(f"{locale} accepts the matched {name} root and control",
+             evidence.matched_surface(target, rows, [key], close))
+        for problem, children in (("absent", []), ("duplicate", [child, child]),
+                                  ("unrelated", [dict(child, path="AXWindow[other]/AXButton")]),
+                                  ("nested", [dict(child, path=path + "/AXSheet/AXButton")])):
+            case(f"{locale} rejects {problem} control in {name}",
+                 not evidence.matched_surface(target, [rows[0], *children], [key], close))
+
+case("a missing identity cannot actuate a known opener",
+     nav.open_spec(dict(by_id["save_as"], identity={}), CENSUS, projection)[0] is None)
+case("an unknown locale cannot borrow the title from another language",
+     nav.open_spec(by_id["save_as"], dict(CENSUS, host={"locale": "xx-XX"}), projection)[0] is None)
+case("a string masquerading as a true restoration is refused",
+     fake_run(nav, [MAIN], False, probe_restored="false")["restored"] is False)
+for windows in ([], [MAIN, MAIN], [dict(MAIN, subrole="AXDialog")], [MAIN, {"role": "AXSheet"}]):
+    guarded = load(NAV, "baseline_fixture")
+    guarded.windows = lambda _path: windows
+    presses = []
+    try:
+        guarded.run_step("bin", {}, str(fixture.parent), str(fixture), runner=lambda *_a, **_k: presses.append(1))
+        stopped = False
+    except RuntimeError:
+        stopped = True
+    case("an unsafe initial window set stops before the first press", stopped and not presses)
+
+for wrong in (dict(fine, appeared=[APPEARED, {"role": "AXSheet"}]), dict(fine, closed_by=["AXCancel(menu)"]),
+              dict(fine, census=[dict(fine["census"][0], subrole="AXSystemDialog")])):
+    probe = load(NAV, "unexpected_surface")
+    calls.clear()
+    stepper(probe, [wrong, fine])
+    rows, reports, ok = probe.run("ko-KR", plan, CENSUS, LABELS, "bin", "scratch", out=lambda _l: None)
+    case("an unexpected surface never supplies a row or permits a second step",
+         not ok and not rows and calls == ["A"])
 
 if failures:
     for line in failures:

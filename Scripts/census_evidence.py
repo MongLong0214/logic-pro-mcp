@@ -22,6 +22,7 @@ single row, or the header, changes `record_sha256` and every reading resting on 
 """
 import json
 import re
+from unicodedata import normalize
 
 FORMAT = "census-jsonl/1"
 EXTENSIONS = (".census.jsonl", ".census.json")
@@ -116,8 +117,80 @@ def resolve(strategy, census, labels):
     return None, f"{len(hits)} menu items match {json.dumps(strategy, ensure_ascii=False)}"
 
 
+def surface_identity(step, census, labels):
+    """Resolve the expected window and controls in the observed language before pressing."""
+    locale = census["host"]["locale"]
+
+    def text(key):
+        entry = labels.get("labels", {}).get(key, {})
+        candidates = {s for s, data in entry.get("provenance", {}).items() if data.get("locale") == locale}
+        source = entry.get("coverage_derived", {}).get(locale)
+        if source and len(parts := source.split(":", 3)) == 4:
+            candidates.add(parts[-1])
+        if len(candidates) == 1:
+            value = candidates.pop()
+            if value and value in [entry.get("canonical"), *entry.get("variants", [])]:
+                return value
+        return None
+
+    expected = dict(step.get("identity") or {})
+    if expected.get("role") not in ("AXWindow", "AXSheet") or not isinstance(expected.get("subrole"), str):
+        return None
+    if "control" in expected:
+        expected["control"] = dict(expected["control"])
+        control = expected["control"]
+        if not control.get("role") or not (control.get("title") or control.get("identifier")):
+            return None
+    for pattern in (expected, expected.get("control", {})):
+        for field in ("title", "description", "title_suffix"):
+            if field in pattern:
+                pattern[field] = text(pattern[field])
+                if not pattern[field]:
+                    return None
+    if not (expected.get("title") or expected.get("description") or expected.get("title_suffix")
+            or expected.get("identifier") and expected.get("control")):
+        return None
+    return expected
+
+
+def matched_surface(target, rows, appeared, closed_by):
+    """Recheck the actual root, descendant rows and the close action against the resolved plan."""
+    expected = target["identity"]
+    if not rows:
+        return False
+    root = rows[0]
+    key = {k: root.get(k) or "" for k in ("role", "subrole", "title")}
+    role, title = key["role"], key["title"]
+    path = role + (f"[{title}]" if title else "")
+    if (appeared != [key] or root["path"] != path or key["subrole"] != expected["subrole"]
+            or closed_by not in ([f"{method}({role})"] for method in ("AXCancelButton", "CancelButton", "AXCloseButton"))):
+        return False
+
+    def matches(row, pattern):
+        return all(normalize("NFC", row.get(field) or "") == normalize("NFC", pattern[field])
+                   for field in ("role", "title", "description", "identifier") if field in pattern)
+
+    if not matches(root, expected):
+        return False
+    if "title_suffix" in expected:
+        suffix = " - " + normalize("NFC", expected["title_suffix"])
+        if not normalize("NFC", title).endswith(suffix) or len(normalize("NFC", title)) <= len(suffix):
+            return False
+    nested = {"AXWindow", "AXSheet", "AXMenu", "AXAlert", "AXDialog", "AXPopover"}
+    for row in rows[1:]:
+        if (row["role"] in nested or not row["path"].startswith(path + "/AX")
+                or any(part in nested for part in re.findall(r"/(AX[A-Za-z]+)", row["path"][len(path):]))):
+            return False
+    return "control" not in expected or sum(matches(row, expected["control"]) for row in rows[1:]) == 1
+
+
 def open_spec(step, census, labels):
     """Bind the first resolving strategy to one concrete item in this launch’s menu tree."""
+    expected = surface_identity(step, census, labels)
+    if expected is None:
+        return None, "no unique surface identity for this locale"
+    spec = {"surface": step["surface"], "identity": expected, "settle": step.get("settle", 1.5),
+            "depth": step.get("depth", 10)}
     reasons = []
     for strategy in step["open"]:
         if "shortcut" in strategy:
@@ -128,13 +201,14 @@ def open_spec(step, census, labels):
             if len(matches) != 1:
                 reasons.append(f"{len(matches)} items for shortcut {shortcut}")
                 continue
-            return {"surface": step["surface"], "settle": step.get("settle", 1.5), "depth": step.get("depth", 10),
-                    "open": {"kind": "menu-shortcut", "path": matches[0], "char": shortcut["char"],
-                             "mods": shortcut["mods"]}}, ""
+            return {**spec, "open": {"kind": "menu-shortcut", "path": matches[0], "char": shortcut["char"],
+                                     "mods": shortcut["mods"]}}, ""
         path, why = resolve(strategy, census, labels)
         if path:
-            return {"surface": step["surface"], "settle": step.get("settle", 1.5), "depth": step.get("depth", 10),
-                    "open": {"kind": "menu-path", "path": path}}, ""
+            command = {"kind": "menu-path", "path": path}
+            if "identifier" in strategy:
+                command["identifier"] = strategy["identifier"]
+            return {**spec, "open": command}, ""
         reasons.append(why)
     return None, "; ".join(reasons)
 
@@ -172,6 +246,8 @@ def navigation_gaps(doc, plan, source, labels):
         if len(batch) != count or any(row["surface"] != step["surface"] or row["step"] != name
                                       or not row.get("role") or not row.get("path") for row in batch):
             raise ValueError(f"wrong or missing rows for {name}")
+        if not matched_surface(target, batch, report.get("appeared"), report.get("closed_by")):
+            raise ValueError(f"unexpected surface or close action for {name}")
         offset += count
     if len(rows) != offset:
         raise ValueError("navigation rows without a step")

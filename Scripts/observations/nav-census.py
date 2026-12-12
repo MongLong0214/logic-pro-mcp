@@ -76,6 +76,7 @@ def compile_probe(out_dir):
     main = os.path.join(out_dir, "main.swift")
     os.symlink(PROBE, main)
     built = subprocess.run(["swiftc", "-O", main, os.path.join(HERE, "locale_probe_identity.swift"),
+                            os.path.join(HERE, "locale_surface_identity.swift"),
                             "-o", binary], capture_output=True, text=True)
     if built.returncode != 0:
         raise RuntimeError(f"cannot compile the navigation probe: {built.stderr.strip()[:300]}")
@@ -95,6 +96,9 @@ SETTLE_TRIES, SETTLE_SEC, sleep = 10, 0.5, time.sleep
 def run_step(binary, spec, scratch, fixture=FIXTURE, runner=subprocess.run):
     """One step. Returns the step's result dict; `restored` is only true if windows AND mtime are equal."""
     before_windows, before_mtime = windows(binary), project_mtime(fixture)
+    if (len(before_windows) != 1 or before_windows[0].get("role") != "AXWindow"
+            or before_windows[0].get("subrole") != "AXStandardWindow" or before_mtime <= 0):
+        raise RuntimeError("expected one project window and a readable fixture before navigation")
     path = os.path.join(scratch, "spec.json")
     with open(path, "w", encoding="utf-8") as handle:
         json.dump(spec, handle, ensure_ascii=False)
@@ -115,7 +119,8 @@ def run_step(binary, spec, scratch, fixture=FIXTURE, runner=subprocess.run):
         sleep(SETTLE_SEC)
         after_windows = windows(binary)
     after_mtime = project_mtime(fixture)
-    result["restored"] = bool(result.get("restored")) and after_windows == before_windows
+    result["restored"] = (result.get("restored") is True and result.get("before") == before_windows
+                          and result.get("after") == before_windows and after_windows == before_windows)
     result["project_untouched"] = after_mtime == before_mtime
     result["windows_before"], result["windows_after"] = before_windows, after_windows
     return result
@@ -152,9 +157,12 @@ def run(locale, plan, census, labels, binary, scratch, only=None, fixture=FIXTUR
         result = run_step(binary, spec, scratch, fixture, runner)
         opened = result.get("opened") is True and not result.get("error")
         status = "OPENED" if opened else "NOT OPENED"
+        if opened and result["census"] and not evidence.matched_surface(
+                spec, result["census"], result.get("appeared"), result.get("closed_by")):
+            result = dict(result, restored=False, error="Unexpected surface or close action")
         report = {**action, "status": status, "rows": len(result["census"]) if opened else 0,
                   "restored": result["restored"], "project_untouched": result["project_untouched"],
-                  "closed_by": result.get("closed_by"), "error": result.get("error")}
+                  "closed_by": result.get("closed_by"), "appeared": result.get("appeared"), "error": result.get("error")}
         reports.append(report)
         out(f"  {status:10s} {step['id']}: {len(result['census'])} rows, restored={result['restored']}, "
             f"project untouched={result['project_untouched']}" + (f", {result['error']}" if result.get("error") else ""))
@@ -226,7 +234,8 @@ def _drive(args, plan):
     if not ok:
         print("A STEP WAS NOT UNDONE: nothing is filed. Restore Logic by hand before anything else runs.")
         return 3
-    fields = ("id", "surface", "plan", "target", "status", "rows", "restored", "project_untouched")
+    fields = ("id", "surface", "plan", "target", "status", "rows", "restored", "project_untouched",
+              "appeared", "closed_by")
     doc = {"kind": "navigation", "host": dict(census["host"]), "menu_bar": [], "census": rows,
            "steps": [{k: r[k] for k in fields if k in r} for r in reports]}
     selected = {"steps": [s for s in plan["steps"] if not only or s["id"] in only]}
