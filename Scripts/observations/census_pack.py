@@ -101,30 +101,42 @@ def _cited_records(repo):
     return cited
 
 
-def _release_readings(repo, doomed):
-    """Drop every ledger reading that cites a record in `doomed`; the next apply re-makes it from the newer
-    census of the same locale. Returns how many readings were released."""
-    _ev, _compact, labels = _tools()
+def _repoint(repo, mapping, dry_run):
+    """Retain old quotes, roles and match rules. Only move an identical reading with an intact binding."""
+    if not mapping:
+        return
+    _, _, labels = _tools()
+    obs = os.path.join(repo, "docs", "observations")
     path = os.path.join(repo, "docs", "locale", "ui-labels.json")
     with open(path, encoding="utf-8") as handle:
         doc = json.load(handle)
-    released = 0
-    for entry in (doc.get("labels") or {}).values():
-        for variant, block in list((entry.get("provenance") or {}).items()):
-            if isinstance(block, dict) and block.get("record") in doomed:
-                del entry["provenance"][variant]
-                released += 1
-        if not entry.get("provenance"):
-            entry.pop("provenance", None)
-        for loc, rid in list((entry.get("coverage_records") or {}).items()):
-            if rid in doomed:
-                entry["coverage"][loc] = "unmeasured"
-                for key in ("coverage_records", "coverage_roles", "coverage_attributes", "coverage_paths",
-                            "coverage_identifiers", "coverage_logic_version", "coverage_logic_build",
-                            "coverage_record_sha256", "coverage_currency", "coverage_absent"):
-                    (entry.get(key) or {}).pop(loc, None)
-                released += 1
-    if released:
+    facts = {}
+
+    def redirect(original, locale, sha):
+        target = mapping[original]
+        for rid in (original, target["id"]):
+            if rid not in facts:
+                facts[rid] = labels.record_facts(rid, obs)
+        prior, current = facts[original], facts[target["id"]]
+        if (prior.get("status") != "ok" or not sha or prior.get("sha256") != sha
+                or prior["locale"] != locale or current.get("status") != "ok"
+                or any(prior[k] != current[k] for k in ("locale", "version", "build"))):
+            raise ValueError(f"cannot repoint a damaged or unbound reading of {original}")
+        return target, current["sha256"]
+
+    for entry in doc["labels"].values():
+        for block in (entry.get("provenance") or {}).values():
+            if isinstance(block, dict) and block.get("record") in mapping:
+                target, sha = redirect(block["record"], block["locale"], block.get("record_sha256"))
+                block.update(record=target["id"], date=target["date"], record_sha256=sha)
+        for key in ("coverage_records", "coverage_absent"):
+            for locale, rid in (entry.get(key) or {}).items():
+                if isinstance(rid, str) and rid in mapping:
+                    hashes = entry.get("coverage_record_sha256") or {}
+                    target, sha = redirect(rid, locale, hashes.get(locale))
+                    entry[key][locale] = target["id"]
+                    hashes[locale] = sha
+    if not dry_run:
         pending = tempfile.NamedTemporaryFile("w", dir=os.path.dirname(path), delete=False, encoding="utf-8")
         try:
             with pending:
@@ -135,15 +147,13 @@ def _release_readings(repo, doomed):
         finally:
             if os.path.exists(pending.name):
                 os.unlink(pending.name)
-    return released
 
 
 def prune(repo=REPO, dry_run=False, repoint=False):
     """Delete superseded evidence of the declared release. Returns `(deleted files, retained readings)`.
 
-    A record a ledger cell still cites is KEPT, unless `repoint`: then the readings that cite it are
-    released first, so that the next `locale-regenerate.py --apply` writes them again against the newer
-    record. The facts are the same strings from the same locale and build; only the file they cite moves.
+    A cited file may be retired only when its binding verifies and a newer
+    capture preserves the complete readings of every cited surface.
     """
     _ev, _compact, labels = _tools()
     obs_dir = os.path.join(repo, "docs", "observations")
@@ -167,36 +177,50 @@ def _prune(repo, dry_run, repoint, _ev, obs_dir, declared):
         groups.setdefault(key, []).append((match.group(1), path))
     by_evidence = _ev.owners(obs_dir)
     classify = _load("census_pack_records", "observations/locale_campaign_records.py").classify
-    superseded, partial = set(), []
+    cited = _cited_records(repo)
+    retire, redirects, kept = [], {}, []
 
-    def surfaces(path):
+    def verified(path):
         owners = by_evidence.get(os.path.normpath(path), [])
-        return _ev.complete_capture(path, _ev.load(path), owners, classify)
+        doc = _ev.load(path)
+        _ev.complete_capture(path, doc, owners, classify)
+        return {r["surface"]: (r, _ev.record_rows(r, doc, classify)[0]) for _, r in owners}
+
+    def missing(old, newer):
+        needed = []
+        for surface, (record, rows) in old.items():
+            rid = record["id"]
+            replacement, fresh = newer.get(surface, (None, []))
+            # A second opener may share the same surface. A measurement that
+            # omits that opener cannot supersede the first one.
+            if (not replacement or {r.get("step") for r in rows if r.get("step")} - {r.get("step") for r in fresh}
+                    or rid in cited and (not repoint or rows != fresh
+                                         or record["host"].get("os") != replacement["host"].get("os"))):
+                needed.append(rid)
+        return needed
 
     for files in groups.values():
         if len(files) < 2:
             continue
-        files.sort()
-        newest = surfaces(files[-1][1])
-        for _, path in files[:-1]:
-            missing = surfaces(path) - newest
-            if missing:
-                owners = by_evidence[os.path.normpath(path)]
-                partial.append((os.path.relpath(path, repo), [r["id"] for _, r in owners if r["surface"] in missing]))
+        newer = []
+        for _, path in sorted(files, reverse=True):
+            current = verified(path)
+            for successor in newer:
+                needed = missing(current, successor)
+                if not needed:
+                    retire.append(path)
+                    for surface, (record, _) in current.items():
+                        if record["id"] in cited:
+                            redirects[record["id"]] = successor[surface][0]
+                    break
             else:
-                superseded.add(path)
-    cited = _cited_records(repo)
-    deleted, kept = [], partial
-    if repoint and not dry_run and superseded:
-        doomed = {r["id"] for path in superseded for _p, r in by_evidence.get(os.path.normpath(path), [])}
-        _release_readings(repo, doomed & cited)
-        cited = _cited_records(repo)
-    for path in sorted(superseded):
-        owners = by_evidence.get(os.path.normpath(path), [])
-        blocked = [r["id"] for _p, r in owners if r["id"] in cited]
-        if blocked:
-            kept.append((os.path.relpath(path, repo), blocked))
-            continue
+                if newer:
+                    kept.append((os.path.relpath(path, repo), needed))
+                newer.append(current)
+    _repoint(repo, redirects, dry_run)
+    deleted = []
+    for path in sorted(retire):
+        owners = by_evidence[os.path.normpath(path)]
         if not dry_run:
             for rec_path, _r in owners:
                 os.remove(rec_path)

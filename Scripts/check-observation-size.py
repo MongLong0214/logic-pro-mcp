@@ -16,7 +16,7 @@ and this guard refuses anything that drifts from that:
 
     R1  a census evidence file of the declared release is exactly `rows + 1` lines, the header's `rows` is the
         number of rows, and it is not an LFS pointer in the checkout (the guards need the real bytes)
-    R2  one evidence file per locale per kind per Logic build: a second is the same measurement twice
+    R2  no redundant capture of a given locale, kind and build. Keep necessary predecessors.
     R3  a census record of the declared release is in canonical compact form and at most RECORD_LINES long
     R4  every evidence file is stored in LFS and every machine-maintained file is `linguist-generated`
         (`git check-attr`), so none of it lands in a reviewer's diff
@@ -145,10 +145,22 @@ def problems(repo=REPO, base="auto"):
         groups.setdefault((locale, kind, str(host.get("build"))), []).append(name)
         budget[locale] = budget.get(locale, 0) + len(doc["census"]) + 1
         files_of.setdefault(locale, []).append(os.path.join("docs", "observations", "evidence", name))
-    for key, names in sorted(groups.items()):
+    retained = set()
+    reason = "a newer capture already covers the same observations"
+    if any(len(names) > 1 for names in groups.values()):
+        # Use the pruner's own complete-capture and witness checks. A missing
+        # opener or different cited quote does not constitute a second copy.
+        try:
+            pack = _load("observations/census_pack")
+            _, partial = pack.prune(repo, dry_run=True, repoint=True)
+            retained = {os.path.basename(path) for path, records in partial if records}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError) as exc:
+            reason = f"cannot establish why both files are necessary: {exc}"
+    for key, original in sorted(groups.items()):
+        names = [name for name in original if name not in retained]
         if len(names) > 1:
             out.append(f"R2 {key[0]} {key[1]} on build {key[2]}: {len(names)} evidence files ({', '.join(names)}); "
-                       f"keep the newest -- a second is the same measurement taken twice")
+                       f"{reason}")
     for path in sorted(glob.glob(os.path.join(obs, "20*-census.json"))):
         try:
             with open(path, encoding="utf-8") as handle:

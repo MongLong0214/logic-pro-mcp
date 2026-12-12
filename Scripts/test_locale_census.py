@@ -200,7 +200,10 @@ def same_day_readings():
     bound = obs / json.loads(previous[cited])["evidence"][0]
     raw = bound.read_bytes()
     labels_path.write_text(json.dumps({"labels": {"a": {"coverage": {"ko-KR": "measured"},
-                                                        "coverage_records": {"ko-KR": cited.stem}}}}), encoding="utf-8")
+                                                        "coverage_records": {"ko-KR": cited.stem},
+                                                        "coverage_record_sha256": {"ko-KR":
+                                                            labels.record_facts(cited.stem, str(obs))["sha256"]}}}}),
+                           encoding="utf-8")
     # Interrupt each link. Neither a later raw file nor a partial record set may become the latest.
     from unittest.mock import patch
     real_link = os.link
@@ -282,6 +285,13 @@ r.main(sys.argv[2], sys.argv[3], True, sys.argv[4], Known)
          kept and not deleted and bound.read_bytes() == raw and cited.is_file()
          and labels_path.read_bytes() == ledger)
 
+    def redundant():
+        size = load(HERE / "check-observation-size.py", "size_after_capture")
+        with patch.object(size, "_attribute_problems", return_value=[]):
+            return [message for message in size.problems(str(root), base=None)[0] if message.startswith("R2 ")]
+
+    case("size guard accepts a predecessor needed by a missing surface", not redundant(), redundant())
+
     # Race prune and selection precisely between the raw link and its readback.
     blocked = []
     def interleave(src, dst):
@@ -319,16 +329,58 @@ r.main(sys.argv[2], sys.argv[3], True, sys.argv[4], Known)
             refused = True
     case("an unreadable owner stops retirement before any deletion",
          refused and bound.is_file() and cited.is_file() and labels_path.read_bytes() == ledger)
+    case("size guard still refuses a verifiably superseded capture", redundant())
+    stale = json.loads(ledger)
+    stale["labels"]["a"]["coverage_record_sha256"]["ko-KR"] = "0" * 64
+    labels_path.write_text(json.dumps(stale))
+    try:
+        pack.prune(root, repoint=True)
+        refused = False
+    except ValueError:
+        refused = True
+    case("a damaged citation cannot be rebound even to identical rows", refused and cited.exists() and bound.exists())
+    labels_path.write_bytes(ledger)
     deleted, kept = pack.prune(root, repoint=True)
     entry = json.loads(labels_path.read_text())["labels"]["a"]
-    case("explicit retirement drops the older files and releases the exact coverage cell",
+    new_id = entry.get("coverage_records", {}).get("ko-KR")
+    case("an identical reading keeps its coverage, repointed to the verified replacement",
          deleted and not kept and not bound.exists() and not cited.exists()
-         and entry["coverage"]["ko-KR"] == "unmeasured" and "ko-KR" not in entry["coverage_records"])
+         and entry["coverage"]["ko-KR"] == "measured" and new_id and new_id != cited.stem
+         and entry["coverage_record_sha256"]["ko-KR"] == labels.record_facts(new_id, str(obs))["sha256"])
     file([dict(first, title="third reading"), second])
-    pack.prune(root)
+    pack.prune(root, repoint=True)
     latest = list((obs / "evidence").glob("*.census.jsonl"))
     case("a third capture after pruning still sorts after the second",
          len(latest) == 1 and ev.load(latest[0])["census"][0]["title"] == "third reading", latest)
+
+
+    save = dict(role="AXRadioButton", title="Package", path="AXWindow/AXRadioButton",
+                step="save_as", surface="project.lifecycle")
+    open_file = dict(role="AXButton", title="Import", path="AXWindow/AXButton",
+                     step="import_midi_file", surface="project.lifecycle")
+
+    def walked(rows):
+        fixture.write_text(json.dumps(dict(census_doc(rows=rows), kind="navigation", menu_bar=[])))
+        case("file panel reading", records_mod.main(fixture, root, True, day, KnownCanon) == 0)
+
+    walked([save, open_file])
+    owner = next(obs.glob("*-project-lifecycle-navigated-census.json"))
+    panels = obs / json.loads(owner.read_bytes())["evidence"][0]
+    initial_sha = labels.record_facts(owner.stem, str(obs))["sha256"]
+    walked([save])
+    deleted, kept = pack.prune(root, repoint=True)
+    case("two openers sharing one surface cannot cover each other",
+         panels.exists() and owner.exists() and kept and not redundant(), (deleted, kept, redundant()))
+    ledger_doc = json.loads(labels_path.read_text())
+    ledger_doc["labels"]["b"] = {"provenance": {"Import": dict(
+        locale="ko-KR", record=owner.stem, observed="Import", role="AXButton",
+        record_sha256=initial_sha)}}
+    labels_path.write_text(json.dumps(ledger_doc))
+    walked([save, dict(open_file, title="Import 1747")])
+    deleted, kept = pack.prune(root, repoint=True)
+    case("a changed quote still needs adjudication even when it contains the variant",
+         kept and owner.exists() and panels.exists() and json.loads(labels_path.read_text()) == ledger_doc
+         and not redundant(), (deleted, kept, redundant()))
 
 
 def compare_readings():
