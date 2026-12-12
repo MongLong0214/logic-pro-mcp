@@ -139,6 +139,32 @@ class EditorTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.capture()
 
+    def test_transient_second_contents_group_cannot_hide_a_selected_twin(self):
+        self.ax.nodes["arrange"].append("more_tracks")
+        self.ax.nodes.update(more_tracks=["other_lane"], other_lane=["twin"])
+        original = self.ax.value
+
+        def read(item, key):
+            result = original(item, key)
+            if item == "more_tracks":
+                if key == "AXRole":
+                    result["value"] = "AXGroup"
+                if key == "AXDescription":
+                    if self.ax.reads[item, key] % 2 == 0:
+                        return {"status": -25212, "value": None}
+                    result["value"] = "트랙 콘텐츠"
+            if item == "other_lane":
+                if key == "AXRole":
+                    result["value"] = "AXLayoutArea"
+                if key == "AXDescription":
+                    result["value"] = "track-one"
+            return result
+
+        self.ax.value = read
+        with self.assertRaisesRegex(RuntimeError, "track contents, found 2"):
+            self.capture()
+        self.assertEqual(self.ax.reads["more_tracks", "AXDescription"], 1)
+
     def test_unstable_lane_must_not_hide_a_selected_twin(self):
         for lane in ("lane", "detail"):
             with self.subTest(lane=lane):

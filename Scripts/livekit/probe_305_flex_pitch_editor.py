@@ -117,8 +117,14 @@ def observe(ax, project, region_name):
         arrange, editor = check_windows()
         tracks = census(arrange, arrange=True)
         tree = census(editor)
-        rail = only((n for n in tracks.values() if n.role == "AXGroup"
-                     and matches(value(n.item, "AXDescription"), "trackHeadersDescription")), "Arrange rail")
+        # Classify the same reading for both purposes. An intervening
+        # noValue must not erase a competing contents group or rail.
+        groups = [(path, node, value(node.item, "AXDescription"))
+                  for path, node in tracks.items() if node.role == "AXGroup"]
+        rail = only((node for _, node, title in groups if matches(title, "trackHeadersDescription")),
+                    "Arrange rail")
+        contents = only((path for path, _, title in groups if matches(title, "trackContentExplicit")),
+                        "track contents")
         headers = rail.children
         require(headers and len(headers) == 4 and all(role(h) == "AXLayoutItem" for h in headers),
                 "Unexpected fixture")
@@ -127,8 +133,6 @@ def observe(ax, project, region_name):
         labels = [value(h, "AXDescription") for h in headers]
         label = labels[0]
         require(label and labels.count(label) == 1, "Ambiguous track")
-        contents = only((path for path, n in tracks.items() if n.role == "AXGroup"
-                         and matches(value(n.item, "AXDescription"), "trackContentExplicit")), "track contents")
 
         def region(entries, scope=None):
             candidates = []
@@ -169,7 +173,7 @@ def observe(ax, project, region_name):
         require(clip.children is not None, "Unreadable editor region children")
         current = check_windows()
         require(ax.same(arrange, current[0]) and ax.same(editor, current[1]), "Context changed")
-        context = [arrange, editor, selected[0], source.item, clip.item, mode, show]
+        context = [arrange, editor, rail.item, tracks[contents].item, selected[0], source.item, clip.item, mode, show]
         readings = (label, source_position, path, show_value, mode_value)
         return context, readings, tree
 
