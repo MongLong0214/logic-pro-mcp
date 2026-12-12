@@ -90,12 +90,15 @@ enum SessionOrganizePlanner {
         guard let first = number.first, (49...57).contains(first),
               number.allSatisfy({ (48...57).contains($0) }) else { return nil }
         let kind = String(label[..<space])
-        if AXLocalePolicy.trackTypeAudio.matches(kind, mode: .exactStrict) { return .audio }
+        // A padded kind ("Aux  1", " Aux 1") is not the fixed label; the label sets compare trimmed.
+        guard !kind.isEmpty, kind.trimmingCharacters(in: .whitespacesAndNewlines).utf8.elementsEqual(kind.utf8)
+        else { return nil }
+        if AXLocalePolicy.trackTypeAudio.matches(kind) { return .audio }
         if kind == "Inst" || kind == "Software Instrument" { return .softwareInstrument }
-        if AXLocalePolicy.trackTypeDrummer.matches(kind, mode: .exactStrict) { return .drummer }
-        if AXLocalePolicy.trackTypeAux.matches(kind, mode: .exactStrict) { return .aux }
-        if AXLocalePolicy.trackTypeBus.matches(kind, mode: .exactStrict) { return .bus }
-        if AXLocalePolicy.trackTypeMaster.matches(kind, mode: .exactStrict) { return .master }
+        if AXLocalePolicy.trackTypeDrummer.matches(kind) { return .drummer }
+        if AXLocalePolicy.trackTypeAux.matches(kind) { return .aux }
+        if AXLocalePolicy.trackTypeBus.matches(kind) { return .bus }
+        if AXLocalePolicy.trackTypeMaster.matches(kind) { return .master }
         return nil
     }
 

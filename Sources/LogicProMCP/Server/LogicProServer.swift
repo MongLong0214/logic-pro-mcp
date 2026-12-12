@@ -1072,8 +1072,11 @@ actor LogicProServer {
         let selectedRegionEventRead = tool == "logic_midi"
             && command == "read_selected_region_events"
         let mutatingCommand = isMutatingCommand(tool: tool, command: command)
+        // #1688: organize resolves live track bindings, which an inspection's temporary
+        // exposure would retire, so it waits for Logic the same way.
         let ownedObservationRead = freshPopulationRead
             || selectedRegionEventRead
+            || (tool == "logic_project" && command == "organize_plan")
             || (tool == "logic_mixer" && ["get_output_verified", "get_input_bus_verified",
                 "get_send_destination_verified", "get_send_bypass_verified"].contains(command))
         // #1692: a held note or chord is cancelled with its request, so its cleanup sends the

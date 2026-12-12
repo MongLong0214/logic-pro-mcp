@@ -135,6 +135,12 @@ struct AXMixerTypeLabelBinding: @unchecked Sendable {
 }
 
 extension AXLogicProElements {
+    /// The AX description of the strip's Type and Number Label, observed on Logic 12.3 (EN).
+    /// Like the pan knob's `knob readout`, it is Logic's own element description, not a
+    /// displayed string. A strip whose label is described otherwise (an unmeasured locale or
+    /// version) yields no type evidence rather than a guess.
+    static let typeNumberLabelDescription = "label"
+
     /// Direct static Type and Number Label observed on Logic 12.3 (EN).
     /// The editable Name field and Inspector slot Help are deliberately unrelated.
     static func typeNumberLabel(in strip: AXUIElement,
@@ -147,18 +153,20 @@ extension AXLogicProElements {
         }
         func candidate() -> AXUIElement? {
             guard case .success(let children) = AXHelpers.childrenResult(strip, runtime: runtime) else { return nil }
-            var labels: [AXUIElement] = []
+            var labels: [(control: AXUIElement, description: String)] = []
             for child in children {
                 guard let role = string(child, kAXRoleAttribute as String) else { return nil }
                 if role == kAXStaticTextRole as String {
-                    guard let description = string(child, kAXDescriptionAttribute as String),
-                          !description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-                    // The observed fixed label is the sole direct static-text child.
+                    guard let description = string(child, kAXDescriptionAttribute as String) else { return nil }
                     // A second static text is ambiguous regardless of its description.
-                    labels.append(child)
+                    labels.append((child, description))
                 }
             }
-            return labels.count == 1 ? labels.first : nil
+            // #1688: being the only static text is not identity. A readout carrying a
+            // type-shaped value would otherwise turn a protected strip into an audio one.
+            guard labels.count == 1,
+                  labels[0].description.utf8.elementsEqual(typeNumberLabelDescription.utf8) else { return nil }
+            return labels[0].control
         }
         func parentMatches(_ control: AXUIElement) -> Bool {
             guard let parent: AXUIElement = AXHelpers.getAttribute(control,

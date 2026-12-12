@@ -151,19 +151,43 @@ struct Issue1688OrganizePlanTests {
         #expect(SessionOrganizePlanner.classify(name: "808 Bass", type: .audio).group == .bass)
     }
 
-    @Test(arguments: [true, false])
-    func registeredInspectionNeedsIndependentTrackTypeEvidence(withLabels: Bool) async throws {
+    /// The native strip label is a static text whose AX description is `label`. A lookalike is
+    /// the strip's only static text, carrying a type-shaped value under another description.
+    private static func addStripText(_ f: Issue965HeldSelectionAssociationTests.Fixture, strip index: Int,
+                                     id: Int, description: String, value: String, first: Bool = false) {
+        let label = f.builder.element(id)
+        f.builder.setRole(label, kAXStaticTextRole as String)
+        f.builder.setAttribute(label, kAXDescriptionAttribute as String, description)
+        f.builder.setAttribute(label, kAXValueAttribute as String, value)
+        f.builder.setChildren(label, [])
+        let strip = f.strips[index], children = f.builder.makeAXRuntime().children(strip)
+        f.builder.setChildren(strip, first ? [label] + children : children + [label])
+    }
+
+    private static func organize(_ snapshot: String, overrides: [Value], cache: StateCache,
+                                 registry: TargetRegistry) async throws -> [String: Any] {
+        let result = await FeatureFlags.withAdr002TargetRefForTests(true) {
+            await ProjectDispatcher.handle(command: "organize_plan",
+                params: ["snapshot_id": .string(snapshot), "overrides": .array(overrides)],
+                router: ChannelRouter(), cache: cache, targetRegistry: registry)
+        }
+        return try #require(sharedJSONObject(sharedToolText(result)))
+    }
+
+    /// ORG-01: a track type comes only from a positively identified type control. The header
+    /// for strip 0 is protected (Aux); its lookalike must not make the `Kick` override executable.
+    @Test(arguments: ["genuine", "none", "lookalike_last", "lookalike_first"])
+    func registeredInspectionNeedsIndependentTrackTypeEvidence(labels: String) async throws {
         let f = try Issue965HeldSelectionAssociationTests.Fixture()
         let cache = StateCache(), registry = TargetRegistry()
-        if withLabels {
+        if labels != "none" {
             // The two headers have the same name and the strips are in the opposite order.
-            for (index, value) in ["Aux 1", "Drummer 2"].enumerated() {
-                let label = f.builder.element(1_965_980 + index)
-                f.builder.setRole(label, kAXStaticTextRole as String)
-                f.builder.setAttribute(label, kAXDescriptionAttribute as String, "Type and Number Label")
-                f.builder.setAttribute(label, kAXValueAttribute as String, value)
-                let strip = f.strips[index]
-                f.builder.setChildren(strip, f.builder.makeAXRuntime().children(strip) + [label])
+            Self.addStripText(f, strip: 1, id: 1_965_981, description: "label", value: "Drummer 2")
+            if labels == "genuine" {
+                Self.addStripText(f, strip: 0, id: 1_965_980, description: "label", value: "Aux 1")
+            } else {
+                Self.addStripText(f, strip: 0, id: 1_965_980, description: "readout", value: "Audio 1",
+                                  first: labels == "lookalike_first")
             }
         }
         let report = try await Issue965HeldSelectionAssociationTests().inspect(f, cache: cache, registry: registry,
@@ -175,24 +199,20 @@ struct Issue1688OrganizePlanTests {
         let overrides: [Value] = refs.map { .object(["target_ref": .string($0), "name": .string("Kick")]) }
         let writes = f.selections
         func organize() async throws -> [String: Any] {
-            let result = await FeatureFlags.withAdr002TargetRefForTests(true) {
-                await ProjectDispatcher.handle(command: "organize_plan",
-                    params: ["snapshot_id": .string(snapshot), "overrides": .array(overrides)],
-                    router: ChannelRouter(), cache: cache, targetRegistry: registry)
-            }
-            return try #require(sharedJSONObject(sharedToolText(result)))
+            try await Self.organize(snapshot, overrides: overrides, cache: cache, registry: registry)
         }
         let plan = try await organize()
         let steps = try #require(plan["steps"] as? [[String: Any]])
         let renames = steps.filter { $0["kind"] as? String == "rename" }
-        #expect(renames.compactMap { $0["target_ref"] as? String } == (withLabels ? [refs[0]] : []))
-        if withLabels {
+        #expect(renames.compactMap { $0["target_ref"] as? String } == (labels == "none" ? [] : [refs[0]]))
+        if labels != "none" {
             let executable = try #require(renames.first?["executable"] as? Bool)
             #expect(executable)
             let tracks = try #require(plan["tracks"] as? [[String: Any]])
             #expect(tracks.first?["signal"] as? String == "track_type")
             #expect(tracks.first?["group"] as? String == "drums")
-            #expect(tracks.last?["excluded"] as? String == "aux_or_bus_preserved")
+            #expect(tracks.last?["excluded"] as? String
+                == (labels == "genuine" ? "aux_or_bus_preserved" : "track_type_unverified"))
         }
         #expect(plan["track_coverage"] as? String == "partial")
         let reasons = plan["track_coverage_reasons"] as? [String] ?? []
@@ -203,6 +223,90 @@ struct Issue1688OrganizePlanTests {
         #expect(stale["error"] as? String == "stale_snapshot")
         #expect(stale["steps"] == nil)
         #expect(f.selections == writes)
+    }
+
+    private static func labelledInspection(navigation: Bool = true) async throws
+        -> (f: Issue965HeldSelectionAssociationTests.Fixture, cache: StateCache, registry: TargetRegistry,
+            snapshot: String, refs: [String]) {
+        let f = try Issue965HeldSelectionAssociationTests.Fixture()
+        let cache = StateCache(), registry = TargetRegistry()
+        addStripText(f, strip: 0, id: 1_965_980, description: "label", value: "Audio 1")
+        addStripText(f, strip: 1, id: 1_965_981, description: "label", value: "Drummer 2")
+        let report = try await Issue965HeldSelectionAssociationTests().inspect(f, navigation: navigation, cache: cache,
+            registry: registry, domains: ["tracks", "strips", "associations"])
+        let snapshot = try #require(report["snapshot_id"] as? String)
+        let rows = try #require((report["tracks"] as? [String: Any])?["rows"] as? [[String: Any]])
+        return (f, cache, registry, snapshot, rows.compactMap { $0["track_ref"] as? String })
+    }
+
+    /// REG-01: type evidence needs an owned association, which needs navigation. A
+    /// navigation-free inspection is refused with that requirement instead of a plan that
+    /// can only exclude every track, and the listing states the same requirement.
+    @Test func navigationFreeInspectionIsRefusedWithItsRequirement() async throws {
+        let s = try await Self.labelledInspection(navigation: false)
+        let plan = try await Self.organize(s.snapshot, overrides: [], cache: s.cache, registry: s.registry)
+        #expect(plan["state"] as? String == "C")
+        #expect(plan["error"] as? String == "invalid_params")
+        let hint = try #require(plan["hint"] as? String)
+        #expect(hint.contains("allow_ui_navigation true"))
+        #expect(plan["steps"] == nil && plan["tracks"] == nil)
+        let wrote = try #require(plan["write_attempted"] as? Bool)
+        #expect(!wrote)
+        let description = ProjectDispatcher.tool.description ?? ""
+        let organizeDocs = try #require(description.range(of: "organize_plan -> {")).upperBound
+        #expect(description[organizeDocs...].contains("allow_ui_navigation: true"))
+    }
+
+    /// REG-02 negative control: the same population in another order is a genuine reorder.
+    @Test func aLiveReorderOfEligibleTracksRefusesThePlan() async throws {
+        let s = try await Self.labelledInspection()
+        let current = try await Self.organize(s.snapshot, overrides: [], cache: s.cache, registry: s.registry)
+        #expect(current["error"] == nil)
+        let tracks = try #require(current["tracks"] as? [[String: Any]])
+        #expect(tracks.count == 2 && tracks.allSatisfy { $0["excluded"] == nil })
+        s.f.builder.setChildren(s.f.rail, Array(s.f.headers.reversed()))
+        let reordered = try await Self.organize(s.snapshot, overrides: [], cache: s.cache, registry: s.registry)
+        #expect(reordered["error"] as? String == "stale_snapshot")
+        #expect(reordered["steps"] == nil)
+    }
+
+    /// REG-03: organize reads live bindings, so it takes the same observation gate. While
+    /// another inspection owns Logic with a temporarily exposed row, organize does not read;
+    /// once that inspection has restored the rail, the binding it would have retired is intact.
+    @Test func organizeWaitsForAConcurrentInspectionsExposure() async throws {
+        let s = try await Self.labelledInspection()
+        let ref = try #require(s.refs.first)
+        let params: [String: Value] = ["snapshot_id": .string(s.snapshot),
+            "overrides": .array([.object(["target_ref": .string(ref), "name": .string("Kick")])])]
+        let gate = LogicMutationGate()
+        func organize() async throws -> [String: Any] {
+            let result = await LogicProServer.runWithDeadline(tool: "logic_project", command: "organize_plan",
+                commandParams: params, mutationGate: gate) {
+                await FeatureFlags.withAdr002TargetRefForTests(true) {
+                    await ProjectDispatcher.handle(command: "organize_plan", params: params,
+                        router: ChannelRouter(), cache: s.cache, targetRegistry: s.registry)
+                }
+            }
+            return try #require(sharedJSONObject(sharedToolText(result)))
+        }
+        let hidden = s.f.builder.element(1_965_990)
+        s.f.builder.setRole(hidden, kAXLayoutItemRole as String)
+        s.f.builder.setAttribute(hidden, kAXTitleAttribute as String, "Hidden")
+        s.f.builder.setAttribute(hidden, kAXSelectedAttribute as String, false)
+        s.f.builder.setChildren(hidden, [])
+        let inspection = try #require(gate.tryAcquire(operation: "logic_project.inspect_session"))
+        s.f.builder.setChildren(s.f.rail, [s.f.headers[0], hidden, s.f.headers[1]])
+        let during = try await organize()
+        #expect(during["error"] as? String == "mutating_operation_in_progress")
+        #expect(gate.stillOwns(inspection))
+        s.f.builder.setChildren(s.f.rail, s.f.headers)
+        gate.release(inspection)
+        let after = try await organize()
+        #expect(after["error"] == nil)
+        let renames = (after["steps"] as? [[String: Any]] ?? []).filter { $0["kind"] as? String == "rename" }
+        #expect(renames.compactMap { $0["target_ref"] as? String } == [ref])
+        let executable = try #require(renames.first?["executable"] as? Bool)
+        #expect(executable)
     }
 
     @Test("a rename the writer would refuse is not executable")
