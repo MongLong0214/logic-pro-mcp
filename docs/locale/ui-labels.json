@@ -4775,7 +4775,7 @@
     "音訊": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-TW", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "音訊", "record": "2026-12-12-zh-TW-arrange-menus-census", "record_sha256": "8f680612c9b9a05e55a10a34e3b810c774be0bfc70911f11b51f71e288bb4706", "role": "AXMenuItem"}
    },
    "roles": ["AXMenuItem"],
-   "match": "exact",
+   "match": "exact_strict",
    "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "measured", "es-ES": "measured", "fr-FR": "measured", "it-IT": "measured", "pt-BR": "measured", "zh-CN": "measured", "zh-TW": "measured"},
    "coverage_records": {"en-US": "2026-12-12-en-US-arrange-menus-census", "de-DE": "2026-12-12-de-DE-arrange-menus-census", "es-ES": "2026-12-12-es-ES-arrange-menus-census", "fr-FR": "2026-12-12-fr-FR-arrange-menus-census", "it-IT": "2026-12-12-it-IT-arrange-menus-census"},
    "coverage_roles": {"en-US": "AXMenuItem", "de-DE": "AXMenuItem", "es-ES": "AXMenuItem", "fr-FR": "AXMenuItem", "it-IT": "AXMenuItem"},
@@ -4794,7 +4794,7 @@
     "辅助": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-CN", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "辅助", "record": "2026-12-12-zh-CN-arrange-menus-census", "record_sha256": "742935468162c6a410e407ae202462c9dc8a8361376de08e3d3441964e992016", "role": "AXMenuItem"}
    },
    "roles": ["AXMenuItem"],
-   "match": "exact",
+   "match": "exact_strict",
    "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "measured", "es-ES": "measured", "fr-FR": "measured", "it-IT": "measured", "pt-BR": "measured", "zh-CN": "measured", "zh-TW": "measured"},
    "coverage_records": {"en-US": "2026-12-12-en-US-arrange-menus-census", "ko-KR": "2026-12-12-ko-KR-arrange-menus-census", "ja-JP": "2026-12-12-ja-JP-arrange-menus-census", "de-DE": "2026-12-12-de-DE-arrange-menus-census", "es-ES": "2026-12-12-es-ES-arrange-menus-census", "it-IT": "2026-12-12-it-IT-arrange-menus-census", "pt-BR": "2026-12-12-pt-BR-arrange-menus-census", "zh-TW": "2026-12-12-zh-TW-arrange-menus-census"},
    "coverage_roles": {"en-US": "AXMenuItem", "ko-KR": "AXMenuItem", "ja-JP": "AXMenuItem", "de-DE": "AXMenuItem", "es-ES": "AXMenuItem", "it-IT": "AXMenuItem", "pt-BR": "AXMenuItem", "zh-TW": "AXMenuItem"},
@@ -4814,7 +4814,7 @@
     "匯流排": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-TW", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "匯流排", "record": "2026-12-12-zh-TW-mixer-channel_strips-census", "record_sha256": "82fdfde206708dfed28274e15508e8fb3ae8ad403c3c39f22f56abb602f740c1", "role": "AXCheckBox"}
    },
    "roles": ["AXCheckBox"],
-   "match": "exact",
+   "match": "exact_strict",
    "coverage": {"en-US": "derived", "ko-KR": "measured", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "measured", "zh-TW": "measured"},
    "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:bus", "ja-JP": "quickhelp:ja:ships_up_to_case:バス", "de-DE": "quickhelp:de:ships_up_to_case:bus", "es-ES": "quickhelp:es:ships_up_to_case:bus", "fr-FR": "strings:fr:ships_up_to_case:bus", "it-IT": "strings:it:ships_up_to_case:bus", "pt-BR": "strings:pt:ships_up_to_case:bus"},
    "coverage_currency": {"ko-KR": "current", "zh-CN": "current", "zh-TW": "current"}
@@ -4827,7 +4827,7 @@
     "鼓手": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-CN", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "鼓手", "record": "2026-12-12-zh-CN-arrange-track_creation-navigated-census", "record_sha256": "9068289df5894fedd0dee74c35d65b218368a22e7a92ee6b79c6b4e76287f867", "role": "AXRadioButton"}
    },
    "roles": ["AXRadioButton"],
-   "match": "exact",
+   "match": "exact_strict",
    "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "measured", "es-ES": "measured", "fr-FR": "measured", "it-IT": "measured", "pt-BR": "measured", "zh-CN": "measured", "zh-TW": "derived"},
    "coverage_records": {"en-US": "2026-12-12-en-US-arrange-track_creation-navigated-census", "ko-KR": "2026-12-12-ko-KR-arrange-track_creation-navigated-census", "ja-JP": "2026-12-12-ja-JP-arrange-track_creation-navigated-census", "de-DE": "2026-12-12-de-DE-arrange-track_creation-navigated-census", "es-ES": "2026-12-12-es-ES-arrange-track_creation-navigated-census", "fr-FR": "2026-12-12-fr-FR-arrange-track_creation-navigated-census", "it-IT": "2026-12-12-it-IT-arrange-track_creation-navigated-census", "pt-BR": "2026-12-12-pt-BR-arrange-track_creation-navigated-census"},
    "coverage_roles": {"en-US": "AXRadioButton", "ko-KR": "AXRadioButton", "ja-JP": "AXRadioButton", "de-DE": "AXRadioButton", "es-ES": "AXRadioButton", "fr-FR": "AXRadioButton", "it-IT": "AXRadioButton", "pt-BR": "AXRadioButton"},
@@ -4891,7 +4891,7 @@
     "stereo out": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "en-US", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Stereo Out", "record": "2026-12-12-en-US-mixer-channel_strips-census", "record_sha256": "653ed0ac7fd232a648b8bf32bb6988f3a97fdf5293f963df6c2b2a6a807eaee3", "role": "AXButton"}
    },
    "roles": ["AXButton", "AXLayoutItem", "AXTextField"],
-   "match": "exact",
+   "match": "exact_strict",
    "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "measured", "es-ES": "measured", "fr-FR": "measured", "it-IT": "measured", "pt-BR": "measured", "zh-CN": "measured", "zh-TW": "measured"},
    "coverage_records": {"ko-KR": "2026-12-12-ko-KR-mixer-channel_strips-census", "ja-JP": "2026-12-12-ja-JP-mixer-channel_strips-census", "de-DE": "2026-12-12-de-DE-mixer-channel_strips-census", "es-ES": "2026-12-12-es-ES-mixer-channel_strips-census", "fr-FR": "2026-12-12-fr-FR-mixer-channel_strips-census", "it-IT": "2026-12-12-it-IT-mixer-channel_strips-census", "pt-BR": "2026-12-12-pt-BR-mixer-channel_strips-census", "zh-CN": "2026-12-12-zh-CN-mixer-channel_strips-census", "zh-TW": "2026-12-12-zh-TW-mixer-channel_strips-census"},
    "coverage_roles": {"ko-KR": "AXLayoutItem", "ja-JP": "AXLayoutItem", "de-DE": "AXLayoutItem", "es-ES": "AXLayoutItem", "fr-FR": "AXLayoutItem", "it-IT": "AXLayoutItem", "pt-BR": "AXLayoutItem", "zh-CN": "AXLayoutItem", "zh-TW": "AXLayoutItem"},

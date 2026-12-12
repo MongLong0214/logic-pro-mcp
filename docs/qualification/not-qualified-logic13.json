@@ -429,8 +429,8 @@
     },
     {
       "operation": "project.organize_plan",
-      "reason": "unknown_param_probe_only",
-      "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a retained inspect_session snapshot of a fixture with named tracks to compare the plan against (#1688)"
+      "reason": "semantic_validator_unavailable",
+      "detail": "the response shape supports protocol smoke testing only. The track population, active references and replayed move order need independent verification (#1688)."
     },
     {
       "operation": "project.plan_session_repair",

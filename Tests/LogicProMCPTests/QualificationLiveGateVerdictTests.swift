@@ -248,6 +248,16 @@ struct QualificationLiveGateVerdictTests {
         #expect(evaluation.verdict == .notQualified(.readbackNotIndependent))
     }
 
+    @Test func organizeShapeNeverReceivesIndependentCredit() throws {
+        let id = OperationID.projectOrganizePlan
+        let result = Self.read(id)
+        #expect(result.status == .protocolSmoke)
+        let evaluation = QualificationLiveGateVerdict.evaluate(spec: Self.spec(id), result: result, fixture: nil)
+        #expect(evaluation.verdict == .notQualified(.semanticValidatorUnavailable))
+        let list = try QualificationNotQualifiedListFile.load()
+        #expect(list.entries.first { $0.operation == id.rawValue }?.reason == "semantic_validator_unavailable")
+    }
+
     @Test func protocolSmokeAndValidatorUnavailableNeverCountAsExercised() throws {
         // Every read whose oracle declares an independent-readback deferral can reach protocolSmoke
         // at best. None of them may be EXERCISED, whatever the response says.

@@ -1486,7 +1486,9 @@ enum SemanticOracleTable {
             .valueEquals(key: "execution_mode", expected: .string("dry_run_only")),
             .valueEquals(key: "write_attempted", expected: .bool(false)),
             .typedField(key: "steps", type: .array),
-        ]
+        ],
+        independentReadbackDeferral: QualificationDeferral(code: .semanticValidatorUnavailable,
+            detail: "The plan shape does not independently verify track eligibility, reference validity or move order.")
     )
 
     static let projectInspectSession = OperationOracle(

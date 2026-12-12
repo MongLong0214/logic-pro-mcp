@@ -21,8 +21,8 @@ Listed operations: 131
 | `recipe_disabled` | 3 |
 | `recipe_refused` | 9 |
 | `restore_not_verified` | 1 |
-| `semantic_validator_unavailable` | 9 |
-| `unknown_param_probe_only` | 79 |
+| `semantic_validator_unavailable` | 10 |
+| `unknown_param_probe_only` | 78 |
 | `unsupported_by_contract` | 1 |
 
 ## Operations
@@ -79,6 +79,7 @@ Listed operations: 131
 | `plugins.get_host_parameter_manifest` | `semantic_validator_unavailable` | the oracle declares an independent-readback deferral (best status is protocolSmoke); the manifest rows and identity come from one AX acquisition; needs an occupied catalog insert |
 | `plugins.get_param_verified` | `semantic_validator_unavailable` | the oracle declares an independent-readback deferral (best status is protocolSmoke); needs a readable parameter on a fixture insert; the value must equal the stock default; its track-selection step is the select ladder (selectTrackViaAX, analysis-select/REPORT.md sibling table), which cannot move the selection on Logic 13 (R5/M4-railwrite-S1), so it is blocked with tracks.select |
 | `plugins.plan_parameter_changes` | `semantic_validator_unavailable` | the oracle declares an independent-readback deferral (best status is protocolSmoke); needs a plannable parameter on a fixture insert |
+| `project.organize_plan` | `semantic_validator_unavailable` | the response shape supports protocol smoke testing only. The track population, active references and replayed move order need independent verification (#1688). |
 | `system.dialog_state` | `semantic_validator_unavailable` | the oracle declares an independent-readback deferral (best status is protocolSmoke): the dialog is read once from AX and no logic:// resource publishes the open dialog independently (#1696) |
 | `edit.bounce_in_place` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a fixture region + recipe; writes an audio file and opens a Bounce-in-Place dialog (modal) |
 | `edit.copy` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a selected fixture region and a later paste as the only observable of the clipboard (recipe, DESIGN 6a) |
@@ -139,7 +140,6 @@ Listed operations: 131
 | `project.launch` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs Logic quit first (owner decision, DESIGN 9) |
 | `project.new` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; first live call belongs to the fixture builder (DESIGN 3 F1); needs a host window census |
 | `project.open` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a fixture project file and a host window census (DESIGN 6a) |
-| `project.organize_plan` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a retained inspect_session snapshot of a fixture with named tracks to compare the plan against (#1688) |
 | `project.quit` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs Logic quit, which the standing rules forbid during the gate (owner decision, DESIGN 9) |
 | `project.save` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a saved fixture project and a host mtime readback (DESIGN 6a) |
 | `project.save_as` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs the fixture builder (DESIGN 3 F2) and a host filesystem readback |

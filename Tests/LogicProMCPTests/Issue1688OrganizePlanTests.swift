@@ -1,3 +1,4 @@
+@preconcurrency import ApplicationServices
 import Foundation
 import Testing
 import MCP
@@ -112,7 +113,96 @@ struct Issue1688OrganizePlanTests {
             let steps = plan["steps"] as? [[String: Any]] ?? []
             #expect(!steps.contains { $0["kind"] as? String == "move" })
             #expect(plan["moves_withheld"] is String)
+            let actual = replay(["trk_0", "trk_1"], steps)
+            #expect(plan["planned_order"] as? [String] == actual)
         }
+    }
+
+    @Test func overridesCannotGrantEligibility() throws {
+        let inputs = [input(0, "Vox_FX", .unknown), input(1, "Bass", .audio, stack: nil),
+                      input(2, "Solo", .master), input(3, "Chorus", .bus), input(4, "Lead", .aux)]
+        let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: nil, inputs: inputs,
+            overrides: inputs.indices.map { .init(targetRef: "trk_\($0)", group: .drums, name: "Kick") })
+        let steps = try #require(plan["steps"] as? [[String: Any]])
+        #expect(steps.isEmpty)
+        #expect(plan["organizable_count"] as? Int == 0)
+    }
+
+    @Test func renameUsesTheWritersByteEquality() throws {
+        let a = "\u{00E9}", b = "e\u{0301}"
+        for (before, after) in [(a, b), (b, a), (a, a)] {
+            let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: nil, inputs: [input(0, before)],
+                overrides: [.init(targetRef: "trk_0", group: nil, name: after)])
+            let steps = try #require(plan["steps"] as? [[String: Any]])
+            let renames = steps.filter { $0["kind"] as? String == "rename" }
+            if before.utf8.elementsEqual(after.utf8) { #expect(renames.isEmpty) }
+            else {
+                let target = renames.first?["to"] as? String ?? ""
+                #expect(Array(target.utf8) == Array(after.utf8))
+            }
+        }
+    }
+
+    @Test func defaultTrackNumbersAreNotKeywords() {
+        for name in ["Audio 808", "Inst 808", "Audio 42", "Inst 42"] {
+            #expect(SessionOrganizePlanner.classify(name: name, type: .audio).group == .other)
+            #expect(SessionOrganizePlanner.classify(name: name, type: .drummer).group == .drums)
+        }
+        #expect(SessionOrganizePlanner.classify(name: "808 Bass", type: .audio).group == .bass)
+    }
+
+    @Test(arguments: [true, false])
+    func registeredInspectionNeedsIndependentTrackTypeEvidence(withLabels: Bool) async throws {
+        let f = try Issue965HeldSelectionAssociationTests.Fixture()
+        let cache = StateCache(), registry = TargetRegistry()
+        if withLabels {
+            // The two headers have the same name and the strips are in the opposite order.
+            for (index, value) in ["Aux 1", "Drummer 2"].enumerated() {
+                let label = f.builder.element(1_965_980 + index)
+                f.builder.setRole(label, kAXStaticTextRole as String)
+                f.builder.setAttribute(label, kAXDescriptionAttribute as String, "Type and Number Label")
+                f.builder.setAttribute(label, kAXValueAttribute as String, value)
+                let strip = f.strips[index]
+                f.builder.setChildren(strip, f.builder.makeAXRuntime().children(strip) + [label])
+            }
+        }
+        let report = try await Issue965HeldSelectionAssociationTests().inspect(f, cache: cache, registry: registry,
+            domains: ["tracks", "strips", "associations"])
+        let snapshot = try #require(report["snapshot_id"] as? String)
+        let rows = try #require((report["tracks"] as? [String: Any])?["rows"] as? [[String: Any]])
+        let refs = rows.compactMap { $0["track_ref"] as? String }
+        try #require(refs.count == 2)
+        let overrides: [Value] = refs.map { .object(["target_ref": .string($0), "name": .string("Kick")]) }
+        let writes = f.selections
+        func organize() async throws -> [String: Any] {
+            let result = await FeatureFlags.withAdr002TargetRefForTests(true) {
+                await ProjectDispatcher.handle(command: "organize_plan",
+                    params: ["snapshot_id": .string(snapshot), "overrides": .array(overrides)],
+                    router: ChannelRouter(), cache: cache, targetRegistry: registry)
+            }
+            return try #require(sharedJSONObject(sharedToolText(result)))
+        }
+        let plan = try await organize()
+        let steps = try #require(plan["steps"] as? [[String: Any]])
+        let renames = steps.filter { $0["kind"] as? String == "rename" }
+        #expect(renames.compactMap { $0["target_ref"] as? String } == (withLabels ? [refs[0]] : []))
+        if withLabels {
+            let executable = try #require(renames.first?["executable"] as? Bool)
+            #expect(executable)
+            let tracks = try #require(plan["tracks"] as? [[String: Any]])
+            #expect(tracks.first?["signal"] as? String == "track_type")
+            #expect(tracks.first?["group"] as? String == "drums")
+            #expect(tracks.last?["excluded"] as? String == "aux_or_bus_preserved")
+        }
+        #expect(plan["track_coverage"] as? String == "partial")
+        let reasons = plan["track_coverage_reasons"] as? [String] ?? []
+        #expect(!reasons.isEmpty)
+        #expect(plan["moves_withheld"] is String)
+        await registry.bumpTopologyGeneration()
+        let stale = try await organize()
+        #expect(stale["error"] as? String == "stale_snapshot")
+        #expect(stale["steps"] == nil)
+        #expect(f.selections == writes)
     }
 
     @Test("a rename the writer would refuse is not executable")

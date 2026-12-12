@@ -82,8 +82,43 @@ enum SessionOrganizePlanner {
         let signal: Signal
     }
 
+    /// An exact fixed type-and-number label can identify a strip kind. The same
+    /// words in a user-editable name only tell us to ignore a default track number.
+    private static func numberedKind(_ label: String) -> TrackType? {
+        guard let space = label.lastIndex(of: " ") else { return nil }
+        let number = label[label.index(after: space)...].utf8
+        guard let first = number.first, (49...57).contains(first),
+              number.allSatisfy({ (48...57).contains($0) }) else { return nil }
+        let kind = String(label[..<space])
+        if AXLocalePolicy.trackTypeAudio.matches(kind, mode: .exactStrict) { return .audio }
+        if kind == "Inst" || kind == "Software Instrument" { return .softwareInstrument }
+        if AXLocalePolicy.trackTypeDrummer.matches(kind, mode: .exactStrict) { return .drummer }
+        if AXLocalePolicy.trackTypeAux.matches(kind, mode: .exactStrict) { return .aux }
+        if AXLocalePolicy.trackTypeBus.matches(kind, mode: .exactStrict) { return .bus }
+        if AXLocalePolicy.trackTypeMaster.matches(kind, mode: .exactStrict) { return .master }
+        return nil
+    }
+
+    /// Fresh header reads avoid focus-moving Help. Only accept the fixed label of
+    /// a uniquely associated physical strip in this same inspection. Never join
+    /// the two populations by ordinal, display name or editable strip name.
+    static func observedType(_ row: SessionPopulationObservation.TrackRow,
+                             in report: SessionPopulationObservation.Report) -> TrackType {
+        let header = TrackType(rawValue: row.type) ?? .unknown
+        guard let reference = row.trackRef, let pairs = report.associations.rows,
+              let pair = pairs.first(where: { $0.trackRef == reference }),
+              pairs.filter({ $0.mixerStripRef == pair.mixerStripRef }).count == 1 else { return header }
+        let strips = report.strips.rows.filter { $0.mixerStripRef == pair.mixerStripRef }
+        guard strips.count == 1, let label = strips.first?.observedTypeLabel else { return header }
+        guard let kind = numberedKind(label.label), header == .unknown || kind == header else { return .unknown }
+        return kind
+    }
+
     static func classify(name: String, type: TrackType) -> Classification {
         if type == .drummer { return .init(group: .drums, signal: .trackType) }
+        if numberedKind(name.trimmingCharacters(in: .whitespacesAndNewlines)) != nil {
+            return .init(group: .other, signal: .none)
+        }
         let lowered = name.lowercased()
         let tokens = Set(lowered.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init))
         // A token such as "kick2" still names a kick: compare with trailing digits removed too.
@@ -118,15 +153,18 @@ enum SessionOrganizePlanner {
         switch input.type {
         case .master: return "master_or_output_preserved"
         case .aux, .bus: return "aux_or_bus_preserved"
-        default: break
+        case .unknown: return "track_type_unverified"
+        case .audio, .softwareInstrument, .drummer, .externalMIDI: break
         }
-        if input.isStackHeader == true { return "stack_header_preserved" }
+        guard let stack = input.isStackHeader else { return "stack_state_unreadable" }
+        if stack { return "stack_header_preserved" }
         if input.targetRef == nil { return "no_target_ref" }
         return nil
     }
 
     static func plan(
-        snapshotID: String, projectRef: String?, inputs: [Input], overrides: [Override]
+        snapshotID: String, projectRef: String?, inputs: [Input], overrides: [Override],
+        coverage: SessionPopulationObservation.Coverage = .complete, coverageReasons: [String] = []
     ) -> [String: Any] {
         let overrideByRef = Dictionary(overrides.map { ($0.targetRef, $0) }, uniquingKeysWith: { first, _ in first })
         var trackRows: [[String: Any]] = []
@@ -153,7 +191,7 @@ enum SessionOrganizePlanner {
                 "signal": classification.signal.rawValue,
             ])
             let newName = override?.name ?? cleanName(input.name)
-            if !newName.isEmpty, newName != input.name {
+            if !newName.isEmpty, !newName.utf8.elementsEqual(input.name.utf8) {
                 var step: [String: Any] = [
                     "kind": "rename", "target_ref": ref, "from": input.name, "to": newName,
                     "via": "logic_tracks rename {target_ref, name}",
@@ -183,7 +221,9 @@ enum SessionOrganizePlanner {
         // stack state is unread gets no moves: stack membership cannot be shown preserved.
         let order = Group.allCases
         var moveWithheld: String?
-        if inputs.contains(where: { $0.isStackHeader != false }) {
+        if coverage != .complete {
+            moveWithheld = "incomplete_track_population"
+        } else if inputs.contains(where: { $0.isStackHeader != false }) {
             moveWithheld = "stack_present_or_unread: moves are withheld so existing stack membership is preserved"
         }
         let fixed = Set(organizable.indices.filter { organizable[$0].group == .other })
@@ -197,8 +237,8 @@ enum SessionOrganizePlanner {
         for position in organizable.indices {
             target.append(fixed.contains(position) ? position : next.next()!)
         }
+        var current = Array(organizable.indices)
         if moveWithheld == nil {
-            var current = Array(organizable.indices)
             for (to, wanted) in target.enumerated() {
                 guard let from = current.firstIndex(of: wanted), from != to else { continue }
                 current.insert(current.remove(at: from), at: to)
@@ -219,7 +259,9 @@ enum SessionOrganizePlanner {
             "project_ref": projectRef ?? NSNull(),
             "group_order": order.map(\.rawValue),
             "moves_withheld": moveWithheld ?? NSNull(),
-            "planned_order": target.map { organizable[$0].input.targetRef! },
+            "track_coverage": coverage.rawValue,
+            "track_coverage_reasons": coverageReasons,
+            "planned_order": current.map { organizable[$0].input.targetRef! },
             "organizable_count": total,
             "unclassified_count": total - classifiedCount,
             "unclassified_ratio": total == 0 ? 0.0 : Double(total - classifiedCount) / Double(total),

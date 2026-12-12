@@ -683,16 +683,59 @@ struct ProjectDispatcher: OperationTraceDispatching {
                     extras: ["write_attempted": false])
             }
             let capture = inspection.capture
-            let inputs = capture.tracks.map { track in
-                SessionOrganizePlanner.Input(
-                    trackIndex: track.id, name: track.name, type: track.type,
-                    isStackHeader: track.isStackHeader,
-                    targetRef: capture.issued?.byTrackIndex[track.id]?.rawValue)
+            let report = SessionPopulationObservation.build(request: inspection.request, capture: capture)
+            let tracks = report.tracks
+            let reasons = tracks.reasons.map(\.rawValue)
+            guard tracks.coverage == .complete || tracks.coverage == .partial,
+                  !tracks.rows.isEmpty, capture.freshPopulation?.stable == true,
+                  SessionPopulationObservation.trackRowReadbackReasons(capture: capture).isEmpty else {
+                return toolStateCResult(.staleSnapshot,
+                    hint: "A current, readable track population is required. Run inspect_session again.",
+                    extras: ["write_attempted": false, "track_coverage": tracks.coverage.rawValue,
+                             "track_coverage_reasons": reasons])
             }
             var projectRef: String?
             if case .issued(let ref)? = capture.projectIssuance { projectRef = ref.rawValue }
+            func current() async -> Bool {
+                guard !Task.isCancelled, await cache.retainedInspection(id: snapshot) != nil,
+                      await cache.inspectionIsCurrent(capture) else { return false }
+                guard capture.referencesEnabled else { return true }
+                guard let targetRegistry, let expected = capture.targetSnapshot,
+                      await targetRegistry.currentSnapshot == expected else { return false }
+                return true
+            }
+            func stalePlan() -> CallTool.Result {
+                toolStateCResult(.staleSnapshot, hint: "Track references changed. Run inspect_session again.",
+                                 extras: ["write_attempted": false])
+            }
+            guard await current() else { return stalePlan() }
+            var inputs: [SessionOrganizePlanner.Input] = []
+            for row in tracks.rows {
+                let type = SessionOrganizePlanner.observedType(row, in: report)
+                var reference: String?
+                // Use the rename writer's read-only resolution, including exposure lifetime
+                // and live physical identity. A retained observation alone grants no write.
+                if let ref = capture.issued?.byTrackIndex[row.trackIndex], ref.rawValue == row.trackRef,
+                   let binding = await targetRegistry?.resolve(ref),
+                   binding.physicalTrack?.exposure?.isCurrent != false {
+                    reference = ref.rawValue
+                }
+                let input = SessionOrganizePlanner.Input(trackIndex: row.trackIndex, name: row.name, type: type,
+                    isStackHeader: row.isStackHeader, targetRef: reference)
+                if let reference, SessionOrganizePlanner.excludedReason(input) == nil {
+                    var target: [String: Value] = ["target_ref": .string(reference)]
+                    if let projectRef { target["project_ref"] = .string(projectRef) }
+                    guard case .success(let resolved) = await TargetRefResolver.resolveMutationIndex(
+                        target, targetRegistry: targetRegistry, cache: cache, operation: "track.rename",
+                        invalidIndexResult: toolInvalidParamsResult("missing track reference")),
+                        resolved.index == row.trackIndex else { return stalePlan() }
+                }
+                inputs.append(input)
+            }
+            guard await current() else { return stalePlan() }
             let plan = SessionOrganizePlanner.plan(
-                snapshotID: snapshot, projectRef: projectRef, inputs: inputs, overrides: overrides)
+                snapshotID: snapshot, projectRef: projectRef, inputs: inputs, overrides: overrides,
+                coverage: tracks.coverage, coverageReasons: reasons)
             guard let data = try? JSONSerialization.data(withJSONObject: plan, options: [.sortedKeys]),
                   let json = String(data: data, encoding: .utf8) else {
                 return toolStateCResult(.invalidParams, hint: "organize_plan serialization failed",

@@ -3959,6 +3959,21 @@ struct Issue965FreshPopulationAcquisitionTests {
             #expect(effects["restoration"] as? String == "restored")
         }
         if verifyReferences {
+            let snapshot = try #require(body["snapshot_id"] as? String)
+            let child = try #require(rows[1]["track_ref"] as? String)
+            let dryRun = await FeatureFlags.withAdr002TargetRefForTests(true) {
+                await ProjectDispatcher.handle(command: "organize_plan",
+                    params: ["snapshot_id": .string(snapshot), "overrides": .array([
+                        .object(["target_ref": .string(child), "name": .string("Vox")])
+                    ])], router: ChannelRouter(), cache: cache, targetRegistry: registry)
+            }
+            let plan = try #require(sharedJSONObject(sharedToolText(dryRun)))
+            let planned = try #require(plan["tracks"] as? [[String: Any]])
+            try #require(planned.count >= 2)
+            #expect(planned[0]["track_ref"] as? String == rows[0]["track_ref"] as? String)
+            #expect(planned[1]["track_ref"] is NSNull)
+            let steps = try #require(plan["steps"] as? [[String: Any]])
+            #expect(!steps.contains { $0["target_ref"] as? String == child })
             for (index, shouldResolve) in [(0, true), (1, false)] {
                 let reference = try #require(rows[index]["track_ref"] as? String)
                 let held = try #require(await registry.resolve(TargetReference(rawValue: reference)))
@@ -5490,7 +5505,7 @@ struct Issue965FreshPopulationAcquisitionTests {
     }
 
     private func inspect(
-        fixture: Fixture, unreadableRail: Bool = false, cancelBeforeRead: Bool = false,
+        fixture: Fixture, cache: StateCache = StateCache(), unreadableRail: Bool = false, cancelBeforeRead: Bool = false,
         hasVisibleWindow: Bool = true,
         domains: [String] = ["tracks", "strips"],
         scope: String = "whole_project",
@@ -5505,7 +5520,6 @@ struct Issue965FreshPopulationAcquisitionTests {
         readingAttribute: (@Sendable (AXUIElement, String) -> Result<AnyObject?, AXHelpers.AXStatusError>?)? = nil,
         observeHost: @escaping @Sendable (pid_t) -> ProcessUtils.LogicHostObservation? = { _ in nil }
     ) async throws -> CallTool.Result {
-        let cache = StateCache()
         await cache.updateProject(ProjectInfo(name: "Session"))
         await cache.updateTracks([TrackState(id: 0, name: "Old cached track", type: .audio)])
         await cache.updateChannelStrips([ChannelStripState(trackIndex: 0, name: "Old cached strip")])
@@ -5669,6 +5683,44 @@ struct Issue965FreshPopulationAcquisitionTests {
             #expect(tracks["coverage"] as? String == "partial")
             #expect(fixture.builder.setCalls.isEmpty && fixture.builder.actionCalls.isEmpty)
         }
+    }
+
+    @Test(arguments: [false, true])
+    func organizeRejectsFailedAndInspectorPopulations(contaminated: Bool) async throws {
+        let fixture = Fixture(), cache = StateCache()
+        let document = FileManager.default.temporaryDirectory.appendingPathComponent("Bound-\(UUID().uuidString).logicx")
+        try FileManager.default.createDirectory(at: document, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: document) }
+        fixture.builder.setAttribute(fixture.window, kAXDocumentAttribute as String, document.absoluteString)
+        if contaminated {
+            let rows = ["A:", "B:", "C:"].enumerated().map { index, name in
+                let row = fixture.builder.element(965_950 + index)
+                fixture.builder.setRole(row, kAXLayoutItemRole as String)
+                fixture.builder.setAttribute(row, kAXTitleAttribute as String, name)
+                fixture.builder.setAttribute(row, kAXSelectedAttribute as String, false)
+                fixture.builder.setChildren(row, [])
+                return row
+            }
+            fixture.builder.setChildren(fixture.rail, rows)
+        }
+        let inspection = try await inspect(fixture: fixture, cache: cache, unreadableRail: !contaminated,
+                                           domains: ["tracks"])
+        let report = try #require(sharedJSONObject(sharedToolText(inspection)))
+        let snapshot = try #require(report["snapshot_id"] as? String)
+        _ = try #require(await cache.retainedInspection(id: snapshot))
+        let section = try #require(report["tracks"] as? [String: Any])
+        #expect(section["coverage"] as? String == "unavailable")
+        let result = await ProjectDispatcher.handle(command: "organize_plan",
+            params: ["snapshot_id": .string(snapshot)], router: ChannelRouter(), cache: cache)
+        let plan = try #require(sharedJSONObject(sharedToolText(result)))
+        #expect(plan["state"] as? String == "C")
+        let wrote = try #require(plan["write_attempted"] as? Bool)
+        #expect(!wrote)
+        #expect(plan["tracks"] == nil)
+        #expect(plan["steps"] == nil)
+        let reasons = try #require(plan["track_coverage_reasons"] as? [String])
+        #expect(reasons == section["reasons"] as? [String])
+        #expect(fixture.builder.setCalls.isEmpty && fixture.builder.actionCalls.isEmpty)
     }
 
     @Test func failedRequestedReadsDoNotBorrowOlderRows() async throws {
