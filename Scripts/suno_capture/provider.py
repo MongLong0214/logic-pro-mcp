@@ -136,7 +136,9 @@ class Provider:
         usage = self.invoke("account_usage")
         require(feature in usage.get("features", ()), "no_permission")
         key = "download_credits_remaining" if feature == "audio.download" else "credits_remaining"
-        available = usage.get("suno_account", {}).get(key)
+        account = usage.get("suno_account", {})
+        require(isinstance(account, dict), "invalid_response")
+        available = account.get(key)
         require(type(available) in (float, int) and math.isfinite(available), "quota_unknown")
         return available
 
@@ -144,6 +146,7 @@ class Provider:
         data = self.poll("audio_retrieve", {"id": clip_id}, 900)
         require(data.get("id") == clip_id and data.get("status") == "complete", "version_mismatch")
         metadata = data.get("metadata") or {}
+        require(isinstance(metadata, dict) and isinstance(metadata.get("type", ""), str), "invalid_response")
         duration = metadata.get("duration")
         require(type(duration) in (float, int) and math.isfinite(duration) and duration > 0,
                 "invalid_duration")
@@ -250,6 +253,7 @@ class Provider:
             require(result.get("status") in ("complete", "partial"), "split_unavailable")
             seen, ids, entries = set(), set(), []
             for item in result["stems"]:
+                require(isinstance(item, dict), "invalid_response")
                 part, take, audio = item["name"], item["take"], item.get("audio_id")
                 require(part in PARTS[mode] and take in (1, 2) and (part, take) not in seen,
                         "duplicate_part")
@@ -356,6 +360,7 @@ class Provider:
                 if midi:
                     tracks = result.get("instruments")
                     require(isinstance(tracks, list) and tracks, "midi_unavailable")
+                    require(all(isinstance(entry, dict) for entry in tracks), "invalid_response")
                     counts = [entry.get("note_count") for entry in tracks]
                     require(all(type(n) is int and n >= 0 for n in counts), "invalid_response")
                     item = midi_observation(path, counts)

@@ -468,6 +468,24 @@ class Capture(unittest.TestCase):
             verify(path)
         self.assertEqual(suno_capture(self.provider, "class", **self.source)["status"], "unavailable")
 
+    def test_malformed_nested_provider_fields_return_named_failures(self):
+        self.behavior["audio_retrieve"] = lambda a: dict(
+            id=a["id"], status="complete", metadata=dict(type=42, duration=1))
+        with self.subTest(field="metadata"):
+            result = suno_capture(self.provider, "invalid", clip_id="wrong")
+            self.assertEqual(result, dict(status="unavailable", reason="invalid_response"))
+        self.prepare_finished_mix()
+        url = "https://example.org/invalid"
+        self.urls[url] = midi()
+        self.behavior["audio_midi"] = lambda a: dict(status="ok", url=url, instruments=[None])
+        with self.subTest(field="instruments"):
+            result = suno_capture(self.provider, "missing", clip_id="mix")
+            self.assertEqual(result["status"], "ok")
+            for part in result["manifest"]["parts"]:
+                if not part["media"]["silent"]:
+                    self.assertEqual(part["midi_failure"], "invalid_response")
+                    self.assertIn("observation", part)
+
     def test_studio_rendered_midi_voice_cut_silence_and_cache(self):
         self.source["instruments"] = {"lane-0": {"instrument": "keys", "harmonics": [1, .1]}}
         result = suno_capture(self.provider, "job", **self.source)
