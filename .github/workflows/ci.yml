@@ -245,6 +245,7 @@ jobs:
             Scripts/test_logic_session_bootstrap.py
             Scripts/test_logic_session_bootstrap_action.py
             Scripts/test_bounce_modules.py
+            Scripts/test_score_inputs.py
             Scripts/test_logic_key_event.py
             Scripts/test_logic_controller_learn_mode.py
             Scripts/test_logic_free_tempo_modal.py
@@ -392,6 +393,7 @@ jobs:
           tar -czf "$artifact/runtime.tar.gz" \
             .build/debug "$test_bundle" ".build/$triple_debug/LogicProMCP"
           git rev-parse HEAD > "$artifact/candidate-sha.txt"
+          printf '%s\n' "$GITHUB_WORKSPACE" > "$artifact/build-root.txt"
 
       - name: Publish test runtime
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -540,8 +542,8 @@ jobs:
     name: product-validation
     needs: [change-scope, release-build, test-build, test-shards]
     if: always()
-    # A missing producer must fail the job, even when macOS capacity is exhausted.
-    runs-on: ${{ needs.change-scope.outputs.full-validation == 'true' && needs.release-build.result == 'success' && needs.test-build.result == 'success' && needs.test-shards.result == 'success' && 'macos-15' || 'ubuntu-latest' }}
+    # The Mach-O test bundle is input to llvm-cov. Only the shards execute it.
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
       outcome: ${{ steps.product.outcome }}
@@ -584,14 +586,16 @@ jobs:
           lfs: true
           fetch-depth: 0
 
-      - name: Use Command Line Tools
+      - name: Select LLVM for the macOS profiles
         if: ${{ needs.change-scope.outputs.full-validation == 'true' && needs.release-build.result == 'success' && needs.test-build.result == 'success' && needs.test-shards.result == 'success' }}
         run: |
           set -euo pipefail
-          test -d /Library/Developer/CommandLineTools
-          echo "DEVELOPER_DIR=/Library/Developer/CommandLineTools" >> "$GITHUB_ENV"
-          DEVELOPER_DIR=/Library/Developer/CommandLineTools swift --version
-          DEVELOPER_DIR=/Library/Developer/CommandLineTools xcrun --find swift
+          if ! command -v llvm-profdata-20 || ! command -v llvm-cov-20; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends llvm-20
+          fi
+          llvm-profdata-20 --version
+          llvm-cov-20 --version
 
       - name: Download test runtime
         if: ${{ needs.change-scope.outputs.full-validation == 'true' && needs.release-build.result == 'success' && needs.test-build.result == 'success' && needs.test-shards.result == 'success' }}
@@ -638,10 +642,21 @@ jobs:
           triple_debug=$(readlink .build/debug)
           find .build -type d -name codecov -prune -exec rm -rf {} + 2>/dev/null || true
           mkdir -p ".build/$triple_debug/codecov"
-          xcrun llvm-profdata merge -sparse \
+          # An empty input can disappear from a successful sparse merge.
+          # Each shard must have recorded at least one execution.
+          for profile in "${profiles[@]}"; do
+            if ! test -s "$profile" || ! llvm-profdata-20 show "$profile" |
+                grep -E '^Maximum function count: [1-9][0-9]*$' >/dev/null; then
+              echo "::error::No readable coverage counters in $profile"
+              exit 1
+            fi
+          done
+          llvm-profdata-20 merge -sparse \
             "${profiles[@]}" \
             -o ".build/$triple_debug/codecov/default.profdata"
-          bash Scripts/ci-coverage-gate.sh
+          LPM_COVERAGE_BUILD_ROOT=$(cat "$runtime/build-root.txt")
+          export LPM_COVERAGE_BUILD_ROOT
+          LPM_LLVM_COV=llvm-cov-20 bash Scripts/ci-coverage-gate.sh
 
       - name: Keep combined coverage report
         if: ${{ always() && needs.change-scope.outputs.full-validation == 'true' }}

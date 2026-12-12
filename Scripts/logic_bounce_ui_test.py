@@ -97,6 +97,21 @@ class LogicBounceUITests(unittest.TestCase):
         expected = list(BOUNCE_CONFIRM_BUTTONS).index("확인") + 1
         self.assertEqual(len(calls), expected)
 
+    def test_click_bounce_settings_confirm_waits_for_a_late_settings_sheet(self):
+        # #1695 en-US: the first reads after the last popup choice missed the sheet.
+        ok = {"status": "ok", "button_names": ["Cancel", "확인"], "text_field_names": [],
+              "text_field_count": 0, "static_texts": ["PCM", "Realtime"]}
+        reads = iter([{"status": "missing_front_window"}] * 2)
+        sleeps = []
+        self.assertTrue(
+            click_bounce_settings_confirm(
+                run_osa=lambda script, timeout=0: "ok" if '"확인"' in script else "",
+                run_jxa_fn=lambda source, **kwargs: _completed_jxa_snapshot(next(reads, ok)),
+                sleep_fn=sleeps.append,
+            )
+        )
+        self.assertEqual(sleeps, [0.25, 0.25])
+
     def test_click_bounce_settings_confirm_returns_false_when_no_label_matches(self):
         snapshot = {
             "status": "ok",
