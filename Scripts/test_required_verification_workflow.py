@@ -190,10 +190,9 @@ def workflow_problems(workflow):
     return problems
 
 
-# The jobs that compile, run and merge the coverage-instrumented tests, and the one that builds the
-# exact artifact native qualification runs. They share one architecture because a profile is only
-# valid against the binary that wrote it.
-MACOS_JOBS = ("release-build", "test-build", "test-shards", "product-validation")
+# Only these jobs build or execute the arm64 artifacts. The profile reader on Linux
+# consumes the same instrumented binary as data.
+MACOS_JOBS = ("release-build", "test-build", "test-shards")
 MACOS_LABEL = "macos-15"
 
 
@@ -235,7 +234,7 @@ def shard_problems(workflow):
         problems.append("a shard selects by exclusion instead of by its own manifest")
     validation = job_body(workflow, "product-validation") or ""
     ordered = [validation.find(needle) for needle in (
-        "ci-test-shard-manifest.py verify-union", "llvm-profdata merge -sparse",
+        "ci-test-shard-manifest.py verify-union", "llvm-profdata-20 merge -sparse",
         "bash Scripts/ci-coverage-gate.sh")]
     if min(ordered) < 0 or ordered != sorted(ordered):
         problems.append("product-validation does not verify the union, then merge, then gate")
@@ -266,20 +265,14 @@ def runner_problems(workflow):
     for label in declared:
         if "intel" in label or re.search(r"macos-(?!15\b)", label):
             problems.append(f"unmeasured or Intel macOS label: {label}")
-    for name in MACOS_JOBS:
+    for name in (*MACOS_JOBS, "product-validation"):
+        expected = MACOS_LABEL if name in MACOS_JOBS else "ubuntu-latest"
         body = job_body(workflow, name) or ""
         runs_on = re.search(r"^    runs-on:\s*(.*?)\s*$", body, re.M)
         if not runs_on:
             problems.append(f"{name}: missing runs-on")
-        elif name == "product-validation":
-            if runs_on.group(1) != (
-                    "${{ needs.change-scope.outputs.full-validation == 'true' && "
-                    "needs.release-build.result == 'success' && needs.test-build.result == 'success' && "
-                    "needs.test-shards.result == 'success' && "
-                    f"'{MACOS_LABEL}' || 'ubuntu-latest' }}}}"):
-                problems.append(f"{name}: runs-on is not {MACOS_LABEL} for full validation")
-        elif runs_on.group(1) != MACOS_LABEL:
-            problems.append(f"{name}: runs-on is {runs_on.group(1)}, not {MACOS_LABEL}")
+        elif runs_on.group(1) != expected:
+            problems.append(f"{name}: runs-on is {runs_on.group(1)}, not {expected}")
     release = job_body(workflow, "release-build") or ""
     if 'test "$(lipo -archs .build/release/LogicProMCP)" = arm64' not in release:
         problems.append("release-build does not assert the release-runtime artifact is arm64")
@@ -1224,9 +1217,11 @@ echo REACHED_THE_END_OF_THE_TAIL
                     f"runs-on: {MACOS_LABEL}\n", f"runs-on: {label}\n", 1), 1)
                 self.assertNotEqual(moved, workflow)
                 self.assertTrue(runner_problems(moved), label)
-        full = workflow.replace("&& 'macos-15' ||", "&& 'macos-15-intel' ||", 1)
-        self.assertNotEqual(full, workflow)
-        self.assertTrue(runner_problems(full))
+        validation = job_body(workflow, "product-validation")
+        moved = workflow.replace(validation, validation.replace(
+            "runs-on: ubuntu-latest", f"runs-on: {MACOS_LABEL}", 1), 1)
+        self.assertNotEqual(moved, workflow)
+        self.assertTrue(runner_problems(moved))
 
     def test_dropping_the_arm64_artifact_assertions_or_the_shard_structure_is_detected(self):
         workflow = read(".github/workflows/ci.yml")

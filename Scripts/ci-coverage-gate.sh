@@ -13,6 +13,7 @@
 # Environment, all with defaults, all named so the self-test can aim this at a fixture:
 #   LPM_COVERAGE_BUILD_DIR   where to look for the test binary and profdata   (.build)
 #   LPM_COVERAGE_SOURCES     the directory whose .swift files are measured    (Sources/LogicProMCP)
+#   LPM_COVERAGE_BUILD_ROOT  checkout recorded by the producer               (same checkout)
 #   LPM_COVERAGE_REPORT      where the report is written                      (coverage-report.txt)
 #   LPM_LLVM_COV             the report command                              (xcrun llvm-cov)
 #   LPM_COVERAGE_MIN_REGION  hard floor, percent                             (70)
@@ -62,8 +63,19 @@ if ! [ -s "$WORK/sources.txt" ]; then
   exit 1
 fi
 
+report_args=(report "$BIN" -instr-profile "$PROFDATA")
+if [[ -n "${LPM_COVERAGE_BUILD_ROOT+x}" ]]; then
+  # The coverage map contains absolute paths from the macOS builder. With no
+  # matching sources, llvm-cov silently reports the whole binary, tests included.
+  root=$LPM_COVERAGE_BUILD_ROOT
+  if [[ "$root" != /* || "$root" == *,* || "$root" == *[[:cntrl:]]* || "$PWD" == *,* ]]; then
+    echo "::error::Invalid producer checkout for coverage path mapping."
+    exit 1
+  fi
+  report_args+=("-path-equivalence=$root,$PWD")
+fi
 # shellcheck disable=SC2086
-xargs $LLVM_COV report "$BIN" -instr-profile "$PROFDATA" < "$WORK/sources.txt" > "$REPORT"
+xargs $LLVM_COV "${report_args[@]}" < "$WORK/sources.txt" > "$REPORT"
 
 if ! [ -s "$REPORT" ]; then
   echo "::error::The coverage report is empty."
@@ -78,6 +90,21 @@ if [ "$TOTAL_COUNT" != "1" ]; then
   echo "::error::The coverage report has $TOTAL_COUNT TOTAL lines; this gate reads one."
   tail -5 "$REPORT"
   exit 1
+fi
+
+# llvm-cov strips the common directory prefix and omits files with no mapped
+# regions. Every row it does emit must name one of the requested product files.
+if [[ -n "${LPM_COVERAGE_BUILD_ROOT+x}" ]]; then
+  if ! awk -v prefix="$SOURCES/" '
+    NR == FNR { sources[$0] = 1; next }
+    FNR == 1 || /^-+$/ || /^TOTAL[[:space:]]/ { next }
+    !((prefix $1) in sources) { bad = 1 }
+    { rows++ }
+    END { exit (bad || !rows) }
+  ' "$WORK/sources.txt" "$REPORT"; then
+    echo "::error::Mapped coverage does not exclusively measure product sources."
+    exit 1
+  fi
 fi
 
 TOTAL_LINE=$(grep -E "^TOTAL" "$REPORT")
