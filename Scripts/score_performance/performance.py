@@ -31,6 +31,8 @@ class Note:
     witnesses: tuple = ()
     parent: str = ""
     layer: str = "main"
+    attack_order: int = None
+    release_order: int = None
 
 
 @dataclass(frozen=True)
@@ -111,7 +113,7 @@ def source_notes(song, rate, source, offset=0):
                     insist(at >= start, "negative_duration")
                     notes.append(Note(f"{source}/{lane}/{rank}", start, max(at, start+1), msg.note,
                                       velocity, source, channel=msg.channel, release=msg.velocity,
-                                      zero_off=msg.type == "note_on"))
+                                      zero_off=msg.type == "note_on", attack_order=rank, release_order=order))
         insist(not any(open_notes.values()), "hanging_note", lane=lane)
         streams = {channel: tuple(values) for channel, values in points.items()}
         result.extend(replace(note, controls=streams.get(note.channel, ())) for note in notes)
@@ -217,7 +219,7 @@ def validate_coverage(clock, epoch, required, evidence, performances):
                 unions.append([n.start, n.end])
         cursor = 0
         for a, b in sorted(row.spans):
-            while cursor < len(unions) and unions[cursor][1] + pad < a:
+            while cursor < len(unions) and unions[cursor][1] + pad < b:
                 cursor += 1
             insist(0 <= a < b <= clock.frames and cursor < len(unions)
                     and unions[cursor][0] - pad <= a and b <= unions[cursor][1] + pad,

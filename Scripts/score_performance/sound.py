@@ -156,6 +156,16 @@ def noise_curve(block, start, rate):
     return tuple(control)
 
 
+def recording_digest(samples):
+    # Signed zero and the input array layout do not distinguish recordings.
+    identity = sha256()
+    for start in range(0, len(samples), 32768):
+        block = np.array(samples[start:start+32768], dtype="<f8", order="C", copy=True)
+        block[block == 0] = 0
+        identity.update(block)
+    return identity.hexdigest()
+
+
 def infer(samples, rate, part, role, epoch):
     """Independent pass over one isolated part. A missing fit stays unresolved."""
     samples = np.asarray(samples, dtype=np.float64)
@@ -198,5 +208,5 @@ def infer(samples, rate, part, role, epoch):
                         live[key] = when, max(confidence, weight)
                 for key, (when, confidence) in live.items():
                     append(when, b, key, confidence)
-    digest = sha256(samples.astype("<f8", copy=False).tobytes()).hexdigest()
+    digest = recording_digest(samples)
     return Evidence(part, role, epoch, digest, tuple(notes), tuple(attacks), tuple(spans))

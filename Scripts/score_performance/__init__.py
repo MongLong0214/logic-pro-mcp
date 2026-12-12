@@ -11,9 +11,10 @@ def digest(value):
 
 def verify_render(manifest, midi, receipt, *, expected_receipt, reference, renders, bars):
     """Require the independently retained score report from a bound render."""
-    insist(manifest.get("complete", True) is True and not manifest.get("diagnostics"), "incomplete_score")
+    insist(manifest.get("complete") is True and manifest.get("diagnostics") == [], "incomplete_score")
     insist(sha256(midi).hexdigest() == manifest["sha256"] == receipt["score"], "changed_score")
-    insist(digest(receipt) == expected_receipt and receipt["inputs"] == manifest["inputs"],
+    insist(digest(receipt) == expected_receipt and receipt.get("alignment") == digest(manifest)
+            and receipt["inputs"] == manifest["inputs"],
             "changed_receipt")
     report = receipt["measurement"]
     insist(report["referenceHash"] == reference and report["referenceClass"] == manifest["reference_class"]

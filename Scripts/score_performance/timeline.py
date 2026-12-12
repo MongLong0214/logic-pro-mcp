@@ -28,11 +28,13 @@ def tick(q, ppq=480):
 class Tempo:
     """Tempo changes are in absolute quarters. Keep elapsed time rational."""
     def __init__(self, changes=()):
-        events = {Q(0): 500000}
+        events = {}
         for q, us in changes:
             q = rat(q)
             insist(q >= 0 and type(us) is int and 1 <= us <= 0xffffff, "invalid_tempo")
+            insist(q not in events, "ambiguous_tempo")
             events[q] = us
+        events.setdefault(Q(0), 500000)
         self.qs = sorted(events)
         self.us = [events[q] for q in self.qs]
         self.times = [Q(0)]
@@ -92,11 +94,16 @@ class Timeline:
         insist(0 <= self.origin < self.bar_width[0], "invalid_pickup")
         self.sections = []
         seen = Counter()
-        for label, frame in sections:
+        for label, frame, *position in sections:
             insist(isinstance(label, str) and label and 0 <= frame < frames and
                     (not self.sections or frame > self.sections[-1]["frame"]), "invalid_section")
             seen[label] += 1
-            bar, _ = self.position(self.quarter(frame))
+            # MIDI markers have an exact quarter, even when their frame
+            # falls just before a bar boundary after rounding.
+            q = rat(position[0]) if position else self.quarter(frame)
+            insist(len(position) <= 1 and self.origin <= q < self.end and self.frame(q) == frame,
+                    "invalid_section")
+            bar, _ = self.position(q)
             self.sections.append(dict(id=f"{label}_{seen[label]:02d}", frame=frame, bar=bar))
         self.grid_evidence = {}
 

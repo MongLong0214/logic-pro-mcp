@@ -53,6 +53,51 @@ def run(data, samples, baseline):
 
 
 class Alignment(unittest.TestCase):
+    def test_folder_binds_only_included_parts_and_rechecks_the_digest(self):
+        from pathlib import Path
+        import tempfile
+        import soundfile as sf
+        from .score_performance.align import align_folder
+        from .score_inputs import validate, InvalidInput
+
+        data, samples, base = source()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sf.write(root / "mix.wav", samples, RATE, subtype="PCM_24")
+            sf.write(root / "Piano.wav", .7*samples, RATE, subtype="FLOAT")
+            sf.write(root / "Backing Vocals.wav", .11*samples, RATE, subtype="PCM_16")
+            retained = validate(root)["digest"]
+
+            def align(digest=retained, baseline=base, **roles):
+                return align_folder(root, digest, data, baseline, os.environ["SCORE_IO"], **roles)
+
+            result, plan = align()
+            self.assertTrue(plan["complete"])
+            self.assertEqual(plan["inputs"], retained)
+            self.assertEqual(set(plan["coverage"]), {"part-001"})
+            self.assertEqual(len(plan["voices"]), 24)
+            self.assertEqual(inspect_song(result)["tracks"][1:], inspect_song(data)["tracks"][1:])
+            with self.assertRaisesRegex(InvalidScore, "incomplete_parts"):
+                align(baseline=dict(base, tracks=[dict(base["tracks"][0], part="part-002")]))
+            with self.assertRaisesRegex(InvalidInput, "input_changed"):
+                align("0"*64)
+            with self.assertRaisesRegex(InvalidInput, "input_changed"):
+                align(instrumental_mix=True)
+            from unittest.mock import patch
+
+            original = sf.read
+            def changed_decode(*args, **kwargs):
+                audio, rate = original(*args, **kwargs)
+                audio[5,0] *= .9
+                return audio, rate
+
+            with patch.object(sf, "read", side_effect=changed_decode), self.assertRaisesRegex(
+                    InvalidScore, "input_changed"):
+                align()
+            sf.write(root / "Piano.wav", .8*samples, RATE, subtype="FLOAT")
+            with self.assertRaisesRegex(InvalidInput, "input_changed"):
+                align()
+
     def test_recover_from_audio_without_conductor_and_keep_original_events(self):
         data, samples, baseline = source()
         output, plan = run(data, samples, baseline)
@@ -100,6 +145,86 @@ class Alignment(unittest.TestCase):
         self.assertEqual(after[1][1:],after[2][1:])
         self.assertEqual(len(report["voices"]),48)
         self.assertEqual(len(set(report["track_names"].values())),2)
+        for duplicate in (samples.copy(), samples + 0.):
+            with self.subTest(), self.assertRaisesRegex(InvalidScore, "duplicate_observation"):
+                align_project(data, baseline, samples, {"part-001":samples, "part-002":duplicate},
+                              RATE, os.environ["SCORE_IO"])
+
+    def test_missing_mix_witness_cannot_turn_compound_into_simple_meter(self):
+        data, samples, baseline = source()
+        mix = samples.copy()
+        mix[163200:168000] = 0
+        with self.assertRaisesRegex(InvalidScore, "missing_mix_attack"):
+            align_project(data, baseline, mix, {"part-001":.7*samples}, RATE, os.environ["SCORE_IO"])
+
+    def test_single_chunk_multiple_conductors_and_offset_owner_preserve_source_slots(self):
+        for layout, slot in (("single", 0), ("multiple", 3), ("offset", 1)):
+            with self.subTest(layout=layout):
+                data, samples, baseline = source()
+                song = mido.MidiFile(file=BytesIO(data))
+                conductor, lane = song.tracks
+                lane.insert(0, mido.MetaMessage("channel_prefix", channel=0))
+                lane.insert(2, mido.MetaMessage("instrument_name", name="Target"))
+                header = [mido.MetaMessage("set_tempo", tempo=500000),
+                          mido.MetaMessage("time_signature", numerator=4, denominator=4),
+                          mido.MetaMessage("key_signature", key="C")]
+                if layout == "single":
+                    song.type = 0
+                    lane[3:3] = header
+                    song.tracks = [mido.merge_tracks([lane, conductor])]
+                if layout == "multiple":
+                    conductor[:0] = header
+                    song.tracks[1:1] = [mido.MidiTrack(header), mido.MidiTrack(header)]
+                if layout == "offset":
+                    lane[0].time = lane[3].time
+                    lane[3].time = 0
+                    lane.insert(3, mido.Message("control_change", control=110, value=0))
+                stream = BytesIO()
+                song.save(file=stream)
+                raw = stream.getvalue()
+                baseline["tracks"][0]["slot"] = slot
+                baseline["export"] = sha256(raw).hexdigest()
+                result, plan = run(raw, samples, baseline)
+                after = inspect_song(result)["tracks"]
+                self.assertTrue(plan["complete"])
+                self.assertEqual(len(after), 2)
+                self.assertEqual({v["slot"] for v in plan["voices"].values()}, {slot})
+                self.assertEqual({v["output_slot"] for v in plan["voices"].values()}, {1})
+                self.assertEqual([s["frame"] for s in plan["timeline"]["sections"]], [24000, 120000])
+                def music(events):
+                    return [e for e in events if e["bytes"][0] != 255 or e["bytes"][1] in (4,32)]
+                self.assertEqual(music(inspect_song(raw)["tracks"][slot]), music(after[1]))
+                self.assertEqual(after[1][0]["tick"], 0)
+                self.assertEqual([e["bytes"][1] for e in after[0] if e["bytes"][1] in (81,88)],
+                                 [81,88,81,88])
+                baseline["tracks"][0]["slot"] = slot + 1
+                with self.assertRaisesRegex(InvalidScore, "incomplete_parts"):
+                    run(raw, samples, baseline)
+
+    def test_empty_named_region_keeps_its_position_without_becoming_a_conductor(self):
+        data, samples, baseline = source()
+        song = mido.MidiFile(file=BytesIO(data))
+        song.tracks.insert(1, mido.MidiTrack([mido.MetaMessage("track_name", name="Rest"),
+                                              mido.MetaMessage("instrument_name", name="Target")]))
+        stream = BytesIO()
+        song.save(file=stream)
+        raw = stream.getvalue()
+        baseline["export"] = sha256(raw).hexdigest()
+        baseline["tracks"][0]["slot"] = 2
+        aligned, report = run(raw, samples, baseline)
+        self.assertEqual(inspect_song(raw)["tracks"][1:], inspect_song(aligned)["tracks"][1:])
+        self.assertEqual({v["output_slot"] for v in report["voices"].values()}, {2})
+
+    def test_contradictory_conductor_is_not_silently_replaced(self):
+        for kind, change in (("set_tempo", dict(tempo=600000)), ("time_signature", dict(numerator=3))):
+            data, samples, baseline = source()
+            song = mido.MidiFile(file=BytesIO(data))
+            song.tracks[0][:0] = [mido.MetaMessage(kind), mido.MetaMessage(kind, **change)]
+            stream = BytesIO()
+            song.save(file=stream)
+            baseline["export"] = sha256(stream.getvalue()).hexdigest()
+            with self.subTest(kind=kind), self.assertRaisesRegex(InvalidScore, "ambiguous_conductor"):
+                run(stream.getvalue(), samples, baseline)
 
     def test_leading_silence_beats_and_tick_preservation(self):
         data, samples, baseline = source()
@@ -114,6 +239,19 @@ class Alignment(unittest.TestCase):
         samples[24000:28800] = 0
         with self.assertRaisesRegex(InvalidScore,"insufficient_pulses|missing_attack"):
             run(data,samples,baseline)
+
+    def test_midi_marker_before_fractional_frame_rounding_is_on_bar_two(self):
+        from .score_performance.align import recover_clock
+
+        samples = np.zeros((240320, 2))
+        for q in range(10):
+            index = round(Q(q*500667*RATE, 1000000))
+            samples[index:index+480] = (.7 if q%3 == 0 else .1) * np.exp(-np.arange(480)[:,None]/150)
+        clock = recover_clock(RATE, len(samples), samples, {"keys": .7*samples},
+                              {"keys": set(map(Q, range(10)))}, [("A", Q(3))])
+        self.assertEqual(clock.tempo.us, [500667])
+        self.assertEqual(clock.sections[0]["frame"], 72096)
+        self.assertEqual(clock.sections[0]["bar"], 2)
 
     def test_wrong_octave_is_reported_without_rewriting_the_supplied_notes(self):
         data, samples, baseline = source()
@@ -132,3 +270,18 @@ class Alignment(unittest.TestCase):
         self.assertEqual(report["diagnostics"][0]["reason"], "octave_disagreement")
         self.assertEqual(report["diagnostics"][0]["part"], "part-001")
         self.assertFalse(report["complete"])
+
+        from .score_performance import digest, verify_render
+
+        report.update(inputs="take", reference_class="matched_stem_sum")
+        renders = {"part-001":"keys", "mix":"mix"}
+        measurement = dict(referenceHash="ref", referenceClass=report["reference_class"],
+                           comparisons=[dict(id=k, renderHash=v, failed=[], bars=[dict(number=1, failed=[])])
+                                        for k,v in renders.items()], **{"pass":True})
+        receipt = dict(score=report["sha256"], alignment=digest(report), inputs="take", measurement=measurement)
+        retained = digest(receipt)
+        for forged in (report, {k:v for k,v in report.items() if k not in ("complete", "diagnostics")},
+                       dict(report, complete=True, diagnostics=[])):
+            with self.subTest(fields=sorted(forged)), self.assertRaises(InvalidScore):
+                verify_render(forged, result, receipt, expected_receipt=retained,
+                              reference="ref", renders=renders, bars=1)

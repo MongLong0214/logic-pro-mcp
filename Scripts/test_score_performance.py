@@ -50,6 +50,76 @@ class TimelineTests(unittest.TestCase):
         with self.assertRaisesRegex(InvalidScore, "meter_mid_bar"):
             Timeline(48000, 400000, [], [(0, 4, 4), (7, 6, 8)])
 
+    def test_fractional_frame_marker_uses_exact_midi_position(self):
+        clock = Timeline(48000, 160000, [(0, 500667)], [(0, 3, 4)],
+                         sections=[("Chorus", 72096, Q(3))])
+        self.assertLess(clock.quarter(72096), 3)
+        self.assertEqual(clock.manifest()["sections"][0]["bar"], 2)
+        self.assertEqual(clock.frame(clock.at(2)), 72096)
+        with self.assertRaisesRegex(InvalidScore, "invalid_section"):
+            Timeline(48000, 160000, [(0, 500667)], [(0, 3, 4)], sections=[("A", 72096, Q(4))])
+
+    def test_span_can_use_the_next_interval_but_cannot_bridge_a_gap(self):
+        clock = Timeline(1000, 500, [], [(0, 4, 4)])
+        keys = [Note("a", 100, 200, 62, 84, "source"), Note("b", 260, 430, 65, 77, "source")]
+        played = dict(keys=keys)
+        proof = Evidence("keys", "tonal", "v1", "take", (keys[0], replace(keys[1], start=230)),
+                         (100, 230), ((100, 200), (230, 430)))
+        with self.assertRaisesRegex(InvalidScore, "unaccounted_span"):
+            validate_coverage(clock, "v1", played, [replace(proof, spans=((100, 430),))], played)
+        self.assertEqual(validate_coverage(clock, "v1", played, [proof], played)["keys"]["spans"], 2)
+
+    def test_compare_single_track_logic_reexport(self):
+        clock = Timeline(48000, 48000, [], [(0,4,4)])
+        score = dict(keys=[Note("c", 12000, 18000, 60, 90, "native")])
+        expected, _ = document(clock, score)
+        data = subprocess.check_output([os.environ["SCORE_IO"], "encode"], input=json.dumps(expected).encode())
+        song = mido.MidiFile(file=BytesIO(data))
+        song.type = 0
+        song.tracks = [mido.merge_tracks(song.tracks)]
+        raw = BytesIO()
+        song.save(file=raw)
+        actual = inspect_song(raw.getvalue())
+        self.assertEqual(compare_export(expected, actual), 0)
+        next(e for e in actual["tracks"][0] if e["bytes"][0] == 144)["bytes"][1] += 1
+        with self.assertRaisesRegex(InvalidScore, "changed_event"):
+            compare_export(expected, actual)
+
+    def test_only_the_metronome_hint_can_change(self):
+        import copy
+
+        clock, _, score = phrase()
+        original, _ = document(clock, score)
+        other = copy.deepcopy(original)
+        meter = other["tracks"][0][1]["bytes"]
+        self.assertEqual(meter, [255,88,4,4,2,24,8])
+        meter[5] = 36
+        self.assertEqual(compare_export(original, other), 0)
+        meter[5:] = [24, 4]
+        with self.assertRaisesRegex(InvalidScore, "changed_event"):
+            compare_export(original, other)
+
+    def test_pedal_and_both_note_boundaries_retain_source_order(self):
+        clock = Timeline(48000, 48000, [], [(0,4,4)])
+        for pedal_first in (True, False):
+            song = mido.MidiFile(type=0, ticks_per_beat=480)
+            lane = song.add_track()
+            attack = mido.Message("note_on", note=60, velocity=89)
+            off = mido.Message("note_off", note=60, velocity=17)
+            pedal = mido.Message("control_change", control=64, value=127)
+            bend = mido.Message("pitchwheel", pitch=112)
+            first = [bend, attack] if pedal_first else [attack, bend]
+            last = [pedal, off] if pedal_first else [off, pedal]
+            last[0].time = 480
+            lane.extend(first + last)
+            notes = source_notes(song, clock.rate, "take")
+            proof = Evidence("keys", "midi", "v1", "take", tuple(notes), (0,), ((0, 24000),))
+            data, _ = export_score(os.environ["SCORE_IO"], clock, "v1", ["keys"], [proof], dict(keys=notes))
+            events = inspect_song(data)["tracks"][1]
+            actual = [e["bytes"] for e in events if e["bytes"][0] != 255 and e["bytes"][:2] != [176,11]]
+            with self.subTest(pedal_first=pedal_first):
+                self.assertEqual(actual, [msg.bytes() for msg in lane])
+
     def test_independent_beat_evidence_and_time_changes(self):
         beats = [(i*.5 if i < 8 else 4+(i-8)*.6, i%4+1) for i in range(17)]
         attacks = [round(t*48000) for t, _ in beats]
@@ -228,20 +298,38 @@ class RenderBindingTests(unittest.TestCase):
                       comparisons=[dict(id=key, renderHash=value, failed=[],
                                         bars=[dict(number=bar, failed=[]) for bar in range(1,5)])
                                    for key, value in hashes.items()])
-        def check(data, measured, recordings=hashes):
-            receipt = dict(inputs="take", score=plan["sha256"], measurement=measured)
-            return verify_render(plan, data, receipt, expected_receipt=digest(receipt), reference="frozen",
+        plan.update(project="owned")
+        receipt = dict(inputs="take", score=plan["sha256"], alignment=digest(plan), measurement=report)
+        retained = digest(receipt)
+
+        def check(data=midi, manifest=plan, proof=receipt, expected=retained, recordings=hashes):
+            return verify_render(manifest, data, proof, expected_receipt=expected, reference="frozen",
                                  renders=recordings, bars=4)
-        self.assertTrue(check(midi, report))
+
+        self.assertTrue(check())
+        for field in ("complete", "diagnostics"):
+            with self.subTest(field=field), self.assertRaisesRegex(InvalidScore, "incomplete_score"):
+                check(manifest={k:v for k,v in plan.items() if k != field})
+        for changes in (dict(project="another"), dict(epoch="v2"),
+                        dict(coverage=dict(plan["coverage"], piano={})), dict(timeline={})):
+            with self.subTest(changes=changes), self.assertRaisesRegex(InvalidScore, "changed_receipt"):
+                check(manifest=dict(plan, **changes))
+        altered = dict(plan, epoch="v2")
+        with self.assertRaisesRegex(InvalidScore, "changed_receipt"):
+            check(manifest=altered, proof=dict(receipt, alignment=digest(altered)))
         with self.assertRaisesRegex(InvalidScore, "changed_score"):
-            check(midi + b"changed", report)
+            check(data=midi + b"changed")
+        with self.assertRaisesRegex(InvalidScore, "sound_failed"):
+            check(recordings=dict(hashes, sweep="changed"))
+        # Even an authentic measurement cannot qualify a missing or failing bar.
+        incomplete = dict(receipt, measurement=dict(report, comparisons=report["comparisons"][:2]))
         with self.assertRaisesRegex(InvalidScore, "missing_render"):
-            check(midi, dict(report, comparisons=report["comparisons"][:2]))
-        with self.assertRaisesRegex(InvalidScore, "sound_failed"):
-            check(midi, report, dict(hashes, sweep="changed"))
+            check(proof=incomplete, expected=digest(incomplete))
         report["comparisons"][1]["bars"][2]["failed"].append("level")
+        with self.assertRaisesRegex(InvalidScore, "changed_receipt"):
+            check()
         with self.assertRaisesRegex(InvalidScore, "sound_failed"):
-            check(midi, report)
+            check(expected=digest(receipt))
 
     def test_endpoints_and_late_same_key_overlap_keep_distinct_voices(self):
         clock, _, _ = phrase()

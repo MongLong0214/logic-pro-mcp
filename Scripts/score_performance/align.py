@@ -10,8 +10,8 @@ import mido
 import numpy as np
 
 from .performance import Note, ordered_pairs, validate_coverage
-from .sequence import inspect_song
-from .sound import infer, regions
+from .sequence import inspect_song, split_layout
+from .sound import infer, recording_digest, regions
 from .timeline import InvalidScore, Timeline, insist, tick
 
 
@@ -19,10 +19,23 @@ def _observed(data, baseline, parts):
     insist(baseline["source"] and baseline["project"] and baseline["source"] != baseline["project"]
             and sha256(data).hexdigest() == baseline["export"], "changed_project")
     before = inspect_song(data)
+    conductor, music = split_layout(before)
+    changes = {}
+    for event in conductor:
+        raw = event["bytes"]
+        if raw[1] in (81, 88):
+            key = event["tick"], raw[1]
+            # Some exports repeat identical conductor chunks. A disagreement
+            # at a shared position cannot be resolved by track order.
+            value = raw if raw[1] == 81 else raw[:5] + raw[6:]
+            insist(changes.setdefault(key, value) == value, "ambiguous_conductor")
     song = mido.MidiFile(file=BytesIO(data))
     rows = baseline["tracks"]
     slots = {row["slot"]: row for row in rows}
-    insist(len(rows) == len(slots) and set(slots) == set(range(1, len(song.tracks)))
+    # Named but completely empty regions retain a lane without claiming
+    # any acoustic evidence. A controller-only lane still needs a binding.
+    active = {slot for slot, events in music.items() if any(e["bytes"][0] != 255 for e in events)}
+    insist(len(rows) == len(slots) and set(slots) == active
             and parts and {r["part"] for r in rows} == set(parts), "incomplete_parts")
     insist(len({r["region"] for r in rows}) == len(rows) and len({r["strip"] for r in rows}) == len(rows)
             and all(r["region"] and r["strip"] and r["epoch"] == baseline["epoch"] for r in rows),
@@ -36,10 +49,9 @@ def _observed(data, baseline, parts):
             at += msg.time
             if msg.type == "marker":
                 markers.append((msg.text, Q(at, song.ticks_per_beat)))
-            if not index:
-                insist(msg.is_meta, "unexpected_conductor_event")
+            if index not in active:
                 continue
-            insist(msg.type not in ("program_change", "sysex", "set_tempo", "time_signature"),
+            insist(msg.type not in ("program_change", "sysex"),
                     "unsupported_part_event")
             if msg.type not in ("note_on", "note_off"):
                 continue
@@ -58,8 +70,8 @@ def _observed(data, baseline, parts):
                 insist(at > note["start"], "invalid_note")
                 note.update(end=at, release=msg.velocity, zero_off=msg.type=="note_on")
         insist(not any(pending.values()), "hanging_note")
-        insist(not index or any(note["slot"] == index for note in notes.values()), "empty_part")
-    return before, quarters, notes, markers
+        insist(index not in active or any(note["slot"] == index for note in notes.values()), "empty_part")
+    return before, conductor, music, quarters, notes, markers
 
 
 def _pulses(samples, rate, frames):
@@ -116,6 +128,7 @@ def recover_clock(rate, frames, mix, parts, quarters, markers):
         if len(xs) != len(qs):
             continue
         links = ordered_pairs(xs, mix_times, round(.025*rate), separate=False)
+        insist(len(links) == len(xs), "missing_mix_attack", part=part)
         for i, j in links:
             anchors[qs[i]].append((xs[i], min(levels[i], mix_levels[j])))
     q = sorted(anchors)
@@ -147,7 +160,7 @@ def recover_clock(rate, frames, mix, parts, quarters, markers):
         matched = ordered_pairs(predicted, observed, round(.04*rate), separate=False)
         coverage[part]["matched"] = len(matched)
         insist(len(matched) == len(observed) == len(predicted), "missing_attack", part=part)
-    sections = [(label,clock.frame(x)) for label,x in sorted(markers,key=lambda row:row[1])]
+    sections = [(label,clock.frame(x),x) for label,x in sorted(markers,key=lambda row:row[1])]
     clock = Timeline(rate,frames,changes,meters,origin,sections)
     clock.grid_evidence = dict(beat_errors=errors, downbeat_errors=[errors[i] for i in down],
                                confirmed_downbeats=len(down), parts=coverage, chosen="audio")
@@ -156,10 +169,10 @@ def recover_clock(rate, frames, mix, parts, quarters, markers):
 
 def align_project(data, baseline, mix, parts, rate, tool):
     """Emit new SMF bytes. Never modify or save either project in this analysis."""
-    before, quarters, notes, markers = _observed(data, baseline, parts)
+    before, metadata, music, quarters, notes, markers = _observed(data, baseline, parts)
     clock = recover_clock(rate, len(mix), mix, parts, quarters, markers)
     ppq = before["ticksPerQuarter"]
-    conductor = [e for e in before["tracks"][0] if e["bytes"][1] not in (47,81,88)]
+    conductor = [e for e in metadata if e["bytes"][1] not in (81,88)]
     for q, us in zip(clock.tempo.qs, clock.tempo.us):
         conductor.append(dict(tick=tick(q,ppq), bytes=[255,81,3,*us.to_bytes(3,"big")]))
     for q,n,d in clock.meters:
@@ -169,41 +182,47 @@ def align_project(data, baseline, mix, parts, rate, tool):
     conductor.append(dict(tick=last,bytes=[255,47,0]))
     # Logic can give several strips the same display name. Bind by slot and
     # region, giving only ambiguous or unrepresentable names an exchange alias.
-    tracks, used, names = [conductor], set(), {}
-    for index, events in enumerate(before["tracks"]):
+    tracks, names, output_slots = [conductor], {}, {}
+    used = {bytes(e["bytes"][3:]).decode("latin-1").casefold()
+            for e in conductor if e["bytes"][:2] == [255,3]}
+    for index, events in music.items():
         labels = [e for e in events if e["bytes"][:2] == [255,3]]
-        insist(len(labels) <= 1 and all(e["tick"] == 0 for e in labels), "ambiguous_track")
+        owners = [e for e in events if e["bytes"][:2] == [255,4]]
+        insist(len(labels) <= 1 and len(owners) <= 1, "ambiguous_track")
+        first = next((i for i,e in enumerate(events) if e["bytes"][0] != 255), len(events))
+        insist(all(events.index(e) < first for e in labels + owners), "ambiguous_track")
         label = bytes(labels[0]["bytes"][3:]).decode("latin-1") if labels else ""
-        if not index:
-            if label:
-                used.add(label.casefold())
-            continue
         if not (label and label.isascii() and label.isprintable() and label.strip() == label
                 and len(label) <= 127 and label.casefold() not in used):
             label = f"Part{index:04d}"
             while label.casefold() in used:
                 label += "_"
             insist(len(label) <= 127, "ambiguous_track")
+        if not labels or labels[0]["tick"] or labels[0]["bytes"][3:] != list(label.encode("ascii")):
             events = [dict(tick=0, bytes=[255,3,len(label),*label.encode("ascii")])] + [
                 e for e in events if e["bytes"][:2] != [255,3]]
         names[str(index)] = label
         used.add(label.casefold())
+        output_slots[index] = len(tracks)
         tracks.append(events)
-    document = dict(before, tracks=tracks)
+    document = dict(before, format=1, tracks=tracks)
     output = subprocess.run([tool,"encode"], input=json.dumps(document).encode(),
                             capture_output=True, check=True, timeout=120).stdout
     insist(inspect_song(output) == document, "changed_export")
     for note in notes.values():
-        note.update(track=names[str(note["slot"])], start_frame=clock.frame(Q(note["start"],ppq)),
+        note.update(track=names[str(note["slot"])], output_slot=output_slots[note["slot"]],
+                    start_frame=clock.frame(Q(note["start"],ppq)),
                     end_frame=clock.frame(Q(note["end"],ppq)))
         insist(0 <= note["start_frame"] < note["end_frame"] <= len(mix), "note_out_of_range")
     # Diagnose the supplied performance separately from recovering its
     # clock. A pitch discrepancy is input to repair, never a silent rewrite.
-    diagnostics, coverage = [], {}
+    diagnostics, coverage, recordings = [], {}, set()
     for part in parts:
         roles = {r.get("role","tonal") for r in baseline["tracks"] if r["part"] == part}
         insist(len(roles) == 1, "ambiguous_role")
         row = infer(parts[part], rate, part, roles.pop(), baseline["epoch"])
+        insist(row.recording not in recordings, "duplicate_observation", part=part)
+        recordings.add(row.recording)
         played = [Note(uid, n["start_frame"], n["end_frame"], n["key"], n["velocity"], "project")
                   for uid,n in notes.items() if n["part"] == part]
         try:
@@ -230,14 +249,21 @@ def align_folder(folder, expected, data, baseline, tool, **roles):
 
     def load(record):
         path = Path(folder) / record["file"]
-        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as stream:
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        with os.fdopen(os.open(path, flags), "rb") as stream:
             digest = sha256()
-            for block in iter(lambda: stream.read(262144), b""):
+            size = os.fstat(stream.fileno()).st_size
+            insist(0 < size <= 0xffffffff + 8, "input_changed")
+            for at in range(0, size, 262144):
+                count = min(262144, size-at)
+                block = stream.read(count)
+                insist(len(block) == count and os.fstat(stream.fileno()).st_size == size, "input_changed")
                 digest.update(block)
             insist(digest.hexdigest() == record["sha256"], "input_changed")
             stream.seek(0)
             samples, rate = sf.read(stream, frames=record["frames"], dtype="float64", always_2d=True)
         insist(rate == report["rate"] and samples.shape == (report["frames"],2), "changed_clock")
+        insist(recording_digest(samples) == record["decoded_sha256"], "input_changed")
         return samples
 
     class Instruments(dict):
