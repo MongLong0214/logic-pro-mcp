@@ -48,6 +48,22 @@ def arrangement(browser, data):
         raise Unavailable("version_mismatch") from None
 
 
+def observe_arrangement(browser, state, commit):
+    """An observed conflict cannot be undone by returning to the earlier tab."""
+    require(not state.get("invalidated"), "version_mismatch")
+    try:
+        data = snapshot(browser)
+        if state:
+            require(identity(data) == state["version"]
+                    and arrangement(browser, data) == state.get("arrangement"), "version_mismatch")
+        return data
+    except (Unavailable, TypeError, ValueError, KeyError, AttributeError):
+        if "full" in state and "archive" not in state:
+            state["invalidated"] = True
+            commit()
+        raise Unavailable("version_mismatch") from None
+
+
 def song_id(href):
     parsed = urlsplit(href)
     require(parsed.scheme == "https" and parsed.netloc == "suno.com"
@@ -69,19 +85,15 @@ def export(provider, browser, job, expected, role_evidence):
     The same job can recover a notification or a finished download without
     clicking either export again. A second version requires a new job.
     """
-    current = snapshot(browser)
-    require(job and identity(current) == expected, "version_mismatch")
-    binding = arrangement(browser, current)
     with provider.transaction("studio", job) as (state, commit):
-        if not state:
-            state.update(version=expected, arrangement=binding, marks=[])
-            commit()
-        require(state["version"] == expected and state.get("arrangement") == binding, "version_mismatch")
-
         def observe():
-            data = snapshot(browser)
-            require(identity(data) == expected, "version_mismatch")
-            return data
+            return observe_arrangement(browser, state, commit)
+
+        current = observe()
+        require(job and identity(current) == expected, "version_mismatch")
+        if not state:
+            state.update(version=expected, arrangement=arrangement(browser, current), marks=[])
+            commit()
 
         def start(key, label):
             if key not in state:
@@ -93,8 +105,9 @@ def export(provider, browser, job, expected, role_evidence):
                 browser.click("menuitem", label)
                 observe()
 
-        def finish():
+        def finish(key, value):
             state["marks"].append(observe())
+            state[key] = value
             commit()
 
         def await_result(key, result):
@@ -127,8 +140,7 @@ def export(provider, browser, job, expected, role_evidence):
                 require(len(fresh) <= 1, "version_mismatch")
                 return next(iter(fresh), None)
 
-            state["source"] = await_result("full", find_song)
-            finish()
+            finish("source", await_result("full", find_song))
         clip = provider.clip(state["source"])
         if "archive" not in state:
             if "multi" not in state:
@@ -153,8 +165,7 @@ def export(provider, browser, job, expected, role_evidence):
                 require(before == stable_file(path) and dest.stat().st_size == before[2], "artifact_changed")
                 return dest.stem
 
-            state["archive"] = await_result("multi", locate)
-            finish()
+            finish("archive", await_result("multi", locate))
         marks = state["marks"]
         require(len(marks) == 4 and all(identity(s) == expected for s in marks), "version_mismatch")
         archive = provider.root / (state["archive"] + ".zip")

@@ -4,7 +4,7 @@ from .media import Unavailable, file_hash, identity, require, same_format
 from .observations import dictionary, observe
 from .provider import PARTS, Provider, VOICE
 from .reference import bounds, freeze, mix_options, studio_mix
-from .studio import arrangement, export, lane_roles, snapshot
+from .studio import arrangement, export, lane_roles, observe_arrangement
 
 __all__ = ["Provider", "suno_capture"]
 
@@ -64,8 +64,11 @@ def _capture(provider, job, *, clip_id=None, browser=None, version=None, roles=N
     require(bool(job) and bool(clip_id) != bool(browser), "invalid_source")
     require(not (instrumental and master_id), "invalid_source")
     models = instruments or {}
-    current = snapshot(browser) if browser else None
-    binding = arrangement(browser, current) if browser else None
+    binding = None
+    if browser:
+        with provider.transaction("studio", job) as (state, commit):
+            current = observe_arrangement(browser, state, commit)
+            binding = arrangement(browser, current)
     request = identity([clip_id, version, roles, instrumental, master_id, models, binding])
     with provider.transaction("intent", job) as (prior, _):
         require(not prior or prior["request"] == request, "reference_changed")

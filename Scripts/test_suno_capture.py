@@ -252,7 +252,7 @@ class Capture(unittest.TestCase):
                                          ("2 Empty.wav", wave(waveform()*0))]))
         self.assertEqual(self.browser.snapshot(), other.snapshot())
         result = suno_capture(self.provider, "tab", **dict(self.source, browser=other))
-        self.assertEqual(result.get("reason"), "reference_changed")
+        self.assertEqual(result.get("reason"), "version_mismatch")
         self.assertEqual(other.actions, [])
         with self.assertRaisesRegex(Unavailable, "version_mismatch"):
             export(self.provider, other, "tab", self.source["version"], self.source["roles"])
@@ -307,10 +307,13 @@ class Capture(unittest.TestCase):
                 self.browser.data["names"].reverse()
 
         self.browser.click = move
-        for _ in range(2):
-            result = suno_capture(self.provider, "changed", **self.source)
-            self.assertEqual(result["reason"], "version_mismatch")
+        result = suno_capture(self.provider, "changed", **self.source)
+        self.assertEqual(result["reason"], "version_mismatch")
+        self.browser.data["names"].reverse()
+        result = suno_capture(self.provider, "changed", **self.source)
+        self.assertEqual(result.get("reason"), "version_mismatch")
         self.assertEqual(len(self.browser.actions), 2)
+        self.assertFalse(list(self.root.glob("reference-*.json")))
 
     def test_lost_browser_response_resumes_by_notification(self):
         click = self.browser.click
