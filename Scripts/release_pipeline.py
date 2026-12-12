@@ -34,11 +34,13 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import time
 import urllib.request
+import uuid
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -150,8 +152,8 @@ def sha256_file(path):
 
 
 def script_module(filename):
-    """Load a hyphen-named sibling script (the candidate verifier, the shard-manifest builder) as a module."""
-    name = filename.replace("-", "_").removesuffix(".py")
+    """Load a hyphen-named script under Scripts (the candidate verifier, the shard-manifest builder) as a module."""
+    name = Path(filename).name.replace("-", "_").removesuffix(".py")
     if name not in sys.modules:
         spec = importlib.util.spec_from_file_location(name, Path(__file__).resolve().parent / filename)
         module = importlib.util.module_from_spec(spec)
@@ -627,17 +629,41 @@ def fixture_dir():
     return Path(os.environ.get("LPM_FIXTURE_DIR") or Path(tempfile.gettempdir()) / "lpm-fixtures")
 
 
-def own_copy():
-    """The one path this runner may ever close: its fixture copy for this release."""
-    return fixture_dir() / "fx-release-pipeline.logicx"
+@contextlib.contextmanager
+def driving_logic(purpose):
+    """Hold LPM_LIVE_LOCK, the lock every job that drives Logic takes, from fixture preparation to the
+    end of qualification, so no other runner can open, focus or close a project in between."""
+    live_lock = script_module("observations/live_lock.py")
+    try:
+        live_lock.lock_path()
+    except live_lock.exclusive.LockPathUnset as unset:
+        raise Stop("failed", f"live-lock-unset: {unset}") from None
+    taken, release = live_lock.take(f"release-pipeline {purpose}")
+    if not taken:
+        raise Stop("failed", f"logic-busy: {release}")
+    try:
+        yield
+    finally:
+        release()
 
 
-def own_marker():
-    return own_copy().with_name(own_copy().name + ".owned")
+FIXTURE_TOKEN = ".release-pipeline-owner"
 
 
-def own_document(path):
-    return Path(path).resolve() == own_copy().resolve()
+def fixture_record():
+    """Which copy the pipeline created: its path, the directory's device and inode, and the token inside it."""
+    return fixture_dir().resolve() / "fx-release-pipeline.json"
+
+
+def created_by_pipeline(record):
+    """True only for the very directory the record names; a replacement at that path is foreign."""
+    path = Path(record["path"])
+    try:
+        found = os.lstat(path)
+        token = (path / FIXTURE_TOKEN).read_text(encoding="utf-8")
+    except OSError:
+        return False
+    return stat.S_ISDIR(found.st_mode) and [found.st_dev, found.st_ino] == record["identity"] and token == record["token"]
 
 
 def front_document_path():
@@ -652,41 +678,70 @@ def front_document_path():
 
 
 def prepare_logic():
-    """Make the runner's fresh fixture copy the front document, closing only that exact document."""
+    """Make a fresh fixture copy Logic's front document. The caller holds `driving_logic`; only the copy
+    the ownership record proves is the pipeline's is ever closed or removed."""
     fixture, focus = os.environ.get("LPM_QUAL_FIXTURE"), os.environ.get("LPM_FOCUS_BIN")
     if not fixture or not focus:
         raise Stop("failed", "set LPM_QUAL_FIXTURE (a .logicx) and LPM_FOCUS_BIN to prepare Logic")
-    source, copy = Path(fixture).resolve(), own_copy().resolve()
-    if source == copy or source in copy.parents or copy in source.parents:
-        raise Stop("failed", f"fixture-overlaps-copy: {source} and {copy}; nothing was touched")
+    source, directory = Path(fixture).resolve(), fixture_dir().resolve()
+    try:
+        record = json.loads(fixture_record().read_text(encoding="utf-8"))
+        old = Path(record["path"])
+        if not {"identity", "token"} <= record.keys():
+            raise KeyError("identity or token")
+    except FileNotFoundError:
+        record = old = None
+    except (OSError, ValueError, KeyError, TypeError) as unreadable:
+        raise Stop("failed", f"fixture-record-unreadable: {fixture_record()} ({type(unreadable).__name__}); "
+                             f"nothing was closed or removed") from None
+    if source == directory or source in directory.parents or (old and (source == old or old in source.parents)):
+        raise Stop("failed", f"fixture-overlaps-copy: {source} and {old or directory}; nothing was touched")
     lock = os.environ.get("LPM_LOGIC_LOCK")
     while lock and os.path.isdir(lock):
         sleep(20)
     front = front_document_path()
-    owned = own_marker().exists()  # written when this runner created the copy; nothing else may be closed or removed
-    if front is not None and not (own_document(front) and owned):
-        raise Stop("failed", f"foreign-logic-document-open: {front}; nothing was closed")
-    if front is None and copy.exists() and not owned:
-        raise Stop("failed", f"foreign-logic-document-open: {copy} exists and is not this runner's copy; nothing was removed")
     if front is not None:
+        if not (old and Path(front).resolve() == old and created_by_pipeline(record)):
+            raise Stop("failed", f"foreign-logic-document-open: {front}; nothing was closed")
         # Closes that document by reference, never "window 1": a dialog for another document cannot be hit.
-        closed = run(["osascript", "-e", f'tell application "Logic Pro" to close (first document whose path is "{copy.resolve()}") saving no'], check=False)
+        closed = run(["osascript", "-e", f'tell application "Logic Pro" to close (first document whose path is "{old}") saving no'], check=False)
         if closed.returncode != 0:
             raise Stop("failed", f"logic-close-unsupported: {closed.stderr.strip()[:100]}; the fixture copy was left open")
         sleep(3)
-    fixture_dir().mkdir(parents=True, exist_ok=True)
-    shutil.rmtree(copy, ignore_errors=True)
-    own_marker().unlink(missing_ok=True)
-    run(["ditto", fixture, str(copy)])
-    own_marker().write_text("created by Scripts/release-pipeline.sh\n", encoding="utf-8")
+    if old and os.path.lexists(old):
+        if not created_by_pipeline(record):
+            raise Stop("failed", f"foreign-logic-document-open: {old} is not the copy this pipeline created; nothing was removed")
+        shutil.rmtree(old)
+    # The copy is a directory this run creates, never one it finds, recorded before anything is copied into it.
+    copy = directory / f"fx-release-pipeline-{uuid.uuid4().hex}.logicx"
+    directory.mkdir(parents=True, exist_ok=True)
+    copy.mkdir()
+    token = uuid.uuid4().hex
+    (copy / FIXTURE_TOKEN).write_text(token, encoding="utf-8")
+    made = os.lstat(copy)
+    record = {"path": str(copy), "identity": [made.st_dev, made.st_ino], "token": token}
+    fixture_record().write_text(json.dumps(record), encoding="utf-8")
+    run(["ditto", str(source), str(copy)])
     run(["open", "-a", "Logic Pro", str(copy)])
+
+    def require_fixture_front(*, opening=False):
+        opened = front_document_path()
+        if opening and opened is None:
+            sleep(5)
+            opened = front_document_path()
+        if opened is None or Path(opened).resolve() != copy:
+            raise Stop("failed", "fixture-not-front-document: the fixture copy is not Logic's front document")
+        if not created_by_pipeline(record):
+            raise Stop("failed", "fixture-copy-changed: the front document is not the directory this run created")
+
+    # Setup owns Tracks focus. The native preflight only observes it.
     sleep(15)
+    require_fixture_front(opening=True)
     if run([focus], check=False).returncode != 0:
         sleep(5)
+        require_fixture_front()
         run([focus])
-    opened = front_document_path()
-    if opened is None or Path(opened).resolve() != copy.resolve():
-        raise Stop("failed", "fixture-not-front-document: the fixture copy is not Logic's front document")
+    require_fixture_front()
 
 
 def classify_native(output):
@@ -850,16 +905,17 @@ def land(ctx, pr):
 def native(ctx, run_id, merged):
     """One native qualification of the merge ref, retried once and only for an environmental cause."""
     with worktree(ctx, "trusted-main", "origin/main") as trusted, worktree(ctx, "candidate", merged) as candidate:
-        for attempt in (1, 2):
-            prepare_logic()
-            code, output = run_native(ctx, merged, run_id, trusted, candidate)
-            if code == 0:
-                return
-            cause = classify_native(output)
-            if cause is None:
-                raise Stop("failed", f"native failed (exit {code}) and it is not an environmental cause; not retried")
-            if attempt == 2:
-                raise Stop("failed", f"native failed twice, both times: {cause}")
+        with driving_logic(f"native {run_id}"):
+            for attempt in (1, 2):
+                prepare_logic()
+                code, output = run_native(ctx, merged, run_id, trusted, candidate)
+                if code == 0:
+                    return
+                cause = classify_native(output)
+                if cause is None:
+                    raise Stop("failed", f"native failed (exit {code}) and it is not an environmental cause; not retried")
+                if attempt == 2:
+                    raise Stop("failed", f"native failed twice, both times: {cause}")
 
 
 def stage_land(ctx):
@@ -984,9 +1040,10 @@ def stage_qualify_and_tag(ctx):
         return "skipped", (f"dry-run: would prepare Logic and run release.sh once on run {done['id']} (qualify, hold check, tag) "
                            f"{'(HELD: ' + reason + ')' if reason else ''}")
     sync_checkout(ctx)
-    prepare_logic()
-    # One trusted invocation: release.sh qualifies, checks the hold, then tags. A hold means a rerun qualifies again.
-    result = release_sh(ctx, done["id"], {})
+    with driving_logic(f"qualify-and-tag {ctx.version}"):
+        prepare_logic()
+        # One trusted invocation: release.sh qualifies, checks the hold, then tags. A hold means a rerun qualifies again.
+        result = release_sh(ctx, done["id"], {})
     if result.returncode == 3:
         reason = next((l for l in reversed(result.stderr.splitlines()) if l.startswith("HELD:")), "HELD: (no reason printed)")
         raise Stop("held", f"qualified; tag withheld: {reason[6:]}"[:160])
