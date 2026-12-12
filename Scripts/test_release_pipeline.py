@@ -776,25 +776,107 @@ class LandTests(unittest.TestCase):
 
 
 class LogicTests(unittest.TestCase):
+    def setUp(self):
+        self.ctx = P.Ctx("v0.0.0", False)
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.source = Path(temp.name, "Source.logicx")
+        self.data = Path("Alternatives/000/ProjectData")
+        (self.source / self.data).parent.mkdir(parents=True)
+        (self.source / self.data).write_bytes(b"original")
+
     def prepare(self, fronts, *, first_focus_fails=False, **env):
         calls = []
-        base = {"LPM_QUAL_FIXTURE": "/fixture/Q.logicx", "LPM_FOCUS_BIN": "fixture-focus", "LPM_FIXTURE_DIR": tempfile.mkdtemp()}
+        self.events = []
+        elapsed = 0
+        base = {"LPM_QUAL_FIXTURE": str(self.source), "LPM_FOCUS_BIN": "fixture-focus",
+                "LPM_FIXTURE_DIR": str(self.source.parent / "copies")}
+        observations = None if callable(fronts) else iter(fronts)
+
+        def wait(seconds):
+            nonlocal elapsed
+            elapsed += seconds
+            self.events.append(("wait", seconds))
+
+        def observe():
+            self.events.append(("front", elapsed))
+            return fronts(elapsed) if callable(fronts) else next(observations)
 
         def run(argv, **kw):
             calls.append([str(a) for a in argv])
-            if first_focus_fails and argv == [base["LPM_FOCUS_BIN"]] and calls.count(argv) == 1:
-                return cp(1)
+            if argv[0] == "ditto":
+                self.copy = Path(argv[2])
+                shutil.copytree(argv[1], self.copy)
+            if argv == [base["LPM_FOCUS_BIN"]]:
+                self.events.append(("focus", elapsed))
+                if first_focus_fails and calls.count(argv) == 1:
+                    return cp(1)
             return cp(0)
 
-        with mock.patch.dict(os.environ, {**base, **env}), mock.patch.object(P, "sleep", lambda s: None), \
-                mock.patch.object(P, "front_document_path", side_effect=fronts), \
+        with mock.patch.dict(os.environ, {**base, **env}), mock.patch.object(P, "sleep", wait), \
+                mock.patch.object(P, "front_document_path", side_effect=observe), \
                 mock.patch.object(P, "run", side_effect=run):
             try:
-                P.prepare_logic()
+                P.prepare_logic(self.ctx)
                 error = None
             except P.Stop as stop:
                 error = stop
-        return calls, error, base["LPM_FIXTURE_DIR"] if "LPM_FIXTURE_DIR" not in env else env["LPM_FIXTURE_DIR"]
+        return calls, error, env.get("LPM_FIXTURE_DIR", base["LPM_FIXTURE_DIR"])
+
+    def test_distinct_runs_never_replace_one_anothers_copy(self):
+        def front(now):
+            return str(self.copy) if now else None
+
+        self.assertIsNone(self.prepare(front)[1])
+        first = self.copy
+        self.ctx = P.Ctx("v0.0.0", False)
+        self.assertIsNone(self.prepare(front)[1])
+        self.assertNotEqual(first, self.copy)
+        self.assertTrue((first / self.data).is_file())
+
+    def test_replaced_project_data_blocks_first_focus_and_retry(self):
+        for swap_at in (15, 20):
+            def front(now):
+                if not now:
+                    return None
+                if now == swap_at:
+                    shutil.rmtree(self.copy)
+                    shutil.copytree(self.source, self.copy)
+                    (self.copy / self.data).write_bytes(b"other project")
+                return str(self.copy)
+
+            with self.subTest(swap_at=swap_at):
+                calls, error, _ = self.prepare(front, first_focus_fails=True)
+                self.assertEqual(calls.count(["fixture-focus"]), 0 if swap_at == 15 else 1)
+                self.assertIn("fixture-copy-changed", error.detail)
+
+    def test_empty_document_list_gets_one_bounded_opening_grace_period(self):
+        calls, error, _ = self.prepare(lambda now: str(self.copy) if now >= 18 else None)
+        self.assertIsNone(error)
+        self.assertEqual(calls.count(["fixture-focus"]), 1)
+        self.assertEqual(self.events, [("front", 0), ("wait", 15), ("front", 15), ("wait", 5),
+                                       ("front", 20), ("focus", 20), ("front", 20)])
+        calls, error, _ = self.prepare([None, None, None])
+        self.assertIn("fixture-not-front-document", error.detail)
+        self.assertNotIn(["fixture-focus"], calls)
+
+    def test_retry_checks_front_after_wait_and_after_success(self):
+        def front(now):
+            if not now:
+                return None
+            return "Other.logicx" if now >= 20 else str(self.copy)
+
+        calls, error, _ = self.prepare(front, first_focus_fails=True)
+        self.assertIn("fixture-not-front-document", error.detail)
+        self.assertEqual(calls.count(["fixture-focus"]), 1)
+        self.assertEqual(self.events, [("front", 0), ("wait", 15), ("front", 15), ("focus", 15),
+                                       ("wait", 5), ("front", 20)])
+        calls, error, _ = self.prepare(
+            lambda now: None if not now else "Other.logicx" if ("focus", 20) in self.events else str(self.copy),
+            first_focus_fails=True)
+        self.assertEqual(calls.count(["fixture-focus"]), 2)
+        self.assertEqual(self.events[-3:], [("front", 20), ("focus", 20), ("front", 20)])
+        self.assertIn("fixture-not-front-document", error.detail)
 
     def test_an_unrelated_open_project_gets_no_close_or_discard_action(self):
         calls, error, _ = self.prepare(["/Users/x/Music/My Song.logicx"])
@@ -812,8 +894,8 @@ class LogicTests(unittest.TestCase):
 
     def test_the_exact_fixture_copy_is_closed_by_document_reference_and_must_come_back_front(self):
         directory = tempfile.mkdtemp()
-        own = str(Path(directory, "fx-release-pipeline.logicx"))
-        Path(directory, "fx-release-pipeline.logicx.owned").write_text("created by the pipeline")
+        own = str(Path(directory, self.ctx.fixture_name))
+        Path(directory, self.ctx.fixture_name + ".owned").write_text("created by the pipeline")
         calls, error, _ = self.prepare([own, own, own], LPM_FIXTURE_DIR=directory)
         self.assertIsNone(error)
         closes = [c for c in calls if c[0] == "osascript"]
@@ -828,7 +910,7 @@ class LogicTests(unittest.TestCase):
 
     def test_tracks_focus_retry_is_limited_to_the_reopened_fixture(self):
         with tempfile.TemporaryDirectory() as directory:
-            own = str(Path(directory, "fx-release-pipeline.logicx"))
+            own = str(Path(directory, self.ctx.fixture_name))
             calls, error, _ = self.prepare([None, own, own, own], first_focus_fails=True, LPM_FIXTURE_DIR=directory)
             self.assertIsNone(error)
             self.assertEqual([c[0] for c in calls], ["ditto", "open", "fixture-focus", "fixture-focus"])
@@ -839,9 +921,9 @@ class LogicTests(unittest.TestCase):
             self.assertEqual(calls.count(["fixture-focus"]), 1)
             self.assertIn("fixture-not-front-document", error.detail)
 
-    def test_an_unrelated_project_at_the_fixed_path_without_the_ownership_marker_is_left_alone(self):
+    def test_an_unrelated_project_at_the_run_path_without_the_ownership_marker_is_left_alone(self):
         directory = tempfile.mkdtemp()
-        own = Path(directory, "fx-release-pipeline.logicx")
+        own = Path(directory, self.ctx.fixture_name)
         own.mkdir()
         (own / "projectData").write_text("somebody's unsaved work")
         for fronts in ([str(own)], [None]):  # open in Logic, or sitting on disk
@@ -852,17 +934,17 @@ class LogicTests(unittest.TestCase):
 
     def test_a_source_fixture_that_overlaps_the_copy_is_refused_before_anything_is_removed(self):
         directory = tempfile.mkdtemp()
-        own = Path(directory, "fx-release-pipeline.logicx")
+        own = Path(directory, self.ctx.fixture_name)
         own.mkdir()
         (own / "projectData").write_text("the only copy")
-        Path(directory, "fx-release-pipeline.logicx.owned").write_text("x")
+        Path(directory, self.ctx.fixture_name + ".owned").write_text("x")
         for source in (str(own), directory, str(own / "projectData")):
             calls = []
             with mock.patch.dict(os.environ, {"LPM_QUAL_FIXTURE": source, "LPM_FOCUS_BIN": "/bin/focus", "LPM_FIXTURE_DIR": directory}), \
                     mock.patch.object(P, "front_document_path", return_value=str(own)), \
                     mock.patch.object(P, "run", side_effect=lambda argv, **kw: calls.append(argv) or cp(0)):
                 with self.assertRaises(P.Stop) as caught:
-                    P.prepare_logic()
+                    P.prepare_logic(self.ctx)
             self.assertIn("fixture-overlaps-copy", caught.exception.detail)
             self.assertEqual(calls, [])
             self.assertEqual((own / "projectData").read_text(), "the only copy")
@@ -875,8 +957,8 @@ class LogicTests(unittest.TestCase):
 
     def test_a_close_logic_refuses_leaves_the_document_open_and_says_why(self):
         directory = tempfile.mkdtemp()
-        own = str(Path(directory, "fx-release-pipeline.logicx"))
-        Path(directory, "fx-release-pipeline.logicx.owned").write_text("x")
+        own = str(Path(directory, self.ctx.fixture_name))
+        Path(directory, self.ctx.fixture_name + ".owned").write_text("x")
         calls = []
 
         def fake_run(argv, **kw):
@@ -887,7 +969,7 @@ class LogicTests(unittest.TestCase):
                 mock.patch.object(P, "sleep", lambda s: None), mock.patch.object(P, "front_document_path", return_value=own), \
                 mock.patch.object(P, "run", side_effect=fake_run):
             with self.assertRaises(P.Stop) as caught:
-                P.prepare_logic()
+                P.prepare_logic(self.ctx)
         self.assertIn("logic-close-unsupported", caught.exception.detail)
         self.assertIn("-1728", caught.exception.detail)
         self.assertEqual([c[0] for c in calls], ["osascript"], "no click fallback, no copy, no open")

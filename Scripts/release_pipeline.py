@@ -39,6 +39,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+import uuid
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -74,6 +75,7 @@ class Ctx:
         self.date = os.environ.get("LPM_RELEASE_DATE") or datetime.date.today().isoformat()
         self.work = Path(os.environ.get("LPM_WORK_DIR") or tempfile.gettempdir()) / f"lpm-release-{self.ver}"
         self.branch = f"release/{version}"
+        self.fixture_name = f"fx-release-pipeline-{uuid.uuid4().hex}.logicx"
         self.mcpb_sha = None  # set by verify_release from the published SHA256SUMS
 
 
@@ -627,17 +629,9 @@ def fixture_dir():
     return Path(os.environ.get("LPM_FIXTURE_DIR") or Path(tempfile.gettempdir()) / "lpm-fixtures")
 
 
-def own_copy():
-    """The one path this runner may ever close: its fixture copy for this release."""
-    return fixture_dir() / "fx-release-pipeline.logicx"
-
-
-def own_marker():
-    return own_copy().with_name(own_copy().name + ".owned")
-
-
-def own_document(path):
-    return Path(path).resolve() == own_copy().resolve()
+def own_copy(ctx):
+    """Reuse a path only across this invocation's qualification attempts."""
+    return fixture_dir().resolve() / ctx.fixture_name
 
 
 def front_document_path():
@@ -651,20 +645,23 @@ def front_document_path():
     raise Stop("failed", "foreign-logic-document-open: the front document cannot be identified; nothing was touched")
 
 
-def prepare_logic():
+def prepare_logic(ctx):
     """Make the runner's fresh fixture copy the front document, closing only that exact document."""
     fixture, focus = os.environ.get("LPM_QUAL_FIXTURE"), os.environ.get("LPM_FOCUS_BIN")
     if not fixture or not focus:
         raise Stop("failed", "set LPM_QUAL_FIXTURE (a .logicx) and LPM_FOCUS_BIN to prepare Logic")
-    source, copy = Path(fixture).resolve(), own_copy().resolve()
+    source, copy = Path(fixture).resolve(), own_copy(ctx)
+    marker = copy.with_name(copy.name + ".owned")
     if source == copy or source in copy.parents or copy in source.parents:
         raise Stop("failed", f"fixture-overlaps-copy: {source} and {copy}; nothing was touched")
     lock = os.environ.get("LPM_LOGIC_LOCK")
     while lock and os.path.isdir(lock):
         sleep(20)
     front = front_document_path()
-    owned = own_marker().exists()  # written when this runner created the copy; nothing else may be closed or removed
-    if front is not None and not (own_document(front) and owned):
+    if copy.is_symlink():
+        raise Stop("failed", "fixture-copy-changed: the fixture copy is a symlink")
+    owned = marker.exists()  # written when this runner created the copy; nothing else may be closed or removed
+    if front is not None and not (Path(front).resolve() == copy and owned):
         raise Stop("failed", f"foreign-logic-document-open: {front}; nothing was closed")
     if front is None and copy.exists() and not owned:
         raise Stop("failed", f"foreign-logic-document-open: {copy} exists and is not this runner's copy; nothing was removed")
@@ -674,21 +671,39 @@ def prepare_logic():
         if closed.returncode != 0:
             raise Stop("failed", f"logic-close-unsupported: {closed.stderr.strip()[:100]}; the fixture copy was left open")
         sleep(3)
-    fixture_dir().mkdir(parents=True, exist_ok=True)
+
+    def project_digest(project):
+        try:
+            return sha256_file(project / "Alternatives" / "000" / "ProjectData")
+        except OSError as exc:
+            raise Stop("failed", "fixture-copy-changed: ProjectData is unreadable") from exc
+
+    expected = project_digest(source)
+
+    def require_original_copy():
+        if copy.resolve() != copy or project_digest(copy) != expected:
+            raise Stop("failed", "fixture-copy-changed: the fixture no longer matches its source")
+
+    copy.parent.mkdir(parents=True, exist_ok=True)
     shutil.rmtree(copy, ignore_errors=True)
-    own_marker().unlink(missing_ok=True)
-    run(["ditto", fixture, str(copy)])
-    own_marker().write_text("created by Scripts/release-pipeline.sh\n", encoding="utf-8")
+    marker.unlink(missing_ok=True)
+    run(["ditto", str(source), str(copy)])
+    require_original_copy()
+    marker.write_text("created by Scripts/release-pipeline.sh\n", encoding="utf-8")
     run(["open", "-a", "Logic Pro", str(copy)])
 
-    def require_fixture_front():
+    def require_fixture_front(*, opening=False):
         opened = front_document_path()
-        if opened is None or Path(opened).resolve() != copy.resolve():
+        if opening and opened is None:
+            sleep(5)
+            opened = front_document_path()
+        if opened is None or Path(opened).resolve() != copy:
             raise Stop("failed", "fixture-not-front-document: the fixture copy is not Logic's front document")
+        require_original_copy()
 
     # Setup owns Tracks focus. The native preflight only observes it.
     sleep(15)
-    require_fixture_front()
+    require_fixture_front(opening=True)
     if run([focus], check=False).returncode != 0:
         sleep(5)
         require_fixture_front()
@@ -858,7 +873,7 @@ def native(ctx, run_id, merged):
     """One native qualification of the merge ref, retried once and only for an environmental cause."""
     with worktree(ctx, "trusted-main", "origin/main") as trusted, worktree(ctx, "candidate", merged) as candidate:
         for attempt in (1, 2):
-            prepare_logic()
+            prepare_logic(ctx)
             code, output = run_native(ctx, merged, run_id, trusted, candidate)
             if code == 0:
                 return
@@ -991,7 +1006,7 @@ def stage_qualify_and_tag(ctx):
         return "skipped", (f"dry-run: would prepare Logic and run release.sh once on run {done['id']} (qualify, hold check, tag) "
                            f"{'(HELD: ' + reason + ')' if reason else ''}")
     sync_checkout(ctx)
-    prepare_logic()
+    prepare_logic(ctx)
     # One trusted invocation: release.sh qualifies, checks the hold, then tags. A hold means a rerun qualifies again.
     result = release_sh(ctx, done["id"], {})
     if result.returncode == 3:

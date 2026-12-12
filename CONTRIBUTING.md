@@ -259,9 +259,11 @@ non-zero on `failed` (1) and `held` (3).
   frontmost or a GitHub 5xx, never for a test failure (a failed test wins over any retryable cause). A
   finished run is rerun with `--failed` only, and an exact CI run that already succeeded is reused. If the PR
   head or `main` moves while native runs, qualification restarts (at most twice). The runner closes exactly one
-  document, `$LPM_FIXTURE_DIR/fx-release-pipeline.logicx`, by AppleScript document reference with `saving no`, and
-  only when it is the front document and the pipeline's ownership marker (`fx-release-pipeline.logicx.owned`, written when it made the copy) sits beside it; a source fixture that overlaps the copy is refused; any other open project stops the stage with
-  `foreign-logic-document-open`, and a refused close with `logic-close-unsupported`; nothing else is touched.
+  document, `$LPM_FIXTURE_DIR/fx-release-pipeline-<run-id>.logicx`, by AppleScript document reference with
+  `saving no`. It must be the front document and have the adjacent `.owned` marker for this run. The runner
+  refuses overlapping source and copy paths and checks the copy's `ProjectData` digest before each focus attempt.
+  A different front project stops preparation with `foreign-logic-document-open` and a refused close with
+  `logic-close-unsupported`.
 - **Hold.** To stop the release before any tag exists (for example while a review is open), write the
   reason on one line in `.release-hold` at the repo root, or set `RELEASE_HOLD=<reason>` in CI. The file is
   deliberately untracked (it is git-ignored and local to the release host); `RELEASE_HOLD` is the CI form.
