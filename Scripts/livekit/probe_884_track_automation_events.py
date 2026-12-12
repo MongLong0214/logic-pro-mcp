@@ -7,6 +7,7 @@ This observer does not open windows, edit points or change track selection.
 """
 import ctypes
 import json
+import os
 import pathlib
 import re
 import sys
@@ -86,15 +87,28 @@ def observe(ax, project):
         for child in array(answer):
             yield from nodes(child, depth + 1)
 
+    def package(path):
+        try:
+            identity = path.stat()
+            resolved = path.resolve(strict=True)
+            matches_package = (resolved.suffix == ".logicx" and resolved.is_dir()
+                               and os.path.samestat(identity, resolved.stat()))
+        except (OSError, RuntimeError, ValueError) as error:
+            raise RuntimeError("Unexpected project") from error
+        require(matches_package, "Unexpected project")
+        return identity
+
+    expected = package(project)
+
     def windows():
         result = [w for w in children(ax.app, "AXWindows") if role(w) != "AXHelpTag"]
         require(len(result) == 2, "Expected one Arrange and one list window")
         for window in result:
             url = urllib.parse.urlsplit(value(window, "AXDocument") or "")
             require(url.scheme == FILE_SCHEME and url.netloc in ("", "localhost") and not url.query
-                    and not url.fragment and url.path.startswith("/")
-                    and pathlib.Path(urllib.parse.unquote(url.path)).resolve() == project.resolve(),
-                    "Unexpected project")
+                    and not url.fragment and url.path.startswith("/"), "Unexpected project")
+            document = pathlib.Path(urllib.parse.unquote(url.path, errors="strict"))
+            require(os.path.samestat(package(document), expected), "Unexpected project")
         event = only((w for w in result if "Track Automation Root Folder:" in (value(w, "AXTitle") or "")),
                      "dedicated window")
         return only((w for w in result if not ax.same(w, event)), "Arrange window"), event
@@ -117,9 +131,16 @@ def observe(ax, project):
                 continue
             for key in ("AXDescription", "AXTitle", "AXValue"):
                 text = value(field, key)
-                if isinstance(text, str) and text.strip() and text.strip() != "0":
-                    names.add(text)
-                    break
+                if not isinstance(text, str) or not text.strip():
+                    continue
+                # The field description can be the literal name "0" above a numeric placeholder.
+                # An isolated string zero in AXValue needs the header's quoted name as evidence.
+                if key == "AXValue" and text == "0":
+                    label = value(header, "AXDescription") or ""
+                    if not any(token in label for token in ("‘0’", "“0”", "'0'", '"0"')):
+                        continue
+                names.add(text)
+                break
         return only(names, "track name field")
 
     def flag(cell):

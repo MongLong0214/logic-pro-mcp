@@ -1,3 +1,4 @@
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -44,11 +45,13 @@ class DedicatedList:
     positions = ["0 4 4 240", "1 1 1 1", "1 4 4 240", "2 1 1 1"]
     titles = ["L", "M", "Position", "Status", "Ch", "Num", "Val", "Length/Info"]
 
-    def __init__(self, name="Keys"):
+    def __init__(self, project, name="Keys"):
         self.name = name
         self.rename = self.change_mute = self.bad_flag = self.empty = False
         self.path_override = None
-        self.project = Path("/tmp/Automation.logicx")
+        self.project = project
+        self.document = {}
+        self.description_backed = False
         self.epoch = 0
         self.ax = Mock()
         self.cf = Mock()
@@ -106,12 +109,16 @@ class DedicatedList:
     def value(self, item, key):
         name = "Bass" if self.rename and self.epoch else self.name
         self.desc["h4"] = f"4개의 ‘{name}’ 트랙"
-        self.values["h4_field"] = name
+        if self.description_backed:
+            self.desc["h4_field"] = name
+            self.values["h4_field"] = 0
+        else:
+            self.values["h4_field"] = name
         self.values["event_path"] = "Track Automation Root Folder:" + (self.path_override or name)
         title = "Track Automation Root Folder:" + name if item == "event_window" else None
         if item.startswith("title") and item[-1].isdigit():
             title = self.titles[int(item[-1])]
-        attrs = {"AXRole": self.roles.get(item, "AXButton"), "AXDocument": self.project.as_uri(),
+        attrs = {"AXRole": self.roles.get(item, "AXButton"), "AXDocument": self.document.get(item, self.project).as_uri(),
                  "AXTitle": title, "AXDescription": self.desc.get(item), "AXSelected": item == "h4",
                  "AXHelp": "Region Path" if item == "event_path" else None, "AXValue": self.values.get(item),
                  "AXValueDescription": str(self.values.get(item))}
@@ -120,7 +127,11 @@ class DedicatedList:
 
 class ListTests(unittest.TestCase):
     def setUp(self):
-        self.ax = DedicatedList()
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        project = Path(directory.name) / "Copy.logicx"
+        project.mkdir()
+        self.ax = DedicatedList(project)
 
     def capture(self, path=None):
         with patch.object(probe.cb, "cfstring", return_value=1):
@@ -133,7 +144,51 @@ class ListTests(unittest.TestCase):
         self.assertNotIn(self.ax.name, str(result))
 
     def test_project_symlink_resolves_to_the_same_package(self):
-        self.capture(self.ax.project.resolve())
+        alias = self.ax.project.with_name("Working.logicx")
+        alias.symlink_to(self.ax.project, target_is_directory=True)
+        self.ax.document["arrange"] = alias
+        self.assertEqual(len(self.capture()["first"]["events"]), 4)
+        self.assertEqual(len(self.capture(alias)["first"]["events"]), 4)
+
+    def test_broken_document_alias_cannot_claim_the_project(self):
+        alias = self.ax.project.with_name("Broken.logicx")
+        alias.symlink_to("missing/../Copy.logicx", target_is_directory=True)
+        self.assertFalse(alias.exists())
+        for window in ("arrange", "event_window"):
+            with self.subTest(window=window):
+                self.ax.document = {window: alias}
+                with self.assertRaisesRegex(RuntimeError, "Unexpected project"):
+                    self.capture()
+
+    def test_another_existing_project_is_rejected(self):
+        other = self.ax.project.with_name("Other.logicx")
+        other.mkdir()
+        self.ax.document["event_window"] = other
+        with self.assertRaisesRegex(RuntimeError, "Unexpected project"):
+            self.capture()
+
+    def test_zero_is_a_valid_description_backed_name(self):
+        self.ax.description_backed = True
+        self.ax.name = "0"
+        self.assertEqual(len(self.capture()["first"]["events"]), 4)
+
+    def test_zero_named_sibling_does_not_hide_the_selected_track(self):
+        self.ax.desc["h2"] = "Track ‘0’"
+        self.ax.desc["h2_field"] = "0"
+        self.ax.values["h2_field"] = 0
+        self.assertEqual(len(self.capture()["first"]["events"]), 4)
+
+    def test_literal_zero_in_value_needs_corroboration(self):
+        self.ax.name = "0"
+        self.assertEqual(len(self.capture()["first"]["events"]), 4)
+        self.ax.values["h2_field"] = "0"
+        with self.assertRaises(RuntimeError):
+            self.capture()
+
+    def test_numeric_placeholder_does_not_supply_a_name(self):
+        self.ax.values["h2_field"] = 0
+        with self.assertRaises(RuntimeError):
+            self.capture()
 
     def test_truncated_display_name_is_not_a_path_match(self):
         self.ax.name = "Sam’s Keys"
