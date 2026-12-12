@@ -27,6 +27,7 @@ extension SetupDoctor {
             runtime: runtime,
             claudeRegistration: claudeRegistration
         )
+        let runningIdentity = executablePath.map(runtime.executableIdentity)
         var rendered: [String] = []
         var stale = false
         var indeterminateStaleRisk = false
@@ -34,7 +35,7 @@ extension SetupDoctor {
         for path in candidates {
             let arch = runtime.runCommand("/usr/bin/lipo", ["-archs", path]).output?.stdout
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            let isRunningExecutable = standardized(path) == standardized(executablePath ?? "")
+            let isRunningExecutable = runtime.executableIdentity(path) == runningIdentity
             switch staticVersionForPath(path) {
             case let .version(version):
                 rendered.append("\(path):\(arch?.isEmpty == false ? arch! : "unknown"):\(version)")
@@ -235,7 +236,8 @@ extension SetupDoctor {
         var seen: Set<String> = []
         return paths.compactMap { path in
             let clean = standardized(path)
-            guard seen.insert(clean).inserted, runtime.isRegularFile(clean) else { return nil }
+            guard runtime.isRegularFile(clean),
+                  seen.insert(runtime.executableIdentity(clean)).inserted else { return nil }
             return clean
         }
     }

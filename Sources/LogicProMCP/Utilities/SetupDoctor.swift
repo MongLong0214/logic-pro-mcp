@@ -328,6 +328,10 @@ enum SetupDoctor {
             AXLogicProElements.blockingDialogInfo()
         }
         var fileExistsAtPath: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+        // Keep the configured path for display while comparing the executable it selects.
+        var executableIdentity: (String) -> String = { path in
+            URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path
+        }
         var isRegularFile: (String) -> Bool = { path in
             var isDirectory: ObjCBool = false
             guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) else { return false }
@@ -413,7 +417,7 @@ enum SetupDoctor {
         var staticVersionCache: [String: StaticVersionResult] = [:]
 
         func staticVersionForPath(_ path: String) -> StaticVersionResult {
-            let key = standardized(path)
+            let key = runtime.executableIdentity(path)
             if let cached = staticVersionCache[key] { return cached }
             let strings = runtime.runCommand("/usr/bin/strings", ["-a", path]).output?.stdout ?? ""
             let result = Self.staticVersion(fromStringsOutput: strings)

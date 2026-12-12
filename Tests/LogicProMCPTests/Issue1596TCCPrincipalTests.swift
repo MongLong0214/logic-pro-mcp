@@ -227,6 +227,25 @@ private func measuredPrincipal(path: String, isSelf: Bool = true) throws -> TCCR
 
 // MARK: - --check-permissions / logic_system permissions summary
 
+@Test func test1655ReleaseAndUnrelatedCellarDoNotImplyHomebrew() throws {
+    for path in ["/usr/local/bin/LogicProMCP", "/opt/homebrew/bin/LogicProMCP",
+                 "/tmp/Cellar/logic-pro-mcp/1/bin/LogicProMCP",
+                 "/usr/local/Cellar/another-formula/1/bin/LogicProMCP"] {
+        let principal = try measuredPrincipal(path: path)
+        #expect(principal.label == "LogicProMCP (other install)")
+        #expect(!principal.summaryLine.contains("Homebrew upgrade"))
+    }
+}
+
+@Test func test1655UpgradeScopeIsIndependentOfDisplayLabel() throws {
+    let principal = try #require(TCCResponsibility.principal(
+        selfPID: 10, responsiblePID: { _ in 10 },
+        pathForPID: { _ in "/usr/local/Cellar/logic-pro-mcp/1/bin/LogicProMCP" },
+        labelForPath: { _ in "LogicProMCP" }
+    ))
+    #expect(principal.summaryLine.contains("Homebrew upgrade"))
+}
+
 @Test func test1655HomebrewUpgradeScopeFollowsTheMeasuredPrincipal() throws {
     for granted in [false, true] {
         var checked = PermissionChecker.PermissionStatus(

@@ -148,6 +148,59 @@ private func doctorV3Check(_ report: SetupDoctor.Report, _ id: String) throws ->
     #expect(check.summary == "Canonical LogicProMCP binary inventory found no stale installed binary.")
 }
 
+@Test func test1655RegisteredAliasOfRunningBinaryAllowsIndeterminateVersion() throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+    try fm.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: root) }
+    let target = root.appendingPathComponent("LogicProMCP")
+    let alias = root.appendingPathComponent("registered")
+    try Data().write(to: target)
+    try fm.createSymbolicLink(at: alias, withDestinationURL: target)
+    let runtime = doctorV3Runtime(
+        resolvedExecutablePath: target.path,
+        registration: .registered(command: alias.path),
+        regular: { $0 == alias.path || $0 == target.path },
+        commandHandler: { _, _ in nil }
+    )
+    let check = try doctorV3Check(doctorV3Report(runtime), "install.binary_inventory")
+    #expect(check.evidence["indeterminate"] == SetupDoctor.homeRelativePath(alias.path))
+    #expect(check.status == .pass)
+}
+
+@Test(arguments: ["/opt/homebrew", "/usr/local"])
+func test1655InventoryDeduplicatesHomebrewLinksAndKeepsStaleInstall(prefix: String) throws {
+    let binary = "\(prefix)/bin/LogicProMCP"
+    let registered = "\(prefix)/opt/logic-pro-mcp/bin/LogicProMCP"
+    let running = "\(prefix)/Cellar/logic-pro-mcp/1/bin/LogicProMCP"
+    let other = prefix == "/usr/local" ? "/opt/homebrew/bin/LogicProMCP" : "/usr/local/bin/LogicProMCP"
+    for hasStale in [false, true] {
+        var scans: [String] = []
+        var runtime = doctorV3Runtime(
+            resolvedExecutablePath: running,
+            registration: .registered(command: registered),
+            regular: { $0 == binary || $0 == registered || (hasStale && $0 == other) },
+            commandHandler: { cmd, args in
+                guard cmd == "/usr/bin/strings", let path = args.last else { return nil }
+                scans.append(path)
+                let versions = path == other ? "3.5.0\n" : "\(ServerConfig.serverVersion)\n3.40.1\n"
+                return .init(exitCode: 0, stdout: versions, stderr: "")
+            }
+        )
+        runtime.executableIdentity = { path in
+            path == binary || path == registered ? running : path
+        }
+        let check = try doctorV3Check(doctorV3Report(runtime), "install.binary_inventory")
+        #expect(check.status == (hasStale ? .warn : .pass))
+        #expect(check.evidence["stale"] == (hasStale ? "true" : nil))
+        let indeterminate = try #require(check.evidence["indeterminate"])
+        #expect(indeterminate.contains(binary))
+        #expect(!indeterminate.contains(registered))
+        #expect(scans.filter { $0 == binary || $0 == registered }.count == 1)
+        #expect(scans.filter { $0 == other }.count == (hasStale ? 1 : 0))
+    }
+}
+
 @Test func testDoctorV3BareRegisteredCommandResolvesCanonicalPath() throws {
     let report = doctorV3Report(doctorV3Runtime(registration: .registered(command: "LogicProMCP")))
     let check = try doctorV3Check(report, "mcp.registration_target")
