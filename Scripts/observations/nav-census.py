@@ -190,11 +190,18 @@ def _drive(args, plan):
               f"({declared['build']}); `label-census.py run {args.locale} --write` first -- the menu paths come from it")
         return 2
     process = census["host"].get("process", "")
-    if not re.fullmatch("[0-9a-f]{64}", process):
+    if not evidence.current_process(census["host"]):
         print("PRECONDITION: first capture the current Logic process with label-census.py run")
         return 2
     # Every probe, including both window reads around each action, checks this before it can press.
+    try:
+        evidence.verify_menu_source(census)
+    except (KeyError, TypeError, ValueError) as exc:
+        print(f"PRECONDITION: invalid source menu: {exc}")
+        return 2
     os.environ["LPM_CENSUS_PROCESS"] = process
+    os.environ["LPM_CENSUS_VERSION"] = census["host"]["version"]
+    os.environ["LPM_CENSUS_BUILD"] = census["host"]["build"]
     if not os.path.isdir(FIXTURE):
         print(f"PRECONDITION: fixture {FIXTURE} does not exist")
         return 2

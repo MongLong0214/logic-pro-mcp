@@ -1,0 +1,440 @@
+{
+  "en-US": {
+    "menu": [
+      {"path": "AXMenuBar/AXMenuBarItem[File]/AXMenu/AXMenuItem[Save As…]", "title": "Save As…", "role": "AXMenuItem", "identifier": "saveDocumentAs:", "surface": "arrange.menus"},
+      {"path": "AXMenuBar/AXMenuBarItem[Track]/AXMenu/AXMenuItem[New Tracks…]", "title": "New Tracks…", "role": "AXMenuItem", "identifier": "globalMenuItemCall:", "surface": "arrange.menus"},
+      {"path": "AXMenuBar/AXMenuBarItem[Window]/AXMenu/AXMenuItem[Step Input Keyboard]", "title": "Step Input Keyboard", "role": "AXMenuItem", "identifier": "globalMenuItemCall:", "surface": "arrange.menus"}
+    ],
+    "dialogs": []
+  },
+  "ko-KR": {
+    "menu": [
+      {"path": "AXMenuBar/AXMenuBarItem[파일]/AXMenu/AXMenuItem[별도 저장…]", "title": "별도 저장…", "role": "AXMenuItem", "identifier": "saveDocumentAs:", "surface": "arrange.menus"},
+      {"path": "AXMenuBar/AXMenuBarItem[트랙]/AXMenu/AXMenuItem[새로운 트랙…]", "title": "새로운 트랙…", "role": "AXMenuItem", "identifier": "globalMenuItemCall:", "surface": "arrange.menus"},
+      {"path": "AXMenuBar/AXMenuBarItem[윈도우]/AXMenu/AXMenuItem[스텝 입력 키보드 보기]", "title": "스텝 입력 키보드 보기", "role": "AXMenuItem", "identifier": "globalMenuItemCall:", "surface": "arrange.menus"}
+    ],
+    "dialogs": [
+      [
+        {"role": "AXWindow", "subrole": "AXDialog", "title": "저장", "path": "AXWindow[저장]", "identifier": "save-panel", "surface": "project.lifecycle"},
+        {"role": "AXTextField", "path": "AXWindow[저장]/AXSplitGroup/AXTextField{saveAsNameTextField}", "identifier": "saveAsNameTextField"},
+        {"role": "AXRadioButton", "path": "AXWindow[저장]/AXSplitGroup/AXRadioButton{_NS:103}", "title": "패키지"},
+        {"role": "AXRadioButton", "path": "AXWindow[저장]/AXSplitGroup/AXRadioButton{_NS:8}", "title": "폴더"},
+        {"role": "AXButton", "path": "AXWindow[저장]/AXSplitGroup/AXButton{CancelButton}", "enabled": true, "identifier": "CancelButton"}
+      ],
+      [
+        {"role": "AXWindow", "subrole": "AXDialog", "title": "가져오기", "path": "AXWindow[가져오기]", "identifier": "open-panel", "surface": "project.lifecycle"},
+        {"role": "AXButton", "path": "AXWindow[가져오기]/AXSplitGroup/AXButton{CancelButton}", "enabled": true, "identifier": "CancelButton"},
+        {"role": "AXButton", "path": "AXWindow[가져오기]/AXSplitGroup/AXButton{OKButton}", "identifier": "OKButton", "title": "가져오기"}
+      ],
+      [
+        {"role": "AXSheet", "description": "새로운 트랙", "path": "AXSheet", "identifier": "_NS:680", "surface": "arrange.track_creation"},
+        {"role": "AXButton", "path": "AXSheet/AXGroup{_NS:686}/AXButton{_NS:622}", "title": "생성"}
+      ],
+      [
+        {"role": "AXWindow", "subrole": "AXFloatingWindow", "title": "위치로 이동", "path": "AXWindow[위치로 이동]", "identifier": "_NS:55", "surface": "arrange.locators"},
+        {"role": "AXButton", "path": "AXWindow[위치로 이동]/AXButton{_NS:64}", "identifier": "_NS:64"},
+        {"role": "AXButton", "path": "AXWindow[위치로 이동]/AXButton{_NS:73}", "identifier": "_NS:73"}
+      ],
+      [
+        {"role": "AXWindow", "subrole": "AXStandardWindow", "title": "컨트롤 서피스 설정", "path": "AXWindow[컨트롤 서피스 설정]", "surface": "system.midi"},
+        {"role": "AXTable", "path": "AXWindow[컨트롤 서피스 설정]/AXGroup/AXList/AXGroup/AXScrollArea{_NS:108}/AXTable{_NS:47}", "identifier": "_NS:47"},
+        {"role": "AXDisclosureTriangle", "path": "AXWindow[컨트롤 서피스 설정]/AXGroup/AXList/AXGroup/AXDisclosureTriangle[기기:]", "identifier": "_NS:102"},
+        {"role": "AXTable", "path": "AXWindow[컨트롤 서피스 설정]/AXGroup/AXList/AXGroup/AXScrollArea{_NS:108}/AXTable{_NS:47}", "identifier": "_NS:47"},
+        {"role": "AXDisclosureTriangle", "path": "AXWindow[컨트롤 서피스 설정]/AXGroup/AXList/AXGroup/AXDisclosureTriangle[CS 그룹:]", "identifier": "_NS:102"}
+      ],
+      [
+        {"role": "AXWindow", "subrole": "AXDialog", "title": "QualFixtureR11 - 스텝 입력 키보드", "path": "AXWindow[QualFixtureR11 - 스텝 입력 키보드]", "surface": "editor.step"},
+        {"role": "AXCheckBox", "path": "AXWindow[QualFixtureR11 - 스텝 입력 키보드]/AXGroup/AXCheckBox{_NS:483}", "identifier": "_NS:483", "subrole": "AXToggle"},
+        {"role": "AXPopUpButton", "path": "AXWindow[QualFixtureR11 - 스텝 입력 키보드]/AXGroup/AXPopUpButton{_NS:400}", "identifier": "_NS:400"}
+      ],
+      [
+        {"role": "AXWindow", "subrole": "AXDialog", "title": "열기", "path": "AXWindow[열기]", "identifier": "open-panel", "surface": "project.export"},
+        {"role": "AXPopUpButton", "path": "AXWindow[열기]/AXSplitGroup/AXPopUpButton{where popup}", "identifier": "where popup", "title": "위치:"},
+        {"role": "AXPopUpButton", "path": "AXWindow[열기]/AXSplitGroup/AXPopUpButton{_NS:359}", "identifier": "_NS:359"},
+        {"role": "AXPopUpButton", "path": "AXWindow[열기]/AXSplitGroup/AXPopUpButton{_NS:270}", "identifier": "_NS:270"},
+        {"role": "AXPopUpButton", "path": "AXWindow[열기]/AXSplitGroup/AXPopUpButton{_NS:317}", "identifier": "_NS:317", "value": "트랙당 하나의 파일"},
+        {"role": "AXPopUpButton", "path": "AXWindow[열기]/AXSplitGroup/AXPopUpButton{_NS:222}", "identifier": "_NS:222"},
+        {"role": "AXPopUpButton", "path": "AXWindow[열기]/AXSplitGroup/AXPopUpButton{_NS:338}", "identifier": "_NS:338"},
+        {"role": "AXButton", "path": "AXWindow[열기]/AXSplitGroup/AXButton{CancelButton}", "enabled": true, "identifier": "CancelButton"},
+        {"role": "AXButton", "path": "AXWindow[열기]/AXSplitGroup/AXButton{OKButton}", "identifier": "OKButton", "title": "내보내기"}
+      ]
+    ]
+  },
+  "ja-JP": {
+    "menu": [
+      {"path": "AXMenuBar/AXMenuBarItem[ファイル]/AXMenu/AXMenuItem[別名で保存…]", "title": "別名で保存…", "role": "AXMenuItem", "identifier": "saveDocumentAs:", "surface": "arrange.menus"},
+      {"path": "AXMenuBar/AXMenuBarItem[トラック]/AXMenu/AXMenuItem[新規トラック…]", "title": "新規トラック…", "role": "AXMenuItem", "identifier": "globalMenuItemCall:", "surface": "arrange.menus"},
+      {"path": "AXMenuBar/AXMenuBarItem[ウインドウ]/AXMenu/AXMenuItem[ステップインプットキーボード]", "title": "ステップインプットキーボード", "role": "AXMenuItem", "identifier": "globalMenuItemCall:", "surface": "arrange.menus"}
+    ],
+    "dialogs": [
+      [
+        {"role": "AXWindow", "subrole": "AXDialog", "title": "保存", "path": "AXWindow[保存]", "identifier": "save-panel", "surface": "project.lifecycle"},
+        {"role": "AXTextField", "path": "AXWindow[保存]/AXSplitGroup/AXTextField{saveAsNameTextField}", "identifier": "saveAsNameTextField"},
+        {"role": "AXRadioButton", "path": "AXWindow[保存]/AXSplitGroup/AXRadioButton{_NS:103}", "title": "パッケージ"},
+        {"role": "AXRadioButton", "path": "AXWindow[保存]/AXSplitGroup/AXRadioButton{_NS:8}", "title": "フォルダ"},
+        {"role": "AXButton", "path": "AXWindow[保存]/AXSplitGroup/AXButton{CancelButton}", "enabled": true, "identifier": "CancelButton"}
+      ],
+      [
+        {"role": "AXWindow", "subrole": "AXDialog", "title": "読み込む", "path": "AXWindow[読み込む]", "identifier": "open-panel", "surface": "project.lifecycle"},
+        {"role": "AXButton", "path": "AXWindow[読み込む]/AXSplitGroup/AXButton{CancelButton}", "enabled": true, "identifier": "CancelButton"},
+        {"role": "AXButton", "path": "AXWindow[読み込む]/AXSplitGroup/AXButton{OKButton}", "identifier": "OKButton", "title": "読み込む"}
+      ],
+      [
+        {"role": "AXSheet", "description": "新規トラック", "path": "AXSheet", "identifier": "_NS:680", "surface": "arrange.track_creation"},
+        {"role": "AXButton", "path": "AXSheet/AXGroup{_NS:686}/AXButton{_NS:622}", "title": "作成"}
+      ],
+      [
+        {"role": "AXWindow", "subrole": "AXFloatingWindow", "title": "位置の移動", "path": "AXWindow[位置の移動]", "identifier": "_NS:55", "surface": "arrange.locators"},
+        {"role": "AXButton", "path": "AXWindow[位置の移動]/AXButton{_NS:64}", "identifier": "_NS:64"},
+        {"role": "AXButton", "path": "AXWindow[位置の移動]/AXButton{_NS:73}", "identifier": "_NS:73"}
+      ],
+      [
+        {"role": "AXWindow", "subrole": "AXStandardWindow", "title": "コントロールサーフェス設定", "path": "AXWindow[コントロールサーフェス設定]", "surface": "system.midi"},
+        {"role": "AXTable", "path": "AXWindow[コントロールサーフェス設定]/AXGroup/AXList/AXGroup/AXScrollArea{_NS:108}/AXTable{_NS:47}", "identifier": "_NS:47"},
+        {"role": "AXDisclosureTriangle", "path": "AXWindow[コントロールサーフェス設定]/AXGroup/AXList/AXGroup/AXDisclosureTriangle[デバイス:]", "identifier": "_NS:102"},
+        {"role": "AXTable", "path": "AXWindow[コントロールサーフェス設定]/AXGroup/AXList/AXGroup/AXScrollArea{_NS:108}/AXTable{_NS:47}", "identifier": "_NS:47"},
+        {"role": "AXDisclosureTriangle", "path": "AXWindow[コントロールサーフェス設定]/AXGroup/AXList/AXGroup/AXDisclosureTriangle[CSグループ:]", "identifier": "_NS:102"}
+      ],
+      [
+        {"role": "AXWindow", "subrole": "AXDialog", "title": "開く", "path": "AXWindow[開く]", "identifier": "open-panel", "surface": "project.export"},
+        {"role": "AXPopUpButton", "path": "AXWindow[開く]/AXSplitGroup/AXPopUpButton{where popup}", "identifier": "where popup", "title": "場所:"},
+        {"role": "AXPopUpButton", "path": "AXWindow[開く]/AXSplitGroup/AXPopUpButton{_NS:359}", "identifier": "_NS:359"},
+        {"role": "AXPopUpButton", "path": "AXWindow[開く]/AXSplitGroup/AXPopUpButton{_NS:270}", "identifier": "_NS:270"},
+        {"role": "AXPopUpButton", "path": "AXWindow[開く]/AXSplitGroup/AXPopUpButton{_NS:317}", "identifier": "_NS:317", "value": "トラックごとに1ファイル"},
+        {"role": "AXPopUpButton", "path": "AXWindow[開く]/AXSplitGroup/AXPopUpButton{_NS:222}", "identifier": "_NS:222"},
+        {"role": "AXPopUpButton", "path": "AXWindow[開く]/AXSplitGroup/AXPopUpButton{_NS:338}", "identifier": "_NS:338"},
+        {"role": "AXButton", "path": "AXWindow[開く]/AXSplitGroup/AXButton{CancelButton}", "enabled": true, "identifier": "CancelButton"},
+        {"role": "AXButton", "path": "AXWindow[開く]/AXSplitGroup/AXButton{OKButton}", "identifier": "OKButton", "title": "書き出す"}
+      ]
+    ]
+  },
+  "de-DE": {
+    "menu": [
+      {"path": "AXMenuBar/AXMenuBarItem[Ablage]/AXMenu/AXMenuItem[Sichern unter …]", "title": "Sichern unter …", "role": "AXMenuItem", "identifier": "saveDocumentAs:", "surface": "arrange.menus"},
+      {"path": "AXMenuBar/AXMenuBarItem[Spur]/AXMenu/AXMenuItem[Neue Spuren …]", "title": "Neue Spuren …", "role": "AXMenuItem", "identifier": "globalMenuItemCall:", "surface": "arrange.menus"},
+      {"path": "AXMenuBar/AXMenuBarItem[Fenster]/AXMenu/AXMenuItem[Step-Input-Keyboard]", "title": "Step-Input-Keyboard", "role": "AXMenuItem", "identifier": "globalMenuItemCall:", "surface": "arrange.menus"}
+    ],
+    "dialogs": [
+      [
+        {"role": "AXWindow", "subrole": "AXDialog", "title": "Sichern", "path": "AXWindow[Sichern]", "identifier": "save-panel", "surface": "project.lifecycle"},
+        {"role": "AXTextField", "path": "AXWindow[Sichern]/AXSplitGroup/AXTextField{saveAsNameTextField}", "identifier": "saveAsNameTextField"},
+        {"role": "AXRadioButton", "path": "AXWindow[Sichern]/AXSplitGroup/AXRadioButton{_NS:103}", "title": "Paket"},
+        {"role": "AXRadioButton", "path": "AXWindow[Sichern]/AXSplitGroup/AXRadioButton{_NS:8}", "title": "Ordner"},
+        {"role": "AXButton", "path": "AXWindow[Sichern]/AXSplitGroup/AXButton{CancelButton}", "enabled": true, "identifier": "CancelButton"}
+      ],
+      [
+        {"role": "AXWindow", "subrole": "AXDialog", "title": "Importieren", "path": "AXWindow[Importieren]", "identifier": "open-panel", "surface": "project.lifecycle"},
+        {"role": "AXButton", "path": "AXWindow[Importieren]/AXSplitGroup/AXButton{CancelButton}", "enabled": true, "identifier": "CancelButton"},
+        {"role": "AXButton", "path": "AXWindow[Importieren]/AXSplitGroup/AXButton{OKButton}", "identifier": "OKButton", "title": "Importieren"}
+      ],
+      [
+        {"role": "AXSheet", "description": "Neue Spur", "path": "AXSheet", "identifier": "_NS:681", "surface": "arrange.track_creation"},
+        {"role": "AXButton", "path": "AXSheet/AXGroup{_NS:687}/AXButton{_NS:623}", "title": "Erzeugen"}
+      ],
+      [
+        {"role": "AXWindow", "subrole": "AXFloatingWindow", "title": "Zu Position", "path": "AXWindow[Zu Position]", "identifier": "_NS:55", "surface": "arrange.locators"},
+        {"role": "AXButton", "path": "AXWindow[Zu Position]/AXButton{_NS:64}", "identifier": "_NS:64"},
+        {"role": "AXButton", "path": "AXWindow[Zu Position]/AXButton{_NS:73}", "identifier": "_NS:73"}
+      ],
+      [
+        {"role": "AXWindow", "subrole": "AXStandardWindow", "title": "Bedienoberflächen-Setup", "path": "AXWindow[Bedienoberflächen-Setup]", "surface": "system.midi"},
+        {"role": "AXTable", "path": "AXWindow[Bedienoberflächen-Setup]/AXGroup/AXList/AXGroup/AXScrollArea{_NS:108}/AXTable{_NS:47}", "identifier": "_NS:47"},
+        {"role": "AXDisclosureTriangle", "path": "AXWindow[Bedienoberflächen-Setup]/AXGroup/AXList/AXGroup/AXDisclosureTriangle[Gerät:]", "identifier": "_NS:102"},
+        {"role": "AXTable", "path": "AXWindow[Bedienoberflächen-Setup]/AXGroup/AXList/AXGroup/AXScrollArea{_NS:108}/AXTable{_NS:47}", "identifier": "_NS:47"},
+        {"role": "AXDisclosureTriangle", "path": "AXWindow[Bedienoberflächen-Setup]/AXGroup/AXList/AXGroup/AXDisclosureTriangle[BO-Gruppe:]", "identifier": "_NS:102"}
+      ],
+      [
+        {"role": "AXWindow", "subrole": "AXDialog", "title": "Öffnen", "path": "AXWindow[Öffnen]", "identifier": "open-panel", "surface": "project.export"},
+        {"role": "AXPopUpButton", "path": "AXWindow[Öffnen]/AXSplitGroup/AXPopUpButton{where popup}", "identifier": "where popup", "title": "Ort:"},
+        {"role": "AXPopUpButton", "path": "AXWindow[Öffnen]/AXSplitGroup/AXPopUpButton{_NS:359}", "identifier": "_NS:359"},
+        {"role": "AXPopUpButton", "path": "AXWindow[Öffnen]/AXSplitGroup/AXPopUpButton{_NS:270}", "identifier": "_NS:270"},
+        {"role": "AXPopUpButton", "path": "AXWindow[Öffnen]/AXSplitGroup/AXPopUpButton{_NS:317}", "identifier": "_NS:317", "value": "Eine Datei pro Spur"},
+        {"role": "AXPopUpButton", "path": "AXWindow[Öffnen]/AXSplitGroup/AXPopUpButton{_NS:222}", "identifier": "_NS:222"},
+        {"role": "AXPopUpButton", "path": "AXWindow[Öffnen]/AXSplitGroup/AXPopUpButton{_NS:338}", "identifier": "_NS:338"},
+        {"role": "AXButton", "path": "AXWindow[Öffnen]/AXSplitGroup/AXButton{CancelButton}", "enabled": true, "identifier": "CancelButton"},
+        {"role": "AXButton", "path": "AXWindow[Öffnen]/AXSplitGroup/AXButton{OKButton}", "identifier": "OKButton", "title": "Exportieren"}
+      ]
+    ]
+  },
+  "es-ES": {
+    "menu": [
+      {"path": "AXMenuBar/AXMenuBarItem[Archivo]/AXMenu/AXMenuItem[Guardar como…]", "title": "Guardar como…", "role": "AXMenuItem", "identifier": "saveDocumentAs:", "surface": "arrange.menus"},
+      {"path": "AXMenuBar/AXMenuBarItem[Pista]/AXMenu/AXMenuItem[Nuevas pistas…]", "title": "Nuevas pistas…", "role": "AXMenuItem", "identifier": "globalMenuItemCall:", "surface": "arrange.menus"},
+      {"path": "AXMenuBar/AXMenuBarItem[Ventana]/AXMenu/AXMenuItem[Teclado de introducción por pasos]", "title": "Teclado de introducción por pasos", "role": "AXMenuItem", "identifier": "globalMenuItemCall:", "surface": "arrange.menus"}
+    ],
+    "dialogs": [
+      [
+        {"role": "AXWindow", "subrole": "AXDialog", "title": "Guardar", "path": "AXWindow[Guardar]", "identifier": "save-panel", "surface": "project.lifecycle"},
+        {"role": "AXTextField", "path": "AXWindow[Guardar]/AXSplitGroup/AXTextField{saveAsNameTextField}", "identifier": "saveAsNameTextField"},
+        {"role": "AXRadioButton", "path": "AXWindow[Guardar]/AXSplitGroup/AXRadioButton{_NS:103}", "title": "Paquete"},
+        {"role": "AXRadioButton", "path": "AXWindow[Guardar]/AXSplitGroup/AXRadioButton{_NS:8}", "title": "Carpeta"},
+        {"role": "AXButton", "path": "AXWindow[Guardar]/AXSplitGroup/AXButton{CancelButton}", "enabled": true, "identifier": "CancelButton"}
+      ],
+      [
+        {"role": "AXWindow", "subrole": "AXDialog", "title": "Importar", "path": "AXWindow[Importar]", "identifier": "open-panel", "surface": "project.lifecycle"},
+        {"role": "AXButton", "path": "AXWindow[Importar]/AXSplitGroup/AXButton{CancelButton}", "enabled": true, "identifier": "CancelButton"},
+        {"role": "AXButton", "path": "AXWindow[Importar]/AXSplitGroup/AXButton{OKButton}", "identifier": "OKButton", "title": "Importar"}
+      ],
+      [
+        {"role": "AXSheet", "description": "Nueva pista", "path": "AXSheet", "identifier": "_NS:679", "surface": "arrange.track_creation"},
+        {"role": "AXButton", "path": "AXSheet/AXGroup{_NS:685}/AXButton{_NS:621}", "title": "Crear"}
+      ],
+      [
+        {"role": "AXWindow", "subrole": "AXFloatingWindow", "title": "Ir a la posición", "path": "AXWindow[Ir a la posición]", "identifier": "_NS:55", "surface": "arrange.locators"},
+        {"role": "AXButton", "path": "AXWindow[Ir a la posición]/AXButton{_NS:64}", "identifier": "_NS:64"},
+        {"role": "AXButton", "path": "AXWindow[Ir a la posición]/AXButton{_NS:73}", "identifier": "_NS:73"}
+      ],
+      [
+        {"role": "AXWindow", "subrole": "AXStandardWindow", "title": "Configuración de superficies de control", "path": "AXWindow[Configuración de superficies de control]", "surface": "system.midi"},
+        {"role": "AXTable", "path": "AXWindow[Configuración de superficies de control]/AXGroup/AXList/AXGroup/AXScrollArea{_NS:108}/AXTable{_NS:47}", "identifier": "_NS:47"},
+        {"role": "AXDisclosureTriangle", "path": "AXWindow[Configuración de superficies de control]/AXGroup/AXList/AXGroup/AXDisclosureTriangle[Dispositivo:]", "identifier": "_NS:102"},
+        {"role": "AXTable", "path": "AXWindow[Configuración de superficies de control]/AXGroup/AXList/AXGroup/AXScrollArea{_NS:108}/AXTable{_NS:47}", "identifier": "_NS:47"},
+        {"role": "AXDisclosureTriangle", "path": "AXWindow[Configuración de superficies de control]/AXGroup/AXList/AXGroup/AXDisclosureTriangle[Grupo CS:]", "identifier": "_NS:102"}
+      ],
+      [
+        {"role": "AXWindow", "subrole": "AXDialog", "title": "Abrir", "path": "AXWindow[Abrir]", "identifier": "open-panel", "surface": "project.export"},
+        {"role": "AXPopUpButton", "path": "AXWindow[Abrir]/AXSplitGroup/AXPopUpButton{where popup}", "identifier": "where popup", "title": "Ubicación:"},
+        {"role": "AXPopUpButton", "path": "AXWindow[Abrir]/AXSplitGroup/AXPopUpButton{_NS:359}", "identifier": "_NS:359"},
+        {"role": "AXPopUpButton", "path": "AXWindow[Abrir]/AXSplitGroup/AXPopUpButton{_NS:270}", "identifier": "_NS:270"},
+        {"role": "AXPopUpButton", "path": "AXWindow[Abrir]/AXSplitGroup/AXPopUpButton{_NS:317}", "identifier": "_NS:317", "value": "Un archivo por pista"},
+        {"role": "AXPopUpButton", "path": "AXWindow[Abrir]/AXSplitGroup/AXPopUpButton{_NS:222}", "identifier": "_NS:222"},
+        {"role": "AXPopUpButton", "path": "AXWindow[Abrir]/AXSplitGroup/AXPopUpButton{_NS:338}", "identifier": "_NS:338"},
+        {"role": "AXButton", "path": "AXWindow[Abrir]/AXSplitGroup/AXButton{CancelButton}", "enabled": true, "identifier": "CancelButton"},
+        {"role": "AXButton", "path": "AXWindow[Abrir]/AXSplitGroup/AXButton{OKButton}", "identifier": "OKButton", "title": "Exportar"}
+      ]
+    ]
+  },
+  "fr-FR": {
+    "menu": [
+      {"path": "AXMenuBar/AXMenuBarItem[Fichier]/AXMenu/AXMenuItem[Enregistrer sous…]", "title": "Enregistrer sous…", "role": "AXMenuItem", "identifier": "saveDocumentAs:", "surface": "arrange.menus"},
+      {"path": "AXMenuBar/AXMenuBarItem[Piste]/AXMenu/AXMenuItem[Nouvelles pistes…]", "title": "Nouvelles pistes…", "role": "AXMenuItem", "identifier": "globalMenuItemCall:", "surface": "arrange.menus"},
+      {"path": "AXMenuBar/AXMenuBarItem[Fenêtre]/AXMenu/AXMenuItem[Clavier d’entrée pas à pas]", "title": "Clavier d’entrée pas à pas", "role": "AXMenuItem", "identifier": "globalMenuItemCall:", "surface": "arrange.menus"}
+    ],
+    "dialogs": [
+      [
+        {"role": "AXWindow", "subrole": "AXDialog", "title": "Enregistrer", "path": "AXWindow[Enregistrer]", "identifier": "save-panel", "surface": "project.lifecycle"},
+        {"role": "AXTextField", "path": "AXWindow[Enregistrer]/AXSplitGroup/AXTextField{saveAsNameTextField}", "identifier": "saveAsNameTextField"},
+        {"role": "AXRadioButton", "path": "AXWindow[Enregistrer]/AXSplitGroup/AXRadioButton{_NS:103}", "title": "Paquet"},
+        {"role": "AXRadioButton", "path": "AXWindow[Enregistrer]/AXSplitGroup/AXRadioButton{_NS:8}", "title": "Dossier"},
+        {"role": "AXButton", "path": "AXWindow[Enregistrer]/AXSplitGroup/AXButton{CancelButton}", "enabled": true, "identifier": "CancelButton"}
+      ],
+      [
+        {"role": "AXWindow", "subrole": "AXDialog", "title": "Importer", "path": "AXWindow[Importer]", "identifier": "open-panel", "surface": "project.lifecycle"},
+        {"role": "AXButton", "path": "AXWindow[Importer]/AXSplitGroup/AXButton{CancelButton}", "enabled": true, "identifier": "CancelButton"},
+        {"role": "AXButton", "path": "AXWindow[Importer]/AXSplitGroup/AXButton{OKButton}", "identifier": "OKButton", "title": "Importer"}
+      ],
+      [
+        {"role": "AXSheet", "description": "Nouvelle piste", "path": "AXSheet", "identifier": "_NS:678", "surface": "arrange.track_creation"},
+        {"role": "AXButton", "path": "AXSheet/AXGroup{_NS:684}/AXButton{_NS:620}", "title": "Créer"}
+      ],
+      [
+        {"role": "AXWindow", "subrole": "AXFloatingWindow", "title": "Aller à la position", "path": "AXWindow[Aller à la position]", "identifier": "_NS:55", "surface": "arrange.locators"},
+        {"role": "AXButton", "path": "AXWindow[Aller à la position]/AXButton{_NS:64}", "identifier": "_NS:64"},
+        {"role": "AXButton", "path": "AXWindow[Aller à la position]/AXButton{_NS:73}", "identifier": "_NS:73"}
+      ],
+      [
+        {"role": "AXWindow", "subrole": "AXStandardWindow", "title": "Configuration de la surface de contrôle", "path": "AXWindow[Configuration de la surface de contrôle]", "surface": "system.midi"},
+        {"role": "AXTable", "path": "AXWindow[Configuration de la surface de contrôle]/AXGroup/AXList/AXGroup/AXScrollArea{_NS:108}/AXTable{_NS:47}", "identifier": "_NS:47"},
+        {"role": "AXDisclosureTriangle", "path": "AXWindow[Configuration de la surface de contrôle]/AXGroup/AXList/AXGroup/AXDisclosureTriangle[Périphérique :]", "identifier": "_NS:102"},
+        {"role": "AXTable", "path": "AXWindow[Configuration de la surface de contrôle]/AXGroup/AXList/AXGroup/AXScrollArea{_NS:108}/AXTable{_NS:47}", "identifier": "_NS:47"},
+        {"role": "AXDisclosureTriangle", "path": "AXWindow[Configuration de la surface de contrôle]/AXGroup/AXList/AXGroup/AXDisclosureTriangle[Goupe CS :]", "identifier": "_NS:102"}
+      ],
+      [
+        {"role": "AXWindow", "subrole": "AXDialog", "title": "Ouvrir", "path": "AXWindow[Ouvrir]", "identifier": "open-panel", "surface": "project.export"},
+        {"role": "AXPopUpButton", "path": "AXWindow[Ouvrir]/AXSplitGroup/AXPopUpButton{where popup}", "identifier": "where popup", "title": "Où :"},
+        {"role": "AXPopUpButton", "path": "AXWindow[Ouvrir]/AXSplitGroup/AXPopUpButton{_NS:359}", "identifier": "_NS:359"},
+        {"role": "AXPopUpButton", "path": "AXWindow[Ouvrir]/AXSplitGroup/AXPopUpButton{_NS:270}", "identifier": "_NS:270"},
+        {"role": "AXPopUpButton", "path": "AXWindow[Ouvrir]/AXSplitGroup/AXPopUpButton{_NS:317}", "identifier": "_NS:317", "value": "Un fichier par piste"},
+        {"role": "AXPopUpButton", "path": "AXWindow[Ouvrir]/AXSplitGroup/AXPopUpButton{_NS:222}", "identifier": "_NS:222"},
+        {"role": "AXPopUpButton", "path": "AXWindow[Ouvrir]/AXSplitGroup/AXPopUpButton{_NS:338}", "identifier": "_NS:338"},
+        {"role": "AXButton", "path": "AXWindow[Ouvrir]/AXSplitGroup/AXButton{CancelButton}", "enabled": true, "identifier": "CancelButton"},
+        {"role": "AXButton", "path": "AXWindow[Ouvrir]/AXSplitGroup/AXButton{OKButton}", "identifier": "OKButton", "title": "Exporter"}
+      ]
+    ]
+  },
+  "it-IT": {
+    "menu": [
+      {"path": "AXMenuBar/AXMenuBarItem[File]/AXMenu/AXMenuItem[Salva come…]", "title": "Salva come…", "role": "AXMenuItem", "identifier": "saveDocumentAs:", "surface": "arrange.menus"},
+      {"path": "AXMenuBar/AXMenuBarItem[Traccia]/AXMenu/AXMenuItem[Nuove tracce…]", "title": "Nuove tracce…", "role": "AXMenuItem", "identifier": "globalMenuItemCall:", "surface": "arrange.menus"},
+      {"path": "AXMenuBar/AXMenuBarItem[Finestra]/AXMenu/AXMenuItem[tastiera di inserimento step]", "title": "tastiera di inserimento step", "role": "AXMenuItem", "identifier": "globalMenuItemCall:", "surface": "arrange.menus"}
+    ],
+    "dialogs": [
+      [
+        {"role": "AXWindow", "subrole": "AXDialog", "title": "Salva", "path": "AXWindow[Salva]", "identifier": "save-panel", "surface": "project.lifecycle"},
+        {"role": "AXTextField", "path": "AXWindow[Salva]/AXSplitGroup/AXTextField{saveAsNameTextField}", "identifier": "saveAsNameTextField"},
+        {"role": "AXRadioButton", "path": "AXWindow[Salva]/AXSplitGroup/AXRadioButton{_NS:103}", "title": "Pacchetto"},
+        {"role": "AXRadioButton", "path": "AXWindow[Salva]/AXSplitGroup/AXRadioButton{_NS:8}", "title": "Cartella"},
+        {"role": "AXButton", "path": "AXWindow[Salva]/AXSplitGroup/AXButton{CancelButton}", "enabled": true, "identifier": "CancelButton"}
+      ],
+      [
+        {"role": "AXWindow", "subrole": "AXDialog", "title": "Importa", "path": "AXWindow[Importa]", "identifier": "open-panel", "surface": "project.lifecycle"},
+        {"role": "AXButton", "path": "AXWindow[Importa]/AXSplitGroup/AXButton{CancelButton}", "enabled": true, "identifier": "CancelButton"},
+        {"role": "AXButton", "path": "AXWindow[Importa]/AXSplitGroup/AXButton{OKButton}", "identifier": "OKButton", "title": "Importa"}
+      ],
+      [
+        {"role": "AXSheet", "description": "Nuova traccia", "path": "AXSheet", "identifier": "_NS:679", "surface": "arrange.track_creation"},
+        {"role": "AXButton", "path": "AXSheet/AXGroup{_NS:685}/AXButton{_NS:621}", "title": "Crea"}
+      ],
+      [
+        {"role": "AXWindow", "subrole": "AXFloatingWindow", "title": "Vai a posizione", "path": "AXWindow[Vai a posizione]", "identifier": "_NS:55", "surface": "arrange.locators"},
+        {"role": "AXButton", "path": "AXWindow[Vai a posizione]/AXButton{_NS:64}", "identifier": "_NS:64"},
+        {"role": "AXButton", "path": "AXWindow[Vai a posizione]/AXButton{_NS:73}", "identifier": "_NS:73"}
+      ],
+      [
+        {"role": "AXWindow", "subrole": "AXStandardWindow", "title": "Configurazione superfici di controllo", "path": "AXWindow[Configurazione superfici di controllo]", "surface": "system.midi"},
+        {"role": "AXTable", "path": "AXWindow[Configurazione superfici di controllo]/AXGroup/AXList/AXGroup/AXScrollArea{_NS:108}/AXTable{_NS:47}", "identifier": "_NS:47"},
+        {"role": "AXDisclosureTriangle", "path": "AXWindow[Configurazione superfici di controllo]/AXGroup/AXList/AXGroup/AXDisclosureTriangle[Dispositivo:]", "identifier": "_NS:102"},
+        {"role": "AXTable", "path": "AXWindow[Configurazione superfici di controllo]/AXGroup/AXList/AXGroup/AXScrollArea{_NS:108}/AXTable{_NS:47}", "identifier": "_NS:47"},
+        {"role": "AXDisclosureTriangle", "path": "AXWindow[Configurazione superfici di controllo]/AXGroup/AXList/AXGroup/AXDisclosureTriangle[Gruppo CS:]", "identifier": "_NS:102"}
+      ],
+      [
+        {"role": "AXWindow", "subrole": "AXDialog", "title": "Apri", "path": "AXWindow[Apri]", "identifier": "open-panel", "surface": "project.export"},
+        {"role": "AXPopUpButton", "path": "AXWindow[Apri]/AXSplitGroup/AXPopUpButton{where popup}", "identifier": "where popup", "title": "Situato in:"},
+        {"role": "AXPopUpButton", "path": "AXWindow[Apri]/AXSplitGroup/AXPopUpButton{_NS:359}", "identifier": "_NS:359"},
+        {"role": "AXPopUpButton", "path": "AXWindow[Apri]/AXSplitGroup/AXPopUpButton{_NS:270}", "identifier": "_NS:270"},
+        {"role": "AXPopUpButton", "path": "AXWindow[Apri]/AXSplitGroup/AXPopUpButton{_NS:317}", "identifier": "_NS:317", "value": "Un file per traccia"},
+        {"role": "AXPopUpButton", "path": "AXWindow[Apri]/AXSplitGroup/AXPopUpButton{_NS:222}", "identifier": "_NS:222"},
+        {"role": "AXPopUpButton", "path": "AXWindow[Apri]/AXSplitGroup/AXPopUpButton{_NS:338}", "identifier": "_NS:338"},
+        {"role": "AXButton", "path": "AXWindow[Apri]/AXSplitGroup/AXButton{CancelButton}", "enabled": true, "identifier": "CancelButton"},
+        {"role": "AXButton", "path": "AXWindow[Apri]/AXSplitGroup/AXButton{OKButton}", "identifier": "OKButton", "title": "Esporta"}
+      ]
+    ]
+  },
+  "pt-BR": {
+    "menu": [
+      {"path": "AXMenuBar/AXMenuBarItem[Arquivo]/AXMenu/AXMenuItem[Salvar como…]", "title": "Salvar como…", "role": "AXMenuItem", "identifier": "saveDocumentAs:", "surface": "arrange.menus"},
+      {"path": "AXMenuBar/AXMenuBarItem[Pista]/AXMenu/AXMenuItem[Novas Pistas…]", "title": "Novas Pistas…", "role": "AXMenuItem", "identifier": "globalMenuItemCall:", "surface": "arrange.menus"},
+      {"path": "AXMenuBar/AXMenuBarItem[Janela]/AXMenu/AXMenuItem[Teclado de Entrada de Passos]", "title": "Teclado de Entrada de Passos", "role": "AXMenuItem", "identifier": "globalMenuItemCall:", "surface": "arrange.menus"}
+    ],
+    "dialogs": [
+      [
+        {"role": "AXWindow", "subrole": "AXDialog", "title": "Salvar", "path": "AXWindow[Salvar]", "identifier": "save-panel", "surface": "project.lifecycle"},
+        {"role": "AXTextField", "path": "AXWindow[Salvar]/AXSplitGroup/AXTextField{saveAsNameTextField}", "identifier": "saveAsNameTextField"},
+        {"role": "AXRadioButton", "path": "AXWindow[Salvar]/AXSplitGroup/AXRadioButton{_NS:103}", "title": "Pacote"},
+        {"role": "AXRadioButton", "path": "AXWindow[Salvar]/AXSplitGroup/AXRadioButton{_NS:8}", "title": "Pasta"},
+        {"role": "AXButton", "path": "AXWindow[Salvar]/AXSplitGroup/AXButton{CancelButton}", "enabled": true, "identifier": "CancelButton"}
+      ],
+      [
+        {"role": "AXWindow", "subrole": "AXDialog", "title": "Importar", "path": "AXWindow[Importar]", "identifier": "open-panel", "surface": "project.lifecycle"},
+        {"role": "AXButton", "path": "AXWindow[Importar]/AXSplitGroup/AXButton{CancelButton}", "enabled": true, "identifier": "CancelButton"},
+        {"role": "AXButton", "path": "AXWindow[Importar]/AXSplitGroup/AXButton{OKButton}", "identifier": "OKButton", "title": "Importar"}
+      ],
+      [
+        {"role": "AXSheet", "description": "Nova Pista", "path": "AXSheet", "identifier": "_NS:680", "surface": "arrange.track_creation"},
+        {"role": "AXButton", "path": "AXSheet/AXGroup{_NS:686}/AXButton{_NS:622}", "title": "Criar"}
+      ],
+      [
+        {"role": "AXWindow", "subrole": "AXFloatingWindow", "title": "Ir para a posição", "path": "AXWindow[Ir para a posição]", "identifier": "_NS:55", "surface": "arrange.locators"},
+        {"role": "AXButton", "path": "AXWindow[Ir para a posição]/AXButton{_NS:64}", "identifier": "_NS:64"},
+        {"role": "AXButton", "path": "AXWindow[Ir para a posição]/AXButton{_NS:73}", "identifier": "_NS:73"}
+      ],
+      [
+        {"role": "AXWindow", "subrole": "AXStandardWindow", "title": "Configuração de Superfície de Controle", "path": "AXWindow[Configuração de Superfície de Controle]", "surface": "system.midi"},
+        {"role": "AXTable", "path": "AXWindow[Configuração de Superfície de Controle]/AXGroup/AXList/AXGroup/AXScrollArea{_NS:108}/AXTable{_NS:47}", "identifier": "_NS:47"},
+        {"role": "AXDisclosureTriangle", "path": "AXWindow[Configuração de Superfície de Controle]/AXGroup/AXList/AXGroup/AXDisclosureTriangle[Dispositivo:]", "identifier": "_NS:102"},
+        {"role": "AXTable", "path": "AXWindow[Configuração de Superfície de Controle]/AXGroup/AXList/AXGroup/AXScrollArea{_NS:108}/AXTable{_NS:47}", "identifier": "_NS:47"},
+        {"role": "AXDisclosureTriangle", "path": "AXWindow[Configuração de Superfície de Controle]/AXGroup/AXList/AXGroup/AXDisclosureTriangle[Grupo da SC:]", "identifier": "_NS:102"}
+      ],
+      [
+        {"role": "AXWindow", "subrole": "AXDialog", "title": "Abrir", "path": "AXWindow[Abrir]", "identifier": "open-panel", "surface": "project.export"},
+        {"role": "AXPopUpButton", "path": "AXWindow[Abrir]/AXSplitGroup/AXPopUpButton{where popup}", "identifier": "where popup", "title": "Onde:"},
+        {"role": "AXPopUpButton", "path": "AXWindow[Abrir]/AXSplitGroup/AXPopUpButton{_NS:359}", "identifier": "_NS:359"},
+        {"role": "AXPopUpButton", "path": "AXWindow[Abrir]/AXSplitGroup/AXPopUpButton{_NS:270}", "identifier": "_NS:270"},
+        {"role": "AXPopUpButton", "path": "AXWindow[Abrir]/AXSplitGroup/AXPopUpButton{_NS:317}", "identifier": "_NS:317", "value": "Um Arquivo por Pista"},
+        {"role": "AXPopUpButton", "path": "AXWindow[Abrir]/AXSplitGroup/AXPopUpButton{_NS:222}", "identifier": "_NS:222"},
+        {"role": "AXPopUpButton", "path": "AXWindow[Abrir]/AXSplitGroup/AXPopUpButton{_NS:338}", "identifier": "_NS:338"},
+        {"role": "AXButton", "path": "AXWindow[Abrir]/AXSplitGroup/AXButton{CancelButton}", "enabled": true, "identifier": "CancelButton"},
+        {"role": "AXButton", "path": "AXWindow[Abrir]/AXSplitGroup/AXButton{OKButton}", "identifier": "OKButton", "title": "Exportar"}
+      ]
+    ]
+  },
+  "zh-CN": {
+    "menu": [
+      {"path": "AXMenuBar/AXMenuBarItem[文件]/AXMenu/AXMenuItem[保存为…]", "title": "保存为…", "role": "AXMenuItem", "identifier": "saveDocumentAs:", "surface": "arrange.menus"},
+      {"path": "AXMenuBar/AXMenuBarItem[轨道]/AXMenu/AXMenuItem[新轨道…]", "title": "新轨道…", "role": "AXMenuItem", "identifier": "globalMenuItemCall:", "surface": "arrange.menus"},
+      {"path": "AXMenuBar/AXMenuBarItem[窗口]/AXMenu/AXMenuItem[逐个输入键盘]", "title": "逐个输入键盘", "role": "AXMenuItem", "identifier": "globalMenuItemCall:", "surface": "arrange.menus"}
+    ],
+    "dialogs": [
+      [
+        {"role": "AXWindow", "subrole": "AXDialog", "title": "保存", "path": "AXWindow[保存]", "identifier": "save-panel", "surface": "project.lifecycle"},
+        {"role": "AXTextField", "path": "AXWindow[保存]/AXSplitGroup/AXTextField{saveAsNameTextField}", "identifier": "saveAsNameTextField"},
+        {"role": "AXRadioButton", "path": "AXWindow[保存]/AXSplitGroup/AXRadioButton{_NS:103}", "title": "包"},
+        {"role": "AXRadioButton", "path": "AXWindow[保存]/AXSplitGroup/AXRadioButton{_NS:8}", "title": "文件夹"},
+        {"role": "AXButton", "path": "AXWindow[保存]/AXSplitGroup/AXButton{CancelButton}", "enabled": true, "identifier": "CancelButton"}
+      ],
+      [
+        {"role": "AXWindow", "subrole": "AXDialog", "title": "导入", "path": "AXWindow[导入]", "identifier": "open-panel", "surface": "project.lifecycle"},
+        {"role": "AXButton", "path": "AXWindow[导入]/AXSplitGroup/AXButton{CancelButton}", "enabled": true, "identifier": "CancelButton"},
+        {"role": "AXButton", "path": "AXWindow[导入]/AXSplitGroup/AXButton{OKButton}", "identifier": "OKButton", "title": "导入"}
+      ],
+      [
+        {"role": "AXSheet", "description": "新轨道", "path": "AXSheet", "identifier": "_NS:680", "surface": "arrange.track_creation"},
+        {"role": "AXButton", "path": "AXSheet/AXGroup{_NS:686}/AXButton{_NS:622}", "title": "创建"}
+      ],
+      [
+        {"role": "AXWindow", "subrole": "AXFloatingWindow", "title": "前往位置", "path": "AXWindow[前往位置]", "identifier": "_NS:55", "surface": "arrange.locators"},
+        {"role": "AXButton", "path": "AXWindow[前往位置]/AXButton{_NS:64}", "identifier": "_NS:64"},
+        {"role": "AXButton", "path": "AXWindow[前往位置]/AXButton{_NS:73}", "identifier": "_NS:73"}
+      ],
+      [
+        {"role": "AXWindow", "subrole": "AXDialog", "title": "打开", "path": "AXWindow[打开]", "identifier": "open-panel", "surface": "project.export"},
+        {"role": "AXPopUpButton", "path": "AXWindow[打开]/AXSplitGroup/AXPopUpButton{where popup}", "identifier": "where popup", "title": "位置："},
+        {"role": "AXPopUpButton", "path": "AXWindow[打开]/AXSplitGroup/AXPopUpButton{_NS:359}", "identifier": "_NS:359"},
+        {"role": "AXPopUpButton", "path": "AXWindow[打开]/AXSplitGroup/AXPopUpButton{_NS:270}", "identifier": "_NS:270"},
+        {"role": "AXPopUpButton", "path": "AXWindow[打开]/AXSplitGroup/AXPopUpButton{_NS:317}", "identifier": "_NS:317", "value": "每个轨道一个文件"},
+        {"role": "AXPopUpButton", "path": "AXWindow[打开]/AXSplitGroup/AXPopUpButton{_NS:222}", "identifier": "_NS:222"},
+        {"role": "AXPopUpButton", "path": "AXWindow[打开]/AXSplitGroup/AXPopUpButton{_NS:338}", "identifier": "_NS:338"},
+        {"role": "AXButton", "path": "AXWindow[打开]/AXSplitGroup/AXButton{CancelButton}", "enabled": true, "identifier": "CancelButton"},
+        {"role": "AXButton", "path": "AXWindow[打开]/AXSplitGroup/AXButton{OKButton}", "identifier": "OKButton", "title": "导出"}
+      ]
+    ]
+  },
+  "zh-TW": {
+    "menu": [
+      {"path": "AXMenuBar/AXMenuBarItem[檔案]/AXMenu/AXMenuItem[儲存為⋯]", "title": "儲存為⋯", "role": "AXMenuItem", "identifier": "saveDocumentAs:", "surface": "arrange.menus"},
+      {"path": "AXMenuBar/AXMenuBarItem[音軌]/AXMenu/AXMenuItem[新增音軌⋯]", "title": "新增音軌⋯", "role": "AXMenuItem", "identifier": "globalMenuItemCall:", "surface": "arrange.menus"},
+      {"path": "AXMenuBar/AXMenuBarItem[視窗]/AXMenu/AXMenuItem[循步輸入鍵盤]", "title": "循步輸入鍵盤", "role": "AXMenuItem", "identifier": "globalMenuItemCall:", "surface": "arrange.menus"}
+    ],
+    "dialogs": [
+      [
+        {"role": "AXWindow", "subrole": "AXDialog", "title": "儲存", "path": "AXWindow[儲存]", "identifier": "save-panel", "surface": "project.lifecycle"},
+        {"role": "AXTextField", "path": "AXWindow[儲存]/AXSplitGroup/AXTextField{saveAsNameTextField}", "identifier": "saveAsNameTextField"},
+        {"role": "AXRadioButton", "path": "AXWindow[儲存]/AXSplitGroup/AXRadioButton{_NS:103}", "title": "套件"},
+        {"role": "AXRadioButton", "path": "AXWindow[儲存]/AXSplitGroup/AXRadioButton{_NS:8}", "title": "檔案夾"},
+        {"role": "AXButton", "path": "AXWindow[儲存]/AXSplitGroup/AXButton{CancelButton}", "enabled": true, "identifier": "CancelButton"}
+      ],
+      [
+        {"role": "AXWindow", "subrole": "AXDialog", "title": "輸入", "path": "AXWindow[輸入]", "identifier": "open-panel", "surface": "project.lifecycle"},
+        {"role": "AXButton", "path": "AXWindow[輸入]/AXSplitGroup/AXButton{CancelButton}", "enabled": true, "identifier": "CancelButton"},
+        {"role": "AXButton", "path": "AXWindow[輸入]/AXSplitGroup/AXButton{OKButton}", "identifier": "OKButton", "title": "輸入"}
+      ],
+      [
+        {"role": "AXSheet", "description": "新增音軌", "path": "AXSheet", "identifier": "_NS:683", "surface": "arrange.track_creation"},
+        {"role": "AXButton", "path": "AXSheet/AXGroup{_NS:689}/AXButton{_NS:625}", "title": "製作"}
+      ],
+      [
+        {"role": "AXWindow", "subrole": "AXFloatingWindow", "title": "前往位置", "path": "AXWindow[前往位置]", "identifier": "_NS:55", "surface": "arrange.locators"},
+        {"role": "AXButton", "path": "AXWindow[前往位置]/AXButton{_NS:64}", "identifier": "_NS:64"},
+        {"role": "AXButton", "path": "AXWindow[前往位置]/AXButton{_NS:73}", "identifier": "_NS:73"}
+      ],
+      [
+        {"role": "AXWindow", "subrole": "AXStandardWindow", "title": "控制表面設定", "path": "AXWindow[控制表面設定]", "surface": "system.midi"},
+        {"role": "AXTable", "path": "AXWindow[控制表面設定]/AXGroup/AXList/AXGroup/AXScrollArea{_NS:108}/AXTable{_NS:47}", "identifier": "_NS:47"},
+        {"role": "AXDisclosureTriangle", "path": "AXWindow[控制表面設定]/AXGroup/AXList/AXGroup/AXDisclosureTriangle[裝置：]", "identifier": "_NS:102"},
+        {"role": "AXTable", "path": "AXWindow[控制表面設定]/AXGroup/AXList/AXGroup/AXScrollArea{_NS:108}/AXTable{_NS:47}", "identifier": "_NS:47"},
+        {"role": "AXDisclosureTriangle", "path": "AXWindow[控制表面設定]/AXGroup/AXList/AXGroup/AXDisclosureTriangle[CS 群組：]", "identifier": "_NS:102"}
+      ],
+      [
+        {"role": "AXWindow", "subrole": "AXDialog", "title": "打開", "path": "AXWindow[打開]", "identifier": "open-panel", "surface": "project.export"},
+        {"role": "AXPopUpButton", "path": "AXWindow[打開]/AXSplitGroup/AXPopUpButton{where popup}", "identifier": "where popup", "title": "位置："},
+        {"role": "AXPopUpButton", "path": "AXWindow[打開]/AXSplitGroup/AXPopUpButton{_NS:359}", "identifier": "_NS:359"},
+        {"role": "AXPopUpButton", "path": "AXWindow[打開]/AXSplitGroup/AXPopUpButton{_NS:270}", "identifier": "_NS:270"},
+        {"role": "AXPopUpButton", "path": "AXWindow[打開]/AXSplitGroup/AXPopUpButton{_NS:317}", "identifier": "_NS:317", "value": "每個音軌一個檔案"},
+        {"role": "AXPopUpButton", "path": "AXWindow[打開]/AXSplitGroup/AXPopUpButton{_NS:222}", "identifier": "_NS:222"},
+        {"role": "AXPopUpButton", "path": "AXWindow[打開]/AXSplitGroup/AXPopUpButton{_NS:338}", "identifier": "_NS:338"},
+        {"role": "AXButton", "path": "AXWindow[打開]/AXSplitGroup/AXButton{CancelButton}", "enabled": true, "identifier": "CancelButton"},
+        {"role": "AXButton", "path": "AXWindow[打開]/AXSplitGroup/AXButton{OKButton}", "identifier": "OKButton", "title": "輸出"}
+      ]
+    ]
+  }
+}

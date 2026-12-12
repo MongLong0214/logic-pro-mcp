@@ -29,10 +29,27 @@ struct LogicProbeIdentity: Equatable {
         return actual.path.utf8.elementsEqual(expected.path.utf8)
     }
 
-    static func isFixture(_ window: AXUIElement) -> Bool {
+    static var fixture: URL {
         let name = ProcessInfo.processInfo.environment["LPM_LOCALE_FIXTURE"]
             ?? NSHomeDirectory() + "/.hermes/cache/logic-cto/impl-logic13/R11/fixture/QualFixtureR11.logicx"
-        let expected = URL(fileURLWithPath: name, isDirectory: true)
+        return URL(fileURLWithPath: name, isDirectory: true)
+    }
+
+    static func children(inventory: Bool, read: (inout CFTypeRef?) -> AXError) -> [AXUIElement]? {
+        var raw: CFTypeRef?
+        switch read(&raw) {
+        case .success: return raw as? [AXUIElement]
+        case .attributeUnsupported, .noValue: return inventory ? nil : []
+        default: return nil
+        }
+    }
+
+    static func isSurface(_ role: String) -> Bool {
+        ["AXWindow", "AXSheet", "AXMenu", "AXAlert", "AXDialog", "AXPopover"].contains(role)
+    }
+
+    static func isFixture(_ window: AXUIElement) -> Bool {
+        let expected = fixture
         var document: CFTypeRef?
         guard AXUIElementCopyAttributeValue(window, kAXDocumentAttribute as CFString, &document) == .success,
               matchesFixture(document as? String, expected: expected) else { return false }
@@ -113,7 +130,7 @@ struct LogicProbeIdentity: Equatable {
         }
         let key = "\(app.processIdentifier):\(launched.timeIntervalSince1970.bitPattern):\(version):\(build):\(image)"
         let process = SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
-        return Self(version: version, build: build, process: process)
+        return Self(version: version, build: build, process: "vnode-v1:" + process)
     }
 
     func confirm(_ app: NSRunningApplication) {

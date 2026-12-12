@@ -19,6 +19,7 @@ and the Buzz message, so the whole path is shown before a Logic update ever arri
 """
 import functools
 import importlib.util
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -56,14 +57,38 @@ HANDOFF_FILES = ("observations/live_lock.py", "verify/live/exclusive.py",
                  "observations/locale_surface_identity.swift", "observations/nav-plan.json",
                  "observations/locale_campaign_records.py", "census_evidence.py")
 GATE_ENV = ("/usr/bin/env -u LPM_CAMPAIGN_PLAN -u LPM_CAMPAIGN_REPO -u LPM_PREFLIGHT "
-            "-u LPM_OBSERVATIONS_DIR -u LPM_CENSUS_PROCESS")
+            "-u LPM_OBSERVATIONS_DIR -u LPM_CENSUS_PROCESS -u LPM_CENSUS_VERSION -u LPM_CENSUS_BUILD")
 
 
-def require_compatible_worker(tree, trusted=REPO):
+def require_compatible_worker(tree, trusted=REPO, *, capture=None):
+    """A sweep can resume on a newer checkout only if the original probes are still trusted."""
+    blobs = {}
+    plan = None
     for name in HANDOFF_FILES:
-        if Path(tree, "Scripts", name).read_bytes() != Path(trusted, "Scripts", name).read_bytes():
+        relative = "Scripts/" + name
+        actual = Path(tree, relative)
+        expected = Path(trusted, relative).read_bytes()
+        if actual.is_symlink() or actual.read_bytes() != expected:
             raise ValueError(f"incompatible drift worker {name}; preserve the branch and update it before resuming")
-
+        if name == "observations/nav-plan.json":
+            plan = json.loads(expected, object_pairs_hook=campaign.locale_holds.unique_keys)
+        if capture:
+            blobs[relative] = hashlib.sha1(f"blob {len(expected)}\0".encode() + expected).hexdigest()
+    if capture:
+        # Git stores the original probe bytes in the gate's parent. Updating the worker
+        # later cannot turn a weaker reading into evidence for the new plan.
+        for rev in (capture + "^", capture, "HEAD"):
+            listing = git_out("-C", tree, "ls-tree", "-r", rev, "--", *blobs)
+            found = {}
+            for row in listing.splitlines():
+                metadata, path = row.split("\t", 1)
+                mode, kind, oid = metadata.split()
+                if kind != "blob" or mode not in ("100644", "100755"):
+                    raise ValueError(f"invalid probe at {rev}")
+                found[path] = oid
+            if found != blobs:
+                raise ValueError("the capture used different probes or a different plan; collect it again")
+    return plan
 
 
 def plist_text(repo=REPO, python=None):
@@ -239,7 +264,7 @@ def agent(declared, installed_now, dry_run=False, repo=REPO, out=print, runner=N
                 out(f"agent: resuming {work['branch']} ({state})")
                 work = resume(work, state)
         results = (runner or run_plan)(work, out)
-    except (OSError, GitError) as error:
+    except (OSError, GitError, ValueError) as error:
         work["unpublished"] = True
         results = [campaign.result_line("FAIL", {"failed_step": "recovery", "reason": str(error)})]
     finally:
@@ -441,8 +466,8 @@ def committed_readings(tree, data, fresh):
         readings[kind] = census
     # The gate starts clean and makes exactly one commit. Its verified parent
     # has the menu vocabulary at navigation time, before any new translations.
-    gaps = campaign.check_pair(readings, locale, facts["logic"],
-                               read("Scripts/observations/nav-plan.json", "HEAD"), read(labels, commit + "^"))
+    plan = require_compatible_worker(tree, capture=commit)
+    gaps = campaign.check_pair(readings, locale, facts["logic"], plan, read(labels, commit + "^"))
     if gaps != data["navigation_gaps"]:
         return False
     return subprocess.run(["git", "-C", tree, "diff", "--quiet", commit, "--", *paths.splitlines(), *evidence],
@@ -483,6 +508,7 @@ def checked_result(work, step, fresh=False):
 
 def resume(work, state="pushed"):
     """The publication steps left, with the checked RESULT lines the campaigns logged."""
+    require_compatible_worker(work["worktree"])
     gates = [s for s in work["steps"] if "gate" in s]
     remaining, logged = [], []
     for step in gates:
@@ -652,6 +678,7 @@ def _run_plan(work, out, results):
             break
         if step["step"] in ("push", "pr"):
             tree = step["cwd"]
+            require_compatible_worker(tree)
             head = git_out("-C", tree, "rev-parse", "HEAD")
             if checked_head is None:
                 if git_out("-C", tree, "status", "--porcelain"):
@@ -684,6 +711,7 @@ def _run_plan(work, out, results):
                 results.append(campaign.result_line("FAIL", {"failed_step": step["step"], "reason": "HEAD changed"}))
                 break
             stage = step["step"]
+            require_compatible_worker(tree)
             try:
                 if stage == "pr":
                     why = open_pr(step, results, checked_head)

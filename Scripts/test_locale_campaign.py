@@ -39,7 +39,7 @@ def row(role, path, **strings):
 
 
 def census(rows, locale="ko-KR"):
-    return {"host": dict(HOST, locale=locale), "menu_bar": [], "census": rows}
+    return {"host": dict(HOST, locale=locale, process="vnode-v1:" + "a" * 64), "menu_bar": [], "census": rows}
 
 
 def labels(_match="exact", **sets):

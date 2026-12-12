@@ -1,4 +1,5 @@
 // macOS-only. The child is a copy of this fixture. Neither process opens Logic or uses AX.
+import ApplicationServices
 import Darwin
 import Foundation
 
@@ -13,6 +14,7 @@ struct LocaleProbeTests {
         }
         actionTests()
         try surfaceTests()
+        try lookalikes()
         print("Checked surface identity, close ownership and baseline restoration.")
         try replacedExecutable()
         print("The loaded executable survived a path replacement and the probe rejected it.")
@@ -27,23 +29,50 @@ struct LocaleProbeTests {
                       project.path + ".old", project.absoluteString + "?other"] {
             precondition(!LogicProbeIdentity.matchesFixture(wrong, expected: project))
         }
-        for fault in ["none", "changed", "unavailable", "press"] {
+        for error in [AXError.noValue, .attributeUnsupported, .cannotComplete] {
+            precondition(LogicProbeIdentity.children(inventory: true) { _ in error } == nil)
+        }
+        precondition(LogicProbeIdentity.children(inventory: true) { value in
+            value = NSArray()
+            return .success
+        }?.isEmpty == true)
+        precondition(LogicProbeIdentity.children(inventory: false) { _ in .noValue }?.isEmpty == true)
+        for fault in ["none", "changed", "unavailable", "press", "already open", "unreadable",
+                      "no transition", "foreign popup", "stuck pick", "failed cancel", "replaced menu"] {
             var trace = [String]()
+            var active: Set<Int> = fault == "already open" ? [7] : []
             let picked = invokeMenu(pick: fault != "press", resolve: {
                 fault == "changed" && !trace.isEmpty ? [1, 5, 3] : [1, 2, 3]
-            }, same: ==, begin: { n in
+            }, same: ==, popups: {
+                fault == "unreadable" ? nil : active
+            }, submenu: { n in
+                (fault == "replaced menu" && active.contains(n)) ? 9 : n
+            }, press: { n in
                 trace.append("open \(n)")
-                return n
-            }, dismiss: { trace.append("dismiss \($0)") }, choose: { n, pick in
+                if fault != "no transition" { active.insert(n) }
+                if fault == "foreign popup" { active.insert(7) }
+                return true
+            }, dismiss: { n in
+                trace.append("dismiss \(n)")
+                if fault != "failed cancel" { active.remove(n) }
+                return true
+            }, choose: { n, pick in
                 guard fault != "unavailable" else { return false }
                 trace.append(pick ? "pick \(n)" : "press \(n)")
+                if fault == "none" { active.removeAll() }
                 return true
-            })
+            }, wait: {})
             switch fault {
-            case "none": precondition(picked && trace == ["open 1", "open 2", "pick 3"])
-            case "changed": precondition(!picked && trace == ["open 1", "dismiss 1"])
-            case "press": precondition(picked && trace == ["press 3"])
-            default: precondition(!picked && trace == ["open 1", "open 2", "dismiss 2", "dismiss 1"])
+            case "none": precondition(picked == true && trace == ["open 1", "open 2", "pick 3"])
+            case "press": precondition(picked == true && trace == ["press 3"])
+            case "changed": precondition(picked == false && trace == ["open 1", "dismiss 1"])
+            case "unavailable": precondition(picked == false && trace == ["open 1", "open 2", "dismiss 2", "dismiss 1"])
+            case "already open", "unreadable": precondition(picked == nil && trace.isEmpty)
+            case "no transition": precondition(picked == false && trace == ["open 1"])
+            case "foreign popup": precondition(picked == nil && trace == ["open 1"])
+            case "stuck pick": precondition(picked == false && active.isEmpty && trace.suffix(2) == ["dismiss 2", "dismiss 1"])
+            case "failed cancel": precondition(picked == nil && trace.last == "dismiss 2")
+            default: precondition(picked == nil && !trace.contains(where: { $0.hasPrefix("dismiss") }))
             }
         }
         func button(_ id: String?, cancel: Int? = nil, close: Int? = nil, owned: Bool = true,
@@ -117,6 +146,59 @@ struct LocaleProbeTests {
         run([main, save], last: [main, save, sheet])
         run([main, save], after: [root(8, "AXStandardWindow", "fixture")], closed: [2])
         run([save, main], closed: [2], accepted: true)
+    }
+
+    static func lookalikes() throws {
+        func row(_ role: String, _ title: String, _ id: String? = nil, value: String? = nil,
+                 document: Bool? = nil, subrole: String = "AXDialog") -> Row {
+            Row(surface: "x", path: role == "AXWindow" ? role : "AXWindow/" + role, role: role,
+                subrole: subrole, title: title, description: nil, help: nil, value: value, identifier: id,
+                enabled: true, fixtureDocument: document)
+        }
+        let main = Surface(element: 1, root: row("AXWindow", "fixture", subrole: "AXStandardWindow"))
+        func check(_ json: String, _ rows: [Row], accepts: Bool = false) throws {
+            let expected = try JSONDecoder().decode(SurfaceIdentity.self, from: Data(json.utf8))
+            let candidate = Surface(element: 2, root: rows[0])
+            var appeared = false, dismissals = 0
+            let result = navigate(expecting: expected, same: ==, surfaces: {
+                appeared && dismissals == 0 ? [main, candidate] : [main]
+            }, open: { appeared = true; return true }, read: { _ in rows }, close: { _, valid in
+                guard valid() else { return nil }
+                dismissals += 1
+                return "AXCancelButton(AXWindow)"
+            }, wait: { _ in })
+            precondition(dismissals == (accepts ? 1 : 0) && result.census == (accepts ? rows : []))
+            precondition(result.opened == accepts && result.restored == accepts)
+        }
+        let export = """
+        {"role":"AXWindow","subrole":"AXDialog","identifier":"open-panel","stem_options":true,
+         "control":{"role":"AXButton","identifier":"OKButton","title":"Export"},
+         "witnesses":[{"role":"AXPopUpButton","identifier":"_NS:317"},{"role":"AXPopUpButton","identifier":"where popup"}]}
+        """
+        let shared = [row("AXWindow", "Open", "open-panel"), row("AXButton", "Export", "OKButton"),
+                      row("AXPopUpButton", "Where", "where popup", value: "One File per Track")]
+        let options = ["_NS:317", "other1", "other2", "other3", "other4"].map { row("AXPopUpButton", "", $0) }
+        try check(export, shared)
+        try check(export, shared + options, accepts: true)
+        try check(export, shared + options.dropFirst() + [row("AXPopUpButton", "", "unknown")])
+        let keyboard = """
+        {"role":"AXWindow","subrole":"AXDialog","title_suffix":"Keyboard","control":{"role":"AXCheckBox","identifier":"toggle"}}
+        """
+        let toggle = row("AXCheckBox", "", "toggle")
+        let project = LogicProbeIdentity.fixture.deletingPathExtension().lastPathComponent
+        try check(keyboard, [row("AXWindow", "Other - Keyboard"), toggle])
+        try check(keyboard, [row("AXWindow", project + " - Keyboard", document: false), toggle])
+        try check(keyboard, [row("AXWindow", project + " - Keyboard", document: true), toggle], accepts: true)
+        let plan = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: "nav-plan.json")))
+        let steps = (plan as! [String: Any])["steps"] as! [[String: Any]]
+        for id in ["go_to_position", "control_surface_setup"] {
+            guard let step = steps.first(where: { $0["id"] as? String == id }),
+                  let signature = step["identity"] as? [String: Any] else { preconditionFailure() }
+            let fixture = row("AXWindow", signature["title"] as! String, signature["identifier"] as? String,
+                              subrole: signature["subrole"] as! String)
+            let json = try JSONSerialization.data(withJSONObject: signature)
+            try check(String(decoding: json, as: UTF8.self), [fixture])
+        }
     }
 
     static func replacedExecutable() throws {

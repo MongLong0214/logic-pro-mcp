@@ -19,6 +19,7 @@ import sys
 import tempfile
 import types
 from pathlib import Path
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 OBS = HERE / "observations"
@@ -289,13 +290,30 @@ english = {"host": {"locale": "en-US"}}
 case("a canonical reading can replace its derivation without losing the title",
      evidence.surface_identity(by_id["save_as"], english, promoted)
      == evidence.surface_identity(by_id["save_as"], english, projection))
-# Archive titles and parent paths are independent of the plan. Older files omit
-# shortcut metadata, so supply only the key and modifiers on that measured leaf.
-archives = HERE.parent / "docs/observations/evidence"
+# A structural AXMenu may have no title, an empty title, or the same title as its parent.
+for intermediate in ("AXMenu[]", "AXMenu[Import]"):
+    raw = ROWS[2]["path"].replace("/AXMenu/AXMenuItem[MIDI", "/" + intermediate + "/AXMenuItem[MIDI")
+    resolved, _ = evidence.resolve({"label": "midiFileMenuItem", "under": "importMenuItem"},
+                                   dict(CENSUS, census=[dict(ROWS[2], path=raw)]), LABELS)
+    case("a menu container does not displace the real parent", resolved == raw)
+for dynamic in ("makeKeyAndOrderFront:", "_openRecentDocument:"):
+    collision = dict(ROWS[0], identifier=dynamic)
+    for shortcut in (False, True):
+        strategy = {"label": "saveAsMenuItem"}
+        if shortcut:
+            strategy["shortcut"] = {"char": "N", "mods": 2}
+        case("a document name cannot supply a command or key equivalent", not evidence.open_spec(
+            {"surface": "x", "identity": EXPECTED, "open": [strategy]},
+            dict(CENSUS, census=[collision]), LABELS)[0])
+
+# These are the menu leaves and identifying rows of the November 18 and 20
+# captures at 025150fd. A repeat campaign prunes those files before checks.
+# Only the key equivalent is simulated here: older captures did not include it.
+samples = json.loads((OBS / "tests/navigation-menu-fixtures.json").read_text(encoding="utf-8"))
 canon = load(HERE / "logic_canon.py", "menu_marker_canon")
-for locale in projection["supported_locales"]:
-    archive = max(archives.glob(f"*-{locale}-navigation-free.census.jsonl"))
-    captured = evidence.load(archive)
+case("the fixtures cover the supported locales", set(samples) == set(projection["supported_locales"]))
+for locale, sample in samples.items():
+    captured = dict(host={"locale": locale}, census=sample["menu"])
     rows = evidence.menu_rows(captured)
     title = plan_json["menu_titles"]["newTracksMenuItem"][locale]
     shipped = locale.replace("-", "_") if locale.startswith("zh-") else locale.split("-")[0]
@@ -331,6 +349,12 @@ for locale in projection["supported_locales"]:
         if witnesses:
             case(f"{locale} rejects a generic filename panel",
                  not evidence.matched_surface(target, batch[:2], [key], close))
+    missing_menu = dict(captured, census=[r for r in captured["census"] if r is not track])
+    steps = dict(plan_json, steps=[by_id["new_tracks"]])
+    rows_missing, statuses, ok = nav.run(locale, steps, missing_menu, projection, "bin", "scratch", out=lambda _l: None)
+    case(f"{locale} records a gap instead of guessing a missing action",
+         ok and not rows_missing and statuses[0]["status"] == "UNRESOLVED"
+         and evidence.navigation_gaps(dict(steps=statuses, census=[]), steps, missing_menu, projection) == ["new_tracks"])
     track["shortcut"] = None
     save_row.update(shortcut="N", modifiers=2)
     calls.clear()
@@ -346,33 +370,65 @@ for locale in projection["supported_locales"]:
          in evidence.label_strings(projection, "windowMenuBar"), why)
 
 
-# Existing raw trees supply the controls. Legacy captures can be read for calibration,
-# but cannot be ingested as a new measurement without a restored, process-bound step.
-for archive in sorted(archives.glob("*-navigation.census.jsonl")):
-    document = evidence.load(archive)
-    groups = []
-    for row in document["census"]:
-        if row["role"] in ("AXSheet", "AXWindow") and "/AX" not in row["path"]:
-            groups.append([])
-        groups[-1].append(row)
-    for batch in groups:
+def matches_archive(target, rows, shown, methods):
+    # The historical keyboard title belongs to this project, even if a current
+    # campaign hands its checks a different disposable project.
+    with patch.dict(os.environ, LPM_LOCALE_FIXTURE="QualFixtureR11.logicx"):
+        return evidence.matched_surface(target, rows, shown, methods)
+
+
+# These historical dialog excerpts supply real descendant paths and controls,
+# never live qualification or evidence of a current release.
+for locale, sample in samples.items():
+    document = dict(host={"locale": locale})
+    expected_count = {"en-US": 0, "ko-KR": 7, "zh-CN": 5}.get(locale, 6)
+    case(f"{locale} preserves every recorded panel", len(sample["dialogs"]) == expected_count)
+    for batch in sample["dialogs"]:
         root = batch[0]
         shown = [{field: root.get(field) or "" for field in ("role", "subrole", "title")}]
         methods = [f"AXCancelButton({root['role']})"]
         identities = {name: evidence.surface_identity(s, document, projection) for name, s in by_id.items()}
         matching = [name for name, identity in identities.items()
-                    if identity and evidence.matched_surface({"identity": identity}, batch, shown, methods)]
-        case(f"{archive.name} {root['surface']} has a unique measured signature",
+                    if identity and matches_archive({"identity": identity}, batch, shown, methods)]
+        case(f"{locale} {root['surface']} has a unique measured signature",
              len(matching) == 1 and by_id[matching[0]]["surface"] == root["surface"], matching)
         if len(matching) != 1:
             continue
         target = {"identity": identities[matching[0]]}
+        def accepted(modified, closer=methods):
+            key = {key: modified[0].get(key) or "" for key in ("role", "subrole", "title")}
+            return matches_archive(target, modified, [key], closer)
+
+        name = matching[0]
+        if name in ("save_as", "import_midi_file", "export_all_tracks_as_audio_files"):
+            case("a file panel cannot use a window close button", not accepted(batch, ["AXCloseButton(AXWindow)"]))
+            cancel = [r for r in batch if r.get("identifier") == "CancelButton"]
+            if cancel:
+                closer = ["CancelButton(AXWindow)"]
+                case("only one named and enabled Cancel can be used", accepted(batch, closer)
+                     and not accepted(batch + cancel, closer)
+                     and not accepted([dict(r, enabled=False) if r in cancel else r for r in batch], closer))
+        if name == "export_all_tracks_as_audio_files":
+            value = next(r["value"] for r in batch if r.get("identifier") == "_NS:317")
+            collision = [dict(r, value=value) if r.get("identifier") == "where popup" else r for r in batch]
+            case("a folder with the option's name does not break export", accepted(collision))
+            case("a destination cannot stand in for the per-track control",
+                 not accepted([r for r in collision if r.get("identifier") != "_NS:317"]))
+        if name in ("control_surface_setup", "go_to_position"):
+            case("a title alone does not identify the requested window", not accepted(batch[:1]))
+        if name == "step_input_keyboard":
+            other = [dict(r, path=r["path"].replace("QualFixtureR11", "Other")) for r in batch]
+            other[0]["title"] = other[0]["title"].replace("QualFixtureR11", "Other")
+            case("the keyboard belongs to the active fixture", not accepted(other))
+            case("a conflicting document cannot own the keyboard",
+                 not accepted([dict(batch[0], fixtureDocument=False), *batch[1:]]))
+
         missing = {"save_as": "AXRadioButton", "step_input_keyboard": "AXCheckBox",
                    "export_all_tracks_as_audio_files": "AXPopUpButton"}.get(matching[0])
         if missing:
             similar = [r for r in batch if r["role"] != missing]
-            case(f"{archive.name} generic {matching[0]} lookalike rejected",
-                 not evidence.matched_surface(target, similar, shown, methods))
+            case(f"{locale} generic {matching[0]} lookalike rejected",
+                 not matches_archive(target, similar, shown, methods))
 
 with tempfile.TemporaryDirectory() as temp:
     repo = Path(temp)
@@ -380,8 +436,8 @@ with tempfile.TemporaryDirectory() as temp:
     folder.mkdir(parents=True)
     (repo / "docs/locale").mkdir()
     (repo / "docs/locale/ui-labels.json").write_text(json.dumps(projection), encoding="utf-8")
-    menu = dict(CENSUS, host=dict(locale="ko-KR", process="5" * 64, version="fixture", build="test"),
-                kind="navigation-free", census=[*ROWS, {"surface": "arrange.window"}])
+    menu = dict(CENSUS, host=dict(app="Logic Pro", locale="ko-KR", process="vnode-v1:" + "5" * 64, version="fixture", build="test"),
+                kind="navigation-free", census=[*ROWS, {"surface": "arrange.window", "role": "AXWindow", "path": "AXWindow"}])
     (folder / "2026-11-18-ko-KR-navigation-free.census.jsonl").write_text(evidence.dumps(menu), encoding="utf-8")
     keyboard = by_id["key_commands"]
     target, _ = evidence.open_spec(keyboard, menu, projection)
@@ -398,8 +454,29 @@ with tempfile.TemporaryDirectory() as temp:
     doc = dict(kind="navigation", host=menu["host"], steps=[report], census=reading)
     case("a verified subset with a localized title prefix and search field can be filed",
          records.verify_capture(repo, doc) is None)
+    for forged in (dict(menu["host"], app="Other App"), dict(menu["host"], process="5" * 64)):
+        for kind in ("navigation-free", "navigation"):
+            changed = dict(menu if kind == "navigation-free" else doc, host=forged)
+            (folder / "2026-11-18-ko-KR-navigation-free.census.jsonl").write_text(
+                evidence.dumps(dict(menu, host=forged)), encoding="utf-8")
+            try:
+                records.verify_capture(repo, changed)
+                valid = True
+            except ValueError:
+                valid = False
+            case("two matching headers alone cannot establish a new launch", not valid)
+    (folder / "2026-11-18-ko-KR-navigation-free.census.jsonl").write_text(evidence.dumps(menu), encoding="utf-8")
+    for role, path in (("AXSheet", "AXWindow/AXSheet"), ("AXAlert", "AXWindow/AXGroup/AXAlert"),
+                       ("AXButton", "AXWindow/AXGroup/AXWindow/AXButton"),
+                       ("AXButton", "AXWindow/AXSheet[Panel]/AXButton")):
+        try:
+            records.verify_capture(repo, dict(menu, census=[*ROWS, dict(surface="arrange.window", role=role, path=path)]))
+            valid = True
+        except ValueError:
+            valid = False
+        case("a read-only tree cannot supply a reading from an embedded screen", not valid)
     for problem, item in (("missing report", dict(doc, steps=[])),
-                          ("wrong launch", dict(doc, host=dict(doc["host"], process="6" * 64))),
+                          ("wrong launch", dict(doc, host=dict(doc["host"], process="vnode-v1:" + "6" * 64))),
                           ("wrong role", dict(doc, census=[reading[0], dict(reading[1], subrole="AXOther")])),
                           ("wrong closer", dict(doc, steps=[dict(report, closed_by=["CancelButton(AXWindow)"])])),
                           ("legacy", {k: v for k, v in doc.items() if k != "steps"}),

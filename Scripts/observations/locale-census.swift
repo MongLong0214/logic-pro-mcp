@@ -17,7 +17,13 @@ func attr(_ e: AXUIElement, _ a: String) -> CFTypeRef? {
     return v
 }
 func str(_ e: AXUIElement, _ a: String) -> String? { attr(e, a) as? String }
-func kids(_ e: AXUIElement) -> [AXUIElement] { (attr(e, kAXChildrenAttribute as String) as? [AXUIElement]) ?? [] }
+func kids(_ e: AXUIElement) -> [AXUIElement] {
+    guard let role = str(e, kAXRoleAttribute as String),
+          let rows = LogicProbeIdentity.children(inventory: role == "AXWindow" || role == "AXMenuBar", read: {
+              AXUIElementCopyAttributeValue(e, kAXChildrenAttribute as CFString, &$0)
+          }) else { LogicProbeIdentity.refuse("Cannot read the accessibility children") }
+    return rows
+}
 
 struct Row: Encodable {
     let surface: String
@@ -79,7 +85,9 @@ func stepLabel(_ k: AXUIElement) -> String {
 func walkWindow(_ e: AXUIElement, path: String, depth: Int, maxDepth: Int) {
     if depth > maxDepth { return }
     for k in kids(e) {
-        let role = str(k, kAXRoleAttribute as String) ?? "?"
+        guard let role = str(k, kAXRoleAttribute as String), !LogicProbeIdentity.isSurface(role) else {
+            LogicProbeIdentity.refuse("A new surface appeared inside the project")
+        }
         let p = "\(path)/\(role)\(stepLabel(k))"
         record(k, surface: "arrange.window", path: p)
         walkWindow(k, path: p, depth: depth + 1, maxDepth: maxDepth)
@@ -98,8 +106,10 @@ func confirmProject() {
           windows.contains(where: { CFEqual($0, main) }),
           str(main, kAXSubroleAttribute as String) == (kAXStandardWindowSubrole as String),
           LogicProbeIdentity.isFixture(main),
-          let contents = attr(main, kAXChildrenAttribute as String) as? [AXUIElement],
-          !contents.contains(where: { str($0, kAXRoleAttribute as String) == "AXSheet" }) else {
+          kids(main).allSatisfy({ child in
+              guard let kind = str(child, kAXRoleAttribute as String) else { return false }
+              return !LogicProbeIdentity.isSurface(kind)
+          }) else {
         LogicProbeIdentity.refuse("Expected only the fixture window without a sheet")
     }
 }

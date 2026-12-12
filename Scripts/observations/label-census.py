@@ -287,8 +287,13 @@ def check_capture(census, declared):
     host = census["host"]
     if not declared or any(host.get(k) != declared[k] for k in ("version", "build")):
         raise RuntimeError("the running Logic does not match the declared release")
-    if not re.fullmatch("[0-9a-f]{64}", str(host.get("process", ""))):
+    evidence = _records()._module("census_evidence")
+    if not evidence.current_process(host):
         raise RuntimeError("the running Logic process could not be identified")
+    try:
+        evidence.verify_menu_source(census)
+    except (KeyError, ValueError, TypeError) as exc:
+        raise RuntimeError(f"unexpected source rows: {exc}") from exc
     surfaces = {row.get("surface") for row in census["census"]}
     if not {"arrange.menus", "arrange.window"} <= surfaces:
         raise RuntimeError("the navigation-free probe must read both menus and the main window")

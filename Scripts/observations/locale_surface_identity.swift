@@ -12,6 +12,7 @@ struct Row: Codable, Equatable {
     let value: String?
     let identifier: String?
     let enabled: Bool?
+    var fixtureDocument: Bool? = nil
 
     var key: WindowKey { WindowKey(role: role, subrole: subrole ?? "", title: title ?? "") }
 }
@@ -29,6 +30,7 @@ struct SurfaceIdentity: Decodable {
         let title: String?
         let subrole: String?
         let value: String?
+        let count: Int?
 
         func matches(_ row: Row) -> Bool {
             row.role == role && (identifier != nil || title != nil || subrole != nil || value != nil)
@@ -48,6 +50,7 @@ struct SurfaceIdentity: Decodable {
     let description: String?
     let control: Control?
     let witnesses: [Control]?
+    let stem_options: Bool?
 
     func matches(_ root: Row) -> Bool {
         guard ["AXWindow", "AXSheet"].contains(role), root.role == role, root.key.subrole == subrole,
@@ -59,8 +62,9 @@ struct SurfaceIdentity: Decodable {
                 && (root.key.title == prefix || root.key.title.hasPrefix(prefix + " – "))
         }
         if let suffix = title_suffix {
-            let ending = " - " + suffix
-            return !suffix.isEmpty && root.key.title.hasSuffix(ending) && root.key.title.count > ending.count
+            let project = LogicProbeIdentity.fixture.deletingPathExtension().lastPathComponent
+            return !suffix.isEmpty && !project.isEmpty && root.key.title == project + " - " + suffix
+                && root.fixtureDocument != false
         }
         return title?.isEmpty == false || description?.isEmpty == false || (identifier != nil && control != nil)
     }
@@ -70,14 +74,18 @@ struct SurfaceIdentity: Decodable {
         let descendants = rows.dropFirst()
         guard descendants.allSatisfy({
             $0.surface == root.surface && $0.path.hasPrefix(root.path + "/AX")
-                && !Self.isSurface($0.role)
+                && !LogicProbeIdentity.isSurface($0.role)
         }) else { return false }
         let checks = (control.map { [$0] } ?? []) + (witnesses ?? [])
-        return checks.allSatisfy { descendants.filter($0.matches).count == 1 }
-    }
-
-    static func isSurface(_ role: String) -> Bool {
-        ["AXWindow", "AXSheet", "AXMenu", "AXAlert", "AXDialog", "AXPopover"].contains(role)
+        if stem_options == true {
+            let popups = descendants.filter { $0.role == "AXPopUpButton" }
+            let named = popups.filter { !($0.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            guard popups.count == 6, named.count == 1, named.first?.identifier == "where popup" else { return false }
+        }
+        return checks.allSatisfy { control in
+            let count = control.count ?? 1
+            return count > 0 && descendants.filter(control.matches).count == count
+        }
     }
 }
 
@@ -97,26 +105,58 @@ struct NavigationResult: Encodable {
     var census: [Row] = []
 }
 
-/// Only stem export needs open ancestors. A different handle at any level revokes the command.
-/// On failure, unwind only the exact menus that this call tried to open.
+/// A command can succeed, be unavailable with a restored menu bar, or leave an unknown state.
+/// Own a popup only after one new Logic window appears for an ancestor we just pressed.
 func invokeMenu<Handle>(
     pick: Bool, resolve: () -> [Handle]?, same: (Handle, Handle) -> Bool,
-    begin: (Handle) -> Handle?, dismiss: (Handle) -> Void,
-    choose: (Handle, Bool) -> Bool
-) -> Bool {
-    guard let chain = resolve(), let leaf = chain.last else { return false }
-    guard pick else { return choose(leaf, false) }
-    guard chain.count == 3 else { return false }
-    var opened: [Handle] = []
-    defer { for menu in opened.reversed() { dismiss(menu) } }
-    for ancestor in chain.dropLast() {
-        guard let menu = begin(ancestor) else { return false }
-        opened.append(menu)
-        guard let current = resolve(), current.elementsEqual(chain, by: same) else { return false }
+    popups: () -> Set<Int>?, submenu: (Handle) -> Handle?,
+    press: (Handle) -> Bool, dismiss: (Handle) -> Bool,
+    choose: (Handle, Bool) -> Bool, wait: () -> Void
+) -> Bool? {
+    guard popups()?.isEmpty == true else { return nil }
+    guard let chain = resolve(), let leaf = chain.last, !pick || chain.count == 3 else { return false }
+    var owned: [(owner: Handle, menu: Handle, number: Int)] = []
+
+    func settled(after initial: Set<Int>) -> Set<Int>? {
+        for _ in 0..<12 {
+            wait()
+            guard let now = popups() else { return nil }
+            if now != initial { return now }
+        }
+        return initial
     }
-    guard choose(leaf, true) else { return false }
-    opened.removeAll()
-    return true
+
+    func restore() -> Bool? {
+        guard var remaining = popups() else { return nil }
+        while !remaining.isEmpty {
+            let prefix = owned.prefix(remaining.count)
+            guard Set(prefix.map(\.number)) == remaining, let last = prefix.last,
+                  let menu = submenu(last.owner), same(last.menu, menu),
+                  popups() == remaining, dismiss(menu),
+                  let next = settled(after: remaining), next.isStrictSubset(of: remaining) else { return nil }
+            remaining = next
+        }
+        return false
+    }
+
+    if pick {
+        for ancestor in chain.dropLast() {
+            let before = Set(owned.map(\.number))
+            guard let menu = submenu(ancestor), popups() == before, press(ancestor) else { return restore() }
+            guard let now = settled(after: before) else { return nil }
+            guard now.count == before.count + 1, now.isSuperset(of: before),
+                  let added = now.subtracting(before).first else { return restore() }
+            owned.append((ancestor, menu, added))
+            guard let current = resolve(), current.elementsEqual(chain, by: same) else { return restore() }
+        }
+    }
+    guard popups() == Set(owned.map(\.number)), choose(leaf, pick) else { return restore() }
+    for _ in 0..<12 {
+        wait()
+        guard let now = popups() else { return nil }
+        if now.isEmpty { return true }
+    }
+    return restore()
 }
 
 /// Resolve one owned, non-default dismissal action. Never substitute an arbitrary button.
@@ -143,7 +183,7 @@ func navigate<Handle>(
     expecting identity: SurfaceIdentity,
     same: @escaping (Handle, Handle) -> Bool,
     surfaces: @escaping () -> [Surface<Handle>]?,
-    open: () -> Bool,
+    open: () -> Bool?,
     read: @escaping (Surface<Handle>) -> [Row]?,
     close: (Surface<Handle>, () -> Bool) -> String?,
     wait: (Double) -> Void
@@ -164,7 +204,10 @@ func navigate<Handle>(
               identity.matches(new.root) else { return nil }
         return new
     }
-    let pressed = open()
+    guard let pressed = open() else {
+        result.error = "Cannot establish menu ownership and restoration"
+        return result
+    }
     guard let current = surfaces() else {
         result.error = "Cannot inspect the windows after opening"
         return result

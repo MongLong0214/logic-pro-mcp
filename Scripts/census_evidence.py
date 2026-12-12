@@ -86,7 +86,8 @@ def label_strings(labels, name):
 
 def _titles(path):
     """The bracketed titles of a menu path, outermost first (names may contain `/`)."""
-    return [m.group(2) for m in re.finditer(r"(AX[A-Za-z]+)\[(.*?)\](?=/AX|$)", path)]
+    return [m.group(2) for m in re.finditer(r"(?:^|/)(AX[A-Za-z]+)\[(.*?)\](?=/AX|$)", path)
+            if m.group(1) in ("AXMenuBarItem", "AXMenuItem")]
 
 
 def menu_rows(census):
@@ -95,9 +96,11 @@ def menu_rows(census):
 
 def resolve(strategy, census, labels, menu_titles=None):
     """`(path, why)`: the unique menu path a strategy names in this census, else None and the reason."""
-    rows = menu_rows(census)
-    if "identifier" in strategy:
-        hits = [r["path"] for r in rows if r.get("identifier") == strategy["identifier"]]
+    rows = [r for r in menu_rows(census)
+            if r.get("identifier") not in ("makeKeyAndOrderFront:", "_openRecentDocument:")
+            and ("identifier" not in strategy or r.get("identifier") == strategy["identifier"])]
+    if "identifier" in strategy and "label" not in strategy:
+        hits = [r["path"] for r in rows]
     elif "label" in strategy:
         name = strategy["label"]
         titles_by_locale = (menu_titles or {}).get(name)
@@ -112,7 +115,7 @@ def resolve(strategy, census, labels, menu_titles=None):
         hits = []
         for r in rows:
             titles = _titles(r["path"])
-            if not titles:
+            if not titles or r.get("title") is not None and titles[-1] != r["title"]:
                 continue
             leaf = fold(titles[-1])
             if leaf not in wanted and not (strategy.get("contains") and any(t in leaf for t in wanted)):
@@ -186,8 +189,14 @@ def matched_surface(target, rows, appeared, closed_by):
             or closed_by not in ([f"{method}({role})"] for method in ("AXCancelButton", "CancelButton", "AXCloseButton"))):
         return False
 
-    if closed_by == [f"CancelButton({role})"] and root.get("identifier") not in ("save-panel", "open-panel"):
+    panel = root.get("identifier") in ("save-panel", "open-panel")
+    if panel and closed_by == [f"AXCloseButton({role})"]:
         return False
+    if closed_by == [f"CancelButton({role})"]:
+        buttons = [r for r in rows[1:] if r.get("identifier") == "CancelButton"]
+        if (not panel or len(buttons) != 1 or buttons[0]["role"] != "AXButton"
+                or buttons[0].get("enabled") is not True):
+            return False
 
     def matches(row, pattern):
         return all(normalize("NFC", row.get(field) or "") == normalize("NFC", pattern[field])
@@ -200,16 +209,23 @@ def matched_surface(target, rows, appeared, closed_by):
         if title != prefix and not normalize("NFC", title).startswith(prefix + " – "):
             return False
     if "title_suffix" in expected:
-        suffix = " - " + normalize("NFC", expected["title_suffix"])
-        if not normalize("NFC", title).endswith(suffix) or len(normalize("NFC", title)) <= len(suffix):
+        fixture = os.path.basename(os.environ.get("LPM_LOCALE_FIXTURE") or "QualFixtureR11.logicx")
+        expected_title = os.path.splitext(fixture)[0] + " - " + expected["title_suffix"]
+        if (normalize("NFC", title) != normalize("NFC", expected_title)
+                or root.get("fixtureDocument", True) is not True):
             return False
     nested = {"AXWindow", "AXSheet", "AXMenu", "AXAlert", "AXDialog", "AXPopover"}
     for row in rows[1:]:
         if (row["role"] in nested or not row["path"].startswith(path + "/AX")
                 or any(part in nested for part in re.findall(r"/(AX[A-Za-z]+)", row["path"][len(path):]))):
             return False
+    if expected.get("stem_options"):
+        popups = [row for row in rows[1:] if row["role"] == "AXPopUpButton"]
+        if len(popups) != 6 or [r.get("identifier") for r in popups if (r.get("title") or "").strip()] != ["where popup"]:
+            return False
     controls = ([expected["control"]] if "control" in expected else []) + expected.get("witnesses", [])
-    return all(sum(matches(row, control) for row in rows[1:]) == 1 for control in controls)
+    return all(type(control.get("count", 1)) is int and control.get("count", 1) > 0
+               and sum(matches(row, control) for row in rows[1:]) == control.get("count", 1) for control in controls)
 
 
 def open_spec(step, census, labels, menu_titles=None):
@@ -233,15 +249,38 @@ def open_spec(step, census, labels, menu_titles=None):
             if matches != [path]:
                 reasons.append(f"shortcut does not uniquely name the expected menu item: {shortcut}")
                 continue
-            return {**spec, "open": {"kind": "menu-shortcut", "path": matches[0], "char": shortcut["char"],
-                                     "mods": shortcut["mods"]}}, ""
-        command = {"kind": "menu-path", "path": path}
+            command = {"kind": "menu-shortcut", "path": path, "char": shortcut["char"], "mods": shortcut["mods"]}
+        else:
+            command = {"kind": "menu-path", "path": path}
         if "identifier" in strategy:
             command["identifier"] = strategy["identifier"]
         if strategy.get("pick"):
             command["pick"] = True
         return {**spec, "open": command}, ""
     return None, "; ".join(reasons)
+
+
+def current_process(host):
+    """Legacy evidence remains readable but cannot establish a new pair of live captures."""
+    return (host.get("app") == "Logic Pro"
+            and re.fullmatch(r"vnode-v1:[0-9a-f]{64}", str(host.get("process", ""))) is not None)
+
+
+def verify_menu_source(doc):
+    """The raw, read-only tree cannot include rows reached through another screen."""
+    if "steps" in doc or doc.get("kind", "navigation-free") != "navigation-free":
+        raise ValueError("navigation in a menu reading")
+    for row in doc["census"]:
+        root = {"arrange.menus": "AXMenuBar", "arrange.window": "AXWindow"}.get(row.get("surface"))
+        path, role = row["path"], row["role"]
+        if (not root or "step" in row or not re.fullmatch("AX[a-zA-Z0-9_]+", role)
+                or not re.match(root + r"(?=$|[/{\[])", path)):
+            raise ValueError("a read-only row has the wrong source")
+        if root == "AXWindow" and (
+                (role in {"AXWindow", "AXSheet", "AXAlert", "AXDialog", "AXPopover", "AXMenu"}
+                 and (role != "AXWindow" or "/AX" in path))
+                or re.search(r"/AX(?:Window|Sheet|Alert|Dialog|Popover|Menu)(?=$|[/{\[])", path)):
+            raise ValueError("unexpected surface in a read-only census")
 
 
 def latest_menu(repo, locale, declared):
@@ -263,12 +302,13 @@ def latest_menu(repo, locale, declared):
 def verify_capture(repo, doc, plan, labels):
     """Live files and replayed files must prove the same steps before acquiring a record."""
     host = doc["host"]
-    if not re.fullmatch(r"[0-9a-f]{64}", host.get("process", "")):
+    if not current_process(host):
         raise ValueError("missing capture process")
     menu = latest_menu(repo, host["locale"], host)
     if (not menu or menu["host"] != host
             or not {"arrange.menus", "arrange.window"} <= {r["surface"] for r in menu["census"]}):
         raise ValueError("no matching menu and project capture")
+    verify_menu_source(menu)
     requested = {report["id"] for report in doc["steps"]}
     selected = dict(plan, steps=[s for s in plan["steps"] if s["id"] in requested])
     return navigation_gaps(doc, selected, menu, labels)

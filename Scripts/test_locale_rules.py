@@ -21,6 +21,7 @@ import sys
 import tempfile
 import types
 from pathlib import Path
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
@@ -245,12 +246,40 @@ with tempfile.TemporaryDirectory() as tmp:
     roles_hit = {h["role"] for h in hits.get("sliderPanHint", [])}
     case("REGRESSION ...and only on its declared role", roles_hit == {"AXSlider"}, roles_hit)
     m = mutated(OBS / "locale-propose.py",
-                '        if allowed is None and entry.get("roles"):\n            allowed = set(entry["roles"])\n',
-                '', "mut_declared_roles_ignored")
+                '        allowed = allowed_roles(name, entry)\n        hits = []',
+                '        allowed = roles_for(name)\n        hits = []', "mut_declared_roles_ignored")
     _l, _h, bad_hits, _u = m.main(str(cpath), path3)
     case("MUTANT: ignoring declared roles reads the pan label off the Record menu again",
          "クイックパンチインを許可" in {h["observed"] for h in bad_hits.get("sliderPanHint", [])},
          sorted({h["observed"] for h in bad_hits.get("sliderPanHint", [])}))
+
+    # A name hint can include more roles than a containment label retained. The old proposer
+    # immediately re-added the discarded role, so every pass wrote the same invalid reading.
+    host = json.loads(cpath.read_text(encoding="utf-8"))["host"]
+    whole = dict(SLIDER, role="AXButton", description="Pan", path="AXWindow[X]/AXButton[Pan]")
+    other = dict(whole, role="AXCheckBox", description="パンチイン", path="AXWindow[X]/AXCheckBox[パンチイン]")
+    sample = {"host": host, "census": [whole, other]}
+    cpath.write_text(json.dumps(sample), encoding="utf-8")
+    for label in ("fixtureHelpKeyword", "fixtureButtonText"):
+        for canonical, variants in (("Pan", ["パン"]), ("パン", ["Pan"])):
+            entry = {"canonical": canonical, "variants": variants, "match": "contains",
+                     "roles": ["AXButton", "AXCheckBox"], "coverage": {"ja-JP": "unmeasured"}}
+            path = ledger(tmp, {label: entry})
+            old = propose.main(str(cpath), path)[2][label]
+            stale = [h for h in old if h["role"] == "AXCheckBox"]
+            case(f"{label} has a substring hit before role narrowing", len(stale) == 1, stale)
+            moved = propose.narrow_roles(path, sample, "ja-JP")
+            case(f"{label} narrows to the button carrying the whole label",
+                 moved[label]["now"] == ["AXButton"], moved)
+            allowed = propose.main(str(cpath), path)[2][label]
+            case(f"{label} name hints cannot restore an excluded role",
+                 [h["role"] for h in allowed] == ["AXButton"], allowed)
+            record = {"host": host, "date": "2001-01-01"}
+            with patch.object(propose._GUARD, "_record", return_value=record), \
+                    patch.object(propose._GUARD, "sighting_value", return_value=other["description"]):
+                counts = propose.apply(path, sample, {label: stale}, {h["surface"]: "record" for h in stale})
+            case(f"{label} rejects old proposals even when their source still exists", counts == (0, 0), counts)
+            case(f"{label} stays narrowed through the next pass", not propose.narrow_roles(path, sample, "ja-JP"))
 
 
 # ---------------------------------------------------------------------------------------------------

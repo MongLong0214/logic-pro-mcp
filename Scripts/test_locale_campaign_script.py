@@ -383,10 +383,11 @@ for broken in (None, '{"schema":1,"holds":{"ko_KR":{}}}', '{"schema":1,"holds":{
 # Navigated campaigns reread both filed censuses. One unresolved step is a HOLD even without cell gaps.
 for second in ("missing", "learned", "read", "relaunched"):
     root, log, plan = fixture()
-    host = dict(version="98.7", build="65432", locale="ko-KR", process="a" * 64)
+    host = dict(app="Logic Pro", version="98.7", build="65432", locale="ko-KR", process="vnode-v1:" + "a" * 64)
     source = dict(host=host, kind="navigation-free", census=[
-        dict(surface="arrange.menus", role="AXMenuItem", path=key, identifier=key, shortcut=key, modifiers=0)
-        for key in ("A", "B")] + [{"surface": "arrange.window"}])
+        dict(surface="arrange.menus", role="AXMenuItem", path=f"AXMenuBar/AXMenuItem[{key}]",
+             identifier=key, shortcut=key, modifiers=0)
+        for key in ("A", "B")] + [dict(surface="arrange.window", role="AXWindow", path="AXWindow")])
     steps = [dict(id="one", surface="s", open=[{"identifier": "A", "shortcut": {"char": "A", "mods": 0}}]),
              dict(id="two", surface="s", open=[{"identifier": "missing"}] if second == "missing"
                   else [{"identifier": "B", "shortcut": {"char": "B", "mods": 0}}])]
@@ -417,7 +418,7 @@ for second in ("missing", "learned", "read", "relaunched"):
             nav["census"].append(dict(surface="s", step=step["id"], role="AXButton",
                                       path="AXWindow[Test]/AXButton", identifier="CancelButton"))
     if second == "relaunched":
-        nav["host"] = dict(host, process="b" * 64)
+        nav["host"] = dict(host, process="vnode-v1:" + "b" * 64)
     (root / "Scripts/observations").mkdir(parents=True)
     (root / "Scripts/observations/nav-plan.json").write_text(json.dumps(dict(steps=steps)), encoding="utf-8")
     subprocess.run(["git", "add", "Scripts"], cwd=root, check=True)

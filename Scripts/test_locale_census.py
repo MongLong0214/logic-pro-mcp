@@ -63,7 +63,7 @@ DECLARED = {"app": "Logic Pro", "version": "98.7", "build": "65432"}
 
 
 def census_doc(version="98.7", build="65432", locale="ko-KR", menu_bar=None, rows=None):
-    host = {"app": "Logic Pro", "version": version, "build": build, "locale": locale,
+    host = {"app": "Logic Pro", "version": version, "build": build, "locale": locale, "process": "vnode-v1:" + "a" * 64,
             "os": "macOS 26.3 (25D125)"}
     return {"host": host, "menu_bar": menu_bar or ["Apple", "Logic Pro", "파일", "편집"],
             "census": rows if rows is not None else [
@@ -281,10 +281,11 @@ def main():
          rc == 0 and list((empty / "docs/observations").glob("*.json")), rc)
 
     live = census_doc()
-    live["host"]["process"] = "a" * 64
     live["census"].append({"surface": "arrange.window", "role": "AXWindow", "path": "AXWindow"})
     census.check_capture(live, DECLARED)
-    for bad in (dict(live, host=dict(live["host"], version="13.1")),
+    for bad in (dict(live, host=dict(live["host"], app="Other")),
+                dict(live, host=dict(live["host"], process="a" * 64)),
+                dict(live, host=dict(live["host"], version="13.1")),
                 dict(live, host=dict(live["host"], build="1")),
                 dict(live, host=dict(live["host"], process="")), dict(live, census=live["census"][:1])):
         try:

@@ -152,6 +152,8 @@ def missing_release(host):
     ledger counts a reading by the release it describes. Refused here, at the source, rather than filed
     and caught later: `?` is what the probe writes when it cannot read the application's Info.plist.
     """
+    if (host or {}).get("app") != "Logic Pro":
+        return "the reading does not identify Logic Pro"
     for axis in ("version", "build"):
         value = str((host or {}).get(axis) or "").strip()
         if value in ("", "?", "unknown"):
@@ -161,16 +163,17 @@ def missing_release(host):
 
 def verify_capture(repo, census):
     kind = census.get("kind", "navigation-free")
+    evidence = _module("census_evidence")
+    if not evidence.current_process(census["host"]):
+        raise ValueError("cannot establish the launch of the installed Logic Pro")
     if kind == "navigation-free":
-        if "steps" in census or any(row.get("surface") not in ("arrange.menus", "arrange.window")
-                                    or "step" in row for row in census["census"]):
-            raise ValueError("unexpected navigation in a navigation-free reading")
+        evidence.verify_menu_source(census)
         return
     if kind != "navigation":
         raise ValueError("unknown census kind")
     with open(os.path.join(HERE, "nav-plan.json"), encoding="utf-8") as plan:
         with open(os.path.join(repo, "docs/locale/ui-labels.json"), encoding="utf-8") as labels:
-            _module("census_evidence").verify_capture(repo, census, json.load(plan), json.load(labels))
+            evidence.verify_capture(repo, census, json.load(plan), json.load(labels))
 
 
 METHOD_NAVIGATED = (

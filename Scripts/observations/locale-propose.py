@@ -182,6 +182,15 @@ def roles_for(name):
     return None   # unknown shape — see `apply`, which refuses to write for these
 
 
+def allowed_roles(name, entry):
+    """A name hint can constrain a reading further, never widen the label's own declaration."""
+    hint = roles_for(name)
+    roles = entry.get("roles")
+    if not roles:
+        return hint
+    return set(roles) if hint is None else set(roles).intersection(hint)
+
+
 def derive_roles(entry, rows):
     """`(roles, basis)` the census rows say this label's element has, or None when they say nothing.
 
@@ -331,15 +340,7 @@ def main(census_path, labels_path):
     unmatched_role = {}
     for name, entry in sorted(labels.items()):
         wanted = [entry["canonical"]] + list(entry.get("variants") or [])
-        allowed = roles_for(name)
-        # A label that DECLARES its roles is read only on those. The name-shape hint is silent for a
-        # `...Hint` or `...Keyword`, which used to mean "any element", so a short word that is also a
-        # prefix of an unrelated menu item matched it: ja-JP `パン` (pan) is the start of
-        # `クイックパンチインを許可` (Allow Quick Punch-In), and the pan slider's label was read off that
-        # Record-menu item instead of the slider. A declared role set is the author's statement of what
-        # element the label addresses; ignoring it let a role the label never meant widen its evidence.
-        if allowed is None and entry.get("roles"):
-            allowed = set(entry["roles"])
+        allowed = allowed_roles(name, entry)
         hits = []
         for row in rows:
             if not in_scope(entry, row):
@@ -408,7 +409,8 @@ def apply(labels_path, census, proposals, records_by_surface):
         #
         # So: propose, never write. A role this tool cannot constrain is a declaration a person
         # makes, and `main()` already reports these for review.
-        if roles_for(name) is None and not entry.get("roles"):
+        allowed = allowed_roles(name, entry)
+        if allowed is None:
             skipped.append(name)
             continue
         # The label declares the mode once. Coverage has no per-variant block to read one from, and
@@ -430,6 +432,10 @@ def apply(labels_path, census, proposals, records_by_surface):
             # above are empty for exactly that reason.
             continue
         for h in hits:
+            # Proposals can predate a role declaration or narrowing. Recheck the current ledger
+            # before writing either variant provenance or canonical coverage.
+            if h["role"] not in allowed:
+                continue
             rid = records_by_surface.get(h["surface"])
             # RESOLVED, not merely named. Checking the id is truthy let a surface map pointing at a
             # record that does not exist write a block with an empty date and a dangling citation —
@@ -512,11 +518,7 @@ def apply(labels_path, census, proposals, records_by_surface):
                                      "host": host_line, "record": rid,
                                      "observed": seen, "role": h["role"],
                                      "attribute": h["attribute"], "match": h["match"]}
-                # The label must DECLARE the roles it may be read on, and the citation must name one
-                # of them. Seeded from the role actually observed — the first measurement is what
-                # establishes the shape — and only ever widened, never silently replaced, so a later
-                # census that finds the string on a different element is a proposal to review rather
-                # than a fact that overwrites the constraint.
+                # A first measurement can seed a role when the name constrains it.
                 declared = entry.setdefault("roles", [])
                 if h["role"] not in declared:
                     declared.append(h["role"])

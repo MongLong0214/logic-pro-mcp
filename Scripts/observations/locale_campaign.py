@@ -100,7 +100,8 @@ def check_pair(readings, locale, logic, plan, labels):
     """A navigation never inherits a different app launch or a different language's menu paths."""
     source = readings["navigation-free"]
     host = source["host"]
-    if (not re.fullmatch("[0-9a-f]{64}", str(host.get("process", "")))
+    census_evidence.verify_menu_source(source)
+    if (not census_evidence.current_process(host)
             or host.get("locale") != locale or any(host.get(k) != v for k, v in logic.items())
             or not {"arrange.menus", "arrange.window"} <= {row["surface"] for row in source["census"]}
             or any(doc["host"] != host or doc["kind"] != kind for kind, doc in readings.items())):
