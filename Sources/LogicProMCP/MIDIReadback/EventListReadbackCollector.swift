@@ -121,15 +121,20 @@ enum EventListReadbackCollector {
         ) ?? []
         let rows = try readRows(rowElements, headers: headers, runtime: runtime.ax)
         let verification = try readRows(rowElements, headers: headers, runtime: runtime.ax)
+        let liveHeaderTitles = sortButtonTitles(of: paneAndTable.table, runtime: runtime.ax)
+        let firstRowCellChildren = rowElements.first.map {
+            cellChildCounts(of: $0, headers: headers, runtime: runtime.ax)
+        } ?? [:]
+        // Renew the pane, the tab and the row list only after the last row sample.
         guard paneMatches(window: mainWindow, tab: eventTab, pair: paneAndTable, runtime: runtime),
-              try checkedState(of: eventTab, runtime: runtime.ax) else { throw EventListReadbackCollectorError.contextChanged }
+              try checkedState(of: eventTab, runtime: runtime.ax),
+              rowList(of: paneAndTable.table, equals: rowElements, runtime: runtime.ax)
+        else { throw EventListReadbackCollectorError.contextChanged }
         return ProbeObservation(
-            liveHeaderTitles: sortButtonTitles(of: paneAndTable.table, runtime: runtime.ax),
+            liveHeaderTitles: liveHeaderTitles,
             rows: rows,
             verificationRows: verification,
-            firstRowCellChildren: rowElements.first.map {
-                cellChildCounts(of: $0, headers: headers, runtime: runtime.ax)
-            } ?? [:],
+            firstRowCellChildren: firstRowCellChildren,
             rawItemCountText: rawItemCountText,
             rawRegionPath: rawRegionPath
         )
@@ -499,14 +504,18 @@ enum EventListReadbackCollector {
                 unreadable[index] = "\(error)"
             }
         }
+        let liveHeaderTitles = sortButtonTitles(of: paneAndTable.table, runtime: runtime.ax)
+        // Renew the pane, the tab and the row list only after the last row sample.
         guard paneMatches(window: mainWindow, tab: eventTab, pair: paneAndTable, runtime: runtime),
-              try checkedState(of: eventTab, runtime: runtime.ax) else { throw EventListReadbackCollectorError.contextChanged }
+              try checkedState(of: eventTab, runtime: runtime.ax),
+              rowList(of: paneAndTable.table, equals: rowElements, runtime: runtime.ax)
+        else { throw EventListReadbackCollectorError.contextChanged }
         return WindowObservation(
             totalRows: rowElements.count,
             readable: readable,
             rows: rows,
             unreadable: unreadable,
-            liveHeaderTitles: sortButtonTitles(of: paneAndTable.table, runtime: runtime.ax)
+            liveHeaderTitles: liveHeaderTitles
         )
     }
 
@@ -844,6 +853,13 @@ enum EventListReadbackCollector {
             }
         }
         return (pane, table)
+    }
+
+    private static func rowList(
+        of table: AXUIElement, equals sampled: [AXUIElement], runtime: AXHelpers.Runtime
+    ) -> Bool {
+        let current: [AXUIElement] = AXHelpers.getAttribute(table, "AXRows", runtime: runtime) ?? []
+        return rowSelectionsMatch(current, sampled)
     }
 
     private static func paneMatches(

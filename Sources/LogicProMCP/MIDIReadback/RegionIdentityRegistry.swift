@@ -69,10 +69,10 @@ struct SelectedMIDIRegion {
         return (result, proof)
     }
 
-    // One observation, three rules. Every list a claim rests on is read again after its members
-    // were sampled. The selection is the exact set of elements, and the closing lane read must name
-    // the same elements the opening inventory read. "None selected" and "this region owns the
-    // Event List" are both claims about the whole population and need the same proof.
+    // One observation, three rules. Every list a claim rests on is read again after the last
+    // sample of its members. The selection is the exact set of elements, and the closing lane read
+    // must name the same elements the opening inventory read. "None selected" and "this region
+    // owns the Event List" are both claims about the whole population and need the same proof.
     private static func observe(runtime: AXLogicProElements.Runtime) throws -> (Reader.SelectionObservation, Self?) {
         let ax = runtime.ax
         guard case .found(let window) = AXLogicProElements.arrangeWindowVerifiedRead(runtime: runtime),
@@ -90,20 +90,38 @@ struct SelectedMIDIRegion {
         guard case .read(let headers) = AXLogicProElements.allTrackHeadersVerifiedRead(in: window, runtime: runtime),
               case .success(let lanes) = AXHelpers.childrenResult(content, runtime: ax)
         else { throw Reader.Refusal.selectionUnreadable }
+        var sampled = [SampledList(content, kAXChildrenAttribute, lanes)]
+        if let parent: AXUIElement = headers.first.flatMap({ AXHelpers.getAttribute($0, kAXParentAttribute, runtime: ax) }),
+           case .success(let rows) = AXHelpers.childrenResult(parent, runtime: ax) {
+            sampled.append(SampledList(parent, kAXChildrenAttribute, rows))
+        }
         let rail = headers.compactMap { AXHelpers.getDescription($0, runtime: ax) }
         var binding = selected.count == 1
             ? bind(region: selected[0].identity, inventory: inventory, headers: headers, rail: rail,
                    lanes: lanes, window: window, content: content, runtime: runtime)
             : nil
-        let shown = AXLogicProElements.hiddenTrackViewRead(headers: headers, in: window, runtime: runtime)?.shown == true
-        let onePage = singlePage(content: content, headers: headers, window: window, runtime: runtime)
-        let coverage = try laneCoverage(lanes, of: content, rail: rail, inventory: inventory,
-                                        selected: selected.map { $0.item }, ax: ax)
-        guard headers.count == inventory.trackHeaderCount, rail.count == headers.count, coverage != .mismatch else {
+        var shown = false
+        if let hidden = AXLogicProElements.hiddenTrackViewRead(headers: headers, in: window, runtime: runtime),
+           let legend: AXUIElement = AXHelpers.getAttribute(hidden.control, kAXParentAttribute, runtime: ax),
+           case .success(let controls) = AXHelpers.childrenResult(legend, runtime: ax),
+           controls.contains(where: { CFEqual($0, hidden.control) }) {
+            sampled.append(SampledList(legend, kAXChildrenAttribute, controls))
+            shown = hidden.shown
+        }
+        let onePage = singlePage(content: content, headers: headers, window: window, runtime: runtime,
+                                 sampled: &sampled)
+        let aligned = try laneCoverage(lanes, rail: rail, inventory: inventory,
+                                       selected: selected.map { $0.item }, sampled: &sampled, ax: ax)
+        // Nothing is sampled after this point. A detached element can keep answering for its old
+        // parent, so a list that changed since it was read voids the whole observation. Lists were
+        // recorded outermost first; renew them innermost first so each container is read after
+        // every list inside it, and the workspace's lane list is the very last read.
+        guard sampled.reversed().allSatisfy({ $0.unchanged(ax) }) else { throw Reader.Refusal.selectionUnreadable }
+        guard headers.count == inventory.trackHeaderCount, rail.count == headers.count, aligned else {
             if selected.isEmpty { throw Reader.Refusal.selectionScopeIncomplete }
             throw Reader.Refusal.regionBindingUnavailable
         }
-        let populationProven = coverage == .complete && shown && onePage
+        let populationProven = shown && onePage
         if selected.isEmpty {
             guard populationProven else { throw Reader.Refusal.selectionScopeIncomplete }
             return (selection, nil)
@@ -150,23 +168,42 @@ struct SelectedMIDIRegion {
         return scan(window, depth: 0) ? content : nil
     }
 
-    private static func sameChildren(_ parent: AXUIElement, _ list: [AXUIElement], ax: AXHelpers.Runtime) -> Bool {
-        guard case .success(let current) = AXHelpers.childrenResult(parent, runtime: ax) else { return false }
-        return current.elementsEqual(list, by: { CFEqual($0, $1) })
+    /// A list as one read returned it, to be read again after its members were sampled.
+    private struct SampledList {
+        let element: AXUIElement
+        let attribute: String
+        let list: [AXUIElement]
+
+        init(_ element: AXUIElement, _ attribute: String, _ list: [AXUIElement]) {
+            self.element = element
+            self.attribute = attribute
+            self.list = list
+        }
+
+        func unchanged(_ ax: AXHelpers.Runtime) -> Bool {
+            let current: [AXUIElement]?
+            if attribute == kAXChildrenAttribute {
+                switch AXHelpers.childrenResult(element, runtime: ax) {
+                case .success(let values): current = values
+                case .failure(let error) where error.isDefinitiveAbsence: current = []
+                case .failure: current = nil
+                }
+            } else {
+                current = AXHelpers.getAttribute(element, attribute, runtime: ax)
+            }
+            return current?.elementsEqual(list, by: { CFEqual($0, $1) }) == true
+        }
     }
 
-    private enum LaneCoverage { case complete, observationOnly, mismatch }
-
-    // Header i must describe lane i. Extra areas can contain neither regions nor selections.
-    // An unreadable label on an empty extra area cannot prove the population complete,
-    // but it does not change the owner of a visible selection within the matched rail.
+    // Header i must describe lane i. Beyond the rail only empty space is allowed: an area that
+    // structurally holds no child and no selection. Its description is not evidence either way
+    // (Logic 13 answers -25201 for it); a readable track label there is a lane without a header.
     private static func laneCoverage(
-        _ lanes: [AXUIElement], of content: AXUIElement, rail: [String],
+        _ lanes: [AXUIElement], rail: [String],
         inventory: AccessibilityChannel.RegionEnumerationResult, selected expected: [AXUIElement],
-        ax: AXHelpers.Runtime
-    ) throws -> LaneCoverage {
+        sampled: inout [SampledList], ax: AXHelpers.Runtime
+    ) throws -> Bool {
         var matches = !rail.isEmpty && lanes.count >= rail.count
-        var uncertain = false
         var selectedItems: [AXUIElement] = []
         var items: [AXUIElement] = []
         for (index, lane) in lanes.enumerated() {
@@ -179,14 +216,15 @@ struct SelectedMIDIRegion {
             case .failure(let error) where error.raw == AXError.noValue.rawValue && selected.isEmpty: children = []
             case .failure: throw Reader.Refusal.selectionUnreadable
             }
+            sampled.append(SampledList(lane, kAXSelectedChildrenAttribute, selected))
+            sampled.append(SampledList(lane, kAXChildrenAttribute, children))
             let label: Result<String?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
                 lane, kAXDescriptionAttribute, runtime: ax
             )
             if rail.indices.contains(index) {
                 if rail[index].isEmpty || (try? label.get()) != rail[index] { matches = false }
-            } else {
-                if !children.isEmpty || (try? label.get())?.isEmpty == false { matches = false }
-                if case .failure(let error) = label, !error.isDefinitiveAbsence { uncertain = true }
+            } else if !children.isEmpty || (try? label.get())?.isEmpty == false {
+                matches = false
             }
             var flagged: [AXUIElement] = []
             for child in children {
@@ -202,17 +240,16 @@ struct SelectedMIDIRegion {
         }
         // Exact members, never a count: the same number of selected regions can be other regions.
         guard selectedItems.elementsEqual(expected, by: { CFEqual($0, $1) }),
-              items.elementsEqual(inventory.regions.map { $0.item }, by: { CFEqual($0, $1) }),
-              sameChildren(content, lanes, ax: ax)
+              items.elementsEqual(inventory.regions.map { $0.item }, by: { CFEqual($0, $1) })
         else { throw Reader.Refusal.selectionUnreadable }
-        guard matches else { return .mismatch }
-        return uncertain ? .observationOnly : .complete
+        return matches
     }
 
     // Only a single page on both axes rules out another virtualized row
     // or region sharing the displayed path. Scrollable views stay unbound.
     private static func singlePage(
-        content: AXUIElement, headers: [AXUIElement], window: AXUIElement, runtime: AXLogicProElements.Runtime
+        content: AXUIElement, headers: [AXUIElement], window: AXUIElement, runtime: AXLogicProElements.Runtime,
+        sampled: inout [SampledList]
     ) -> Bool {
         let ax = runtime.ax
         func parent(_ element: AXUIElement) -> AXUIElement? {
@@ -236,8 +273,9 @@ struct SelectedMIDIRegion {
               case .success(let controls) = AXHelpers.childrenResult(right, runtime: ax),
               controls.filter({ CFEqual($0, content) }).count == 1
         else { return false }
+        sampled += [SampledList(rail, kAXChildrenAttribute, rows), SampledList(split, kAXChildrenAttribute, siblings),
+                    SampledList(right, kAXChildrenAttribute, controls)]
         var axes = Set<String>()
-        var bars: [AXUIElement] = []
         for bar in controls where !CFEqual(bar, content) {
             guard let role = AXHelpers.getRole(bar, runtime: ax) else { return false }
             guard role == kAXScrollBarRole as String else { continue }
@@ -246,14 +284,11 @@ struct SelectedMIDIRegion {
                   let orientation: String = AXHelpers.getAttribute(bar, kAXOrientationAttribute, runtime: ax),
                   axes.insert(orientation).inserted, disabled(bar),
                   let value: NSNumber = AXHelpers.getAttribute(bar, kAXValueAttribute, runtime: ax),
-                  value == 0 || value == 1 else { return false }
-            bars.append(bar)
+                  value == 0 || value == 1,
+                  // The deciding state again after the value read; the lists are renewed later.
+                  disabled(bar) else { return false }
         }
-        // A replaced bar can keep answering for its old parent. Renew every sampled list and
-        // each bar's deciding state after the last sample, never before it.
         return axes == [kAXHorizontalOrientationValue as String, kAXVerticalOrientationValue as String]
-            && sameChildren(rail, rows, ax: ax) && sameChildren(split, siblings, ax: ax)
-            && sameChildren(right, controls, ax: ax) && bars.allSatisfy(disabled)
     }
 
     // A selected track can differ from the region's track. Follow the region's owner and
