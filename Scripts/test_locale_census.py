@@ -391,6 +391,38 @@ def compare_readings():
     root = repo_with_swift()
     obs = root / "docs/observations"
     raw = root / "input.json"
+    # The old JSON menu format omitted kind. Early JSONL navigations
+    # had no step column, even for a surface with a single opener.
+    legacy = repo_with_swift()
+    folder = legacy / "docs/observations"
+    raw_legacy = legacy / "input.json"
+    menu = census_doc()
+    raw_legacy.write_text(json.dumps(dict(menu, kind="navigation-free")))
+    case("prepare legacy menu", records_mod.main(raw_legacy, legacy, True, "2026-09-05", KnownCanon) == 0)
+    path = next(folder.glob("*-arrange-menus-census.json"))
+    entry = json.loads(path.read_text())
+    entry["schema"] = 2
+    entry["evidence"][0] = entry["evidence"][0].removesuffix("l")
+    path.write_text(json.dumps(entry))
+    (folder / entry["evidence"][0]).write_text(json.dumps(menu))
+    case("pinned legacy JSON keeps its menu values", records_mod.saved_strings(
+        legacy, "ko-KR", DECLARED, "navigation-free", record_id=path.stem) == {"arrange.menus": {"편집"}})
+    legacy_rows = [dict(role="AXWindow", surface="system.midi", title="Panel", path="AXWindow[Panel]")]
+    raw_legacy.write_text(json.dumps(dict(census_doc(rows=legacy_rows), kind="navigation", menu_bar=[])))
+    case("prepare legacy panel", records_mod.main(raw_legacy, legacy, True, "2026-11-18", KnownCanon) == 0)
+    panel = next(folder.glob("*-system-midi-navigated-census.json"))
+    setup = dict(id="control_surface_setup", surface="system.midi")
+    def read_panel(steps):
+        return records_mod.saved_strings(legacy, "ko-KR", DECLARED, "navigation", record_id=panel.stem, steps=steps)
+    case("a legacy single opener has one comparison target",
+         read_panel([setup]) == {("system.midi", "control_surface_setup"): {"Panel"}})
+    for steps in ([dict(setup, id="other")], [setup, dict(setup, id="other")]):
+        try:
+            read_panel(steps)
+        except ValueError:
+            continue
+        case("historical steps must remain unambiguous", False, steps)
+
     label = load(CENSUS_PY, "compare_probe")
     nav = load(OBS_TOOLS / "nav-census.py", "compare_nav")
     nav.REPO, nav.FIXTURE = str(root), str(root)

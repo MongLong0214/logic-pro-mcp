@@ -342,15 +342,31 @@ def _saved_strings(obs, evidence, locale, declared, kind, selected, record_id, s
         if rel not in readings:
             readings[rel] = evidence.load(os.path.join(obs, rel))
         saved = readings[rel]
+        if (record_id and record.get("schema") == 2 and rel.endswith(".census.json")
+                and kind == "navigation-free" and "kind" not in saved and "steps" not in saved
+                and "process" not in saved["host"]):
+            saved = dict(saved, kind=kind)
         if saved.get("kind") != kind:
             raise ValueError(f"wrong capture kind for {surface}")
         rows, _ = evidence.record_rows(record, saved, classify)
         if kind != "navigation":
             expected[surface] = _strings(rows)
             continue
+        # Before step IDs were recorded, these surfaces each had one opener.
+        # Do not infer an opener from a caller's filtered selection, or from
+        # a shared surface such as the Save and Import panels.
+        legacy_step = None
+        if (record_id and record.get("schema") == 3 and "steps" not in saved
+                and "process" not in saved["host"] and all("step" not in row for row in saved["census"])):
+            single = {"system.preferences": "key_commands", "arrange.track_creation": "new_tracks",
+                      "arrange.locators": "go_to_position", "system.midi": "control_surface_setup",
+                      "editor.step": "step_input_keyboard", "project.export": "export_all_tracks_as_audio_files"}
+            current_ids = [s["id"] for s in steps if s["surface"] == surface]
+            if surface in single and current_ids == [single[surface]]:
+                legacy_step = single[surface]
         per_step = {}
         for row in rows:
-            name = row.get("step")
+            name = row.get("step", legacy_step)
             if not isinstance(name, str) or not name:
                 raise ValueError(f"the saved {surface} rows do not identify their navigation step")
             per_step.setdefault(name, []).append(row)

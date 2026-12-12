@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 # A shell startup file or inherited function could override the UI stubs below.
 for key, value in list(os.environ.items()):
@@ -789,7 +790,7 @@ def isolation_cases():
 
     # A branch can change after the last unlocked check, even when the
     # original and replacement both point at the same commit.
-    for fault in ("after_check", "while_prepared", "detached", "dirty"):
+    for fault in ("after_check", "while_prepared", "detached", "dirty", "abort", "abort_dirty", "lost_ack"):
         root, log, plan = fixture()
         start = g(root, "rev-parse", "HEAD")
         original_ref = g(root, "symbolic-ref", "HEAD")
@@ -821,19 +822,34 @@ def isolation_cases():
                                           cwd=root, capture_output=True)
                 events.append("blocked" if switched.returncode else "moved")
 
+        original_communicate = subprocess.Popen.communicate
+
+        def interrupt(tx, *args, **kwargs):
+            if (tx.args[:2] != ["git", "update-ref"] or args != ("commit\n",)
+                    or fault not in ("abort", "abort_dirty", "lost_ack")):
+                return original_communicate(tx, *args, **kwargs)
+            if fault == "lost_ack":
+                original_communicate(tx, "commit\n")
+                return "", None
+            if fault == "abort_dirty":
+                changed.write_text("external")
+            return original_communicate(tx, "abort\n")
+
         writer.check_origin = switch_after_check
-        try:
-            writer.adopt(commit)
-            ok = True
-        except engine.Refusal:
-            ok = False
-        updated = fault in ("detached", "while_prepared")
+        with patch.object(subprocess.Popen, "communicate", interrupt):
+            try:
+                writer.adopt(commit)
+                ok = True
+            except engine.Refusal:
+                ok = False
+        updated = fault in ("detached", "while_prepared", "lost_ack")
         case(f"adoption protects the original branch and files ({fault})",
              ok == updated and g(root, "rev-parse", "other") == start
-             and g(root, "rev-parse", original_ref) == (commit if fault == "while_prepared" else start)
+             and g(root, "rev-parse", original_ref) == (commit if fault in ("while_prepared", "lost_ack") else start)
              and g(root, "rev-parse", "HEAD") == (commit if updated else start)
              and (fault != "while_prepared" or "blocked" in events)
-             and changed.read_text() == ("checked" if updated else "external" if fault == "dirty" else previous),
+             and g(root, "write-tree") == g(root, "rev-parse", "HEAD^{tree}")
+             and changed.read_text() == ("checked" if updated else "external" if fault in ("dirty", "abort_dirty") else previous),
              (ok, events))
 
     for fault in ("switch", "new_head", "extra_commit", "rewrite_checked", "existing", "missing_base", "bad_base"):

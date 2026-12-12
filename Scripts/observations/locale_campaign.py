@@ -373,29 +373,42 @@ class Campaign:
 
     def fast_forward(self, commit):
         """Pin HEAD and its referent together while checking and advancing this checkout."""
-        # An unlocked name check before merge --ff-only is insufficient: checkout
-        # may have selected a different branch at the very same starting commit.
-        with subprocess.Popen(["git", "update-ref", "-m", "apply verified locale readings", "--stdin"],
-                              cwd=self.repo, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as tx:
-            try:
-                tx.stdin.write(f"start\nupdate HEAD {commit} {self.start_commit}\nprepare\n")
-                tx.stdin.flush()
-                if tx.stdout.readline() != "start: ok\n" or tx.stdout.readline() != "prepare: ok\n":
-                    raise Refusal("commit", "cannot lock the original checkout at the checked commit")
-                # The transaction owns both locks now. Re-read the symbolic
-                # target, and preserve any edits since the detached run began.
-                self.check_origin()
-                code, _ = sh(f"git read-tree -u -m {self.start_commit} {commit}", self.repo, capture=True)
-                if code:
-                    raise Refusal("commit", "cannot safely apply the checked files to this checkout")
-                out, _ = tx.communicate("commit\n")
-                if tx.returncode or out != "commit: ok\n":
-                    raise Refusal("commit", "could not confirm the new reference; inspect the checked files")
-            except BrokenPipeError as exc:
-                raise Refusal("commit", "reference transaction stopped early") from exc
-            finally:
-                if not tx.stdin.closed:
-                    tx.communicate("abort\n")
+        # A lost commit reply is ambiguous. Reconcile only after the reference
+        # transaction has released its locks, and never reset another checkout.
+        applied = False
+        try:
+            with subprocess.Popen(["git", "update-ref", "-m", "apply verified locale readings", "--stdin"],
+                                  cwd=self.repo, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as tx:
+                try:
+                    tx.stdin.write(f"start\nupdate HEAD {commit} {self.start_commit}\nprepare\n")
+                    tx.stdin.flush()
+                    if tx.stdout.readline() != "start: ok\n" or tx.stdout.readline() != "prepare: ok\n":
+                        raise Refusal("commit", "cannot lock the original checkout at the checked commit")
+                    self.check_origin()
+                    code, _ = sh(f"git read-tree -u -m {self.start_commit} {commit}", self.repo, capture=True)
+                    if code:
+                        raise Refusal("commit", "cannot safely apply the checked files to this checkout")
+                    applied = True
+                    out, _ = tx.communicate("commit\n")
+                    if tx.returncode or out != "commit: ok\n":
+                        raise Refusal("commit", "could not confirm the new reference")
+                finally:
+                    if not tx.stdin.closed:
+                        tx.communicate("abort\n")
+        except (OSError, Refusal) as exc:
+            if applied and self.current_ref() == self.start_ref:
+                head = self.head()
+                if head == commit:
+                    return  # adopt() also verifies the checkout is clean.
+                if head == self.start_commit:
+                    reverse = f"-m {commit} {self.start_commit}"
+                    code, _ = sh(f"git read-tree -u {reverse}", self.repo, capture=True)
+                    if code:
+                        # Preserve an intervening edit. Undo only our index transition.
+                        code, _ = sh(f"git read-tree -i {reverse}", self.repo, capture=True)
+                        if code:
+                            raise Refusal("commit", "the index changed during rollback") from exc
+            raise Refusal("commit", f"reference transaction failed: {exc}") from exc
 
     def adopt(self, commit):
         if self.dry_run:
