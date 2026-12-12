@@ -165,8 +165,8 @@ def workflow_problems(workflow):
     if re.findall(r"^    if: (.*)$", native, re.M) != [
             "${{ !cancelled() && needs.change-scope.outputs.gate == 'build' }}"]:
         problems.append("native gate must run on every uncancelled integration")
-    if re.search(r"^    if:.*full-validation", release, re.M):
-        problems.append("release artifact is skipped for documentation changes")
+    if re.findall(r"^    if: (.*)$", release, re.M) != ["${{ needs.change-scope.outputs.gate == 'build' }}"]:
+        problems.append("only integration candidates should build the release artifact")
     attempt_artifact = "release-runtime-${{ github.run_id }}-${{ github.run_attempt }}"
     if attempt_artifact not in release:
         problems.append("release artifact is not bound to the run attempt")
@@ -179,7 +179,7 @@ def workflow_problems(workflow):
     listing = job_body(workflow, "linux-listing") or ""
     listing_name = "listing-macos-${{ github.run_id }}-${{ github.run_attempt }}"
     if (f"listing-artifact: {listing_name}" not in release or f"name: {listing_name}" not in release
-            or "name: ${{ needs.release-build.outputs.listing-artifact }}" not in listing
+            or "name: ${{ needs.release-build.outputs.listing-artifact || needs.test-build.outputs.listing-artifact }}" not in listing
             or "github.run_attempt" in listing):
         problems.append("Linux must compare the listing uploaded by the actual release attempt")
     for dependency in ("canon-locales", "linux-listing", "native-logic-e2e"):
@@ -303,10 +303,14 @@ class RequiredVerificationWorkflow(unittest.TestCase):
         jobs = {name: job_body(workflow, name) for name in re.findall(r"^  ([a-zA-Z0-9_-]+):$", workflow, re.M)}
         mac = {name for name, body in jobs.items() if body and re.search(r"^    runs-on: macos-", body, re.M)}
         self.assertEqual(mac, {"test-build", "release-build", "test-shards"})
-        self.assertNotIn("    if:", jobs["release-build"].split("    steps:", 1)[0])
         self.assertIn("    if: ${{ needs.change-scope.outputs.full-validation == 'true' }}\n", jobs["test-build"])
-        self.assertIn("    if: ${{ needs.change-scope.outputs.full-validation == 'true' && "
-                      "needs.release-build.result == 'success' && needs.test-build.result == 'success' }}\n", shards)
+        self.assertIn("    if: ${{ !cancelled() && needs.test-build.result == 'success' && "
+                      "(needs.change-scope.outputs.gate == 'source-smoke' || needs.release-build.result == 'success') }}\n",
+                      shards)
+        self.assertIn("    if: ${{ needs.change-scope.outputs.gate == 'build' }}\n", jobs["release-build"])
+        for step in ("Check the release executable artifact name", "Download release executable"):
+            self.assertIn(f"      - name: {step}\n"
+                          "        if: ${{ needs.change-scope.outputs.gate == 'build' }}\n", shards)
         self.assertNotRegex(shards + verdict, r"(?m)^ +continue-on-error:")
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
@@ -338,8 +342,9 @@ class RequiredVerificationWorkflow(unittest.TestCase):
                     self.assertEqual(plan.get("gate"), "source-smoke" if source else "build")
                     matrix = json.loads(plan["shards"])
                     self.assertEqual(matrix, [0] if source else [0, 1])
-                    jobs_scheduled = sum(len(matrix) if name == "test-shards" else 1 for name in mac)
-                    self.assertEqual(jobs_scheduled, 3 if source else 4)
+                    scheduled = mac if plan["gate"] == "build" else mac - {"release-build"}
+                    jobs_scheduled = sum(len(matrix) if name == "test-shards" else 1 for name in scheduled)
+                    self.assertEqual(jobs_scheduled, 2 if source else 4)
                     # The legacy driver watches the native-required marker.
                     # A smoke-only source must not request a native handoff.
                     self.assertEqual(plan["native-required"], "false" if source else "true")
@@ -361,11 +366,28 @@ class RequiredVerificationWorkflow(unittest.TestCase):
             self.assertIn(f"          {key}: ${{{{ needs.{producer}.result }}}}\n",
                           verdict.split("      - name: Product validation must pass")[0])
 
+    def test_source_partition_does_not_require_the_release_executable(self):
+        step = step_script(read(".github/workflows/ci.yml"), "test-build",
+                           "Build one coverage runtime and exact shard manifests")
+        start = step.index('rm "$artifact/inventory-raw.txt"')
+        partition = step[start:step.index("triple_debug=", start)]
+        release_test = "LogicProMCPTests.QualificationFaultInjectionTests/releaseBinaryIgnoresTimeoutFaultEnv()"
+        debug = {f"LogicProMCPTests.Other/t{i}()" for i in range(8)}
+        for gate in ("source-smoke", "build"):
+            with self.subTest(gate=gate), tempfile.TemporaryDirectory() as directory:
+                root = pathlib.Path(directory)
+                (root / "inventory-raw.txt").touch()
+                (root / "inventory.txt").write_text("\n".join(sorted(debug | {release_test})) + "\n")
+                subprocess.run([BASH32, "-ec", partition], check=True, cwd=REPO, env=dict(
+                    os.environ, GATE=gate, TEST_SHARD_COUNT="4", artifact=directory))
+                actual = {case for path in root.glob("shard-*.txt") for case in path.read_text().splitlines()}
+                self.assertEqual(actual, debug if gate == "source-smoke" else debug | {release_test})
+
     def test_source_verdict_rejects_missing_or_failed_producers(self):
         workflow = read(".github/workflows/ci.yml")
         source = step_script(workflow, "build", "Check source PR")
         full = step_script(workflow, "build", "Product validation must pass")
-        good = dict(os.environ, MODE="full", SCOPE="success", RELEASE="success", TEST_BUILD="success",
+        good = dict(os.environ, MODE="full", SCOPE="success", RELEASE="skipped", TEST_BUILD="success",
                     SHARDS="success", CANON_LOCALES="success", LINUX_LISTING="success",
                     VALIDATION="skipped", NATIVE_LOGIC="skipped", PRODUCT="skipped", DOCS_ONLY="skipped")
         def passes(script, **changes):
@@ -377,7 +399,9 @@ class RequiredVerificationWorkflow(unittest.TestCase):
         for field in qualified:
             for result in ("failure", "skipped", "cancelled", ""):
                 self.assertFalse(passes(full, **dict(qualified, **{field: result})))
-        for producer in ("SCOPE", "RELEASE", "TEST_BUILD", "SHARDS", "CANON_LOCALES", "LINUX_LISTING"):
+        for result in ("success", "failure", "cancelled", ""):
+            self.assertFalse(passes(source, RELEASE=result))
+        for producer in ("SCOPE", "TEST_BUILD", "SHARDS", "CANON_LOCALES", "LINUX_LISTING"):
             for result in ("skipped", "failure", "cancelled", ""):
                 with self.subTest(producer=producer, result=result):
                     self.assertFalse(passes(source, **{producer: result}))
@@ -908,7 +932,7 @@ echo REACHED_THE_END_OF_THE_TAIL
         workflow = read(".github/workflows/ci.yml")
         uploads = [block for block in re.split(r"^      - ", workflow, flags=re.M)
                    if "uses: actions/upload-artifact@" in block]
-        for prefix in ("release-runtime-", "listing-macos-", "test-runtime-", "test-shard-"):
+        for prefix in ("release-runtime-", "listing-macos-", "listing-debug-", "test-runtime-", "test-shard-"):
             with self.subTest(input=prefix):
                 transfer, = [block for block in uploads if "          name: " + prefix in block]
                 days = int(re.search(r"^          retention-days: (\d+)$", transfer, re.M).group(1))
@@ -930,17 +954,20 @@ echo REACHED_THE_END_OF_THE_TAIL
                 if content is not None:
                     snapshot.write_text(content)
                 result = subprocess.run([BASH32, "-c", compare], cwd=root, capture_output=True,
-                                        env=dict(os.environ, RUNNER_TEMP=directory, PATH=directory + ":" + os.environ["PATH"]))
+                                        env=dict(os.environ, MODE="full", RUNNER_TEMP=directory, PATH=directory + ":" + os.environ["PATH"]))
                 self.assertEqual(result.returncode == 0, content == "snapshot\n", result.stderr)
         check = step_script(workflow, "linux-listing", "Check the macOS listing artifact name")
-        for name in ("listing-macos-123-1", "listing-macos-123-2", "", "listing-macos-124-1",
-                     "listing-macos-123-3", "listing-macos-123-01", "release-runtime-123-1"):
-            result = subprocess.run([BASH32, "-c", check], capture_output=True,
-                                    env=dict(os.environ, GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="2",
-                                             LISTING_ARTIFACT=name))
-            self.assertEqual(result.returncode == 0, name in ("listing-macos-123-1", "listing-macos-123-2"), name)
+        for gate, kind in (("build", "macos"), ("source-smoke", "debug")):
+            for name in ("listing-macos-123-1", "listing-macos-123-2", "", "listing-macos-124-1",
+                         "listing-macos-123-3", "listing-macos-123-01", "release-runtime-123-1",
+                         "listing-debug-123-1", "listing-debug-123-2", "listing-debug-123-3"):
+                result = subprocess.run([BASH32, "-c", check], capture_output=True,
+                                        env=dict(os.environ, GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="2",
+                                                 GATE=gate, LISTING_ARTIFACT=name))
+                self.assertEqual(result.returncode == 0, name in (
+                    f"listing-{kind}-123-1", f"listing-{kind}-123-2"), (gate, name))
         for old, new in (
-            ("name: ${{ needs.release-build.outputs.listing-artifact }}",
+            ("name: ${{ needs.release-build.outputs.listing-artifact || needs.test-build.outputs.listing-artifact }}",
              "name: listing-macos-${{ github.run_id }}-${{ github.run_attempt }}"),
             ("canon-locales, linux-listing, native-logic-e2e", "canon-locales, native-logic-e2e"),
             ('test "$LINUX_LISTING" = success', "true"),
@@ -1603,7 +1630,8 @@ index = int(args[args.index("--filter") + 1])
 assert os.environ["TMPDIR"] == str(root / f"tmp-{index}") + "/"
 assert os.environ["LLVM_PROFILE_FILE"] == str(root / f"logicpromcp-profraw-{index}/%m-%p.profraw")
 assert Path.cwd() == Path(os.environ["GITHUB_WORKSPACE"]).resolve() == scratch.resolve().parent
-assert Path(".build/release/LogicProMCP").is_file() and Path(".build/debug/LogicProMCP").is_file()
+assert Path(".build/debug/LogicProMCP").is_file()
+assert Path(".build/release/LogicProMCP").is_file() == (os.environ["GATE"] == "build")
 inventory = Path("Resources/library-inventory.json")
 assert inventory.read_text() == "original"
 inventory.write_text(str(index))
@@ -1625,8 +1653,9 @@ sys.exit(17 if str(index) == os.environ["FAIL_SHARD"] else 0)
 '''
         # Source PRs keep pair 0. Either member must fail the job even when
         # the other succeeds and both leave valid evidence.
-        for pair, failing in ((0, ""), (1, ""), (0, "0"), (0, "2"), (1, "3")):
-            with self.subTest(pair=pair, failing=failing), tempfile.TemporaryDirectory() as directory:
+        for gate, pair, failing in (("build", 0, ""), ("build", 1, ""), ("build", 1, "3"),
+                                    ("source-smoke", 0, ""), ("source-smoke", 0, "0"), ("source-smoke", 0, "2")):
+            with self.subTest(gate=gate, pair=pair, failing=failing), tempfile.TemporaryDirectory() as directory:
                 root = pathlib.Path(directory)
                 workspace = root / "checkout"
                 workspace.mkdir()
@@ -1647,10 +1676,12 @@ sys.exit(17 if str(index) == os.environ["FAIL_SHARD"] else 0)
                 driver.chmod(0o755)
                 runtime = root / "test-runtime"
                 release = root / "release-runtime"
-                for folder in (runtime, release):
-                    folder.mkdir()
-                    (folder / "candidate-sha.txt").write_text(candidate + "\n")
-                (release / "LogicProMCP").touch()
+                runtime.mkdir()
+                (runtime / "candidate-sha.txt").write_text(candidate + "\n")
+                if gate == "build":
+                    release.mkdir()
+                    (release / "candidate-sha.txt").write_text(candidate + "\n")
+                    (release / "LogicProMCP").touch()
                 debug = root / "image/triple/debug"
                 debug.mkdir(parents=True)
                 (root / "image/debug").symlink_to("triple/debug")
@@ -1670,7 +1701,7 @@ sys.exit(17 if str(index) == os.environ["FAIL_SHARD"] else 0)
                                             os.environ, PATH=directory + os.pathsep + os.environ["PATH"],
                                             GITHUB_SHA=candidate, GITHUB_WORKSPACE=str(workspace),
                                             RUNNER_TEMP=directory, TEST_SHARD_COUNT="4",
-                                            PAIR=str(pair), FAIL_SHARD=failing))
+                                            GATE=gate, PAIR=str(pair), FAIL_SHARD=failing))
                 self.assertEqual(result.returncode == 0, not failing, result.stdout + result.stderr)
                 expected = (pair, pair + 2)
                 self.assertEqual({p.name for p in root.glob("started-*")}, {f"started-{i}" for i in expected})
