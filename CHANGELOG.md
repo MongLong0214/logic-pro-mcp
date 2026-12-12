@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+- Reusable instrument models generate fresh 24-bit samples and a two-layer Sampler fixture from bounded parameters. The offline verifier checks each sample and zone against a deterministic rebuild (#1753).
 - A local WAV validator checks the full mix and instrument files before score alignment. It reports format and clock mismatches, records vocal exclusions and detects input changes without opening a project (#1751).
 - The Swift library adds [instrumental scoring](docs/score-measure.md) for a fixed mix, stems and bar map (#1750). Existing audio comparison commands are unchanged. Does not drive Logic. Logic 12.4 not run.
 - Claude Desktop is a supported client (#1655, #1596). Each release now carries `LogicProMCP.mcpb`, a one-click Claude Desktop bundle (MCP Bundle manifest 0.3, macOS only, tool list read from the binary), listed in `SHA256SUMS.txt` and, from the release's metadata step, in `server.json` `packages` with its sha256. The manual path is an absolute `command` in `claude_desktop_config.json`. `LogicProMCP doctor --client claude-desktop` recognises the bundle install. Does not drive Logic; Logic 12.4 not run.
