@@ -973,11 +973,39 @@ echo REACHED_THE_END_OF_THE_TAIL
                 input=native_consumer_script(read(".github/workflows/ci.yml")),
                 text=True, capture_output=True, check=False)
 
+    def test_native_deferral_cannot_suppress_qualification_failure(self):
+        def check(workflow):
+            scope = job_body(workflow, "change-scope")
+            self.assertIn("      - name: Native candidate ${{ github.sha }}\n"
+                          "        if: ${{ steps.scope.outputs.native-required == 'true' && github.event.pull_request.head.repo.full_name == 'MongLong0214/logic-pro-mcp' && github.head_ref != '' && !startsWith(github.head_ref, 'batch/') }}", scope)
+            native = job_body(workflow, "native-logic-e2e")
+            self.assertNotRegex(native, r"(?m)^\s+continue-on-error:")
+            self.assertIn("""      - name: Require successful exact-artifact native Logic qualification
+        id: qualify
+        if: ${{ needs.change-scope.outputs.native-required != 'false' }}""", native)
+            self.assertIn("""      - name: 'Record native #${{ github.event.pull_request.number }} ${{ steps.qualify.outputs.deferred }}'
+        if: ${{ failure() && steps.qualify.outputs.deferred != '' }}""", native)
+
+        workflow = read(".github/workflows/ci.yml")
+        check(workflow)
+        for before, after in (
+                ("        id: qualify", "        id: qualify\n        continue-on-error: true"),
+                ("        if: ${{ needs.change-scope.outputs.native-required != 'false' }}", "        if: false"),
+                ("      - name: 'Record native ", "      - name: 'Omitted "),
+                (" && !startsWith(github.head_ref, 'batch/')", ""),
+                (" && github.event.pull_request.head.repo.full_name == 'MongLong0214/logic-pro-mcp'", "")):
+            with self.subTest(mutation=after + before):
+                with self.assertRaises(AssertionError):
+                    check(workflow.replace(before, after))
+
     def test_driver_admits_and_withdraws_the_exact_source_without_granting_a_pass(self):
         from native_deferral import NativeDeferral
         handoff = NativeDeferral(41, "a" * 40, 123, 2, 65, "c" * 40)
         actor = {"login": "MongLong0214", "id": 97578200}
         rows = [{**handoff.status(False), "state": "failure", "target_url": handoff.target[:-1] + "1"}]
+        def current(source):
+            self.assertEqual(source, handoff.source)
+            return handoff.run, handoff.attempt
         def history(sha):
             self.assertEqual(sha, "a" * 40)
             return rows
@@ -986,23 +1014,31 @@ echo REACHED_THE_END_OF_THE_TAIL
             self.assertIn(status["state"], ("pending", "error"))
             rows.insert(0, dict(status, creator=actor))
 
-        self.assertFalse(handoff.update(history, publish, withdraw=True))
+        self.assertFalse(handoff.update(history, publish, withdraw=True, current_attempt=current))
         self.assertTrue(handoff.update(history, publish))
         self.assertTrue(handoff.update(history, publish))
         self.assertEqual(len(rows), 2)
         result, output = self.native_wait(marker=rows[0]["description"], state=rows[0]["state"])
         self.assertEqual(result.returncode, 4, result.stderr)
         self.assertEqual(output, "deferred=" + handoff.outcome + "\n")
-        self.assertTrue(handoff.update(history, publish, withdraw=True))
-        self.assertTrue(handoff.update(history, publish, withdraw=True))
+        for state in ("success", "failure"):
+            newer = dict(rows[0], state=state, target_url=handoff.target[:-1] + "3")
+            rows.insert(0, newer)
+            self.assertFalse(handoff.update(history, publish, withdraw=True, current_attempt=current))
+            self.assertIs(rows.pop(0), newer)
+        self.assertFalse(handoff.update(history, publish, withdraw=True, current_attempt=lambda n: (123, 3)))
+        self.assertFalse(handoff.update(history, publish, withdraw=True, current_attempt=lambda n: (124, 2)))
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(handoff.update(history, publish, withdraw=True, current_attempt=current))
+        self.assertTrue(handoff.update(history, publish, withdraw=True, current_attempt=current))
         self.assertEqual(len(rows), 3)
         self.assertEqual(self.native_wait(newer=rows[0])[0].returncode, 98)
         for state in ("success", "pending", "failure", "error"):
             rows[0].update(state=state, description="Native qualification")
             self.assertFalse(handoff.update(history, publish))
-            self.assertFalse(handoff.update(history, publish, withdraw=True))
+            self.assertFalse(handoff.update(history, publish, withdraw=True, current_attempt=current))
         rows[0] = dict(handoff.status(False), creator={**actor, "id": 7})
-        self.assertFalse(handoff.update(history, publish, withdraw=True))
+        self.assertFalse(handoff.update(history, publish, withdraw=True, current_attempt=current))
         self.assertEqual(len(rows), 3)
         with self.assertRaises(RuntimeError):
             handoff.update(lambda sha: [], lambda sha, status: None)
@@ -1016,9 +1052,20 @@ echo REACHED_THE_END_OF_THE_TAIL
         jobs["change-scope"] = dict(conclusion="success", steps=[step("Native candidate " + handoff.candidate)])
         jobs["native-logic-e2e"] = dict(conclusion="failure", steps=[
             step("Require successful exact-artifact native Logic qualification", "failure"),
-            step("Record native " + handoff.outcome)])
+            step("Record native #41 " + handoff.outcome)])
         jobs["build"] = dict(conclusion="failure", steps=[step("Product validation must pass", "failure")])
+        for job in jobs.values():
+            job.update(run_id=123, run_attempt=2)
         self.assertTrue(handoff.only_deferred(jobs))
+        for other in ((41, 123, 3), (41, 124, 2), (42, 123, 2)):
+            source, run, attempt = other
+            with self.subTest(other=other):
+                stale = NativeDeferral(source, handoff.candidate, run, attempt, 65, handoff.merge)
+                self.assertFalse(stale.only_deferred(jobs))
+        for job in ("native-logic-e2e", "build"):
+            for key in ("run_id", "run_attempt"):
+                mixed = {**jobs, job: {**jobs[job], key: 1}}
+                self.assertFalse(handoff.only_deferred(mixed))
         for name in jobs:
             self.assertFalse(handoff.only_deferred({k: v for k, v in jobs.items() if k != name}))
         self.assertFalse(handoff.only_deferred({**jobs, "other": step("other", "failure")}))

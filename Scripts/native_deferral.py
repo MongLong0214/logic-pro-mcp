@@ -43,11 +43,14 @@ class NativeDeferral:
         return {"state": "pending" if withdraw else "error", "description": text,
                 "context": "logic-native-e2e", "target_url": self.target}
 
-    def update(self, history, publish, *, withdraw=False):
+    def update(self, history, publish, *, withdraw=False, current_attempt=None):
         """The caller verifies integration membership and serializes writers. Never replace a real result."""
         def latest():
+            # A withdrawal must still own the *whole* commit context. Pending
+            # would otherwise hide a newer attempt's success or failure.
             return next((row for row in history(self.candidate)
-                         if row["context"].casefold() == "logic-native-e2e" and row["target_url"] == self.target), None)
+                         if row["context"].casefold() == "logic-native-e2e"
+                         and (withdraw or row["target_url"] == self.target)), None)
 
         def matches(row, status):
             actor = (row or {}).get("creator") or {}
@@ -55,6 +58,8 @@ class NativeDeferral:
                     and all(row.get(k) == v for k, v in status.items()))
 
         wanted = self.status(withdraw)
+        if withdraw and (not current_attempt or current_attempt(self.source) != (self.run, self.attempt)):
+            return False
         prior = latest()
         if matches(prior, wanted):
             return True
@@ -71,12 +76,16 @@ class NativeDeferral:
         build = jobs.get("build", {})
         def failures(job):
             return [s["name"] for s in job.get("steps", []) if s["conclusion"] not in ("success", "skipped")]
+        # A failed-only rerun can carry successful producers. The failure
+        # and the recorded handoff must both belong to this exact attempt.
         return (source_candidate(jobs) == self.candidate
+                and all(job.get("run_id") == self.run and job.get("run_attempt") == self.attempt
+                        for job in (native, build))
                 and all(jobs.get(name, {}).get("conclusion") == "success"
                         for name in ("canon-locales", "linux-listing", "release-build", "product-validation"))
                 and {k for k, v in jobs.items() if v["conclusion"] != "success"} == {"native-logic-e2e", "build"}
                 and native["conclusion"] == build["conclusion"] == "failure"
                 and failures(native) == ["Require successful exact-artifact native Logic qualification"]
                 and failures(build) == ["Product validation must pass"]
-                and any(s["name"] == "Record native " + self.outcome and s["conclusion"] == "success"
+                and any(s["name"] == f"Record native #{self.source} {self.outcome}" and s["conclusion"] == "success"
                         for s in native["steps"]))

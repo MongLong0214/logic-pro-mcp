@@ -82,7 +82,7 @@ jobs:
       # Publish the synthetic SHA in the run's step list. The PR merge ref can move
       # when main advances while the original source run is still waiting.
       - name: Native candidate ${{ github.sha }}
-        if: ${{ steps.scope.outputs.native-required == 'true' }}
+        if: ${{ steps.scope.outputs.native-required == 'true' && github.event.pull_request.head.repo.full_name == 'MongLong0214/logic-pro-mcp' && github.head_ref != '' && !startsWith(github.head_ref, 'batch/') }}
         run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 
   # Canon and locale validation is intentionally independent of change-scope. A documentation
@@ -852,7 +852,7 @@ jobs:
             sleep 60
           done
 
-      - name: Record native ${{ steps.qualify.outputs.deferred }}
+      - name: 'Record native #${{ github.event.pull_request.number }} ${{ steps.qualify.outputs.deferred }}'
         if: ${{ failure() && steps.qualify.outputs.deferred != '' }}
         env:
           DEFERRED: ${{ steps.qualify.outputs.deferred }}
