@@ -1,0 +1,58 @@
+[
+  {
+    "positions": [
+      "12.4",
+      "5.1"
+    ],
+    "stopped": true,
+    "tracked_focus": "tracks_content_group",
+    "selected_header": 3,
+    "action": "AXPress",
+    "status": 0,
+    "observed_popovers": 0,
+    "observed_items": 0,
+    "first_edit_item_title_unchanged": true,
+    "child_status_available": false
+  },
+  {
+    "positions": [
+      "12.4",
+      "5.1"
+    ],
+    "stopped": true,
+    "tracked_focus": "tracks_content_group",
+    "selected_header": 3,
+    "action": "AXShowMenu",
+    "status": 0,
+    "observed_menus": 0,
+    "observed_items": 0,
+    "first_edit_item_title_unchanged": true,
+    "child_status_available": false
+  },
+  {
+    "positions": [
+      "12.4",
+      "5.1"
+    ],
+    "stopped": true,
+    "tracked_focus": "tracks_content_group",
+    "selected_header": 3,
+    "action": "read",
+    "first": {
+      "selected_header": 3,
+      "region_owner": 4,
+      "create_enabled": true,
+      "children_status": -25212,
+      "child_roles": null,
+      "observed_popovers": 0
+    },
+    "second": {
+      "selected_header": 3,
+      "region_owner": 4,
+      "create_enabled": true,
+      "children_status": -25212,
+      "child_roles": null,
+      "observed_popovers": 0
+    }
+  }
+]

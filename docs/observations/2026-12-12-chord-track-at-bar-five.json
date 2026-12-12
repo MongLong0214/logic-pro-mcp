@@ -1,0 +1,100 @@
+{
+  "schema": 3,
+  "id": "2026-12-12-chord-track-at-bar-five",
+  "date": "2026-12-12",
+  "issues": [
+    1588
+  ],
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "ko-KR",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "surface": "arrange.area_controls",
+  "subject": "Chord Track controls and child-list status at bar five",
+  "question": "Can either a button result or a context-menu request establish a chord at the stopped playhead?",
+  "verdict": "partial",
+  "supersedes": null,
+  "depends": [
+    "Scripts/livekit/probe_1588_chord_track.py"
+  ],
+  "evidence": [
+    "evidence/2026-12-12-chord-track-at-bar-five.runs.json"
+  ],
+  "reverify": {
+    "kind": "script",
+    "command": "python3 Scripts/livekit/probe_1588_chord_track.py <copy.logicx>",
+    "expected": "The selected header and the selected MIDI region belong to tracks three and four. The creation control is enabled. Compare both child statuses before interpreting the child lists.",
+    "cost": "Read-only script on a saved four-track disposable project with one selected MIDI region, the Chord Track shown, and transport stopped at bar five beat one. The script does not change the playhead or repeat the actions. Discard the copy."
+  },
+  "method": "Used three separate copies. Moved each stopped playhead from bar twelve beat four to bar five beat one and showed the Chord Track. The first run pressed its creation button. The second requested a context menu on the lane. The third inspected the retained controls twice without acting. Track numbers are one-based.",
+  "observations": [
+    {
+      "positions": [
+        "12.4",
+        "5.1"
+      ],
+      "stopped": true,
+      "tracked_focus": "tracks_content_group",
+      "selected_header": 3,
+      "action": "AXPress",
+      "status": 0,
+      "observed_popovers": 0,
+      "observed_items": 0,
+      "first_edit_item_title_unchanged": true,
+      "child_status_available": false
+    },
+    {
+      "positions": [
+        "12.4",
+        "5.1"
+      ],
+      "stopped": true,
+      "tracked_focus": "tracks_content_group",
+      "selected_header": 3,
+      "action": "AXShowMenu",
+      "status": 0,
+      "observed_menus": 0,
+      "observed_items": 0,
+      "first_edit_item_title_unchanged": true,
+      "child_status_available": false
+    },
+    {
+      "positions": [
+        "12.4",
+        "5.1"
+      ],
+      "stopped": true,
+      "tracked_focus": "tracks_content_group",
+      "selected_header": 3,
+      "action": "read",
+      "first": {
+        "selected_header": 3,
+        "region_owner": 4,
+        "create_enabled": true,
+        "children_status": -25212,
+        "child_roles": null,
+        "observed_popovers": 0
+      },
+      "second": {
+        "selected_header": 3,
+        "region_owner": 4,
+        "create_enabled": true,
+        "children_status": -25212,
+        "child_roles": null,
+        "observed_popovers": 0
+      }
+    }
+  ],
+  "conclusion": "The creation button acknowledged the press and the context request also returned success. Neither observation supplied a chord, its position, quality, root or bass. The two later child reads reported no value. This differs from an observed empty array.",
+  "limits": [
+    "The first two probes did not preserve the status of the child read. Zero observed items is not a verified empty lane.",
+    "The first Edit menu item was a diagnostic only. No independent chord readback or qualified Undo was established.",
+    "The read-only script records the controls at the prepared playhead. It does not independently measure the position or classify all project chords."
+  ],
+  "canon_not_applicable": {
+    "reason": "Action outcomes, selected element relationships and child-list return codes are runtime observations."
+  }
+}
