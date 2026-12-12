@@ -4802,6 +4802,13 @@ private func compressorScalarReadFixture(
     return fixture
 }
 
+private func expectNoScalarActions(_ fixture: LiveFixture) {
+    let builder = fixture.builder
+    let controls = [299_601, 299_602, 299_604, 299_610, 299_624, 100_908].map { builder.elementID(builder.element($0)) }
+    let actions = fixture.axActions.value.filter { controls.contains($0.element) }
+    #expect(actions.isEmpty)
+}
+
 private func compressorPopupReadFixture(
     label: String,
     value: Any,
@@ -4878,6 +4885,7 @@ func testIssue299CompressorRatioReadsActualDisplayWithoutAuthorizingAWrite(_ con
     #expect(object["raw_unit"] as? String == "raw_ax_value")
     #expect(object["parameter_read_status"] as? String == "read")
     #expect(fixture.currentPluginViewTitle == originalView)
+    expectNoScalarActions(fixture)
     #expect(fixture.sliderWriteCount.value == 0)
     #expect(fixture.controlsCheckboxPressCount.value == 0)
 }
@@ -4900,6 +4908,7 @@ func testIssue299CompressorRatioReadsActualDisplayWithoutAuthorizingAWrite(_ con
     #expect(object["error"] as? String == "unsupported_param_readback")
     #expect(!(try #require(object["write_attempted"] as? Bool)))
     #expect(fixture.axActions.value.isEmpty)
+    expectNoScalarActions(fixture)
     #expect(fixture.sliderWriteCount.value == 0)
     #expect(fixture.controlsCheckboxPressCount.value == 0)
 }
@@ -4919,6 +4928,7 @@ func testIssue299CompressorAttackReadsActualDisplayWithoutAuthorizingAWrite(_ co
     #expect(object["raw_unit"] as? String == "raw_ax_value")
     #expect(object["parameter_read_status"] as? String == "read")
     #expect(fixture.currentPluginViewTitle == originalView)
+    expectNoScalarActions(fixture)
     #expect(fixture.sliderWriteCount.value == 0)
     #expect(fixture.controlsCheckboxPressCount.value == 0)
 }
@@ -4944,6 +4954,7 @@ func testIssue299CompressorAttackReadsActualDisplayWithoutAuthorizingAWrite(_ co
     #expect(object["what_was_observed"] as? String == "actuation_unmeasured")
     #expect(!(try #require(object["write_attempted"] as? Bool)))
     #expect(fixture.axActions.value.isEmpty)
+    expectNoScalarActions(fixture)
     #expect(fixture.sliderWriteCount.value == 0)
     #expect(fixture.controlsCheckboxPressCount.value == 0)
 }
@@ -4982,18 +4993,21 @@ func testIssue299CompressorKneeReadsVerbatimDisplayWithoutAuthorizingAWrite(_ co
     #expect(writeObject["what_was_observed"] as? String == "actuation_unmeasured")
     #expect(!(try #require(writeObject["write_attempted"] as? Bool)))
     #expect(fixture.axActions.value.count == actionCountBeforeWrite)
+    expectNoScalarActions(fixture)
     #expect(fixture.sliderWriteCount.value == 0)
     #expect(fixture.controlsCheckboxPressCount.value == 0)
 }
 
-@Test(arguments: ["release", "makeup"], [false, true])
+@Test(arguments: [
+    ("release", "Release", 64.0, "250 ms"),
+    ("makeup", "Make Up", 58.0, "+2.0 dB"),
+    ("mix", "Mix", 52.0, "73.0 %"),
+], [false, true])
 func testIssue299AdditionalCompressorScalarsPreserveVerbatimDisplayWithoutWrites(
-    _ param: String,
+    _ parameter: (String, String, Double, String),
     _ controls: Bool
 ) async throws {
-    let label = param == "release" ? "Release" : "Make Up"
-    let raw = param == "release" ? 64.0 : 58.0
-    let display = param == "release" ? "250 ms" : "+2.0 dB"
+    let (param, label, raw, display) = parameter
     let fixture = compressorScalarReadFixture(label: label, raw: raw, display: display, controls: controls)
     let originalView = fixture.currentPluginViewTitle
     let read = await AccessibilityChannel.defaultGetParamVerified(
@@ -5026,6 +5040,33 @@ func testIssue299AdditionalCompressorScalarsPreserveVerbatimDisplayWithoutWrites
     #expect(writeObject["what_was_observed"] as? String == "actuation_unmeasured")
     #expect(!(try #require(writeObject["write_attempted"] as? Bool)))
     #expect(fixture.axActions.value.count == actionCountBeforeWrite)
+    expectNoScalarActions(fixture)
+    #expect(fixture.sliderWriteCount.value == 0)
+    #expect(fixture.controlsCheckboxPressCount.value == 0)
+}
+
+@Test(arguments: ["rowLabelNotFound", "ambiguous_display", "inconsistent_raw_values"])
+func testIssue299CompressorMixRequiresItsOwnUnambiguousRow(_ status: String) async throws {
+    let fixture = compressorScalarReadFixture(
+        label: status == "rowLabelNotFound" ? "Output Gain" : "Mix",
+        raw: 73, display: "73.0 %", controls: false
+    )
+    let builder = fixture.builder
+    if status == "ambiguous_display" {
+        builder.setAttribute(builder.element(299_602), kAXValueDescriptionAttribute as String, "73.0 %")
+    } else if status == "inconsistent_raw_values" {
+        builder.setAttribute(builder.element(299_604), kAXValueAttribute as String, 74.0)
+    }
+    let result = await AccessibilityChannel.defaultGetParamVerified(
+        params: parameterReadParams("mix"), runtime: parameterReadRuntime(fixture)
+    )
+    let object = try #require(sharedJSONObject(result.message))
+    #expect(object["state"] as? String == "B")
+    #expect(object["parameter_read_status"] as? String == status)
+    #expect(object["observed_raw"] == nil)
+    #expect(object["observed_display"] == nil)
+    #expect(try #require(object["plugin_view_restore_observed"] as? Bool))
+    expectNoScalarActions(fixture)
     #expect(fixture.sliderWriteCount.value == 0)
     #expect(fixture.controlsCheckboxPressCount.value == 0)
 }
