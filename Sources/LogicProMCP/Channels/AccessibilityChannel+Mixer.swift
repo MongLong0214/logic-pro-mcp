@@ -669,6 +669,36 @@ extension AccessibilityChannel {
         }
 
         let detentRawStep = 10
+        // #973: each AXValue write moves the header slider one raw unit toward
+        // the requested value. Keep one budget for all such writes, including
+        // any needed to resolve a disputed coarse movement.
+        let rawUnitRange = range.max - range.min > 2
+        var fineSteps = 0
+        var lastFineWriteFrom: Double?
+        var fineWriteReadMovingAway = false
+        let maxFineSteps = detentRawStep
+        func moveTowardTarget(from cur: Double) -> Double? {
+            guard rawUnitRange, fineSteps < maxFineSteps else { return nil }
+            guard controlIsCurrent() else { return nil }
+            guard AXHelpers.setAttribute(
+                slider, kAXValueAttribute as String, NSNumber(value: targetRaw), runtime: runtime.ax
+            ) else { return nil }
+            fineSteps += 1
+            lastFineWriteFrom = cur
+            var next = MixerSettle.read(after: cur, sleep: sampleWait, read: readSlider)
+            if next == cur {
+                usleep(150_000)
+                next = readSlider()
+            }
+            guard let next else { return nil }
+            guard abs(next - targetRaw) < abs(cur - targetRaw) else {
+                fineWriteReadMovingAway = abs(next - targetRaw) > abs(cur - targetRaw)
+                return nil
+            }
+            return next
+        }
+
+        var finishWithFineSteps = rawUnitRange
         let startRaw = readSlider()
         var current = startRaw
         var steps = 0
@@ -702,42 +732,28 @@ extension AccessibilityChannel {
             let following = min(range.max, max(range.min, next + delta))
             if headerVolume, next == cur + delta, abs(next - targetRaw) >= 0.5,
                abs(next - targetRaw) < abs(following - targetRaw) {
-                // An ignored nudge can briefly report the requested movement.
-                // Repeat only if the starting position independently settles
-                // again. Otherwise let the fine phase read its own position.
+                // An old position can replay after genuine movement. An absolute
+                // value write aims at the target from either possible position.
+                // Resume coarse travel only after a new one-unit movement from
+                // the old position leaves at least a full detent to travel.
                 guard MixerSettle.read(after: nil, sleep: sampleWait, read: readSlider) == cur,
                       readSlider() == cur else { break }
-                next = cur
+                guard let moved = moveTowardTarget(from: cur) else {
+                    finishWithFineSteps = false
+                    break
+                }
+                guard moved == cur + (goingUp ? 1 : -1),
+                      abs(moved - targetRaw) >= Double(detentRawStep),
+                      readSlider() == moved else { break }
+                next = moved
             }
             if next == cur { stagnant += 1; if stagnant >= 2 { break } } else { stagnant = 0 }
             current = next
         }
 
-        // #973: an AXValue write moved the header slider one raw unit toward the written value on
-        // Logic 12.3.1. The loop above leaves it within one detent (half, unless it reversed off a
-        // rail), so walk the rest one write at a time; on a normalized 0...1 slider a unit is all of it.
-        let rawUnitRange = range.max - range.min > 2
-        var fineSteps = 0
-        var lastFineWriteFrom: Double?
-        var fineWriteReadMovingAway = false
-        let maxFineSteps = detentRawStep
-        while rawUnitRange, fineSteps < maxFineSteps, let cur = readSlider(), cur.rounded() != targetRaw.rounded() {
-            guard controlIsCurrent() else { break }
-            guard AXHelpers.setAttribute(
-                slider, kAXValueAttribute as String, NSNumber(value: targetRaw), runtime: runtime.ax
-            ) else { break }
-            fineSteps += 1
-            lastFineWriteFrom = cur
-            var next = MixerSettle.read(after: cur, sleep: sampleWait, read: readSlider)
-            if next == cur {
-                usleep(150_000)
-                next = readSlider()
-            }
-            guard let next else { break }
-            guard abs(next - targetRaw) < abs(cur - targetRaw) else {
-                fineWriteReadMovingAway = abs(next - targetRaw) > abs(cur - targetRaw)
-                break
-            }
+        while finishWithFineSteps, fineSteps < maxFineSteps,
+              let cur = readSlider(), cur.rounded() != targetRaw.rounded() {
+            guard moveTowardTarget(from: cur) != nil else { break }
         }
 
         // Retried too, and for the same reason. This read is what decides State A versus State B:

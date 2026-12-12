@@ -5690,7 +5690,7 @@ func testIssue1606FirstNudgeMustSettleBeforeSkippingCoarseMovement(_ sample: Str
     #expect(headerRaw(builder, controls.volume) == 98)
 }
 
-@Test(arguments: [111.0, 85.0], ["stale", "stalePair", "missing", "dropout", "lagging"])
+@Test(arguments: [111.0, 85.0], ["stale", "stalePair", "replayed", "missing", "dropout", "lagging"])
 func testIssue1606StaleSampleCannotChooseTheFartherDetent(_ start: Double, _ sample: String) async throws {
     let builder = FakeAXRuntimeBuilder()
     let app = builder.element(1_606_610)
@@ -5707,6 +5707,9 @@ func testIssue1606StaleSampleCannotChooseTheFartherDetent(_ start: Double, _ sam
     switch sample {
     case "stalePair":
         values = [nearer, nearer, start, start]
+    case "replayed":
+        // A run of the original value can outlast the usual settle pair.
+        values = [nearer, nearer] + Array(repeating: start, count: 12)
     case "dropout":
         values = [nearer, nearer, nil, nil, nil, nil]
     case "lagging":
