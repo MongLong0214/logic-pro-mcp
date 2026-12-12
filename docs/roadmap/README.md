@@ -2,7 +2,10 @@
 
 [**v3.20.3**](https://github.com/MongLong0214/logic-pro-mcp/releases/tag/v3.20.3) is the latest stable release, published on 8 December 2026 from [`fdef48e`](https://github.com/MongLong0214/logic-pro-mcp/commit/fdef48e18b730cc217ac4e1aa8039f85b7368ddb).
 
-[Changes since the tag](https://github.com/MongLong0214/logic-pro-mcp/compare/v3.20.3...4e38b34b072ca291b8d0f577115c82d4d0d16f7e) and open work as of 12 December 2026, 07:21 UTC. [#308](https://github.com/MongLong0214/logic-pro-mcp/issues/308) indexes the design decisions. Each issue defines its acceptance criteria.
+[Changes since the tag](https://github.com/MongLong0214/logic-pro-mcp/compare/v3.20.3...4e38b34b072ca291b8d0f577115c82d4d0d16f7e) and open work as of 12 December 2026, 07:21 UTC.
+
+This roadmap supersedes [#308](https://github.com/MongLong0214/logic-pro-mcp/issues/308) as the project index for design decisions and open work.
+See the [architecture decision records](../adr/README.md) for design history and the linked issues for acceptance criteria.
 
 ## Next verification
 
