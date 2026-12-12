@@ -133,11 +133,12 @@ def observe(ax, project):
                 text = value(field, key)
                 if not isinstance(text, str) or not text.strip():
                     continue
-                # The field description can be the literal name "0" above a numeric placeholder.
-                # An isolated string zero in AXValue needs the header's quoted name as evidence.
-                if key == "AXValue" and text == "0":
-                    label = value(header, "AXDescription") or ""
-                    if not any(token in label for token in ("‘0’", "“0”", "'0'", '"0"')):
+                # A string zero can be a placeholder. Accept only the complete quoted
+                # name, never a quotation nested inside another name or a second pair.
+                if text == "0":
+                    label = value(header, "AXDescription")
+                    quoted_zero = r"""[^‘’“”'"]*(?:‘0’|“0”|'0'|"0")[^‘’“”'"]*"""
+                    if not isinstance(label, str) or not re.fullmatch(quoted_zero, label):
                         continue
                 names.add(text)
                 break

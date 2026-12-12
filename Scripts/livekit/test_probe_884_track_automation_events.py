@@ -185,6 +185,41 @@ class ListTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.capture()
 
+    def test_embedded_quoted_zero_must_not_hide_a_duplicate(self):
+        self.ax.name = 'Keys "0"'
+        self.ax.desc["h2"] = '2개의 ‘Keys "0"’ 트랙'
+        self.ax.values["h2_field"] = "0"
+        with self.assertRaisesRegex(RuntimeError, "track name field"):
+            self.capture()
+
+    def test_zero_placeholder_in_a_distinct_sibling_needs_its_own_name(self):
+        self.ax.values["h2_field"] = "0"
+        with self.assertRaisesRegex(RuntimeError, "track name field"):
+            self.capture()
+
+    def test_only_a_single_complete_quoted_zero_can_corroborate_a_placeholder(self):
+        self.ax.values["h2_field"] = "0"
+        for label in ("Track ‘Keys ‘0’’", "Track ‘0’ ‘Keys’", "Track ‘Keys’ ‘0’", 'Track “Keys "0"”',
+                      "Track ‘0’ Keys’", "Track ‘0”", "Track ‘ 0 ’", 'Track "0" and "Keys"'):
+            with self.subTest(label=label):
+                self.ax.desc["h2"] = label
+                with self.assertRaisesRegex(RuntimeError, "track name field"):
+                    self.capture()
+        for label in ("2개의 ‘0’ 트랙", "Track ‘0’", 'Track "0"', "Track '0'", "Track “0”"):
+            with self.subTest(label=label):
+                self.ax.desc["h2"] = label
+                self.assertEqual(len(self.capture()["first"]["events"]), 4)
+
+    def test_real_embedded_quotation_is_retained_in_the_field(self):
+        self.ax.name = 'Keys "0"'
+        self.ax.description_backed = True
+        self.assertEqual(len(self.capture()["first"]["events"]), 4)
+        self.ax.desc["h2_field"] = self.ax.name
+        self.ax.desc["h2"] = '2개의 ‘Keys "0"’ 트랙'
+        self.ax.values["h2_field"] = 0
+        with self.assertRaisesRegex(RuntimeError, "Unbound automation path"):
+            self.capture()
+
     def test_numeric_placeholder_does_not_supply_a_name(self):
         self.ax.values["h2_field"] = 0
         with self.assertRaises(RuntimeError):
