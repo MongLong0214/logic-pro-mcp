@@ -1012,7 +1012,7 @@ extension AccessibilityChannel {
                   runtime.ax.actionNames(item).contains(kAXPressAction as String),
                   await stillOwned(stoppingWhen: stop), ownedMenuFocus() else { return false }
             let lookup = AXLogicProElements.mixerAreaLookup(in: window, runtime: runtime,
-                requiresCompleteAbsence: desiredVisibility != nil)
+                requiresCompleteAbsence: true)
             if desiredVisibility == false {
                 // Discovery accepts the same folded title OR description. Direction
                 // cannot discard that evidence by rereading only a verbatim title.
@@ -1066,7 +1066,8 @@ extension AccessibilityChannel {
             let end = min(OperationTraceContext.current?.deadline ?? ContinuousClock.now, ContinuousClock.now.advanced(by: .milliseconds(mixerRevealPollTimeoutMs)))
             repeat {
                 guard await stillOwned(stoppingWhen: stop) else { effects.reason = "navigation_ownership_lost"; return }
-                let lookup = AXLogicProElements.mixerAreaLookup(in: window, runtime: runtime)
+                let lookup = AXLogicProElements.mixerAreaLookup(in: window, runtime: runtime,
+                    requiresCompleteAbsence: true)
                 if let mixer = lookup.mixer {
                     revealedMixer = mixer
                     if !effects.changed.contains("mixer_visibility") { effects.changed.append("mixer_visibility") }

@@ -557,7 +557,7 @@ extension AXLogicProElements {
             ancestorIsInspector: false,
             ancestorIsMixer: false,
             parentRequiresNonStripRole: false,
-            ancestorRequiresNoMixerRole: false,
+            leafConstraint: .none,
             ancestors: [],
             owners: [],
             remainingNodes: &remainingNodes,
@@ -571,6 +571,10 @@ extension AXLogicProElements {
         return (candidates, sawUnreadMixerContainer, sawIncompleteAbsence)
     }
 
+    private enum MixerLeafConstraint {
+        case none, control, region
+    }
+
     private static func collectMixerAreaCandidates(
         _ element: AXUIElement,
         runtime: AXHelpers.Runtime,
@@ -579,7 +583,7 @@ extension AXLogicProElements {
         ancestorIsInspector: Bool,
         ancestorIsMixer: Bool,
         parentRequiresNonStripRole: Bool,
-        ancestorRequiresNoMixerRole: Bool,
+        leafConstraint: MixerLeafConstraint,
         ancestors: [AXUIElement],
         owners: [AXUIElement],
         remainingNodes: inout Int,
@@ -679,11 +683,11 @@ extension AXLogicProElements {
         if parentRequiresNonStripRole, role == (kAXLayoutItemRole as String) {
             sawIncompleteAbsence = true
         }
-        if ancestorRequiresNoMixerRole,
-           role == (kAXLayoutItemRole as String) || isMixerContainerRole(role) {
-            // A formerly observed control leaf changed into a possible Mixer
-            // subtree after its ancestor omitted Inspector Help. Do not renew
-            // that omission with the changed candidate's new metadata.
+        // Recheck the shape that justified omitting an ancestor's Help.
+        // A region is permitted only at the observed depth under a non-Mixer area.
+        let isItem = role == (kAXLayoutItemRole as String)
+        if leafConstraint != .none,
+           isMixerContainerRole(role) || isItem != (leafConstraint == .region) {
             sawIncompleteAbsence = true
         }
         let identifier = try metadata(kAXIdentifierAttribute)
@@ -712,21 +716,34 @@ extension AXLogicProElements {
         // candidate identity, children and traversal bounds remain strict.
         // A completely observed forest of leaf controls (including a slider's
         // leaf readout/knob) contains no eligible Mixer container or strip.
+        // Reading a region's Help can move focus from Tracks to that region.
+        // Its resize and loop handles qualify only when observed as leaves.
         // Legacy IDs, unknown reads, other roles and deeper subtrees retain Help.
         let controlRoles = [kAXRadioButtonRole, kAXSplitterRole, kAXDisclosureTriangleRole,
                             kAXCheckBoxRole, kAXButtonRole, kAXSliderRole,
-                            kAXTextFieldRole, kAXStaticTextRole, kAXValueIndicatorRole] as [String]
+                            kAXTextFieldRole, kAXStaticTextRole, kAXValueIndicatorRole, kAXHandleRole] as [String]
         let scalarLeafRoles = [kAXValueIndicatorRole, kAXSliderRole, kAXStaticTextRole] as [String]
+        let regionLeafRoles = [kAXTextFieldRole, kAXHandleRole] as [String]
+        let hasMixerName = [identifier, description, title].contains {
+            AXLocalePolicy.mixerNamedElement.containsNormalized($0)
+        }
+        // Help on a populated track area also transfers focus. Its direct
+        // items cannot qualify a Mixer unless the area itself can be one.
+        let allowsRegions = role == (kAXLayoutAreaRole as String) && description?.isEmpty == false
+            && !hasMixerName && !sawUnreadCandidateText && !ancestorIsMixer && leafConstraint == .none
+        var regionChildren = false
         var hasOnlyControlLeaves = false
         if requiresCompleteAbsence, !sawIncompleteAbsence, !canBeEmptyLegacyMixer, depth < maximumDepth,
            let observedChildren, observedChildren.count <= remainingNodes {
             hasOnlyControlLeaves = true
             var remainingLeafNodes = remainingNodes - observedChildren.count
-            for child in observedChildren {
+            for (index, child) in observedChildren.enumerated() {
                 try check()
                 let childRole = AXHelpers.getRole(child, runtime: runtime)
                 observingExposure?.observeRole(element: child, role: childRole)
-                guard let childRole, controlRoles.contains(childRole) else {
+                if index == 0 { regionChildren = allowsRegions && childRole == (kAXLayoutItemRole as String) }
+                guard let childRole,
+                      regionChildren ? childRole == (kAXLayoutItemRole as String) : controlRoles.contains(childRole) else {
                     if childRole == nil { sawIncompleteAbsence = true }
                     hasOnlyControlLeaves = false
                     break
@@ -739,7 +756,7 @@ extension AXLogicProElements {
                 }
                 observingExposure?.observeChildren(element: child, children: grandchildren)
                 if !grandchildren.isEmpty {
-                    guard childRole == (kAXSliderRole as String), depth + 2 <= maximumDepth,
+                    guard regionChildren || childRole == (kAXSliderRole as String), depth + 2 <= maximumDepth,
                           grandchildren.count <= remainingLeafNodes else {
                         hasOnlyControlLeaves = false; break
                     }
@@ -748,7 +765,8 @@ extension AXLogicProElements {
                         try check()
                         let grandchildRole = AXHelpers.getRole(grandchild, runtime: runtime)
                         observingExposure?.observeRole(element: grandchild, role: grandchildRole)
-                        guard let grandchildRole, scalarLeafRoles.contains(grandchildRole) else {
+                        let leafRoles = regionChildren ? regionLeafRoles : scalarLeafRoles
+                        guard let grandchildRole, leafRoles.contains(grandchildRole) else {
                             if grandchildRole == nil { sawIncompleteAbsence = true }
                             hasOnlyControlLeaves = false; break
                         }
@@ -766,17 +784,18 @@ extension AXLogicProElements {
         }
         // Omit only side-effecting Help; all metadata, status reads and bounded
         // descendant traversal still run. Performed Help keeps its deciding census.
-        let needsInspectorHelp = (observedChildren?.isEmpty != true && !hasOnlyControlLeaves)
-            || canBeEmptyLegacyMixer
+        // A named container can still qualify on a later strip-role read. Its own
+        // Inspector context must not depend on the earlier shape of a child.
+        let needsInspectorHelp = canBeEmptyLegacyMixer || (observedChildren?.isEmpty != true
+            && (!hasOnlyControlLeaves || (hasMixerName && isMixerContainerRole(role))))
         let help = needsInspectorHelp
             ? try metadata(kAXHelpAttribute, allowUnreadContext: role != nil) : nil
         let text = [identifier, description, title, help].compactMap { $0 }.joined(separator: " ").lowercased()
         let isInspector = ancestorIsInspector
             || AXLocalePolicy.mixerInspectorContext.containsAny(in: text)
-        let isMixerContainer = !ancestorRequiresNoMixerRole && !isInspector
-            && [identifier, description, title].contains { AXLocalePolicy.mixerNamedElement.containsNormalized($0) }
-            && isMixerContainerRole(role)
-        let legacyRole = !ancestorRequiresNoMixerRole && !isInspector && identifier == "Mixer"
+        let isMixerContainer = leafConstraint == .none && !isInspector
+            && hasMixerName && isMixerContainerRole(role)
+        let legacyRole = leafConstraint == .none && !isInspector && identifier == "Mixer"
             && (role == (kAXGroupRole as String) || role == (kAXScrollAreaRole as String)) ? role : nil
         // Performed Help retains its original post-Help deciding census. A
         // failed earlier read is not renewed by a later successful one.
@@ -821,6 +840,10 @@ extension AXLogicProElements {
             }
         }
 
+        let childConstraint: MixerLeafConstraint
+        if hasOnlyControlLeaves && regionChildren { childConstraint = .region }
+        else if leafConstraint != .none || hasOnlyControlLeaves { childConstraint = .control }
+        else { childConstraint = .none }
         for child in children {
             if try collectMixerAreaCandidates(
                 child,
@@ -830,7 +853,7 @@ extension AXLogicProElements {
                 ancestorIsInspector: isInspector,
                 ancestorIsMixer: !isInspector && (ancestorIsMixer || isMixerContainer),
                 parentRequiresNonStripRole: requiresNonStripChildren,
-                ancestorRequiresNoMixerRole: ancestorRequiresNoMixerRole || hasOnlyControlLeaves,
+                leafConstraint: childConstraint,
                 ancestors: ancestors + [element],
                 owners: isMixerContainer ? owners + [element] : owners,
                 remainingNodes: &remainingNodes,

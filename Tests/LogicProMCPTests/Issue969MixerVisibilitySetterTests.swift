@@ -654,6 +654,71 @@ struct Issue969MixerVisibilitySetterTests {
         #expect(fixture.events.isEmpty, "repeating the desired state sends no AX events")
     }
 
+    static func installTracksWithFocusMovingHelp(in fixture: Fixture) -> AXUIElement {
+        let tracks = fixture.builder.element(969_500)
+        let area = fixture.builder.element(969_501)
+        let region = fixture.builder.element(969_502)
+        let name = fixture.builder.element(969_503)
+        let handles = (504...506).map { fixture.builder.element(969_000 + $0) }
+        fixture.builder.setRole(tracks, kAXGroupRole as String)
+        fixture.builder.setRole(area, kAXLayoutAreaRole as String)
+        fixture.builder.setAttribute(area, kAXDescriptionAttribute as String, "Strings")
+        fixture.builder.setRole(region, kAXLayoutItemRole as String)
+        fixture.builder.setRole(name, kAXTextFieldRole as String)
+        for handle in handles {
+            fixture.builder.setRole(handle, kAXHandleRole as String)
+            fixture.builder.setChildren(handle, [])
+        }
+        fixture.builder.setChildren(name, [])
+        fixture.builder.setChildren(region, [name] + handles)
+        fixture.builder.setChildren(area, [region])
+        fixture.builder.setChildren(tracks, [area])
+        fixture.extraWindowChildren = [tracks]
+        fixture.updateVisibility()
+        fixture.builder.setAttribute(fixture.app, kAXFocusedUIElementAttribute as String, tracks)
+        fixture.attributeReadObserver = { [fixture] element, attribute in
+            if (CFEqual(element, region) || CFEqual(element, area)), attribute == kAXHelpAttribute as String {
+                fixture.builder.setAttribute(fixture.app, kAXFocusedUIElementAttribute as String, element)
+            }
+        }
+        return tracks
+    }
+
+    @Test(arguments: [true, false])
+    func mixerDiscoveryDoesNotMoveTracksFocusToARegion(showing: Bool) async throws {
+        let fixture = Fixture(showing: showing)
+        _ = Self.installTracksWithFocusMovingHelp(in: fixture)
+        let body = try await set(fixture, visible: !showing)
+        #expect(body["state"] as? String == "A")
+        let after = try #require(body["after_visible"] as? Bool)
+        if showing { #expect(!after) } else { #expect(after) }
+        #expect(fixture.events == ["open_view", showing ? "hide_mixer" : "show_mixer"])
+    }
+
+    @Test(arguments: [true, false])
+    func mixerShapedAreaStillReadsInspectorHelp(named: Bool) async throws {
+        let fixture = Fixture(showing: false)
+        let area = fixture.builder.element(969_507)
+        let item = fixture.builder.element(969_508)
+        let handle = fixture.builder.element(969_509)
+        fixture.builder.setRole(area, kAXLayoutAreaRole as String)
+        fixture.builder.setAttribute(area, kAXDescriptionAttribute as String, named ? "Mixer" : "Strings")
+        fixture.builder.setAttribute(area, kAXHelpAttribute as String, "Inspector")
+        fixture.builder.setRole(item, kAXLayoutItemRole as String)
+        fixture.builder.setRole(handle, kAXHandleRole as String)
+        fixture.builder.setChildren(handle, [])
+        fixture.builder.setChildren(area, [item])
+        // A named area can itself be a Mixer. An unnamed one can contain it.
+        fixture.builder.setChildren(item, named ? [handle] : [fixture.mixer])
+        fixture.extraWindowChildren = [area]
+        fixture.updateVisibility()
+        let body = try await set(fixture, visible: false)
+        #expect(body["state"] as? String == "A")
+        let visible = try #require(body["before_visible"] as? Bool)
+        #expect(!visible)
+        #expect(fixture.events.isEmpty)
+    }
+
     @Test("the own dynamic Mixer action keeps its shipped French direction", arguments: [false, true])
     func frenchMixerDirectionsReachTheRegisteredSetter(desired: Bool) async throws {
         let fixture = Fixture(showing: !desired)
