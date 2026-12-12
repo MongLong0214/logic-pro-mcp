@@ -672,6 +672,47 @@ class Capture(unittest.TestCase):
                     self.assertTrue(mix_options(self.root, source, "same", entries, pair, [0, len(x)]))
 
 
+    def test_offline_replay_uses_the_same_checkpoints_as_capture(self):
+        self.prepare_finished_mix()
+        job = "guarded"
+        self.assertEqual(suno_capture(self.provider, job, clip_id="mix")["status"], "ok")
+        call_count = len(self.calls)
+        path = self.root / ("reference-" + identity(job) + ".json")
+        intent = self.root / ("intent-" + identity(job) + ".json")
+        saved, previous = path.read_bytes(), intent.read_bytes()
+        receipt = json.loads(saved)
+        part = next(p for p in receipt["plan"]["parts"] if "midi" in p)
+        part.pop("midi")
+        part["midi_failure"] = "failed"
+        receipt["digest"] = identity(receipt["plan"])
+        path.write_text(json.dumps(receipt))
+        intent.write_text(json.dumps(dict(json.loads(previous), complete=receipt["digest"])))
+        with self.subTest(change="rewritten decision"), self.assertRaises(Unavailable):
+            verify(path)
+        self.assertEqual(suno_capture(self.provider, job, clip_id="mix")["status"], "unavailable")
+        path.write_bytes(saved)
+        intent.write_bytes(previous)
+        for op in ("selection", "intent", "audio_download", "stems", "audio_midi", "observation", "reference"):
+            if op in {"audio_midi", "audio_download"}:
+                args = dict(id=part["id"])
+                if op == "audio_download":
+                    args["format"] = "wav"
+                record = self.root / (op + "-" + identity(args) + ".json")
+            else:
+                record = next(self.root.glob(op + "-*.json"))
+            marker = record.with_suffix(".checkpoint")
+            old = marker.read_bytes() if marker.exists() else None
+            marker.write_text(json.dumps({"target": record.name, "digest": "wrong"}))
+            with self.subTest(operation=op), self.assertRaises(Unavailable):
+                verify(path)
+            if old is None:
+                marker.unlink()
+            else:
+                marker.write_bytes(old)
+        self.assertEqual(verify(path)["provider_notes"], 1)
+        self.assertEqual(len(self.calls), call_count)
+
+
     def test_studio_rendered_midi_voice_cut_silence_and_cache(self):
         self.source["instruments"] = {"lane-0": {"instrument": "keys", "harmonics": [1, .1]}}
         result = suno_capture(self.provider, "job", **self.source)

@@ -10,7 +10,7 @@ from scipy.signal import find_peaks
 
 from .media import (Unavailable, active_windows, copy_to_cache, file_hash, identity, inspect_wav,
                     midi_observation, require, same_format, stable_file)
-from .provider import PARTS, VOICE
+from .provider import PARTS, VOICE, checkpoint_for
 
 
 def checked_path(root, media):
@@ -412,8 +412,53 @@ def read_record(path):
     require(path.is_file(), "artifact_changed")
     sig = stable_file(path)
     record = json.loads(path.read_bytes())
-    require(isinstance(record, dict) and stable_file(path) == sig, "artifact_changed")
+    marker = checkpoint_for(path)
+    require(isinstance(record, dict) and record and marker and marker["digest"] == identity(record)
+            and stable_file(path) == sig, "artifact_changed")
     return record
+
+
+def check_provenance(root, job_key, plan):
+    def download(source, media):
+        key = identity(dict(id=source, format="wav"))
+        record = read_record(root / ("audio_download-" + key + ".json"))
+        require(record.get("source") == source and record.get("asset") == media, "artifact_changed")
+
+    source = plan["source"]
+    if plan["full"]:
+        download(source, plan["full"])
+    if plan["master_id"]:
+        download(plan["master_id"], plan["mix"])
+    if plan["archive"]:
+        studio = read_record(root / ("studio-" + job_key + ".json"))
+        require(studio.get("version") == plan["epoch"] and studio.get("source") == source
+                and studio.get("archive") == plan["archive"] and studio.get("download")
+                and studio["download"] not in studio["previous"] and not studio.get("invalidated")
+                and len(studio["marks"]) == 4 and all(identity(m) == plan["epoch"] for m in studio["marks"]),
+                "version_mismatch")
+        return
+
+    def group(mode):
+        key = identity(dict(id=source, mode=mode))
+        state = read_record(root / ("stems-" + key + ".json"))
+        require(state.get("status") in {"partial", "complete"} and state.get("mode") == mode
+                and state.get("source") == source and state.get("source_sha") == plan["full"]["sha256"],
+                "artifact_changed")
+        return state
+
+    stems = group("twelve")
+    for part in plan["parts"]:
+        require(part["group"] == stems["group"] and any(
+            all(part.get(k) == row[k] for k in ("id", "take", "group", "source", "source_sha", "mode", "part"))
+            for row in stems["entries"]), "artifact_changed")
+        download(part["id"], part["media"])
+    if plan["reference_class"] == "matched_separation":
+        target = plan["lineage"]
+        pair = group("two")
+        require(target["group"] == pair["group"] and any(
+            row["part"] == "instrumental" and row["id"] == target["id"] and row["take"] == target["take"]
+            for row in pair["entries"]), "artifact_changed")
+        download(target["id"], plan["mix"])
 
 
 def validate_plan(root, job_key, plan, *, selecting=False):
@@ -431,6 +476,7 @@ def validate_plan(root, job_key, plan, *, selecting=False):
     require(target in ("matched_original", "matched_stem_sum", "matched_separation"))
     parts, mix = plan["parts"], plan["mix"]
     active = valid_parts(parts, plan["epoch"])
+    check_provenance(root, job_key, plan)
     checked = {}
     for media in [mix, plan["full"]] + [p["media"] for p in parts]:
         if media is None:

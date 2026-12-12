@@ -76,7 +76,7 @@ class Provider:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
             require(not path.is_symlink(), "artifact_changed")
-            guarded = operation in {"stems", "audio_download", "audio_midi", "binding", "studio", "intent", "selection"}
+            guarded = operation != "capture"
             checkpoint = path.with_suffix(".checkpoint")
             guard = checkpoint_for(path) if guarded else None
             require(not guarded or not path.exists() or guard, "invalid_ledger")
