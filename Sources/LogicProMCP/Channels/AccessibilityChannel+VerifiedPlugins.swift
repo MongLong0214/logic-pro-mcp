@@ -3333,6 +3333,7 @@ extension AccessibilityChannel {
         var constructedWindowsNeedingCleanup: [AXUIElement] = []
         var restorePluginViewOnExit: (() -> ControlsViewBooleanParameterWriter.ViewRestoration)?
         var readContextEnded = false
+        var writeEditorLost = false
         var acquisitionActionAttempted = false
         func acquisitionAllowed() -> Bool {
             guard let contextIsCurrent = access.readContextIsCurrent else { return true }
@@ -3352,7 +3353,7 @@ extension AccessibilityChannel {
             return true
         }
         func editorCloseAllowed(_ window: AXUIElement) -> Bool {
-            guard let contextIsCurrent = access.readContextIsCurrent else { return true }
+            guard let contextIsCurrent = access.readContextIsCurrent else { return !writeEditorLost }
             guard !readContextEnded, contextIsCurrent(),
                   targetPluginIdentityIsStable(target: target, insert: insert, pluginID: pluginID,
                     originalSlot: slots[insert].element,
@@ -3516,7 +3517,7 @@ extension AccessibilityChannel {
                 forTrackName: trackName,
                 matchingPluginID: pluginID,
                 matchingObservedPluginName: matchesTargetBoundObservedPluginName ? pluginID : nil,
-                runtime: runtime
+                requireUnambiguousCensus: true, runtime: runtime
             ) {
             case let .success(observed):
                 matchingEditorsBeforePress = observed
@@ -3915,7 +3916,7 @@ extension AccessibilityChannel {
         }
         let viewSession: ControlsViewBooleanParameterWriter.ViewSession
         func viewChangesAllowed() -> Bool {
-            guard let contextIsCurrent = access.readContextIsCurrent else { return true }
+            guard let contextIsCurrent = access.readContextIsCurrent else { return !writeEditorLost }
             guard !readContextEnded, contextIsCurrent(),
                   targetPluginIdentityIsStable(target: target, insert: insert, pluginID: pluginID,
                     originalSlot: slots[insert].element,
@@ -4311,11 +4312,13 @@ extension AccessibilityChannel {
                 runtime: runtime.ax,
                 verifiedWriteEnvelope: verifiedParameterEnvelope,
                 stateCWithPluginViewRestoration: stateCWithPluginViewRestoration,
-                allowingPress: { checkbox, before in
-                    guard let expected = PluginSagaExpectedBefore.current else { return true }
-                    guard expected.matches(track: track, insert: insert, pluginID: pluginID, param: paramKey,
-                        projectPath: referenceParams["project_expected_path"] ?? "", observed: .bool(before)),
-                        pluginRollbackOperationIsCurrent(),
+                checkingControl: { checkbox, state, beforePress in
+                    if beforePress, let expected = PluginSagaExpectedBefore.current,
+                       !expected.matches(track: track, insert: insert, pluginID: pluginID, param: paramKey,
+                           projectPath: referenceParams["project_expected_path"] ?? "", observed: .bool(state)) {
+                        return false
+                    }
+                    guard pluginRollbackOperationIsCurrent(),
                         targetPluginIdentityIsStable(target: target, insert: insert, pluginID: pluginID,
                             originalSlot: slots[insert].element,
                             matchingObservedPluginName: matchesTargetBoundObservedPluginName,
@@ -4327,7 +4330,10 @@ extension AccessibilityChannel {
                         case .found(.checkBox(let current)) = ControlsViewBooleanParameterWriter.locate(
                             label: controlsViewRowLabel, in: window, runtime: runtime.ax), CFEqual(current, checkbox),
                         case .success(.some(let latest)) = AXValueExtractors.extractButtonStateResult(checkbox, runtime: runtime.ax),
-                        latest == before else { return false }
+                        latest == state else {
+                        writeEditorLost = true
+                        return false
+                    }
                     return pluginRollbackOperationIsCurrent()
                 }
             )
@@ -4556,6 +4562,17 @@ extension AccessibilityChannel {
             ]))
         }
 
+        func lostSliderIdentity() -> ChannelResult {
+            writeEditorLost = true
+            return .error(HonestContract.encodeV2StateC(error: .windowIdentityUnresolved, extras: [
+                "operation": operation, "target_identity": identity, "param": paramAlias,
+                "what_was_attempted": "retain the same editor and slider through the write and readback",
+                "what_was_observed": "the acquired parameter identity could no longer be established",
+                "write_attempted": true, "safe_to_retry": false,
+                "rollback_attempted": false, "parameter_left_changed": NSNull(),
+            ]))
+        }
+
         // Step 11 — choose the declared AX write method. Compressor threshold
         // remains a single AXValue assignment; Channel EQ's measured controls
         // require readback-driven AXValue nudges.
@@ -4627,6 +4644,7 @@ extension AccessibilityChannel {
 
             // Step 13 — tolerance gate.
             if abs(after - requested) <= tolerance {
+                guard rollbackTargetIsCurrent() else { return lostSliderIdentity() }
                 return .success(verifiedParameterEnvelope(extras: [
                     "operation": operation,
                     "target_identity": identity,
@@ -4700,6 +4718,7 @@ extension AccessibilityChannel {
             }
             var nudgeAttempted = false
             var firstNudgeRefused = false
+            var lostDuringWalk = false
             let outcome = SliderIncrementWalk.walk(
                 to: walkTarget,
                 read: {
@@ -4711,7 +4730,12 @@ extension AccessibilityChannel {
                     return SliderIncrementWalk.Reading(value: value, display: display ?? "")
                 },
                 nudge: { rawTarget in
-                    if !nudgeAttempted, !beforeValueIsCurrent() {
+                    if nudgeAttempted {
+                        guard !lostDuringWalk, rollbackTargetIsCurrent() else {
+                            lostDuringWalk = true
+                            return false
+                        }
+                    } else if !beforeValueIsCurrent() {
                         firstNudgeRefused = true
                         return false
                     }
@@ -4721,12 +4745,14 @@ extension AccessibilityChannel {
                 budget: incrementWalkBudget
             )
             if firstNudgeRefused { return beforeValueRefusal() }
+            if lostDuringWalk { return lostSliderIdentity() }
             if !nudgeAttempted {
                 if case .readbackLost = outcome { return beforeValueRefusal() }
                 guard beforeValueIsCurrent() else { return beforeValueRefusal() }
             }
             switch outcome {
             case let .arrived(steps, final):
+                if nudgeAttempted, !rollbackTargetIsCurrent() { return lostSliderIdentity() }
                 var extras: [String: Any] = [
                     "operation": operation,
                     "target_identity": identity,
@@ -4826,7 +4852,7 @@ extension AccessibilityChannel {
         runtime: AXHelpers.Runtime,
         verifiedWriteEnvelope: ([String: Any]) -> String,
         stateCWithPluginViewRestoration: (HonestContract.FailureError, [String: Any]) -> String,
-        allowingPress: (AXUIElement, Bool) -> Bool = { _, _ in true }
+        checkingControl: (AXUIElement, Bool, Bool) -> Bool
     ) -> ChannelResult {
         // The caller already selected and structurally confirmed Controls view.
         // Do not repeat the selection here: reopening its menu would make this
@@ -4877,9 +4903,18 @@ extension AccessibilityChannel {
             checkbox,
             requested: requestedState,
             runtime: runtime,
-            allowingPress: { allowingPress(checkbox, $0) }
+            allowingPress: { checkingControl(checkbox, $0, true) }
         )
         if toggle.verified, let observed = toggle.observedAfterPress {
+            guard checkingControl(checkbox, observed, false) else {
+                return .error(stateCWithPluginViewRestoration(.windowIdentityUnresolved, [
+                    "operation": operation, "target_identity": identity, "param": paramAlias,
+                    "what_was_attempted": "verify the checkbox on the acquired editor",
+                    "what_was_observed": "the editor, control or observed value changed during verification",
+                    "write_attempted": toggle.pressAttempted, "safe_to_retry": false,
+                    "parameter_left_changed": NSNull(), "restore_attempted": false,
+                ]))
+            }
             return .success(verifiedWriteEnvelope([
                 "operation": operation,
                 "target_identity": identity,
@@ -5856,7 +5891,7 @@ extension AccessibilityChannel {
                 forTrackName: trackName,
                 matchingPluginID: pluginID,
                 matchingObservedPluginName: matchingObservedPluginName ? pluginID : nil,
-                runtime: runtime
+                requireUnambiguousCensus: true, runtime: runtime
             ) {
             case let .success(observed):
                 matchingEditors = observed
@@ -6115,7 +6150,7 @@ extension AccessibilityChannel {
             guard let trackName else { return nil }
             return AXLogicProElements.matchingPluginEditorWindows(
                 forTrackName: trackName, matchingPluginID: pluginID,
-                matchingObservedPluginName: observedPluginName, runtime: runtime)
+                matchingObservedPluginName: observedPluginName, requireUnambiguousCensus: true, runtime: runtime)
         }
         var ownershipReason: String?
         var owned: [AXUIElement] = []
@@ -6142,7 +6177,7 @@ extension AccessibilityChannel {
             closed = !owned.contains { window in after.contains { CFEqual($0, window) } }
         } else { closed = false }
         var focusRestored = false
-        if closed, unowned.isEmpty {
+        if closed, unowned.isEmpty, targetIsCurrent() {
             for attempt in 0..<10 {
                 if let focused: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedWindowAttribute as String, runtime: runtime.ax),
                    CFEqual(focused, baseline.main) { focusRestored = true; break }
@@ -6161,7 +6196,8 @@ extension AccessibilityChannel {
         var elementRestoreAttempted = false
         var elementFocusRestored = focusRestored && focusIsBaseline()
         if focusRestored, !elementFocusRestored, let original = baseline.focus,
-           AXHelpers.isAttributeSettable(original, kAXFocusedAttribute as String, runtime: runtime.ax) == true {
+           AXHelpers.isAttributeSettable(original, kAXFocusedAttribute as String, runtime: runtime.ax) == true,
+           targetIsCurrent() {
             elementRestoreAttempted = true
             _ = AXHelpers.setAttribute(original, kAXFocusedAttribute as String, kCFBooleanTrue as CFTypeRef, runtime: runtime.ax)
             for attempt in 0..<10 {

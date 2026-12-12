@@ -637,6 +637,18 @@ extension AXLogicProElements {
         return names
     }
 
+    /// A host-normalized title cannot authorize an editor. It can still
+    /// conceal a competing instance, even when a sibling has the exact title.
+    private static func hasEditorTitleAlias(
+        _ candidates: [PluginEditorWindowCandidate], trackName: String
+    ) -> Bool {
+        let trimmed = trackName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return candidates.contains {
+            !$0.title.utf8.elementsEqual(trackName.utf8)
+                && $0.title.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed
+        }
+    }
+
     /// Find an OPEN plug-in editor whose title equals `trackName` and whose
     /// direct `AXStaticText` children contain a plug-in name for `pluginID`
     /// through the verified catalog's observed-name aliases. A slider
@@ -735,6 +747,7 @@ extension AXLogicProElements {
             match = candidate.element
         }
         if let match {
+            guard !hasEditorTitleAlias(candidates, trackName: trackName) else { return .ambiguous }
             return .unique(match)
         }
         if foundMismatchedCandidate {
@@ -757,6 +770,7 @@ extension AXLogicProElements {
         forTrackName trackName: String,
         matchingPluginID pluginID: String,
         matchingObservedPluginName: String? = nil,
+        requireUnambiguousCensus: Bool = false,
         runtime: Runtime = .production
     ) -> Result<[AXUIElement], AXHelpers.AXStatusError> {
         let candidates: [PluginEditorWindowCandidate]
@@ -787,6 +801,12 @@ extension AXLogicProElements {
             } else if let error = headerEvidence.firstReadFailure {
                 return .failure(error)
             }
+        }
+        // A pre-press census must also refuse an alias on its own. An
+        // empty exact-match list does not prove that no sibling is open.
+        if (requireUnambiguousCensus || !matches.isEmpty),
+           hasEditorTitleAlias(candidates, trackName: trackName) {
+            return .failure(.malformedAttribute)
         }
         return .success(matches)
     }

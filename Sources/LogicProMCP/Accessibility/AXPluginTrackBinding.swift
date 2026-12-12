@@ -150,7 +150,7 @@ enum AXPluginTrackBinding {
     static func isStable(_ original: Binding, runtime: AXLogicProElements.Runtime) -> Bool {
         guard let fresh = resolve(track: original.trackIndex, mixer: original.mixer, runtime: runtime),
               fresh.trackName.utf8.elementsEqual(original.trackName.utf8),
-              fresh.ambiguousEditorTitle == original.ambiguousEditorTitle,
+              !original.ambiguousEditorTitle, !fresh.ambiguousEditorTitle,
               CFEqual(fresh.window, original.window),
               CFEqual(fresh.header, original.header), CFEqual(fresh.strip, original.strip) else { return false }
         return true

@@ -2522,6 +2522,101 @@ func testIssue862OtherStripCannotSupplyAnIndistinguishableEditor(
     #expect(cannotCompleteWasUnreadable)
 }
 
+@Test(arguments: [false, true])
+func testIssue862DuplicateInsertRejectsEquivalentEditorTitles(_ alreadyVisible: Bool) async throws {
+    let fixture = LiveFixture(
+        trackDisplayName: " Bass ", pluginWindowPresent: false, openWindowOnSlotPress: true,
+        pluginSlotNamesByTrack: [0: [0: "Compressor", 6: "Compressor"]]
+    )
+    let b = fixture.builder
+    let sibling = matchingCompressorEditorWindow(fixture: fixture, baseID: 8_640, trackName: " Bass ")
+    if alreadyVisible {
+        let existing = matchingCompressorEditorWindow(fixture: fixture, baseID: 8_660, trackName: "Bass")
+        b.setAttribute(fixture.app, kAXWindowsAttribute as String, [b.element(1001), existing.window])
+    } else {
+        // The slot press brings back a sibling with the exact title, while
+        // the requested editor lost its padding. Neither is safe to actuate.
+        b.setAttribute(b.element(1004), kAXTitleAttribute as String, "Bass")
+        fixture.windowsAddedOnSlotPress.value = [sibling.window]
+    }
+    let result = await runLive(fixture: fixture, params: thresholdParams())
+    #expect(result["state"] as? String == "C")
+    #expect(fixture.targetOpenControlPressCount.value == (alreadyVisible ? 0 : 1))
+    #expect(fixture.currentSliderValue == 51)
+    #expect(b.attributeValue(sibling.slider, kAXValueAttribute as String) as? Double == 51)
+    #expect(!fixture.axActions.value.contains { $0.element == b.elementID(sibling.slider) })
+    #expect(fixture.sliderWriteCount.value == 0)
+    #expect(!(try #require(result["write_attempted"] as? Bool)))
+}
+
+@Test func testIssue862AmbiguousStripCannotAuthorizePostInsertCleanup() throws {
+    let fixture = LiveFixture(track: 11, trackDisplayName: "Bass", pluginWindowPresent: false)
+    let b = fixture.builder
+    b.setAttribute(b.element(1103), kAXDescriptionAttribute as String, "1개의 ‘ Bass ’ 트랙")
+    b.setAttribute(b.element(150_003), kAXValueAttribute as String, " Bass ")
+    let target = try #require(AXPluginTrackBinding.resolve(
+        track: 11, mixer: b.element(1003), runtime: fixture.runtime
+    ))
+    #expect(target.ambiguousEditorTitle)
+    let baseline = try #require(AccessibilityChannel.insertEditorWindowBaseline(runtime: fixture.runtime))
+    b.setAttribute(fixture.app, kAXWindowsAttribute as String, [b.element(1001), b.element(1004)])
+    let result = AccessibilityChannel.closeEditorsOpenedByInsert(
+        since: baseline, pluginID: "logic.stock.effect.compressor", trackName: target.trackName,
+        observedPluginName: "Compressor",
+        targetIsCurrent: { AXPluginTrackBinding.isStable(target, runtime: fixture.runtime) },
+        runtime: fixture.runtime
+    )
+    #expect(fixture.pluginCloseControlPressCount.value == 0)
+    #expect(!(try #require(result["post_insert_editor_cleanup_observed"] as? Bool)))
+}
+
+@Test(arguments: [1, 3])
+func testIssue862EQStopsOnRetitledEditor(_ changeAt: Int) async throws {
+    let reads = MutableBox(0)
+    let fixture = LiveFixture(
+        thresholdDescription: "Peak 1 Frequency", pluginSlotName: "Channel EQ", beforeValue: 0,
+        sliderWriteBehavior: .oneStepTowardRequest,
+        onSliderDisplayAfterWrite: { b, _ in
+            reads.value += 1
+            if reads.value == changeAt {
+                b.setAttribute(b.element(1004), kAXTitleAttribute as String, "Other track")
+            }
+        }
+    )
+    let result = await AccessibilityChannel.defaultSetEQBandVerified(
+        params: namedEQBandParams(), runtime: fixture.runtime, frontDocumentPath: { expectedPath },
+        pluginPopupMenuCleaner: { _ in .noPopupObserved }
+    )
+    let object = try #require(sharedJSONObject(result.message))
+    #expect(object["state"] as? String == "C")
+    #expect(fixture.sliderWriteCount.value == changeAt)
+    #expect(fixture.currentSliderValue == Double(changeAt))
+    #expect(try #require(object["write_attempted"] as? Bool))
+    #expect(!(try #require(object["safe_to_retry"] as? Bool)))
+}
+
+@Test(arguments: [false, true])
+func testIssue862CheckboxRequiresItsEditorBeforePressAndAfterReadback(_ afterPress: Bool) async throws {
+    let changed = MutableBox(false)
+    let fixture = LiveFixture(
+        onAttributeRead: { b, element, attribute in
+            guard CFEqual(element, b.element(100_908)), attribute == kAXValueAttribute as String,
+                  let value = b.attributeValue(element, attribute) as? NSNumber,
+                  value.boolValue == afterPress else { return }
+            changed.value = true
+            b.setAttribute(b.element(1004), kAXTitleAttribute as String, "Other track")
+        },
+        controlsViewRowLabel: "Limiter On", controlsCheckboxBefore: false,
+        controlsViewInitiallySelected: true
+    )
+    let result = await runLive(fixture: fixture, params: controlsBooleanParams())
+    #expect(changed.value)
+    #expect(result["state"] as? String == "C")
+    #expect(fixture.controlsCheckboxPressCount.value == (afterPress ? 1 : 0))
+    let attempted = try #require(result["write_attempted"] as? Bool)
+    if afterPress { #expect(attempted) } else { #expect(!attempted) }
+}
+
 @Test func testDuplicatePluginWithTwoEditorsAfterOnePressRefuses() async throws {
     let fixture = LiveFixture(
         beforeValue: 51,
