@@ -541,6 +541,40 @@ func testHealthResponseMCUDisconnected() async {
     #expect(display.upperRow.hasPrefix("Vocals"))
 }
 
+@Test(arguments: ["self", "inherited", "unavailable"], [true, false])
+func test1655HealthSerializesMeasuredPermissions(_ context: String, granted: Bool) async throws {
+    let path = "/opt/homebrew/Cellar/logic-pro-mcp/private-sentinel/bin/LogicProMCP"
+    let principal = TCCResponsibility.principal(
+        selfPID: 42, responsiblePID: { pid in context == "unavailable" ? nil : (context == "self" ? pid : 43) },
+        pathForPID: { _ in path })
+    let response = await SystemDispatcher.handle(
+        command: "health", params: [:], router: ChannelRouter(), cache: StateCache(),
+        healthPermissions: {
+            var snapshot = PermissionChecker.PermissionStatus(
+                accessibility: !granted, automationLogicPro: !granted, postEventAccess: granted)
+            snapshot.principal = principal
+            return snapshot
+        },
+        logicHealthObservation: { qualificationHealthObservation() }, projectChooserVisible: { false })
+    let text = toolText(response)
+    let body = try #require(try sharedParseJSON(text) as? [String: Any])
+    let permissions = try #require(body["permissions"] as? [String: Any])
+    let postEvent = try #require(permissions["post_event_access"] as? Bool)
+    if granted { #expect(postEvent) } else { #expect(!postEvent) }
+    #expect(!text.contains("private-sentinel"))
+    if context == "unavailable" {
+        #expect(permissions["tcc_principal"] == nil)
+        #expect(permissions["tcc_principal_is_self"] == nil)
+        #expect(permissions["tcc_principal_summary"] == nil)
+    } else {
+        let measured = try #require(principal)
+        let isSelf = try #require(permissions["tcc_principal_is_self"] as? Bool)
+        if context == "self" { #expect(isSelf) } else { #expect(!isSelf) }
+        #expect(permissions["tcc_principal"] as? String == measured.displayName)
+        #expect(permissions["tcc_principal_summary"] as? String == measured.summaryLine)
+    }
+}
+
 @Test(processInspectionUnavailableInSandbox)
 func testHealthResponseFullSchema() async throws {
     let cache = StateCache()

@@ -238,6 +238,57 @@ func test1655InventoryDeduplicatesHomebrewLinksAndKeepsStaleInstall(prefix: Stri
     #expect(after.evidence["stale"] == "true")
 }
 
+@Test(arguments: ["replace", "indeterminate", "retargetDuringScan"])
+func test1655InventoryDoesNotExemptAReplacement(_ change: String) throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+    try fm.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: root) }
+    let installed = root.appendingPathComponent("installed")
+    let replacement = root.appendingPathComponent("replacement")
+    let alias = root.appendingPathComponent("bin")
+    try Data("old".utf8).write(to: installed)
+    try Data("new".utf8).write(to: replacement)
+    try fm.createSymbolicLink(at: alias, withDestinationURL: installed)
+
+    let bin = "/opt/homebrew/bin/LogicProMCP"
+    let other = "/usr/local/bin/LogicProMCP"
+    let identity = SetupDoctor.Runtime.production.executableIdentity
+    var changed = false
+    var runtime = doctorV3Runtime(
+        resolvedExecutablePath: installed.path, registration: .notRegistered,
+        regular: { $0 == bin || $0 == other },
+        commandHandler: { tool, arguments in
+            guard tool == "/usr/bin/strings" else { return nil }
+            if change == "retargetDuringScan", arguments.last == bin, !changed {
+                do {
+                    try fm.removeItem(at: alias)
+                    try fm.createSymbolicLink(at: alias, withDestinationURL: replacement)
+                    changed = true
+                } catch {
+                    Issue.record(error)
+                }
+            }
+            let version = change == "replace" ? "0.0.1" : ServerConfig.serverVersion
+            let output = change == "indeterminate" ? "" : "LOGIC_PRO_MCP_VERSION=\(version)\n"
+            return .init(exitCode: 0, stdout: output, stderr: "")
+        }
+    )
+    runtime.runningExecutableIdentity = identity(installed.path)
+    runtime.executableIdentity = { path in
+        identity(path == bin ? alias.path : path == other ? installed.path : path)
+    }
+    if change != "retargetDuringScan" {
+        try fm.removeItem(at: installed)
+        try fm.moveItem(at: replacement, to: installed)
+    }
+    let check = try doctorV3Check(doctorV3Report(runtime), "install.binary_inventory")
+    if change == "retargetDuringScan" { #expect(changed) }
+    #expect(check.status == .warn)
+    if change == "replace" { #expect(check.evidence["stale"] == "true") }
+    else { #expect(check.evidence["indeterminate"] != nil) }
+}
+
 @Test func testDoctorV3BareRegisteredCommandResolvesCanonicalPath() throws {
     let report = doctorV3Report(doctorV3Runtime(registration: .registered(command: "LogicProMCP")))
     let check = try doctorV3Check(report, "mcp.registration_target")

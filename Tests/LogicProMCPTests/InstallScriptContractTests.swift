@@ -408,7 +408,23 @@ import Testing
     let registration = try #require(formula.split(separator: "\n").first { $0.contains("mcp add --scope user logic-pro") })
     #expect(formula.contains("logic_system permissions"))
     #expect(formula.contains("only the server launched from this terminal"))
-    #expect(registration.hasSuffix("mcp add --scope user logic-pro -e LOGIC_PRO_MCP_SHARE_DIR=\"#{opt_pkgshare}\" -- \"#{opt_bin}/LogicProMCP\""))
+    // Parse the displayed arguments without executing the command. Use paths with
+    // spaces so a missing quote cannot be hidden by the interpolation placeholders.
+    let command = registration.replacingOccurrences(of: "#{opt_pkgshare}", with: "Package Share")
+        .replacingOccurrences(of: "#{opt_bin}", with: "Package Bin")
+    let parsed = try runProcess(
+        executable: "/usr/bin/python3",
+        arguments: ["-c", "import json, shlex, sys; print(json.dumps(shlex.split(sys.argv[1])))", command],
+        currentDirectoryURL: installScriptContractRepositoryRootURL())
+    #expect(parsed.exitCode == 0)
+    let arguments = try JSONDecoder().decode([String].self, from: Data(parsed.stdout.utf8))
+    let installer = try scriptContents("Scripts/install.sh")
+    let add = try #require(installer.split(separator: "\n").first { $0.contains(" mcp add --scope user ") })
+    let launcher = try #require(add.split(whereSeparator: \.isWhitespace).dropFirst().first)
+    #expect(arguments == [
+        String(launcher), "mcp", "add", "--scope", "user", "logic-pro", "-e",
+        "LOGIC_PRO_MCP_SHARE_DIR=Package Share", "--", "Package Bin/LogicProMCP",
+    ])
     #expect(formula.contains("\"#{opt_bin}/LogicProMCP\" --check-permissions"))
     #expect(formula.contains("open \"#{opt_pkgshare}/SETUP.md\""))
 }

@@ -32,20 +32,21 @@ extension SetupDoctor {
         var stale = false
         var indeterminateStaleRisk = false
         var indeterminate: [String] = []
-        for path in candidates {
+        for (path, identity) in candidates {
             let arch = runtime.runCommand("/usr/bin/lipo", ["-archs", path]).output?.stdout
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            let isRunningExecutable = runtime.executableIdentity(path) == runningIdentity
-            switch staticVersionForPath(path) {
+            let version = staticVersionForPath(path)
+            let stable = identity != nil && identity == runtime.executableIdentity(path)
+            switch stable ? version : .indeterminate([]) {
             case let .version(version):
                 rendered.append("\(path):\(arch?.isEmpty == false ? arch! : "unknown"):\(version)")
-                if !isRunningExecutable, version != runningVersion {
+                if version != runningVersion {
                     stale = true
                 }
             case let .indeterminate(versions):
                 rendered.append("\(path):\(arch?.isEmpty == false ? arch! : "unknown"):indeterminate")
                 indeterminate.append(versions.isEmpty ? path : "\(path)(\(versions.joined(separator: ",")))")
-                if !isRunningExecutable {
+                if !stable || identity != runningIdentity {
                     indeterminateStaleRisk = true
                 }
             }
@@ -228,7 +229,7 @@ extension SetupDoctor {
         executablePath: String?,
         runtime: Runtime,
         claudeRegistration: ClaudeRegistration
-    ) -> [String] {
+    ) -> [(path: String, identity: String?)] {
         var paths = ["/opt/homebrew/bin/LogicProMCP", "/usr/local/bin/LogicProMCP"]
         if case let .registered(command, _) = claudeRegistration, command.hasPrefix("/") {
             paths.append(command)
@@ -236,9 +237,10 @@ extension SetupDoctor {
         var seen: Set<String> = []
         return paths.compactMap { path in
             let clean = standardized(path)
-            guard runtime.isRegularFile(clean),
-                  seen.insert(runtime.executableIdentity(clean)).inserted else { return nil }
-            return clean
+            guard runtime.isRegularFile(clean) else { return nil }
+            let identity = runtime.executableIdentity(clean)
+            if let identity, !seen.insert(identity).inserted { return nil }
+            return (clean, identity)
         }
     }
 

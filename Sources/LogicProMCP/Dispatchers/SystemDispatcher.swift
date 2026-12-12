@@ -449,6 +449,7 @@ struct SystemDispatcher: OperationTraceDispatching {
         mutationGate: LogicMutationGate? = nil,
         sagaAfterJournalBegin: (@Sendable () async -> Void)? = nil,
         sagaRefreshAfterWrite: (@Sendable () async -> Void)? = nil,
+        healthPermissions: @Sendable () -> PermissionChecker.PermissionStatus = { PermissionChecker.check() },
         logicHealthObservation: @Sendable () -> LogicHealthObservation = {
             productionLogicHealthObservation()
         },
@@ -586,7 +587,7 @@ struct SystemDispatcher: OperationTraceDispatching {
                 )
             }
             let snap = await cache.snapshot()
-            let permissions = PermissionChecker.check()
+            let permissions = healthPermissions()
             let process = ProcessUtils.currentProcessMetrics()
             // Single source of truth shared with `project.is_running` so the
             // two signals can never disagree. AppleScript availability is
