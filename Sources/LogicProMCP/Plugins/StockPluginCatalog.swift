@@ -1724,12 +1724,13 @@ enum StockPluginCatalog {
             provenance: .observed(
                 method: "controls_view_ax_row_observation",
                 observedAt: "2026-12-12T07:42:34Z",
-                logicVersion: "13.0 (7801)",
+                logicVersion: nil,
                 locale: "ko-KR",
                 evidence: [
                     "parameter_readback",
                     "Platinum Digital, mono Compressor, Output Mix section, Mix row with two AXSliders",
                     "No Mix actuation or raw-to-percent conversion established",
+                    "PR #1764 records the observed host build and repeated reads in Korean and English",
                 ]
             )
         ),
