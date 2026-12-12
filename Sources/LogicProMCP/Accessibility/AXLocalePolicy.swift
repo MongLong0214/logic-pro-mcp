@@ -1065,9 +1065,10 @@ enum AXLocalePolicy {
     /// #519: File > Bounce.
     static let bounceMenuItem = LabelSet(
         canonical: "Bounce",
-        variants: ["바운스", "バウンス", "Bouncen", "Renderizar", "并轨", "併軌"],
+        variants: ["바운스", "バウンス", "Bouncen", "Renderizar", "并轨", "併軌", "Esegui il bounce"],
         rationale: "File menu entry that opens the Bounce dialog; menu-only in the AppleScript bounce path. Japanese added 2026-09-07 by aligning the en-US and ja-JP navigation-free censuses of 2026-09-05 (#795): 1005 of 1031 rows align as matching blocks, and this label's element was read at File > Bounce. German read 2026-09-12 by aligning the en-US and de-DE navigation-free censuses of that day (#876): 1986 aligned pairs with 13 base and 2 target rows unplaced, and this label's string was read off a de-DE element whose AX role its own name requires."
-            + " Extended on 2026-09-16 to every locale Logic ships by reading the row Apple keys this control, keyed `StrToolbItemName` in Apple's own namespace; the strings this label already carried are each one of that row's own values, so nothing measured was dropped and nothing was typed. Checked offline by Scripts/check-labelsets-are-derived.py.",
+            + " Extended on 2026-09-16 to every locale Logic ships by reading the row Apple keys this control, keyed `StrToolbItemName` in Apple's own namespace; the strings this label already carried are each one of that row's own values, so nothing measured was dropped and nothing was typed. Checked offline by Scripts/check-labelsets-are-derived.py."
+            + " The Italian File submenu also uses Esegui il bounce, measured on the menu item itself.",
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/StrToolbItemName%7C%7C%7CBounce#value"
     )
 

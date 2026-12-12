@@ -9,16 +9,16 @@
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 168, "superseded": 12, "unknown_version": 0, "unverified": 0, "derived": 90, "unmeasured": 2, "retired": 1, "not_measured_on_current": 104},
-  "ko-KR": {"current": 176, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 87, "unmeasured": 2, "retired": 1, "not_measured_on_current": 96},
-  "ja-JP": {"current": 163, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 103, "unmeasured": 4, "retired": 1, "not_measured_on_current": 109},
-  "de-DE": {"current": 157, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 108, "unmeasured": 4, "retired": 1, "not_measured_on_current": 115},
-  "es-ES": {"current": 161, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 104, "unmeasured": 5, "retired": 1, "not_measured_on_current": 111},
-  "fr-FR": {"current": 155, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 111, "unmeasured": 5, "retired": 1, "not_measured_on_current": 117},
-  "it-IT": {"current": 150, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 109, "unmeasured": 12, "retired": 1, "not_measured_on_current": 122},
-  "pt-BR": {"current": 129, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 131, "unmeasured": 12, "retired": 1, "not_measured_on_current": 143},
-  "zh-CN": {"current": 166, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 98, "unmeasured": 6, "retired": 1, "not_measured_on_current": 106},
-  "zh-TW": {"current": 150, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 104, "unmeasured": 16, "retired": 1, "not_measured_on_current": 122}
+  "en-US": {"current": 168, "superseded": 12, "unknown_version": 0, "unverified": 0, "derived": 91, "unmeasured": 1, "retired": 1, "not_measured_on_current": 104},
+  "ko-KR": {"current": 176, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 88, "unmeasured": 1, "retired": 1, "not_measured_on_current": 96},
+  "ja-JP": {"current": 163, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 104, "unmeasured": 3, "retired": 1, "not_measured_on_current": 109},
+  "de-DE": {"current": 157, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 109, "unmeasured": 3, "retired": 1, "not_measured_on_current": 115},
+  "es-ES": {"current": 161, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 105, "unmeasured": 4, "retired": 1, "not_measured_on_current": 111},
+  "fr-FR": {"current": 155, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 112, "unmeasured": 4, "retired": 1, "not_measured_on_current": 117},
+  "it-IT": {"current": 151, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 109, "unmeasured": 11, "retired": 1, "not_measured_on_current": 121},
+  "pt-BR": {"current": 129, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 132, "unmeasured": 11, "retired": 1, "not_measured_on_current": 143},
+  "zh-CN": {"current": 166, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 99, "unmeasured": 5, "retired": 1, "not_measured_on_current": 106},
+  "zh-TW": {"current": 150, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 105, "unmeasured": 15, "retired": 1, "not_measured_on_current": 122}
  },
  "labels": {
   "allMIDITracksAsMIDIFileMenuItem": {
@@ -426,7 +426,7 @@
   },
   "bounceMenuItem": {
    "canonical": "Bounce",
-   "variants": ["바운스", "バウンス", "Bouncen", "Renderizar", "并轨", "併軌"],
+   "variants": ["바운스", "バウンス", "Bouncen", "Renderizar", "并轨", "併軌", "Esegui il bounce"],
    "rationale": "File menu entry that opens the Bounce dialog; menu-only in the AppleScript bounce path. Japanese added 2026-09-07 by aligning the en-US and ja-JP navigation-free censuses of 2026-09-05 (#795): 1005 of 1031 rows align as matching blocks, and this label's element was read at File > Bounce. German read 2026-09-12 by aligning the en-US and de-DE navigation-free censuses of that day (#876): 1986 aligned pairs with 13 base and 2 target rows unplaced, and this label's string was read off a de-DE element whose AX role its own name requires.",
    "provenance": {
     "바운스": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ko-KR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "바운스", "record": "2026-12-12-ko-KR-arrange-menus-census", "record_sha256": "b46960ad44f70ba4da3bb05087cb1ded848a3c61b14cd5fde2119645c2a7d58c", "role": "AXMenuItem"},
@@ -434,19 +434,19 @@
     "Bouncen": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "de-DE", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Bouncen", "record": "2026-12-12-de-DE-arrange-menus-census", "record_sha256": "fd6a217a5f1213212d5a22e260a19d94104ce880abbaf56e36250d0641fc5150", "role": "AXMenuItem"},
     "Renderizar": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "pt-BR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Renderizar", "record": "2026-12-12-pt-BR-arrange-menus-census", "record_sha256": "93c43e43cf2d7fd05cdb5fbcd00fe2631eb173d5ca26fdb9fa8fa50560f42104", "role": "AXMenuItem"},
     "并轨": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-CN", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "并轨", "record": "2026-12-12-zh-CN-arrange-menus-census", "record_sha256": "742935468162c6a410e407ae202462c9dc8a8361376de08e3d3441964e992016", "role": "AXMenuItem"},
-    "併軌": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-TW", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "併軌", "record": "2026-12-12-zh-TW-arrange-menus-census", "record_sha256": "8f680612c9b9a05e55a10a34e3b810c774be0bfc70911f11b51f71e288bb4706", "role": "AXMenuItem"}
+    "併軌": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-TW", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "併軌", "record": "2026-12-12-zh-TW-arrange-menus-census", "record_sha256": "8f680612c9b9a05e55a10a34e3b810c774be0bfc70911f11b51f71e288bb4706", "role": "AXMenuItem"},
+    "Esegui il bounce": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "it-IT", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Esegui il bounce", "record": "2026-12-12-it-IT-arrange-menus-census", "record_sha256": "f0e75fafd905ca4f2eecd1200c5cbac11944631b78693d990f8dd88852401c6d", "role": "AXMenuItem"}
    },
    "roles": ["AXMenuItem"],
    "match": "exact",
-   "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "measured", "es-ES": "measured", "fr-FR": "measured", "it-IT": "derived", "pt-BR": "measured", "zh-CN": "measured", "zh-TW": "measured"},
+   "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "measured", "es-ES": "measured", "fr-FR": "measured", "it-IT": "measured", "pt-BR": "measured", "zh-CN": "measured", "zh-TW": "measured"},
    "coverage_records": {"en-US": "2026-12-12-en-US-arrange-menus-census", "es-ES": "2026-12-12-es-ES-arrange-menus-census", "fr-FR": "2026-12-12-fr-FR-arrange-menus-census"},
    "coverage_roles": {"en-US": "AXMenuItem", "es-ES": "AXMenuItem", "fr-FR": "AXMenuItem"},
    "coverage_attributes": {"en-US": "title", "es-ES": "title", "fr-FR": "title"},
    "coverage_logic_version": {"en-US": "13.0", "es-ES": "13.0", "fr-FR": "13.0"},
    "coverage_logic_build": {"en-US": "7801", "es-ES": "7801", "fr-FR": "7801"},
    "coverage_record_sha256": {"en-US": "5df8e69791b699e79bd6c6579ea9cfcc9a77ccb20cee7ec772a2a4fa3ddc48df", "es-ES": "6949c632ddc6707d61297e5d5c3242813cebceca3bcde96425a4512ca93ee543", "fr-FR": "c1d0144ae2b47ddfbebae2eddd081245b62faa40057d1c1462ffcaf377df194d"},
-   "coverage_derived": {"it-IT": "strings:it:ships_up_to_case:Bounce"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
   },
   "bounceNormalizeSetting": {
    "canonical": "Normalize",
@@ -3113,7 +3113,8 @@
    "variants": ["플러그인 없음", "プラグインなし", "Kein Plug-in", "Ningún módulo", "Aucun module", "Nessun plugin", "Nenhum Plug-in", "没有插件", "沒有外掛模組"],
    "rationale": "Empties an occupied insert slot from its own plug-in menu (remove_plugin, #1618). ",
    "match": "exact",
-   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "quickhelp:en:ships_up_to_case:No Plug-in", "ko-KR": "quickhelp:ko:ships_up_to_case:플러그인 없음", "ja-JP": "quickhelp:ja:ships_up_to_case:プラグインなし", "de-DE": "quickhelp:de:ships_up_to_case:Kein Plug-in", "es-ES": "strings:es:ships_up_to_case:Ningún módulo", "fr-FR": "strings:fr:ships_up_to_case:Aucun module", "it-IT": "strings:it:ships_up_to_case:Nessun plugin", "pt-BR": "strings:pt:ships_up_to_case:Nenhum Plug-in", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:没有插件", "zh-TW": "strings:zh_TW:ships_up_to_case:沒有外掛模組"}
   },
   "pluginSlotOpenControl": {
    "canonical": "open",

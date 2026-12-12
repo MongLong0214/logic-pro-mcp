@@ -21,7 +21,7 @@ BOUNCE_BIT_DEPTH_POPUP: Final[tuple[str, ...]] = ('bit depth:', 'bit-tiefe:', 'p
 BOUNCE_CONFIRM_BUTTONS: Final[tuple[str, ...]] = ('aceptar', 'ok', '好', '확인',)
 
 #: bounceMenuItem
-BOUNCE_DIALOG_KEYWORDS: Final[tuple[str, ...]] = ('bounce', 'bouncen', 'renderizar', 'バウンス', '併軌', '并轨', '바운스',)
+BOUNCE_DIALOG_KEYWORDS: Final[tuple[str, ...]] = ('bounce', 'bouncen', 'esegui il bounce', 'renderizar', 'バウンス', '併軌', '并轨', '바운스',)
 
 #: bounceFileTypeAiff
 BOUNCE_FILE_TYPE_AIFF: Final[tuple[str, ...]] = ('aiff',)
@@ -54,4 +54,4 @@ FILE_MENU_BAR_ITEM: Final[tuple[str, ...]] = ('ablage', 'archivo', 'arquivo', 'f
 SAVE_PANEL_CANCEL_BUTTONS: Final[tuple[str, ...]] = ('abbrechen', 'annuler', 'annulla', 'cancel', 'cancelar', 'キャンセル', '取消', '취소',)
 
 #: bounceMenuItem
-SAVE_PANEL_CONFIRM_BUTTONS: Final[tuple[str, ...]] = ('bounce', 'bouncen', 'renderizar', 'バウンス', '併軌', '并轨', '바운스',)
+SAVE_PANEL_CONFIRM_BUTTONS: Final[tuple[str, ...]] = ('bounce', 'bouncen', 'esegui il bounce', 'renderizar', 'バウンス', '併軌', '并轨', '바운스',)

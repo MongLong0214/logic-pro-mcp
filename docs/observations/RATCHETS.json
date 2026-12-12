@@ -12,9 +12,11 @@
         "automationModeTrim",
         "automationModeWrite",
         "beatsDisplayModeItem",
+        "bounceFileTypeCaf",
         "bounceNormalizeSetting",
         "bounceOfflineSetting",
         "bounceRealtimeSetting",
+        "bounceUncompressedDestination",
         "busOutputLabelPrefix",
         "controlSurfaceAddButton",
         "controlSurfaceInputPortLabel",
@@ -125,20 +127,18 @@
         "automationModeTouch",
         "automationModeWrite",
         "beatsDisplayModeItem",
+        "bounceFileTypeCaf",
         "bounceNormalizeSetting",
         "bounceOfflineSetting",
         "bounceRealtimeSetting",
+        "bounceUncompressedDestination",
         "busOutputLabelPrefix",
-        "cancelButton",
         "controlSurfaceAddButton",
         "controlSurfaceInputPortLabel",
         "controlSurfaceInstallMenuItem",
         "controlSurfaceInstallWindowTitle",
         "controlSurfaceModelLabel",
-        "controlSurfaceNewMenuButton",
         "controlSurfaceOutputPortLabel",
-        "controlSurfaceSetupWindowTitle",
-        "createButton",
         "createTrackStackMenuItem",
         "cycleRangeEnd",
         "cycleRangeStart",
@@ -159,7 +159,6 @@
         "eventPositionAsTimeMenuItem",
         "flattenStackMenuItem",
         "folderStackRadio",
-        "goToPositionDialogTitle",
         "keyCommandsControlSurfaceColumnTitle",
         "keyCommandsWindowTitle",
         "learnByKeyLabelCheckbox",
@@ -168,26 +167,22 @@
         "markerListDeleteMenuItem",
         "menuActionNameFragment",
         "metronomeClickKeyCommandName",
-        "midiImportCommitButton",
         "midiImportDeclineTempoButton",
-        "midiImportPanelTitle",
         "mixerAppendTracksForSelectedStrips",
         "mixerCreateAuxiliaryChannelStrip",
         "mixerMenuHideDirection",
         "mixerMenuShowDirection",
         "mixerScrollToMenuItem",
         "mixerScrollToOutputsMenuItem",
+        "mixerStripNameField",
         "mixerTrackStackSwitch",
         "mixerTypeFilterBus",
         "mixerTypeFilterInput",
         "mixerTypeFilterInstrument",
         "mixerTypeFilterMasterVCA",
         "mixerTypeFilterOutput",
-        "newTrackSheetDescription",
         "noInputMenuLabel",
         "noOutputLabel",
-        "okButton",
-        "oneFilePerTrackPopupValue",
         "outputPopupBusSubmenuTitle",
         "outputPopupOutputSubmenuTitle",
         "physicalOutputLabelPrefix",
@@ -208,18 +203,12 @@
         "recordArmKeyCommandName",
         "regionBarsSentence",
         "regionHelpKeyword",
-        "regionKindDrummer",
-        "saveConfirmationButton",
-        "savePanelPackageRadio",
-        "savePanelWindowTitle",
         "sendLevelKnobHelpKeyword",
         "setLocatorsMenuItem",
         "settingPopupValue",
         "showLibraryMenuItem",
         "showMixerMenuItem",
         "sliderSendHint",
-        "stemExportCommitButton",
-        "stemExportDismissButton",
         "stemExportProgressWindowTitle",
         "stepInputKeyboardWindowTitle",
         "stereoOutputLabel",
@@ -229,10 +218,8 @@
         "trackHiddenViewControl",
         "trackHideControl",
         "trackTypeBus",
-        "trackTypeDrummer",
         "trackTypeGMDevice",
         "transportAutopunchControl",
-        "transportForwardControl",
         "transportRecordArmExclusion",
         "transportRewindControl",
         "unassignedInputSlotLabel",
@@ -248,9 +235,11 @@
         "automationModeTrim",
         "automationModeWrite",
         "beatsDisplayModeItem",
+        "bounceFileTypeCaf",
         "bounceNormalizeSetting",
         "bounceOfflineSetting",
         "bounceRealtimeSetting",
+        "bounceUncompressedDestination",
         "busOutputLabelPrefix",
         "controlSurfaceAddButton",
         "controlSurfaceInputPortLabel",
@@ -359,9 +348,11 @@
         "automationModeTouch",
         "automationModeTrim",
         "automationModeWrite",
+        "bounceFileTypeCaf",
         "bounceNormalizeSetting",
         "bounceOfflineSetting",
         "bounceRealtimeSetting",
+        "bounceUncompressedDestination",
         "busOutputLabelPrefix",
         "controlSurfaceAddButton",
         "controlSurfaceInputPortLabel",
@@ -414,7 +405,6 @@
         "mixerTypeFilterOutput",
         "noInputMenuLabel",
         "noOutputLabel",
-        "nonInsertButtonText",
         "outputPopupBusSubmenuTitle",
         "outputPopupOutputSubmenuTitle",
         "physicalOutputLabelPrefix",
@@ -477,10 +467,14 @@
         "automationModeTrim",
         "automationModeWrite",
         "beatsDisplayModeItem",
-        "bounceMenuItem",
+        "bounceAddToProjectSetting",
+        "bounceFileTypeCaf",
+        "bounceFileTypeWave",
         "bounceNormalizeSetting",
         "bounceOfflineSetting",
         "bounceRealtimeSetting",
+        "bounceSampleRateLabel",
+        "bounceUncompressedDestination",
         "busOutputLabelPrefix",
         "controlSurfaceAddButton",
         "controlSurfaceInputPortLabel",
@@ -536,7 +530,6 @@
         "mixerTypeFilterOutput",
         "noInputMenuLabel",
         "noOutputLabel",
-        "nonInsertButtonText",
         "outputPopupBusSubmenuTitle",
         "outputPopupOutputSubmenuTitle",
         "outputSlotHelpKeyword",
@@ -595,9 +588,11 @@
         "automationModeTrim",
         "automationModeWrite",
         "beatsDisplayModeItem",
+        "bounceFileTypeCaf",
         "bounceNormalizeSetting",
         "bounceOfflineSetting",
         "bounceRealtimeSetting",
+        "bounceUncompressedDestination",
         "busOutputLabelPrefix",
         "controlSurfaceAddButton",
         "controlSurfaceInputPortLabel",
@@ -704,9 +699,11 @@
         "automationModeTouch",
         "automationModeTrim",
         "automationModeWrite",
+        "bounceFileTypeCaf",
         "bounceNormalizeSetting",
         "bounceOfflineSetting",
         "bounceRealtimeSetting",
+        "bounceUncompressedDestination",
         "controlSurfaceAddButton",
         "controlSurfaceInputPortLabel",
         "controlSurfaceInstallMenuItem",
@@ -733,7 +730,6 @@
         "eventPositionAsTimeMenuItem",
         "flattenStackMenuItem",
         "folderStackRadio",
-        "hideAllPluginWindowsMenuItem",
         "keyCommandsControlSurfaceColumnTitle",
         "keyCommandsWindowTitle",
         "learnByKeyLabelCheckbox",
@@ -745,6 +741,7 @@
         "midiImportDeclineTempoButton",
         "mixerAppendTracksForSelectedStrips",
         "mixerCreateAuxiliaryChannelStrip",
+        "mixerMenuHideDirection",
         "mixerMenuShowDirection",
         "mixerScrollToMenuItem",
         "mixerScrollToOutputsMenuItem",
@@ -765,17 +762,19 @@
         "projectChooserEmptyProjectLabel",
         "projectChooserWindowTitle",
         "projectPickerWindow",
+        "quantizeModePopupValue",
         "recordArmKeyCommandName",
         "regionBarsSentence",
         "regionHelpKeyword",
         "regionKindAudio",
-        "regionKindDrummer",
         "sendLevelKnobHelpKeyword",
         "setLocatorsMenuItem",
+        "settingPopupValue",
         "showLibraryMenuItem",
-        "showStepInputKeyboardMenuItem",
+        "showMixerMenuItem",
         "sliderSendHint",
         "stemExportProgressWindowTitle",
+        "stepInputKeyboardWindowTitle",
         "stereoOutputLabel",
         "summingStackRadio",
         "systemOverloadAlertText",
@@ -799,9 +798,11 @@
         "automationModeTrim",
         "automationModeWrite",
         "beatsDisplayModeItem",
+        "bounceFileTypeCaf",
         "bounceNormalizeSetting",
         "bounceOfflineSetting",
         "bounceRealtimeSetting",
+        "bounceUncompressedDestination",
         "busOutputLabelPrefix",
         "controlSurfaceAddButton",
         "controlSurfaceInputPortLabel",
@@ -941,9 +942,11 @@
         "automationModeTrim",
         "automationModeWrite",
         "beatsDisplayModeItem",
+        "bounceFileTypeCaf",
         "bounceNormalizeSetting",
         "bounceOfflineSetting",
         "bounceRealtimeSetting",
+        "bounceUncompressedDestination",
         "controlSurfaceAddButton",
         "controlSurfaceInputPortLabel",
         "controlSurfaceInstallMenuItem",
@@ -1046,9 +1049,11 @@
         "automationModeTouch",
         "automationModeTrim",
         "automationModeWrite",
+        "bounceFileTypeCaf",
         "bounceNormalizeSetting",
         "bounceOfflineSetting",
         "bounceRealtimeSetting",
+        "bounceUncompressedDestination",
         "cancelButton",
         "controlBarMixerToggle",
         "controlSurfaceAddButton",
@@ -1173,12 +1178,10 @@
       "controlSurfaceInstallMenuItem→安裝⋯",
       "controlSurfaceInstallMenuItem→설치…",
       "controlSurfaceInstallWindowTitle→설치",
-      "hideAllPluginWindowsMenuItem→모든 플러그인 윈도우",
       "pluginMenuAudioUnits→音频单元",
       "projectChooserCommitButton→선택",
       "projectChooserEmptyProjectLabel→비어 있는 프로젝트",
       "projectChooserWindowTitle→프로젝트 선택",
-      "showStepInputKeyboardMenuItem→스텝 입력 키보드",
       "stemExportProgressWindowTitle→Logic Pro"
     ],
     "manual_reverify": [
@@ -1790,8 +1793,6 @@
       "de-DE→system.accessibility",
       "de-DE→system.bundle",
       "de-DE→system.preferences",
-      "en-US→arrange.locators",
-      "en-US→arrange.track_creation",
       "en-US→editor.audio_track",
       "en-US→editor.piano_roll",
       "en-US→editor.step",
@@ -1836,6 +1837,7 @@
       "ja-JP→system.accessibility",
       "ja-JP→system.bundle",
       "ja-JP→system.preferences",
+      "ko-KR→editor.step",
       "ko-KR→server.stdio_lifecycle",
       "pt-BR→editor.audio_track",
       "pt-BR→editor.piano_roll",
@@ -1984,72 +1986,91 @@
     "cells_not_measured_on_current_version.de-DE": {
       "date": "2026-12-12",
       "members": [
-        "pluginSlotNoPluginMenuItem"
+        "bounceFileTypeCaf",
+        "bounceUncompressedDestination"
       ],
-      "reason": "#1618: pluginSlotNoPluginMenuItem (No Plug-in) is derived from Apple's Logic.framework Localizable.strings row in every locale; remove_plugin pressed it live in ko and en (evidence in the PR) but no observation record carries a measured cell"
+      "reason": "#1695 adds the documented ten-locale campaign captures with unresolved gaps. The Italian menu opener is measured and the dialog remains unverified."
     },
     "cells_not_measured_on_current_version.en-US": {
       "date": "2026-12-12",
       "members": [
-        "pluginSlotNoPluginMenuItem"
+        "bounceFileTypeCaf",
+        "bounceUncompressedDestination",
+        "mixerStripNameField"
       ],
-      "reason": "#1618: pluginSlotNoPluginMenuItem (No Plug-in) is derived from Apple's Logic.framework Localizable.strings row in every locale; remove_plugin pressed it live in ko and en (evidence in the PR) but no observation record carries a measured cell"
+      "reason": "#1695 adds the documented ten-locale campaign captures with unresolved gaps. The Italian menu opener is measured and the dialog remains unverified."
     },
     "cells_not_measured_on_current_version.es-ES": {
       "date": "2026-12-12",
       "members": [
-        "pluginSlotNoPluginMenuItem"
+        "bounceFileTypeCaf",
+        "bounceUncompressedDestination"
       ],
-      "reason": "#1618: pluginSlotNoPluginMenuItem (No Plug-in) is derived from Apple's Logic.framework Localizable.strings row in every locale; remove_plugin pressed it live in ko and en (evidence in the PR) but no observation record carries a measured cell"
+      "reason": "#1695 adds the documented ten-locale campaign captures with unresolved gaps. The Italian menu opener is measured and the dialog remains unverified."
     },
     "cells_not_measured_on_current_version.fr-FR": {
       "date": "2026-12-12",
       "members": [
-        "pluginSlotNoPluginMenuItem"
+        "bounceFileTypeCaf",
+        "bounceUncompressedDestination"
       ],
-      "reason": "#1618: pluginSlotNoPluginMenuItem (No Plug-in) is derived from Apple's Logic.framework Localizable.strings row in every locale; remove_plugin pressed it live in ko and en (evidence in the PR) but no observation record carries a measured cell"
+      "reason": "#1695 adds the documented ten-locale campaign captures with unresolved gaps. The Italian menu opener is measured and the dialog remains unverified."
     },
     "cells_not_measured_on_current_version.it-IT": {
       "date": "2026-12-12",
       "members": [
-        "pluginSlotNoPluginMenuItem"
+        "bounceAddToProjectSetting",
+        "bounceFileTypeCaf",
+        "bounceFileTypeWave",
+        "bounceSampleRateLabel",
+        "bounceUncompressedDestination"
       ],
-      "reason": "#1618: pluginSlotNoPluginMenuItem (No Plug-in) is derived from Apple's Logic.framework Localizable.strings row in every locale; remove_plugin pressed it live in ko and en (evidence in the PR) but no observation record carries a measured cell"
+      "reason": "#1695 adds the documented ten-locale campaign captures with unresolved gaps. The Italian menu opener is measured and the dialog remains unverified."
     },
     "cells_not_measured_on_current_version.ja-JP": {
       "date": "2026-12-12",
       "members": [
-        "pluginSlotNoPluginMenuItem"
+        "bounceFileTypeCaf",
+        "bounceUncompressedDestination"
       ],
-      "reason": "#1618: pluginSlotNoPluginMenuItem (No Plug-in) is derived from Apple's Logic.framework Localizable.strings row in every locale; remove_plugin pressed it live in ko and en (evidence in the PR) but no observation record carries a measured cell"
+      "reason": "#1695 adds the documented ten-locale campaign captures with unresolved gaps. The Italian menu opener is measured and the dialog remains unverified."
     },
     "cells_not_measured_on_current_version.ko-KR": {
       "date": "2026-12-12",
       "members": [
-        "pluginSlotNoPluginMenuItem"
+        "bounceFileTypeCaf",
+        "bounceUncompressedDestination",
+        "mixerMenuHideDirection",
+        "quantizeModePopupValue",
+        "settingPopupValue",
+        "showMixerMenuItem",
+        "stepInputKeyboardWindowTitle"
       ],
-      "reason": "#1618: pluginSlotNoPluginMenuItem (No Plug-in) is derived from Apple's Logic.framework Localizable.strings row in every locale; remove_plugin pressed it live in ko and en (evidence in the PR) but no observation record carries a measured cell"
+      "reason": "#1695 adds the documented ten-locale campaign captures with unresolved gaps. The Italian menu opener is measured and the dialog remains unverified."
     },
     "cells_not_measured_on_current_version.pt-BR": {
       "date": "2026-12-12",
       "members": [
-        "pluginSlotNoPluginMenuItem"
+        "bounceFileTypeCaf",
+        "bounceUncompressedDestination"
       ],
-      "reason": "#1618: pluginSlotNoPluginMenuItem (No Plug-in) is derived from Apple's Logic.framework Localizable.strings row in every locale; remove_plugin pressed it live in ko and en (evidence in the PR) but no observation record carries a measured cell"
+      "reason": "#1695 adds the documented ten-locale campaign captures with unresolved gaps. The Italian menu opener is measured and the dialog remains unverified."
     },
     "cells_not_measured_on_current_version.zh-CN": {
       "date": "2026-12-12",
       "members": [
-        "pluginSlotNoPluginMenuItem"
+        "bounceFileTypeCaf",
+        "bounceUncompressedDestination"
       ],
-      "reason": "#1618: pluginSlotNoPluginMenuItem (No Plug-in) is derived from Apple's Logic.framework Localizable.strings row in every locale; remove_plugin pressed it live in ko and en (evidence in the PR) but no observation record carries a measured cell"
+      "reason": "#1695 adds the documented ten-locale campaign captures with unresolved gaps. The Italian menu opener is measured and the dialog remains unverified."
     },
     "cells_not_measured_on_current_version.zh-TW": {
       "date": "2026-12-12",
       "members": [
-        "pluginSlotNoPluginMenuItem"
+        "bounceFileTypeCaf",
+        "bounceUncompressedDestination"
       ],
-      "reason": "#1618: pluginSlotNoPluginMenuItem (No Plug-in) is derived from Apple's Logic.framework Localizable.strings row in every locale; remove_plugin pressed it live in ko and en (evidence in the PR) but no observation record carries a measured cell"
+      "reason": "#1695 adds the documented ten-locale campaign captures with unresolved gaps. The Italian menu opener is measured and the dialog remains unverified."
     },
     "label_readings_from_a_superseded_build": {
       "date": "2026-11-17",
@@ -2539,26 +2560,18 @@
       "reason": "#1553: admit exactly the named Logic 13.0 build 7801 / ko-KR observation (the export panel's sidebar replacing its row elements when the volume row is selected in List view) as a manual-reverification gap. Its evidence files stay in the author's cache; replay needs a live Logic 13 and a disposable project copy. No other build, locale or browser view is claimed."
     },
     "surfaces_without_records": {
-      "date": "2026-12-07",
+      "date": "2026-12-12",
       "members": [
-        "de-DE→server.stdio_lifecycle",
-        "es-ES→server.stdio_lifecycle",
-        "fr-FR→server.stdio_lifecycle",
-        "it-IT→server.stdio_lifecycle",
-        "ja-JP→server.stdio_lifecycle",
-        "ko-KR→server.stdio_lifecycle",
-        "pt-BR→server.stdio_lifecycle",
-        "zh-CN→server.stdio_lifecycle",
-        "zh-TW→server.stdio_lifecycle"
+        "ko-KR→editor.step"
       ],
-      "reason": "#1565 adds server.stdio_lifecycle, the server's own process lifetime; it is not a Logic surface and its one record is not about any locale, so every locale reads as unmeasured for it"
+      "reason": "#1695 adds the documented ten-locale campaign captures with unresolved gaps. The Italian menu opener is measured and the dialog remains unverified."
     },
     "undocumented_variants": {
       "date": "2026-12-11",
-      "reason": "#1687: the track stack labels (Create Track Stack…, Flatten Stack, the sheet's Folder/Summing Stack radios, the Mixer Track Stack switch) are derived from Apple's rows for all ten locales; live use was read on Logic 13.0 (7801) in ko-KR, en and de-DE on 2026-12-11 (German menu draws U+0020 before the ellipsis), while the locale campaign that writes measured cells has not run for them.",
       "members": [
         "createTrackStackMenuItem→Spurstapel erzeugen …"
-      ]
+      ],
+      "reason": "#1687: the track stack labels (Create Track Stack…, Flatten Stack, the sheet's Folder/Summing Stack radios, the Mixer Track Stack switch) are derived from Apple's rows for all ten locales; live use was read on Logic 13.0 (7801) in ko-KR, en and de-DE on 2026-12-11 (German menu draws U+0020 before the ellipsis), while the locale campaign that writes measured cells has not run for them."
     },
     "unmeasured_coverage.de-DE": {
       "date": "2026-09-25",
