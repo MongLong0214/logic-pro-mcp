@@ -1,9 +1,10 @@
 """Offline diagnostic playback. The binding test must also measure actual Logic output."""
+from fractions import Fraction
 from io import BytesIO
 from math import ceil
 
 import numpy as np
-from scipy.signal import fftconvolve, firwin, resample_poly
+from scipy.signal import fftconvolve, firwin
 import soundfile as sf
 
 from .exs import sample_name, verified_media
@@ -11,28 +12,48 @@ from .model import FRAMES, RATE, loop_for, number, require, select
 
 
 def _transpose(data, positions, ratio):
-    # Before advancing more than one source frame per output frame, limit
-    # the source to the new Nyquist frequency. Keep a transition band.
+    # Low-pass before decimation at the note's actual rate. Fractional
+    # delays then reconstruct the waveform with a Blackman-windowed sinc.
     if ratio > 1:
-        kernel = firwin(2 * ceil(64 * ratio) + 1, .95 / ratio, window=("kaiser", 9))
+        kernel = firwin(2 * ceil(80 * ratio) + 1, .94 / ratio, window=("kaiser", 10))
         data = fftconvolve(data, kernel[:, None], axes=0, mode="same")
-    # Interpolate between band-limited phases for nonintegral pitches.
-    if not float(ratio).is_integer():
-        data = resample_poly(data, 8, 1, axis=0, window=("kaiser", 9))
-        positions = positions * 8
-    timeline = np.arange(len(data))
-    return np.column_stack([np.interp(positions, timeline, channel, right=0) for channel in data.T])
+    result = np.zeros((len(positions), data.shape[1]))
+    valid = np.flatnonzero(positions < len(data))
+    if float(ratio).is_integer():
+        result[valid] = data[positions[valid].astype(int)]
+        return result
+    radius = 72
+    padded = np.pad(data, ((radius, radius), (0, 0)))
+    taps = np.arange(1-radius, radius+1)
+    for first in range(0, len(valid), 1024):
+        ix = valid[first:first+1024]
+        x = positions[ix, None]
+        indices = x.astype(int) + taps
+        delay = x - indices
+        angle = np.pi * delay / radius
+        weights = np.sinc(delay) * (.42 + .5*np.cos(angle) + .08*np.cos(2*angle))
+        weights /= weights.sum(axis=1, keepdims=True)
+        result[ix] = np.einsum("ij,ijk->ik", weights, padded[indices+radius])
+    return result
+
+
+def _frame(*durations):
+    # Sum decimal values as exact rational frames. Round only a complete
+    # time or interval, using the same tie-to-even rule as the output.
+    return round(sum(Fraction(str(seconds)) for seconds in durations) * RATE)
 
 
 def play(dest, model, events, seconds, *, named=False):
     require(number(seconds, 1 / RATE, 120), "invalid_duration")
     model, stem, media = verified_media(dest, model, named=named)
-    result = np.zeros((round(seconds * RATE), model["channels"]))
+    result = np.zeros((_frame(seconds), model["channels"]))
     samples = {}
     for start, key, velocity, length in events:
         require(number(start, 0, seconds) and number(length, 1 / RATE, seconds), "invalid_time")
-        a, end = round(start * RATE), round((start + length) * RATE)
-        require(0 <= a < end <= len(result), "invalid_time")
+        a, end = _frame(start), _frame(start, length)
+        # At odd half frames two rounded endpoints can coincide even
+        # when a full frame is missing. Check the remaining interval too.
+        require(0 <= a < end <= len(result) and _frame(seconds, -start, -length) >= 0, "invalid_time")
         index = select(model, key, velocity)
         if velocity == 0:
             continue
@@ -41,7 +62,7 @@ def play(dest, model, events, seconds, *, named=False):
             samples[index], rate = sf.read(BytesIO(raw), always_2d=True)
             require(rate == RATE and samples[index].shape == (FRAMES, model["channels"]), "invalid_media")
         z = model["zones"][index]
-        release = round(z["envelope"][3] * RATE)
+        release = _frame(z["envelope"][3])
         b = min(len(result), end + release)
         t = np.arange(b - a)
         ratio = 2**((key - z["root"]) / 12)

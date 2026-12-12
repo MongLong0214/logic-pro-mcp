@@ -27,15 +27,25 @@ def zone(*, root=69, keys=(0,127), velocities=(0,127), articulation="sustain", p
 
 
 def loop_for(z):
-    """The end crossfade must borrow samples from beyond the attack too."""
+    """Reserve a one-shot transient, then a whole number of root cycles."""
     if z["articulation"] != "sustain":
         return 0, 0
     attack, decay, sustain, _ = z["envelope"]
-    transient = max([attack] + [band[3] for band in z["noise"]])
-    if sustain < 1:
-        transient = max(transient, min(1.5, attack + 5 * decay))
-    start = max(LOOP[0], ceil(transient * RATE) + RATE // 20)
-    return start, LOOP[1]
+    ratio, glide = z["sweep"]
+    transients = [attack if sustain == 1 else attack + 5*decay]
+    if ratio != 1:
+        transients.append(4*glide)
+    transients.extend(tau*5 for _, _, tau in z["modes"])
+    transients.extend(rise + 5*tau for _, _, _, rise, tau in z["noise"])
+    # Reserve room for the filter and the transition to periodic reflections.
+    earliest = max(LOOP[0], ceil(min(1.5, max(transients))*RATE) + RATE//40)
+    frequency = 440 * 2**((z["root"] - 69) / 12)
+    longest = int((LOOP[1] - earliest) * frequency / RATE)
+    # In the longest quarter of the available lengths, minimise tuning
+    # error after the loop endpoints are quantised to whole sample frames.
+    candidates = ((n, round(n * RATE / frequency)) for n in range(longest, ceil(.75*longest)-1, -1))
+    _, length = min(candidates, key=lambda pair: abs(pair[0]*RATE/pair[1] - frequency))
+    return LOOP[1] - length, LOOP[1]
 
 
 def number(value, low, high):

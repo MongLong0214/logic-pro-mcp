@@ -207,6 +207,134 @@ class Voices(unittest.TestCase):
         with self.assertRaises(InvalidInstrument):
             play(dest, model, [(.8,69,88,.2+1/RATE)], 1.)
 
+    def test_one_short_peak_cannot_separate_two_near_unisons(self):
+        from .score_voices.fit import fit
+
+        def observation(key, frequency, count):
+            t = np.arange(count) / RATE
+            sound = .23 * np.sin(2*np.pi*frequency*t)
+            return dict(key=key, velocity=88, rate=RATE, articulation="decay",
+                        samples=np.column_stack((sound, sound)))
+        # A2's third partial and E4's fundamental are only 0.372 Hz apart.
+        solo = [observation(45, 330, RATE), observation(64, 440*2**(-5/12), RATE)]
+        for length in (.04, .12, .4):
+            with self.subTest(duration=length):
+                both = dict(observation(45, 330, round(RATE*length)), others=[(64,88)])
+                with self.assertRaisesRegex(InvalidInstrument, "unresolved_overlap"):
+                    fit([*solo, both], seed=702)
+
+    def test_concurrent_key_has_the_same_voice_in_the_model_and_exs(self):
+        from .score_voices.fit import fit
+        from .score_voices.model import select
+
+        def tone(key, ratio):
+            phase = 2*np.pi*440*2**((key-69)/12)*np.arange(RATE)/RATE
+            return .22 * (np.sin(phase)+ratio*np.sin(phase*2))
+
+        def row(key, velocity, left, right, others=()):
+            return dict(key=key, velocity=velocity, rate=RATE, articulation="sustain",
+                        samples=np.column_stack((left, right)), others=others)
+
+        bright, quiet = tone(60, .77), tone(72, .08)
+        rows = [row(60,120,bright,bright), row(72,88,quiet,quiet),
+                row(72,88,quiet,tone(71,.77),[(71,120)])]
+        model = fit(rows, seed=703)["sustain"]
+        raw = generate(model, self.root/"concurrent").read_bytes()
+        for key, velocity, expected in [(60,120,.77), (71,120,.77), (72,88,.08)]:
+            with self.subTest(key=key):
+                matches = []
+                for i in range(len(model["zones"])):
+                    offset = 172 + 232*i + 84
+                    if (raw[offset+6] <= key <= raw[offset+7]
+                            and raw[offset+9] <= velocity <= raw[offset+10]):
+                        matches.append(struct.unpack_from("<I", raw, offset+92)[0])
+                index = select(model, key, velocity)
+                self.assertEqual(matches, [index])
+                weights = model["zones"][index]["partials"]
+                self.assertAlmostEqual(weights[1]/weights[0], expected, delta=.025)
+
+    def test_sustain_amplitude_does_not_depend_on_the_attack_phase(self):
+        for key, attack in [(69,.0875), (69,.1631), (52,.2327), (81,.4937)]:
+            with self.subTest(root=key, attack=attack):
+                model = dict(seed=704, channels=1, zones=[zone(root=key, envelope=(attack,.15,1,.04))])
+                dest = self.root / str(attack)
+                patch = generate(model, dest)
+                start, stop = struct.unpack_from("<II", patch.read_bytes(), 172+84+20)
+                self.assertGreaterEqual(start, attack*RATE)
+                self.assertLess(start, stop)
+                wave = play(dest, model, [(0,key,125,6)], 6.1)[RATE:6*RATE,0]
+                # Resolve even a dip shorter than a period with the quadrature
+                # component derived from two successive samples of a sinusoid.
+                omega = 2*np.pi*440*2**((key-69)/12)/RATE
+                other = (wave[1:] - wave[:-1]*np.cos(omega)) / np.sin(omega)
+                envelope = np.hypot(wave[:-1], other)
+                self.assertGreater(envelope.min()/envelope.max(), .98)
+
+    def test_fractional_resampling_rejects_images_and_preserves_the_partial(self):
+        for key in (70, 66):
+            with self.subTest(key=key):
+                model = dict(seed=705, channels=1, zones=[zone(root=69, partials=[1]+[0]*38+[.7])])
+                dest = self.root / str(key)
+                generate(model, dest)
+                data = play(dest, model, [(0,key,123,1.4)], 1.5)[RATE//10:RATE//10+RATE,0]
+                ratio = 2**((key-69)/12)
+                window = np.hanning(len(data))
+                phase = -2j * np.pi * np.arange(len(data)) / RATE
+
+                def amp(f):
+                    return abs(np.sum(data * window * np.exp(phase * f)))
+
+                direct = amp(440 * ratio)
+                self.assertGreater(direct, 10)
+                for multiple in (1, 2, 4, 8, 16):
+                    image = (multiple*RATE - 17600)*ratio
+                    with self.subTest(image_hz=round(image % RATE, 3)):
+                        self.assertLess(amp(image)/direct, .001)
+                self.assertAlmostEqual(amp(17600 * ratio) / direct, .7, delta=.01)
+
+    def test_swept_partial_enters_the_audible_band_without_folding(self):
+        dest = self.root / "swept"
+        voice = zone(root=69, partials=[1]+[0]*38+[.7], sweep=(2,.5))
+        model = dict(seed=707, channels=1, zones=[voice])
+        generate(model, dest)
+        x = play(dest, model, [(0,69,125,4)], 4.1)[:,0]
+        early = x[RATE//20:RATE//4]
+        high = np.abs(np.fft.rfft(early*np.hanning(len(early))))
+        self.assertLess(high[1000:].max()/high.max(), .001)
+        held = x[2*RATE:3*RATE]
+        stable = np.abs(np.fft.rfft(held*np.hanning(RATE)))
+        self.assertGreater(stable[440], 100.)
+        self.assertAlmostEqual(stable[17600]/stable[440], .7, delta=.01)
+
+    def test_slow_pitch_transient_is_not_part_of_the_recurring_tone(self):
+        from scipy.signal import hilbert
+
+        for start in (2., .5):
+            with self.subTest(start=start):
+                dest = self.root / str(start)
+                voice = zone(sweep=(start,.5))
+                model = dict(seed=706, channels=1, zones=[voice])
+                generate(model, dest)
+                x = play(dest, model, [(0,69,127,6)], 6.1)[:,0]
+                phase = np.unwrap(np.angle(hilbert(x)))
+                hop = RATE//50
+                pitch = (phase[hop:]-phase[:-hop])*RATE/(2*np.pi*hop)
+                self.assertGreater(abs(pitch[hop]-440), 100)
+                held = pitch[round(1.8*RATE):round(5.9*RATE)]
+                self.assertLess(float(np.max(np.abs(held - 440))), .5)
+
+    def test_decimal_half_frame_endpoints_have_one_representation(self):
+        dest = self.root / "exact"
+        model = two()
+        generate(model, dest)
+        for start, length, stop in [(.010,.035,.045), (.013,.032,.045), (.8,.2,1.)]:
+            with self.subTest(start=start, length=length):
+                track = play(dest, model, [(start,69,88,length)], stop)
+                self.assertFalse(track[:round(start*RATE)].any())
+                self.assertTrue(track[round(start*RATE):].any())
+                with self.assertRaisesRegex(InvalidInstrument, "invalid_time"):
+                    play(dest, model, [(start,69,88,length+1/RATE)], stop)
+
     def test_collect_multiple_instruments_with_unique_files(self):
         # Logic can collect every instrument into one shared samples directory.
         seen = set()

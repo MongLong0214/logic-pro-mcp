@@ -137,31 +137,49 @@ def _attribute(row, templates):
     buckets = [_bucket(*item) for item in keys]
     require(all(b in templates for b in buckets), "unresolved_overlap")
     x, rate = _observed(row)
-    # Build the common harmonic grid only where the recording can supply
-    # evidence. A missing contributor cannot provide an extra rank.
-    spectra = [templates[b] for b in buckets]
-    harmonics = [_hz(key) * np.arange(1, len(s) + 1) for (key, _), s in zip(keys, spectra)]
-    bins = [np.round(h[h < rate / 2], 6) for h in harmonics]
-    require(all(len(f) for f in bins), "unresolved_overlap")
-    grid = np.unique(np.concatenate(bins))
-    matrix = np.zeros((len(grid), len(keys)))
-    for j, indices in enumerate(bins):
-        matrix[np.searchsorted(grid, indices), j] = spectra[j][:len(indices)]
+    # A row is a resolved peak in the recording, never a theoretical
+    # frequency. Zero padding refines interpolation but not the resolution
+    # of the Hann window (two unpadded bins to its first null).
+    freq, left = _spectrum(x[:,0], rate)
+    _, right = _spectrum(x[:,1], rate)
+    energy = np.hypot(left, right)
+    resolution = 2 * rate / len(x)
+    peaks, _ = find_peaks(energy, distance=resolution / freq[1],
+                          height=max(1e-8, energy.max() * .001))
+    require(len(peaks) >= len(keys), "unresolved_overlap")
+    centers = freq[peaks]
+    observed = np.column_stack((left[peaks], right[peaks]))
+    matrix = np.zeros((len(peaks), len(keys)))
+    assignments = []
+    for j, ((key, _), bucket) in enumerate(zip(keys, buckets)):
+        template = templates[bucket]
+        targets = _hz(key) * np.arange(1, len(template) + 1)
+        # Two partials in the same measured lobe share exactly one row.
+        # Unobserved harmonics contribute neither gain nor independence.
+        upper = np.searchsorted(centers, targets).clip(0, len(peaks)-1)
+        lower = np.maximum(upper-1, 0)
+        nearest = np.where(abs(centers[lower]-targets) < abs(centers[upper]-targets), lower, upper)
+        supported = (targets < rate/2) & (abs(centers[nearest]-targets) <= resolution/2)
+        measured = nearest[supported]
+        np.add.at(matrix[:,j], measured, template[supported])
+        assignments.append((supported, measured))
 
-    # A quiet part may be present only on the less energetic side. Fit
-    # each channel, then combine the magnitudes without phase cancellation.
-    observed = np.column_stack([np.interp(grid, *_spectrum(side, rate)) for side in x.T])
-    energy = np.linalg.norm(observed, axis=1)
-    supported = energy > max(1e-8, energy.max() * .001)
-    require(supported.sum() >= len(keys) and
-            np.linalg.matrix_rank(matrix[supported]) == len(keys), "unresolved_overlap")
+    # Both channels supply evidence, including a contributor audible on
+    # only one side. A near-singular decomposition is not identification.
+    singular = np.linalg.svd(matrix, compute_uv=False)
+    require(singular[-1] > max(1e-8, .001*singular[0]), "unresolved_overlap")
     gains = np.column_stack([nnls(matrix, side)[0] for side in observed.T])
     strength = np.linalg.norm(gains, axis=1)
     require(np.all(strength > max(1e-8, strength.max() * .001)), "unresolved_overlap")
     residual = np.maximum(0., observed - matrix[:, 1:] @ gains[1:])
-    attributed = np.zeros(len(spectra[0]))
-    target = residual[np.searchsorted(grid, bins[0])]
-    attributed[:len(target)] = np.linalg.norm(target, axis=1) / strength[0]
+    attributed = np.zeros_like(templates[buckets[0]], dtype=float)
+    supported, measured = assignments[0]
+    # Do not count the same peak twice if adjacent harmonics of a low key
+    # cannot be separated in this particular observation.
+    unique = np.bincount(measured, minlength=len(peaks))[measured] == 1
+    positions = np.flatnonzero(supported)[unique]
+    attributed[positions] = np.linalg.norm(residual[measured[unique]], axis=1) / strength[0]
+    attributed[np.flatnonzero(supported)[~unique]] = templates[buckets[0]][supported][~unique]
     return np.clip(attributed, 0, 1)
 
 
@@ -185,8 +203,11 @@ def fit(observations, *, seed):
                 updates[b] = np.mean(values,axis=0)
             templates = updates
         observed_keys = defaultdict(list)
-        for (register, _), rows in by_key.items():
-            observed_keys[register].extend(row["key"] for row in rows)
+        for rows in by_key.values():
+            for row in rows:
+                for item in [(row["key"], row["velocity"]), *row.get("others", ())]:
+                    register, _ = _bucket(*item)
+                    observed_keys[register].append(item[0])
         roots = {register: int(np.median(keys)) for register, keys in observed_keys.items()}
         registers = sorted(roots)
         zones, start = [], 0
