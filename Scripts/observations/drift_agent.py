@@ -29,11 +29,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import live_lock  # noqa: E402
+import locale_campaign as campaign  # noqa: E402
+from locale_campaign import LOCALES  # noqa: E402
+import census_evidence  # noqa: E402
 
 AGENT_LABEL = "ai.lpm.logic-build-drift"
 AGENT_PLIST = os.path.expanduser(f"~/Library/LaunchAgents/{AGENT_LABEL}.plist")
 LOGIC_PLIST = "/Applications/Logic Pro.app/Contents/Info.plist"
-LOCALES = ("en-US", "ko-KR", "ja-JP", "de-DE", "es-ES", "fr-FR", "it-IT", "pt-BR", "zh-CN", "zh-TW")
 BUZZ_CHANNEL = "6dcb2a67-b130-4c3c-8280-c32756a1c26a"
 BUZZ_IDENTITY = "cto-logic-pro-mcp"
 GATE = ("tmux", "-L", "logic-aqua")
@@ -104,10 +106,11 @@ def branch_for(version, build):
 
 def gate_command(inner, tag, log_dir):
     """`inner` run in the Aqua tmux gate, and the command that waits for it."""
-    log, exit_file, channel = os.path.join(log_dir, f"{tag}.log"), os.path.join(log_dir, f"{tag}.exit"), f"lpm-drift-{tag}"
-    typed = (f"{inner} > {shlex.quote(log)} 2>&1; echo $? > {shlex.quote(exit_file)}; "
+    log, exit_file = os.path.join(log_dir, f"{tag}.log"), os.path.join(log_dir, f"{tag}.exit")
+    channel = f"lpm-drift-{os.getpid()}-{tag}"
+    typed = (f"( {inner} ) > {shlex.quote(log)} 2>&1; echo $? > {shlex.quote(exit_file)}; "
              f"{' '.join(GATE)} wait-for -S {channel}")
-    send = " ".join(shlex.quote(a) for a in (*GATE, "send-keys", "-t", "gate:0", typed, "Enter"))
+    send = " ".join(shlex.quote(a) for a in (*GATE, "new-window", "-d", "-t", "gate", "-n", tag, typed))
     return {"send": send, "wait": " ".join(shlex.quote(a) for a in (*GATE, "wait-for", channel)),
             "log": log, "exit": exit_file}
 
@@ -133,14 +136,15 @@ def plan(installed, repo=REPO, agent_pid=None):
     ]
     for locale in LOCALES:
         steps.append({"step": f"campaign:{locale}", "locale": locale, "gate": gate_command(
-            f"cd {q(tree)} && LPM_LIVE_LOCK_INHERITED={agent_pid or os.getpid()} Scripts/observations/locale-campaign.sh {locale} "
+            f"cd {q(tree)} && LPM_LIVE_LOCK={q(live_lock.lock_path())} LPM_LIVE_LOCK_INHERITED={agent_pid or os.getpid()} "
+            f"Scripts/observations/locale-campaign.sh {locale} "
             f"{navigate.strip()} --no-push", f"campaign-{locale}", log_dir)})
     steps.append({"step": "push", "cwd": tree, "run": "git lfs push origin HEAD && git push -u origin HEAD"})
     body = os.path.join(log_dir, "pr-body.md")
     title = f"feat(locale): declare Logic {version} ({build}) and re-ingest the canon"
     steps.append({"step": "pr", "cwd": tree, "body": body, "title": title,
                   "branch": branch, "run": f"gh pr create --base main --head {q(branch)} --title {q(title)} --body-file {q(body)}"})
-    return {"branch": branch, "worktree": tree, "steps": steps, "repo": repo}
+    return {"branch": branch, "worktree": tree, "steps": steps, "repo": repo, "logic": f"{version} ({build})"}
 
 
 def buzz_command(text):
@@ -178,12 +182,12 @@ def agent(declared, installed_now, dry_run=False, repo=REPO, out=print, runner=N
         out(f"agent: HOLD -- another live run holds Logic ({held.get('owner')}, pid {held.get('pid')}); "
             f"nothing was touched, trying again at the next interval")
         return 10
-    if runner is None:
-        state = pending(work)
-        if state:
-            out(f"agent: {work['branch']} was {state}; resuming at the " + ("pull request" if state == "pushed" else "push"))
-            work = resume(work, state)
     try:
+        if runner is None:
+            state = pending(work)
+            if state:
+                out(f"agent: {work['branch']} was {state}; resuming at the " + ("pull request" if state == "pushed" else "push"))
+                work = resume(work, state)
         results = (runner or run_plan)(work, out)
     finally:
         lock.release(pid=os.getpid())
@@ -202,7 +206,7 @@ def logged_result(step):
     try:
         with open(step["gate"]["log"], encoding="utf-8") as handle:
             lines = handle.read().strip().splitlines()
-    except OSError:
+    except (OSError, UnicodeError):
         lines = []
     return lines[-1] if lines and lines[-1].startswith("RESULT: ") else None
 
@@ -224,47 +228,121 @@ def pending(work):
     return None
 
 
-def resume(work, state="pushed"):
-    """The publication steps left, with the RESULT lines the campaigns logged.
+def pass_payload(line, logic):
+    """A PASS must describe a live, navigated run of the requested release with no outstanding gaps."""
+    if not line or not line.startswith("RESULT: PASS "):
+        return None
+    try:
+        data = json.loads(line[len("RESULT: PASS "):])
+        release, cells = data["logic"], data["cells"]
+        if (data["result"] == "PASS" and data["locale"] in LOCALES and data["mode"] == "live-navigation"
+                and f"{release['version']} ({release['build']})" == logic
+                and data["pushed"] is False and not data.get("failed_step")
+                and re.fullmatch(r"[0-9a-f]{40}", data["commit"])
+                and data["holds"] == {} and campaign.valid_cells(cells) and not any(cells[k] for k in campaign.GAPS)):
+            return data
+    except (KeyError, TypeError, ValueError):
+        pass
+    return None
 
-    A saved PASS counts only if the commit it records is in the branch being published; otherwise the
-    locale is reported as not verified, so a stale log can never make the verdict say "fully verified".
-    """
-    tree, logged = work["worktree"], []
-    for step in work["steps"]:
-        if "gate" not in step:
-            continue
-        line = logged_result(step)
-        if line and line.startswith("RESULT: PASS "):
-            try:
-                commit = json.loads(line[len("RESULT: PASS "):]).get("commit")
-            except ValueError:
-                commit = None
-            on_branch = bool(commit) and subprocess.run(
-                ["git", "-C", tree, "merge-base", "--is-ancestor", str(commit), "HEAD"],
-                capture_output=True, text=True).returncode == 0
-            if not on_branch:
-                line = None
-                logged.append('RESULT: FAIL {"locale":"%s","reason":"the saved PASS names no commit on this branch"}'
-                              % step["locale"])
-                continue
-        logged.append(line or 'RESULT: FAIL {"locale":"%s","reason":"the campaign left no RESULT line"}' % step["locale"])
+
+def committed_readings(tree, data, fresh):
+    """The recorded commit must have filed this locale's own readings, under the release it reports."""
+    commit, locale = data["commit"], data["locale"]
+    if fresh:
+        if git_out("-C", tree, "rev-parse", "HEAD") != commit:
+            return False
+    elif subprocess.run(["git", "-C", tree, "merge-base", "--is-ancestor", commit, "HEAD"],
+                        capture_output=True).returncode:
+        return False
+
+    def read(path):
+        return json.loads(git_out("-C", tree, "show", f"{commit}:{path}"))
+
+    facts = campaign.summary(locale, read("docs/locale/ui-labels.json"), read("docs/locale/holds.json"))
+    if any(data[key] != value for key, value in facts.items()):
+        return False
+    paths = git_out("-C", tree, "diff-tree", "--no-commit-id", "-r", "--name-only", "--diff-filter=AM",
+                    commit, "--", f"docs/observations/*-{locale}-*-census.json")
+    evidence = {}
+    for path in paths.splitlines():
+        record = read(path)
+        host = record["host"]
+        if (host["locale"] != locale or any(host[key] != value for key, value in facts["logic"].items())
+                or host.get("binding") == "unknown" or record["observations"][0]["rows"] <= 0):
+            return False
+        kind = "navigation" if path.endswith("-navigated-census.json") else "navigation-free"
+        for rel in record["evidence"]:
+            if re.fullmatch(rf"evidence/[^/]+-{locale}-{kind}\.census\.jsonl", rel):
+                evidence["docs/observations/" + rel] = kind
+    if set(evidence.values()) != {"navigation-free", "navigation"}:
+        return False
+    # Read the materialized LFS rows. A record alone cannot tell whether a census was
+    # truncated, filed under the wrong language, or replaced after the reported commit.
+    for path, kind in evidence.items():
+        if subprocess.run(["git", "-C", tree, "cat-file", "-e", f"{commit}:{path}"], capture_output=True).returncode:
+            return False
+        census = census_evidence.load(os.path.join(tree, path))
+        host = census["host"]
+        if (not census["census"] or census["kind"] != kind or host["locale"] != locale
+                or any(host[key] != value for key, value in facts["logic"].items())):
+            return False
+    return subprocess.run(["git", "-C", tree, "diff", "--quiet", commit, "--", *paths.splitlines(), *evidence],
+                          capture_output=True).returncode == 0
+
+
+def checked_result(work, step, fresh=False):
+    """Apply the same checks before counting a live gate or a saved gate on publication retry."""
+    locale = step["locale"]
+    line = logged_result(step)
+    if line and line.startswith(("RESULT: FAIL ", "RESULT: HOLD ")):
+        return line
+    reason = "missing or inconsistent campaign result"
+    try:
+        data = pass_payload(line, work["logic"])
+        if data and data["locale"] == locale:
+            reason = "campaign exit was missing or unsuccessful"
+            with open(step["gate"]["exit"], encoding="utf-8") as handle:
+                if handle.read().strip() == "0":
+                    reason = "campaign readings do not match the recorded commit on this branch"
+                    if committed_readings(work["worktree"], data, fresh):
+                        return line
+    except (OSError, KeyError, ValueError, TypeError, IndexError, AttributeError):
+        pass
+    return campaign.result_line("FAIL", {"locale": locale, "reason": reason})
+
+
+def resume(work, state="pushed"):
+    """The publication steps left, with the checked RESULT lines the campaigns logged."""
+    logged = [checked_result(work, s) for s in work["steps"] if "gate" in s]
     keep = ("pr",) if state == "pushed" else ("push", "pr")
     return dict(work, steps=[s for s in work["steps"] if s["step"] in keep], logged=logged)
 
 
 def verdict(results, logic):
-    """The one line that may say the installed Logic is verified: only when all ten locales PASS."""
-    passed = set()
+    """Count only unambiguous results. Canon-derived cells are coverage, not live measurements."""
+    passed, seen, duplicate = {}, set(), set()
     for line in results:
-        if line.startswith("RESULT: PASS "):
-            try:
-                passed.add(json.loads(line[len("RESULT: PASS "):]).get("locale"))
-            except ValueError:
-                continue
+        try:
+            locale = json.loads(line.split(" ", 2)[2])["locale"]
+        except (IndexError, KeyError, TypeError, ValueError):
+            continue
+        if locale not in LOCALES:
+            continue
+        if locale in seen:
+            duplicate.add(locale)
+        seen.add(locale)
+        data = pass_payload(line, logic)
+        if data:
+            passed[locale] = data["cells"]
+    for loc in duplicate:
+        passed.pop(loc, None)
     missing = [loc for loc in LOCALES if loc not in passed]
     if not missing:
-        return f"Logic {logic} fully verified: all {len(LOCALES)} locales PASS"
+        current = sum(c["current"] for c in passed.values())
+        derived = sum(c["derived"] for c in passed.values())
+        return (f"Logic {logic} label campaigns: all {len(LOCALES)} locales PASS, "
+                f"{current} cells measured live, {derived} derived from the canon")
     return (f"Logic {logic} NOT fully verified: {len(LOCALES) - len(missing)}/{len(LOCALES)} locales PASS, "
             f"not yet: {', '.join(missing)}")
 
@@ -351,15 +429,16 @@ def run_plan(work, out):
         if "gate" in step:
             gate = step["gate"]
             os.makedirs(os.path.dirname(gate["log"]), exist_ok=True)
-            subprocess.run(gate["send"], shell=True)
-            subprocess.run(gate["wait"], shell=True)
-            try:
-                with open(gate["log"], encoding="utf-8") as handle:
-                    lines = handle.read().strip().splitlines()
-            except OSError:
-                lines = []
-            results.append(lines[-1] if lines and lines[-1].startswith("RESULT: ") else
-                           'RESULT: FAIL {"locale":"%s","reason":"the campaign left no RESULT line"}' % step["locale"])
+            for path in (gate["log"], gate["exit"]):
+                try:
+                    os.remove(path)
+                except FileNotFoundError:
+                    pass
+            if subprocess.run(gate["send"], shell=True).returncode or subprocess.run(gate["wait"], shell=True).returncode:
+                results.append(campaign.result_line("FAIL", {"locale": step["locale"], "reason": "Aqua gate failed"}))
+                work["unpublished"] = True
+                break
+            results.append(checked_result(work, step, fresh=True))
             continue
         if step["step"] == "push" and not first_citation(step["cwd"]):
             # Nothing citable means no campaign produced evidence: publish nothing, and drop the tree so

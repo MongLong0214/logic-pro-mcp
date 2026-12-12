@@ -29,13 +29,18 @@ The LAST LINE is the answer. Read only that line.
 
 | last line starts with | meaning | you do |
 |---|---|---|
-| `RESULT: PASS {` | done, checked, pushed, nothing held | nothing |
-| `RESULT: HOLD {` | done, checked, pushed; some readings were held, OR Logic was busy and nothing ran | copy the line to the report; if `reason` says "another live run", run again later |
-| `RESULT: FAIL {` | a step failed; nothing after it ran | copy the line; do NOT fix anything by hand; read `failed_step` and `reason` |
+| `RESULT: PASS {` | checks passed with no held readings or coverage gaps | check `mode` and `pushed` |
+| `RESULT: HOLD {` | readings were held, coverage has gaps, or Logic was busy and nothing ran | copy the line to the report and retry later if Logic was busy |
+| `RESULT: FAIL {` | a step failed and the campaign stopped | copy the line and read `failed_step` and `reason` |
 
-`HOLD` is not an error. A held reading is one the script refused to apply because the string on screen is
-not exactly the label's own value in Apple's data. They are listed with the reason in
-`docs/locale/holds.json`, and nobody applies them by hand.
+Only `live-navigation` can count towards a drift campaign. The agent checks the gate's exit status,
+the installed version and build, the commit and the observation records before counting a PASS.
+The result separates live readings (`cells.current`) from labels supported by Apple's data
+(`cells.derived`). With `--no-push` the commit stays local. A dry run only prints the plan.
+
+For a HOLD, check `docs/locale/holds.json` for readings the script declined to apply.
+Coverage gaps appear separately in `cells` under `superseded`, `unknown_version`, `unverified`
+and `unmeasured`. Leave the evidence intact.
 
 ## If it fails
 A FAIL is cleaned up by the script: every tracked file it changed is restored and every untracked file it

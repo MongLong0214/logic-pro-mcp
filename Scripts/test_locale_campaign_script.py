@@ -63,7 +63,13 @@ def fixture(fail_at=None, holds=None, dirty=False):
     subprocess.run(["git", "init", "-q"], cwd=root, check=True)
     (root / "docs/locale").mkdir(parents=True)
     (root / "docs/locale/holds.json").write_text(
-        json.dumps({"holds": {"ko-KR": holds or {}}}), encoding="utf-8")
+        json.dumps({"schema": 1, "holds": {"ko-KR": holds or {}}}), encoding="utf-8")
+    release = {"version": "98.7", "build": "65432"}
+    cells = dict(current=48, superseded=0, unknown_version=0, unverified=0, derived=194, unmeasured=0,
+                 retired=1, not_measured_on_current=194)
+    (root / "docs/locale/ui-labels.json").write_text(
+        json.dumps({"logic": dict(release, app="Logic Pro"), "canon_logic": release, "currency": {"ko-KR": cells}}),
+        encoding="utf-8")
     subprocess.run(["git", "add", "-A"], cwd=root, check=True)
     subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "x"], cwd=root, check=True)
     if dirty:
@@ -74,7 +80,7 @@ def fixture(fail_at=None, holds=None, dirty=False):
     plan = {}
     for step in STEPS:
         plan[step] = f"echo {step} >> {log}" + (" && false" if step == fail_at else "")
-    plan["report"] = "echo 'ko-KR 48 12 0 0 194 1 1 207'"
+    plan["regenerate"] += " && echo 'wrote 0 provenance block(s) and 0 coverage citation(s)'"
     # The real precheck shells out to macOS's pgrep; procps pgrep on Linux prints an error for a name over
     # 15 characters, which the precheck reads as a live dialog source. The fixture must not depend on the
     # host OS, so it stubs the step (the dedicated pre-check cases below put it back, behind a fake pgrep).
@@ -114,6 +120,41 @@ case("the JSON names the locale, the result, the commit flag and the cells",
      payload["locale"] == "ko-KR" and payload["result"] == "PASS" and payload["pushed"] is True
      and payload["cells"]["current"] == 48, payload)
 case("the lock is released after a run", live.holder() is None, live.holder())
+case("a result identifies the measured Logic, the scope and the full commit",
+     payload.get("logic") == {"version": "98.7", "build": "65432"} and payload.get("mode") == "live"
+     and re.fullmatch(r"[a-f0-9]{40}", payload["commit"]), payload)
+
+# The same structured output checked by the locale guards is what the campaign must publish.
+for label, corrupt in (
+    ("missing projection", "rm docs/locale/ui-labels.json"),
+    ("truncated holds", "echo '{' > docs/locale/holds.json"),
+    ("missing holds", "rm docs/locale/holds.json"),
+    ("invalid hold section", """echo '{"schema":1,"holds":{"ko-KR":[]}}' > docs/locale/holds.json"""),
+    ("missing locale", """sed 's/ko-KR/ja-JP/'"""),
+    ("no current readings", """sed 's/"current": 48/"current": 0/'"""),
+    ("boolean count", """sed 's/"current": 48/"current": true/'"""),
+    ("bad count total", """sed 's/"derived": 194/"derived": 193/'"""),
+    ("canon on another build", """sed 's/65432/65433/'"""),
+):
+    root, log, plan = fixture()
+    if corrupt.startswith("sed "):
+        corrupt += " docs/locale/ui-labels.json > projected && mv projected docs/locale/ui-labels.json"
+    plan["checks"] += " && " + corrupt
+    result, facts, _l, _last = run(engine, root, plan)
+    case(f"{label} cannot become a PASS or a commit",
+         result == "FAIL" and facts.get("failed_step") == "report" and "commit" not in logged(log), facts)
+
+root, log, plan = fixture()
+plan["regenerate"] = f"echo regenerate >> {log} && echo 'wrote 1 provenance block(s) and 0 coverage citation(s)'"
+result, facts, _l, _last = run(engine, root, plan)
+case("regeneration still changing the ledger on its last pass stops before commit",
+     result == "FAIL" and facts.get("failed_step") == "regenerate" and "commit" not in logged(log), facts)
+
+root, log, plan = fixture()
+plan["navigate"] = f"echo navigate >> {log}"
+result, facts, _l, _last = run(engine, root, plan, evidence="saved.json", navigate=True)
+case("replaying evidence cannot navigate without a live lock",
+     result == "FAIL" and not logged(log), (facts, logged(log)))
 
 # ---- the first failure stops the run, whichever step it is ------------------------------------------
 for step in STEPS:
@@ -184,7 +225,7 @@ case("MUTANT: skipping the clean check runs over somebody's uncommitted work",
 os.environ["LPM_CAMPAIGN_PRECHECK_WAIT"] = "0"
 fake = Path(tempfile.mkdtemp())
 for name, body in (("pgrep", 'echo "999 UserNotificationCenter"\nexit 0\n'),
-                   ("pkill", "exit 0\n")):
+                   ("pkill", f"touch {fake}/killed\n")):
     (fake / name).write_text("#!/bin/sh\n" + body, encoding="utf-8")
     (fake / name).chmod(0o755)
 old_path = os.environ["PATH"]
@@ -193,10 +234,10 @@ root, log, plan = fixture()
 plan = {k: v for k, v in plan.items() if k != "precheck"}
 result, facts, _l, _last = run(engine, root, plan)
 os.environ["PATH"] = old_path
-case("a system dialog source that survives the attempt to end it is FAIL", result == "FAIL"
-     and facts.get("failed_step") == "precheck" and logged(log) == [], (result, facts))
-m = mutated("            if not unc and not crawler:\n                return\n",
-            "            return\n", "mut_precheck")
+case("a system dialog source stops the campaign without a signal", result == "FAIL"
+     and facts.get("failed_step") == "precheck" and logged(log) == [] and not (fake / "killed").exists(), (result, facts))
+m = mutated("        if not unc and not crawler:\n            return\n",
+            "        return\n", "mut_precheck")
 os.environ["PATH"] = f"{fake}:{old_path}"
 result, _f, _l, _last = run(m, root, plan)
 os.environ["PATH"] = old_path
@@ -213,6 +254,28 @@ case("the HOLD line counts what was held",
 m = mutated("        if held:\n            self.facts[\"reason\"]", "        if False:\n            self.facts[\"reason\"]", "mut_hold_is_pass")
 result, _f, _l, _last = run(m, root, plan)
 case("MUTANT: reporting PASS over held readings hides them", result == "PASS", result)
+
+for gap in engine.GAPS:
+    root, log, plan = fixture()
+    path = root / "docs/locale/ui-labels.json"
+    ledger = json.loads(path.read_text(encoding="utf-8"))
+    cells = ledger["currency"]["ko-KR"]
+    cells.update({gap: 1, "derived": 193})
+    plan["checks"] += f" && echo '{json.dumps(ledger)}' > docs/locale/ui-labels.json"
+    result, facts, _l, _last = run(engine, root, plan)
+    case(f"one {gap} cell holds coverage even with an empty holds section",
+         result == "HOLD" and facts["cells"][gap] == 1 and facts["pushed"], facts)
+
+root, log, plan = fixture()
+ledger_path = root / "docs/locale/holds.json"
+ledger_path.write_text("{", encoding="utf-8")
+try:
+    engine.locale_holds.record(str(root), "ja-JP", {})
+    refused = False
+except ValueError:
+    refused = True
+case("regeneration cannot silently replace a damaged ledger and drop other locales",
+     refused and ledger_path.read_text(encoding="utf-8") == "{")
 
 # ---- --no-push --------------------------------------------------------------------------------------
 root, log, plan = fixture()
@@ -265,7 +328,7 @@ def writing_fixture(fail_at="checks", preexisting=False):
     if preexisting:
         (root / "docs/locale/pre.txt").write_text("somebody else's, already there", encoding="utf-8")
         plan["clean"] = "true"
-    plan["census"] = (f"echo census >> {log} && echo new > docs/observations/new.json && echo changed >> docs/locale/holds.json"
+    plan["census"] = (f"echo census >> {log} && echo new > docs/observations/new.json && echo >> docs/locale/holds.json"
                       " && rm docs/observations/seed.json && echo outside > stray.txt")
     return root, log, plan
 

@@ -8,8 +8,7 @@
 Every step a person used to run by hand, in the order that is safe, and a refusal at every point where
 going on would write something false:
 
-    precheck     no system dialog source (UserNotificationCenter) and no filesystem crawler running; one
-                 attempt to end the former, never a click
+    precheck     stop on a system dialog source (UserNotificationCenter) or filesystem crawler
     clean        the working tree is clean: a campaign commits its own files and nobody else's
     lock         the live-run lock (live_lock.py): never start while another run holds Logic
     switch       locale-switch.sh: set the language, quit WITHOUT saving, relaunch on the fixture
@@ -43,7 +42,7 @@ wrote is removed (only under COMMIT_PATHS, and only what was not already dirty w
 The last line printed is always `RESULT: PASS|HOLD|FAIL {json}`:
 
     PASS  every step ran, every check passed, the work is pushed, and nothing is held
-    HOLD  the work is committed and pushed and every check passed, but some readings were held (a changed
+    HOLD  the work is committed and pushed and every check passed, but coverage has gaps or readings were held (a changed
           string that is not the label's canon value, a candidate the canon does not vouch for, a
           reading the census did not reach), OR the run did not start because another live run holds
           Logic (nothing was touched)
@@ -63,15 +62,37 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
+sys.path.insert(1, os.path.dirname(HERE))
 import live_lock  # noqa: E402
+import locale_holds  # noqa: E402
+from locale_labels import CURRENCY_CLASSES, SUPPORTED_LOCALES as LOCALES  # noqa: E402
 
 PREFLIGHT = os.environ.get("LPM_PREFLIGHT") or os.path.expanduser("~/.claude/scripts/lpm-public-surface-preflight.sh")
 STEP_ORDER = ("precheck", "clean", "lock", "switch", "census", "navigate", "prune", "canon", "rebind", "regenerate",
               "reclassify", "ratchet", "checks", "commit", "preflight", "lfs", "push")
-LOCALES = ("en-US", "ko-KR", "ja-JP", "de-DE", "es-ES", "fr-FR", "it-IT", "pt-BR", "zh-CN", "zh-TW")
 #: Files a campaign writes and commits. Nothing else is staged: a campaign must not carry along whatever
 #: else was lying in the tree.
 COMMIT_PATHS = ("docs", "Scripts/logic_ui_labels.py", "Sources/LogicProMCP/Accessibility")
+GAPS = tuple(k for k in CURRENCY_CLASSES if k not in ("current", "derived", "retired"))
+
+
+def valid_cells(cells):
+    return (isinstance(cells, dict) and set(cells) == {*GAPS, "current", "derived", "retired", "not_measured_on_current"}
+            and all(type(n) is int and n >= 0 for n in cells.values()) and cells["current"] > 0
+            and cells["not_measured_on_current"] == cells["derived"] + sum(cells[k] for k in GAPS))
+
+
+def summary(locale, labels, ledger):
+    """Read the projection that locale_labels.py --check just validated, also on a saved commit."""
+    release = {key: labels["logic"][key] for key in ("version", "build")}
+    if (not all(isinstance(v, str) and v.strip() not in ("", "?", "unknown") for v in release.values())
+            or release != labels["canon_logic"]):
+        raise ValueError("the declared Logic and the canon must name the same version and build")
+    cells = labels["currency"][locale]
+    if not valid_cells(cells):
+        raise ValueError(f"{locale} has no current readings or invalid coverage counts")
+    section = locale_holds.validate(ledger)["holds"].get(locale, {})
+    return {"logic": release, "cells": cells, "holds": {k: len(v) for k, v in section.items()}}
 
 
 class Refusal(Exception):
@@ -98,7 +119,8 @@ class Campaign:
         self.evidence = evidence
         self.plan = plan if plan is not None else _plan_from_env()
         self.out = out
-        self.facts = {"locale": locale}
+        mode = "replay" if evidence else "live-navigation" if navigate else "live"
+        self.facts = {"locale": locale, "mode": "dry-run" if dry_run else mode}
         self.locked = False
         self.baseline = None
 
@@ -126,16 +148,12 @@ class Campaign:
         self.out("== precheck: no UserNotificationCenter, no filesystem crawler")
         if self.dry_run:
             return
-        for attempt in range(3):
-            unc = sh("pgrep -x UserNotificationCenter", self.repo, capture=True)[1].strip()
-            crawler = sh("pgrep -fl '^bfs |^find /'", self.repo, capture=True)[1].strip()
-            if not unc and not crawler:
-                return
-            if unc:
-                sh("pkill -TERM -x UserNotificationCenter", self.repo, capture=True)
-            sh(f"sleep {os.environ.get('LPM_CAMPAIGN_PRECHECK_WAIT', '3')}", self.repo, capture=True)
-        raise Refusal("precheck", f"a system dialog source or a filesystem crawler is still running "
-                                  f"(UserNotificationCenter={bool(unc)}, crawler={bool(crawler)})")
+        unc = sh("pgrep -x UserNotificationCenter", self.repo, capture=True)[0] != 1
+        crawler = sh("pgrep -fl '^bfs |^find /'", self.repo, capture=True)[0] != 1
+        if not unc and not crawler:
+            return
+        raise Refusal("precheck", f"could not exclude a system dialog source or filesystem crawler "
+                                  f"(UserNotificationCenter={unc}, crawler={crawler})")
 
     def clean(self):
         text = self.step("clean", "git status --porcelain")
@@ -212,6 +230,8 @@ class Campaign:
         py = shlex.quote(sys.executable)
         loc = shlex.quote(self.locale)
         try:
+            if self.evidence and self.navigate:
+                raise Refusal("precheck", "--from-evidence cannot drive live navigation")
             self.clean()
             self.baseline = set() if self.dry_run else set(self.dirty())
             if self.evidence:
@@ -234,9 +254,10 @@ class Campaign:
             for _ in range(3):
                 text = self.step("regenerate", f"{py} Scripts/observations/locale-regenerate.py {loc} "
                                                f"--apply --rule-only")
-                if self.dry_run or "wrote 0 provenance block(s) and 0 coverage citation(s)" in text \
-                        or "regenerate" in self.plan:
+                if self.dry_run or "wrote 0 provenance block(s) and 0 coverage citation(s)" in text.splitlines():
                     break
+            else:
+                raise Refusal("regenerate", "the ledger did not settle after three passes")
             # After the last step that writes Swift literals: classify them against the installed Logic, then
             # the build and the write that read the classification, in docs/canon/README.md's order.
             self.step("reclassify", f"{py} Scripts/check-policy-literals-against-canon.py --reclassify && "
@@ -247,12 +268,13 @@ class Campaign:
             self.step("checks", "Scripts/observations/locale-checks.sh")
             self.gather()
             self.step("commit", self.commit_command())
-            self.facts["commit"] = self.head()
+            if not self.dry_run:
+                self.facts["commit"] = self.head()
             self.step("preflight", f'{shlex.quote(PREFLIGHT)} "$PWD" $(git merge-base HEAD origin/main) HEAD')
             if self.push:
                 self.step("lfs", "git lfs push origin HEAD")
                 self.step("push", "git push origin HEAD")
-                self.facts["pushed"] = True
+                self.facts["pushed"] = not self.dry_run
             else:
                 self.facts["pushed"] = False
         except Refusal as refusal:
@@ -271,30 +293,29 @@ class Campaign:
         if held:
             self.facts["reason"] = f"{held} reading(s) held; see docs/locale/holds.json"
             return "HOLD"
+        gaps = sum(self.facts.get("cells", {}).get(k, 0) for k in GAPS)
+        if gaps:
+            self.facts["reason"] = f"{gaps} cell(s) lack current measurement or canon coverage"
+            return "HOLD"
         return "PASS"
 
     # -- what the run says about itself ------------------------------------------------------------
     def head(self):
-        return sh("git rev-parse --short HEAD", self.repo, capture=True)[1].strip()
+        code, head = sh("git rev-parse HEAD", self.repo, capture=True)
+        if code or not re.fullmatch(r"[0-9a-f]{40}", head.strip()):
+            raise Refusal("commit", "cannot identify the campaign commit")
+        return head.strip()
 
     def gather(self):
         """What the run says about itself: this locale's cell counts and the readings it held."""
         if self.dry_run:
             return
-        command = self.plan.get("report", f"{shlex.quote(sys.executable)} Scripts/locale_labels.py --report")
-        _code, report = sh(command, self.repo, capture=True)
-        for line in report.splitlines():
-            parts = line.split()
-            if parts and parts[0] == self.locale and len(parts) >= 9:
-                names = ("current", "superseded", "unknown_version", "unverified", "derived", "unmeasured",
-                         "retired", "not_measured_on_current")
-                self.facts["cells"] = dict(zip(names, (int(p) for p in parts[1:9])))
         try:
-            with open(os.path.join(self.repo, "docs", "locale", "holds.json"), encoding="utf-8") as handle:
-                section = (json.load(handle).get("holds") or {}).get(self.locale) or {}
-            self.facts["holds"] = {kind: len(items) for kind, items in section.items()}
-        except (OSError, ValueError):
-            self.facts["holds"] = {}
+            with open(os.path.join(self.repo, "docs", "locale", "ui-labels.json"), encoding="utf-8") as labels, \
+                    open(locale_holds.path(self.repo), encoding="utf-8") as holds:
+                self.facts.update(summary(self.locale, json.load(labels), json.load(holds)))
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            raise Refusal("report", f"cannot verify the campaign result: {error}") from error
 
     def commit_command(self):
         cells = self.facts.get("cells") or {}

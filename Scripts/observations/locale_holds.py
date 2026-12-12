@@ -30,11 +30,22 @@ def path(repo):
     return os.path.join(repo, "docs", "locale", "holds.json")
 
 
+def validate(doc):
+    """A damaged ledger must not look like zero holds, or be overwritten on the next apply."""
+    if not isinstance(doc, dict) or doc.get("schema") != 1 or not isinstance(doc.get("holds"), dict):
+        raise ValueError("expected a schema 1 holds ledger")
+    for locale, section in doc["holds"].items():
+        if not isinstance(section, dict) or any(
+                kind not in KINDS or not isinstance(items, dict) for kind, items in section.items()):
+            raise ValueError(f"invalid holds for {locale}")
+    return doc
+
+
 def load(repo):
     try:
         with open(path(repo), encoding="utf-8") as handle:
-            doc = json.load(handle)
-    except (OSError, ValueError):
+            doc = validate(json.load(handle))
+    except FileNotFoundError:
         doc = {}
     doc.setdefault("schema", 1)
     doc.setdefault("note", "Written by Scripts/observations/locale_holds.py; never by hand. A hold is a "

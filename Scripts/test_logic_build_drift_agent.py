@@ -49,6 +49,15 @@ os.environ["LPM_LIVE_LOCK"] = str(Path(tempfile.mkdtemp()) / "lock")
 agent = load("drift_agent_under_test")
 live = agent.live_lock
 DECLARED = {"version": "98.7", "build": "65432"}
+RELEASE = {"version": "13.0.1", "build": "7900"}
+CELLS = dict(current=8, superseded=0, unknown_version=0, unverified=0, derived=2, unmeasured=0,
+             retired=0, not_measured_on_current=2)
+
+
+def passed(locale, **changes):
+    data = dict(locale=locale, commit="a" * 40, logic=RELEASE, mode="live-navigation", cells=CELLS,
+                holds={}, pushed=False, result="PASS")
+    return "RESULT: PASS " + json.dumps(dict(data, **changes))
 
 
 class Spy:
@@ -57,7 +66,7 @@ class Spy:
 
     def runner(self, work, out):
         self.ran.append(work["branch"])
-        return [f'RESULT: PASS {{"locale":"{l}"}}' for l in agent.LOCALES]
+        return [passed(loc, logic={"version": "13.1", "build": "7900"}) for loc in agent.LOCALES]
 
     def poster(self, argv, env):
         self.posted.append((argv, env))
@@ -93,7 +102,7 @@ case("it names a NEW branch, in its own worktree", "drift/logic-13.1-7900" in te
 case("it bumps the declaration, then re-ingests the canon, in that order",
      text.index("--bump 13.1 7900") < text.index("logic_canon.py build") < text.index("campaign:en-US"), text)
 case("all ten locales are campaigned through the Aqua tmux gate",
-     all(f"campaign:{l}" in text for l in agent.LOCALES) and text.count("tmux -L logic-aqua send-keys -t gate:0") == 10, text)
+     all(f"campaign:{l}" in text for l in agent.LOCALES) and text.count("tmux -L logic-aqua new-window -d -t gate") == 10, text)
 case("the live lock is handed down to each campaign", text.count("LPM_LIVE_LOCK_INHERITED=") == 10)
 case("it uploads LFS objects before it pushes", text.index("git lfs push origin HEAD") < text.index("git push -u origin HEAD"))
 case("the Buzz post is the documented one",
@@ -271,12 +280,31 @@ with tempfile.TemporaryDirectory() as tmp:
     real_run(["git", "init", "-q", "-b", work["branch"], tree], check=True)
     g("remote", "add", "origin", origin)
     g("commit", "-q", "--allow-empty", "-m", "declare")
-    on_branch = g("rev-parse", "HEAD")
-    gates = [s_["gate"] for s_ in work["steps"] if "gate" in s_]
+    steps = [s for s in work["steps"] if "gate" in s]
+    gates = [s["gate"] for s in steps]
     os.makedirs(os.path.dirname(gates[0]["log"]))
+    docs = Path(tree, "docs")
+    (docs / "locale").mkdir(parents=True)
+    (docs / "observations/evidence").mkdir(parents=True)
+    projection = dict(logic=RELEASE, canon_logic=RELEASE, currency={loc: CELLS for loc in agent.LOCALES})
+    (docs / "locale/ui-labels.json").write_text(json.dumps(projection), encoding="utf-8")
+    (docs / "locale/holds.json").write_text('{"schema":1,"holds":{}}', encoding="utf-8")
+    commits = []
     for i, gate in enumerate(gates):
-        commit = on_branch if i < 9 else "0" * 40
-        Path(gate["log"]).write_text('noise\nRESULT: PASS {"locale":"%s","commit":"%s"}\n' % (agent.LOCALES[i], commit),
+        loc = agent.LOCALES[i]
+        for surface, kind in (("arrange-menus", "navigation-free"), ("system-midi-navigated", "navigation")):
+            record = dict(host=dict(RELEASE, locale=loc), observations=[{"rows": 1}],
+                          evidence=[f"evidence/day-{loc}-{kind}.census.jsonl"])
+            raw = docs / "observations" / record["evidence"][0]
+            census = dict(host=record["host"], kind=kind, census=[{"surface": surface, "role": "AXButton"}])
+            raw.write_text(agent.census_evidence.dumps(census), encoding="utf-8")
+            path = docs / "observations" / f"day-{loc}-{surface}-census.json"
+            path.write_text(json.dumps(record), encoding="utf-8")
+        g("add", "docs")
+        g("commit", "-q", "-m", loc)
+        commits.append(g("rev-parse", "HEAD"))
+        Path(gate["exit"]).write_text("0\n", encoding="utf-8")
+        Path(gate["log"]).write_text("noise\n" + passed(loc, commit=commits[-1] if i < 9 else "0" * 40) + "\n",
                                      encoding="utf-8")
     case("every campaign logged, the push not landed: the next run resumes the push", agent.pending(work) == "unpushed")
     resumed = agent.resume(work, "unpushed")
@@ -285,6 +313,45 @@ with tempfile.TemporaryDirectory() as tmp:
     case("a saved PASS whose commit is not on the branch is not verified",
          "NOT fully verified: 9/10" in agent.verdict(resumed["logged"], "13.0.1 (7900)")
          and resumed["logged"][0].startswith("RESULT: PASS"), resumed["logged"][-1])
+    last, loc = steps[-1], agent.LOCALES[-1]
+    last_log, last_exit = Path(last["gate"]["log"]), Path(last["gate"]["exit"])
+    good = passed(loc, commit=commits[-1])
+    last_log.write_text(good, encoding="utf-8")
+    case("the last campaign proves a live pass on its own commit",
+         agent.checked_result(work, last, fresh=True) == good)
+    original = raw.read_text(encoding="utf-8")
+    for broken in (original.splitlines()[0], original.replace(loc, agent.LOCALES[0]), original.replace("7900", "7999"),
+                   original.replace("AXButton", "AXWindow")):
+        raw.write_text(broken, encoding="utf-8")
+        case("a changed or truncated census invalidates a saved PASS",
+             agent.checked_result(work, last).startswith("RESULT: FAIL"), broken)
+    raw.write_text(original, encoding="utf-8")
+    case("an earlier commit counts for resume only, not a fresh campaign",
+         agent.checked_result(work, steps[0], fresh=True).startswith("RESULT: FAIL"))
+    for why, line, code in (
+        ("failed gate", good, "1"),
+        ("missing exit", good, None),
+        ("different locale in this gate", passed(agent.LOCALES[0], commit=commits[0]), "0"),
+        ("another locale's commit", passed(loc, commit=commits[0]), "0"),
+        ("cells contradict the committed projection", passed(loc, commit=commits[-1], cells=dict(CELLS, current=80)), "0"),
+        ("a symbolic ref instead of a commit", passed(loc, commit="HEAD"), "0"),
+        ("invalid JSON type", "RESULT: PASS []", "0"),
+    ):
+        last_log.write_text(line, encoding="utf-8")
+        if code is None:
+            last_exit.unlink()
+        else:
+            last_exit.write_text(code, encoding="utf-8")
+        for fresh_gate in (True, False):
+            case(f"{why} cannot pass (fresh={fresh_gate})",
+                 agent.checked_result(work, last, fresh=fresh_gate).startswith("RESULT: FAIL"))
+    last_log.write_text(good, encoding="utf-8")
+    fresh = dict(work, steps=[dict(last, gate=dict(last["gate"], send="false", wait="true"))])
+    results = agent.run_plan(fresh, lambda _l: None)
+    case("a failed Aqua launch never consumes a previous successful log or waits for a missing runner",
+         fresh.get("unpublished") and results[0].startswith("RESULT: FAIL") and not last_log.exists())
+    last_log.write_text(good, encoding="utf-8")
+    last_exit.write_text("0", encoding="utf-8")
     g("push", "-q", "origin", work["branch"])
     case("a pushed branch resumes at the pull request", agent.pending(work) == "pushed"
          and [s_["step"] for s_ in agent.resume(work)["steps"]] == ["pr"])
@@ -327,13 +394,25 @@ with tempfile.TemporaryDirectory() as tmp:
     case("an unrelated change in the tree is still refused by that check", status() != "", status())
 
 # "Verified" is said only with all ten locales measured and passing on the declared build.
-nine = ['RESULT: PASS {"locale":"%s"}' % loc for loc in agent.LOCALES[:9]]
+nine = [passed(loc) for loc in agent.LOCALES[:9]]
 case("nine of ten locales is not full verification", "NOT fully verified: 9/10" in agent.verdict(nine, "13.0.1 (7900)")
      and agent.LOCALES[9] in agent.verdict(nine, "13.0.1 (7900)"), agent.verdict(nine, "13.0.1 (7900)"))
 held = nine + ['RESULT: HOLD {"locale":"%s"}' % agent.LOCALES[9]]
 case("a HOLD is not a pass", "NOT fully verified" in agent.verdict(held, "13.0.1 (7900)"))
-ten = nine + ['RESULT: PASS {"locale":"%s"}' % agent.LOCALES[9]]
-case("all ten PASS is full verification", agent.verdict(ten, "13.0.1 (7900)").startswith("Logic 13.0.1 (7900) fully verified"))
+ten = nine + [passed(agent.LOCALES[9])]
+case("ten campaigns report separate live and canon coverage",
+     "all 10 locales PASS, 80 cells measured live, 20 derived" in agent.verdict(ten, "13.0.1 (7900)"))
+for bad in ({"result": "FAIL"}, {"logic": dict(RELEASE, build="7999")}, {"logic": dict(RELEASE, version="13.1")},
+            {"mode": "replay"}, {"mode": "dry-run"}, {"mode": "live"}, {"holds": {"changed": 3}},
+            {"commit": "HEAD"}, {"failed_step": "switch"}, {"cells": {}}, {"cells": dict(CELLS, current=0)},
+            {"cells": dict(CELLS, unmeasured=1, derived=1)}):
+    case(f"invalid campaign cannot complete the set: {bad}",
+         "NOT fully verified: 9/10" in agent.verdict(nine + [passed(agent.LOCALES[-1], **bad)], "13.0.1 (7900)"))
+case("a PASS and a HOLD for one locale conflict",
+     "NOT fully verified: 9/10" in agent.verdict(ten + held[-1:], "13.0.1 (7900)"))
+case("ten locale names with no evidence prove nothing",
+     "NOT fully verified: 0/10" in agent.verdict(['RESULT: PASS {"locale":"%s"}' % l for l in agent.LOCALES],
+                                                 "13.0.1 (7900)"))
 case("the pull request body carries the verdict", "NOT fully verified: 9/10" in agent.pr_body(nine, None, "drift/logic-13.0.1-7900"))
 
 if failures:
