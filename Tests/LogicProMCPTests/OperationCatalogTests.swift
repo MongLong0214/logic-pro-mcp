@@ -124,6 +124,7 @@ struct OperationCatalogTests {
         .mixerSetMasterVolume: ["value", "volume"],
         .mixerBank: ["count", "direction"],
         .mixerSetPluginParam: ["insert", "param", "value"],
+        .mixerRemovePlugin: ["confirmed", "plugin_name", "slot"],
         .mixerInsertPlugin: [
             // #871 `configuration` (and its alias) name the CHANNEL CONFIGURATION, used only when
             // the strip offers several and none is the spec's preference.
@@ -214,6 +215,7 @@ struct OperationCatalogTests {
             "artifact", "artifacts", "collision_policy", "confirmed", "kind", "naming_policy",
             "outputRoot", "output_root", "path", "project", "projects",
         ],
+        .projectBounce: ["bit_depth", "file_type", "filename", "output_dir", "overwrite", "range", "sample_rate", "timeout_seconds"],
         .projectCleanupApply: ["confirmed", "name", "names", "new_name", "stepId", "step_id"],
         .projectPlanSessionRepair: ["allow_create_aux", "allow_replace_send", "allow_stack_membership_change", "digest", "names", "on_ambiguity", "plan_id", "policy", "snapshot_id"],
         .projectApplySessionRepair: ["confirmed", "digest", "idempotency_key", "plan_id"],
@@ -294,6 +296,10 @@ struct OperationCatalogTests {
             params["insert"] = .int(0)
             params["param"] = .int(0)
             params["value"] = .double(0.3)
+        case .mixerRemovePlugin:
+            params["slot"] = .int(0)
+            params["plugin_name"] = .string("Gain")
+            params["confirmed"] = .bool(true)
         case .mixerInsertPlugin:
             params["slot"] = .int(0)
             params["plugin_name"] = .string("Gain")

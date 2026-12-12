@@ -7,6 +7,7 @@ import pathlib
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import textwrap
 import unittest
@@ -174,19 +175,24 @@ def workflow_problems(workflow):
         problems.append("test shards do not download the artifact named by release-build")
     if re.search(r"release-runtime-[^\n]*run_attempt", shards):
         problems.append("test shards rebuild the artifact name from their own run attempt")
-    for dependency in ("canon-locales", "native-logic-e2e"):
+    listing = job_body(workflow, "linux-listing") or ""
+    listing_name = "listing-macos-${{ github.run_id }}-${{ github.run_attempt }}"
+    if (f"listing-artifact: {listing_name}" not in release or f"name: {listing_name}" not in release
+            or "name: ${{ needs.release-build.outputs.listing-artifact }}" not in listing
+            or "github.run_attempt" in listing):
+        problems.append("Linux must compare the listing uploaded by the actual release attempt")
+    for dependency in ("canon-locales", "linux-listing", "native-logic-e2e"):
         if dependency not in build_dependencies:
             problems.append(f"required build does not depend on {dependency}")
-    for result in ("CANON_LOCALES", "NATIVE_LOGIC"):
+    for result in ("CANON_LOCALES", "LINUX_LISTING", "NATIVE_LOGIC"):
         if f'test "${result}" = success' not in build:
             problems.append(f"required build does not fail on {result}")
     return problems
 
 
-# The jobs that compile, run and merge the coverage-instrumented tests, and the one that builds the
-# exact artifact native qualification runs. They share one architecture because a profile is only
-# valid against the binary that wrote it.
-MACOS_JOBS = ("release-build", "test-build", "test-shards", "product-validation")
+# Only these jobs build or execute the arm64 artifacts. The profile reader on Linux
+# consumes the same instrumented binary as data.
+MACOS_JOBS = ("release-build", "test-build", "test-shards")
 MACOS_LABEL = "macos-15"
 
 
@@ -198,19 +204,25 @@ def shard_problems(workflow):
         return ["TEST_SHARD_COUNT is not declared once as a number of at least 2"]
     count = int(declared[0])
     shards = job_body(workflow, "test-shards") or ""
-    expected = ", ".join(str(index) for index in range(count))
+    if count != 4:
+        problems.append("the two pairs must cover exactly four serial manifests")
+    expected = ", ".join(str(index) for index in range(count // 2))
     if re.findall(r"^        shard: \[([^\]]*)\]$", shards, re.M) != [expected]:
         problems.append(f"test-shards does not run exactly shards {expected}")
     if "include:" in shards:
         problems.append("test-shards matrix carries hand-written include entries")
-    if not re.search(rf"^      max-parallel: {count}$", shards, re.M):
-        problems.append(f"test-shards does not run all {count} shards at once")
+    if not re.search(rf"^      max-parallel: {count // 2}$", shards, re.M):
+        problems.append("test-shards does not run both pairs concurrently")
     build = job_body(workflow, "test-build") or ""
     if '--shards "$TEST_SHARD_COUNT"' not in build or "ci-test-shard-manifest.py partition" not in build:
         problems.append("test-build does not deal the inventory into TEST_SHARD_COUNT shards")
     if "TEST_SHARD_SELECTOR" in workflow:
         problems.append("a hand-written suite selector is back")
     for needle, message in (
+        ('run_serial_shard "$PAIR" "$primary" &', "missing first serial shard"),
+        ('run_serial_shard "$((PAIR + 2))" "$other" &', "missing second serial shard"),
+        ('wait "$first" || failed=1', "first shard can fail silently"),
+        ('wait "$second" || failed=1', "second shard can fail silently"),
         ('test "$SHARD" -lt "$TEST_SHARD_COUNT"', "a shard does not refuse an index outside the count"),
         ('--filter "$(cat "$runtime/shard-$SHARD.filter")"', "a shard does not run its own filter"),
         ('--expected "$runtime/shard-$SHARD.txt"', "a shard does not verify its xUnit output against its own manifest"),
@@ -222,7 +234,7 @@ def shard_problems(workflow):
         problems.append("a shard selects by exclusion instead of by its own manifest")
     validation = job_body(workflow, "product-validation") or ""
     ordered = [validation.find(needle) for needle in (
-        "ci-test-shard-manifest.py verify-union", "llvm-profdata merge -sparse",
+        "ci-test-shard-manifest.py verify-union", "llvm-profdata-20 merge -sparse",
         "bash Scripts/ci-coverage-gate.sh")]
     if min(ordered) < 0 or ordered != sorted(ordered):
         problems.append("product-validation does not verify the union, then merge, then gate")
@@ -253,18 +265,14 @@ def runner_problems(workflow):
     for label in declared:
         if "intel" in label or re.search(r"macos-(?!15\b)", label):
             problems.append(f"unmeasured or Intel macOS label: {label}")
-    for name in MACOS_JOBS:
+    for name in (*MACOS_JOBS, "product-validation"):
+        expected = MACOS_LABEL if name in MACOS_JOBS else "ubuntu-latest"
         body = job_body(workflow, name) or ""
         runs_on = re.search(r"^    runs-on:\s*(.*?)\s*$", body, re.M)
         if not runs_on:
             problems.append(f"{name}: missing runs-on")
-        elif name == "product-validation":
-            if runs_on.group(1) != (
-                    "${{ needs.change-scope.outputs.full-validation == 'true' && "
-                    f"'{MACOS_LABEL}' || 'ubuntu-latest' }}}}"):
-                problems.append(f"{name}: runs-on is not {MACOS_LABEL} for full validation")
-        elif runs_on.group(1) != MACOS_LABEL:
-            problems.append(f"{name}: runs-on is {runs_on.group(1)}, not {MACOS_LABEL}")
+        elif runs_on.group(1) != expected:
+            problems.append(f"{name}: runs-on is {runs_on.group(1)}, not {expected}")
     release = job_body(workflow, "release-build") or ""
     if 'test "$(lipo -archs .build/release/LogicProMCP)" = arm64' not in release:
         problems.append("release-build does not assert the release-runtime artifact is arm64")
@@ -370,16 +378,16 @@ class RequiredVerificationWorkflow(unittest.TestCase):
                 self.assertIn("problem(s) with locale detection", result.stderr)
                 result = subprocess.run(["bash", "-c", fan_in], text=True, capture_output=True,
                     env=dict(os.environ, MODE="docs-only", SCOPE="success", CANON_LOCALES="failure",
-                             NATIVE_LOGIC="success", VALIDATION="success", PRODUCT="skipped",
+                             LINUX_LISTING="success", NATIVE_LOGIC="success", VALIDATION="success", PRODUCT="skipped",
                              DOCS_ONLY="success"))
                 self.assertNotEqual(result.returncode, 0, "a failed locale gate reached required success")
 
     def test_required_fan_in_rejects_every_non_success_verification_result(self):
         script = step_script(read(".github/workflows/ci.yml"), "build", "Product validation must pass")
         healthy = dict(os.environ, MODE="docs-only", SCOPE="success", CANON_LOCALES="success",
-                       NATIVE_LOGIC="success", VALIDATION="success", PRODUCT="skipped", DOCS_ONLY="success")
+                       LINUX_LISTING="success", NATIVE_LOGIC="success", VALIDATION="success", PRODUCT="skipped", DOCS_ONLY="success")
         self.assertEqual(subprocess.run(["bash", "-c", script], env=healthy).returncode, 0)
-        for field in ("CANON_LOCALES", "NATIVE_LOGIC"):
+        for field in ("CANON_LOCALES", "LINUX_LISTING", "NATIVE_LOGIC"):
             for state in ("failure", "cancelled", "skipped", ""):
                 with self.subTest(field=field, state=state):
                     result = subprocess.run(["bash", "-c", script], env=dict(healthy, **{field: state}))
@@ -411,7 +419,7 @@ class RequiredVerificationWorkflow(unittest.TestCase):
                 gate = subprocess.run(["bash", "-c", fan_in], text=True, capture_output=True,
                     env=dict(os.environ, MODE="docs-only", SCOPE="success",
                              CANON_LOCALES="failure" if result.returncode else "success",
-                             NATIVE_LOGIC="success", VALIDATION="success", PRODUCT="skipped",
+                             LINUX_LISTING="success", NATIVE_LOGIC="success", VALIDATION="success", PRODUCT="skipped",
                              DOCS_ONLY="success"))
                 self.assertEqual(gate.returncode == 0, status == 0, gate.stdout + gate.stderr)
 
@@ -508,7 +516,7 @@ class RequiredVerificationWorkflow(unittest.TestCase):
                 gate = subprocess.run(["bash", "-c", fan_in], text=True, capture_output=True,
                     env=dict(os.environ, MODE="docs-only", SCOPE="success",
                              CANON_LOCALES="failure" if result.returncode else "success",
-                             NATIVE_LOGIC="success", VALIDATION="success", PRODUCT="skipped",
+                             LINUX_LISTING="success", NATIVE_LOGIC="success", VALIDATION="success", PRODUCT="skipped",
                              DOCS_ONLY="success"))
                 self.assertEqual(gate.returncode, expected, gate.stdout + gate.stderr)
 
@@ -541,8 +549,8 @@ class RequiredVerificationWorkflow(unittest.TestCase):
 
     def test_detaching_native_from_required_build_is_detected(self):
         workflow = read(".github/workflows/ci.yml").replace(
-            "needs: [change-scope, canon-locales, native-logic-e2e, product-validation]",
-            "needs: [change-scope, canon-locales, product-validation]", 1)
+            "needs: [change-scope, canon-locales, linux-listing, native-logic-e2e, product-validation]",
+            "needs: [change-scope, canon-locales, linux-listing, product-validation]", 1)
         self.assertIn("required build does not depend on native-logic-e2e",
                       workflow_problems(workflow))
 
@@ -796,6 +804,49 @@ echo REACHED_THE_END_OF_THE_TAIL
         self.assertIn("name: release-runtime-${{ github.run_id }}-${{ github.run_attempt }}", release)
         self.assertEqual(shards.count("needs.release-build.outputs.runtime-artifact"), 2)
         self.assertNotIn("github.run_attempt", re.sub(r"(?m)^\s*#.*$", "", shards))
+
+    def test_a_delayed_failed_shard_can_still_read_its_producers_and_successful_sibling(self):
+        workflow = read(".github/workflows/ci.yml")
+        uploads = [block for block in re.split(r"^      - ", workflow, flags=re.M)
+                   if "uses: actions/upload-artifact@" in block]
+        for prefix in ("release-runtime-", "listing-macos-", "test-runtime-", "test-shard-"):
+            with self.subTest(input=prefix):
+                transfer, = [block for block in uploads if "          name: " + prefix in block]
+                days = int(re.search(r"^          retention-days: (\d+)$", transfer, re.M).group(1))
+                self.assertGreater(days, 30, f"{prefix} can expire while a failed-only rerun is still queued")
+
+    def test_linux_listing_uses_the_producing_attempt_and_blocks_required_success(self):
+        workflow = read(".github/workflows/ci.yml")
+        compare = step_script(workflow, "linux-listing", "Diff the listing against the macOS server's")
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            (root / "listing").mkdir()
+            (root / "Scripts").mkdir()
+            (root / "Scripts/listing_snapshot.py").write_text('print("snapshot")')
+            # Only stub package installation. Execute the real build output comparison.
+            (root / "apt-get").write_text("#!/bin/sh\nexit 0\n")
+            (root / "apt-get").chmod(0o755)
+            snapshot = root / "listing/macos.json"
+            for content in (None, "different\n", "snapshot\n"):
+                if content is not None:
+                    snapshot.write_text(content)
+                result = subprocess.run([BASH32, "-c", compare], cwd=root, capture_output=True,
+                                        env=dict(os.environ, RUNNER_TEMP=directory, PATH=directory + ":" + os.environ["PATH"]))
+                self.assertEqual(result.returncode == 0, content == "snapshot\n", result.stderr)
+        check = step_script(workflow, "linux-listing", "Check the macOS listing artifact name")
+        for name in ("listing-macos-123-1", "listing-macos-123-2", "", "listing-macos-124-1",
+                     "listing-macos-123-3", "listing-macos-123-01", "release-runtime-123-1"):
+            result = subprocess.run([BASH32, "-c", check], capture_output=True,
+                                    env=dict(os.environ, GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="2",
+                                             LISTING_ARTIFACT=name))
+            self.assertEqual(result.returncode == 0, name in ("listing-macos-123-1", "listing-macos-123-2"), name)
+        for old, new in (
+            ("name: ${{ needs.release-build.outputs.listing-artifact }}",
+             "name: listing-macos-${{ github.run_id }}-${{ github.run_attempt }}"),
+            ("canon-locales, linux-listing, native-logic-e2e", "canon-locales, native-logic-e2e"),
+            ('test "$LINUX_LISTING" = success', "true"),
+        ):
+            self.assertTrue(workflow_problems(workflow.replace(old, new)), old)
 
     def run_artifact_name_check(self, name, run_id="123", attempt="2"):
         script = step_script(read(".github/workflows/ci.yml"), "test-shards",
@@ -1166,17 +1217,19 @@ echo REACHED_THE_END_OF_THE_TAIL
                     f"runs-on: {MACOS_LABEL}\n", f"runs-on: {label}\n", 1), 1)
                 self.assertNotEqual(moved, workflow)
                 self.assertTrue(runner_problems(moved), label)
-        full = workflow.replace("&& 'macos-15' ||", "&& 'macos-15-intel' ||", 1)
-        self.assertNotEqual(full, workflow)
-        self.assertTrue(runner_problems(full))
+        validation = job_body(workflow, "product-validation")
+        moved = workflow.replace(validation, validation.replace(
+            "runs-on: ubuntu-latest", f"runs-on: {MACOS_LABEL}", 1), 1)
+        self.assertNotEqual(moved, workflow)
+        self.assertTrue(runner_problems(moved))
 
     def test_dropping_the_arm64_artifact_assertions_or_the_shard_structure_is_detected(self):
         workflow = read(".github/workflows/ci.yml")
         for needle, replacement in (
             ('          test "$(lipo -archs .build/release/LogicProMCP)" = arm64\n', ""),
             ('          test "$(lipo -archs "$test_binary")" = arm64\n', ""),
-            ("      max-parallel: 4\n", ""),
-            ("        shard: [0, 1, 2, 3]\n", "        shard: [0, 1, 2]\n"),
+            ("      max-parallel: 2\n", ""),
+            ("        shard: [0, 1]\n", "        shard: [0]\n"),
             ("needs: [change-scope, release-build, test-build, test-shards]",
              "needs: [change-scope, release-build, test-build]"),
         ):
@@ -1190,15 +1243,161 @@ echo REACHED_THE_END_OF_THE_TAIL
         self.assertEqual(shard_problems(workflow), [])
         self.assertEqual(re.findall(r"^  TEST_SHARD_COUNT: '(\d+)'$", workflow, re.M), ["4"])
 
+    def test_product_validation_refuses_any_profile_without_counters(self):
+        # Execute the whole collector and the real union verifier. The stand-in
+        # merge deliberately ignores empty inputs and the floor would pass.
+        script = step_script(read(".github/workflows/ci.yml"), "product-validation",
+                             "Verify exact union and merge coverage")
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            runtime = root / "test-runtime"
+            shards = root / "test-shards"
+            for path in (runtime, shards, root / "Scripts", root / "Tests", root / "triple/debug"):
+                path.mkdir(parents=True)
+            shutil.copy(pathlib.Path(REPO, "Scripts/ci-test-shard-manifest.py"), root / "Scripts")
+            (root / "Tests/not-run-on-hosted.json").write_text('{"tests":[]}')
+            (root / "Scripts/ci-coverage-gate.sh").write_text('touch measured\n')
+            (runtime / "candidate-sha.txt").write_text("candidate\n")
+            (runtime / "build-root.txt").write_text("/builder\n")
+            (root / "debug").symlink_to("triple/debug")
+            with tarfile.open(runtime / "runtime.tar.gz", "w:gz") as archive:
+                for name in ("debug", "triple"):
+                    archive.add(root / name, arcname=".build/" + name)
+            tests = [f"LogicProMCPTests.Pair/t{i}()\n" for i in range(4)]
+            (runtime / "inventory.txt").write_text("".join(tests))
+            for i, test in enumerate(tests):
+                (shards / f"actual-shard-{i}.txt").write_text(test)
+            tool = root / "llvm-profdata-20"
+            tool.write_text("""#!/bin/bash
+if [[ $1 == show ]]; then
+    count=$(cat "$2")
+    [[ $count != corrupt ]] || exit 1
+    echo "Maximum function count: $count"
+else
+    touch merged
+fi
+""")
+            tool.chmod(0o755)
+            for bad, payload in [(None, ""), *[(i, "") for i in range(4)], (1, "0"), (2, "corrupt")]:
+                with self.subTest(shard=bad, payload=payload):
+                    for flag in ("measured", "merged"):
+                        (root / flag).unlink(missing_ok=True)
+                    for i in range(4):
+                        (shards / f"shard-{i}.profdata").write_text(payload if i == bad else "300")
+                    result = subprocess.run([BASH32, "-c", script], cwd=root, timeout=20, text=True,
+                                            capture_output=True, env=dict(
+                                                os.environ, PATH=directory + os.pathsep + os.environ["PATH"],
+                                                GITHUB_SHA="candidate", GITHUB_WORKSPACE=directory,
+                                                RUNNER_TEMP=directory, TEST_SHARD_COUNT="4"))
+                    self.assertEqual(result.returncode == 0, bad is None, result.stdout + result.stderr)
+                    self.assertEqual((root / "merged").exists(), bad is None)
+                    self.assertEqual((root / "measured").exists(), bad is None)
+
+    def test_two_processes_produce_independent_evidence_and_either_failure_fails_the_pair(self):
+        script = step_script(read(".github/workflows/ci.yml"), "test-shards", "Run this exact serial shard")
+        # Execute the actual Bash step with a tiny runtime, real manifest verifier and a fake SwiftPM.
+        # A failing process still writes valid xUnit and profile data, so only its exit can catch it.
+        swift = r'''
+import os, sys, time
+from pathlib import Path
+args = sys.argv[1:]
+root = Path(os.environ["RUNNER_TEMP"])
+runtime = root / "test-runtime"
+scratch = Path(args[args.index("--scratch-path") + 1])
+if "list" in args:
+    print((runtime / "inventory.txt").read_text(), end="")
+    sys.exit()
+assert {"--skip-build", "--no-parallel", "--enable-code-coverage"} <= set(args)
+index = int(args[args.index("--filter") + 1])
+assert os.environ["TMPDIR"] == str(root / f"tmp-{index}") + "/"
+assert os.environ["LLVM_PROFILE_FILE"] == str(root / f"logicpromcp-profraw-{index}/%m-%p.profraw")
+assert Path.cwd() == Path(os.environ["GITHUB_WORKSPACE"]).resolve() == scratch.resolve().parent
+assert Path(".build/release/LogicProMCP").is_file() and Path(".build/debug/LogicProMCP").is_file()
+inventory = Path("Resources/library-inventory.json")
+assert inventory.read_text() == "original"
+inventory.write_text(str(index))
+(scratch / "driver.lock").touch(exist_ok=False)
+(root / f"started-{index}").touch()
+for _ in range(500):
+    if (root / f"started-{(index + 2) % 4}").exists():
+        break
+    time.sleep(0.01)
+else:
+    sys.exit("the sibling never started")
+assert inventory.read_text() == str(index)
+xml = Path(args[args.index("--xunit-output") + 1])
+xml.write_text(f'<testsuite><testcase classname="LogicProMCPTests.Pair" name="t{index}()"/></testsuite>')
+profile = scratch / "triple/debug/codecov/default.profdata"
+profile.parent.mkdir()
+profile.write_text(str(index))
+sys.exit(17 if str(index) == os.environ["FAIL_SHARD"] else 0)
+'''
+        for pair, failing in ((0, ""), (1, ""), (0, "0"), (1, "3")):
+            with self.subTest(pair=pair, failing=failing), tempfile.TemporaryDirectory() as directory:
+                root = pathlib.Path(directory)
+                workspace = root / "checkout"
+                workspace.mkdir()
+                (workspace / "Scripts").symlink_to(pathlib.Path(REPO, "Scripts"))
+                (workspace / "Tests").mkdir()
+                (workspace / "Tests/not-run-on-hosted.json").write_text('{"tests":[]}')
+                (workspace / "Resources").mkdir()
+                (workspace / "Resources/library-inventory.json").write_text("original")
+                def git(*args):
+                    return subprocess.check_output(["git", "-c", "user.name=test", "-c", "user.email=test@example.org",
+                                                    *args], cwd=workspace, text=True).strip()
+                git("init", "-q")
+                git("add", "Scripts", "Tests", "Resources")
+                git("commit", "-qm", "fixture")
+                candidate = git("rev-parse", "HEAD")
+                driver = root / "swift"
+                driver.write_text(f"#!{sys.executable}\n" + swift)
+                driver.chmod(0o755)
+                runtime = root / "test-runtime"
+                release = root / "release-runtime"
+                for folder in (runtime, release):
+                    folder.mkdir()
+                    (folder / "candidate-sha.txt").write_text(candidate + "\n")
+                (release / "LogicProMCP").touch()
+                debug = root / "image/triple/debug"
+                debug.mkdir(parents=True)
+                (root / "image/debug").symlink_to("triple/debug")
+                for name in ("LogicProMCP", "LogicProMCPPackageTests.xctest/Contents/MacOS/LogicProMCPPackageTests"):
+                    binary = debug / name
+                    binary.parent.mkdir(parents=True, exist_ok=True)
+                    binary.touch(mode=0o755)
+                with tarfile.open(runtime / "runtime.tar.gz", "w:gz") as archive:
+                    archive.add(root / "image", arcname=".build")
+                tests = [f"LogicProMCPTests.Pair/t{i}()\n" for i in range(4)]
+                (runtime / "inventory.txt").write_text("".join(tests))
+                for index, test in enumerate(tests):
+                    (runtime / f"shard-{index}.txt").write_text(test)
+                    (runtime / f"shard-{index}.filter").write_text(str(index))
+                result = subprocess.run([BASH32, "-c", script], cwd=workspace, timeout=20,
+                                        text=True, capture_output=True, env=dict(
+                                            os.environ, PATH=directory + os.pathsep + os.environ["PATH"],
+                                            GITHUB_SHA=candidate, GITHUB_WORKSPACE=str(workspace),
+                                            RUNNER_TEMP=directory, TEST_SHARD_COUNT="4",
+                                            PAIR=str(pair), FAIL_SHARD=failing))
+                self.assertEqual(result.returncode == 0, not failing, result.stdout + result.stderr)
+                for index in (pair, pair + 2):
+                    if str(index) == failing:
+                        continue
+                    out = root / f"test-shard-{pair}/shard-{index}"
+                    self.assertEqual((out / f"shard-{index}.profdata").read_text(), str(index))
+                    self.assertEqual((out / f"actual-shard-{index}.txt").read_text(), tests[index])
+
     def test_every_way_of_dropping_a_shard_from_the_union_or_the_merge_is_detected(self):
         workflow = read(".github/workflows/ci.yml")
         for name, needle, replacement in (
             ("count raised without a matrix entry", "TEST_SHARD_COUNT: '4'", "TEST_SHARD_COUNT: '5'"),
-            ("matrix entry dropped", "shard: [0, 1, 2, 3]", "shard: [0, 1, 2]"),
-            ("matrix entry added", "shard: [0, 1, 2, 3]", "shard: [0, 1, 2, 3, 4]"),
-            ("matrix hand-written", "        shard: [0, 1, 2, 3]\n",
+            ("matrix entry dropped", "shard: [0, 1]", "shard: [0]"),
+            ("matrix entry added", "shard: [0, 1]", "shard: [0, 1, 2]"),
+            ("matrix hand-written", "        shard: [0, 1]\n",
              "        include:\n          - shard: 0\n"),
-            ("throttled", "max-parallel: 4", "max-parallel: 2"),
+            ("throttled", "max-parallel: 2", "max-parallel: 1"),
+            ("duplicated first shard", "PAIR + 2", "PAIR + 0"),
+            ("ignore first failure", 'wait "$first" || failed=1', 'wait "$first" || true'),
+            ("ignore second failure", 'wait "$second" || failed=1', 'wait "$second" || true'),
             ("inventory not dealt by count", '--shards "$TEST_SHARD_COUNT"', "--shards 2"),
             ("selector back", "  TEST_SHARD_COUNT: '4'\n",
              "  TEST_SHARD_COUNT: '4'\n  TEST_SHARD_SELECTOR: 'x'\n"),

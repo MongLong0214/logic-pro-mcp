@@ -102,7 +102,7 @@ struct QualificationLiveGateVerdictTests {
         }
         let verdicts = QualificationLiveGateVerdict.verdicts(
             results: results, requested: OperationRegistry.specs, fixture: nil)
-        #expect(OperationRegistry.specs.count == 147)
+        #expect(OperationRegistry.specs.count == 148)
         #expect(verdicts.count == OperationRegistry.specs.count)
         #expect(Set(verdicts.map(\.operationID)).count == verdicts.count)
         #expect(Set(verdicts.map(\.operationID)) == Set(OperationRegistry.specs.map(\.id.rawValue)))
@@ -184,7 +184,7 @@ struct QualificationLiveGateVerdictTests {
                 spec: Self.spec(id), result: Self.probeOnly(id), fixture: nil)
             #expect(evaluation.verdict == .notQualified(.consentProbeOnly), "\(id.rawValue)")
         }
-        for id in [OperationID.projectBounce, .transportSetCycleRange] {
+        for id in [OperationID.transportSetCycleRange] {
             let evaluation = QualificationLiveGateVerdict.evaluate(
                 spec: Self.spec(id), result: Self.probeOnly(id), fixture: nil)
             #expect(evaluation.verdict == .notQualified(.unsupportedByContract), "\(id.rawValue)")

@@ -234,7 +234,7 @@ struct Issue112CommandDeadlineTests {
         #expect(LogicProServer.commandDeadlineSeconds(tool: "logic_tracks", command: "scan_library") == 300)
         #expect(LogicProServer.commandDeadlineSeconds(tool: "logic_midi", command: "import_file") == 300)
         // Unsupported standalone bounce terminates without UI on the short tier.
-        #expect(LogicProServer.commandDeadlineSeconds(tool: "logic_project", command: "bounce") == 25)
+        #expect(LogicProServer.commandDeadlineSeconds(tool: "logic_project", command: "bounce") == 300)
         // Medium tier — multi-step menu/library navigation.
         #expect(LogicProServer.commandDeadlineSeconds(tool: "logic_tracks", command: "set_instrument") == 90)
         #expect(AccessibilityChannel.setInstrumentLibraryNavigationDeadlineSeconds == 30)

@@ -234,7 +234,7 @@ private let operationTraceCensusReadRoutes: Set<String> = [
 private let operationTraceCensusInternalWriteRoutes: Set<String> = [
     "mmc.play", "mmc.record_strobe", "mmc.stop",
     "nav.capture_markers", "nav.delete_marker", "nav.open_marker_list", "nav.rename_marker", "nav.zoom_to_fit",
-    "plugin.insert", "plugin.insert_verified", "plugin.set_bypass_verified", "plugin.set_eq_band_verified", "plugin.set_param_verified",
+    "plugin.insert", "plugin.insert_verified", "plugin.remove", "plugin.set_bypass_verified", "plugin.set_eq_band_verified", "plugin.set_param_verified",
     "region.move_to_playhead", "region.rename",
     "track.create_audio", "track.create_drummer", "track.create_external_midi", "track.create_instrument",
     "track.rename", "track.select", "track.set_arm", "track.set_automation", "track.set_input_monitoring", "track.set_instrument",
@@ -1042,6 +1042,8 @@ private func operationTraceCoverageParams(
         return ["ordinal": .int(1), "mode": .string("pre_fader"), "expected_current": .string("post_fader")]
     case .mixerSetPluginParam:
         return ["track": .int(0), "insert": .int(0), "param": .int(0), "value": .double(0.5)]
+    case .mixerRemovePlugin:
+        return ["track": .int(0), "slot": .int(0), "plugin_name": .string("Gain"), "confirmed": .bool(true)]
     case .mixerInsertPlugin:
         return [
             "track": .int(0), "slot": .int(0), "plugin_name": .string("Gain"),

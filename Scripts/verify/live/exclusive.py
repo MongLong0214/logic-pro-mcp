@@ -7,7 +7,7 @@ Two things make a live run's readings belong to that run, and this module is bot
    coordinator exports as `$S/LIVE.lock` and the tests point elsewhere. There is no default: a
    default names one scratchpad, and a process started with another would take another lock and
    lose exclusivity without a word (plan-p0b2 D7). Unset, empty or relative, `lock_path` refuses.
-   A lock whose pid is dead on this host is STALE, and is reported as such. A lock that names no
+   A lock is STALE once its pid and any delegated pane group are gone on this host. A lock with no
    pid (`touch LIVE.lock`, which is how scratchpad/live291.sh takes it) cannot be proven stale and
    is treated as held.
 2. No other LogicProMCP server and no `.xctest` bundle may be running. Either one opens virtual MCU
@@ -72,6 +72,24 @@ def pid_alive(pid):
     return True
 
 
+def pane_alive(pid, alive=pid_alive):
+    """Noninteractive tmux commands share their pane's group. A child can outlive the shell."""
+    if type(pid) is not int or pid <= 1:
+        return None
+    living = alive(pid)
+    if living is not False:
+        return living
+    try:
+        os.killpg(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return None
+    return True
+
+
 def read_lock(path=None, alive=pid_alive):
     """What the lock file says, raw, and whether its holder is provably gone.
 
@@ -98,6 +116,10 @@ def read_lock(path=None, alive=pid_alive):
     host = holder.get("host") if holder else None
     same_host = host == socket.gethostname() if host is not None else None
     living = alive(pid) if isinstance(pid, int) and same_host else None
+    # A detached Aqua pane can outlive the drift agent. Recovery requires both to be gone.
+    if living is False and "pane_pid" in holder:
+        pane = holder["pane_pid"]
+        living = pane_alive(pane, alive)
     return {"path": path, "exists": True, "raw": text, "holder": holder, "pid": pid, "host": host,
             "same_host": same_host, "pid_alive": living, "stale": living is False,
             "identity": [stat.st_dev, stat.st_ino]}
@@ -155,7 +177,7 @@ def _recover_stale(path, found, alive):
         os.close(fd)
 
 
-def acquire(purpose, path=None, break_stale=True, alive=pid_alive):
+def acquire(purpose, path=None, break_stale=True, alive=pid_alive, *, owner_pid=None):
     """Take the lock once, or say who has it. Never waits beyond the bounded recovery flock.
 
     A stale lock (see `read_lock`) is moved aside to `<path>.stale-<pid>-<ns>` by
@@ -167,7 +189,8 @@ def acquire(purpose, path=None, break_stale=True, alive=pid_alive):
     """
     path = path or lock_path()
     token = f"{os.getpid()}-{time.time_ns()}"
-    holder = {"pid": os.getpid(), "host": socket.gethostname(), "purpose": purpose,
+    # A short-lived CLI can hold the file for the shell that launched it.
+    holder = {"pid": os.getpid() if owner_pid is None else owner_pid, "host": socket.gethostname(), "purpose": purpose,
               "token": token, "created_unix": time.time()}
     body = json.dumps(holder, sort_keys=True).encode("utf-8")
     broken = None
@@ -199,6 +222,9 @@ def release(taken):
         return {"released": False, "cause": "the lock was already gone", "found": found}
     if (found.get("holder") or {}).get("token") != token:
         return {"released": False, "cause": "the lock now belongs to someone else", "found": found}
+    pane = (found.get("holder") or {}).get("pane_pid")
+    if pane is not None and pane_alive(pane) is not False:
+        return {"released": False, "cause": "the delegated pane is still live", "found": found}
     try:
         os.unlink(path)
     except OSError as exc:

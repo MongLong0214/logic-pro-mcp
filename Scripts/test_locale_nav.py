@@ -64,6 +64,8 @@ ROWS = [
     {"surface": "arrange.menus", "role": "AXMenuItem", "title": "MIDI 파일…", "identifier": None,
      "path": "AXMenuBar/AXMenuBarItem[파일]/AXMenu/AXMenuItem[내보내기]/AXMenu/AXMenuItem[MIDI 파일…]"},
 ]
+for row, key, mods in zip(ROWS, ("N", "A", "B"), (2, 0, 0)):
+    row.update(shortcut=key, modifiers=mods)
 CENSUS = {"census": ROWS, "host": {"locale": "ko-KR"}}
 LABELS = {"labels": {"saveAsMenuItem": {"canonical": "Save As…", "variants": ["별도 저장…", "Speichern unter …"]},
                      "midiFileMenuItem": {"canonical": "MIDI File…", "variants": ["MIDI 파일…"]},
@@ -81,7 +83,12 @@ case("`under` names the parent menu and makes it one", path and "[가져오기]"
 case("a label with no set is refused", nav.resolve({"label": "nope"}, CENSUS, LABELS)[0] is None)
 case("an ellipsis spelt three dots is the same title", nav.fold("Save As...") == nav.fold("Save As…"))
 spec, why = nav.open_spec({"id": "s", "surface": "x", "open": [{"label": "nope"}, {"shortcut": {"char": "N", "mods": 2}}]}, CENSUS, LABELS)
-case("the next strategy is tried when one does not resolve", spec and spec["open"]["kind"] == "menu-shortcut", (spec, why))
+case("the next strategy resolves to an exact menu item",
+     spec and spec["open"]["kind"] == "menu-shortcut" and spec["open"]["path"] == ROWS[0]["path"], (spec, why))
+ambiguous = dict(CENSUS, census=ROWS + [dict(ROWS[0], path="another command")])
+case("a duplicate shortcut is never pressed", nav.open_spec(
+    {"id": "duplicate", "surface": "x", "open": [{"shortcut": {"char": "n", "mods": 2}}]},
+    ambiguous, LABELS)[0] is None)
 spec, why = nav.open_spec({"id": "s", "surface": "x", "open": [{"label": "nope"}]}, CENSUS, LABELS)
 case("no strategy resolving is UNRESOLVED, with the reason", spec is None and why, why)
 
@@ -154,6 +161,58 @@ stepper(m, [bad, fine])
 rows, reports, ok = m.run("ko-KR", plan, CENSUS, LABELS, "bin", "scratch", out=lambda _l: None)
 case("MUTANT: without the stop a run goes on past a window it could not close", ok is True and calls == ["A", "B"])
 
+# The evidence must say which step supplied each row, even with two dialogs on the same surface.
+evidence = load(HERE / "census_evidence.py", "navigation_evidence")
+valid = dict(fine, census=[{"surface": "s", "role": "AXButton", "path": "p"}])
+
+
+def projected(steps, results):
+    nav3 = load(NAV, "nav_reports")
+    stepper(nav3, results)
+    rows, reports, ok = nav3.run("ko-KR", steps, CENSUS, LABELS, "bin", "scratch", out=lambda _l: None)
+    assert ok
+    return evidence.loads(evidence.dumps({"host": CENSUS["host"], "kind": "navigation",
+                                          "steps": reports, "census": rows}))
+
+
+full = projected(plan, [valid, valid])
+case("two restored steps each prove their own read", evidence.navigation_gaps(full, plan, CENSUS, LABELS) == [])
+for missed in (dict(valid, opened=False), dict(valid, census=[]), dict(valid, error="action failed")):
+    partial = projected(plan, [valid, missed])
+    case("a missed step preserves only the other step's valid rows and prevents PASS",
+         len(partial["census"]) == 1 and evidence.navigation_gaps(partial, plan, CENSUS, LABELS) == ["b"], partial)
+unresolved = {"steps": [plan["steps"][0], dict(plan["steps"][1], open=[{"label": "noSuchLabel"}])]}
+partial = projected(unresolved, [valid])
+case("an unresolved menu path cannot count", evidence.navigation_gaps(partial, unresolved, CENSUS, LABELS) == ["b"])
+changed_menu = dict(CENSUS, census=[dict(row, path="changed") for row in ROWS])
+try:
+    evidence.navigation_gaps(full, plan, changed_menu, LABELS)
+    refused = False
+except ValueError:
+    refused = True
+case("a shortcut resolving to a different item invalidates the earlier report", refused)
+for strategy in ([{"shortcut": {"char": "C", "mods": 0}}],
+                 [{"label": "noSuchLabel"}, *plan["steps"][0]["open"]]):
+    changed = {"steps": [dict(plan["steps"][0], open=strategy), plan["steps"][1]]}
+    try:
+        evidence.navigation_gaps(full, changed, CENSUS, LABELS)
+        refused = False
+    except ValueError:
+        refused = True
+    case("changing only the opener invalidates a saved result, even with the same fallback", refused)
+for mutation in (lambda d: d["steps"].pop(), lambda d: d["census"].reverse(),
+                 lambda d: d["steps"][0]["target"]["open"].update(char="Z"),
+                 lambda d: d["steps"][0].update(restored=False), lambda d: d["steps"][0].update(project_untouched=False),
+                 lambda d: d["steps"][0].update(rows=True), lambda d: d["census"][0].update(surface="other")):
+    broken = evidence.loads(evidence.dumps(full))
+    mutation(broken)
+    try:
+        evidence.navigation_gaps(broken, plan, CENSUS, LABELS)
+        refused = False
+    except ValueError:
+        refused = True
+    case("the filed step reports must match the plan, restoration, and raw rows", refused, broken)
+
 # ---- filing ------------------------------------------------------------------------------------------
 nav_row = {"surface": "project.lifecycle", "path": "AXWindow[저장]/AXButton", "role": "AXButton", "title": "취소",
            "description": None, "help": None, "value": None, "identifier": "CancelButton"}
@@ -166,6 +225,66 @@ case("every step names a surface the taxonomy knows",
      all(f"`{s['surface']}`" in (HERE.parent / "docs/observations/SURFACES.md").read_text(encoding="utf-8") for s in plan_json["steps"]),
      [s["surface"] for s in plan_json["steps"]])
 case("no step carries a localised string", all(not any(ord(c) > 0x2FF for c in json.dumps(s)) for s in plan_json["steps"]))
+
+# These three names and the selector are the actual File submenu paths of the
+# ten navigation-free captures at 2c18b6e7c. The toolbar uses a different Italian name.
+bounce_paths = {
+    "de-DE": ("Ablage", "Bouncen", "Projekt oder Abschnitt …"),
+    "en-US": ("File", "Bounce", "Project or Section…"),
+    "es-ES": ("Archivo", "Bounce", "Proyecto o sección…"),
+    "fr-FR": ("Fichier", "Bounce", "Projet ou section…"),
+    "it-IT": ("File", "Esegui il bounce", "Progetto o sezione…"),
+    "ja-JP": ("ファイル", "バウンス", "プロジェクトまたは選択範囲…"),
+    "ko-KR": ("파일", "바운스", "프로젝트 또는 섹션…"),
+    "pt-BR": ("Arquivo", "Renderizar", "Projeto ou Seção…"),
+    "zh-CN": ("文件", "并轨", "项目或部分…"),
+    "zh-TW": ("檔案", "併軌", "計畫案或段落⋯"),
+}
+bounce, = [s for s in plan_json["steps"] if s["id"] == "bounce"]
+policy = json.loads((HERE.parent / "docs/locale/ui-labels.json").read_text(encoding="utf-8"))
+case("bounce covers each supported locale", set(bounce_paths) == set(policy["supported_locales"]))
+
+
+def bounce_leaf(bar, parent, title):
+    path = f"AXMenuBar/AXMenuBarItem[{bar}]/AXMenu/AXMenuItem[{parent}]/AXMenu/AXMenuItem[{title}]"
+    return dict(role="AXMenuItem", surface="arrange.menus", title=title, path=path,
+                enabled=True, identifier="globalMenuItemCall:")
+
+
+tables = load(HERE / "logic_ui_labels.py", "bounce_projections")
+for loc, titles in bounce_paths.items():
+    case(f"{loc} menu paths are reachable from the bounce helper",
+         all(title.lower() in choices for title, choices in zip(titles, (
+             tables.FILE_MENU_BAR_ITEM, tables.BOUNCE_DIALOG_KEYWORDS, tables.BOUNCE_PROJECT_OR_SECTION))))
+    leaf = bounce_leaf(*titles)
+    captured = dict(host={"locale": loc}, census=[leaf])
+    target, reason = evidence.open_spec(bounce, captured, policy)
+    case(f"{loc} binds the File submenu and selector in the live spec",
+         target and target["open"] == dict(kind="menu-path", path=leaf["path"], identifier=leaf["identifier"]), reason)
+
+italian = bounce_leaf(*bounce_paths["it-IT"])
+for problem, candidates in (
+    ("toolbar name", [bounce_leaf("File", "Bounce", italian["title"])]),
+    ("different bar", [bounce_leaf("Edit", *bounce_paths["it-IT"][1:])]),
+    ("extra submenu", [dict(italian, path=italian["path"].replace("]/AXMenu/", "]/AXMenu/AXMenuItem[X]/AXMenu/", 1))]),
+    ("other selector", [dict(italian, identifier="other:")]),
+    ("absent selector", [dict(italian, identifier=None)]),
+    ("disabled target", [dict(italian, enabled=False)]),
+    ("changed leaf", [dict(italian, title="other")]),
+    ("ambiguous path", [italian, dict(italian, identifier="other:")]),
+    ("duplicated command", [italian, italian]),
+    ("another language", [bounce_leaf(*bounce_paths["en-US"])]),
+):
+    captured = dict(host={"locale": "it-IT"}, census=candidates)
+    case(f"bounce rejects {problem}", evidence.open_spec(bounce, captured, policy)[0] is None)
+
+for problem, edits in (("toolbar", dict(role="AXButton")), ("tooltip", dict(attribute="help")),
+                       ("another locale", dict(locale="en-US"))):
+    changed = json.loads(json.dumps(policy))
+    changed["labels"]["bounceMenuItem"]["provenance"][bounce_paths["it-IT"][1]].update(edits)
+    captured = dict(host={"locale": "it-IT"}, census=[italian])
+    case(f"the Italian menu name cannot come from {problem}",
+         evidence.open_spec(bounce, captured, changed)[0] is None)
 
 if failures:
     for line in failures:

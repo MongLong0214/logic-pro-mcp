@@ -184,7 +184,7 @@ def main():
          touches_logic(literals) == [], touches_logic(literals))
     case("MUTANT: the check does see an osascript call when one is added",
          touches_logic(literals + ["osascript -e 'tell application \"Logic Pro\" to quit'"]) != [])
-    probe = PROBE.read_text(encoding="utf-8")
+    probe = PROBE.read_text(encoding="utf-8") + (OBS_TOOLS / "locale_probe_identity.swift").read_text(encoding="utf-8")
     writes = [w for w in ("AXUIElementPerformAction", "AXUIElementSetAttributeValue", "CGEventPost",
                           ".post(tap", "NSAppleScript", "Process()") if w in probe]
     case("the probe never presses, sets, posts an event or runs a process", writes == [], writes)
@@ -279,6 +279,20 @@ def main():
                               date="2026-11-17", labels_mod=labels, records_mod=nogate)
     case("MUTANT: without the version gate a census of an unknown Logic is filed",
          rc == 0 and list((empty / "docs/observations").glob("*.json")), rc)
+
+    live = census_doc()
+    live["host"]["process"] = "a" * 64
+    live["census"].append({"surface": "arrange.window", "role": "AXWindow", "path": "AXWindow"})
+    census.check_capture(live, DECLARED)
+    for bad in (dict(live, host=dict(live["host"], version="13.1")),
+                dict(live, host=dict(live["host"], build="1")),
+                dict(live, host=dict(live["host"], process="")), dict(live, census=live["census"][:1])):
+        try:
+            census.check_capture(bad, DECLARED)
+            refused = False
+        except RuntimeError:
+            refused = True
+        case("a live census must identify the release and read both surfaces", refused, bad)
 
     # the locale is proved, not assumed
     bar = {"es-ES": ["Apple", "Logic Pro", "Archivo", "Edición", "Pista", "Navegar", "Grabar", "Mezcla",

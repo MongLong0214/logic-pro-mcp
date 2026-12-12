@@ -169,7 +169,9 @@ struct IndexBindingCensusTests {
         //   • edit.rename_region (#1588) → its `track` is the lane of a REGION slot, and the
         //                              write is refused unless exactly one region at
         //                              (track, start_bar) is currently named `current_name`.
-        #expect(hazards == [.mixerInsertPlugin, .mixerSetPluginParam, .editRenameRegion])
+        //   • mixer.remove_plugin (#1618) → refused unless the slot at (track, slot) currently
+        //                              reads the named plug-in.
+        #expect(hazards == [.mixerInsertPlugin, .mixerSetPluginParam, .editRenameRegion, .mixerRemovePlugin])
 
         // The distinguishing property is real, not incidental: none of these can
         // accept the escape hatch their would-be corroboration refusal names.
