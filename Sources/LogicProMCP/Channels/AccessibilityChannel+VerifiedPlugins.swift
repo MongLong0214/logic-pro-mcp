@@ -2984,7 +2984,7 @@ extension AccessibilityChannel {
                 || key == "editor_close_observed" || key == "editor_close_attempted"
                 || key == "editor_cleanup_diagnostics" || key == "editor_cleanup_unobserved"
                 || key == "editor_still_open" || key == "recovery_hint"
-                || key == "opener_action_attempted" {
+                || key == "opener_action_attempted" || key == "editor_closed" {
                 extras[key] = value
             }
         }
@@ -3317,6 +3317,9 @@ extension AccessibilityChannel {
         // make acquisition fail with two editors, and every newly observed
         // editor from that failed attempt still needs best-effort cleanup.
         var constructedWindowsNeedingCleanup: [AXUIElement] = []
+        // Editors this read opened while its project/slot context was still
+        // confirmed. Only these may be closed after custody later ends.
+        var custodyConfirmedOwnedWindows: [AXUIElement] = []
         var restorePluginViewOnExit: (() -> ControlsViewBooleanParameterWriter.ViewRestoration)?
         var readContextEnded = false
         var acquisitionActionAttempted = false
@@ -3355,6 +3358,21 @@ extension AccessibilityChannel {
             }
             return true
         }
+        // A read that loses project or slot custody still owns the editor it
+        // created (pre-open census) while that exact window still shows this
+        // track and plug-in. Leaving it open made later reads bind it (en,
+        // 2026-12-12). A retitled or replaced window is never closed.
+        func ownedEditorCloseAllowed(_ window: AXUIElement) -> Bool {
+            if editorCloseAllowed(window) { return true }
+            guard access.isRead, pluginRollbackOperationIsCurrent(),
+                  custodyConfirmedOwnedWindows.contains(where: { CFEqual($0, window) }),
+                  case .success(let editors) = AXLogicProElements.matchingPluginEditorWindows(
+                    forTrackName: trackName,
+                    matchingPluginID: pluginID,
+                    matchingObservedPluginName: matchesTargetBoundObservedPluginName ? pluginID : nil,
+                    runtime: runtime) else { return false }
+            return editors.contains(where: { CFEqual($0, window) })
+        }
         func currentAppWindows() -> [AXUIElement]? {
             guard let app = AXLogicProElements.appRoot(runtime: runtime) else { return nil }
             switch AXHelpers.getAttributeResult(
@@ -3374,7 +3392,7 @@ extension AccessibilityChannel {
                     pluginID: pluginID,
                     runtime: runtime,
                     validatingObservedAbsence: { _ in acquisitionAllowed() },
-                    allowingChanges: editorCloseAllowed
+                    allowingChanges: ownedEditorCloseAllowed
                 )
             }
         }
@@ -3407,6 +3425,7 @@ extension AccessibilityChannel {
         func appendOwnedEditorCleanup(to extras: inout [String: Any]) {
             if access.isRead {
                 extras["opener_action_attempted"] = acquisitionActionAttempted
+                extras["editor_closed"] = false
                 if constructedWindowsNeedingCleanup.isEmpty, acquisitionActionAttempted, readContextEnded {
                     extras["editor_cleanup_unobserved"] = true
                 }
@@ -3419,14 +3438,17 @@ extension AccessibilityChannel {
                 pluginID: pluginID,
                 runtime: runtime,
                 validatingObservedAbsence: { _ in acquisitionAllowed() },
-                allowingChanges: editorCloseAllowed
+                allowingChanges: ownedEditorCloseAllowed
             )
             let closeAttempted = closeOutcomes.contains { $0.attemptCount > 0 }
             let closeObserved = closeOutcomes.allSatisfy(\.observed)
             // This explicit attempt owns cleanup on success and refusal alike.
             constructedWindowsNeedingCleanup.removeAll()
             extras["editor_close_observed"] = closeObserved
-            if access.isRead { extras["editor_close_attempted"] = closeAttempted }
+            if access.isRead {
+                extras["editor_close_attempted"] = closeAttempted
+                extras["editor_closed"] = closeObserved
+            }
             if !closeObserved {
                 extras["editor_cleanup_diagnostics"] = closeOutcomes
                     .filter { !$0.observed }
@@ -3629,6 +3651,9 @@ extension AccessibilityChannel {
             // install best-effort cleanup before any mismatch return can leave
             // an editor that this attempt may have opened behind.
             constructedWindowsNeedingCleanup = newlyObservedMatchingEditors
+            // The poll accepts a positive census before its context check, so
+            // ownership is recorded only if the context still holds now.
+            if acquisitionAllowed() { custodyConfirmedOwnedWindows = newlyObservedMatchingEditors }
             guard matchingEditorsAfterPress.count == 1,
                   newlyObservedMatchingEditors.count == 1 else {
                 if case let .pluginIdentityMismatch(observedNames) = AXLogicProElements.pluginWindowMatch(
@@ -3772,7 +3797,11 @@ extension AccessibilityChannel {
                     matchingObservedPluginName: matchesTargetBoundObservedPluginName ? pluginID : nil,
                     runtime: runtime) {
                 let created = editors.filter { candidate in !before.contains { CFEqual($0, candidate) } }
-                if created.count == 1 { constructedWindowsNeedingCleanup = created }
+                if created.count == 1 {
+                    constructedWindowsNeedingCleanup = created
+                    // A window first seen after context loss is never ours.
+                    if acquisitionAllowed() { custodyConfirmedOwnedWindows = created }
+                }
             }
             // A polling attempt may have observed a same-track editor with the
             // requested control but the wrong (or unreadable) header. Report
@@ -3862,6 +3891,7 @@ extension AccessibilityChannel {
            !beforeNormalAcquisition.contains(where: { CFEqual($0, window) }) {
             // Register the acquired editor before popup or view setup can refuse.
             constructedWindowsNeedingCleanup = [window]
+            if acquisitionAllowed() { custodyConfirmedOwnedWindows = [window] }
         }
         let popupCleanup = pluginPopupMenuCleaner(runtime)
         guard popupCleanup.isClean else {
@@ -3944,6 +3974,44 @@ extension AccessibilityChannel {
             runtime: runtime.ax
         ) {
         case let .refused(failure, restoration):
+            // An unreadable Controls table under intact custody is an unknown
+            // value (State B), not a refused target. Custody loss stays State C.
+            if controlsReadKind != nil, case let .read(rawUnit, _, _) = access,
+               { () -> Bool in
+                   // Only a structure failure counts, and only when exactly one
+                   // Controls table was reached and its rows then failed to read.
+                   // Failures to read, authorize or perform view setup (switcher,
+                   // menu, AXEnabled, slider evidence) keep their State C refusal.
+                   switch failure {
+                   case .entryViewNotConfirmed: break
+                   case let .viewStructureDidNotConfirm(.controls, observed):
+                       // After our pick the view is restored before we return,
+                       // so use the deadline census: one table, unread rows.
+                       return observed.tableCount == 1 && observed.rowCount == nil
+                   default: return false
+                   }
+                   guard let controlsViewRowLabel,
+                         case let .success(census) = AXHelpers.censusDescendantResult(
+                            of: window, role: kAXTableRole, maxDepth: 8, runtime: runtime.ax),
+                         census.matches.count == 1 else { return false }
+                   switch ControlsViewBooleanParameterWriter.rowControls(
+                       label: controlsViewRowLabel, in: window, runtime: runtime.ax) {
+                   case .failure(.accessibilityReadFailed), .failure(.accessibilityReadMalformed): return true
+                   default: return false
+                   }
+               }(),
+               viewChangesAllowed() {
+                var extras: [String: Any] = [
+                    "operation": operation, "target_identity": identity, "param": paramAlias,
+                    "raw_unit": rawUnit, "observation_scope": "current_insert_parameter",
+                    "verify_source": "ax_plugin_window", "write_attempted": false,
+                    "parameter_read_status": "unreadable",
+                ]
+                extras.merge(failure.responseDiagnostics) { _, new in new }
+                append(pluginViewRestoration: restoration, to: &extras)
+                appendOwnedEditorCleanup(to: &extras)
+                return .success(HonestContract.encodeV2StateB(reason: .readbackUnavailable, extras: extras))
+            }
             var extras: [String: Any] = [
                 "operation": operation,
                 "target_identity": identity,
@@ -4031,7 +4099,9 @@ extension AccessibilityChannel {
                 }
             )
             if let replacementObservedAtPick {
+                // Transferred only under `acquisitionAllowed()` above.
                 constructedWindowsNeedingCleanup = [replacementObservedAtPick]
+                custodyConfirmedOwnedWindows = [replacementObservedAtPick]
             }
             return restoration
         }
