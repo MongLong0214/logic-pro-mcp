@@ -1045,14 +1045,22 @@ struct TrackDispatcher: OperationTraceDispatching {
                 )
             }
             let traceID = await startTraceIfEnabled(command: command)
+            let contradictions = AXTrackBinding.StructuralContradictions()
             let result = await withWriteBoundaryArmed(traceID) {
-                await router.route(
-                    operation: "track.sort_verified",
-                    params: [
-                        "criterion": criterion.rawValue,
-                        "expected_order_json": encodedExpectedOrder,
-                    ]
-                )
+                await AXTrackBinding.$contradictions.withValue(contradictions) {
+                    await router.route(
+                        operation: "track.sort_verified",
+                        params: [
+                            "criterion": criterion.rawValue,
+                            "expected_order_json": encodedExpectedOrder,
+                        ]
+                    )
+                }
+            }
+            // A positive structural contradiction retires exactly the references
+            // it contradicts, whatever the outcome; unavailable evidence retires none.
+            if FeatureFlags.adr002TargetRef {
+                await targetRegistry?.retireTracks(contradictedBy: contradictions)
             }
             // A sent press may reorder the rail even when AX reports the press
             // as failed or the following read is State B. Existing index/name

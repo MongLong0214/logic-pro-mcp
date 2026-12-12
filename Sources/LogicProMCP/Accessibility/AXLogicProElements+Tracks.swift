@@ -3,6 +3,28 @@ import Foundation
 
 /// Issuance-time, process-local custody. Never encoded or reconstructed from a name/index.
 enum AXTrackBinding {
+    /// Positive structural contradictions (a bound header observed as a stack
+    /// header, or absent from its rail) seen during one operation. They are facts
+    /// about the carrier at observation time, so a refusal must still retire the
+    /// references they contradict; a later flat read cannot revive them.
+    final class StructuralContradictions: @unchecked Sendable {
+        private let lock = NSLock()
+        private var carriers: [(window: AXUIElement, header: AXUIElement, document: String)] = []
+        func record(window: AXUIElement, header: AXUIElement, document: String) {
+            lock.withLock { carriers.append((window, header, document)) }
+        }
+        func contradicts(_ binding: Binding) -> Bool {
+            lock.withLock {
+                carriers.contains {
+                    CFEqual($0.window, binding.window) && CFEqual($0.header, binding.header)
+                        && $0.document.utf8.elementsEqual(binding.document.utf8)
+                }
+            }
+        }
+        var isEmpty: Bool { lock.withLock { carriers.isEmpty } }
+    }
+    @TaskLocal static var contradictions: StructuralContradictions?
+
     /// Only the owned temporary disclosure can create this non-Codable scope.
     /// Restoration or an observed loss ends it irreversibly, including recycled AX handles.
     final class Exposure: @unchecked Sendable {

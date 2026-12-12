@@ -47,6 +47,7 @@ private final class TrackSortActionProbe: @unchecked Sendable {
     private(set) var poll = 0
     var menuRead = false
     var driftInjected = false
+    var lastShapeRead = false
     private var enabledReadCallbacks = 0
     private var helpReads = 0
     var viewEvents: [String] = []
@@ -97,6 +98,8 @@ private struct TrackSortAXFixture: @unchecked Sendable {
         case hiddenStack, disabledAtLookup, scrollable, competingRail, transientWindowFailure
         case stackDuringVisibility, stackDuringSecondVisibility, documentAfterPress, duplicateAfterPress
         case recordingDuringNames
+        /// After every shape check of one census, before its closing document read.
+        case stackAfterCensusShapes, stackAfterSettlingShapes, reorderAfterCensusShapes
     }
     enum StackAppearance: Sendable { case initial, menuValidation, afterPress }
 
@@ -126,7 +129,8 @@ private struct TrackSortAXFixture: @unchecked Sendable {
         railRoleReadStatus: AXHelpers.AXStatusError? = nil,
         menuEnabledReadStatus: AXHelpers.AXStatusError? = nil,
         onMenuEnabledRead: (@Sendable () -> Void)? = nil,
-        includingMixerView: Bool = false
+        includingMixerView: Bool = false,
+        stackAt: Int = 0
     ) {
         precondition(!names.isEmpty)
         let builder = FakeAXRuntimeBuilder()
@@ -281,6 +285,21 @@ private struct TrackSortAXFixture: @unchecked Sendable {
             },
             attributeValueResultHandler: { element, attribute in
                 if attribute == kAXHelpAttribute as String { probe.recordHelpRead() }
+                if CFEqual(element, arrange), attribute == kAXDocumentAttribute as String {
+                    let armed = probe.lastShapeRead
+                    probe.lastShapeRead = false
+                    if armed, !probe.driftInjected,
+                       ((drift == .stackAfterCensusShapes || drift == .reorderAfterCensusShapes)
+                        && probe.menuRead && probe.pressCount == 0)
+                        || (drift == .stackAfterSettlingShapes && probe.poll == 2) {
+                        probe.driftInjected = true
+                        if drift == .reorderAfterCensusShapes {
+                            display([headers[1], headers[0]] + Array(headers.dropFirst(2)))
+                        } else {
+                            builder.setChildren(headers[stackAt], [disclosure])
+                        }
+                    }
+                }
                 if probe.menuRead, CFEqual(element, app), attribute == kAXWindowsAttribute as String,
                    drift == .transientWindowFailure, !probe.driftInjected {
                     probe.driftInjected = true
@@ -352,6 +371,7 @@ private struct TrackSortAXFixture: @unchecked Sendable {
                 return nil
             },
             childrenResultHandler: { element in
+                if CFEqual(element, headers.last!) { probe.lastShapeRead = true }
                 guard builder.elementID(element) == builder.elementID(rail),
                       probe.pressCount > 0 else {
                     return nil
@@ -772,6 +792,13 @@ struct Issue448TrackSortVerifiedTests {
                     #expect(f.actionProbe.pressCount == 0)
                     #expect(body["state"] as? String != "A")
                     #expect(await registry.currentTopologyGeneration == generation)
+                    // The observed expanded stack retires its own reference even
+                    // though the approved sort refused; flattening cannot revive it.
+                    f.builder.setChildren(f.initialHeaders[0], [])
+                    let firstResolves = await registry.resolve(order[0]) != nil
+                    if menuChange == "stack" { #expect(!firstResolves) } else { #expect(firstResolves) }
+                    #expect(await registry.resolve(order[1]) != nil)
+                    #expect(await registry.resolve(order[2]) != nil)
                     return
                 }
                 if let matchingMode {
@@ -1220,7 +1247,7 @@ struct Issue448TrackSortVerifiedTests {
         #expect(body["after_track_count"] is NSNull)
     }
 
-    @Test(arguments: ["replacement", "hidden", "disabled", "scrollable", "transient", "missing", "malformed"])
+    @Test(arguments: ["hidden", "disabled", "scrollable", "transient", "missing", "malformed"])
     func sortDispatcherRetainsReferencesOnRefusal(mode: String) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let drift: [String: TrackSortAXFixture.Drift] = [
@@ -1255,6 +1282,82 @@ struct Issue448TrackSortVerifiedTests {
             #expect(await registry.currentTopologyGeneration == generation)
             for ref in refs {
                 #expect(await registry.resolve(ref) != nil)
+            }
+        }
+    }
+
+    private static let censusVariants: [(count: Int, stackAt: Int)] = [
+        (3, 0), (3, 2), (12, 0), (12, 6), (12, 11), (32, 17), (32, 31),
+    ]
+
+    @Test(arguments: censusVariants)
+    func sortRenewsTheCensusAtThePress(variant: (count: Int, stackAt: Int)) throws {
+        for drift in [TrackSortAXFixture.Drift.stackAfterCensusShapes, .reorderAfterCensusShapes] {
+            let names = (0..<variant.count).map { "Track \($0)" }
+            let f = TrackSortAXFixture(orderAfterPress: [1, 0] + Array(2..<variant.count), names: names,
+                drift: drift, stackAt: variant.stackAt)
+            let result = AccessibilityChannel.defaultSortTracks(
+                params: ["criterion": "track_name", "expected_order_json": f.expectedOrderJSON], runtime: f.runtime)
+            let body = try #require(sharedJSONObject(result.message))
+            #expect(f.actionProbe.driftInjected)
+            #expect(f.actionProbe.pressCount == 0)
+            #expect(body["state"] as? String == "C")
+            let attempted = try #require(body["write_attempted"] as? Bool)
+            #expect(!attempted)
+        }
+    }
+
+    @Test(arguments: censusVariants)
+    func sortConfirmsItsDecidingReadback(variant: (count: Int, stackAt: Int)) throws {
+        let names = (0..<variant.count).map { "Track \($0)" }
+        let f = TrackSortAXFixture(orderAfterPress: [1, 0] + Array(2..<variant.count), names: names,
+            drift: .stackAfterSettlingShapes, stackAt: variant.stackAt)
+        let result = AccessibilityChannel.defaultSortTracks(
+            params: ["criterion": "track_name", "expected_order_json": f.expectedOrderJSON], runtime: f.runtime)
+        let body = try #require(sharedJSONObject(result.message))
+        #expect(f.actionProbe.driftInjected)
+        #expect(f.actionProbe.pressCount == 1)
+        #expect(body["state"] as? String == "B")
+        #expect(body["after_order"] is NSNull)
+        #expect(body["after_tracks"] is NSNull)
+    }
+
+    @Test(arguments: censusVariants)
+    func sortDispatcherRetiresOnlyContradictedReferences(variant: (count: Int, stackAt: Int)) async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(true) {
+            for drift in [TrackSortAXFixture.Drift.stackAfterCensusShapes, .reorderAfterCensusShapes] {
+                let names = (0..<variant.count).map { "Track \($0)" }
+                let f = TrackSortAXFixture(orderAfterPress: [1, 0] + Array(2..<variant.count), names: names,
+                    drift: drift, stackAt: variant.stackAt)
+                let document = "file:///tmp/SortFixture.logicx"
+                f.builder.setAttribute(f.app, kAXWindowsAttribute as String, [f.arrangeWindow])
+                let registry = TargetRegistry(), router = ChannelRouter()
+                await router.register(TrackSortStateBChannel(runtime: f.runtime))
+                var refs: [TargetReference] = []
+                for (index, header) in f.initialHeaders.enumerated() {
+                    let descriptor = TargetDescriptor(trackIndex: index, trackName: names[index])
+                    let binding = AXTrackBinding.Binding(window: f.arrangeWindow, header: header,
+                        document: document, runtime: f.runtime)
+                    refs.append(await registry.bind(kind: .track, descriptor: descriptor,
+                        fingerprint: descriptor.fingerprint, physicalTrack: binding))
+                }
+                let requested = [1, 0] + Array(2..<variant.count)
+                let params: [String: Value] = ["criterion": .string("track_name"),
+                    "expected_order": .array(requested.map { .string(refs[$0].rawValue) }), "confirmed": .bool(true)]
+                let generation = await registry.currentTopologyGeneration
+                let result = await TrackDispatcher.handle(command: "sort_verified", params: params,
+                    router: router, cache: StateCache(), targetRegistry: registry)
+                let body = try #require(sharedJSONObject(sharedToolText(result)))
+                #expect(body["state"] as? String == "C")
+                #expect(f.actionProbe.pressCount == 0)
+                #expect(await registry.currentTopologyGeneration == generation)
+                // Flatten again: a later flat layout must not revive the contradicted reference.
+                f.builder.setChildren(f.initialHeaders[variant.stackAt], [])
+                for (index, ref) in refs.enumerated() {
+                    let retired = drift == .stackAfterCensusShapes && index == variant.stackAt
+                    let resolves = await registry.resolve(ref) != nil
+                    if retired { #expect(!resolves) } else { #expect(resolves) }
+                }
             }
         }
     }

@@ -1622,6 +1622,13 @@ extension AccessibilityChannel {
                 if let approval = ApprovedSessionRepair.current, !approval.permitsSortLeaf() {
                     return .menuReadFailed(stage: "approved_sort_scope", status: "unavailable")
                 }
+                // The census was decided before the menu reads. Renew it at the
+                // press so a structural change during that census cannot pass.
+                guard case .read(let renewed) = strictTrackSortStateRead(runtime: runtime),
+                      trackSortReadsAgree(renewed, beforeRead) else {
+                    return .menuReadFailed(stage: "track_census_renewal", status: "changed")
+                }
+                guard !Task.isCancelled else { return .cancelled }
                 // The menu leaf does not expose a persistent "selected sort"
                 // attribute. Its own title is therefore the only trustworthy
                 // criterion witness: we record the title and its measured mapping
@@ -1665,6 +1672,10 @@ extension AccessibilityChannel {
                     alwaysUnchanged = alwaysUnchanged && order == beforeReferences
                     if trackSortObservationIsSettled(current: order, previous: previousOrder, before: beforeReferences)
                         || (attempt == trackSortSettleAttempts && alwaysUnchanged) {
+                        // The deciding read checked each shape before its last
+                        // header. Confirm it with a read that starts after it.
+                        guard case .read(let confirmation) = strictTrackSortStateRead(runtime: runtime),
+                              trackSortReadsAgree(confirmation, read) else { return .unavailable }
                         settled = (order, read.tracks)
                         return .read(order)
                     }
@@ -1763,6 +1774,7 @@ extension AccessibilityChannel {
             guard let isStack = stack.isStackHeader else { return .stackStateUnreadable(index: index, name: name) }
             if isStack {
                 guard let collapsed = stack.collapsed else { return .stackStateUnreadable(index: index, name: name) }
+                AXTrackBinding.contradictions?.record(window: window, header: header, document: document)
                 return collapsed ? .collapsedStack(index: index, name: name) : .expandedStack(index: index, name: name)
             }
             // Type help can move focus in Logic. The receipt only needs identity and shape.
@@ -1771,6 +1783,12 @@ extension AccessibilityChannel {
         guard case .success(.some(let current)) = AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime),
               current.utf8.elementsEqual(document.utf8) else { return .unavailable }
         return .read(.init(window: window, document: document, tracks: tracks))
+    }
+
+    private static func trackSortReadsAgree(_ lhs: TrackSortStateRead, _ rhs: TrackSortStateRead) -> Bool {
+        CFEqual(lhs.window, rhs.window) && lhs.document.utf8.elementsEqual(rhs.document.utf8)
+            && lhs.tracks.count == rhs.tracks.count
+            && zip(lhs.tracks, rhs.tracks).allSatisfy { $0.name.utf8.elementsEqual($1.name.utf8) }
     }
 
     private static func isSortHeader(_ header: AXUIElement, runtime: AXHelpers.Runtime) -> Bool {
