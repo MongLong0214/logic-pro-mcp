@@ -220,6 +220,7 @@ struct OperationCatalogTests {
         .projectPlanSessionRepair: ["allow_create_aux", "allow_replace_send", "allow_stack_membership_change", "digest", "names", "on_ambiguity", "plan_id", "policy", "snapshot_id"],
         .projectApplySessionRepair: ["confirmed", "digest", "idempotency_key", "plan_id"],
         .projectInspectSession: ["allow_ui_navigation", "domains", "scope", "snapshot_id"],
+        .projectOrganizePlan: ["overrides", "snapshot_id"],
         .midiSendNote: ["channel", "duration_ms", "note", "port", "velocity"],
         .midiSendChord: ["channel", "duration_ms", "notes", "port", "velocity"],
         .midiSendCC: ["channel", "controller", "port", "value"],

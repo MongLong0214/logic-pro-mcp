@@ -7,7 +7,7 @@ An operation is listed here when the live gate does not EXERCISE it: the real ha
 an independent readback was compared, and (for a write) the restore was read back.
 Nothing listed here is reported as qualified.
 
-Listed operations: 130
+Listed operations: 131
 
 ## By reason
 
@@ -22,7 +22,7 @@ Listed operations: 130
 | `recipe_refused` | 9 |
 | `restore_not_verified` | 1 |
 | `semantic_validator_unavailable` | 9 |
-| `unknown_param_probe_only` | 78 |
+| `unknown_param_probe_only` | 79 |
 | `unsupported_by_contract` | 1 |
 
 ## Operations
@@ -139,6 +139,7 @@ Listed operations: 130
 | `project.launch` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs Logic quit first (owner decision, DESIGN 9) |
 | `project.new` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; first live call belongs to the fixture builder (DESIGN 3 F1); needs a host window census |
 | `project.open` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a fixture project file and a host window census (DESIGN 6a) |
+| `project.organize_plan` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a retained inspect_session snapshot of a fixture with named tracks to compare the plan against (#1688) |
 | `project.quit` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs Logic quit, which the standing rules forbid during the gate (owner decision, DESIGN 9) |
 | `project.save` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a saved fixture project and a host mtime readback (DESIGN 6a) |
 | `project.save_as` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs the fixture builder (DESIGN 3 F2) and a host filesystem readback |
