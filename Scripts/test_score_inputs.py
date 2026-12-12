@@ -154,6 +154,15 @@ class Inputs(unittest.TestCase):
             with patch.object(inputs,"inspect_wav",side_effect=swap):
                 self.check("input_changed")
 
+    def test_reencoded_timing_mix_is_never_an_instrument(self):
+        self.mix.write_bytes(audio(size=4, floating=True, peak=.5))
+        for size, floating, value in [(8,True,.5),(2,False,1<<14),(3,False,1<<22),(4,False,1<<30)]:
+            with self.subTest(size=size):
+                self.bass.write_bytes(audio(size=size, floating=floating, peak=value))
+                self.check("duplicate_input")
+        self.bass.write_bytes(audio(size=8, floating=True, peak=.5 + 2**-40))
+        self.assertEqual(len(inputs.validate(self.root)["parts"]), 1)
+
     def test_cli_exposes_counts_and_a_digest_without_filenames(self):
         def call():
             return subprocess.run([sys.executable, "-B", "-m", "Scripts.score_inputs", str(self.root)],

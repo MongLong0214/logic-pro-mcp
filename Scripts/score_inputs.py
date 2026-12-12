@@ -48,9 +48,35 @@ def _open(directory, name):
     return os.fdopen(fd, "rb")
 
 
+def _decoded(block, width, encoding):
+    # Every supported integer sample is an exact binary fraction in float64.
+    # Left-align signed 16- and 24-bit PCM to preserve the sign at bit 31.
+    if encoding.startswith("FLOAT"):
+        values = array("f" if width == 8 else "d", block)
+        scale = 1.
+    else:
+        size = width // 2
+        if size < 4:
+            aligned = bytearray(len(block)//size * 4)
+            for i in range(size):
+                aligned[4-size+i::4] = block[i::size]
+            block = aligned
+        values = array("i", block)
+        scale = 2.**-31
+    if sys.byteorder != "little":
+        values.byteswap()
+    if encoding.startswith("FLOAT"):
+        require(all(math.isfinite(x) and abs(x) <= 1 for x in values), "invalid_sample")
+    # Signed zeros represent the same audio sample.
+    decoded = array("d", (x * scale if x else 0. for x in values))
+    if sys.byteorder != "little":
+        decoded.byteswap()
+    return decoded.tobytes()
+
+
 def inspect_wav(path, *, directory, initial):
     """Hash and validate the same bytes. Never follow a link to an input."""
-    whole, pcm = hashlib.sha256(), hashlib.sha256()
+    whole, pcm, decoded = hashlib.sha256(), hashlib.sha256(), hashlib.sha256()
     with _open(directory, path.name) as src:
         before = os.fstat(src.fileno())
         require(_stamp(before) == initial, "input_changed")
@@ -80,14 +106,9 @@ def inspect_wav(path, *, directory, initial):
                 for start in range(0, frames, 32768):
                     block = read(min(32768, frames - start) * width)
                     pcm.update(block)
-                    if encoding.startswith("FLOAT"):
-                        values = array("f" if width == 8 else "d", block)
-                        if sys.byteorder != "little":
-                            values.byteswap()
-                        require(all(math.isfinite(x) and abs(x) <= 1 for x in values), "invalid_sample")
-                        audible |= any(values)
-                    else:
-                        audible |= bool(block.strip(b"\0"))
+                    samples = _decoded(block, width, encoding)
+                    decoded.update(samples)
+                    audible |= bool(samples.strip(b"\0"))
             else:
                 # Metadata may be arbitrarily large and participates in identity.
                 for start in range(0, count, 262144):
@@ -97,6 +118,7 @@ def inspect_wav(path, *, directory, initial):
         require(frames, "invalid_wav")
         require(_stamp(os.fstat(src.fileno())) == initial, "input_changed")
     return dict(file=path.name, sha256=whole.hexdigest(), pcm_sha256=pcm.hexdigest(), rate=rate,
+                decoded_sha256=decoded.hexdigest(),
                 frames=frames, channels=2, encoding=encoding, silent=not audible)
 
 
@@ -149,7 +171,7 @@ def validate(folder, *, mix="mix.wav", exclude_vocals=(), instrumental_mix=False
         require(not full["silent"], "silent_input")
         parts, excluded, seen = [], [], set()
         if not instrumental_mix:
-            seen.add((full["encoding"], full["pcm_sha256"]))
+            seen.add(full["decoded_sha256"])
         for name in names:
             if name == mix:
                 continue
@@ -158,7 +180,7 @@ def validate(folder, *, mix="mix.wav", exclude_vocals=(), instrumental_mix=False
             row = inspect_wav(folder / name, directory=directory, initial=files[name])
             require((row["rate"], row["frames"]) == (full["rate"], full["frames"]), "clock_mismatch")
             if not row["silent"]:
-                key = row["encoding"], row["pcm_sha256"]
+                key = row["decoded_sha256"]
                 require(key not in seen, "duplicate_input")
                 seen.add(key)
             if name in exclude_vocals or _vocal(name):
@@ -174,7 +196,7 @@ def validate(folder, *, mix="mix.wav", exclude_vocals=(), instrumental_mix=False
     finally:
         if directory is not None:
             os.close(directory)
-    report = dict(version=1, rate=full["rate"], frames=full["frames"], channels=2,
+    report = dict(version=2, rate=full["rate"], frames=full["frames"], channels=2,
                   mix=dict(full, role="instrumental" if instrumental_mix else "timing"),
                   parts=parts, excluded=excluded,
                   reference_class="matched_original" if instrumental_mix else "matched_stem_sum")
