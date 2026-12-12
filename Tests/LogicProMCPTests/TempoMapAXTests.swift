@@ -40,21 +40,22 @@ struct TempoMapAXTests {
 
     @Test("a segmented tempo uses a freshly resolved units slider for each direction")
     func segmentedTempoRoundTrip() {
-        let fixture = TempoListFixture(tempo: 120, peerTempo: 115, segments: Array(0...6))
+        let fixture = TempoListFixture(tempo: 120, reportedCountText: "2개의 이벤트", peerTempo: 115)
         for (start, target) in [(120.0, 119.0), (119.0, 120.0)] {
             let outcome = TempoMapAX.setExistingTempo(
                 at: 0, to: target, in: fixture.window, localeIdentifier: "ko-KR", runtime: fixture.runtime()
             )
             #expect(outcome == .converged(initial: start, observed: target, writes: 1))
         }
-        #expect(fixture.writeElementIDs.isEmpty)
+        #expect(Set(fixture.writeElementIDs).count == 2)
+        #expect(fixture.groupWrites == 0)
         #expect(fixture.unitActions == [kAXDecrementAction as String, kAXIncrementAction as String])
         #expect(fixture.currentTempo == 120)
     }
 
     @Test("missing, duplicated and reordered slider descriptions refuse before any control action")
     func malformedSegmentsDoNotFallBackToGroupWrites() throws {
-        for segments in [Array(0...5), [0, 1, 2, 2, 4, 5, 6], [0, 1, 3, 2, 4, 5, 6]] {
+        for segments in [[], Array(0...5), [0, 1, 2, 2, 4, 5, 6], [0, 1, 3, 2, 4, 5, 6]] {
             let fixture = TempoListFixture(tempo: 120, segments: segments)
             let outcome = TempoMapAX.setExistingTempo(
                 at: 0, to: 119, in: fixture.window, localeIdentifier: "ko-KR", runtime: fixture.runtime()
@@ -64,8 +65,72 @@ struct TempoMapAXTests {
             #expect(refused.forward.attempts == 0)
             #expect(fixture.writeElementIDs.isEmpty)
             #expect(fixture.unitActions.isEmpty)
+            #expect(fixture.groupWrites == 0)
             #expect(fixture.currentTempo == 120)
         }
+    }
+
+    @Test("a fractional starting tempo refuses before any action in either direction")
+    func fractionalStartRefuses() throws {
+        for start in [119.125, 127.99, 128.01] {
+            for target in [start.rounded(.up), start.rounded(.down)] {
+                let fixture = TempoListFixture(tempo: start)
+                let result = try #require(refusal(from: TempoMapAX.setExistingTempo(
+                    at: 0, to: target, in: fixture.window, localeIdentifier: "ko-KR", runtime: fixture.runtime()
+                )))
+                #expect(result.failure == .unsupportedStartingTempo(start))
+                #expect(result.forward == .none)
+                #expect(fixture.currentTempo == start)
+                #expect(fixture.groupWrites == 0)
+                #expect(fixture.unitActions.isEmpty)
+            }
+        }
+    }
+
+    @Test("a disappearing slider group cannot authorize a second step or an inverse")
+    func controlsLostAfterFirstAction() throws {
+        let fixture = TempoListFixture(tempo: 118)
+        fixture.dropControlsAfterStep = true
+        let result = try #require(refusal(from: TempoMapAX.setExistingTempo(
+            at: 0, to: 120, in: fixture.window, localeIdentifier: "ko-KR", runtime: fixture.runtime()
+        )))
+        #expect(result.failure == .tempoControlUnavailable)
+        #expect(result.forward == .init(attempts: 1, acceptedWrites: 1, finalObserved: 119))
+        #expect(result.rollback == .failed(failure: .tempoControlUnavailable, writes: 0, finalObserved: 119))
+        #expect(fixture.groupWrites == 0)
+        #expect(fixture.unitActions.count == 1)
+    }
+
+    @Test("a landed action with a missing reply has an observed effect but no authority to retry")
+    func lostActionAcknowledgement() throws {
+        let fixture = TempoListFixture(tempo: 120)
+        fixture.loseAcknowledgement = true
+        let result = try #require(refusal(from: TempoMapAX.setExistingTempo(
+            at: 0, to: 119, in: fixture.window, localeIdentifier: "ko-KR", runtime: fixture.runtime()
+        )))
+        let status = AXHelpers.AXStatusError(raw: AXError.cannotComplete.rawValue)
+        #expect(result.failure == .actionUnconfirmed(.status(status)))
+        #expect(result.forward == .init(attempts: 1, acceptedWrites: 0, finalObserved: 119))
+        #expect(result.rollback == .failed(failure: result.failure, writes: 0, finalObserved: 119))
+        #expect(fixture.unitActions == [kAXDecrementAction as String])
+        #expect(fixture.currentTempo == 119)
+    }
+
+    @Test("a timeout after an unmeasured jump cannot authorize undoing a different edit")
+    func unstablePeerAfterJumpDoesNotAuthorizeRollback() throws {
+        let fixture = TempoListFixture(
+            tempo: 118, reportedCountText: "2개의 이벤트", peerTempo: 115,
+            targetDriftPhase: .firstSettleAfterFirstAcceptedWrite
+        )
+        fixture.peerTimecodeDrift = true
+        let result = try #require(refusal(from: TempoMapAX.setExistingTempo(
+            at: 0, to: 120, in: fixture.window, localeIdentifier: "ko-KR",
+            convergenceDeadlineOverride: 0.18, runtime: fixture.runtime()
+        )))
+        #expect(result.failure == .unmeasuredStep(previous: 118, observed: 120, target: 120))
+        #expect(result.rollback == .failed(failure: result.failure, writes: 0, finalObserved: 120))
+        #expect(fixture.currentTempo == 120)
+        #expect(fixture.unitActions == [kAXIncrementAction as String])
     }
 
     @Test("one-BPM writes converge and report the actual number of writes")
@@ -1259,6 +1324,11 @@ private final class TempoListFixture: @unchecked Sendable {
     private var steps: [Step]
     private var stepIndex = 0
     private var generation = 0
+    var loseAcknowledgement = false
+    var dropControlsAfterStep = false
+    var peerTimecodeDrift = false
+    private var peerTimecode: AXUIElement?
+    private(set) var groupWrites = 0
     private let segments: [Int]
     private var unitsSlider: AXUIElement?
     private(set) var unitActions: [String] = []
@@ -1325,7 +1395,7 @@ private final class TempoListFixture: @unchecked Sendable {
         peerDriftPhase: PeerDriftPhase? = nil,
         targetDriftPhase: TargetDriftPhase? = nil,
         cancelAfterAcceptedWriteCount: Int? = nil,
-        segments: [Int] = []
+        segments: [Int] = Array(0...6)
     ) {
         self.segments = segments
         self.currentTempo = tempo
@@ -1390,6 +1460,14 @@ private final class TempoListFixture: @unchecked Sendable {
         builder.makeLogicRuntime(
             appElement: app,
             attributeValueHandler: { [self] element, attribute in
+                if peerTimecodeDrift, let peerTimecode, CFEqual(element, peerTimecode),
+                   attribute == kAXDescriptionAttribute as String,
+                   postWriteAXRowsReads == 4 {
+                    // The second pair disagrees and exhausts the forward deadline.
+                    // A later rollback read would be stable at the external value.
+                    Thread.sleep(forTimeInterval: 0.24)
+                    return .some("01:00:02:01.00" as NSString)
+                }
                 if attribute == "AXRows", CFEqual(element, table) {
                     if !writeElementIDs.isEmpty {
                         postWriteAXRowsReads += 1
@@ -1485,31 +1563,32 @@ private final class TempoListFixture: @unchecked Sendable {
                 }
                 return nil
             },
-            setAttributeHandler: { [self] element, attribute, value in
-                guard attribute == (kAXValueAttribute as String),
-                      let activeTempoGroup,
-                      CFEqual(element, activeTempoGroup),
-                      let requested = value as? NSNumber else {
-                    return false
-                }
+            setAttributeHandler: { [self] _, _, _ in
+                groupWrites += 1
+                return false
+            },
+            performActionHandler: nil,
+            performActionResultHandler: { [self] element, action in
+                unitActions.append(action)
+                guard let unitsSlider, CFEqual(element, unitsSlider),
+                      action == kAXIncrementAction as String || action == kAXDecrementAction as String
+                else { return .failure(.init(raw: AXError.invalidUIElement.rawValue)) }
                 writeElementIDs.append(builder.elementID(element))
-                if rejectWrites { return false }
-                let decreasingWrite = requested.doubleValue < currentTempo
+                if rejectWrites { return .failure(.init(raw: AXError.actionUnsupported.rawValue)) }
+                let decreasingWrite = action == kAXDecrementAction as String
                 let step = stepIndex < steps.count ? steps[stepIndex] : .toward
                 stepIndex += 1
                 switch step {
                 case .toward:
-                    currentTempo += requested.doubleValue > currentTempo ? 1 : -1
+                    currentTempo += !decreasingWrite ? 1 : -1
                 case .stuck:
                     break
                 case .away:
-                    currentTempo += requested.doubleValue > currentTempo ? -1 : 1
+                    currentTempo += !decreasingWrite ? -1 : 1
                 case .largeAway:
-                    currentTempo += requested.doubleValue > currentTempo ? -2 : 2
+                    currentTempo += !decreasingWrite ? -2 : 2
                 case .crossing:
-                    currentTempo = requested.doubleValue > currentTempo
-                        ? requested.doubleValue + 1
-                        : requested.doubleValue - 1
+                    currentTempo += decreasingWrite ? -3 : 3
                 }
                 acceptedWriteCount += 1
                 if acceptedWriteCount == cancelAfterAcceptedWriteCount {
@@ -1520,18 +1599,8 @@ private final class TempoListFixture: @unchecked Sendable {
                 if decreasingWrite, decreasingWriteDelay > 0 {
                     Thread.sleep(forTimeInterval: decreasingWriteDelay)
                 }
-                return true
-            },
-            performActionHandler: { [self] element, action in
-                unitActions.append(action)
-                guard let unitsSlider, CFEqual(element, unitsSlider),
-                      action == kAXIncrementAction as String || action == kAXDecrementAction as String
-                else { return false }
-                currentTempo += action == kAXIncrementAction as String ? 1 : -1
-                acceptedWriteCount += 1
-                inventoryPassesSinceLastAcceptedWrite = 0
-                scheduleCurrentRowRender()
-                return true
+                if loseAcknowledgement { return .failure(.init(raw: AXError.cannotComplete.rawValue)) }
+                return .success(())
             }
         )
     }
@@ -1561,7 +1630,8 @@ private final class TempoListFixture: @unchecked Sendable {
         builder.setAttribute(tempoGroup, kAXDescriptionAttribute as String, String(format: "%.4f", currentTempo))
         builder.setAttribute(smpteGroup, kAXDescriptionAttribute as String, "01:00:00:00.00")
         builder.setChildren(positionCell, [positionGroup])
-        let controls = segments.enumerated().map { offset, segment in
+        let available = dropControlsAfterStep && acceptedWriteCount > 0 ? [] : segments
+        let controls = available.enumerated().map { offset, segment in
             let slider = builder.element(901_000 + generation * 10 + offset)
             builder.setRole(slider, kAXSliderRole as String)
             builder.setAttribute(slider, kAXDescriptionAttribute as String, "Segment \(segment)")
@@ -1641,6 +1711,7 @@ private final class TempoListFixture: @unchecked Sendable {
                 kAXDescriptionAttribute as String,
                 String(format: "%.4f", peerTempo)
             )
+            peerTimecode = peerSMPTEGroup
             builder.setAttribute(
                 peerSMPTEGroup,
                 kAXDescriptionAttribute as String,
