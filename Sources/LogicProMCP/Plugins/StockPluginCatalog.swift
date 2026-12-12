@@ -1258,6 +1258,70 @@ enum StockPluginCatalog {
                     "read-only metadata; no parameter write qualification"]))
     ]
 
+    /// #1430: read-only Controls-view rows measured on the current Logic, ko-KR and en, with
+    /// `get_host_parameter_manifest`. The row labels are the plug-in's own and were English
+    /// under the Korean UI. Values come back as the raw AXValue plus the verbatim display.
+    private static func controlsViewReads(_ rows: [(String, String, String, String)],
+                                          evidence: String) -> [StockPluginParameterMetadata] {
+        rows.map { id, name, row, role in
+            StockPluginParameterMetadata(id: id, displayName: name,
+                unit: role == "AXPopUpButton" ? "string" : "raw_ax_value",
+                valueRange: nil, writeMethod: nil,
+                readbackMethod: role == "AXPopUpButton"
+                    ? "ax_controls_view_popup_current_value" : "ax_controls_view_slider_display",
+                controlsViewRowLabel: row, controlsViewControlRole: role,
+                availabilityState: .observed,
+                provenance: .observed(method: "controls_view_read_only_observation",
+                    observedAt: "2026-12-12",
+                    logicVersion: "\(AXLocalePolicy.currentLogicVersion) (\(AXLocalePolicy.currentLogicBuild))", locale: "ko-KR",
+                    evidence: [evidence, "read-only metadata; no parameter write qualification"]))
+        }
+    }
+
+    // Tape Delay row names, cited from Logic's plug-in data:
+    // logic-canon://madsp/Tape%20Delay/-/8#name
+    //   value: Note
+    // logic-canon://madsp/Tape%20Delay/-/4#name
+    //   value: Feedback
+    // logic-canon://madsp/Tape%20Delay/-/6#name
+    //   value: Low Cut
+    // logic-canon://madsp/Tape%20Delay/-/5#name
+    //   value: High Cut
+    // logic-canon://madsp/Tape%20Delay/-/11#name
+    //   value: Flutter Rate
+    // logic-canon://madsp/Tape%20Delay/-/12#name
+    //   value: Flutter Intensity
+    // logic-canon://madsp/Tape%20Delay/-/20#name
+    //   value: Dry
+    // logic-canon://madsp/Tape%20Delay/-/21#name
+    //   value: Wet
+    // Delay Time is a single slider and is not read here:
+    // logic-canon://madsp/Tape%20Delay/-/23#name
+    //   value: Delay Time
+    private static let tapeDelayParameters = controlsViewReads([
+        ("note", "Note", "Note:", "AXPopUpButton"),
+        ("feedback", "Feedback", "Feedback:", "AXSlider"),
+        ("low_cut", "Low Cut", "Low Cut:", "AXSlider"),
+        ("high_cut", "High Cut", "High Cut:", "AXSlider"),
+        ("flutter_rate", "Flutter Rate", "Flutter Rate:", "AXSlider"),
+        ("flutter_intensity", "Flutter Intensity", "Flutter Intensity:", "AXSlider"),
+        ("dry", "Dry", "Dry:", "AXSlider"),
+        ("wet", "Wet", "Wet:", "AXSlider"),
+    ], evidence: "Tape Delay Controls view: Note popup 1/4; slider rows carry a display slider, a raw slider and an indicator")
+
+    // Overdrive row names:
+    // logic-canon://madsp/Overdrive/-/1#name
+    //   value: Drive
+    // logic-canon://madsp/Overdrive/-/2#name
+    //   value: Tone
+    // logic-canon://madsp/Overdrive/-/3#name
+    //   value: Output
+    private static let overdriveParameters = controlsViewReads([
+        ("drive", "Drive", "Drive:", "AXSlider"),
+        ("tone", "Tone", "Tone:", "AXSlider"),
+        ("output", "Output", "Output:", "AXSlider"),
+    ], evidence: "Overdrive Controls view: Drive, Tone, Output slider rows")
+
     private static let gainParameters = [
         StockPluginParameterMetadata(
             id: "gain",
@@ -1831,7 +1895,7 @@ enum StockPluginCatalog {
         fx("echo", "Echo", "Delay"),
         fx("sample_delay", "Sample Delay", "Delay", parameters: sampleDelayParameters),
         fx("stereo_delay", "Stereo Delay", "Delay"),
-        fx("tape_delay", "Tape Delay", "Delay"),
+        fx("tape_delay", "Tape Delay", "Delay", parameters: tapeDelayParameters),
         // Modulation
         fx("chorus", "Chorus", "Modulation"),
         fx("ensemble", "Ensemble", "Modulation"),
@@ -1850,7 +1914,7 @@ enum StockPluginCatalog {
         fx("clip_distortion", "Clip Distortion", "Distortion"),
         fx("distortion", "Distortion", "Distortion"),
         fx("distortion_ii", "Distortion II", "Distortion"),
-        fx("overdrive", "Overdrive", "Distortion"),
+        fx("overdrive", "Overdrive", "Distortion", parameters: overdriveParameters),
         fx("phase_distortion", "Phase Distortion", "Distortion"),
         // Filter
         fx("autofilter", "AutoFilter", "Filter"),
