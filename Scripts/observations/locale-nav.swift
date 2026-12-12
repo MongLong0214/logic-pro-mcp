@@ -108,6 +108,9 @@ let ax = AXUIElementCreateApplication(app.processIdentifier)
 func windowSet() -> [WindowKey] {
     var keys: [WindowKey] = []
     for w in (attr(ax, kAXWindowsAttribute as String) as? [AXUIElement]) ?? [] {
+        // A hover tooltip is listed as a window and comes and goes with the pointer, not with the step
+        // (ko-KR import_midi_file, 2026-12-12: before had an AXHelpTag, after did not).
+        if role(w) == "AXHelpTag" { continue }
         keys.append(WindowKey(role: role(w), subrole: str(w, kAXSubroleAttribute as String) ?? "",
                               title: str(w, kAXTitleAttribute as String) ?? ""))
         for k in kids(w) where role(k) == "AXSheet" {
@@ -121,7 +124,7 @@ func windowSet() -> [WindowKey] {
 /// The open surfaces: every window, and every sheet on one, as AX elements.
 func surfaces() -> [(AXUIElement, WindowKey)] {
     var found: [(AXUIElement, WindowKey)] = []
-    for w in (attr(ax, kAXWindowsAttribute as String) as? [AXUIElement]) ?? [] {
+    for w in (attr(ax, kAXWindowsAttribute as String) as? [AXUIElement]) ?? [] where role(w) != "AXHelpTag" {
         found.append((w, WindowKey(role: role(w), subrole: str(w, kAXSubroleAttribute as String) ?? "",
                                    title: str(w, kAXTitleAttribute as String) ?? "")))
         for k in kids(w) where role(k) == "AXSheet" {
@@ -372,7 +375,10 @@ if let t = target {
 }
 closedBy = (spec.keep ?? false) ? ["kept open"] : closeNew(baseline: before)
 sleepFor(0.8)
-let after = windowSet()
+// A Save sheet can still be closing here when Logic is busy (ko-KR save_as, 2026-12-12: the Python side
+// read the restored set seconds later). Wait, bounded to 5 s, for the set to come back; equality is unchanged.
+var after = windowSet()
+for _ in 0..<10 where after != before { sleepFor(0.5); after = windowSet() }
 let restored = (after == before)
 let result = Result(opened: opened, restored: restored, error: error, before: before, after: after,
                     appeared: appeared, closed_by: closedBy, census: rows)
