@@ -372,7 +372,7 @@ extension AccessibilityChannel {
 
             var resolved: AXUIElement?
             if let arrangeWindow = AXLogicProElements.mainWindow(runtime: runtime) {
-                headerReadForDiagnostics = AXLogicProElements.allTrackHeadersRead(
+                headerReadForDiagnostics = AXTrackHeaderRailCache.shared.headers(
                     in: arrangeWindow, runtime: runtime
                 )
                 if case .read(let headers) = headerReadForDiagnostics,

@@ -488,11 +488,16 @@ enum AXValueExtractors {
         runtime: AXHelpers.Runtime,
         observingExposure: AXTrackBinding.Exposure?
     ) -> Double {
-        guard let fader = AXLogicProElements.findVolumeFader(in: header, runtime: runtime, observingExposure: observingExposure),
-              let contract = extractLogicMixerFaderValue(fader, runtime: runtime) else {
-            return 0.0
-        }
-        return contract
+        trackHeaderVolumeIfReadable(from: header, runtime: runtime, observingExposure: observingExposure) ?? 0.0
+    }
+
+    /// The header volume, or nil when the fader or its value does not read (#1687: a stack
+    /// flatten must not certify a fabricated 0.0 as preserved).
+    static func trackHeaderVolumeIfReadable(
+        from header: AXUIElement, runtime: AXHelpers.Runtime, observingExposure: AXTrackBinding.Exposure? = nil
+    ) -> Double? {
+        guard let fader = AXLogicProElements.findVolumeFader(in: header, runtime: runtime, observingExposure: observingExposure) else { return nil }
+        return extractLogicMixerFaderValue(fader, runtime: runtime)
     }
 
     /// Real track-header pan as the public -1.0...1.0 contract (WS3 AC2). Uses
@@ -504,13 +509,17 @@ enum AXValueExtractors {
         runtime: AXHelpers.Runtime,
         observingExposure: AXTrackBinding.Exposure?
     ) -> Double {
+        trackHeaderPanIfReadable(from: header, runtime: runtime, observingExposure: observingExposure) ?? 0.0
+    }
+
+    /// The header pan, or nil when the slider, its range or its value does not read (#1687).
+    static func trackHeaderPanIfReadable(
+        from header: AXUIElement, runtime: AXHelpers.Runtime, observingExposure: AXTrackBinding.Exposure? = nil
+    ) -> Double? {
         guard let slider = AXLogicProElements.findPanControlInHeader(header, runtime: runtime, observingExposure: observingExposure),
               let range = extractSliderRange(slider, runtime: runtime),
-              range.max > range.min,
-              let contract = headerPanContract(slider, range: range, runtime: runtime) else {
-            return 0.0
-        }
-        return contract
+              range.max > range.min else { return nil }
+        return headerPanContract(slider, range: range, runtime: runtime)
     }
 
     static func extractTrackAutomationModeIfReadable(

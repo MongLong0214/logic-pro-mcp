@@ -177,6 +177,28 @@ struct TargetRegistryTests {
         }
     }
 
+    /// #1687 STACK-4: a stack write that failed partway may already have moved tracks, so a
+    /// reference issued before it must stop resolving.
+    @Test
+    func testFailedStackWriteInvalidatesReferences() async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(true) {
+            let registry = TargetRegistry()
+            let descriptor = descriptor()
+            let reference = await registry.bind(kind: .track, descriptor: descriptor, fingerprint: descriptor.fingerprint)
+            #expect(await registry.resolve(reference) != nil)
+            let router = ChannelRouter()
+            await router.register(TargetReferenceChannel(id: .accessibility, succeeds: false))
+            let result = await TrackDispatcher.handle(
+                command: "stack",
+                params: ["action": .string("flatten"), "stack_index": .int(0)],
+                router: router, cache: StateCache(), targetRegistry: registry
+            )
+            let failed = try #require(result.isError)
+            #expect(failed)
+            #expect(await registry.resolve(reference) == nil)
+        }
+    }
+
     @Test
     func testRenameRejectsStaleReferenceAfterProjectEpochBump() async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
