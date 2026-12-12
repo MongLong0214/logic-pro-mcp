@@ -2253,6 +2253,10 @@ actor AccessibilityChannel: Channel {
                 return .error("Missing 'path' parameter for project.save_as")
             }
             return await AccessibilityChannel.saveAsViaAXDialog(path: path, runtime: runtime.logicRuntime)
+        case "project.bounce_pcm":
+            // #1695: the dispatcher's PCM contract, run by the dialog-driving helper.
+            let channelParams = params
+            return await Task.detached { ProjectBounce.runHelper(channelParams) }.value
         case "project.bounce":
             return await AccessibilityChannel.openBounceDialogViaMenu()
 
@@ -2440,6 +2444,8 @@ actor AccessibilityChannel: Channel {
         // MARK: - Plugins
         case "plugin.insert":
             return await AccessibilityChannel.defaultInsertPlugin(params: params, runtime: runtime.logicRuntime)
+        case "plugin.remove":
+            return await AccessibilityChannel.defaultRemovePlugin(params: params, runtime: runtime.logicRuntime)
         // plugin.bypass / plugin.remove are still intentionally absent from
         // the public contract; no verified AX readback path exists for them.
 

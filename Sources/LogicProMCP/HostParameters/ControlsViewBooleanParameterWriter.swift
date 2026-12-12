@@ -1347,6 +1347,9 @@ enum ControlsViewBooleanParameterWriter {
             case .failure:
                 return .failure(.accessibilityReadFailed)
             }
+            if labels.count > 1, labels.contains(where: { normalizedLabel($0.value) == target }) {
+                return .failure(.rowLabelAmbiguous)
+            }
             let label = labels.count == 1 ? labels.first : nil
             sawMissingLabel = sawMissingLabel || labels.isEmpty
             sawAmbiguousLabel = sawAmbiguousLabel || labels.count > 1

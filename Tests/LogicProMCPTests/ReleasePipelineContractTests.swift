@@ -282,9 +282,10 @@ import Testing
 @Test func ci_and_release_use_supported_standard_macos_runners() throws {
     let ci = try scriptContents(".github/workflows/ci.yml")
     let release = try scriptContents(".github/workflows/release.yml")
-    // The four CI jobs that build, run and merge coverage share one arm64 label; the release
-    // candidate is still built and installed on both architectures.
-    #expect(ci.contains("&& 'macos-15' ||"))
+    // CI builds and executes on arm64. Linux only reads the uploaded profiles and test binary.
+    let validation = try #require(ci.range(of: "\n  product-validation:\n"))
+    let job = ci[validation.upperBound...].components(separatedBy: "\n  native-logic-e2e:")[0]
+    #expect(job.contains("runs-on: ubuntu-latest\n"))
     #expect(ci.components(separatedBy: "runs-on: macos-15\n").count - 1 == 3)
     #expect(!ci.contains("runs-on: macos-15-intel"))
     #expect(!ci.contains("'macos-15-intel'"))
