@@ -987,12 +987,14 @@ struct TrackDispatcher: OperationTraceDispatching {
                 )
             }
             let expectedTracks: [TrackSortExpectedTrack]
+            let physicalBindings: [Int: AXTrackBinding.Binding]
             switch await trackSortExpectedTracks(
                 expectedOrder,
                 targetRegistry: targetRegistry
             ) {
-            case .resolved(let tracks):
+            case .resolved(let tracks, let bindings):
                 expectedTracks = tracks
+                physicalBindings = bindings
             case .unavailable:
                 return TargetRefResolver.targetReferenceUnavailableResult(
                     expectedOrder.first,
@@ -1046,19 +1048,22 @@ struct TrackDispatcher: OperationTraceDispatching {
             }
             let traceID = await startTraceIfEnabled(command: command)
             let result = await withWriteBoundaryArmed(traceID) {
-                await router.route(
-                    operation: "track.sort_verified",
-                    params: [
-                        "criterion": criterion.rawValue,
-                        "expected_order_json": encodedExpectedOrder,
-                    ]
-                )
+                await TrackSortVerifier.$physicalBindings.withValue(physicalBindings) {
+                    await router.route(
+                        operation: "track.sort_verified",
+                        params: [
+                            "criterion": criterion.rawValue,
+                            "expected_order_json": encodedExpectedOrder,
+                        ]
+                    )
+                }
             }
-            // A sent press may reorder the rail even when AX reports the press
-            // as failed or the following read is State B. Existing index/name
-            // target bindings must never survive that possible topology change.
+            // A press may reorder the rail even on failure. A contradictory layout
+            // also ends custody before a press, even if a later read looks flat again.
+            let layoutChanged = decodedJSONObject(result.message)?["reason"] as? String
+                == TrackSortVerifier.layoutChangedReason
             if FeatureFlags.adr002TargetRef,
-               channelResultIsVerified(result) || channelResultIsUnverified(result) {
+               channelResultIsVerified(result) || channelResultIsUnverified(result) || layoutChanged {
                 await targetRegistry?.bumpTopologyGeneration()
             }
             // State B (after-order unavailable, mismatch, or already-sorted
@@ -1293,7 +1298,7 @@ struct TrackDispatcher: OperationTraceDispatching {
     }
 
     private enum TrackSortExpectedTrackResolution {
-        case resolved([TrackSortExpectedTrack])
+        case resolved([TrackSortExpectedTrack], [Int: AXTrackBinding.Binding])
         case unavailable
         case missing([String])
     }
@@ -1320,6 +1325,7 @@ struct TrackDispatcher: OperationTraceDispatching {
             return .unavailable
         }
         var tracks: [TrackSortExpectedTrack] = []
+        var physical: [Int: AXTrackBinding.Binding] = [:]
         var missing: [String] = []
         for rawReference in references {
             let reference = TargetReference(rawValue: rawReference)
@@ -1330,17 +1336,16 @@ struct TrackDispatcher: OperationTraceDispatching {
                 missing.append(rawReference)
                 continue
             }
-            // TargetDescriptor has no per-track identity beyond this index/name
-            // pair. The channel therefore rejects a duplicate-name live rail
-            // before pressing: preserving the pair here must not be mistaken for
-            // evidence that a same-named replacement is the issued track.
+            if let held = binding.physicalTrack {
+                physical[binding.descriptor.trackIndex] = held
+            }
             tracks.append(TrackSortExpectedTrack(
                 reference: rawReference,
                 beforeIndex: binding.descriptor.trackIndex,
                 beforeName: binding.descriptor.trackName
             ))
         }
-        return missing.isEmpty ? .resolved(tracks) : .missing(missing)
+        return missing.isEmpty ? .resolved(tracks, physical) : .missing(missing)
     }
 
     private static func encodeTrackSortExpectedOrder(_ tracks: [TrackSortExpectedTrack]) -> String? {
