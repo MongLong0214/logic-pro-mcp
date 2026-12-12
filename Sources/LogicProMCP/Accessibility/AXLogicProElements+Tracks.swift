@@ -387,7 +387,7 @@ extension AXLogicProElements {
     /// A real document can have a chooser-shaped title. Only an observed
     /// document lets its rail through; absence or an unknown read retains the
     /// existing refusal instead of exposing a chooser's template rows.
-    private static func projectPickerPreventsTrackRead(_ window: AXUIElement, runtime: Runtime) -> Bool {
+    static func projectPickerPreventsTrackRead(_ window: AXUIElement, runtime: Runtime) -> Bool {
         guard isProjectPickerWindow(window, runtime: runtime) else { return false }
         if case .success(let document?) = projectPickerDocumentRead(window, runtime: runtime) {
             return document.isEmpty
@@ -1037,6 +1037,20 @@ extension AXLogicProElements {
         return readTrackHeaderCandidates(candidates, runtime: runtime.ax)
     }
 
+    /// #1606: `allTrackHeadersRead` that also returns the rail it enumerated, so a caller can
+    /// revalidate that rail on a later call instead of walking the window again.
+    static func allTrackHeadersReadWithRail(
+        in window: AXUIElement,
+        runtime: Runtime = .production
+    ) -> (read: TrackHeaderRead, rail: AXUIElement?) {
+        guard !projectPickerPreventsTrackRead(window, runtime: runtime) else {
+            return (.unavailable, nil)
+        }
+        let candidates = trackHeaderCandidates(in: window, maxDepth: 32, runtime: runtime.ax,
+                                              observingExposure: nil)
+        return readTrackHeaderCandidatesWithRail(candidates, runtime: runtime.ax)
+    }
+
     /// A verdict-only counterpart to `allTrackHeadersRead`. A generic AX
     /// failure while finding the rail is not a missing rail; only -25205 and
     /// -25212 are structural absence. Keeping this variant separate preserves
@@ -1069,14 +1083,21 @@ extension AXLogicProElements {
         _ candidates: TrackHeaderCandidates,
         runtime: AXHelpers.Runtime
     ) -> TrackHeaderRead {
+        readTrackHeaderCandidatesWithRail(candidates, runtime: runtime).read
+    }
+
+    private static func readTrackHeaderCandidatesWithRail(
+        _ candidates: TrackHeaderCandidates,
+        runtime: AXHelpers.Runtime
+    ) -> (read: TrackHeaderRead, rail: AXUIElement?) {
         for candidate in candidates.lists {
-            return enumerateTrackHeaderRows(in: candidate, runtime: runtime)
+            return (enumerateTrackHeaderRows(in: candidate, runtime: runtime), candidate)
         }
         for candidate in candidates.scrollAreas {
-            return enumerateTrackHeaderRows(in: candidate, runtime: runtime)
+            return (enumerateTrackHeaderRows(in: candidate, runtime: runtime), candidate)
         }
         for candidate in candidates.groups {
-            return enumerateTrackHeaderRows(in: candidate, runtime: runtime)
+            return (enumerateTrackHeaderRows(in: candidate, runtime: runtime), candidate)
         }
         for candidate in candidates.outlinesAndTables {
             switch AXHelpers.childrenResult(candidate, runtime: runtime) {
@@ -1101,11 +1122,11 @@ extension AXLogicProElements {
                 // separately readable rail unavailable.
                 guard !childRoleUnreadable else { continue }
                 if hasLayoutItem {
-                    return enumerateTrackHeaderRows(in: candidate, runtime: runtime)
+                    return (enumerateTrackHeaderRows(in: candidate, runtime: runtime), candidate)
                 }
             }
         }
-        return .unavailable
+        return (.unavailable, nil)
     }
 
     private struct TrackHeaderCandidates {
