@@ -622,6 +622,30 @@ class Capture(unittest.TestCase):
         samples[-1, 0] = .0005
         self.assertTrue(self.asset(samples, rate=44100)["silent"])
 
+    def test_excluded_vocal_sum_cannot_be_a_target_or_instrument(self):
+        x = waveform(60)[:,0]
+        pair = np.stack([x,x], axis=1)
+        full = self.asset(2*pair)
+        def entry(part, data, role):
+            return dict(part=part, media=self.asset(data), role=role, take=1, group="test",
+                        epoch="one", source_sha=full["sha256"], id=part)
+        voices = [entry("vocals", pair*[1,0], "voice"), entry("backing_vocals", pair*[0,1], "voice")]
+        target = entry("bass", pair, "tonal")
+        independent = entry("bass", pair * [1, -1], "tonal")
+        with self.subTest(source="studio"), self.assertRaises(Unavailable):
+            studio_mix(self.root, full, voices+[target], "one", [0,len(x)])
+        empty = [entry(p,pair*0,"tonal") for p in PARTS["twelve"]
+                 if p not in {"bass","vocals","backing_vocals"}]
+        with self.subTest(source="separation"), self.assertRaises(Unavailable):
+            mix_options(self.root, full, "one", voices+empty+[target],
+                        [entry("instrumental", .99*pair, "tonal")], [0,len(x)])
+        # A different, non-vocal observation must not authorize a vocal target.
+        with self.subTest(source="target only"), self.assertRaises(Unavailable):
+            studio_mix(self.root, None, voices+[independent], "one", [0,len(x)], original=target["media"])
+        with self.subTest(source="paired master only"), self.assertRaises(Unavailable):
+            mix_options(self.root, full, "one", voices+empty+[independent],
+                        [entry("instrumental", .99*pair, "tonal")], [0,len(x)])
+
     def test_studio_rendered_midi_voice_cut_silence_and_cache(self):
         self.source["instruments"] = {"lane-0": {"instrument": "keys", "harmonics": [1, .1]}}
         result = suno_capture(self.provider, "job", **self.source)

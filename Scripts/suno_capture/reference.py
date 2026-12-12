@@ -210,6 +210,10 @@ def reject_voice_copy(root, voices, parts):
     """Detect duplicated voices and gain-scaled copies, including inverted polarity."""
     voices = [item for item in voices if not item["media"]["silent"]]
     parts = [item for item in parts if not item["media"]["silent"]]
+    if len(voices) > 1 and parts:
+        # The omitted lanes of a single take may jointly reproduce a target
+        # even when no individual lane has a high enough correlation.
+        voices.append({"media": aligned_sum(root, voices)})
     for vocal in voices:
         for part in parts:
             require(vocal["media"]["pcm_sha256"] != part["media"]["pcm_sha256"])
@@ -308,8 +312,8 @@ def mix_options(root, finished, epoch, entries, paired, limits, original=None, *
             try:
                 # The selected sum can reproduce a voice distributed across
                 # several parts, even when every individual lane is distinct.
-                reject_voice_copy(root, witnesses + independent, [{"media": master}])
-                reject_voice_copy(root, independent, active + [{"media": observation}])
+                reject_voice_copy(root, witnesses, [{"media": master}])
+                reject_voice_copy(root, independent, active + [{"media": observation}, {"media": master}])
             except Unavailable as exc:
                 if str(exc) == "reference_unresolved":
                     continue
