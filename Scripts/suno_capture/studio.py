@@ -1,0 +1,152 @@
+"""Drive the connected browser's selected Studio tab. No provider HTTP API."""
+from datetime import datetime
+from pathlib import Path
+import re
+from urllib.parse import urlsplit
+from uuid import UUID
+
+from .media import Unavailable, copy_to_cache, file_hash, identity, require, stable_file, unpack_lanes
+
+
+VOICE_NAME = re.compile(r"\b(?:vocals?|vox|acapella|a cappella|lyrics?|singers?|choir|rap|speech)\b", re.I)
+
+
+def lane_roles(names, roles):
+    """The host supplies observed lane types. An unsupported or mixed lane is unresolved."""
+    require(len(names) == len(roles) and names)
+    result = []
+    for name, role in zip(names, roles):
+        require(isinstance(name, str) and name.strip())
+        if VOICE_NAME.search(name) or role in ("voice", "vocal_cut", "backing_vocals"):
+            role = "voice"
+        require(role in ("voice", "drums", "tonal", "midi", "noise"))
+        result.append(role)
+    return result
+
+
+def snapshot(browser):
+    data = browser.snapshot()
+    require(data.get("name") and data.get("names") and data.get("position") and
+            data["tempo"] > 0 and len(data["meter"]) == 2 and min(data["meter"]) > 0 and
+            data["seconds"] >= 0, "version_mismatch")
+    return data
+
+
+def song_id(href):
+    parsed = urlsplit(href)
+    require(parsed.scheme == "https" and parsed.netloc == "suno.com"
+            and parsed.path.startswith("/song/"), "invalid_song_link")
+    try:
+        return str(UUID(parsed.path[6:].rstrip("/")))
+    except ValueError:
+        raise Unavailable("invalid_song_link") from None
+
+
+def library(provider):
+    return provider.invoke("library_list", downloaded=True, limit=50)["items"]
+
+
+def export(provider, browser, job, expected, role_evidence):
+    """Journal intent before each click, including clicks with no visible reply.
+
+    The browser adapter re-reads the accessibility tree at each observation.
+    The same job can recover a notification or a finished download without
+    clicking either export again. A second version requires a new job.
+    """
+    require(job and identity(snapshot(browser)) == expected, "version_mismatch")
+    with provider.transaction("studio", job) as (state, commit):
+        if not state:
+            state.update(version=expected, marks=[])
+            commit()
+        require(state["version"] == expected, "version_mismatch")
+
+        def observe():
+            data = snapshot(browser)
+            require(identity(data) == expected, "version_mismatch")
+            return data
+
+        def start(key, label):
+            if key not in state:
+                browser.click("button", "Export menu")
+                before = observe()
+                state["marks"].append(before)
+                state[key] = provider.now()
+                commit()
+                browser.click("menuitem", label)
+                observe()
+
+        def finish():
+            state["marks"].append(observe())
+            commit()
+
+        def await_result(key, result):
+            delay = 1
+            while True:
+                observe()
+                item = result()
+                if item:
+                    return item
+                require(provider.now() + delay < state[key] + 900, "export_unresolved")
+                provider.sleep(delay)
+                delay = min(15, 2 * delay)
+
+        if "source" not in state:
+            if "full" not in state:
+                state["prior"] = sorted({item["id"] for item in library(provider)})
+                state["links"] = sorted({song_id(s) for s in browser.links("Go to Song")})
+            start("full", "Full Song")
+
+            def find_song():
+                links = {song_id(s) for s in browser.links("Go to Song")}
+                fresh = links.difference(state["links"], state["prior"])
+                if not fresh and provider.now() - state["full"] >= 15:
+                    for item in library(provider):
+                        if item["id"] in state["prior"] or not item.get("created_at"):
+                            continue
+                        created = datetime.fromisoformat(item["created_at"].replace("Z", "+00:00"))
+                        if created.tzinfo and state["full"] <= created.timestamp() <= state["full"] + 900:
+                            fresh.add(item["id"])
+                require(len(fresh) <= 1, "version_mismatch")
+                return next(iter(fresh), None)
+
+            state["source"] = await_result("full", find_song)
+            finish()
+        clip = provider.clip(state["source"])
+        if "archive" not in state:
+            if "multi" not in state:
+                state["previous"] = [identity(row["key"]) for row in browser.downloads()]
+            start("multi", "Multitrack")
+
+            def locate():
+                rows = [row for row in browser.downloads()
+                        if identity(row["key"]) not in state["previous"] and
+                        state["multi"] <= row["started"] <= state["multi"] + 900 and
+                        Path(row["path"]).suffix.lower() == ".zip"]
+                require(len(rows) <= 1, "version_mismatch")
+                if not rows or not rows[0]["complete"]:
+                    return None
+                path = Path(rows[0]["path"])
+                if Path(str(path) + ".crdownload").exists():
+                    return None
+                before = stable_file(path)
+                require(0 < before[2] <= 8 * 1024**3, "invalid_archive")
+                with path.open("rb") as stream:
+                    dest = copy_to_cache(stream, provider.root, before[2], ".zip")
+                require(before == stable_file(path) and dest.stat().st_size == before[2], "artifact_changed")
+                return dest.stem
+
+            state["archive"] = await_result("multi", locate)
+            finish()
+        marks = state["marks"]
+        require(len(marks) == 4 and all(identity(s) == expected for s in marks), "version_mismatch")
+        archive = provider.root / (state["archive"] + ".zip")
+        require(file_hash(archive) == state["archive"], "artifact_changed")
+        names = marks[0]["names"]
+        roles = lane_roles(names, role_evidence)
+        lanes = unpack_lanes(archive, provider.root, names)
+        require(abs(lanes[0]["frames"] / lanes[0]["rate"] - clip["seconds"]) < 0.01, "version_mismatch")
+        # A rendered MIDI lane has a timeline index, never a provider audio ID.
+        parts = [dict(part=f"lane-{i}", role=role, media=media, index=i, epoch=expected)
+                 for i, (role, media) in enumerate(zip(roles, lanes))]
+        grid = {k: marks[0][k] for k in ("tempo", "meter", "position", "seconds")}
+        return clip, parts, grid, state["archive"]

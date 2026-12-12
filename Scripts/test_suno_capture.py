@@ -1,0 +1,525 @@
+"""Synthetic host fixtures. No network, tokens, purchases or GUI are used."""
+from io import BytesIO
+import json
+from pathlib import Path
+import stat
+import tempfile
+import unittest
+from uuid import uuid4
+import zipfile
+
+import mido
+import numpy as np
+import soundfile as sf
+
+from .suno_capture import Provider, suno_capture
+from .suno_capture.media import (Unavailable, copy_to_cache, identity, inspect_wav, midi_observation,
+                                 unpack_lanes)
+from .suno_capture.provider import PARTS
+from .suno_capture.reference import freeze, mix_options, reject_voice_copy
+from .suno_capture.studio import export
+from .suno_capture.verify import verify
+
+
+def waveform(key=60, rate=48000, frames=48000):
+    t = np.arange(frames) / rate
+    carrier = np.sin(t * 2 * np.pi * 440 * 2**((key - 69)/12))
+    amp = np.maximum(0, np.sin(t * 6 * np.pi))**2
+    return np.stack((amp * carrier, -amp * carrier), axis=1) * .15
+
+
+def wave(samples, rate=48000):
+    output = BytesIO()
+    sf.write(output, samples, rate, format="WAV", subtype="FLOAT")
+    return output.getvalue()
+
+
+def midi():
+    song = mido.MidiFile(ticks_per_beat=480)
+    song.add_track().extend([mido.Message("note_on", note=60, velocity=90),
+                             mido.Message("note_on", note=60, velocity=0, time=240)])
+    stream = BytesIO()
+    song.save(file=stream)
+    return stream.getvalue()
+
+
+def archive(entries):
+    output = BytesIO()
+    with zipfile.ZipFile(output, mode="w", allowZip64=True) as bundle:
+        for name, data in entries:
+            with bundle.open(name, "w", force_zip64=True) as entry:
+                entry.write(data)
+    return output.getvalue()
+
+
+class Browser:
+    def __init__(self, root):
+        self.song = str(uuid4())
+        self.data = dict(name="fixture", names=["Notes", "Vocal Cuts", "Empty"],
+                         tempo=120, meter=[4, 4], position="1.1.1", seconds=0)
+        self.zipped = root / "export.zip"
+        self.zipped.write_bytes(archive([
+            ("0 Notes.wav", wave(waveform())), ("1 Vocal Cuts.wav", wave(waveform(72))),
+            ("2 Empty.wav", wave(waveform()*0))]))
+        self.actions = []
+
+    def snapshot(self):
+        return json.loads(json.dumps(self.data))
+
+    def click(self, role, label):
+        self.actions.append((role, label))
+
+    def links(self, name):
+        return ["https://suno.com/song/" + self.song] if len(self.actions) >= 2 else []
+
+    def downloads(self):
+        if len(self.actions) < 4:
+            return []
+        return [dict(key="download", started=1000, complete=True, path=self.zipped)]
+
+
+class Capture(unittest.TestCase):
+    def setUp(self):
+        private = tempfile.TemporaryDirectory()
+        self.addCleanup(private.cleanup)
+        self.root = Path(private.name)
+        self.clock = 1000
+        self.calls = []
+        self.urls = {}
+        self.behavior = {}
+        self.provider = Provider(self.root, self.call, lambda url: BytesIO(self.urls[url]),
+                                 sleep=self.sleep, now=lambda: self.clock)
+        self.browser = Browser(self.root)
+        self.source = dict(browser=self.browser, version=identity(self.browser.snapshot()),
+                           roles=["midi", "tonal", "tonal"])
+
+    def sleep(self, delay):
+        self.clock += delay
+
+    def call(self, name, args):
+        self.calls.append((name, args))
+        self.assertNotIn("confirm", args)
+        if name in self.behavior:
+            return self.behavior[name](args)
+        if name == "account_usage":
+            return dict(features=["audio.download", "audio.midi", "generate.stems"],
+                        suno_account=dict(credits_remaining=100, download_credits_remaining=0))
+        if name == "audio_retrieve":
+            return dict(id=args["id"], status="complete", metadata=dict(type="generate", duration=1))
+        if name == "library_list":
+            return {"items": []}
+        if name == "audio_analysis":
+            return dict(status="complete", beats=[{"time_s": 0}], sections=None, bpm=119.9)
+        if name == "audio_download":
+            self.assertEqual(args["format"], "wav")
+            url = "https://example.org/private?temporary"
+            self.urls[url] = wave(waveform() + waveform(72))
+            return dict(status="ok", format="wav", url=url, expires_at=2000)
+        raise AssertionError(name)
+
+    def asset(self, samples, rate=48000):
+        return inspect_wav(copy_to_cache(BytesIO(wave(samples, rate)), self.root, 2**21, ".wav"))
+
+    def test_studio_rendered_midi_voice_cut_silence_and_cache(self):
+        self.source["instruments"] = {"lane-0": {"instrument": "keys", "harmonics": [1, .1]}}
+        result = suno_capture(self.provider, "job", **self.source)
+        self.assertEqual(result["status"], "ok", result.get("reason"))
+        manifest = result["manifest"]
+        self.assertEqual(manifest["reference_class"], "matched_stem_sum")
+        part, inactive = manifest["parts"]
+        self.assertEqual(part["role"], "midi")
+        self.assertNotIn("id", part)
+        self.assertTrue(inactive["media"]["silent"])
+        self.assertNotIn("observation", inactive)
+        self.assertEqual(manifest["mix"]["pcm_sha256"], part["media"]["pcm_sha256"])
+        summary = verify(next(self.root.glob("reference-*.json")))
+        self.assertEqual(summary["active"], 1)
+        self.assertEqual(summary["rendered_midi_lanes"], 1)
+        self.assertEqual(manifest["grid"]["tempo"], 120)
+        self.assertEqual(manifest["analysis"]["bpm"], 119.9)
+        self.assertEqual(manifest["analysis"]["beats"], [])
+        local = next(self.root.glob("observation-*.json"))
+        self.assertIn(60, [n[2] for n in json.loads(local.read_bytes())["notes"]])
+        self.assertFalse(any(name == "audio_midi" for name, _ in self.calls))
+        self.assertEqual(result, suno_capture(self.provider, "job", **self.source))
+        self.assertEqual(len(self.browser.actions), 4)
+        for f in self.root.glob("*.json"):
+            self.assertNotIn(b"https:", f.read_bytes())
+        self.assertEqual(suno_capture(self.provider, "job", **self.source, instrumental=True)["reason"],
+                         "reference_changed")
+
+    def test_changed_arrangement_is_not_exported_again(self):
+        click = self.browser.click
+
+        def move(role, label):
+            click(role, label)
+            if label == "Full Song":
+                self.browser.data["names"].reverse()
+
+        self.browser.click = move
+        for _ in range(2):
+            result = suno_capture(self.provider, "changed", **self.source)
+            self.assertEqual(result["reason"], "version_mismatch")
+        self.assertEqual(len(self.browser.actions), 2)
+
+    def test_lost_browser_response_resumes_by_notification(self):
+        click = self.browser.click
+
+        def lost(role, label):
+            click(role, label)
+            if label == "Full Song":
+                raise TimeoutError
+
+        self.browser.click = lost
+        args = (self.provider, self.browser, "lost", self.source["version"], self.source["roles"])
+        with self.assertRaises(TimeoutError):
+            export(*args)
+        clip, parts, _, _ = export(*args)
+        self.assertEqual(clip["id"], self.browser.song)
+        self.assertEqual([p["role"] for p in parts], ["midi", "voice", "tonal"])
+        self.assertEqual(len(self.browser.actions), 4)
+
+    def test_refusal_never_authorizes_a_second_request(self):
+        self.behavior["audio_download"] = lambda args: {"status": "requires_credit"}
+        for _ in range(2):
+            with self.assertRaisesRegex(Unavailable, "requires_credit"):
+                self.provider.wav("main")
+        self.assertEqual(sum(name == "audio_download" for name, _ in self.calls), 1)
+
+    def test_expired_url_and_processing(self):
+        url = "https://example.org/current"
+        self.urls[url] = wave(waveform())
+        replies = iter([dict(status="processing"), dict(status="ok", format="wav",
+                        url="https://example.org/stale", expires_at=999),
+                        dict(status="ok", format="wav", url=url, expires_at=5000)])
+        self.behavior["audio_download"] = lambda args: next(replies)
+        self.assertEqual(self.provider.wav("main")["frames"], 48000)
+        self.assertEqual(self.clock, 1001)
+
+    def test_zip_crc_paths_links_size_and_clock(self):
+        file = self.root / "archive.zip"
+        audio = wave(waveform())
+        other = wave(waveform(), 44100)
+        link = zipfile.ZipInfo("0 A.wav")
+        link.external_attr = (stat.S_IFLNK | 0o700) << 16
+        for entry in ("../0 A.wav", "0 A.wav/../x", link):
+            file.write_bytes(archive([(entry, audio)]))
+            with self.assertRaises(Unavailable):
+                unpack_lanes(file, self.root, ["A"])
+        file.write_bytes(archive([("0 A.wav", audio), ("1 B.wav", other)]))
+        with self.assertRaisesRegex(Unavailable, "version_mismatch"):
+            unpack_lanes(file, self.root, ["A", "B"])
+        data = bytearray(archive([("0 A.wav", audio)]))
+        data[data.index(b"RIFF")+105] ^= 1
+        file.write_bytes(data)
+        with self.assertRaisesRegex(Unavailable, "invalid_archive"):
+            unpack_lanes(file, self.root, ["A"])
+        with self.assertRaises(Unavailable):
+            unpack_lanes(file, self.root, ["A"], limit=100)
+
+    def test_midi_track_counts_and_velocity_zero(self):
+        path = self.root / "score.mid"
+        path.write_bytes(midi())
+        self.assertEqual(midi_observation(path, [1])["ppq"], 480)
+        with self.assertRaisesRegex(Unavailable, "midi_mismatch"):
+            midi_observation(path, [2])
+        path.write_bytes(b"MThd")
+        with self.assertRaises(Unavailable):
+            midi_observation(path, [1])
+
+    def test_expired_ambiguous_split_cannot_charge_again(self):
+        clip = dict(id="mix", seconds=1, mix=True, stem=False)
+
+        def lost(args):
+            self.assertTrue(list(self.root.glob("stems-*.json")))
+            raise TimeoutError("private request")
+
+        self.behavior["audio_stems_create"] = lost
+        with self.assertRaisesRegex(Unavailable, "response_lost"):
+            self.provider.split(clip, "epoch", "two")
+        self.clock += 86401
+        with self.assertRaisesRegex(Unavailable, "creation_unresolved"):
+            self.provider.split(clip, "epoch", "two")
+        self.assertEqual(sum(name == "audio_stems_create" for name, _ in self.calls), 1)
+
+    def test_key_reuse_and_group_polling_are_distinct(self):
+        clip = dict(id="mix", seconds=1, mix=True, stem=False)
+        requests, polls = [], []
+
+        def create(args):
+            intent = json.loads(next(self.root.glob("stems-*.json")).read_bytes())
+            self.assertEqual(intent["key"], args["idempotency_key"])
+            requests.append(args["idempotency_key"])
+            if len(requests) == 1:
+                raise ConnectionError()
+            return dict(id="group")
+
+        def retrieve(args):
+            self.assertEqual(args, {"id": "mix", "group_id": "group"})
+            polls.append(args)
+            if len(polls) == 1:
+                raise TimeoutError()
+            if len(polls) == 2:
+                return dict(status="pending")
+            return dict(id="group", source_audio_id="mix", mode="two", status="partial",
+                        stems=[dict(name=p, take=t, audio_id=f"{p}-{t}",
+                                    status="failed" if (p, t) == ("vocals", 2) else "complete")
+                               for p in PARTS["two"] for t in (1, 2)])
+
+        self.behavior.update(audio_stems_create=create, audio_stems_retrieve=retrieve)
+        for _ in range(2):
+            with self.assertRaisesRegex(Unavailable, "response_lost"):
+                self.provider.split(clip, "epoch", "two")
+        entries = self.provider.split(clip, "epoch", "two")
+        self.assertEqual(len(entries), 3)
+        self.assertEqual(entries, self.provider.split(clip, "epoch", "two"))
+        self.assertEqual((len(requests), len(set(requests)), len(polls)), (2, 1, 3))
+        child = self.provider.clip("instrumental-1")
+        self.assertTrue(child["stem"])
+        with self.assertRaisesRegex(Unavailable, "split_unavailable"):
+            self.provider.split(child, "other", "two")
+        for unknown in (self.provider.clip("unidentified"), dict(clip, seconds=961)):
+            with self.assertRaisesRegex(Unavailable, "split_unavailable"):
+                self.provider.split(unknown, "epoch", "twelve")
+
+    def stem_ledger(self, media, names):
+        rows = [dict(id=name, mode="twelve", part="bass", source="mix", take=i,
+                     source_sha="epoch", group="group") for i, name in enumerate(names, 1)]
+        with self.provider.transaction("stems", dict(id="mix", mode="twelve")) as (state, commit):
+            state.update(source="mix", source_sha="epoch", mode="twelve", status="partial",
+                         group="group", entries=rows)
+            commit()
+        for row in rows:
+            with self.provider.transaction("audio_download", dict(id=row["id"], format="wav")) as (state, commit):
+                state.update(source=row["id"], asset=media)
+                commit()
+        return [dict(row, media=media) for row in rows]
+
+    def test_unbound_or_relabelled_input_cannot_start_midi(self):
+        part, = self.stem_ledger(self.asset(waveform()), ["bass-1"])
+        for changed in (dict(id="unrelated"), dict(take=2), dict(group="b"), dict(part="guitar"),
+                        dict(source_sha="another"), dict(media=self.asset(waveform(62)))):
+            with self.assertRaisesRegex(Unavailable, "ineligible_midi"):
+                self.provider.midi(dict(part, **changed))
+        self.assertEqual(self.calls, [])
+
+    def test_one_usable_id_polls_once_and_reuses_the_same_file(self):
+        url = "https://example.org/observation"
+        self.urls[url] = midi()
+        usable, = self.stem_ledger(self.asset(waveform()), ["bass-1"])
+        results = iter([dict(status="processing"), dict(status="ok", url=url,
+                        instruments=[dict(note_count=1)])])
+        self.behavior["audio_midi"] = lambda args: next(results)
+        first = self.provider.midi(usable)
+        self.assertEqual(first["counts"], [1])
+        self.assertEqual(first, self.provider.midi(usable))
+        self.assertEqual([args for name, args in self.calls if name == "audio_midi"],
+                         [{"id": "bass-1"}] * 2)
+        for wrong in (dict(usable, part="vocals"), dict(usable, mode="two"),
+                      dict(usable, media={"silent": True})):
+            with self.assertRaisesRegex(Unavailable, "ineligible_midi"):
+                self.provider.midi(wrong)
+
+    def test_partial_takes_are_never_layered_and_class_is_frozen(self):
+        empty = self.asset(waveform()*0)
+        bass = self.asset(waveform(48))
+        guitar = self.asset(waveform(64))
+        voice = self.asset(waveform(76))
+        master = self.asset(waveform(48) + waveform(64))
+        full = self.asset(waveform(48) + waveform(64) + waveform(76))
+
+        def part(name, take, media):
+            return dict(id=f"{name}-{take}", take=take, part=name, role="tonal", media=media,
+                        epoch="e", source_sha=full["sha256"], group="group")
+
+        banks = {"bass": bass, "guitar": guitar, "vocals": voice}
+        entries = [part(name, t, banks.get(name, empty)) for name in PARTS["twelve"]
+                   for t in (1, 2) if (name, t) not in (("guitar", 1), ("bass", 2))]
+        pair = [part("instrumental", 1, master)]
+        result = mix_options(self.root, full, "e", entries, pair, [0, 48000])
+        self.assertEqual(result["reference_class"], "matched_separation")
+        active = [p for p in result["parts"] if not p["media"]["silent"]]
+        self.assertEqual({(x["part"], x["take"]) for x in active}, {("bass", 1), ("guitar", 2)})
+        self.assertEqual(len(active), 2)
+        with self.assertRaisesRegex(Unavailable, "duplicate_source"):
+            mix_options(self.root, full, "e", entries + [entries[0]], pair, [0, 48000])
+        with self.assertRaisesRegex(Unavailable, "version_mismatch"):
+            mix_options(self.root, full, "old", entries, pair, [0, 48000])
+        with self.assertRaisesRegex(Unavailable, "reference_unresolved"):
+            mix_options(self.root, full, "e", [e for e in entries if e["part"] != "guitar"],
+                        pair, [0, 48000])
+        freeze(self.provider, "locked", dict(result, reference_class="matched_original"))
+        with self.assertRaisesRegex(Unavailable, "reference_changed"):
+            freeze(self.provider, "locked", result)
+
+    def test_voice_copy_and_truncated_audio_are_not_valid_parts(self):
+        vocal = self.asset(waveform())
+        inverted = self.asset(-waveform()*.2)
+        with self.assertRaisesRegex(Unavailable, "reference_unresolved"):
+            reject_voice_copy(self.root, [{"media": vocal}], [{"media": inverted}])
+        damaged = self.root / "damaged.wav"
+        damaged.write_bytes(wave(waveform())[:-8])
+        with self.assertRaisesRegex(Unavailable, "invalid_wav"):
+            inspect_wav(damaged)
+
+    def test_midi_alias_cannot_request_another_transcription(self):
+        source = self.asset(waveform(45))
+        row, alias = self.stem_ledger(source, ["a", "alias"])
+        self.behavior["audio_midi"] = lambda args: {"status": "failed"}
+        for _ in range(2):
+            with self.assertRaisesRegex(Unavailable, "failed"):
+                self.provider.midi(row)
+        with self.assertRaisesRegex(Unavailable, "duplicate_source"):
+            self.provider.midi(alias)
+        self.assertEqual(sum(name == "audio_midi" for name, _ in self.calls), 1)
+
+    def test_changed_export_audio_fails_even_if_the_snapshot_is_constant(self):
+        def wrong(args):
+            url = "https://example.org/shifted"
+            self.urls[url] = wave(np.roll(waveform(), 4320, axis=0))
+            return dict(status="ok", format="wav", url=url)
+        self.behavior["audio_download"] = wrong
+        result = suno_capture(self.provider, "wrong", **self.source)
+        self.assertEqual(result["reason"], "version_mismatch")
+        self.assertFalse(list(self.root.glob("reference-*.json")))
+
+    def test_silent_replacement_and_lost_wav_do_not_imply_a_master(self):
+        self.behavior["audio_download"] = lambda args: {"status": "requires_credit"}
+        self.behavior["audio_retrieve"] = lambda args: dict(
+            id=args["id"], status="complete", metadata=dict(type="generate", model="test", duration=1))
+        missing = suno_capture(self.provider, "mix", clip_id="mix")
+        self.assertEqual(missing["reason"], "requires_credit")
+        self.assertFalse(any(n == "audio_stems_create" for n, _ in self.calls))
+        lane_sum = suno_capture(self.provider, "studio", **self.source)
+        self.assertEqual(lane_sum["manifest"]["reference_class"], "matched_stem_sum")
+        self.assertIsNone(lane_sum["manifest"]["full"])
+
+    def test_quiet_late_activity_survives_and_invalid_samples_fail(self):
+        samples = np.zeros((96000, 2))
+        samples[-2, 1] = .0015
+        self.assertFalse(self.asset(samples)["silent"])
+        samples[0, 0] = np.nan
+        with self.assertRaisesRegex(Unavailable, "nonfinite_audio"):
+            self.asset(samples)
+
+    def test_corrupt_observation_invalidates_cached_manifest(self):
+        result = suno_capture(self.provider, "job", **self.source)
+        self.assertEqual(result["status"], "ok")
+        next(self.root.glob("observation-*.json")).write_text("{}")
+        self.assertEqual(suno_capture(self.provider, "job", **self.source)["reason"], "artifact_changed")
+        self.assertEqual(len(self.browser.actions), 4)
+
+    def test_unclipped_float_sum_retains_over_unity_samples(self):
+        from .suno_capture.reference import studio_mix
+        strong = waveform() * 5
+        parts = [{"part": str(i), "media": self.asset(audio), "epoch": "v", "role": role}
+                 for i, (audio, role) in enumerate([(strong, "tonal"), (strong * .8, "tonal"),
+                                                    (waveform(74), "voice")])]
+        plan = studio_mix(self.root, None, parts, "v", [0, 48000])
+        self.assertEqual(plan["reference_class"], "matched_stem_sum")
+        self.assertTrue(plan["audit"]["over_unity"])
+        actual, rate = sf.read(self.root / plan["mix"]["file"])
+        self.assertEqual(rate, 48000)
+        np.testing.assert_allclose(actual, strong * 1.8, atol=2e-7)
+
+    def test_master_duration_hint_cannot_replace_the_wav_clock(self):
+        full = self.asset(waveform())
+        with self.assertRaisesRegex(Unavailable, "version_mismatch"):
+            mix_options(self.root, full, "e", [
+                dict(id="a", source_sha=full["sha256"], epoch="e", part="guitar", take=1,
+                     group="g", media=self.asset(waveform(frames=49920)))], [], [0, 48000], full)
+
+    def test_finished_mix_preserves_identity_through_missing_transcription(self):
+        # One missing part on each take. Only one whole version of each
+        # instrument can reach transcription, including on a cold restart.
+        bass, guitar, vocal = (waveform(key) for key in (48, 60, 76))
+        banks = dict(bass=bass, guitar=guitar, vocals=vocal,
+                     instrumental=bass + guitar, mix=bass + guitar + vocal)
+        self.behavior["audio_retrieve"] = lambda args: dict(
+            status="complete", id=args["id"], metadata=dict(type="generate", duration=1, model="test"))
+        self.behavior["audio_stems_create"] = lambda args: dict(id="group-" + args["mode"])
+
+        def split(args):
+            mode = args["group_id"].split("-")[1]
+            rows = []
+            for t in (1, 2):
+                for name in PARTS[mode]:
+                    missing = (name, t) in (("bass", 2), ("guitar", 1))
+                    rows.append(dict(name=name, take=t, audio_id=f"{name}-{t}-{mode}",
+                                     status="error" if missing else "complete"))
+            return dict(id=args["group_id"], source_audio_id="mix", mode=mode, stems=rows,
+                        status="partial" if mode == "twelve" else "complete")
+
+        def download(args):
+            name = args["id"].split("-")[0]
+            url = "https://example.org/assets/" + args["id"]
+            self.urls[url] = wave(banks.get(name, bass * 0))
+            return dict(status="ok", format="wav", url=url)
+
+        def transcribe(args):
+            if args["id"] == "guitar-2-twelve":
+                return dict(status="failed")
+            url = "https://example.org/observation"
+            self.urls[url] = midi()
+            return dict(status="ok", url=url, instruments=[dict(note_count=1)])
+
+        self.behavior.update(audio_stems_retrieve=split, audio_download=download, audio_midi=transcribe)
+        result = suno_capture(self.provider, "job", clip_id="mix")
+        self.assertEqual(result["status"], "ok", result.get("reason"))
+        plan = result["manifest"]
+        self.assertEqual(plan["reference_class"], "matched_separation")
+        self.assertEqual(plan["lineage"]["id"], "instrumental-1-two")
+        self.assertEqual({p["id"] for p in plan["parts"] if p.get("midi_failure") == "failed"},
+                         {"guitar-2-twelve"})
+        self.assertEqual([a["id"] for n, a in self.calls if n == "audio_midi"],
+                         ["bass-1-twelve", "guitar-2-twelve"])
+        self.assertEqual(sum(n == "audio_stems_create" for n, _ in self.calls), 2)
+        report = verify(self.root / ("reference-" + identity("job") + ".json"))
+        self.assertEqual((report["local_observations"], report["provider_notes"]), (2, 1))
+        restart = Provider(self.root, self.fail, self.fail)
+        self.assertEqual(result, suno_capture(restart, "job", clip_id="mix"))
+
+    def test_reject_bad_or_unbound_request_before_spending(self):
+        for args in (dict(clip_id="mix", browser=self.browser),
+                     dict(clip_id="mix", roles=["drums"]),
+                     dict(clip_id="mix", version="studio"),
+                     dict(clip_id="mix", instruments={"vocals": {"harmonics": [1]}}),
+                     dict(clip_id="mix", instruments={"bass": {"instrument": "bass", "harmonics": [-1]}})):
+            result = suno_capture(self.provider, "bad", **args)
+            self.assertEqual(result["status"], "unavailable")
+            self.assertEqual(self.calls, [])
+
+
+    def test_reuse_checks_the_cached_archive_and_pending_source(self):
+        result = suno_capture(self.provider, "studio", **self.source)
+        archive_hash = result["manifest"]["archive"]
+        (self.root / (archive_hash + ".zip")).write_bytes(b"changed")
+        self.assertEqual(suno_capture(self.provider, "studio", **self.source).get("reason"),
+                         "artifact_changed")
+        self.behavior["audio_retrieve"] = lambda args: {"status": "quota_exhausted"}
+        self.assertEqual(suno_capture(self.provider, "clip", clip_id="first")["reason"],
+                         "quota_exhausted")
+        count = len(self.calls)
+        self.assertEqual(suno_capture(self.provider, "clip", clip_id="other")["reason"],
+                         "reference_changed")
+        self.assertEqual(count, len(self.calls))
+
+
+    def test_identical_pcm_in_changed_container_cannot_charge_twice(self):
+        raw = wave(waveform())
+        tagged = raw[:4] + (len(raw)+4).to_bytes(4, "little") + raw[8:] + b"JUNK\x04\0\0\0meta"
+        files = [inspect_wav(copy_to_cache(BytesIO(data), self.root, 2**21, ".wav"))
+                 for data in (raw, tagged)]
+        self.assertEqual(files[0]["pcm_sha256"], files[1]["pcm_sha256"])
+        self.assertNotEqual(files[0]["sha256"], files[1]["sha256"])
+        first, second = self.stem_ledger(files[0], ["first", "second"])
+        second["media"] = files[1]
+        with self.provider.transaction("audio_download", dict(id="second", format="wav")) as (state, commit):
+            state["asset"] = files[1]
+            commit()
+        self.behavior["audio_midi"] = lambda args: {"status": "failed"}
+        with self.assertRaisesRegex(Unavailable, "failed"):
+            self.provider.midi(first)
+        with self.assertRaisesRegex(Unavailable, "duplicate_source"):
+            self.provider.midi(second)
+        self.assertEqual(sum(name == "audio_midi" for name, _ in self.calls), 1)

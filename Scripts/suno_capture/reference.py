@@ -1,0 +1,321 @@
+"""Select an immutable reference before any candidate is fitted."""
+import contextlib
+import tempfile
+
+import numpy as np
+import soundfile as sf
+from scipy.ndimage import median_filter
+from scipy.signal import find_peaks
+
+from .media import (Unavailable, copy_to_cache, file_hash, identity, inspect_wav,
+                    require, same_format)
+from .provider import PARTS, VOICE
+
+
+def checked_path(root, media):
+    path = root / (media["sha256"] + ".wav")
+    require(path.parent == root and path.name == media["file"] and file_hash(path) == media["sha256"],
+            "artifact_changed")
+    return path
+
+
+def aligned_sum(root, parts):
+    """Never time-shift, scale or downmix. Accumulate at double precision."""
+    require(parts)
+    first = parts[0]["media"]
+    active = [p for p in parts if not p["media"]["silent"]]
+    require(active)
+    for p in parts:
+        same_format(first, p["media"])
+    require(len({p["part"] for p in parts}) == len(parts) and
+            len({p["media"]["pcm_sha256"] for p in active}) == len(active), "duplicate_part")
+    if len(active) == 1:
+        return active[0]["media"]
+    with contextlib.ExitStack() as stack:
+        readers = [stack.enter_context(sf.SoundFile(checked_path(root, p["media"]))) for p in active]
+        stream = stack.enter_context(tempfile.TemporaryFile(dir=root))
+        with sf.SoundFile(stream, "w", format="WAV", subtype="FLOAT",
+                          samplerate=first["rate"], channels=2) as output:
+            for offset in range(0, first["frames"], 65536):
+                count = min(first["frames"] - offset, 65536)
+                block = np.zeros((count, 2))
+                for src in readers:
+                    samples = src.read(count)
+                    require(samples.shape == block.shape, "incomplete_audio")
+                    block += samples
+                output.write(block)
+        stream.seek(0)
+        path = copy_to_cache(stream, root, 2**31, ".wav")
+    result = inspect_wav(path)
+    require(not result["silent"])
+    return result
+
+
+def bounds(media, grid, analysis):
+    """Native frame intervals for the capture audit. The score owns the final bar map."""
+    rate, frames = media["rate"], media["frames"]
+    if grid:
+        numerator, denominator = grid["meter"]
+        step = 240 * rate * numerator / (grid["tempo"] * denominator)
+        require(step >= 1 and frames / step < 100000)
+        marks = [round(i * step) for i in range(1, int(frames / step) + 1)]
+    else:
+        marks = [round(t * rate) for t, position in analysis.get("beats", []) if position == 1]
+    return sorted({0, frames, *(p for p in marks if 0 < p < frames)})
+
+
+def spectral_blocks(inputs, rate, length, size, hop):
+    """Centred Hann frames with a bounded working set. Retain both channels."""
+    half = size // 2
+    window = np.hanning(size)
+    scale = 2 / (size * np.sum(window * window))
+    for start in range(0, length, hop * 128):
+        count = min(128, (length - start + hop - 1) // hop)
+        width = (count - 1) * hop + size
+        left, right = max(0, start - half), min(length, start - half + width)
+        powers = []
+        for source in inputs:
+            source.seek(left)
+            block = np.zeros((width, 2))
+            base = left - start + half
+            block[base:base+right-left] = source.read(right-left)
+            frames = np.lib.stride_tricks.sliding_window_view(block, size, axis=0)[::hop]
+            power = np.abs(np.fft.rfft(frames * window))**2 * scale
+            power[:, :, [0, -1]] /= 2
+            powers.append(power)
+        yield start + hop * np.arange(count), powers
+
+
+def bands(power, rate, size):
+    edges = np.ceil(25 * 2**(np.arange(1, 59) / 6) * size / rate).astype(int)
+    edges = np.unique(np.r_[0, edges[edges < power.shape[-1]]])
+    return np.add.reduceat(power, edges, axis=-1)
+
+
+def onsets(flux, hop, rate):
+    median = median_filter(flux, size=41)
+    mad = median_filter(np.abs(flux - median), size=41)
+    threshold = np.maximum(median + 3 * mad, 0.08 * flux.max(initial=0))
+    return find_peaks(flux, height=threshold, distance=max(1, round(0.03 * rate / hop)))[0] * hop
+
+
+def pairing(a, b, tolerance):
+    i = j = 0
+    matched = []
+    while i < len(a) and j < len(b):
+        if a[i] < b[j] - tolerance:
+            i += 1
+        elif b[j] < a[i] - tolerance:
+            j += 1
+        else:
+            matched.append((int(a[i]), int(b[j])))
+            i += 1
+            j += 1
+    return matched
+
+
+def compare(root, master, observation, limits, voice=None):
+    """Audit before fitting. Differences remain visible even for an exact sum reference."""
+    for other in [observation] + ([voice] if voice else []):
+        same_format(master, other)
+    rate, frames = master["rate"], master["frames"]
+    require(limits[0] == 0 and limits[-1] == frames and not master["silent"] and not observation["silent"])
+    n = len(limits) - 1
+    reports = []
+    leakage = energy = 0.0
+    flux = [[], []]
+    last = [None, None]
+    hop = max(1, round(rate * 0.005))
+    with contextlib.ExitStack() as stack:
+        items = [master, observation] + ([voice] if voice else [])
+        sources = [stack.enter_context(sf.SoundFile(checked_path(root, item))) for item in items]
+        for size in (1024, 8192):
+            weight = np.zeros(n)
+            error = np.zeros(n)
+            for centers, powers in spectral_blocks(sources if size == 1024 else sources[:2],
+                                                   rate, frames, size, hop):
+                a, b = (bands(p, rate, size) for p in powers[:2])
+                if size == 1024:
+                    for i, power in enumerate((a, b)):
+                        magnitude = np.sqrt(power)
+                        prev = last[i] if last[i] is not None else np.zeros_like(magnitude[:1])
+                        flux[i].append(np.maximum(np.diff(magnitude, axis=0, prepend=prev), 0).sum((1, 2)))
+                        last[i] = magnitude[-1:].copy()
+                    if voice:
+                        m, s, v = powers
+                        dominant = (v > 10 * s) & (s > 1e-9) & (m < 0.1 * s)
+                        leakage += float(s[dominant].sum())
+                        energy += float(s.sum())
+                maximum = np.maximum(a, b)
+                threshold = np.maximum(1e-9, maximum.max((1, 2), keepdims=True) * 1e-5)
+                w = np.where(maximum >= threshold, np.sqrt(maximum), 0)
+                delta = 10 * np.log10(np.maximum(a, 1e-10) / np.maximum(b, 1e-10))
+                idx = np.searchsorted(limits, centers, side="right") - 1
+                np.add.at(weight, idx, w.sum((1, 2)))
+                np.add.at(error, idx, (w * delta**2).sum((1, 2)))
+            reports.append(np.sqrt(np.divide(error, weight, out=np.zeros(n), where=weight > 0)).tolist())
+    a, b = (onsets(np.concatenate(series), hop, rate) for series in flux)
+    pairs = pairing(a, b, round(rate * 0.020))
+    missing = len(a) + len(b) - 2 * len(pairs)
+    # Detect a version or origin change in any third, not just a global shift.
+    thirds = []
+    for i in range(3):
+        lo, hi = frames * i // 3, frames * (i + 1) // 3
+        counts = [int(((x >= lo) & (x < hi)).sum()) for x in (a, b)]
+        hits = sum(lo <= x < hi and lo <= y < hi for x, y in pairs)
+        thirds.append(2 * hits / sum(counts) if sum(counts) else None)
+    return dict(unmatched=missing, attacks=[len(a), len(b)], thirds=thirds,
+                leakage=leakage / max(energy, 1e-18), short_db=reports[0], long_db=reports[1])
+
+
+def aligned(audit, exact=False):
+    if exact:
+        return True
+    values = [v for v in audit["thirds"] if v is not None]
+    return bool(values) and min(values) >= 0.5 and audit["leakage"] < 0.01
+
+
+def reject_voice_copy(root, voices, parts):
+    """Detect duplicated voices and gain-scaled copies, including inverted polarity."""
+    voices = [item for item in voices if not item["media"]["silent"]]
+    parts = [item for item in parts if not item["media"]["silent"]]
+    for vocal in voices:
+        for part in parts:
+            require(vocal["media"]["pcm_sha256"] != part["media"]["pcm_sha256"])
+    if not voices or not parts:
+        return
+    with contextlib.ExitStack() as stack:
+        inputs = [stack.enter_context(sf.SoundFile(checked_path(root, p["media"]))) for p in voices + parts]
+        frames, rate = inputs[0].frames, inputs[0].samplerate
+        for offset in range(0, frames, rate):
+            data = np.stack([reader.read(rate) for reader in inputs])
+            for i in range(0, data.shape[1], max(1, round(rate / 10))):
+                block = data[:, i:i+round(rate/10), :]
+                if len(block[0]) < 0.05 * rate:
+                    continue
+                power = (block**2).sum((1, 2))
+                live = power >= block.shape[1] * 2 * 10**-7.5
+                normalized = block.reshape(len(inputs), -1) / np.sqrt(np.maximum(power[:, None], 1e-16))
+                cross = np.einsum("ij,kj->ik", normalized[:len(voices)], normalized[len(voices):])
+                both = live[:len(voices), None] & live[None, len(voices):]
+                require(not np.any(both & (np.abs(cross) > 0.95)))
+
+
+def valid_parts(parts, epoch):
+    require(parts and all(p["epoch"] == epoch for p in parts), "version_mismatch")
+    require(len({p["part"] for p in parts}) == len(parts), "duplicate_part")
+    active = [p for p in parts if not p["media"]["silent"]]
+    require(active and all(p["role"] != "voice" and p["media"]["peak"] < 1 for p in active))
+    require(len({p["media"]["pcm_sha256"] for p in active}) == len(active), "duplicate_source")
+    return active
+
+
+def mix_options(root, finished, epoch, entries, paired, limits, original=None):
+    """Keep each take intact, replacing only missing whole parts from its sibling."""
+    require(len({e["id"] for e in entries + paired}) == len(entries) + len(paired), "duplicate_source")
+    for group in (entries, paired):
+        require(len({e["group"] for e in group}) <= 1 and
+                len({(e["take"], e["part"]) for e in group}) == len(group), "version_mismatch")
+        for e in group:
+            same_format(finished, e["media"])
+    require(all(e["epoch"] == epoch and e["source_sha"] == finished["sha256"]
+                for e in entries + paired), "version_mismatch")
+    table = {(e["take"], e["part"]): e for e in entries}
+    require(len(table) == len(entries), "duplicate_part")
+    choices = []
+    for take in (1, 2):
+        selected, voices = [], []
+        for name in PARTS["twelve"]:
+            item = table.get((take, name)) or table.get((3 - take, name))
+            if item:
+                (voices if name in VOICE else selected).append(item)
+        if len(selected) != len(PARTS["twelve"]) - len(VOICE):
+            continue
+        try:
+            active = valid_parts(selected, epoch)
+            reject_voice_copy(root, voices, active)
+            observation = aligned_sum(root, selected)
+        except Unavailable as exc:
+            if str(exc) not in ("reference_unresolved", "duplicate_source", "duplicate_part"):
+                raise
+            continue
+        candidates = [(0, original)] if original else [
+            (e["take"], e["media"]) for e in paired
+            if e["part"] == "instrumental" and not e["media"]["silent"]]
+        for master_take, master in candidates:
+            if master["peak"] >= 1:
+                continue
+            witnesses = [v for v in voices if not v["media"]["silent"]]
+            independent = [v for v in paired if v["part"] == "vocals" and
+                           v["take"] == master_take and not v["media"]["silent"]]
+            if not original and not (witnesses or independent):
+                continue
+            # Use one vocal estimate. Sibling takes must never be layered.
+            vocal = aligned_sum(root, independent or witnesses) if not original else None
+            if independent:
+                try:
+                    reject_voice_copy(root, independent, active + [{"media": master}])
+                except Unavailable as exc:
+                    if str(exc) == "reference_unresolved":
+                        continue
+                    raise
+            result = compare(root, master, observation, limits, vocal)
+            if not aligned(result, master["pcm_sha256"] == observation["pcm_sha256"]):
+                continue
+            score = (result["unmatched"], result["leakage"], max(result["short_db"]),
+                     max(result["long_db"]), take, master_take)
+            provenance = {}
+            if master_take:
+                chosen = next(e for e in paired if e["take"] == master_take and e["part"] == "instrumental")
+                provenance = {key: chosen[key] for key in ("group", "id", "take")}
+            choices.append((score, dict(parts=selected, mix=master, lineage=provenance,
+                                        reference_class="matched_original" if original else "matched_separation",
+                                        audit=result)))
+    require(choices)
+    return min(choices, key=lambda choice: choice[0])[1]
+
+
+def studio_mix(root, full, parts, epoch, limits, original=None):
+    voices = [p for p in parts if p["role"] == "voice"]
+    selected = [p for p in parts if p["role"] != "voice"]
+    active = valid_parts(selected, epoch)
+    require(all(p["epoch"] == epoch for p in parts), "version_mismatch")
+    reject_voice_copy(root, voices, active)
+    observation = aligned_sum(root, selected)
+    result = {}
+    if full:
+        rendered = aligned_sum(root, parts)
+        timing = compare(root, full, rendered, limits)
+        require(aligned(timing, full["pcm_sha256"] == rendered["pcm_sha256"]), "version_mismatch")
+        result["synchronization"] = timing
+    if not voices:
+        require(full or original)
+        if original is None:
+            original = full
+    master = original or observation
+    require(not master["silent"])
+    if original:
+        require(master["peak"] < 1)
+        report = compare(root, original, observation, limits)
+        require(aligned(report, original["pcm_sha256"] == observation["pcm_sha256"]))
+        result["instrumental"] = report
+    else:
+        # A mathematical sum can exceed unity even with unclipped lanes.
+        # Preserve every float. This target may be ineligible for a fixed
+        # point chain. It is never silently limited or normalized.
+        result["sum_pcm_sha256"] = observation["pcm_sha256"]
+        result["over_unity"] = observation["peak"] > 1
+    return dict(parts=selected, mix=master, lineage={}, audit=result,
+                reference_class="matched_original" if original else "matched_stem_sum")
+
+
+def freeze(provider, job, plan):
+    """Bind one source, class and set of observations. Never replace a prior digest."""
+    digest = identity(plan)
+    with provider.transaction("reference", job) as (state, commit):
+        if state:
+            require(state.get("digest") == digest and identity(state["plan"]) == digest, "reference_changed")
+        else:
+            state.update(digest=digest, plan=plan)
+            commit()
+    return {"digest": digest, **plan}

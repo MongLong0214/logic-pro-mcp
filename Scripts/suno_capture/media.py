@@ -1,0 +1,226 @@
+"""Read private artifacts by content, never by a provider display name."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import stat
+import struct
+import tempfile
+import unicodedata
+import zipfile
+import zlib
+
+import mido
+import numpy as np
+import soundfile as sf
+
+
+class Unavailable(Exception):
+    """Only stable error codes may cross the host boundary."""
+
+
+def require(condition, reason="reference_unresolved"):
+    if not condition:
+        raise Unavailable(reason)
+
+
+def canonical(data):
+    return json.dumps(data, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+
+
+def identity(data):
+    return hashlib.sha256(canonical(data)).hexdigest()
+
+
+def stable_file(path):
+    st = Path(path).lstat()
+    require(stat.S_ISREG(st.st_mode), "invalid_file")
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
+def write_json(path, data):
+    """Private atomic state including a directory sync before paid requests."""
+    payload = canonical(data)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        tmp.write(payload)
+        tmp.flush()
+        os.fsync(tmp.fileno())
+    os.replace(tmp.name, path)
+    fd = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def copy_to_cache(stream, root, limit, ext):
+    """No archive filename or URL becomes a path."""
+    digest = hashlib.sha256()
+    size = 0
+    with tempfile.NamedTemporaryFile(dir=root, delete=False) as temp:
+        try:
+            for data in iter(lambda: stream.read(262144), b""):
+                size += len(data)
+                require(size <= limit, "input_too_large")
+                digest.update(data)
+                temp.write(data)
+            require(size, "empty_file")
+            temp.flush()
+            os.fsync(temp.fileno())
+            target = root / (digest.hexdigest() + ext)
+            try:
+                os.link(temp.name, target)
+            except FileExistsError:
+                require(stable_file(target)[2] == size and file_hash(target) == digest.hexdigest(),
+                        "artifact_changed")
+            return target
+        finally:
+            os.unlink(temp.name)
+
+
+def file_hash(path):
+    sig = stable_file(path)
+    digest = hashlib.sha256()
+    with open(path, "rb") as stream:
+        for data in iter(lambda: stream.read(262144), b""):
+            digest.update(data)
+    require(sig == stable_file(path), "artifact_changed")
+    return digest.hexdigest()
+
+
+def _wave_length(path, size):
+    # Some decoders will silently shorten a truncated data chunk.
+    data = None
+    with open(path, "rb") as stream:
+        riff, declared, wave = struct.unpack("<4sI4s", stream.read(12))
+        require(riff == b"RIFF" and declared + 8 == size and wave == b"WAVE", "invalid_wav")
+        while stream.tell() < size:
+            tag, length = struct.unpack("<4sI", stream.read(8))
+            if tag == b"data":
+                require(data is None, "invalid_wav")
+                data = length
+            stream.seek(length + length % 2, 1)
+        require(data and stream.tell() == size, "incomplete_audio")
+    return data
+
+
+def inspect_wav(path):
+    """Verify the entire stream. A quiet part remains active if any hop is active."""
+    sig = stable_file(path)
+    require(0 < sig[2] <= 2**31, "invalid_wav")
+    pcm = hashlib.sha256()
+    count = 0
+    silent = True
+    peak = 0.0
+    try:
+        length = _wave_length(path, sig[2])
+        with sf.SoundFile(path) as src:
+            rate = src.samplerate
+            frames = src.frames
+            require(src.format in ("WAV", "WAVEX") and src.channels == 2 and
+                    src.subtype in ("FLOAT", "PCM_16", "PCM_24", "PCM_32") and
+                    8000 <= rate <= 192000 and 0 < frames <= 7200 * rate, "invalid_wav")
+            width, hop = round(0.1 * rate), round(0.025 * rate)
+            tail = np.empty((0, 2))
+            for block in src.blocks(blocksize=65536, dtype="float64"):
+                require(np.isfinite(block).all(), "nonfinite_audio")
+                pcm.update(block.astype("<f8", copy=False).tobytes())
+                count += len(block)
+                peak = max(peak, float(np.max(np.abs(block))))
+                if silent:
+                    data = np.vstack((tail, block))
+                    total = np.vstack((np.zeros(2), np.cumsum(data * data, axis=0)))
+                    starts = np.arange(0, max(0, len(data) - width + 1), hop)
+                    level = total[starts + width] - total[starts]
+                    silent = peak < 1e-3 and not np.any(level >= width * 10**-7.5)
+                    tail = data[len(starts)*hop:]
+            if silent:
+                for start in range(0, len(tail), hop):
+                    if np.any(np.mean(tail[start:] ** 2, axis=0) >= 10**-7.5):
+                        silent = False
+                        break
+            byte_width = {"PCM_16": 2, "PCM_24": 3, "FLOAT": 4, "PCM_32": 4}
+            require(count == frames and length == frames * 2 * byte_width[src.subtype], "incomplete_audio")
+            subtype = src.subtype
+    except (RuntimeError, ValueError, OSError, struct.error):
+        raise Unavailable("invalid_wav") from None
+    container = file_hash(path)
+    require(sig == stable_file(path), "artifact_changed")
+    return dict(file=path.name, sha256=container, pcm_sha256=pcm.hexdigest(), rate=rate,
+                frames=count, channels=2, subtype=subtype, peak=peak, silent=silent)
+
+
+def same_format(a, b):
+    require(all(a[key] == b[key] for key in ("frames", "rate", "channels")), "version_mismatch")
+
+
+def midi_observation(path, counts):
+    sig = stable_file(path)
+    require(0 < sig[2] <= 32 * 1024**2, "invalid_midi")
+    try:
+        song = mido.MidiFile(path)
+        require(song.type in (0, 1) and song.ticks_per_beat > 0, "invalid_midi")
+        positive = []
+        for lane in song.tracks:
+            tick = 0
+            pending = {}
+            notes = 0
+            for event in lane:
+                tick += event.time
+                if event.type == "set_tempo":
+                    require(event.tempo > 0, "invalid_midi")
+                if event.type not in ("note_on", "note_off"):
+                    continue
+                key = (event.channel, event.note)
+                if event.type == "note_on" and event.velocity:
+                    pending.setdefault(key, []).append(tick)
+                    notes += 1
+                else:
+                    require(pending.get(key) and pending[key].pop(0) < tick, "invalid_midi")
+            require(not any(pending.values()), "invalid_midi")
+            if notes:
+                positive.append(notes)
+    except (ValueError, EOFError, OSError, IndexError, KeyError, struct.error):
+        raise Unavailable("invalid_midi") from None
+    require(positive and positive == [n for n in counts if n], "midi_mismatch")
+    digest = file_hash(path)
+    require(sig == stable_file(path), "artifact_changed")
+    return dict(file=path.name, sha256=digest, ppq=song.ticks_per_beat, counts=positive)
+
+
+def unpack_lanes(archive, root, names, *, limit=8 * 1024**3):
+    """ZIP64-aware read. Preflight all entries before streaming any one."""
+    signature = stable_file(archive)
+    require(0 < signature[2] <= limit and 0 < len(names) <= 256, "invalid_archive")
+    expected = {unicodedata.normalize("NFC", f"{i} {name}.wav"): i for i, name in enumerate(names)}
+    result = [None] * len(names)
+    try:
+        with zipfile.ZipFile(archive, allowZip64=True) as bundle:
+            entries = bundle.infolist()
+            require(len(entries) == len(names), "version_mismatch")
+            seen = set()
+            total = 0
+            for entry in entries:
+                name = unicodedata.normalize("NFC", entry.filename)
+                mode = stat.S_IFMT(entry.external_attr >> 16)
+                require(not entry.flag_bits & 1 and not entry.is_dir() and
+                        mode in (0, stat.S_IFREG) and entry.filename == entry.orig_filename and
+                        not any(c in name for c in "/\\:\0") and name not in seen and
+                        name in expected and entry.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED),
+                        "invalid_archive")
+                seen.add(name)
+                total += entry.file_size
+                require(0 < entry.file_size <= 2**31 and total <= limit, "input_too_large")
+            for entry in entries:
+                i = expected[unicodedata.normalize("NFC", entry.filename)]
+                with bundle.open(entry) as handle:
+                    # ZipExtFile checks CRC at EOF. Also check the actual length.
+                    dest = copy_to_cache(handle, root, entry.file_size, ".wav")
+                require(dest.stat().st_size == entry.file_size, "invalid_archive")
+                result[i] = inspect_wav(dest)
+    except (OSError, zipfile.BadZipFile, zlib.error, EOFError, UnicodeError, ValueError):
+        raise Unavailable("invalid_archive") from None
+    require(signature == stable_file(archive), "artifact_changed")
+    for record in result:
+        same_format(result[0], record)
+    return result
