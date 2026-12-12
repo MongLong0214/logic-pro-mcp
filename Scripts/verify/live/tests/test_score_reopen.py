@@ -142,3 +142,30 @@ class DriverTests(unittest.TestCase):
         job.restore_output.assert_called_once_with()
         self.assertEqual(json.loads((self.root / "cleanup.json").read_text())["residual"], [])
         self.assertFalse((self.root / "complete.json").exists())
+
+
+class ExclusiveTests(unittest.TestCase):
+    def test_only_the_exact_parent_bundle_may_wait_for_its_driver(self):
+        import os
+        from Scripts.verify.live import exclusive
+
+        wanted = "anchored-filter"
+        row = dict(pid=os.getpid(), kind="test bundle",
+                   args="runner LogicProMCPPackageTests.xctest --filter " + wanted)
+        server = dict(row, kind="LogicProMCP server")
+        stranger = dict(row, pid=row["pid"] + 10)
+        cases = [([], False), ([row], True), ([stranger], False), ([server], False),
+                 ([row, stranger], False), ([row, server], False),
+                 ([dict(row, args=row["args"] + " --filter another")], False),
+                 ([dict(row, args=row["args"] + "extended")], False)]
+        with tempfile.TemporaryDirectory() as directory:
+            lock = str(Path(directory) / "claim")
+            for rivals, expected in cases:
+                with self.subTest(rivals=rivals), patch.object(exclusive.os, "getppid", return_value=row["pid"]), \
+                        patch.object(exclusive, "competing_now", return_value=dict(readable=True, value=rivals)):
+                    record = {}
+                    with exclusive.claim("fixture", 0, record, path=lock, parent_test_filter=wanted) as held:
+                        self.assertEqual(held, expected)
+                    self.assertTrue(record["release"]["released"])
+                    with exclusive.claim("normal", 0, {}, path=lock) as held:
+                        self.assertEqual(held, not rivals)

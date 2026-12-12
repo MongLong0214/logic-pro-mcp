@@ -743,10 +743,16 @@ def seal(root):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-root", type=Path, required=True)
+    parser.add_argument("--release-test", action="store_true")
     args = parser.parse_args()
     root = Path(tempfile.mkdtemp(dir=args.output_root.resolve(strict=True), prefix="ScoreQA-"))
     record = {}
-    with exclusive.claim("score measurement", 15, record) as acquired:
+    options = {}
+    if args.release_test:
+        check(os.environ.get("LOGIC_PRO_MCP_RUN_LIVE_QA") == "1", "live lane required")
+        options["parent_test_filter"] = (
+            r"^(?:LogicProMCPTests\.ScoreReopenTests/(?:compareReopenedRenders\(\)))(?:/|$)")
+    with exclusive.claim("score measurement", 15, record, **options) as acquired:
         check(acquired, record.get("refused"))
         fixture = Qualification(root)
         try:
