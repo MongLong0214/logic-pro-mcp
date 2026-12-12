@@ -217,7 +217,8 @@ jobs:
         with:
           name: listing-macos-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/listing
-          retention-days: 1
+          # A failed-only retry can carry this producer through the full retry window.
+          retention-days: 30
           if-no-files-found: error
           overwrite: true
 
@@ -466,20 +467,23 @@ jobs:
           [[ "$PAIR" = 0 || "$PAIR" = 1 ]]
           test "$(cat "$runtime/candidate-sha.txt")" = "$GITHUB_SHA"
           test "$(cat "$RUNNER_TEMP/release-runtime/candidate-sha.txt")" = "$GITHUB_SHA"
-          # Several process tests open the debug and release executables from the checkout.
-          # Install them before either process starts and keep each profile tree private.
-          tar -xzf "$runtime/runtime.tar.gz" -C "$GITHUB_WORKSPACE"
-          mkdir -p .build/release
-          cp "$RUNNER_TEMP/release-runtime/LogicProMCP" .build/release/LogicProMCP
-          chmod +x .build/release/LogicProMCP
+          # AX fixtures also write Resources relative to the checkout. The second
+          # process needs its own files and both executables at their usual paths.
+          primary="$GITHUB_WORKSPACE"
           other="$RUNNER_TEMP/second-runtime"
-          mkdir "$other"
-          tar -xzf "$runtime/runtime.tar.gz" -C "$other"
+          git worktree add --quiet --detach "$other" "$GITHUB_SHA"
+          trap 'git worktree remove --force "$other"' EXIT
 
           run_serial_shard() (
             set -euo pipefail
             SHARD=$1
-            scratch=$2
+            cd "$2"
+            export GITHUB_WORKSPACE="$PWD"
+            scratch="$PWD/.build"
+            tar -xzf "$runtime/runtime.tar.gz"
+            mkdir -p .build/release
+            cp "$RUNNER_TEMP/release-runtime/LogicProMCP" .build/release/LogicProMCP
+            chmod +x .build/release/LogicProMCP
             test "$SHARD" -ge 0
             test "$SHARD" -lt "$TEST_SHARD_COUNT"
             out="$RUNNER_TEMP/test-shard-$PAIR/shard-$SHARD"
@@ -512,9 +516,9 @@ jobs:
             test "$(grep -c . "$RUNNER_TEMP/profiles-$SHARD.txt")" = 1
             cp "$(cat "$RUNNER_TEMP/profiles-$SHARD.txt")" "$out/shard-$SHARD.profdata"
           )
-          run_serial_shard "$PAIR" "$GITHUB_WORKSPACE/.build" &
+          run_serial_shard "$PAIR" "$primary" &
           first=$!
-          run_serial_shard "$((PAIR + 2))" "$other/.build" &
+          run_serial_shard "$((PAIR + 2))" "$other" &
           second=$!
           failed=0
           wait "$first" || failed=1

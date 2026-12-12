@@ -220,8 +220,8 @@ def shard_problems(workflow):
     if "TEST_SHARD_SELECTOR" in workflow:
         problems.append("a hand-written suite selector is back")
     for needle, message in (
-        ('run_serial_shard "$PAIR" "$GITHUB_WORKSPACE/.build" &', "missing first serial shard"),
-        ('run_serial_shard "$((PAIR + 2))" "$other/.build" &', "missing second serial shard"),
+        ('run_serial_shard "$PAIR" "$primary" &', "missing first serial shard"),
+        ('run_serial_shard "$((PAIR + 2))" "$other" &', "missing second serial shard"),
         ('wait "$first" || failed=1', "first shard can fail silently"),
         ('wait "$second" || failed=1', "second shard can fail silently"),
         ('test "$SHARD" -lt "$TEST_SHARD_COUNT"', "a shard does not refuse an index outside the count"),
@@ -814,6 +814,22 @@ echo REACHED_THE_END_OF_THE_TAIL
 
     def test_linux_listing_uses_the_producing_attempt_and_blocks_required_success(self):
         workflow = read(".github/workflows/ci.yml")
+        compare = step_script(workflow, "linux-listing", "Diff the listing against the macOS server's")
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            (root / "listing").mkdir()
+            (root / "Scripts").mkdir()
+            (root / "Scripts/listing_snapshot.py").write_text('print("snapshot")')
+            # Only stub package installation. Execute the real build output comparison.
+            (root / "apt-get").write_text("#!/bin/sh\nexit 0\n")
+            (root / "apt-get").chmod(0o755)
+            snapshot = root / "listing/macos.json"
+            for content in (None, "different\n", "snapshot\n"):
+                if content is not None:
+                    snapshot.write_text(content)
+                result = subprocess.run([BASH32, "-c", compare], cwd=root, capture_output=True,
+                                        env=dict(os.environ, RUNNER_TEMP=directory, PATH=directory + ":" + os.environ["PATH"]))
+                self.assertEqual(result.returncode == 0, content == "snapshot\n", result.stderr)
         check = step_script(workflow, "linux-listing", "Check the macOS listing artifact name")
         for name in ("listing-macos-123-1", "listing-macos-123-2", "", "listing-macos-124-1",
                      "listing-macos-123-3", "listing-macos-123-01", "release-runtime-123-1"):
@@ -1240,6 +1256,11 @@ assert {"--skip-build", "--no-parallel", "--enable-code-coverage"} <= set(args)
 index = int(args[args.index("--filter") + 1])
 assert os.environ["TMPDIR"] == str(root / f"tmp-{index}") + "/"
 assert os.environ["LLVM_PROFILE_FILE"] == str(root / f"logicpromcp-profraw-{index}/%m-%p.profraw")
+assert Path.cwd() == Path(os.environ["GITHUB_WORKSPACE"]).resolve() == scratch.resolve().parent
+assert Path(".build/release/LogicProMCP").is_file() and Path(".build/debug/LogicProMCP").is_file()
+inventory = Path("Resources/library-inventory.json")
+assert inventory.read_text() == "original"
+inventory.write_text(str(index))
 (scratch / "driver.lock").touch(exist_ok=False)
 (root / f"started-{index}").touch()
 for _ in range(500):
@@ -1248,6 +1269,7 @@ for _ in range(500):
     time.sleep(0.01)
 else:
     sys.exit("the sibling never started")
+assert inventory.read_text() == str(index)
 xml = Path(args[args.index("--xunit-output") + 1])
 xml.write_text(f'<testsuite><testcase classname="LogicProMCPTests.Pair" name="t{index}()"/></testsuite>')
 profile = scratch / "triple/debug/codecov/default.profdata"
@@ -1263,6 +1285,15 @@ sys.exit(17 if str(index) == os.environ["FAIL_SHARD"] else 0)
                 (workspace / "Scripts").symlink_to(pathlib.Path(REPO, "Scripts"))
                 (workspace / "Tests").mkdir()
                 (workspace / "Tests/not-run-on-hosted.json").write_text('{"tests":[]}')
+                (workspace / "Resources").mkdir()
+                (workspace / "Resources/library-inventory.json").write_text("original")
+                def git(*args):
+                    return subprocess.check_output(["git", "-c", "user.name=test", "-c", "user.email=test@example.org",
+                                                    *args], cwd=workspace, text=True).strip()
+                git("init", "-q")
+                git("add", "Scripts", "Tests", "Resources")
+                git("commit", "-qm", "fixture")
+                candidate = git("rev-parse", "HEAD")
                 driver = root / "swift"
                 driver.write_text(f"#!{sys.executable}\n" + swift)
                 driver.chmod(0o755)
@@ -1270,7 +1301,7 @@ sys.exit(17 if str(index) == os.environ["FAIL_SHARD"] else 0)
                 release = root / "release-runtime"
                 for folder in (runtime, release):
                     folder.mkdir()
-                    (folder / "candidate-sha.txt").write_text("candidate\n")
+                    (folder / "candidate-sha.txt").write_text(candidate + "\n")
                 (release / "LogicProMCP").touch()
                 debug = root / "image/triple/debug"
                 debug.mkdir(parents=True)
@@ -1289,7 +1320,7 @@ sys.exit(17 if str(index) == os.environ["FAIL_SHARD"] else 0)
                 result = subprocess.run([BASH32, "-c", script], cwd=workspace, timeout=20,
                                         text=True, capture_output=True, env=dict(
                                             os.environ, PATH=directory + os.pathsep + os.environ["PATH"],
-                                            GITHUB_SHA="candidate", GITHUB_WORKSPACE=str(workspace),
+                                            GITHUB_SHA=candidate, GITHUB_WORKSPACE=str(workspace),
                                             RUNNER_TEMP=directory, TEST_SHARD_COUNT="4",
                                             PAIR=str(pair), FAIL_SHARD=failing))
                 self.assertEqual(result.returncode == 0, not failing, result.stdout + result.stderr)
