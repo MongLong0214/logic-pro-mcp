@@ -456,7 +456,8 @@ with tempfile.TemporaryDirectory() as tmp:
     (docs / "locale/ui-labels.json").write_text(json.dumps(projection), encoding="utf-8")
     g("add", "docs/locale/ui-labels.json")
     g("commit", "-qm", "capture-time projection")
-    (docs / "locale/holds.json").write_text('{"schema":1,"holds":{}}', encoding="utf-8")
+    decisions = {locale: {} for locale in agent.LOCALES}
+    (docs / "locale/holds.json").write_text(json.dumps({"schema": 1, "holds": decisions}), encoding="utf-8")
     commits = []
     for i, gate in enumerate(gates):
         loc = agent.LOCALES[i]
@@ -539,6 +540,24 @@ with tempfile.TemporaryDirectory() as tmp:
     earlier.write_text(original_line, encoding="utf-8")
     case("the last campaign proves a live pass on its own commit",
          agent.checked_result(work, last, fresh=True) == good)
+    for command in ("merge-base", "diff", "cat-file"):
+        def failed_read(argv, **kwargs):
+            if argv[0] == "git" and command in argv and (command != "cat-file" or kwargs.get("input", "").find(":") >= 0
+                                                         or "-e" in argv):
+                return subprocess.CompletedProcess(argv, 128, "", "read failed")
+            return real_run(argv, **kwargs)
+
+        try:
+            agent.subprocess.run = failed_read
+            try:
+                agent.resume(work, "incomplete")
+                refused = False
+            except agent.GitError:
+                refused = True
+        finally:
+            agent.subprocess.run = real_run
+        case(f"a failed git {command} observation cannot send a healthy gate back into Logic", refused)
+
     hold = passed(loc, commit=commits[-1], result="HOLD", holds={"changed": 1}).replace("RESULT: PASS", "RESULT: HOLD")
     for invalid, code in ((hold, "0"), (hold.replace(loc, agent.LOCALES[0]), "10"), (hold, "10")):
         last_log.write_text(invalid, encoding="utf-8")
@@ -548,6 +567,7 @@ with tempfile.TemporaryDirectory() as tmp:
     last_log.write_text(good, encoding="utf-8")
     last_exit.write_text("0", encoding="utf-8")
     for name, filename, change in (
+        ("a lost hold decision", "holds.json", lambda doc: doc["holds"].pop(loc)),
         ("a later hold", "holds.json", lambda doc: doc["holds"].update({loc: {"changed": {"x": {}}}})),
         ("a lost binding with unchanged totals", "ui-labels.json",
          lambda doc: doc["labels"]["0"]["coverage"].update({loc: "unmeasured"})),

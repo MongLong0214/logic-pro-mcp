@@ -252,11 +252,23 @@ class GitError(RuntimeError):
     """A failed observation cannot mean clean, absent, or safe to discard."""
 
 
-def git_out(*argv, input_text=None):
-    done = subprocess.run(["git", *argv], input=input_text, capture_output=True, text=True)
-    if done.returncode:
+def git_observation(argv, *, input_text=None, allow_negative=False):
+    try:
+        done = subprocess.run(["git", *argv], input=input_text, capture_output=True, text=True)
+    except OSError as error:
+        raise GitError(f"cannot run git {shlex.join(argv)}: {error}") from error
+    if done.returncode and not (allow_negative and done.returncode == 1):
         raise GitError(f"git {shlex.join(argv)} exited {done.returncode}: {done.stderr.strip()[:300]}")
-    return done.stdout.strip()
+    return done
+
+
+def git_out(*argv, input_text=None):
+    return git_observation(argv, input_text=input_text).stdout.strip()
+
+
+def git_matches(*argv):
+    # A negative ancestry test or a real diff returns 1. Other failures say nothing about the bytes.
+    return git_observation(argv, allow_negative=True).returncode == 0
 
 
 def remote_head(tree, branch):
@@ -372,8 +384,7 @@ def committed_readings(tree, data, fresh):
     if fresh:
         if git_out("-C", tree, "rev-parse", "HEAD") != commit:
             return False
-    elif subprocess.run(["git", "-C", tree, "merge-base", "--is-ancestor", commit, "HEAD"],
-                        capture_output=True).returncode:
+    elif not git_matches("-C", tree, "merge-base", "--is-ancestor", commit, "HEAD"):
         return False
 
     def read(path, rev=commit):
@@ -385,13 +396,15 @@ def committed_readings(tree, data, fresh):
     labels = "docs/locale/ui-labels.json"
     ledger = "docs/locale/holds.json"
     claimed = read(labels)
-    facts = campaign.summary(locale, claimed, read(ledger))
+    original, current = read(ledger), read(ledger, "HEAD")
+    facts = campaign.summary(locale, claimed, original)
     latest = read(labels, "HEAD")
     declared = locale_labels.declared_logic(Path(tree, "Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift"))
     pin = read("docs/canon/MANIFEST.json", "HEAD")["logic"]
     if (not declared or any(declared[k] != v or pin[k] != v for k, v in facts["logic"].items())
             or any(data[key] != value for key, value in facts.items())
-            or campaign.summary(locale, latest, read(ledger, "HEAD")) != facts
+            or campaign.summary(locale, latest, current) != facts
+            or original["holds"][locale] != current["holds"][locale]
             or locale_labels.currency_summary(latest["labels"], [locale], facts["logic"],
                                               os.path.join(tree, "docs/observations"))[locale] != facts["cells"]):
         return False
@@ -426,7 +439,7 @@ def committed_readings(tree, data, fresh):
     # truncated, filed under the wrong language, or replaced after the reported commit.
     readings = {}
     for path, kind in evidence.items():
-        if subprocess.run(["git", "-C", tree, "cat-file", "-e", f"{commit}:{path}"], capture_output=True).returncode:
+        if git_out("-C", tree, "cat-file", "--batch-check=%(objecttype)", input_text=f"{commit}:{path}\n") != "blob":
             return False
         census = census_evidence.load(os.path.join(tree, path))
         if kind not in hosts and census["census"]:
@@ -440,8 +453,7 @@ def committed_readings(tree, data, fresh):
                                read("Scripts/observations/nav-plan.json", "HEAD"), read(labels, commit + "^"))
     if gaps != data["navigation_gaps"]:
         return False
-    return subprocess.run(["git", "-C", tree, "diff", "--quiet", commit, "--", *paths.splitlines(), *evidence],
-                          capture_output=True).returncode == 0
+    return git_matches("-C", tree, "diff", "--quiet", commit, "--", *paths.splitlines(), *evidence)
 
 
 def checked_result(work, step, fresh=False):

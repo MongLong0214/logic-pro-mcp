@@ -25,6 +25,7 @@ import re
 
 FORMAT = "census-jsonl/1"
 EXTENSIONS = (".census.jsonl", ".census.json")
+EVIDENCE_NAME = re.compile(r"^(\d{4}-\d{2}-\d{2}(?:\.\d{6})?)-(.+?)-(navigation-free|navigation)\.census\.json(l?)$")
 
 
 def dumps(doc):

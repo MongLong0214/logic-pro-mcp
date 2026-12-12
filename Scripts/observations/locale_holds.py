@@ -11,7 +11,10 @@ it: a hold that no longer applies disappears, and a hold that still applies is r
      "holds": {locale: {"changed": {label: {...}}, "new_variant": {label: {...}},
                         "role_undeclared": {label: reason}, "unconfirmed": {label: {...}}}}}
 """
+import fcntl
 import json
+import stat
+import tempfile
 import os
 import sys
 
@@ -63,10 +66,23 @@ def load(repo):
 def save(repo, doc):
     validate(doc)
     target = path(repo)
-    os.makedirs(os.path.dirname(target), exist_ok=True)
     text = _compact().dumps(json.loads(json.dumps(doc, sort_keys=True)), 1)
-    with open(target, "w", encoding="utf-8", newline="\n") as handle:
-        handle.write(text)
+    pending = None
+    try:
+        with tempfile.NamedTemporaryFile("w", dir=os.path.dirname(target), prefix=".holds-", delete=False,
+                                         encoding="utf-8", newline="\n") as handle:
+            pending = handle.name
+            handle.write(text)
+            handle.flush()
+            os.fchmod(handle.fileno(), stat.S_IMODE(os.stat(target).st_mode))
+            os.fsync(handle.fileno())
+        os.replace(pending, target)
+        pending = None
+    finally:
+        if pending is not None:
+            os.unlink(pending)
+    if load(repo) != doc:
+        raise ValueError("saved holds differ from the campaign decisions")
 
 
 def record(repo, locale, sections, declared_roles=None, narrowed_roles=None):
@@ -76,12 +92,22 @@ def record(repo, locale, sections, declared_roles=None, narrowed_roles=None):
     for kind in sections:
         if kind not in KINDS:
             raise ValueError(f"unknown hold kind {kind!r}; known: {KINDS}")
-    doc = load(repo)
+    # The directory stays the same when a writer atomically replaces holds.json.
+    directory = os.open(os.path.dirname(path(repo)), os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(directory, fcntl.LOCK_EX)
+        doc = load(repo)
+        _merge(doc, locale, sections, declared_roles, narrowed_roles)
+        save(repo, doc)
+        return doc
+    finally:
+        os.close(directory)
+
+
+def _merge(doc, locale, sections, declared_roles, narrowed_roles):
     cleaned = {kind: dict(sorted(items.items())) for kind, items in sections.items() if items}
-    if cleaned:
-        doc["holds"][locale] = dict(sorted(cleaned.items()))
-    else:
-        doc["holds"].pop(locale, None)
+    # An empty section records an explicit decision that there were no holds.
+    doc["holds"][locale] = dict(sorted(cleaned.items()))
     if declared_roles:
         doc["roles"].update(declared_roles)
     if narrowed_roles:
@@ -89,8 +115,6 @@ def record(repo, locale, sections, declared_roles=None, narrowed_roles=None):
         doc["roles_narrowed"] = dict(sorted(doc["roles_narrowed"].items()))
     doc["roles"] = dict(sorted(doc["roles"].items()))
     doc["holds"] = dict(sorted(doc["holds"].items()))
-    save(repo, doc)
-    return doc
 
 
 def counts(repo):

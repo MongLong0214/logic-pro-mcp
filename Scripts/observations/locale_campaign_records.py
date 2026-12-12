@@ -19,6 +19,7 @@ import os
 import re
 import shlex
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -284,6 +285,108 @@ def write_unconfirmed(repo, date, locale, texts, kind="navigation-free"):
     return path, command
 
 
+def _strings(rows):
+    return {value for row in rows for field in ("title", "description", "help", "value")
+            if (value := row.get(field))}
+
+
+def saved_strings(repo, locale, declared, kind, selected=None):
+    """Load the newest cited evidence for each surface on this release, before touching the UI."""
+    obs = os.path.join(repo, "docs", "observations")
+    evidence = _module("census_evidence")
+    records = {}
+    for name in sorted(os.listdir(obs)):
+        if not name.endswith("-census.json") or f"-{locale}-" not in name:
+            continue
+        if name.endswith("-navigated-census.json") != (kind == "navigation"):
+            continue
+        with open(os.path.join(obs, name), encoding="utf-8") as handle:
+            record = json.load(handle)
+        host = record["host"]
+        if host.get("locale") != locale or any(host.get(k) != declared[k] for k in ("version", "build")):
+            continue
+        if selected is None or record["surface"] in selected:
+            records[record["surface"]] = record
+    if not records:
+        raise ValueError(f"no {kind} records for {locale} on the declared release")
+    readings = {}
+    expected = {}
+    for surface, record in records.items():
+        rel, = record["evidence"]
+        if not rel.startswith("evidence/") or os.path.basename(rel) != rel[len("evidence/"):]:
+            raise ValueError(f"invalid evidence for {surface}")
+        if rel not in readings:
+            readings[rel] = evidence.load(os.path.join(obs, rel))
+        saved = readings[rel]
+        if saved.get("kind") != kind or saved["host"] != record["host"] or saved["host"].get("binding") == "unknown":
+            raise ValueError(f"the capture does not match the host and kind of {surface}")
+        rows = [row for row in saved["census"] if classify(row, locale) == surface]
+        if (not rows or record["observations"][0]["rows"] != len(rows)
+                or record["observations"][1]["strings"] != sorted(_strings(rows))):
+            raise ValueError(f"the cited rows or strings no longer match the record for {surface}")
+        if selected is not None and selected[surface]:
+            if not all(row.get("step") for row in rows):
+                raise ValueError(f"the saved {surface} rows cannot distinguish a subset of steps")
+            rows = [row for row in rows if row["step"] in selected[surface]]
+            if not rows:
+                raise ValueError(f"no rows for the selected steps on {surface}")
+        expected[surface] = _strings(rows)
+    return expected
+
+
+def compare_strings(locale, expected, rows, out=print):
+    """Exit 1 on changed strings, missing surfaces or a newly reached surface."""
+    current = {}
+    for row in rows:
+        surface = classify(row, locale)
+        if surface:
+            current.setdefault(surface, set()).update(_strings([row]))
+    different = False
+    for surface in sorted(expected.keys() | current.keys()):
+        before, after = expected.get(surface), current.get(surface)
+        if before == after:
+            out(f"agrees   {surface}: {len(before)} strings unchanged")
+            continue
+        different = True
+        gone = sorted((before or set()) - (after or set()))
+        new = sorted((after or set()) - (before or set()))
+        out(f"DISAGREES {surface}: {len(gone)} string(s) gone, {len(new)} new")
+        for value in gone[:6]:
+            out(f"    - {value[:80]}")
+        for value in new[:6]:
+            out(f"    + {value[:80]}")
+    return int(different)
+
+
+def capture_number(obs_dir, date, locale, kind):
+    """Keep earlier observations valid until pruning releases their citations."""
+    pattern = _module("census_evidence").EVIDENCE_NAME
+    directory = os.path.join(obs_dir, "evidence")
+    latest = -1
+    if os.path.isdir(directory):
+        for name in os.listdir(directory):
+            match = pattern.fullmatch(name)
+            if match and match.group(2, 3) == (locale, kind):
+                day, _, sequence = match[1].partition(".")
+                if day == date:
+                    latest = max(latest, int(sequence or 0))
+    if latest >= 999999:
+        raise ValueError("too many captures on one date")
+    return latest + 1
+
+
+def create(path, text):
+    """Publish complete, new bytes. A concurrent capture cannot replace an existing reading."""
+    directory = os.path.dirname(path)
+    with tempfile.NamedTemporaryFile("w", dir=directory, encoding="utf-8", newline="\n") as pending:
+        pending.write(text)
+        pending.flush()
+        os.link(pending.name, path)
+    with open(path, encoding="utf-8") as saved:
+        if saved.read() != text:
+            raise OSError(f"saved census differs from the reading at {path}")
+
+
 def main(census_path, repo, write, date=None, canon=None):
     census = json.load(open(census_path, encoding="utf-8"))
     host = census["host"]
@@ -301,7 +404,10 @@ def main(census_path, repo, write, date=None, canon=None):
     #: (surfaces opened by nav-census.py, read, and closed again). The kind names the evidence file, the
     #: record ids, the method the record states and the command that re-reads it.
     kind = census.get("kind") or "navigation-free"
-    ev_rel = f"evidence/{date}-{locale}-{kind}.census.jsonl"
+    sequence = capture_number(obs_dir, date, locale, kind)
+    stamp = f"{date}.{sequence:06d}" if sequence else date
+    suffix = f"-r{sequence:06d}" if sequence else ""
+    ev_rel = f"evidence/{stamp}-{locale}-{kind}.census.jsonl"
     ev_path = os.path.join(obs_dir, ev_rel)
 
     buckets, unclassified, frame = {}, 0, 0
@@ -319,8 +425,8 @@ def main(census_path, repo, write, date=None, canon=None):
     records = {}
     refused = []
     for surface, rows in sorted(buckets.items()):
-        rid = f"{date}-{locale}-{surface.replace('.', '-')}-{'navigated-' if kind == 'navigation' else ''}census"
-        strings = sorted({v for r in rows for k in ("title", "description", "help", "value") if (v := r.get(k))})
+        rid = f"{date}-{locale}-{surface.replace('.', '-')}{suffix}-{'navigated-' if kind == 'navigation' else ''}census"
+        strings = sorted(_strings(rows))
         idents = sorted({r["identifier"] for r in rows if r.get("identifier")})
         canon_fields, near, unconfirmed = canon_blocks(strings, locale, canon)
         if unconfirmed:
@@ -412,11 +518,10 @@ def main(census_path, repo, write, date=None, canon=None):
     os.makedirs(os.path.dirname(ev_path), exist_ok=True)
     # Compact on disk: the evidence one row per line (`census_evidence`), a record with every leaf on one
     # line (`compact_json`). Their BYTES are what a reading's `record_sha256` binds.
-    with open(ev_path, "w", encoding="utf-8", newline="\n") as handle:
-        handle.write(_module("census_evidence").dumps(dict(census, kind=kind)))
+    create(ev_path, _module("census_evidence").dumps(dict(census, kind=kind)))
+    compact = _module("compact_json")
     for rid, rec in records.items():
-        with open(os.path.join(obs_dir, f"{rid}.json"), "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(_module("compact_json").dumps(rec, 2))
+        create(os.path.join(obs_dir, f"{rid}.json"), compact.dumps(rec, 2))
     print(f"wrote {ev_rel} and {len(records)} record(s)")
     return 0
 

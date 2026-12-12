@@ -92,7 +92,10 @@ def summary(locale, labels, ledger):
     cells = labels["currency"][locale]
     if not valid_cells(cells):
         raise ValueError(f"{locale} has invalid coverage counts")
-    section = locale_holds.validate(ledger)["holds"].get(locale, {})
+    decisions = locale_holds.validate(ledger)["holds"]
+    if locale not in decisions:
+        raise ValueError(f"no recorded hold decision for {locale}")
+    section = decisions[locale]
     return {"logic": release, "cells": cells, "holds": {k: len(v) for k, v in section.items()}}
 
 
@@ -171,7 +174,7 @@ class Campaign:
                                   f"(UserNotificationCenter={unc}, crawler={crawler})")
 
     def clean(self):
-        text = self.step("clean", "git status --porcelain")
+        text = self.step("clean", "git status --porcelain -uall")
         if "clean" in self.plan:
             return
         if text.strip():
@@ -206,29 +209,50 @@ class Campaign:
             os.environ.pop("LPM_LIVE_LOCK_INHERITED", None)
         self.locked = False
 
+    def begin_writing(self):
+        # The lock wait and language switch may outlast an unrelated edit.
+        # Until the first writer starts there is nothing for us to undo.
+        if self.dry_run:
+            return
+        self.clean()
+        self.start_commit = self.head()
+        existing = set(self.dirty())
+        if existing and "clean" not in self.plan:
+            raise Refusal("clean", "checkout changed before the first write")
+        self.baseline = existing
+
     def dirty(self):
-        """{path: porcelain status} of every changed or untracked file under COMMIT_PATHS."""
-        _code, text = sh("git status --porcelain -uall -- " + " ".join(shlex.quote(p) for p in COMMIT_PATHS),
-                         self.repo, capture=True)
-        return {line[3:].strip('"'): line[:2] for line in text.splitlines() if line.strip()}
+        """Git's NUL format keeps spaces, quoted names and both sides of a rename unambiguous."""
+        status = subprocess.run(["git", "status", "--porcelain", "--no-renames", "-z", "-uall", "--", *COMMIT_PATHS],
+                                cwd=self.repo, stdout=subprocess.PIPE)
+        if status.returncode:
+            raise Refusal("clean", "cannot read changed files")
+        return {os.fsdecode(item[3:]): item[:2].decode("ascii") for item in status.stdout.split(b"\0") if item}
 
     def restore(self):
         """Undo what this run wrote: tracked files back to HEAD, untracked ones removed. Never touches a
         file that was already dirty before the run (`self.baseline`), so nobody else's work is lost."""
         if self.baseline is None or self.dry_run:
             return
+        try:
+            if self.head() != self.start_commit:
+                return
+            dirty = self.dirty()
+        except (Refusal, OSError) as error:
+            self.out(f"Cannot establish repository state for recovery: {error}")
+            return
         removed = []
-        for path, status in sorted(self.dirty().items()):
+        for path, status in sorted(dirty.items()):
             if path in self.baseline:
                 continue
             if status == "??" or status[0] == "A":
-                sh(f"git rm -q -f --cached --ignore-unmatch -- {shlex.quote(path)}", self.repo, capture=True)
+                sh(f"git --literal-pathspecs rm -q -f --cached --ignore-unmatch -- {shlex.quote(path)}", self.repo, capture=True)
                 try:
                     os.remove(os.path.join(self.repo, path))
                 except OSError:
                     pass
             else:
-                sh(f"git restore --staged --worktree --source=HEAD -- {shlex.quote(path)}", self.repo, capture=True)
+                sh(f"git --literal-pathspecs restore --staged --worktree --source=HEAD -- {shlex.quote(path)}", self.repo, capture=True)
             removed.append(path)
         if removed:
             self.out(f"== restore: {len(removed)} file(s) this run wrote were put back")
@@ -238,6 +262,8 @@ class Campaign:
         """Whether the census replaced an observation record that already existed (a rebind is then due)."""
         code, text = sh(f"git status --porcelain -- 'docs/observations/*-{self.locale}-*-census.json'",
                         self.repo, capture=True)
+        if code:
+            raise Refusal("rebind", "cannot check for replaced observation records")
         return any(line[:2].strip() == "M" for line in text.splitlines())
 
     # -- the run ----------------------------------------------------------------------------------
@@ -248,17 +274,19 @@ class Campaign:
             if self.evidence and self.navigate:
                 raise Refusal("precheck", "--from-evidence cannot drive live navigation")
             self.clean()
-            self.baseline = set() if self.dry_run else set(self.dirty())
             if self.evidence:
                 # A census already taken: nothing here touches Logic, so no pre-check, lock or switch.
+                self.begin_writing()
                 self.step("census", f"{py} Scripts/observations/label-census.py ingest {loc} "
                                     f"{shlex.quote(self.evidence)} --write --confirm")
             else:
                 self.precheck()
                 self.lock()
+                self.clean()
                 if self.branch:
                     self.step("branch", f"git checkout -B {shlex.quote(self.branch)}")
                 self.step("switch", f"Scripts/observations/locale-switch.sh {loc}")
+                self.begin_writing()
                 self.step("census", f"{py} Scripts/observations/label-census.py run {loc} --write --confirm")
             # Regeneration may teach the policy a menu title that was missing when
             # the live probe ran. Keep the same inputs for the independent replay.
@@ -286,15 +314,15 @@ class Campaign:
             self.step("checks", "Scripts/observations/locale-checks.sh")
             self.gather(navigation_labels)
             self.step("commit", self.commit_command())
+            commit, ref = "HEAD", None
             if not self.dry_run:
-                self.facts["commit"] = self.head()
-            self.step("preflight", f'{shlex.quote(PREFLIGHT)} "$PWD" $(git merge-base HEAD origin/main) HEAD')
+                commit = self.facts["commit"] = self.head()
+                if self.push and "push" not in self.plan:
+                    ref = self.branch_ref()
+            self.step("preflight", f'{shlex.quote(PREFLIGHT)} "$PWD" $(git merge-base {commit} origin/main) {commit}')
+            self.facts["pushed"] = False
             if self.push:
-                self.step("lfs", "git lfs push origin HEAD")
-                self.step("push", "git push origin HEAD")
-                self.facts["pushed"] = not self.dry_run
-            else:
-                self.facts["pushed"] = False
+                self.publish(commit, ref)
         except Refusal as refusal:
             if refusal.result == "FAIL":
                 self.restore()
@@ -357,6 +385,31 @@ class Campaign:
                 self.facts["navigation_gaps"] = self.navigation(navigation_labels)
         except (OSError, ValueError, KeyError, TypeError) as error:
             raise Refusal("report", f"cannot verify the campaign result: {error}") from error
+
+    def branch_ref(self):
+        code, ref = sh("git symbolic-ref -q HEAD", self.repo, capture=True)
+        ref = ref.strip()
+        if (code or not re.fullmatch(r"refs/heads/\S+", ref)
+                or self.branch and ref != f"refs/heads/{self.branch}"):
+            raise Refusal("push", "cannot identify the campaign branch")
+        return ref
+
+    def publish(self, commit, ref):
+        """Send the exact checked commit and confirm the destination, including for a standalone run."""
+        def verify_source():
+            if ref and (self.head() != commit or self.branch_ref() != ref):
+                raise Refusal("push", "the campaign branch or HEAD changed after the checks")
+
+        verify_source()
+        self.step("lfs", f"git lfs push origin {commit}")
+        verify_source()
+        destination = shlex.quote(ref or "HEAD")
+        self.step("push", f"git push origin {commit}:{destination}")
+        if ref:
+            code, saved = sh(f"git ls-remote --refs --exit-code origin {destination}", self.repo, capture=True)
+            if code or saved.rstrip("\n") != f"{commit}\t{ref}":
+                raise Refusal("push", "the remote branch could not be verified at the checked commit")
+        self.facts["pushed"] = not self.dry_run
 
     def commit_command(self):
         cells = self.facts.get("cells") or {}

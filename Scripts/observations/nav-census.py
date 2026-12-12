@@ -199,7 +199,27 @@ def main(argv=None):
 def _drive(args, plan):
     labels_mod = _load("nav_labels", os.path.join(SCRIPTS, "locale_labels.py"))
     declared = labels_mod.declared_logic(os.path.join(REPO, "Sources", "LogicProMCP", "Accessibility", "AXLocalePolicy.swift"))
-    census = newest_census(REPO, args.locale, declared, evidence)
+    only = {s for s in args.steps.split(",") if s}
+    if args.compare:
+        try:
+            probe = _load("compare_menu", os.path.join(HERE, "label-census.py"))
+            records = probe._records()
+            selected = None
+            if only:
+                available = {}
+                for step in plan["steps"]:
+                    available.setdefault(step["surface"], set()).add(step["id"])
+                if only - set().union(*available.values()):
+                    raise ValueError("unknown navigation step")
+                selected = {surface: (ids & only if ids - only else None)
+                            for surface, ids in available.items() if ids & only}
+            expected = records.saved_strings(REPO, args.locale, declared, "navigation", selected)
+            census = probe.capture_for_comparison(args.locale, declared, labels_mod)
+        except (RuntimeError, OSError, ValueError, TypeError, KeyError, IndexError) as error:
+            print(f"PRECONDITION: {error}")
+            return 2
+    else:
+        census = newest_census(REPO, args.locale, declared, evidence)
     if census is None:
         print(f"PRECONDITION: no navigation-free census of {args.locale} on Logic {declared['version']} "
               f"({declared['build']}); `label-census.py run {args.locale} --write` first -- the menu paths come from it")
@@ -214,7 +234,6 @@ def _drive(args, plan):
         print(f"PRECONDITION: fixture {FIXTURE} does not exist")
         return 2
     labels = labels_mod.load_json()
-    only = {s for s in args.steps.split(",") if s}
     with tempfile.TemporaryDirectory() as scratch:
         try:
             binary = compile_probe(scratch)
@@ -234,9 +253,11 @@ def _drive(args, plan):
     if gaps:
         print("HOLD: no reading for " + ", ".join(gaps))
     status = 10 if gaps else 0
-    if args.compare or not args.write:
-        print(f"{len(rows)} rows from {sum(1 for r in reports if r['status'] == 'OPENED')} surface(s); "
-              f"{'compared' if args.compare else 'not filed (no --write)'}")
+    if args.compare:
+        result = records.compare_strings(args.locale, expected, rows)
+        return result or (2 if gaps else 0)
+    if not args.write:
+        print(f"{len(rows)} rows from {sum(1 for r in reports if r['status'] == 'OPENED')} surface(s); not filed (no --write)")
         return status
     with tempfile.TemporaryDirectory() as scratch:
         path = os.path.join(scratch, "navigation.census.json")

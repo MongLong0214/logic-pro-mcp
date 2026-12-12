@@ -32,7 +32,6 @@ import glob
 import importlib.util
 import json
 import os
-import re
 import subprocess
 import sys
 
@@ -52,7 +51,6 @@ GENERATED = ("docs/observations/RATCHETS.json", "docs/locale/ui-labels.json", "d
              "docs/locale/census-areas.json", "docs/canon/MANIFEST.json", "Scripts/logic_ui_labels.py",
              "Sources/LogicProMCP/Accessibility/AXLocaleValues.swift")
 GENERATED_DIRS = ("docs/canon/index", "docs/canon/ledger")
-EVIDENCE_NAME = re.compile(r"^(\d{4}-\d{2}-\d{2})-(.+?)-(navigation-free|navigation)\.census\.json(l?)$")
 
 
 def _load(name):
@@ -124,7 +122,7 @@ def problems(repo=REPO, base="auto"):
     budget, files_of = {}, {}
     groups = {}
     for path in sorted(glob.glob(os.path.join(obs, "evidence", "*.census.json*"))):
-        match = EVIDENCE_NAME.match(os.path.basename(path))
+        match = evidence_mod.EVIDENCE_NAME.match(os.path.basename(path))
         if not match:
             continue
         try:

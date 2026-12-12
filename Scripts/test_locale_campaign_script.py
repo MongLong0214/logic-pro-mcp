@@ -106,6 +106,125 @@ def env_lock():
     return live
 
 
+# A precheck or lock can take time. Another writer can still be using the checkout.
+for stage, status, refusal in (("precheck", "false", "precheck"), ("precheck", "true", "clean"),
+                               ("lock", "false", "lock"), ("lock", "true", "clean"),
+                               ("switch", "false", "switch"), ("switch", "true", "clean")):
+    root, log, plan = fixture()
+    plan["lock"] = "true"
+    plan[stage] = ("echo concurrent >> docs/locale/ui-labels.json && echo other > docs/new.txt && " + status)
+    result, facts, _lines, _last = run(engine, root, plan)
+    owned = root / "docs/new.txt"
+    case(f"preserve concurrent tracked and untracked edits at {stage} ({status})",
+         result == "FAIL" and facts.get("failed_step") == refusal and "census" not in logged(log)
+         and (root / "docs/locale/ui-labels.json").read_text().endswith("concurrent\n")
+         and owned.is_file() and owned.read_text() == "other\n" and "restored" not in facts, facts)
+
+# Interleave two real read/modify/write operations at the first writer's snapshot.
+# The child announces when it either sees the writer lock or completes its update.
+def concurrent_ledger_writers():
+    root, _log, _plan = fixture()
+    ledger = load(OBS / "locale_holds.py", "concurrent_ledger")
+    read = ledger.load
+    processes = []
+    child = """
+import fcntl, sys
+sys.path.insert(0, sys.argv[1])
+import locale_holds
+probe = fcntl.flock
+def observe(fd, operation):
+    if operation == fcntl.LOCK_EX:
+        try:
+            return probe(fd, operation | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("waiting", flush=True)
+    return probe(fd, operation)
+fcntl.flock = observe
+locale_holds.record(sys.argv[2], 'ja-JP', {'changed': {'label': 'B'}}, {'second': {}})
+print('saved', flush=True)
+"""
+
+    def overlap(repo):
+        snapshot = read(repo)
+        ledger.load = read
+        proc = subprocess.Popen([sys.executable, "-B", "-I", "-c", child, str(OBS), str(root)],
+                                stdout=subprocess.PIPE, text=True)
+        processes.append(proc)
+        import select
+        if not select.select([proc.stdout], [], [], 10)[0] or proc.stdout.readline().strip() not in ("waiting", "saved"):
+            raise RuntimeError("second writer did not reach the ledger")
+        return snapshot
+
+    ledger.load = overlap
+    try:
+        ledger.record(root, "de-DE", {"changed": {"label": "A"}}, {"first": {}})
+    finally:
+        for proc in processes:
+            proc.communicate(timeout=10)
+            if proc.returncode:
+                raise RuntimeError("second ledger writer failed")
+    result = read(root)
+    case("overlapping locale writes preserve both holds and role decisions",
+         result["holds"].get("de-DE") == {"changed": {"label": "A"}}
+         and result["holds"].get("ja-JP") == {"changed": {"label": "B"}}
+         and set(result["roles"]) == {"first", "second"}, result)
+    ledger.record(root, "de-DE", {})
+    case("an explicit empty decision is distinct from an absent locale",
+         read(root)["holds"].get("de-DE") == {} and "ja-JP" in read(root)["holds"])
+
+
+concurrent_ledger_writers()
+root, log, plan = fixture()
+plan["checks"] += """ && echo '{"schema":1,"holds":{"ja-JP":{}}}' > docs/locale/holds.json"""
+plan["lock"] = "true"
+result, facts, _, _ = run(engine, root, plan)
+case("a missing decision cannot authorize a commit or push",
+     result == "FAIL" and facts.get("failed_step") == "report" and "commit" not in logged(log), facts)
+
+def publication_readback():
+    # All pushes are to disposable local bare repositories. The LFS sender is a fake.
+    for fault in ("none", "advanced", "no_ref", "wrong_ref", "unreadable"):
+        root, log, plan = fixture()
+        plan["lock"] = "true"
+        plan["commit"] = "git -c user.name=Test -c user.email=test@example.invalid commit -qm checked --allow-empty"
+        del plan["lfs"], plan["push"]
+        subprocess.run(["git", "branch", "-m", "measurement/strings"], cwd=root, check=True)
+        origin = log.parent / "origin.git"
+        subprocess.run(["git", "init", "--bare", "-q", str(origin)], check=True)
+        subprocess.run(["git", "remote", "add", "origin", str(origin)], cwd=root, check=True)
+        public = load(ENGINE, "local_publication")
+        shell = public.sh
+        uploads = []
+
+        def transport(command, repo, *args, **kwargs):
+            if command.startswith("git lfs push"):
+                uploads.append(command)
+                if fault == "advanced":
+                    subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                                    "commit", "--allow-empty", "-qm", "not checked"], cwd=root, check=True)
+                return 0, ""
+            if command.startswith("git push") and fault == "no_ref":
+                return 0, ""
+            if command.startswith("git ls-remote"):
+                if fault == "unreadable":
+                    return 128, ""
+                if fault == "wrong_ref":
+                    return 0, "0" * 40 + "\t" + command.split()[-1] + "\n"
+            return shell(command, repo, *args, **kwargs)
+
+        public.sh = transport
+        status, facts, _, _ = run(public, root, plan)
+        remote = subprocess.check_output(["git", "--git-dir", str(origin), "for-each-ref",
+                                          "--format=%(objectname)", "refs/heads"], text=True).strip()
+        case(f"the verified commit alone may be published ({fault})",
+             uploads == ["git lfs push origin " + facts["commit"]]
+             and remote == ("" if fault in ("advanced", "no_ref") else facts["commit"])
+             and (status, facts["pushed"]) == (("PASS", True) if fault == "none" else ("FAIL", False)),
+             (facts, remote, uploads))
+
+
+publication_readback()
+
 # ---- the happy path ---------------------------------------------------------------------------------
 root, log, plan = fixture()
 live = env_lock()

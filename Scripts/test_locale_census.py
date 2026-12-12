@@ -170,7 +170,128 @@ def refusal_problems(module):
     return problems
 
 
+def same_day_readings():
+    """The same path used to serve different bytes to a still-cited surface."""
+    class KnownCanon(UnconfirmedCanon):
+        @staticmethod
+        def presence(_source, _locale, _text):
+            return KnownCanon.SHIPS
+
+    root = repo_with_swift()
+    obs = root / "docs/observations"
+    day = "2026-11-17"
+    ev = load(HERE / "census_evidence.py", "multiple_readings")
+    pack = load(OBS_TOOLS / "census_pack.py", "pack_multiple_readings")
+    fixture = root / "input.json"
+    labels_path = root / "docs/locale/ui-labels.json"
+    labels_path.parent.mkdir(exist_ok=True)
+    first = dict(role="AXWindow", path="AXWindow[first]", title="first", surface="system.midi")
+    second = dict(role="AXWindow", path="AXWindow[second]", title="second", surface="editor.step")
+
+    def file(rows):
+        fixture.write_text(json.dumps(dict(census_doc(rows=rows), kind="navigation")), encoding="utf-8")
+        rc = records_mod.main(fixture, root, True, day, KnownCanon)
+        case("same-day capture accepted", rc == 0, rc)
+
+    file([first, second])
+    previous = {p: p.read_bytes() for p in obs.glob("*-census.json")}
+    cited = next(p for p in previous if "editor-step" in p.name)
+    bound = obs / json.loads(previous[cited])["evidence"][0]
+    raw = bound.read_bytes()
+    labels_path.write_text(json.dumps({"labels": {"a": {"coverage": {"ko-KR": "measured"},
+                                                        "coverage_records": {"ko-KR": cited.stem}}}}), encoding="utf-8")
+    file([dict(first, title="new reading")])
+    case("a partial rerun leaves the previous raw capture and records intact",
+         bound.read_bytes() == raw and all(p.read_bytes() == b for p, b in previous.items()))
+    for p in obs.glob("*-census.json"):
+        record = json.loads(p.read_text())
+        rows = ev.load(obs / record["evidence"][0])["census"]
+        case("each retained record still resolves to its actual surface and strings",
+             record["observations"][1]["strings"] == sorted(row["title"] for row in rows
+                                                            if row["surface"] == record["surface"]), p)
+    deleted, kept = pack.prune(root)
+    case("pruning respects an earlier reading until its binding is released", kept and not deleted and bound.exists())
+    deleted, kept = pack.prune(root, repoint=True)
+    entry = json.loads(labels_path.read_text())["labels"]["a"]
+    case("explicit retirement drops the older files and releases the exact coverage cell",
+         deleted and not kept and not bound.exists() and not cited.exists()
+         and entry["coverage"]["ko-KR"] == "unmeasured" and "ko-KR" not in entry["coverage_records"])
+    file([dict(first, title="third reading")])
+    pack.prune(root)
+    latest = list((obs / "evidence").glob("*.census.jsonl"))
+    case("a third capture after pruning still sorts after the second",
+         len(latest) == 1 and ev.load(latest[0])["census"][0]["title"] == "third reading", latest)
+
+
+def compare_readings():
+    class KnownCanon(UnconfirmedCanon):
+        @staticmethod
+        def presence(_source, _locale, _text):
+            return KnownCanon.SHIPS
+    root = repo_with_swift()
+    obs = root / "docs/observations"
+    raw = root / "input.json"
+    label = load(CENSUS_PY, "compare_probe")
+    nav = load(OBS_TOOLS / "nav-census.py", "compare_nav")
+    nav.REPO, nav.FIXTURE = str(root), str(root)
+    label.REPO = str(root)
+    label._labels = lambda: types.SimpleNamespace(declared_logic=lambda _path: DECLARED, load_json=lambda: {})
+    lookup = nav._load
+    nav._load = lambda name, path: (label if str(path).endswith("label-census.py") else label._labels()
+                                    if str(path).endswith("locale_labels.py") else lookup(name, path))
+    source = census_doc()
+    source["host"]["process"] = "a" * 64
+    source["kind"] = "navigation-free"
+    source["census"][0]["identifier"] = "open:"
+    source["census"][0]["role"] = "AXMenuItem"
+    source["census"].append(dict(surface="arrange.window", path="AXWindow", role="AXWindow"))
+    window = dict(role="AXWindow", subrole="AXDialog", title="Panel")
+    rows = [dict(window, identifier="fixture", path="AXWindow[Panel]", surface="system.midi", step="fixture"),
+            dict(role="AXButton", identifier="field", title="first", path="AXWindow[Panel]/AXButton",
+                 surface="system.midi", step="fixture")]
+    for doc in (source, dict(source, census=rows, kind="navigation")):
+        raw.write_text(json.dumps(doc), encoding="utf-8")
+        case("file comparison input", records_mod.main(raw, root, True, "2026-11-17", KnownCanon) == 0)
+    stored = {p: p.read_bytes() for p in obs.rglob("*") if p.is_file()}
+    plan = {"steps": [dict(id="fixture", surface="system.midi", open=[{"identifier": "open:"}],
+                            identity=dict(role="AXWindow", subrole="AXDialog", identifier="fixture",
+                                          control=dict(role="AXButton", identifier="field")))]}
+    args = types.SimpleNamespace(locale="ko-KR", compare=True, write=False, confirm=False, steps="")
+    nav.compile_probe = lambda _: "fake"
+    pressed = []
+    label.capture = lambda: fresh
+    def step(*_args, **_kwargs):
+        pressed.append(os.environ.get("LPM_CENSUS_PROCESS"))
+        return dict(opened=True, census=now, restored=True, project_untouched=True, appeared=[window],
+                    closed_by=["AXCancelButton(AXWindow)"])
+    nav.run_step = step
+    import copy
+    old = os.environ.get("LPM_CENSUS_PROCESS")
+    try:
+        for fault, expected in (("none", 0), ("changed", 1), ("build", 2), ("version", 2)):
+            fresh, now = copy.deepcopy(source), copy.deepcopy(rows)
+            fresh["host"]["process"] = "b" * 64
+            if fault in ("build", "version"):
+                fresh["host"][fault] = "different"
+            if fault == "changed":
+                fresh["census"][0]["title"] = now[1]["title"] = "different"
+            pressed.clear()
+            status = nav._drive(args, plan)
+            case(f"navigation compares to the filed reading without another write ({fault})",
+                 status == expected and pressed == (["b" * 64] if expected != 2 else []), (status, pressed))
+            status = label.compare("ko-KR", DECLARED, label._labels(), dump=False)
+            case(f"menu and window comparison checks release and strings ({fault})", status == expected, status)
+    finally:
+        if old is None:
+            os.environ.pop("LPM_CENSUS_PROCESS", None)
+        else:
+            os.environ["LPM_CENSUS_PROCESS"] = old
+    case("neither comparison changes the filed census", stored == {p: p.read_bytes() for p in obs.rglob("*") if p.is_file()})
+
+
 def main():
+    same_day_readings()
+    compare_readings()
     # ---- the census is READ-ONLY: no path to Logic but the probe, and the probe only reads ---------
     tree = ast.parse(CENSUS_PY.read_text(encoding="utf-8"))
     tree.body = [n for n in tree.body if not (isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant))]

@@ -21,7 +21,6 @@ import glob
 import importlib.util
 import json
 import os
-import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -40,9 +39,6 @@ def _load(name, filename):
 def _tools():
     return (_load("census_pack_evidence", "census_evidence.py"), _load("census_pack_compact", "compact_json.py"),
             _load("census_pack_labels", "locale_labels.py"))
-
-
-EVIDENCE_NAME = re.compile(r"^(\d{4}-\d{2}-\d{2})-(.+?)-(navigation-free|navigation)\.census\.json(l?)$")
 
 
 def _records(obs_dir):
@@ -67,7 +63,7 @@ def repack(repo=REPO):
     moved = rewritten = 0
     renames = {}
     for path in sorted(glob.glob(os.path.join(obs_dir, "evidence", "*.census.json"))):
-        match = EVIDENCE_NAME.match(os.path.basename(path))
+        match = census_evidence.EVIDENCE_NAME.match(os.path.basename(path))
         if not match:
             continue
         with open(path, encoding="utf-8") as handle:
@@ -148,7 +144,7 @@ def prune(repo=REPO, dry_run=False, repoint=False):
     declared = labels.declared_logic(os.path.join(repo, "Sources", "LogicProMCP", "Accessibility", "AXLocalePolicy.swift"))
     groups = {}
     for path in glob.glob(os.path.join(obs_dir, "evidence", "*.census.json*")):
-        match = EVIDENCE_NAME.match(os.path.basename(path))
+        match = _ev.EVIDENCE_NAME.match(os.path.basename(path))
         if not match:
             continue
         census = _ev.load(path)
