@@ -72,6 +72,10 @@ class Browser:
     def links(self, name):
         return ["https://suno.com/song/" + self.song] if len(self.actions) >= 2 else []
 
+    def export_link(self, version, started):
+        if version == identity(self.data) and started == 1000 and ("menuitem", "Full Song") in self.actions:
+            return "https://suno.com/song/" + self.song
+
     def downloads(self):
         if len(self.actions) < 4:
             return []
@@ -107,6 +111,8 @@ class Capture(unittest.TestCase):
         if name == "audio_retrieve":
             return dict(id=args["id"], status="complete", metadata=dict(type="generate", duration=1))
         if name == "library_list":
+            if ("menuitem", "Full Song") in self.browser.actions:
+                return dict(items=[dict(id=self.browser.song, created_at="1970-01-01T00:16:40Z")])
             return {"items": []}
         if name == "audio_analysis":
             return dict(status="complete", beats=[{"time_s": 0}], sections=None, bpm=119.9)
@@ -269,6 +275,45 @@ class Capture(unittest.TestCase):
         self.assertEqual(suno_capture(self.provider, "stable", **dict(self.source, browser=other))["status"],
                          "unavailable")
         self.assertFalse(other.actions)
+
+    def test_expired_export_cannot_adopt_a_late_notice(self):
+        click = self.browser.click
+        def lost(role, label):
+            click(role, label)
+            if label == "Full Song":
+                raise TimeoutError()
+        self.browser.click = lost
+        args = (self.provider, self.browser, "late", self.source["version"], self.source["roles"])
+        with self.assertRaises(TimeoutError):
+            export(*args)
+        self.clock += 901
+        self.browser.song = str(uuid4())
+        with self.assertRaisesRegex(Unavailable, "export_unresolved"):
+            export(*args)
+        self.assertFalse(any(n == "audio_retrieve" for n, _ in self.calls))
+        self.assertEqual(len(self.browser.actions), 2)
+
+    def test_unrelated_concurrent_or_paginated_songs_cannot_resolve_an_export(self):
+        for case in ("different", "second_page", "no_receipt", "old"):
+            with self.subTest(case=case):
+                self.calls.clear()
+                self.clock = 1000
+                self.browser = Browser(self.root)
+                unrelated = str(uuid4())
+                def page(args):
+                    if not self.browser.actions:
+                        return dict(items=[])
+                    song = unrelated if case == "different" or args.get("cursor") else self.browser.song
+                    when = "1970-01-01T00:16:39Z" if case == "old" else "1970-01-01T00:16:40Z"
+                    cursor = "next" if case == "second_page" and not args.get("cursor") else None
+                    return dict(items=[dict(id=song, created_at=when)], next_cursor=cursor)
+                self.behavior["library_list"] = page
+                if case == "no_receipt":
+                    self.browser.export_link = lambda *args: None
+                with self.assertRaisesRegex(Unavailable, "version_mismatch|export_unresolved"):
+                    export(self.provider, self.browser, case, self.source["version"], self.source["roles"])
+                self.assertFalse(any(n == "audio_retrieve" for n, _ in self.calls))
+                self.assertEqual(len(self.browser.actions), 2)
 
     def test_studio_rendered_midi_voice_cut_silence_and_cache(self):
         self.source["instruments"] = {"lane-0": {"instrument": "keys", "harmonics": [1, .1]}}

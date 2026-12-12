@@ -75,7 +75,16 @@ def song_id(href):
 
 
 def library(provider):
-    return provider.invoke("library_list", downloaded=True, limit=50)["items"]
+    args, cursors, songs = dict(downloaded=True, limit=50), set(), []
+    while True:
+        page = provider.invoke("library_list", **args)
+        songs.extend(page["items"])
+        cursor = page.get("next_cursor")
+        if not cursor:
+            return songs
+        require(isinstance(cursor, str) and cursor not in cursors, "export_unresolved")
+        cursors.add(cursor)
+        args["cursor"] = cursor
 
 
 def export(provider, browser, job, expected, role_evidence):
@@ -113,8 +122,16 @@ def export(provider, browser, job, expected, role_evidence):
         def await_result(key, result):
             delay = 1
             while True:
+                require(0 <= provider.now() - state[key] < 900, "export_unresolved")
                 observe()
-                item = result()
+                try:
+                    item = result()
+                except Unavailable as error:
+                    if str(error) == "version_mismatch":
+                        state["invalidated"] = True
+                        commit()
+                    raise
+                require(0 <= provider.now() - state[key] < 900, "export_unresolved")
                 if item:
                     return item
                 require(provider.now() + delay < state[key] + 900, "export_unresolved")
@@ -128,17 +145,25 @@ def export(provider, browser, job, expected, role_evidence):
             start("full", "Full Song")
 
             def find_song():
-                links = {song_id(s) for s in browser.links("Go to Song")}
-                fresh = links.difference(state["links"], state["prior"])
-                if not fresh and provider.now() - state["full"] >= 15:
-                    for item in library(provider):
-                        if item["id"] in state["prior"] or not item.get("created_at"):
-                            continue
-                        created = datetime.fromisoformat(item["created_at"].replace("Z", "+00:00"))
-                        if created.tzinfo and state["full"] <= created.timestamp() <= state["full"] + 900:
-                            fresh.add(item["id"])
-                require(len(fresh) <= 1, "version_mismatch")
-                return next(iter(fresh), None)
+                # A global notification or library arrival alone does not
+                # identify the action. Check the tab's own export result.
+                receipt = browser.export_link(expected, state["full"])
+                if not receipt:
+                    return None
+                candidate = song_id(receipt)
+                require(candidate not in state["links"] and candidate not in state["prior"],
+                        "version_mismatch")
+                fresh = set()
+                for item in library(provider):
+                    if item["id"] in state["prior"]:
+                        continue
+                    require(isinstance(item.get("created_at"), str), "export_unresolved")
+                    created = datetime.fromisoformat(item["created_at"].replace("Z", "+00:00"))
+                    require(created.tzinfo, "export_unresolved")
+                    if state["full"] <= created.timestamp() <= min(provider.now(), state["full"] + 900):
+                        fresh.add(item["id"])
+                require(not fresh or fresh == {candidate}, "version_mismatch")
+                return candidate if fresh else None
 
             finish("source", await_result("full", find_song))
         clip = provider.clip(state["source"])
