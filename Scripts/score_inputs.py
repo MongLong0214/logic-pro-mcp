@@ -74,9 +74,15 @@ def _decoded(block, width, encoding):
     return decoded.tobytes()
 
 
+def _check_directory(directory, folder):
+    # Finder can update directory timestamps without touching the WAV inventory.
+    require(os.path.samestat(os.fstat(directory), folder.lstat()), "input_changed")
+
+
 def inspect_wav(path, *, directory, initial):
     """Hash and validate the same bytes. Never follow a link to an input."""
     whole, pcm, decoded = hashlib.sha256(), hashlib.sha256(), hashlib.sha256()
+    _check_directory(directory, path.parent)
     with _open(directory, path.name) as src:
         before = os.fstat(src.fileno())
         require(_stamp(before) == initial, "input_changed")
@@ -117,6 +123,7 @@ def inspect_wav(path, *, directory, initial):
                 read(1)
         require(frames, "invalid_wav")
         require(_stamp(os.fstat(src.fileno())) == initial, "input_changed")
+    _check_directory(directory, path.parent)
     return dict(file=path.name, sha256=whole.hexdigest(), pcm_sha256=pcm.hexdigest(), rate=rate,
                 decoded_sha256=decoded.hexdigest(),
                 frames=frames, channels=2, encoding=encoding, silent=not audible)
@@ -133,14 +140,22 @@ def _inventory(directory):
     return files
 
 
-def _recheck(directory, initial, rows):
+def _recheck(directory, folder, initial, rows):
     for row in rows:
         name = row["file"]
+        _check_directory(directory, folder)
         with _open(directory, name) as src:
-            require(_stamp(os.fstat(src.fileno())) == initial[name], "input_changed")
+            before = os.fstat(src.fileno())
+            require(_stamp(before) == initial[name], "input_changed")
             digest = hashlib.sha256()
-            for block in iter(lambda: src.read(262144), b""):
+            remaining = before.st_size
+            while remaining:
+                size = min(remaining, 262144)
+                block = src.read(size)
+                require(len(block) == size and _stamp(os.fstat(src.fileno())) == initial[name],
+                        "input_changed")
                 digest.update(block)
+                remaining -= size
             require(digest.hexdigest() == row["sha256"], "input_changed")
     require(_inventory(directory) == initial, "input_changed")
 
@@ -157,7 +172,7 @@ def validate(folder, *, mix="mix.wav", exclude_vocals=(), instrumental_mix=False
     try:
         require(folder.is_dir() and not folder.is_symlink(), "invalid_folder")
         directory = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        initial = _stamp(os.fstat(directory))
+        _check_directory(directory, folder)
         files = _inventory(directory)
         names = sorted(files)
         require(len({stamp[:2] for stamp in files.values()}) == len(files), "duplicate_input")
@@ -190,8 +205,8 @@ def validate(folder, *, mix="mix.wav", exclude_vocals=(), instrumental_mix=False
                 require(not row["silent"], "silent_input")
                 parts.append(dict(row, part=f"part-{len(parts)+1:03d}", role="instrument", included=True))
         require(parts, "missing_instrument")
-        _recheck(directory, files, [full, *parts, *excluded])
-        require(_stamp(os.fstat(directory)) == initial == _stamp(folder.lstat()), "input_changed")
+        _recheck(directory, folder, files, [full, *parts, *excluded])
+        _check_directory(directory, folder)
     except OSError:
         raise InvalidInput("unreadable_input") from None
     finally:

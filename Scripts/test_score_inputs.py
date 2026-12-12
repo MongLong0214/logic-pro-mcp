@@ -169,6 +169,48 @@ class Inputs(unittest.TestCase):
         os.link(self.mix, self.bass)
         self.check("duplicate_input", instrumental_mix=True)
 
+    def test_recheck_never_follows_a_growing_file(self):
+        original = self.mix.stat().st_size
+        opened = inputs._open
+        reads = []
+        visits = 0
+
+        def grow(directory, name):
+            nonlocal visits
+            stream = opened(directory, name)
+            if name == self.mix.name:
+                visits += 1
+                if visits == 2:
+                    read = stream.read
+
+                    def append_then_read(size):
+                        with self.mix.open("ab") as writer:
+                            writer.write(bytes(32768))
+                        data = read(size)
+                        reads.append(len(data))
+                        self.assertLessEqual(sum(reads), original)
+                        return data
+
+                    stream.read = append_then_read
+            return stream
+
+        with patch.object(inputs, "_open", side_effect=grow):
+            self.check("input_changed")
+        self.assertEqual(reads, [original])
+
+    def test_finder_metadata_creation_does_not_change_the_inputs(self):
+        report = inputs.validate(self.root)
+        inspect = inputs.inspect_wav
+
+        def finder(path, **options):
+            result = inspect(path, **options)
+            if path == self.mix:
+                (self.root / ".DS_Store").write_bytes(b"metadata")
+            return result
+
+        with patch.object(inputs, "inspect_wav", side_effect=finder):
+            self.assertEqual(inputs.validate(self.root, expected=report["digest"]), report)
+
     def test_cli_exposes_counts_and_a_digest_without_filenames(self):
         def call():
             return subprocess.run([sys.executable, "-B", "-m", "Scripts.score_inputs", str(self.root)],
