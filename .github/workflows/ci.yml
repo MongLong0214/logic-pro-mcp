@@ -308,7 +308,8 @@ jobs:
       # The one definition of the build, used for the cache key and for the build itself, so a
       # changed flag cannot keep using a cache made with the old ones. The same line is in
       # test-build-cache.yml, which seeds the cache from main; a contract test keeps them equal.
-      TEST_BUILD_COMMAND: swift build --build-tests --enable-code-coverage -Xswiftc -suppress-warnings
+      # Keep source locations for failures and skip generating the editor index.
+      TEST_BUILD_COMMAND: swift build --build-tests --enable-code-coverage -Xswiftc -suppress-warnings --disable-index-store -Xswiftc -gline-tables-only
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
