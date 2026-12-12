@@ -1,0 +1,937 @@
+{
+ "source": {
+  "channels": 1,
+  "sample_rate_hz": 44100,
+  "sample_count": 132300,
+  "sample_width_bytes": 2,
+  "sha256": "18f05f45bedb0f61212d52f7ff4135eb066a1fdacedbdea49a744a4da7d26a86"
+ },
+ "before_conversion": {
+  "stable_observations": 2,
+  "editor": {
+   "track_one_based": 1,
+   "source_selected": true,
+   "matching_audio_region": true,
+   "flex_view": 1,
+   "mode": "Flex Pitch",
+   "editor_roles": {
+    "AXWindow": 1,
+    "AXButton": 16,
+    "AXGroup": 20,
+    "AXImage": 1,
+    "AXStaticText": 11,
+    "AXMenuButton": 5,
+    "AXCheckBox": 8,
+    "AXPopUpButton": 4,
+    "AXSlider": 5,
+    "AXValueIndicator": 11,
+    "AXSplitGroup": 3,
+    "AXScrollArea": 3,
+    "AXLayoutArea": 2,
+    "AXLayoutItem": 2,
+    "AXScrollBar": 4,
+    "AXTextField": 1,
+    "AXHandle": 3
+   },
+   "editor_child_status_counts": {
+    "0": 60,
+    "-25212": 40
+   },
+   "region_child_roles": [
+    "AXTextField",
+    "AXHandle",
+    "AXHandle",
+    "AXHandle"
+   ],
+   "region_attributes": [
+    "AXChildren",
+    "AXDescription",
+    "AXEnabled",
+    "AXFocused",
+    "AXFrame",
+    "AXHandles",
+    "AXHelp",
+    "AXParent",
+    "AXPosition",
+    "AXRole",
+    "AXRoleDescription",
+    "AXSelected",
+    "AXSize",
+    "AXSizeDescription",
+    "AXTopLevelUIElement",
+    "AXWindow"
+   ],
+   "editor_attribute_sets": [
+    {
+     "attributes": [
+      "AXActivationPoint",
+      "AXAllowedValues",
+      "AXChildren",
+      "AXDescription",
+      "AXEnabled",
+      "AXFocused",
+      "AXFrame",
+      "AXHelp",
+      "AXMaxValue",
+      "AXMinValue",
+      "AXOrientation",
+      "AXParent",
+      "AXPosition",
+      "AXRole",
+      "AXRoleDescription",
+      "AXSize",
+      "AXTopLevelUIElement",
+      "AXValue",
+      "AXWindow"
+     ],
+     "count": 2
+    },
+    {
+     "attributes": [
+      "AXActivationPoint",
+      "AXAllowedValues",
+      "AXChildren",
+      "AXEnabled",
+      "AXFocused",
+      "AXFrame",
+      "AXHelp",
+      "AXIdentifier",
+      "AXMaxValue",
+      "AXMinValue",
+      "AXOrientation",
+      "AXParent",
+      "AXPosition",
+      "AXRole",
+      "AXRoleDescription",
+      "AXSize",
+      "AXTopLevelUIElement",
+      "AXValue",
+      "AXWindow"
+     ],
+     "count": 3
+    },
+    {
+     "attributes": [
+      "AXActivationPoint",
+      "AXCancelButton",
+      "AXChildren",
+      "AXChildrenInNavigationOrder",
+      "AXCloseButton",
+      "AXDefaultButton",
+      "AXDocument",
+      "AXFocused",
+      "AXFrame",
+      "AXFullScreen",
+      "AXFullScreenButton",
+      "AXGrowArea",
+      "AXMain",
+      "AXMinimizeButton",
+      "AXMinimized",
+      "AXModal",
+      "AXParent",
+      "AXPosition",
+      "AXProxy",
+      "AXRole",
+      "AXRoleDescription",
+      "AXSections",
+      "AXSize",
+      "AXSubrole",
+      "AXTitle",
+      "AXTitleUIElement",
+      "AXToolbarButton",
+      "AXZoomButton"
+     ],
+     "count": 1
+    },
+    {
+     "attributes": [
+      "AXActivationPoint",
+      "AXDescription",
+      "AXEnabled",
+      "AXFocused",
+      "AXFrame",
+      "AXHelp",
+      "AXParent",
+      "AXPosition",
+      "AXRole",
+      "AXRoleDescription",
+      "AXSize",
+      "AXSubrole",
+      "AXTitle",
+      "AXTopLevelUIElement",
+      "AXValue",
+      "AXWindow"
+     ],
+     "count": 3
+    },
+    {
+     "attributes": [
+      "AXActivationPoint",
+      "AXEnabled",
+      "AXFocused",
+      "AXFrame",
+      "AXHelp",
+      "AXIdentifier",
+      "AXParent",
+      "AXPosition",
+      "AXRole",
+      "AXRoleDescription",
+      "AXSize",
+      "AXSubrole",
+      "AXTitle",
+      "AXTopLevelUIElement",
+      "AXValue",
+      "AXWindow"
+     ],
+     "count": 2
+    },
+    {
+     "attributes": [
+      "AXChildren",
+      "AXChildrenInNavigationOrder",
+      "AXContentSize",
+      "AXContents",
+      "AXDescription",
+      "AXFocused",
+      "AXFrame",
+      "AXHelp",
+      "AXHorizontalScrollBar",
+      "AXMakeScreenRectVisible",
+      "AXParent",
+      "AXPosition",
+      "AXRole",
+      "AXRoleDescription",
+      "AXSize",
+      "AXTopLevelUIElement",
+      "AXVerticalScrollBar",
+      "AXWindow"
+     ],
+     "count": 2
+    },
+    {
+     "attributes": [
+      "AXChildren",
+      "AXChildrenInNavigationOrder",
+      "AXContentSize",
+      "AXContents",
+      "AXFocused",
+      "AXFrame",
+      "AXHelp",
+      "AXHorizontalScrollBar",
+      "AXIdentifier",
+      "AXMakeScreenRectVisible",
+      "AXParent",
+      "AXPosition",
+      "AXRole",
+      "AXRoleDescription",
+      "AXSize",
+      "AXTopLevelUIElement",
+      "AXVerticalScrollBar",
+      "AXWindow"
+     ],
+     "count": 1
+    },
+    {
+     "attributes": [
+      "AXChildren",
+      "AXChildrenInNavigationOrder",
+      "AXContents",
+      "AXFocused",
+      "AXFrame",
+      "AXHelp",
+      "AXIdentifier",
+      "AXParent",
+      "AXPosition",
+      "AXRole",
+      "AXRoleDescription",
+      "AXSize",
+      "AXTitleUIElement",
+      "AXTopLevelUIElement",
+      "AXWindow"
+     ],
+     "count": 7
+    },
+    {
+     "attributes": [
+      "AXChildren",
+      "AXChildrenInNavigationOrder",
+      "AXContents",
+      "AXFocused",
+      "AXFrame",
+      "AXHelp",
+      "AXParent",
+      "AXPosition",
+      "AXRole",
+      "AXRoleDescription",
+      "AXSize",
+      "AXTitleUIElement",
+      "AXTopLevelUIElement",
+      "AXWindow"
+     ],
+     "count": 1
+    },
+    {
+     "attributes": [
+      "AXChildren",
+      "AXChildrenInNavigationOrder",
+      "AXDescription",
+      "AXEnabled",
+      "AXFocused",
+      "AXFrame",
+      "AXHelp",
+      "AXIdentifier",
+      "AXParent",
+      "AXPosition",
+      "AXRole",
+      "AXRoleDescription",
+      "AXSize",
+      "AXSubrole",
+      "AXTopLevelUIElement",
+      "AXUserInputLabels",
+      "AXWindow"
+     ],
+     "count": 5
+    },
+    {
+     "attributes": [
+      "AXChildren",
+      "AXChildrenInNavigationOrder",
+      "AXDescription",
+      "AXFocused",
+      "AXFrame",
+      "AXHelp",
+      "AXParent",
+      "AXPosition",
+      "AXRole",
+      "AXRoleDescription",
+      "AXSize",
+      "AXTopLevelUIElement",
+      "AXWindow"
+     ],
+     "count": 1
+    },
+    {
+     "attributes": [
+      "AXChildren",
+      "AXChildrenInNavigationOrder",
+      "AXEnabled",
+      "AXFocused",
+      "AXFrame",
+      "AXHelp",
+      "AXIdentifier",
+      "AXInsertionPointLineNumber",
+      "AXNumberOfCharacters",
+      "AXParent",
+      "AXPlaceholderValue",
+      "AXPosition",
+      "AXRole",
+      "AXRoleDescription",
+      "AXSelectedText",
+      "AXSelectedTextRange",
+      "AXSize",
+      "AXTopLevelUIElement",
+      "AXValue",
+      "AXVisibleCharacterRange",
+      "AXWindow"
+     ],
+     "count": 8
+    },
+    {
+     "attributes": [
+      "AXChildren",
+      "AXChildrenInNavigationOrder",
+      "AXEnabled",
+      "AXFocused",
+      "AXFrame",
+      "AXHelp",
+      "AXIdentifier",
+      "AXOrientation",
+      "AXParent",
+      "AXPosition",
+      "AXRole",
+      "AXRoleDescription",
+      "AXSize",
+      "AXTopLevelUIElement",
+      "AXValue",
+      "AXWindow"
+     ],
+     "count": 2
+    },
+    {
+     "attributes": [
+      "AXChildren",
+      "AXChildrenInNavigationOrder",
+      "AXEnabled",
+      "AXFocused",
+      "AXFrame",
+      "AXHelp",
+      "AXInsertionPointLineNumber",
+      "AXNumberOfCharacters",
+      "AXParent",
+      "AXPlaceholderValue",
+      "AXPosition",
+      "AXRole",
+      "AXRoleDescription",
+      "AXSelectedText",
+      "AXSelectedTextRange",
+      "AXSize",
+      "AXTopLevelUIElement",
+      "AXValue",
+      "AXVisibleCharacterRange",
+      "AXWindow"
+     ],
+     "count": 1
+    },
+    {
+     "attributes": [
+      "AXChildren",
+      "AXChildrenInNavigationOrder",
+      "AXEnabled",
+      "AXFocused",
+      "AXFrame",
+      "AXHelp",
+      "AXOrientation",
+      "AXParent",
+      "AXPosition",
+      "AXRole",
+      "AXRoleDescription",
+      "AXSize",
+      "AXTopLevelUIElement",
+      "AXValue",
+      "AXWindow"
+     ],
+     "count": 2
+    },
+    {
+     "attributes": [
+      "AXChildren",
+      "AXChildrenInNavigationOrder",
+      "AXFocused",
+      "AXFrame",
+      "AXHelp",
+      "AXIdentifier",
+      "AXParent",
+      "AXPosition",
+      "AXRole",
+      "AXRoleDescription",
+      "AXSize",
+      "AXTopLevelUIElement",
+      "AXWindow"
+     ],
+     "count": 1
+    },
+    {
+     "attributes": [
+      "AXChildren",
+      "AXChildrenInNavigationOrder",
+      "AXFocused",
+      "AXFrame",
+      "AXHelp",
+      "AXParent",
+      "AXPosition",
+      "AXRole",
+      "AXRoleDescription",
+      "AXSize",
+      "AXSplitters",
+      "AXTopLevelUIElement",
+      "AXWindow"
+     ],
+     "count": 3
+    },
+    {
+     "attributes": [
+      "AXChildren",
+      "AXChildrenInNavigationOrder",
+      "AXFocused",
+      "AXFrame",
+      "AXHelp",
+      "AXParent",
+      "AXPosition",
+      "AXRole",
+      "AXRoleDescription",
+      "AXSize",
+      "AXTopLevelUIElement",
+      "AXWindow"
+     ],
+     "count": 3
+    },
+    {
+     "attributes": [
+      "AXChildren",
+      "AXDescription",
+      "AXEnabled",
+      "AXFocused",
+      "AXFrame",
+      "AXHandles",
+      "AXHelp",
+      "AXParent",
+      "AXPosition",
+      "AXRole",
+      "AXRoleDescription",
+      "AXSelected",
+      "AXSize",
+      "AXSizeDescription",
+      "AXTopLevelUIElement",
+      "AXWindow"
+     ],
+     "count": 1
+    },
+    {
+     "attributes": [
+      "AXChildren",
+      "AXDescription",
+      "AXEnabled",
+      "AXFocused",
+      "AXFrame",
+      "AXHandles",
+      "AXHelp",
+      "AXParent",
+      "AXPosition",
+      "AXRole",
+      "AXRoleDescription",
+      "AXSize",
+      "AXSizeDescription",
+      "AXTopLevelUIElement",
+      "AXWindow"
+     ],
+     "count": 1
+    },
+    {
+     "attributes": [
+      "AXChildren",
+      "AXDescription",
+      "AXEnabled",
+      "AXFocused",
+      "AXFrame",
+      "AXHelp",
+      "AXHorizontalUnitDescription",
+      "AXHorizontalUnits",
+      "AXParent",
+      "AXPosition",
+      "AXRole",
+      "AXRoleDescription",
+      "AXSelectedChildren",
+      "AXSize",
+      "AXTopLevelUIElement",
+      "AXVerticalUnitDescription",
+      "AXVerticalUnits",
+      "AXWindow"
+     ],
+     "count": 1
+    },
+    {
+     "attributes": [
+      "AXChildren",
+      "AXDescription",
+      "AXEnabled",
+      "AXFocused",
+      "AXFrame",
+      "AXHelp",
+      "AXMaxValue",
+      "AXMinValue",
+      "AXParent",
+      "AXPosition",
+      "AXRole",
+      "AXRoleDescription",
+      "AXSize",
+      "AXSubrole",
+      "AXTopLevelUIElement",
+      "AXValue",
+      "AXValueDescription",
+      "AXWindow"
+     ],
+     "count": 3
+    },
+    {
+     "attributes": [
+      "AXChildren",
+      "AXDescription",
+      "AXEnabled",
+      "AXFocused",
+      "AXFrame",
+      "AXHelp",
+      "AXParent",
+      "AXPosition",
+      "AXRole",
+      "AXRoleDescription",
+      "AXSize",
+      "AXTitle",
+      "AXTopLevelUIElement",
+      "AXValue",
+      "AXWindow"
+     ],
+     "count": 1
+    },
+    {
+     "attributes": [
+      "AXChildren",
+      "AXDescription",
+      "AXEnabled",
+      "AXFocused",
+      "AXFrame",
+      "AXHelp",
+      "AXParent",
+      "AXPosition",
+      "AXRole",
+      "AXRoleDescription",
+      "AXSize",
+      "AXTopLevelUIElement",
+      "AXWindow"
+     ],
+     "count": 1
+    },
+    {
+     "attributes": [
+      "AXChildren",
+      "AXDescription",
+      "AXEnabled",
+      "AXFocused",
+      "AXFrame",
+      "AXHorizontalUnitDescription",
+      "AXHorizontalUnits",
+      "AXOrientation",
+      "AXParent",
+      "AXPosition",
+      "AXRole",
+      "AXRoleDescription",
+      "AXSelectedChildren",
+      "AXSize",
+      "AXTopLevelUIElement",
+      "AXVerticalUnitDescription",
+      "AXVerticalUnits",
+      "AXWindow"
+     ],
+     "count": 1
+    },
+    {
+     "attributes": [
+      "AXChildren",
+      "AXDescription",
+      "AXFocused",
+      "AXFrame",
+      "AXHelp",
+      "AXParent",
+      "AXPosition",
+      "AXRole",
+      "AXRoleDescription",
+      "AXSize",
+      "AXTopLevelUIElement",
+      "AXWindow"
+     ],
+     "count": 1
+    },
+    {
+     "attributes": [
+      "AXChildren",
+      "AXDescription",
+      "AXFocused",
+      "AXFrame",
+      "AXParent",
+      "AXPosition",
+      "AXRole",
+      "AXRoleDescription",
+      "AXSelectedChildren",
+      "AXSize",
+      "AXTopLevelUIElement",
+      "AXWindow"
+     ],
+     "count": 2
+    },
+    {
+     "attributes": [
+      "AXChildren",
+      "AXDescription",
+      "AXFrame",
+      "AXParent",
+      "AXPosition",
+      "AXRole",
+      "AXRoleDescription",
+      "AXSize",
+      "AXTopLevelUIElement",
+      "AXValue",
+      "AXWindow"
+     ],
+     "count": 2
+    },
+    {
+     "attributes": [
+      "AXChildren",
+      "AXEnabled",
+      "AXFocused",
+      "AXFrame",
+      "AXHelp",
+      "AXIdentifier",
+      "AXParent",
+      "AXPosition",
+      "AXRole",
+      "AXRoleDescription",
+      "AXSize",
+      "AXTopLevelUIElement",
+      "AXValue",
+      "AXWindow"
+     ],
+     "count": 3
+    },
+    {
+     "attributes": [
+      "AXChildren",
+      "AXEnabled",
+      "AXFocused",
+      "AXFrame",
+      "AXHelp",
+      "AXParent",
+      "AXPosition",
+      "AXRole",
+      "AXRoleDescription",
+      "AXSize",
+      "AXSubrole",
+      "AXTitle",
+      "AXTopLevelUIElement",
+      "AXWindow"
+     ],
+     "count": 1
+    },
+    {
+     "attributes": [
+      "AXChildren",
+      "AXEnabled",
+      "AXFocused",
+      "AXFrame",
+      "AXHelp",
+      "AXParent",
+      "AXPosition",
+      "AXRole",
+      "AXRoleDescription",
+      "AXSize",
+      "AXTopLevelUIElement",
+      "AXValue",
+      "AXWindow"
+     ],
+     "count": 1
+    },
+    {
+     "attributes": [
+      "AXChildren",
+      "AXEnabled",
+      "AXFocused",
+      "AXFrame",
+      "AXHelp",
+      "AXParent",
+      "AXPosition",
+      "AXRole",
+      "AXRoleDescription",
+      "AXSize",
+      "AXTopLevelUIElement",
+      "AXWindow"
+     ],
+     "count": 3
+    },
+    {
+     "attributes": [
+      "AXDescription",
+      "AXEnabled",
+      "AXFocused",
+      "AXFrame",
+      "AXHelp",
+      "AXIdentifier",
+      "AXParent",
+      "AXPosition",
+      "AXRole",
+      "AXRoleDescription",
+      "AXSize",
+      "AXSubrole",
+      "AXTopLevelUIElement",
+      "AXUserInputLabels",
+      "AXValue",
+      "AXWindow"
+     ],
+     "count": 3
+    },
+    {
+     "attributes": [
+      "AXDescription",
+      "AXFocused",
+      "AXFrame",
+      "AXParent",
+      "AXPosition",
+      "AXRole",
+      "AXRoleDescription",
+      "AXSize",
+      "AXTopLevelUIElement",
+      "AXWindow"
+     ],
+     "count": 4
+    },
+    {
+     "attributes": [
+      "AXEdited",
+      "AXEnabled",
+      "AXFocused",
+      "AXFrame",
+      "AXHelp",
+      "AXParent",
+      "AXPosition",
+      "AXRole",
+      "AXRoleDescription",
+      "AXSize",
+      "AXSubrole",
+      "AXTitle",
+      "AXTopLevelUIElement",
+      "AXWindow"
+     ],
+     "count": 1
+    },
+    {
+     "attributes": [
+      "AXEnabled",
+      "AXFocused",
+      "AXFrame",
+      "AXHelp",
+      "AXParent",
+      "AXPosition",
+      "AXRole",
+      "AXRoleDescription",
+      "AXSize",
+      "AXSubrole",
+      "AXTitle",
+      "AXTopLevelUIElement",
+      "AXWindow"
+     ],
+     "count": 1
+    },
+    {
+     "attributes": [
+      "AXEnabled",
+      "AXFocused",
+      "AXFrame",
+      "AXHelp",
+      "AXParent",
+      "AXPosition",
+      "AXRole",
+      "AXRoleDescription",
+      "AXSize",
+      "AXTitle",
+      "AXTopLevelUIElement",
+      "AXWindow"
+     ],
+     "count": 1
+    },
+    {
+     "attributes": [
+      "AXFocused",
+      "AXFrame",
+      "AXHelp",
+      "AXParent",
+      "AXPosition",
+      "AXRole",
+      "AXRoleDescription",
+      "AXSize",
+      "AXTopLevelUIElement",
+      "AXValue",
+      "AXWindow"
+     ],
+     "count": 5
+    },
+    {
+     "attributes": [
+      "AXFrame",
+      "AXParent",
+      "AXPosition",
+      "AXRole",
+      "AXRoleDescription",
+      "AXSize",
+      "AXSubrole",
+      "AXTopLevelUIElement",
+      "AXWindow"
+     ],
+     "count": 12
+    },
+    {
+     "attributes": [
+      "AXFrame",
+      "AXParent",
+      "AXPosition",
+      "AXRole",
+      "AXRoleDescription",
+      "AXSize",
+      "AXTopLevelUIElement",
+      "AXValue",
+      "AXWindow"
+     ],
+     "count": 3
+    }
+   ],
+   "traversal_limit_hit": false,
+   "analysis_completion_from_editor": null,
+   "notes": null
+  }
+ },
+ "after_conversion": {
+  "track_count": 5,
+  "new_selected_midi_region_named_for_source": true,
+  "event_path_matched_selected_name": true,
+  "event_fields": [
+   "position",
+   "status",
+   "channel",
+   "number",
+   "value",
+   "length"
+  ],
+  "displayed_rows": [
+   [
+    [
+     "12 1 1 9.",
+     "노트",
+     "1",
+     "A2",
+     "63",
+     "0 1 2 87."
+    ],
+    [
+     "12 3 1 9.",
+     "노트",
+     "1",
+     "E3",
+     "62",
+     "0 1 2 106."
+    ],
+    [
+     "13 1 1 8.",
+     "노트",
+     "1",
+     "B2",
+     "62",
+     "0 1 2 107."
+    ]
+   ],
+   [
+    [
+     "12 1 1 9.",
+     "노트",
+     "1",
+     "A2",
+     "63",
+     "0 1 2 87."
+    ],
+    [
+     "12 3 1 9.",
+     "노트",
+     "1",
+     "E3",
+     "62",
+     "0 1 2 106."
+    ],
+    [
+     "13 1 1 8.",
+     "노트",
+     "1",
+     "B2",
+     "62",
+     "0 1 2 107."
+    ]
+   ]
+  ]
+ },
+ "copy_closed_without_saving": true
+}
