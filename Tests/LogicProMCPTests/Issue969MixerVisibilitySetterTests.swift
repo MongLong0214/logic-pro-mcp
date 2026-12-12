@@ -654,9 +654,7 @@ struct Issue969MixerVisibilitySetterTests {
         #expect(fixture.events.isEmpty, "repeating the desired state sends no AX events")
     }
 
-    @Test(arguments: [true, false])
-    func mixerDiscoveryDoesNotMoveTracksFocusToARegion(showing: Bool) async throws {
-        let fixture = Fixture(showing: showing)
+    static func installTracksWithFocusMovingHelp(in fixture: Fixture) -> AXUIElement {
         let tracks = fixture.builder.element(969_500)
         let area = fixture.builder.element(969_501)
         let region = fixture.builder.element(969_502)
@@ -683,7 +681,13 @@ struct Issue969MixerVisibilitySetterTests {
                 fixture.builder.setAttribute(fixture.app, kAXFocusedUIElementAttribute as String, element)
             }
         }
+        return tracks
+    }
 
+    @Test(arguments: [true, false])
+    func mixerDiscoveryDoesNotMoveTracksFocusToARegion(showing: Bool) async throws {
+        let fixture = Fixture(showing: showing)
+        _ = Self.installTracksWithFocusMovingHelp(in: fixture)
         let body = try await set(fixture, visible: !showing)
         #expect(body["state"] as? String == "A")
         let after = try #require(body["after_visible"] as? Bool)

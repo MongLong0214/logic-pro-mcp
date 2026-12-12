@@ -784,8 +784,10 @@ extension AXLogicProElements {
         }
         // Omit only side-effecting Help; all metadata, status reads and bounded
         // descendant traversal still run. Performed Help keeps its deciding census.
-        let needsInspectorHelp = (observedChildren?.isEmpty != true && !hasOnlyControlLeaves)
-            || canBeEmptyLegacyMixer
+        // A named container can still qualify on a later strip-role read. Its own
+        // Inspector context must not depend on the earlier shape of a child.
+        let needsInspectorHelp = canBeEmptyLegacyMixer || (observedChildren?.isEmpty != true
+            && (!hasOnlyControlLeaves || (hasMixerName && isMixerContainerRole(role))))
         let help = needsInspectorHelp
             ? try metadata(kAXHelpAttribute, allowUnreadContext: role != nil) : nil
         let text = [identifier, description, title, help].compactMap { $0 }.joined(separator: " ").lowercased()

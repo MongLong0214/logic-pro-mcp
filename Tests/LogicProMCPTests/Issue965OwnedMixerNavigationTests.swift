@@ -218,6 +218,20 @@ struct Issue965OwnedMixerNavigationTests {
         return try #require(sharedJSONObject(sharedToolText(result)))
     }
 
+    @Test func temporaryInspectionPreservesTracksFocusAndClosesView() async throws {
+        let fixture = Issue969MixerVisibilitySetterTests.Fixture(showing: false)
+        let tracks = Issue969MixerVisibilitySetterTests.installTracksWithFocusMovingHelp(in: fixture)
+        fixture.builder.setAttributeSettable(tracks, kAXFocusedAttribute as String, true)
+        let body = try await inspectVisibilityFixture(fixture)
+        #expect(fixture.events == ["open_view", "show_mixer", "open_view", "hide_mixer"])
+        #expect(!fixture.showing)
+        let menuSelected = try #require(fixture.builder.attributeValue(fixture.view, kAXSelectedAttribute as String) as? Bool)
+        #expect(!menuSelected)
+        let focus = try #require(fixture.builder.attributeValue(fixture.app, kAXFocusedUIElementAttribute as String))
+        #expect(CFEqual(focus as AnyObject, tracks))
+        #expect((body["ui_effects"] as? [String: Any])?["restoration"] as? String == "restored")
+    }
+
     @Test("temporary inspection refuses an unrestorable captured focus before opening the Mixer")
     func temporaryRevealRequiresRestorableFocusBeforeNavigation() async throws {
         let fixture = Issue969MixerVisibilitySetterTests.Fixture(showing: false)

@@ -86,7 +86,7 @@ struct Issue965MixerPresentationWitnessTests {
     private func batchedCensusRuntime(
         _ fixture: Fixture, batches: Counter, singles: Counter, help: Counter,
         fault: String = "", stopped: StopRead? = nil, childReads: Counter? = nil,
-        noncandidateHelp: Counter? = nil
+        noncandidateHelp: Counter? = nil, beforeChildren: (@Sendable (AXUIElement) -> Void)? = nil
     ) -> AXLogicProElements.Runtime {
         let base = fixture.builder.makeAXRuntime(appElement: fixture.app)
         let attributes = [kAXRoleAttribute, kAXIdentifierAttribute, kAXDescriptionAttribute,
@@ -97,6 +97,7 @@ struct Issue965MixerPresentationWitnessTests {
             performAction: base.performAction, childCount: base.childCount,
             actionNames: base.actionNames, actionNamesResult: base.actionNamesResult,
             childrenResult: { element in
+                beforeChildren?(element)
                 _ = childReads?.next()
                 return base.childrenResult!(element)
             },
@@ -311,6 +312,39 @@ struct Issue965MixerPresentationWitnessTests {
         if fault == "unknown_role" || fault.contains("unread_children") {
             if case .childrenUnread = result.lookup {} else { Issue.record("An unobserved child became complete absence") }
         }
+        #expect(fixture.builder.setCalls.isEmpty && fixture.builder.actionCalls.isEmpty)
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func aChangingLeafCannotTurnAnInspectorParentIntoAMixer(batched: Bool, handle: Bool) throws {
+        let fixture = Fixture(), reads = Counter(), batches = Counter()
+        let child = fixture.builder.element(966_139)
+        fixture.builder.setAttribute(fixture.layout, kAXHelpAttribute as String, "Inspector")
+        fixture.builder.setChildren(fixture.window, [fixture.layout])
+        fixture.builder.setChildren(fixture.layout, [child])
+        fixture.builder.setRole(child, (handle ? kAXHandleRole : kAXButtonRole) as String)
+        fixture.builder.setChildren(child, [])
+        let changeRole: @Sendable (AXUIElement) -> Void = { element in
+            if CFEqual(element, child), reads.next() == 1 {
+                fixture.builder.setRole(child, kAXLayoutItemRole as String)
+            }
+        }
+        let runtime: AXLogicProElements.Runtime
+        if batched {
+            runtime = batchedCensusRuntime(fixture, batches: batches, singles: Counter(), help: Counter(),
+                                           beforeChildren: changeRole)
+        } else {
+            runtime = fixture.builder.makeLogicRuntime(appElement: fixture.app, childrenResultHandler: { element in
+                changeRole(element)
+                return nil
+            }, setAttributeHandler: nil, performActionHandler: nil)
+        }
+        let result = try AXLogicProElements.mixerPopulationAreaLookup(in: fixture.window,
+            runtime: runtime, requiresCompleteAbsence: true)
+        #expect(result.binding == nil)
+        if case .found = result.lookup { Issue.record("The Inspector is not a Mixer") }
+        #expect(reads.count > 0)
+        if batched { #expect(batches.count > 0) }
         #expect(fixture.builder.setCalls.isEmpty && fixture.builder.actionCalls.isEmpty)
     }
 
