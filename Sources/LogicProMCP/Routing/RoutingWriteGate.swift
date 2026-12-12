@@ -90,7 +90,9 @@ func evaluate(
         rejections.append(.sourceNotFound)
     }
 
-    let destinations = matchingDestinations(for: request, in: graph)
+    let destinations = graph.nodes.filter {
+        $0.matchesSendDestination(number: request.destinationBusNumber, reference: request.destinationRef)
+    }
     if request.destinationBusNumber == nil && request.destinationRef == nil {
         rejections.append(.destinationNotBusDistinguished)
     } else if destinations.count != 1 {
@@ -119,20 +121,4 @@ func evaluate(
         rejections: rejections,
         writeAttempted: false
     )
-}
-
-private func matchingDestinations(
-    for request: RoutingWriteRequest,
-    in graph: RoutingGraph
-) -> [RoutingNode] {
-    graph.nodes.filter { node in
-        guard node.kind == .bus || node.kind == .aux else { return false }
-        if let busNumber = request.destinationBusNumber, node.busNumber != busNumber {
-            return false
-        }
-        if let reference = request.destinationRef, node.targetRef != reference {
-            return false
-        }
-        return true
-    }
 }

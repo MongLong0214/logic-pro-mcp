@@ -276,7 +276,7 @@ struct RoutingGraph: Codable, Equatable, Sendable {
                   routingPhysicalSendSlots.contains(send.physicalSlot),
                   nodes.first(where: { $0.id == edge.source })?.targetRef == send.sourceTrackRef,
                   let destination = nodes.first(where: { $0.id == edge.destination }),
-                  destinationMatches(send, node: destination),
+                  destination.matchesSendDestination(number: send.destinationBusNumber, reference: send.destinationRef),
                   occupiedSlots.insert(
                     SendSlot(source: send.sourceTrackRef, physicalSlot: send.physicalSlot)
                   ).inserted
@@ -293,11 +293,15 @@ private struct SendSlot: Hashable {
     let physicalSlot: Int
 }
 
-private func destinationMatches(_ send: SendEdge, node: RoutingNode) -> Bool {
-    guard send.destinationBusNumber != nil || send.destinationRef != nil else { return false }
-    if let busNumber = send.destinationBusNumber, node.busNumber != busNumber { return false }
-    if let reference = send.destinationRef, node.targetRef != reference { return false }
-    return true
+extension RoutingNode {
+    /// A send enters the logical bus before it reaches any receiver. Starting
+    /// reachability at one aux would skip the other returns on that bus.
+    func matchesSendDestination(number: Int?, reference: TargetReference?) -> Bool {
+        guard kind == .bus, number != nil || reference != nil else { return false }
+        if let number, busNumber != number { return false }
+        if let reference, targetRef != reference { return false }
+        return true
+    }
 }
 
 enum RoutingPathState: String, Sendable {
