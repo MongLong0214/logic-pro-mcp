@@ -633,7 +633,12 @@ def fixture_dir():
 def driving_logic(purpose):
     """Hold LPM_LIVE_LOCK, the lock every job that drives Logic takes, from fixture preparation to the
     end of qualification, so no other runner can open, focus or close a project in between."""
-    taken, release = script_module("observations/live_lock.py").take(f"release-pipeline {purpose}")
+    live_lock = script_module("observations/live_lock.py")
+    try:
+        live_lock.lock_path()
+    except live_lock.exclusive.LockPathUnset as unset:
+        raise Stop("failed", f"live-lock-unset: {unset}") from None
+    taken, release = live_lock.take(f"release-pipeline {purpose}")
     if not taken:
         raise Stop("failed", f"logic-busy: {release}")
     try:
@@ -681,9 +686,14 @@ def prepare_logic():
     source, directory = Path(fixture).resolve(), fixture_dir().resolve()
     try:
         record = json.loads(fixture_record().read_text(encoding="utf-8"))
+        old = Path(record["path"])
+        if not {"identity", "token"} <= record.keys():
+            raise KeyError("identity or token")
     except FileNotFoundError:
-        record = None
-    old = Path(record["path"]) if record else None
+        record = old = None
+    except (OSError, ValueError, KeyError, TypeError) as unreadable:
+        raise Stop("failed", f"fixture-record-unreadable: {fixture_record()} ({type(unreadable).__name__}); "
+                             f"nothing was closed or removed") from None
     if source == directory or source in directory.parents or (old and (source == old or old in source.parents)):
         raise Stop("failed", f"fixture-overlaps-copy: {source} and {old or directory}; nothing was touched")
     lock = os.environ.get("LPM_LOGIC_LOCK")

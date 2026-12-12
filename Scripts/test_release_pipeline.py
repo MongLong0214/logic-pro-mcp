@@ -945,6 +945,17 @@ class LogicTests(unittest.TestCase):
         self.assertIn("foreign-logic-document-open", error.detail)
         self.assertEqual(calls, [], "zero actions")
 
+    def test_an_unreadable_ownership_record_stops_with_nothing_closed_or_removed(self):
+        self.assertIsNone(self.prepare([None, COPY, COPY])[1])
+        record = self.copy.parent / "fx-release-pipeline.json"
+        for text in ("{", '{"path": "%s"}' % self.copy, "null", "[]", '{"path": 5, "identity": [], "token": ""}'):
+            with self.subTest(record=text):
+                record.write_text(text)
+                calls, error, _ = self.prepare([COPY])
+                self.assertIn("fixture-record-unreadable", error.detail)
+                self.assertEqual(calls, [], "no close, no removal, no copy")
+                self.assertTrue((self.copy / self.data).is_file())
+
     def test_a_close_logic_refuses_leaves_the_document_open_and_says_why(self):
         self.assertIsNone(self.prepare([None, COPY, COPY])[1])
         own = self.copy
@@ -1079,6 +1090,14 @@ class FixtureOwnershipTests(unittest.TestCase):
                 self.assertIn("foreign-logic-document-open", detail)
                 self.assertEqual(self.calls[seen["mark"]:], [], "no close, no removal, no copy, no focus")
                 self.assertEqual((seen["copy"] / "unsaved.txt").read_text(), "somebody's work")
+
+    def test_an_unset_live_lock_is_named_before_logic_is_touched(self):
+        with mock.patch.dict(os.environ):
+            del os.environ["LPM_LIVE_LOCK"]
+            status, detail = self.qualify()
+        self.assertEqual(status, "failed")
+        self.assertIn("live-lock-unset: LPM_LIVE_LOCK is not set", detail)
+        self.assertEqual(self.calls, [])
 
     def test_a_held_qualification_resumes_in_a_fresh_process(self):
         status, detail = self.qualify(cp(3, "", "HELD: review open"))

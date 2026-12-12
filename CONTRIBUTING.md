@@ -260,14 +260,16 @@ non-zero on `failed` (1) and `held` (3).
   frontmost or a GitHub 5xx, never for a test failure (a failed test wins over any retryable cause). A
   finished run is rerun with `--failed` only, and an exact CI run that already succeeded is reused. If the PR
   head or `main` moves while native runs, qualification restarts (at most twice). Preparation and
-  qualification hold the live lock; if another job holds it the stage stops with `logic-busy`. Each preparation
+  qualification hold the live lock; if another job holds it the stage stops with `logic-busy`, and if
+  `LPM_LIVE_LOCK` is unset with `live-lock-unset`. Each preparation
   copies the fixture into a new directory, `$LPM_FIXTURE_DIR/fx-release-pipeline-<random>.logicx`, and records
   its device, inode and a token written inside it in `$LPM_FIXTURE_DIR/fx-release-pipeline.json`. The runner
   closes (by AppleScript document reference, `saving no`) or removes only the directory that record proves, so a
   held release resumes with its copy still open. Anything else, a replacement at the same path included, stops
   preparation with `foreign-logic-document-open` and nothing is closed or removed. Before each focus attempt the
   copy must still be the front document (`fixture-not-front-document`) and the recorded directory
-  (`fixture-copy-changed`); a refused close stops with `logic-close-unsupported`.
+  (`fixture-copy-changed`); a refused close stops with `logic-close-unsupported`, and an unreadable record with
+  `fixture-record-unreadable`, again with nothing closed or removed.
 - **Hold.** To stop the release before any tag exists (for example while a review is open), write the
   reason on one line in `.release-hold` at the repo root, or set `RELEASE_HOLD=<reason>` in CI. The file is
   deliberately untracked (it is git-ignored and local to the release host); `RELEASE_HOLD` is the CI form.
