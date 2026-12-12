@@ -1278,13 +1278,26 @@ enum StockPluginCatalog {
         }
     }
 
-    // Tape Delay names: logic-canon://madsp/Tape%20Delay/-/8#name (Note),
-    // logic-canon://madsp/Tape%20Delay/-/4#name (Feedback), logic-canon://madsp/Tape%20Delay/-/6#name
-    // (Low Cut), logic-canon://madsp/Tape%20Delay/-/5#name (High Cut),
-    // logic-canon://madsp/Tape%20Delay/-/11#name (Flutter Rate),
-    // logic-canon://madsp/Tape%20Delay/-/12#name (Flutter Intensity),
-    // logic-canon://madsp/Tape%20Delay/-/20#name (Dry), logic-canon://madsp/Tape%20Delay/-/21#name (Wet).
-    // Delay Time (logic-canon://madsp/Tape%20Delay/-/23#name) is a single slider and is not read here.
+    // Tape Delay row names, cited from Logic's plug-in data:
+    // logic-canon://madsp/Tape%20Delay/-/8#name
+    //   value: Note
+    // logic-canon://madsp/Tape%20Delay/-/4#name
+    //   value: Feedback
+    // logic-canon://madsp/Tape%20Delay/-/6#name
+    //   value: Low Cut
+    // logic-canon://madsp/Tape%20Delay/-/5#name
+    //   value: High Cut
+    // logic-canon://madsp/Tape%20Delay/-/11#name
+    //   value: Flutter Rate
+    // logic-canon://madsp/Tape%20Delay/-/12#name
+    //   value: Flutter Intensity
+    // logic-canon://madsp/Tape%20Delay/-/20#name
+    //   value: Dry
+    // logic-canon://madsp/Tape%20Delay/-/21#name
+    //   value: Wet
+    // Delay Time is a single slider and is not read here:
+    // logic-canon://madsp/Tape%20Delay/-/23#name
+    //   value: Delay Time
     private static let tapeDelayParameters = controlsViewReads([
         ("note", "Note", "Note:", "AXPopUpButton"),
         ("feedback", "Feedback", "Feedback:", "AXSlider"),
@@ -1296,8 +1309,13 @@ enum StockPluginCatalog {
         ("wet", "Wet", "Wet:", "AXSlider"),
     ], evidence: "Tape Delay Controls view: Note popup 1/4; slider rows carry a display slider, a raw slider and an indicator")
 
-    // Overdrive names: logic-canon://madsp/Overdrive/-/1#name (Drive),
-    // logic-canon://madsp/Overdrive/-/2#name (Tone), logic-canon://madsp/Overdrive/-/3#name (Output).
+    // Overdrive row names:
+    // logic-canon://madsp/Overdrive/-/1#name
+    //   value: Drive
+    // logic-canon://madsp/Overdrive/-/2#name
+    //   value: Tone
+    // logic-canon://madsp/Overdrive/-/3#name
+    //   value: Output
     private static let overdriveParameters = controlsViewReads([
         ("drive", "Drive", "Drive:", "AXSlider"),
         ("tone", "Tone", "Tone:", "AXSlider"),
