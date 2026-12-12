@@ -46,6 +46,20 @@ def clean_analysis(response):
     return result
 
 
+def checkpoint_for(path):
+    checkpoint = path.with_suffix(".checkpoint")
+    require(not checkpoint.is_symlink(), "invalid_ledger")
+    if not checkpoint.exists():
+        return None
+    try:
+        guard = json.loads(checkpoint.read_bytes())
+    except ValueError:
+        raise Unavailable("invalid_ledger") from None
+    require(isinstance(guard, dict) and guard.get("target") == path.name
+            and guard.get("digest"), "invalid_ledger")
+    return guard
+
+
 class Provider:
     def __init__(self, root, call, open_download, *, now=time.time, sleep=time.sleep):
         self.root = Path(root)
@@ -64,19 +78,12 @@ class Provider:
             require(not path.is_symlink(), "artifact_changed")
             guarded = operation in {"stems", "audio_download", "audio_midi", "binding", "studio", "intent", "selection"}
             checkpoint = path.with_suffix(".checkpoint")
-            guard = {}
+            guard = checkpoint_for(path) if guarded else None
+            require(not guarded or not path.exists() or guard, "invalid_ledger")
             try:
-                if guarded and checkpoint.exists():
-                    require(not checkpoint.is_symlink(), "invalid_ledger")
-                    guard = json.loads(checkpoint.read_bytes())
-                    require(isinstance(guard, dict) and guard.get("target") == path.name
-                            and guard.get("digest"), "invalid_ledger")
-                try:
-                    state = json.loads(path.read_bytes()) if path.exists() else {}
-                except ValueError:
-                    state = None
+                state = json.loads(path.read_bytes()) if path.exists() else {}
             except ValueError:
-                raise Unavailable("invalid_ledger") from None
+                state = None
             if guard and identity(state) != guard["digest"]:
                 # Only a saved group can be recovered independently. This path
                 # permits read-only retrieval and never a creation or click.
@@ -153,21 +160,36 @@ class Provider:
         # audio_retrieve can call a real separated stem "generate". A generic
         # clip ID alone is insufficient authority to spend on separation.
         history = []
-        for path in self.root.glob("stems-*.json"):
+        paths = {item.with_suffix(".json") for suffix in ("json", "checkpoint")
+                 for item in self.root.glob("stems-*." + suffix)}
+        for path in sorted(paths):
+            marker = checkpoint_for(path)
+            require(marker, "invalid_ledger")
             try:
-                state = json.loads(path.read_bytes())
+                state = json.loads(path.read_bytes()) if path.is_file() and not path.is_symlink() else None
             except ValueError:
-                raise Unavailable("invalid_ledger") from None
-            require(isinstance(state, dict), "invalid_ledger")
-            if state.get("status") not in ("complete", "partial"):
+                state = None
+            if identity(state) != marker["digest"]:
+                # A corrupt group cannot establish either membership or mix
+                # eligibility. Only its original source may proceed to lookup.
+                lookup = marker.get("lookup")
+                require(isinstance(lookup, dict) and lookup.get("source") == clip_id
+                        and lookup.get("group") and lookup.get("mode") in PARTS
+                        and path.stem == "stems-" + identity(dict(id=clip_id, mode=lookup["mode"])),
+                        "invalid_ledger")
                 continue
+            require(isinstance(state, dict) and state, "invalid_ledger")
             key = dict(id=state.get("source"), mode=state.get("mode"))
             require(path.stem == "stems-" + identity(key), "invalid_ledger")
             with self.transaction("stems", key) as (verified, _):
-                if verified.get("entries"):
-                    require(all(item["source"] == key["id"] and item["mode"] == key["mode"]
-                                and item["group"] == verified["group"] for item in verified["entries"]),
-                            "invalid_ledger")
+                entries = verified.get("entries")
+                if verified.get("status") not in ("complete", "partial"):
+                    require(entries is None, "invalid_ledger")
+                    continue
+                require(isinstance(entries, list) and all(
+                    item["source"] == key["id"] and item["mode"] == key["mode"]
+                    and item["group"] == verified["group"] for item in entries), "invalid_ledger")
+                if entries:
                     history.append(verified)
         member = any(e["id"] == clip_id for group in history for e in group["entries"])
         known_mix = any(group["source"] == clip_id for group in history)

@@ -507,6 +507,28 @@ class Capture(unittest.TestCase):
                 self.assertEqual(result["status"], "unavailable")
                 self.assertEqual([a["mode"] for n,a in self.calls if n == "audio_stems_create"], ["twelve"])
 
+    def test_damaged_history_cannot_erase_a_member(self):
+        child, = self.stem_ledger(self.asset(waveform()), ["child"])
+        self.behavior["audio_retrieve"] = lambda a: dict(id=a["id"], status="complete",
+                                                         metadata=dict(model="test", duration=1))
+        self.behavior["audio_stems_create"] = lambda a: {"status": "failed"}
+        raw = next(self.root.glob("stems-*.json"))
+        clean = json.loads(raw.read_bytes())
+        self.assertTrue(self.provider.clip(child["id"])["stem"])
+        for case in ("erased", "changed", "deleted"):
+            with self.subTest(case=case):
+                if case == "deleted":
+                    raw.unlink()
+                else:
+                    state = dict(clean, status="unknown")
+                    if case == "erased":
+                        state.pop("status")
+                    raw.write_text(json.dumps(state))
+                with self.assertRaisesRegex(Unavailable, "invalid_ledger|split_unavailable"):
+                    clip = self.provider.clip(child["id"])
+                    self.provider.split(clip, child["media"]["sha256"], "two")
+        self.assertFalse(any(name == "audio_stems_create" for name, _ in self.calls))
+
     def test_studio_rendered_midi_voice_cut_silence_and_cache(self):
         self.source["instruments"] = {"lane-0": {"instrument": "keys", "harmonics": [1, .1]}}
         result = suno_capture(self.provider, "job", **self.source)
