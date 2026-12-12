@@ -1741,8 +1741,8 @@ struct Issue971ApprovedMixerSagaTests {
         }
     }
 
-    private func observedSortInput(_ fixture: Fixture) async throws -> (snapshot: String, project: String, order: [String]) {
-        let names = ["Piano", "Bass"]
+    private func observedSortInput(_ fixture: Fixture, names: [String] = ["Piano", "Bass"],
+                                   stackExpanded: Bool? = nil) async throws -> (snapshot: String, project: String, order: [String]) {
         let headers = names.enumerated().map { index, name in
             let header = fixture.view.builder.element(971_100 + index)
             fixture.view.builder.setRole(header, kAXLayoutItemRole as String)
@@ -1750,6 +1750,13 @@ struct Issue971ApprovedMixerSagaTests {
             fixture.view.builder.setAttribute(header, kAXSelectedAttribute as String, false)
             fixture.view.builder.setChildren(header, [])
             return header
+        }
+        if let stackExpanded {
+            let disclosure = fixture.view.builder.element(971_150)
+            fixture.view.builder.setRole(disclosure, kAXDisclosureTriangleRole as String)
+            fixture.view.builder.setAttribute(disclosure, kAXValueAttribute as String, stackExpanded ? 1 : 0)
+            fixture.view.builder.setChildren(disclosure, [])
+            fixture.view.builder.setChildren(headers[0], [disclosure])
         }
         fixture.view.builder.setChildren(fixture.view.rail, headers)
         let report = try await fixture.call("inspect_session", params: ["domains": .array([.string("tracks"), .string("strips")])])
@@ -1801,6 +1808,46 @@ struct Issue971ApprovedMixerSagaTests {
                     "policy": sortPolicy(project: input.project, presentation: .object(presentation))])
                 #expect(result["state"] as? String == "C")
                 #expect(result["plan_id"] == nil)
+                #expect(fixture.view.events.isEmpty)
+                #expect(!fixture.view.showing)
+            }
+        }
+    }
+
+    @Test(arguments: ["expanded", "collapsed", "duplicates", "flat"])
+    func sortPreviewExplainsUnsupportedLayoutsWithoutApplyingOnlyTheView(layout: String) async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(true) {
+            try await FeatureFlags.withAdr004MutationSagaForTests(true) {
+                let fixture = try Fixture(showing: false)
+                await fixture.router.register(fixture.view.channel())
+                let stacked = layout == "expanded" || layout == "collapsed"
+                let names = layout == "duplicates" ? ["Bass", "Bass"] : ["Piano", "Bass"]
+                let input = try await observedSortInput(fixture, names: names,
+                    stackExpanded: stacked ? layout == "expanded" : nil)
+                let plan = try await fixture.call("plan_session_repair", params: ["snapshot_id": .string(input.snapshot),
+                    "policy": sortPolicy(project: input.project, presentation: .object([
+                        "mixer_visible": .bool(true), "sort": .object(["criterion": .string("track_name"),
+                            "expected_order": .array(input.order.reversed().map(Value.string)),
+                            "inverse_criterion": .string("creation_date")])]))])
+                let steps = try #require(plan["steps"] as? [[String: Any]])
+                try #require(steps.compactMap { $0["kind"] as? String } == ["track_sort", "mixer_visibility"])
+                let blocked = try #require(steps[0]["blocked_reasons"] as? [String])
+                if stacked {
+                    #expect(blocked.contains("sort_requires_flat_tracks"))
+                } else {
+                    #expect(!blocked.contains("sort_requires_flat_tracks"))
+                }
+                if layout == "duplicates" {
+                    #expect(blocked.contains("sort_requires_unique_names"))
+                } else {
+                    #expect(!blocked.contains("sort_requires_unique_names"))
+                }
+                #expect(blocked.contains("track_population_incomplete"))
+                #expect(steps[1]["dependencies"] as? [String] == ["track_sort"])
+                let key = "unsupported-layout-\(layout)"
+                let result = try await fixture.call("apply_session_repair", params: fixture.applyParameters(plan, key: key))
+                #expect(result["state"] as? String == "C")
+                #expect(await fixture.journal.record(for: key) == nil)
                 #expect(fixture.view.events.isEmpty)
                 #expect(!fixture.view.showing)
             }
