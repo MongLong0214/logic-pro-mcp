@@ -537,6 +537,150 @@ import Testing
         #expect(counter.selectedIndices == [32, 64, 0, 32, 0])
     }
 
+    private static func arrangeFixture() throws -> Fixture {
+        let fixture = fixture()
+        let b = fixture.builder
+        let window = try #require(AXLogicProElements.mainWindow(runtime: b.makeLogicRuntime(appElement: fixture.app)))
+        b.setFrame(window, x: 0, y: 0, width: 1200, height: 400)
+        b.setAttribute(window, kAXDocumentAttribute as String, "file:///Fixture.logicx")
+        b.setAttribute(fixture.eventTab, kAXValueAttribute as String, 1)
+        func node(_ id: Int, _ role: String, _ description: String = "") -> AXUIElement {
+            let element = b.element(id)
+            b.setNamedContainer(element, role: role, description: description, x: 10, y: 100, width: 80, height: 40)
+            return element
+        }
+        let rail = node(5000, kAXGroupRole, "Track Headers")
+        let header = node(5001, kAXLayoutItemRole, "Piano")
+        let content = node(5002, kAXGroupRole, "Tracks contents")
+        let area = node(5003, kAXLayoutAreaRole, "Piano")
+        let item = node(5004, kAXLayoutItemRole, "Region 1")
+        b.setAttribute(content, kAXWindowAttribute as String, window)
+        b.setAttribute(item, kAXHelpAttribute as String, "Region starts at 1 bars and ends at 2 bars, MIDI region.")
+        b.setAttribute(item, kAXSelectedAttribute as String, true)
+        b.setAttribute(area, kAXSelectedChildrenAttribute as String, [item])
+        b.setChildren(content, [area])
+        b.setChildren(area, [item])
+        b.setChildren(rail, [header])
+        let scroll = node(5005, kAXScrollAreaRole)
+        let headerSplit = node(5006, kAXSplitGroupRole)
+        let split = node(5007, kAXSplitGroupRole)
+        let sibling = node(5008, kAXSplitGroupRole)
+        let legend = node(5009, kAXGroupRole)
+        let show = node(5010, kAXCheckBoxRole, "Show/Hide Hidden Tracks")
+        b.setAttribute(show, kAXWindowAttribute as String, window)
+        b.setAttribute(show, kAXValueAttribute as String, 1)
+        b.setChildren(scroll, [rail])
+        b.setChildren(headerSplit, [scroll])
+        b.setChildren(split, [headerSplit, sibling])
+        b.setChildren(sibling, [legend])
+        b.setChildren(legend, [show])
+        b.setChildren(window, [split, content] + b.makeAXRuntime().children(window))
+        return fixture
+    }
+
+    @Test func productionReaderIssuesOnlyObservationScopedReferences() throws {
+        let fixture = try Self.arrangeFixture()
+        let runtime = fixture.builder.makeLogicRuntime(appElement: fixture.app)
+        func read() throws -> [String: Any] {
+            let result = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+            return try #require(sharedJSONObject(SelectedRegionEventListReader.responseJSON(result)))
+        }
+        let first = try read()
+        let second = try read()
+        let token = try #require(first["region_ref"] as? String)
+        #expect(token != second["region_ref"] as? String)
+        #expect(first["region_ref_scope"] as? String == "observation_only")
+        #expect(try #require(first["event_list_owner_proven"] as? Bool))
+        #expect(!(try #require(first["canonical_notes_complete"] as? Bool)))
+        #expect(!(try #require(first["verified"] as? Bool)))
+        #expect(first["state"] as? String == "B")
+        #expect((first["raw_rows"] as? [Any])?.count == 2)
+        fixture.builder.setAttribute(fixture.builder.element(5010), kAXValueAttribute as String, 0)
+        let partial = try read()
+        #expect(partial["region_ref"] == nil)
+        #expect(!(try #require(partial["event_list_owner_proven"] as? Bool)))
+        #expect(fixture.builder.setCalls.isEmpty)
+    }
+
+    @Test func productionReaderRejectsForeignOrAmbiguousOwnerBeforeSelectionWrite() throws {
+        for fault in ["header", "aggregate", "path", "duplicate", "notMIDI"] {
+            let fixture = try Self.arrangeFixture()
+            let b = fixture.builder
+            let item = b.element(5004)
+            let area = b.element(5003)
+            switch fault {
+            case "header": b.setAttribute(b.element(5001), kAXDescriptionAttribute as String, "Other")
+            case "aggregate": b.setAttribute(area, kAXSelectedChildrenAttribute as String, [item, item])
+            case "path": b.setAttribute(item, kAXDescriptionAttribute as String, "Other")
+            case "duplicate": b.setChildren(area, [item, item])
+            default:
+                b.setAttribute(item, kAXHelpAttribute as String, "Region starts at 1 bars and ends at 2 bars, Audio region.")
+                b.setAttribute(item, kAXDescriptionAttribute as String, "MIDI")
+            }
+            let runtime = b.makeLogicRuntime(appElement: fixture.app)
+            #expect(throws: (any Error).self) {
+                _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+            }
+            #expect(b.setCalls.isEmpty)
+        }
+    }
+
+    @Test func identicalSelectionAndRowsCannotSurviveDocumentReplacement() throws {
+        let fixture = try Self.arrangeFixture()
+        let builder = fixture.builder
+        let counter = SelectionCounter()
+        let runtime = builder.makeLogicRuntime(
+            appElement: fixture.app,
+            attributeValueHandler: { element, attribute in
+                if element == fixture.rowFields[0].number, attribute == kAXValueAttribute as String {
+                    counter.writes += 1
+                }
+                if counter.writes > 0, attribute == kAXDocumentAttribute as String {
+                    return .some("file:///SecondFixture.logicx" as NSString)
+                }
+                return nil
+            },
+            setAttributeHandler: { _, _, _ in true },
+            performActionHandler: { _, _ in true }
+        )
+        #expect(throws: (any Error).self) {
+            _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        }
+        #expect(counter.writes > 0)
+        #expect(builder.setCalls.isEmpty)
+    }
+
+    @Test func identicalRowsCannotHideEventListContextDrift() throws {
+        for changedAttribute in ["Region Path", "Number of Items", "AXRows"] {
+            let fixture = Self.fixture()
+            let builder = fixture.builder
+            builder.setAttribute(fixture.eventTab, kAXValueAttribute as String, 1)
+            let counter = SelectionCounter()
+            let runtime = builder.makeLogicRuntime(
+                appElement: fixture.app,
+                attributeValueHandler: { element, attribute in
+                    if element == fixture.rowFields[0].number, attribute == kAXValueAttribute as String {
+                        counter.writes += 1
+                    }
+                    guard counter.writes > 0 else { return nil }
+                    if changedAttribute == "AXRows", element == fixture.table, attribute == "AXRows" {
+                        return .some(Array(fixture.rows.reversed()) as NSArray)
+                    }
+                    if attribute == kAXValueAttribute as String,
+                       builder.attributeValue(element, kAXHelpAttribute as String) as? String == changedAttribute {
+                        return .some("changed" as NSString)
+                    }
+                    return nil
+                },
+                setAttributeHandler: { _, _, _ in true },
+                performActionHandler: { _, _ in true }
+            )
+            let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+            #expect(throws: (any Error).self) { try attempt.result.get() }
+            #expect(!attempt.rowSelectionWriteAttempted)
+        }
+    }
+
     @Test func publicPartialObserverDoesNotWriteWhenEveryRowIsAlreadyMaterialized() throws {
         let fixture = Self.fixture(rowCount: 3)
         let counter = SelectionCounter()

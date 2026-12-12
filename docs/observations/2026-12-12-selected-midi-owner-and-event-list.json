@@ -1,0 +1,71 @@
+{
+  "schema": 3,
+  "id": "2026-12-12-selected-midi-owner-and-event-list",
+  "date": "2026-12-12",
+  "issues": [
+    302
+  ],
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "ko-KR",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "surface": "editor.event_list",
+  "verdict": "partial",
+  "supersedes": null,
+  "evidence": [],
+  "subject": "Selected MIDI region, track header and Event List ownership",
+  "question": "Does the selected track header identify the owner of the selected MIDI region?",
+  "reverify": {
+    "kind": "manual",
+    "command": "Open an unsaved working copy of a saved four-track project with one MIDI region on the last track. Select the third track and keep the region selected. Open the note-level Event List. Read the header selections, the region parent and selected children of every content area, then the Event List region path and rows. Show hidden tracks, reselect that region if needed and repeat. Restore the view and discard the copy.",
+    "expected": "The selected header can differ from the region owner. The region parent and the area reporting the selected child agree on the owner. The note-level path equals the region name."
+  },
+  "depends": [
+    "Sources/LogicProMCP/MIDIReadback/RegionIdentityRegistry.swift",
+    "Sources/LogicProMCP/MIDIReadback/EventListReadbackCollector.swift"
+  ],
+  "method": "Walked the Arrange accessibility tree on disposable copies of a saved project. Compared the selected track header with the parent of the selected layout item, the per-area selection and the visible note table. Recorded track numbers in display order and omitted names.",
+  "observations": [
+    {
+      "view": "Initial selection",
+      "selected_header": 3,
+      "region_parent_track": 4,
+      "track_count": 4,
+      "selected_children_by_area": [
+        0,
+        0,
+        0,
+        1,
+        0
+      ],
+      "unlabelled_empty_areas": 1,
+      "event_list_path_matches_region": true,
+      "event_count": 4
+    },
+    {
+      "view": "Showing hidden tracks",
+      "selection_cleared_on_toggle": true,
+      "restored_region_selected": true,
+      "selected_children_by_area": [
+        0,
+        0,
+        0,
+        1,
+        0
+      ],
+      "event_list_path_matches_region": true,
+      "event_count": 4
+    }
+  ],
+  "conclusion": "The selected header differed from the region owner. The parent of the selected region and the track area reporting that selection agreed. Showing hidden tracks could clear the selection.",
+  "limits": [
+    "One visible, uniquely named MIDI region. The path alone cannot disambiguate repeated names.",
+    "This does not establish absolute tick origin, complete traversal, cross-request identity or editing authority."
+  ],
+  "canon_not_applicable": {
+    "reason": "Parent relationships, simultaneous selection state and the effect of changing track visibility are runtime observations."
+  }
+}

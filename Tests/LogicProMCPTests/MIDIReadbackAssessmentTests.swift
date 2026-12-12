@@ -182,6 +182,14 @@ import Testing
         #expect(snap.noteCompleteness.partialReason == .unboundIdentity)
     }
 
+    @Test func resolvedIdentityCannotSupplyAnAssumedTickOrigin() {
+        let identity = ResolvedRegionIdentity(name: "R1", ordinal: 0, startTick: nil)
+        let proof = RegionIdentityRegistrySeam.mint(boundRegion: Self.region, identity: identity)
+        let snap = assessReadback(Self.evidence(resolved: proof, observed: .proven(identity)))
+        #expect(!snap.complete)
+        #expect(snap.noteCompleteness.partialReason == .timingUnproven)
+    }
+
     @Test func mismatchedObservedIdentityRejected() {
         let snap = assessReadback(Self.evidence(
             observed: .proven(ResolvedRegionIdentity(name: "DIFFERENT", ordinal: 0, startTick: 0))

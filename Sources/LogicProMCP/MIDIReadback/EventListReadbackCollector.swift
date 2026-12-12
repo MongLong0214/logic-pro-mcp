@@ -9,13 +9,7 @@ import Foundation
 enum EventListReadbackCollector {
     /// What `readRow` sees on the live Event List, with no identity and no assessment (#616).
     ///
-    /// `collect` requires a `RegistryResolvedIdentityProof`, and the only mint for one is compiled
-    /// solely under `FAULT_TEST_SEAM` — a debug condition. So the RELEASE binary contains
-    /// this collector and cannot construct the argument it needs, which is why a live run driving the
-    /// shipped artifact could never reach the code under test and every live check about it scored
-    /// zero mutations.
-    ///
-    /// This entry exists to close exactly that gap and nothing else:
+    /// The strict probe has no selected-region reference and must never acquire one.
     ///
     ///   * it takes no identity, so it is constructible in release;
     ///   * it does NOT call `assessReadback`, so `EventListMIDINoteReadbackProvider` remains the sole
@@ -110,7 +104,8 @@ enum EventListReadbackCollector {
     /// exact baseline is required before the first write and is restored and read back on every
     /// exit after that baseline is known.
     static func observeHarvestedNoteTable(
-        runtime: AXLogicProElements.Runtime = .production
+        runtime: AXLogicProElements.Runtime = .production,
+        target: SelectedMIDIRegion? = nil
     ) -> PartialProbeAttempt {
         func refusal(_ error: Error) -> PartialProbeAttempt {
             PartialProbeAttempt(
@@ -163,55 +158,65 @@ enum EventListReadbackCollector {
             )
         }
 
+        let pane = paneAndTable.pane
+        let table = paneAndTable.table
+        let baseline: HarvestContext
+        do {
+            baseline = try harvestContext(pane: pane, table: table, runtime: runtime.ax)
+        } catch {
+            return refusal(error)
+        }
+
+        if let target, !target.matches(window: mainWindow, path: baseline.path, runtime: runtime.ax) {
+            return refusal(EventListProbeRefusal.contextChanged)
+        }
+
+        // The table can be reused for a different region, even one with identical notes.
+        // Never materialize or restore a row on a pane whose original context has been lost.
+        func stillCurrent() -> Bool {
+            guard let window = AXLogicProElements.mainWindow(runtime: runtime),
+                  CFEqual(window, mainWindow),
+                  let tab = try? findEventTab(in: window, runtime: runtime.ax),
+                  CFEqual(tab, eventTab),
+                  (try? checkedState(of: tab, runtime: runtime.ax)) == true,
+                  let current = try? findEventPaneAndTable(for: tab, in: window, runtime: runtime.ax),
+                  CFEqual(current.pane, pane), CFEqual(current.table, table),
+                  let fresh = try? harvestContext(pane: pane, table: table, runtime: runtime.ax)
+            else { return false }
+            if let target, !target.matches(window: window, path: fresh.path, runtime: runtime.ax) { return false }
+            return fresh.path.utf8.elementsEqual(baseline.path.utf8) && fresh.count == baseline.count
+                && fresh.titles == baseline.titles && fresh.filters == baseline.filters
+                && rowSelectionsMatch(fresh.rows, baseline.rows)
+        }
+
         var telemetry = RowSelectionTelemetry()
         let result = Result<ProbeObservation, Error> {
-            let rawItemCountText = try readStaticText(
-                label: AXLocalePolicy.eventListItemCountHelp,
-                in: paneAndTable.pane,
-                runtime: runtime.ax
-            )
-            let rawRegionPath = try readStaticText(
-                label: AXLocalePolicy.eventListRegionPathHelp,
-                in: paneAndTable.pane,
-                runtime: runtime.ax
-            )
-            guard !rawRegionPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                throw EventListReadbackCollectorError.regionPathMissing
-            }
-
-            let headers = try readHeaders(of: paneAndTable.table, runtime: runtime.ax)
-            let rowElements: [AXUIElement] = AXHelpers.getAttribute(
-                paneAndTable.table,
-                "AXRows",
-                runtime: runtime.ax
-            ) ?? []
-            let firstRowCellChildren = rowElements.first.map {
-                cellChildCounts(of: $0, headers: headers, runtime: runtime.ax)
+            let firstRowCellChildren = baseline.rows.first.map {
+                cellChildCounts(of: $0, headers: baseline.headers, runtime: runtime.ax)
             } ?? [:]
             let harvest = try harvestRows(
-                from: paneAndTable.table,
-                headers: headers,
-                runtime: runtime.ax,
-                telemetry: &telemetry
+                from: table, headers: baseline.headers, runtime: runtime.ax,
+                telemetry: &telemetry, rows: baseline.rows, stillCurrent: stillCurrent
             )
-            let rows = harvest.orderedRowKeys.compactMap { harvest.passA[$0] }
-            let verificationRows = harvest.orderedRowKeys.compactMap { harvest.passB[$0] }
-
             return ProbeObservation(
-                liveHeaderTitles: sortButtonTitles(of: paneAndTable.table, runtime: runtime.ax),
-                rows: rows,
-                verificationRows: verificationRows,
+                liveHeaderTitles: baseline.titles,
+                rows: harvest.orderedRowKeys.compactMap { harvest.passA[$0] },
+                verificationRows: harvest.orderedRowKeys.compactMap { harvest.passB[$0] },
                 firstRowCellChildren: firstRowCellChildren,
-                rawItemCountText: rawItemCountText,
-                rawRegionPath: rawRegionPath
+                rawItemCountText: baseline.count,
+                rawRegionPath: baseline.path
             )
         }
 
+        guard stillCurrent() else {
+            return PartialProbeAttempt(
+                result: .failure(EventListProbeRefusal.contextChanged),
+                rowSelectionWriteAttempted: telemetry.writeAttempted,
+                rowSelectionRestored: false
+            )
+        }
         let restored = restoreRowSelection(
-            originalRows,
-            table: paneAndTable.table,
-            runtime: runtime.ax,
-            telemetry: &telemetry
+            originalRows, table: table, runtime: runtime.ax, telemetry: &telemetry
         )
         guard restored else {
             let primary: EventListReadbackCollectorError?
@@ -228,11 +233,43 @@ enum EventListReadbackCollector {
                 rowSelectionRestored: false
             )
         }
+        let preserved = !telemetry.writeAttempted || stillCurrent()
         return PartialProbeAttempt(
-            result: result,
+            result: preserved ? result : .failure(EventListProbeRefusal.contextChanged),
             rowSelectionWriteAttempted: telemetry.writeAttempted,
-            rowSelectionRestored: true
+            rowSelectionRestored: preserved
         )
+    }
+
+    private struct HarvestContext {
+        let path: String
+        let count: String
+        let titles: [String]
+        let headers: HeaderBinding
+        let filters: [Bool]
+        let rows: [AXUIElement]
+    }
+
+    private static func harvestContext(
+        pane: AXUIElement, table: AXUIElement, runtime: AXHelpers.Runtime
+    ) throws -> HarvestContext {
+        let path = try readStaticText(label: AXLocalePolicy.eventListRegionPathHelp, in: pane, runtime: runtime)
+        guard !path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw EventListReadbackCollectorError.regionPathMissing
+        }
+        let count = try readStaticText(label: AXLocalePolicy.eventListItemCountHelp, in: pane, runtime: runtime)
+        let headers = try readHeaders(of: table, runtime: runtime)
+        let titles = sortButtonTitles(of: table, runtime: runtime)
+        guard titlesMatch(titles, expectedHeaderColumns) else {
+            throw EventListReadbackCollectorError.headerSortButtonsUnavailable
+        }
+        // readFilters returns the semantic controls in a fixed order, independent of tree order.
+        let filters = try readFilters(in: pane, runtime: runtime)
+        guard let rows: [AXUIElement] = AXHelpers.getAttribute(table, "AXRows", runtime: runtime) else {
+            throw EventListReadbackCollectorError.rowsUnavailable
+        }
+        return HarvestContext(path: path, count: count, titles: titles, headers: headers,
+                              filters: filters.checkboxes.map(\.checked), rows: rows)
     }
 
     /// What a SINGLE read can see, row by row, without failing on the first row it cannot read.
@@ -972,9 +1009,11 @@ enum EventListReadbackCollector {
         from table: AXUIElement,
         headers: HeaderBinding,
         runtime: AXHelpers.Runtime,
-        telemetry: inout RowSelectionTelemetry
+        telemetry: inout RowSelectionTelemetry,
+        rows baseline: [AXUIElement]? = nil,
+        stillCurrent: () -> Bool = { true }
     ) throws -> RowHarvest {
-        guard let rows: [AXUIElement] = AXHelpers.getAttribute(table, "AXRows", runtime: runtime) else {
+        guard let rows: [AXUIElement] = baseline ?? AXHelpers.getAttribute(table, "AXRows", runtime: runtime) else {
             throw EventListReadbackCollectorError.rowsUnavailable
         }
         let passA = try harvestVirtualWindowPass(
@@ -982,14 +1021,15 @@ enum EventListReadbackCollector {
             table: table,
             headers: headers,
             runtime: runtime,
-            telemetry: &telemetry
+            telemetry: &telemetry, stillCurrent: stillCurrent
         )
+        guard stillCurrent() else { throw EventListProbeRefusal.contextChanged }
         let passB = try harvestVirtualWindowPass(
             rows: rows,
             table: table,
             headers: headers,
             runtime: runtime,
-            telemetry: &telemetry
+            telemetry: &telemetry, stillCurrent: stillCurrent
         )
         return try stitchVirtualWindows([passA, passB])
     }
@@ -999,7 +1039,8 @@ enum EventListReadbackCollector {
         table: AXUIElement,
         headers: HeaderBinding,
         runtime: AXHelpers.Runtime,
-        telemetry: inout RowSelectionTelemetry
+        telemetry: inout RowSelectionTelemetry,
+        stillCurrent: () -> Bool
     ) throws -> [VirtualWindowObservation] {
         var windows: [VirtualWindowObservation] = []
         var observedKeys: Set<RowKey> = []
@@ -1027,6 +1068,7 @@ enum EventListReadbackCollector {
                     passes: selections
                 )
             }
+            guard stillCurrent() else { throw EventListProbeRefusal.contextChanged }
             guard rowSelectionForwardWritePermitted() else {
                 throw EventListReadbackCollectorError.rowSelectionFailed(index: nextIndex)
             }
@@ -1365,9 +1407,12 @@ enum EventListReadbackCollector {
 /// this way — a case there would be an absence dressed as a possibility.
 enum EventListProbeRefusal: Error, Equatable, Sendable, CustomStringConvertible {
     case eventTabNotSelected
+    case contextChanged
 
     var description: String {
         switch self {
+        case .contextChanged:
+            return "Event List context changed during collection."
         case .eventTabNotSelected:
             return "Event List tab is not selected. This read-only probe terminated without changing the Event List; no observation was produced."
         }

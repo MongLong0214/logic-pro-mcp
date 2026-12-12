@@ -408,7 +408,7 @@ extension AccessibilityChannel {
     static func selectedRegionObservation(
         runtime: AXLogicProElements.Runtime = .production
     ) -> SelectedRegionEventListReader.SelectionObservation? {
-        guard case .success(let result) = enumerateRegionItems(runtime: runtime) else {
+        guard case .success(let result) = enumerateRegionItems(runtime: runtime, requiringCompleteTraversal: true) else {
             return nil
         }
         return selectedRegionObservation(from: result, runtime: runtime.ax)
@@ -424,7 +424,7 @@ extension AccessibilityChannel {
                 entry.item, kAXSelectedAttribute, runtime: runtime
             )
             switch read {
-            case .success(.some(let flag)) where flag.boolValue:
+            case .success(.some(let flag)) where flag == 1:
                 selected.append(.init(
                     name: entry.info.name,
                     trackIndex: entry.info.trackIndex,
@@ -432,15 +432,13 @@ extension AccessibilityChannel {
                     endBar: entry.info.endBar,
                     kind: entry.info.kind
                 ))
-            case .success:
+            case .success(.some(let flag)) where flag == 0:
                 continue
-            case .failure(let error) where error.isDefinitiveAbsence:
-                continue
-            case .failure:
+            default:
                 return nil
             }
         }
-        return .init(scopeComplete: result.coversWholeArrangement, selected: selected)
+        return .init(scopeComplete: result.coversWholePopulation, selected: selected)
     }
 
     /// Currently selected region (AXLayoutItem with AXSelected=true) inside
