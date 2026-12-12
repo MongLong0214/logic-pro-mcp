@@ -112,7 +112,9 @@ enum ControlsViewParameterReader {
     private static func sample(kind: Kind, label: String, in window: AXUIElement,
                                runtime: AXHelpers.Runtime) throws -> Snapshot {
         let controls: [AXUIElement]
-        switch ControlsViewBooleanParameterWriter.rowControls(label: label, in: window, runtime: runtime) {
+        switch ControlsViewBooleanParameterWriter.rowControls(
+            label: label, in: window, requireExclusiveControls: true, runtime: runtime
+        ) {
         case let .success(found): controls = found
         case let .failure(error): throw ReadFailure(status: error.rawValue)
         }

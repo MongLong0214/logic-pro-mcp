@@ -1708,6 +1708,32 @@ enum StockPluginCatalog {
                 ]
             )
         ),
+        // The Mix row carries two sliders. The reader requires a single
+        // host display and matching values on both sliders and the indicator.
+        StockPluginParameterMetadata(
+            id: "mix",
+            displayName: "Mix",
+            unit: "raw_ax_value",
+            valueRange: nil,
+            writeMethod: nil,
+            readbackMethod: "ax_controls_view_slider_display",
+            controlsViewRowLabel: "Mix",
+            controlsViewControlRole: "AXSlider",
+            controlsViewActuationState: .unmeasured,
+            availabilityState: .observed,
+            provenance: .observed(
+                method: "controls_view_ax_row_observation",
+                observedAt: "2026-12-12T07:42:34Z",
+                logicVersion: nil,
+                locale: "ko-KR",
+                evidence: [
+                    "parameter_readback",
+                    "Platinum Digital, mono Compressor, Output Mix section, Mix row with two AXSliders",
+                    "No Mix actuation or raw-to-percent conversion established",
+                    "PR #1764 records the observed host build and repeated reads in Korean and English",
+                ]
+            )
+        ),
         // These rows record readability only. The 2026-09-04 popup census
         // measured that the already-selected value is readable, while the
         // opened menus expose only the current choice or indistinguishable

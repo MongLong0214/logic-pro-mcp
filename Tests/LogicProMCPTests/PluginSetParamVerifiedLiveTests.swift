@@ -4802,6 +4802,13 @@ private func compressorScalarReadFixture(
     return fixture
 }
 
+private func expectNoScalarActions(_ fixture: LiveFixture) {
+    let builder = fixture.builder
+    let controls = [299_601, 299_602, 299_604, 299_610, 299_624, 100_908].map { builder.elementID(builder.element($0)) }
+    let actions = fixture.axActions.value.filter { controls.contains($0.element) }
+    #expect(actions.isEmpty)
+}
+
 private func compressorPopupReadFixture(
     label: String,
     value: Any,
@@ -4878,6 +4885,7 @@ func testIssue299CompressorRatioReadsActualDisplayWithoutAuthorizingAWrite(_ con
     #expect(object["raw_unit"] as? String == "raw_ax_value")
     #expect(object["parameter_read_status"] as? String == "read")
     #expect(fixture.currentPluginViewTitle == originalView)
+    expectNoScalarActions(fixture)
     #expect(fixture.sliderWriteCount.value == 0)
     #expect(fixture.controlsCheckboxPressCount.value == 0)
 }
@@ -4900,6 +4908,7 @@ func testIssue299CompressorRatioReadsActualDisplayWithoutAuthorizingAWrite(_ con
     #expect(object["error"] as? String == "unsupported_param_readback")
     #expect(!(try #require(object["write_attempted"] as? Bool)))
     #expect(fixture.axActions.value.isEmpty)
+    expectNoScalarActions(fixture)
     #expect(fixture.sliderWriteCount.value == 0)
     #expect(fixture.controlsCheckboxPressCount.value == 0)
 }
@@ -4919,6 +4928,7 @@ func testIssue299CompressorAttackReadsActualDisplayWithoutAuthorizingAWrite(_ co
     #expect(object["raw_unit"] as? String == "raw_ax_value")
     #expect(object["parameter_read_status"] as? String == "read")
     #expect(fixture.currentPluginViewTitle == originalView)
+    expectNoScalarActions(fixture)
     #expect(fixture.sliderWriteCount.value == 0)
     #expect(fixture.controlsCheckboxPressCount.value == 0)
 }
@@ -4944,6 +4954,7 @@ func testIssue299CompressorAttackReadsActualDisplayWithoutAuthorizingAWrite(_ co
     #expect(object["what_was_observed"] as? String == "actuation_unmeasured")
     #expect(!(try #require(object["write_attempted"] as? Bool)))
     #expect(fixture.axActions.value.isEmpty)
+    expectNoScalarActions(fixture)
     #expect(fixture.sliderWriteCount.value == 0)
     #expect(fixture.controlsCheckboxPressCount.value == 0)
 }
@@ -4982,18 +4993,21 @@ func testIssue299CompressorKneeReadsVerbatimDisplayWithoutAuthorizingAWrite(_ co
     #expect(writeObject["what_was_observed"] as? String == "actuation_unmeasured")
     #expect(!(try #require(writeObject["write_attempted"] as? Bool)))
     #expect(fixture.axActions.value.count == actionCountBeforeWrite)
+    expectNoScalarActions(fixture)
     #expect(fixture.sliderWriteCount.value == 0)
     #expect(fixture.controlsCheckboxPressCount.value == 0)
 }
 
-@Test(arguments: ["release", "makeup"], [false, true])
+@Test(arguments: [
+    ("release", "Release", 64.0, "250 ms"),
+    ("makeup", "Make Up", 58.0, "+2.0 dB"),
+    ("mix", "Mix", 52.0, "73.0 %"),
+], [false, true])
 func testIssue299AdditionalCompressorScalarsPreserveVerbatimDisplayWithoutWrites(
-    _ param: String,
+    _ parameter: (String, String, Double, String),
     _ controls: Bool
 ) async throws {
-    let label = param == "release" ? "Release" : "Make Up"
-    let raw = param == "release" ? 64.0 : 58.0
-    let display = param == "release" ? "250 ms" : "+2.0 dB"
+    let (param, label, raw, display) = parameter
     let fixture = compressorScalarReadFixture(label: label, raw: raw, display: display, controls: controls)
     let originalView = fixture.currentPluginViewTitle
     let read = await AccessibilityChannel.defaultGetParamVerified(
@@ -5026,7 +5040,111 @@ func testIssue299AdditionalCompressorScalarsPreserveVerbatimDisplayWithoutWrites
     #expect(writeObject["what_was_observed"] as? String == "actuation_unmeasured")
     #expect(!(try #require(writeObject["write_attempted"] as? Bool)))
     #expect(fixture.axActions.value.count == actionCountBeforeWrite)
+    expectNoScalarActions(fixture)
     #expect(fixture.sliderWriteCount.value == 0)
+    #expect(fixture.controlsCheckboxPressCount.value == 0)
+}
+
+@Test(arguments: ["rowLabelNotFound", "ambiguous_display", "inconsistent_raw_values"])
+func testIssue299CompressorMixRequiresItsOwnUnambiguousRow(_ status: String) async throws {
+    let fixture = compressorScalarReadFixture(
+        label: status == "rowLabelNotFound" ? "Output Gain" : "Mix",
+        raw: 73, display: "73.0 %", controls: false
+    )
+    let builder = fixture.builder
+    if status == "ambiguous_display" {
+        builder.setAttribute(builder.element(299_602), kAXValueDescriptionAttribute as String, "73.0 %")
+    } else if status == "inconsistent_raw_values" {
+        builder.setAttribute(builder.element(299_604), kAXValueAttribute as String, 74.0)
+    }
+    let result = await AccessibilityChannel.defaultGetParamVerified(
+        params: parameterReadParams("mix"), runtime: parameterReadRuntime(fixture)
+    )
+    let object = try #require(sharedJSONObject(result.message))
+    #expect(object["state"] as? String == "B")
+    #expect(object["parameter_read_status"] as? String == status)
+    #expect(object["observed_raw"] == nil)
+    #expect(object["observed_display"] == nil)
+    #expect(try #require(object["plugin_view_restore_observed"] as? Bool))
+    expectNoScalarActions(fixture)
+    #expect(fixture.sliderWriteCount.value == 0)
+    #expect(fixture.controlsCheckboxPressCount.value == 0)
+}
+
+@Test(arguments: ["shared_row", "shared_slider", "wrapped_row", "deep_control", "deep_table"])
+func testIssue299MixRefusesUnprovenControlOwnership(_ conflict: String) async throws {
+    let fixture = compressorScalarReadFixture(label: "Mix", raw: 64, display: "250 ms", controls: true)
+    let builder = fixture.builder
+    let group = builder.element(299_603)
+    let slider = builder.element(299_602)
+    if conflict == "deep_table" {
+        let table = builder.element(299_620)
+        let row = builder.element(299_621)
+        let cell = builder.element(299_622)
+        let label = builder.element(299_623)
+        let other = builder.element(299_624)
+        builder.setRole(table, kAXTableRole as String)
+        builder.setRole(row, kAXRowRole as String)
+        builder.setRole(cell, kAXCellRole as String)
+        builder.setRole(label, kAXStaticTextRole as String)
+        builder.setRole(other, kAXSliderRole as String)
+        builder.setAttribute(label, kAXValueAttribute as String, "Mix:")
+        builder.setAttribute(other, kAXValueAttribute as String, 100.0)
+        builder.setAttribute(other, kAXValueDescriptionAttribute as String, "50.0 %")
+        builder.setChildren(cell, [label, other])
+        builder.setChildren(row, [cell])
+        builder.setChildren(table, [row])
+        builder.setAttribute(table, kAXRowsAttribute as String, [row])
+        var child = table
+        for id in 299_630...299_637 {
+            let wrapper = builder.element(id)
+            builder.setRole(wrapper, kAXGroupRole as String)
+            builder.setChildren(wrapper, [child])
+            child = wrapper
+        }
+        let window = builder.element(1004)
+        let visible = try AXHelpers.childrenResult(window, runtime: fixture.runtime.ax).get()
+        builder.setChildren(window, visible + [child])
+    } else if conflict == "deep_control" {
+        // A separate, intact pair proves Controls view independently of Mix.
+        builder.setAttribute(builder.element(100_912), kAXValueAttribute as String, "Limiter On:")
+        builder.setChildren(builder.element(100_911), [builder.element(100_912), builder.element(100_908)])
+        var child = builder.element(299_610)
+        builder.setRole(child, kAXSliderRole as String)
+        builder.setAttribute(child, kAXValueAttribute as String, 64.0)
+        builder.setAttribute(child, kAXValueDescriptionAttribute as String, "250 ms")
+        for id in 299_611...299_615 {
+            let nested = builder.element(id)
+            builder.setRole(nested, kAXGroupRole as String)
+            builder.setChildren(nested, [child])
+            child = nested
+        }
+        builder.setChildren(builder.element(100_905), [builder.element(100_907), group, slider, child])
+    } else {
+        // Reuse the heading as a competing parameter row before Mix.
+        let release = builder.element(100_912)
+        builder.setAttribute(release, kAXValueAttribute as String, "Release:")
+        builder.setChildren(builder.element(100_911),
+                            conflict == "shared_slider" ? [release, slider] : [release, group, slider])
+        if conflict == "wrapped_row" {
+            let wrapper = builder.element(299_616)
+            builder.setRole(wrapper, kAXGroupRole as String)
+            builder.setChildren(wrapper, [builder.element(100_911)])
+            builder.setChildren(builder.element(100_910), [wrapper])
+        }
+    }
+    let result = await AccessibilityChannel.defaultGetParamVerified(
+        params: parameterReadParams("mix"), runtime: parameterReadRuntime(fixture)
+    )
+    let object = try #require(sharedJSONObject(result.message))
+    #expect(object["state"] as? String == "C")
+    if conflict == "deep_control" || conflict == "wrapped_row" {
+        #expect(object["parameter_read_status"] as? String == "rowStructureInvalid")
+    }
+    #expect(object["observed_raw"] == nil)
+    #expect(object["observed_display"] == nil)
+    #expect(!(try #require(object["write_attempted"] as? Bool)))
+    expectNoScalarActions(fixture)
     #expect(fixture.controlsCheckboxPressCount.value == 0)
 }
 
