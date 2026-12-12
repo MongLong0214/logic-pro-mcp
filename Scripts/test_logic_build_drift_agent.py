@@ -508,9 +508,40 @@ with tempfile.TemporaryDirectory() as tmp:
                                  for n in range(2)})
     projection["labels"]["derived-0"]["canonical"] = "Setup"
     (docs / "locale/ui-labels.json").write_text(json.dumps(projection), encoding="utf-8")
-    g("add", "docs/locale/ui-labels.json")
+    g("add", "docs", "Sources", "Scripts")
+    # Put the original policy and manifest in the fetched tree.
     g("commit", "-qm", "capture-time projection")
-    Path(tree + ".logs/declared").write_text(g("rev-parse", "HEAD"), encoding="utf-8")
+    parent = g("rev-parse", "HEAD")
+    for rel in ("docs/qualification/not-qualified-logic13.json", "docs/qualification/NOT_QUALIFIED_ON_LOGIC13.md"):
+        target = Path(tree, rel)
+        target.parent.mkdir(exist_ok=True)
+        target.write_text("release fixture\n", encoding="utf-8")
+    manifest.write_text(json.dumps({"logic": dict(RELEASE, app="Logic Pro"), "artifacts": {}}), encoding="utf-8")
+    unrelated = docs / "observations/evidence/other.txt"
+    for staged in (False, True):
+        unrelated.write_text("another writer", encoding="utf-8")
+        if staged:
+            g("add", "--", str(unrelated))
+        try:
+            agent.declaration_tree(tree, parent)
+            refused = False
+        except agent.GitError:
+            refused = True
+        case(f"declaration refuses an unrelated edit (staged={staged})",
+             refused and unrelated.read_text() == "another writer" and g("rev-parse", "HEAD") == parent)
+        g("reset", "-q", "HEAD", "--", str(unrelated))
+        unrelated.unlink()
+    checked = agent.declaration_tree(tree, parent)
+    g("commit", "-qm", "release declaration")
+    declared = g("rev-parse", "HEAD")
+    agent.verify_declaration(tree, declared, parent, checked)
+    for wrong_parent, wrong_tree in ((declared, checked), (parent, g("rev-parse", parent + "^{tree}"))):
+        try:
+            agent.verify_declaration(tree, declared, wrong_parent, wrong_tree)
+        except agent.GitError:
+            continue
+        case("declaration must bind the fetched parent and exact staged files", False)
+    Path(tree + ".logs/declared").write_text(f"{declared} {parent} {checked}", encoding="utf-8")
     decisions = {locale: {} for locale in agent.LOCALES}
     (docs / "locale/holds.json").write_text(json.dumps({"schema": 1, "holds": decisions}), encoding="utf-8")
     commits = []

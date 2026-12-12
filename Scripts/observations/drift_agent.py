@@ -178,7 +178,7 @@ def plan(installed, repo=REPO, agent_pid=None):
          "run": f"python3 Scripts/logic-build-drift.py --bump {q(version)} {q(build)}"},
         {"step": "canon", "cwd": tree, "run": "python3 Scripts/logic_canon.py build"},
         {"step": "declare", "cwd": tree,
-         "run": "git add -A && git commit -q -m " + q(f"feat(locale): declare Logic {version} ({build}) and re-ingest the canon")},
+         "run": "git commit -q -m " + q(f"feat(locale): declare Logic {version} ({build}) and re-ingest the canon")},
     ]
     for locale in LOCALES:
         steps.append({"step": f"campaign:{locale}", "locale": locale, "gate": gate_command(
@@ -317,8 +317,9 @@ def pending(work):
         return "unpushed"
     if head and os.path.exists(tree + ".logs/declared"):
         with open(tree + ".logs/declared", encoding="utf-8") as handle:
-            declared = handle.read().strip()
-        if re.fullmatch("[a-f0-9]{40}", declared) and git_out("-C", tree, "merge-base", declared, head) == declared:
+            declared, parent, checked = handle.read().split()
+        verify_declaration(tree, declared, parent, checked)
+        if git_out("-C", tree, "merge-base", declared, head) == declared:
             return "incomplete"
     return None
 
@@ -659,13 +660,39 @@ def retained_readings(tree):
     return result
 
 
+def declaration_tree(tree, parent):
+    """Stage only the release declaration and the canon extractor's generated files."""
+    paths = ["Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift",
+             "docs/qualification/not-qualified-logic13.json", "docs/qualification/NOT_QUALIFIED_ON_LOGIC13.md",
+             "docs/canon/MANIFEST.json"]
+    manifest = json.loads(Path(tree, paths[-1]).read_text(encoding="utf-8"))
+    for artifact in manifest["artifacts"]:
+        if not re.fullmatch(r"(?:index/[\w.-]+\.tsv|absence/[\w.-]+\.u32|ledger/(?:presence|casefold)\.tsv)", artifact):
+            raise GitError("unexpected canon artifact path")
+        paths.append("docs/canon/" + artifact)
+    if git_out("-C", tree, "rev-parse", "HEAD") != parent:
+        raise GitError("release declaration parent changed")
+    git_out("-C", tree, "add", "--", *paths)
+    checked = git_out("-C", tree, "write-tree")
+    changed = git_out("-C", tree, "diff", "--no-renames", "--name-only", parent, checked, "--").splitlines()
+    if (not changed or set(changed) - set(paths) or not git_matches("-C", tree, "diff", "--quiet", checked, "--")
+            or git_out("-C", tree, "ls-files", "--others", "--exclude-standard")):
+        raise GitError("unrelated edit while declaring the release")
+    return checked
+
+
+def verify_declaration(tree, declared, parent, checked):
+    if (not all(re.fullmatch("[0-9a-f]{40}", value) for value in (declared, parent, checked))
+            or git_out("-C", tree, "show", "-s", "--format=%P %T", declared) != f"{parent} {checked}"):
+        raise GitError("release declaration does not match the fetched parent and checked tree")
+
+
 def check_publication(work, head, results):
     """Every intervening commit needs a gate. Old retries may not add unverified records."""
     tree = work["worktree"]
     logs = Path(tree + ".logs")
-    declared = (logs / "declared").read_text(encoding="utf-8").strip()
-    if not re.fullmatch("[0-9a-f]{40}", declared):
-        raise GitError("invalid release declaration")
+    declared, parent, checked = (logs / "declared").read_text(encoding="utf-8").split()
+    verify_declaration(tree, declared, parent, checked)
     current = {}
     for result in results:
         data = payload(result, work["logic"])
@@ -738,7 +765,7 @@ def run_plan(work, out):
 
 def _run_plan(work, out, results):
     gates = work.get("gates") or [s for s in work["steps"] if "gate" in s]
-    checked_head = None
+    checked_head = fetched = None
     if work.get("gates") and any("gate" in s for s in work["steps"]):
         require_compatible_worker(work["worktree"])
         for step in gates:
@@ -824,9 +851,25 @@ def _run_plan(work, out, results):
                 results.append(campaign.result_line("FAIL", {"failed_step": stage, "reason": str(error)}))
                 break
             continue
-        done = subprocess.run(step["run"], shell=True, cwd=step.get("cwd"), capture_output=True, text=True)
+        command = step["run"]
+        if step["step"] == "worktree":
+            if not fetched or not command.endswith(" origin/main"):
+                raise GitError("missing fetched main for the drift worktree")
+            command = command.removesuffix("origin/main") + fetched
+        if step["step"] == "declare":
+            checked = declaration_tree(step["cwd"], fetched)
+        done = subprocess.run(command, shell=True, cwd=step.get("cwd"), capture_output=True, text=True)
+        if step["step"] == "fetch" and done.returncode == 0:
+            fetched = git_out("-C", work["repo"], "rev-parse", "FETCH_HEAD^{commit}")
+            if not re.fullmatch("[a-f0-9]{40}", fetched) or fetched != git_out(
+                    "-C", work["repo"], "rev-parse", "refs/remotes/origin/main"):
+                raise GitError("cannot identify the fetched main")
         if step["step"] == "declare" and done.returncode == 0:
             tree = step["cwd"]
+            declared = git_out("-C", tree, "rev-parse", "HEAD")
+            verify_declaration(tree, declared, fetched, checked)
+            if git_out("-C", tree, "status", "--porcelain"):
+                raise GitError("worktree changed during the release declaration")
             os.makedirs(tree + ".logs", exist_ok=True)
             for gate_step in gates:
                 for key in ("log", "exit"):
@@ -835,7 +878,7 @@ def _run_plan(work, out, results):
                     except FileNotFoundError:
                         pass
             with open(tree + ".logs/declared", "w", encoding="utf-8") as handle:
-                handle.write(git_out("-C", tree, "rev-parse", "HEAD"))
+                handle.write(f"{declared} {fetched} {checked}")
         if done.returncode != 0:
             results.append('RESULT: FAIL {"failed_step":"%s","reason":%s}' % (step["step"], json.dumps(done.stderr.strip()[:300])))
             if step["step"] in ("fetch", "worktree", "bump", "canon", "declare"):
