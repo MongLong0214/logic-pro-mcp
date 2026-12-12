@@ -23,6 +23,9 @@
   {"id": "export_all_tracks_as_audio_files", "surface": "project.export", "open": [{"label": "allTracksAsAudioFilesMenuItem", "identifier": "globalMenuItemCall:", "under": "exportMenuItem", "bar": "fileMenuBar", "pick": true}],
    "identity": {"role": "AXWindow", "subrole": "AXDialog", "identifier": "open-panel", "control": {"role": "AXButton", "identifier": "OKButton", "title": "stemExportCommitButton"},
     "witnesses": [{"role": "AXPopUpButton", "identifier": "_NS:317"}, {"role": "AXPopUpButton", "identifier": "where popup"}],
-    "stem_options": true}}
+    "stem_options": true}},
+  {"id": "bounce", "surface": "project.export", "open": [{"label": "projectOrSectionMenuItem", "under": "bounceMenuItem", "bar": "fileMenuBar", "identifier": "globalMenuItemCall:"}],
+   "identity": {"role": "AXWindow", "subrole": "AXDialog", "identifier": "_NS:1217", "control": {"role": "AXCheckBox", "identifier": "_NS:731", "title": "bounceAddToProjectSetting"},
+    "witnesses": [{"role": "AXTable", "identifier": "_NS:472"}, {"role": "AXPopUpButton", "identifier": "_NS:894"}, {"role": "AXButton", "identifier": "_NS:315"}]}}
  ]
 }

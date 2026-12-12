@@ -303,10 +303,10 @@ struct MIDIDispatcher: OperationTraceDispatching {
             // ("5") is accepted too.
             if params["bar"] != nil {
                 guard let bar = intParamOrNil(params, "bar") else {
-                    return toolInvalidParamsResult("mmc_locate 'bar' must be an integer in 1..9999")
+                    return toolInvalidParamsResult("mmc_locate 'bar' must be an integer in 1..\(TransportDispatcher.maxGotoBar)")
                 }
-                guard (1...9999).contains(bar) else {
-                    return toolInvalidParamsResult("mmc_locate 'bar' must be in 1..9999 (got \(bar))")
+                guard (1...TransportDispatcher.maxGotoBar).contains(bar) else {
+                    return toolInvalidParamsResult("mmc_locate 'bar' must be in 1..\(TransportDispatcher.maxGotoBar) (got \(bar))")
                 }
                 // #108: bar-based locate drives the same Go-To-Position path as
                 // transport.goto_position, so finalize it through the identical

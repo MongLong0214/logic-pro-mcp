@@ -16,17 +16,17 @@ struct TransportDispatcher: OperationTraceDispatching {
         130_000_000, 130_000_000, 130_000_000, 130_000_000, 170_000_000, 100_000_000,
     ]
     static let supportedTempoRange: ClosedRange<Double> = 5.0...999.0
-    /// #1692: the highest bar goto_position accepts. Measured on Logic 13.0 (7801) in en and de on
-    /// 2026-12-08: Logic never moves the playhead past the project end. A 128-bar project landed every
-    /// request from 130 to 99999 at 129.1; with a region ending at bar 9991, 9990 landed at 9990.1 and
-    /// 9999..99999 at 9991.1. The readback answers those State B with the observed bar. A bar past
-    /// 9999 cannot be reached here because no supported operation extends a project beyond it
-    /// (record_sequence takes bar 1..9999), so the bound stays 9999.
-    static let maxGotoBar = 9_999
+    /// #1692: the highest bar goto_position, goto_bar and record_sequence accept. Measured on Logic 13.0
+    /// (7801) in ko on 2026-12-12: the playhead never goes past the project end (a 128-bar project lands
+    /// every request past it at 129.1), and the project end itself stops at 12 hours of project time
+    /// whatever the regions say. With regions reaching bar 100001, 120 bpm stopped at 21601.1 and
+    /// 240 bpm at 43201.1 (43201 landed, 43202 and 99999 stayed at 43201.1). The bound is the highest bar
+    /// observed reached; the readback answers anything Logic clamps as State B with the observed bar.
+    static let maxGotoBar = 43_201
 
     static let tool = Tool(
         name: "logic_transport",
-        description: "Control Logic Pro transport. Commands: play, stop, record, pause, rewind, fast_forward, rewind_continuous, fast_forward_continuous, toggle_cycle, toggle_metronome, set_tempo, goto_position, set_cycle_range, toggle_count_in, toggle_autopunch. Params: set_tempo -> { tempo: Float } (5.0-999.0); goto_position -> { bar: Int (1..9999) } or { position: String } where String is bar.beat.sub.tick (e.g. \"9.1.1.1\") or HH:MM:SS:FF SMPTE (e.g. \"00:00:08:12\"); set_cycle_range -> { start: Int, end: Int } (UNSUPPORTED/best-effort: Logic 12.x exposes no numeric cycle-locator fields, so this fails closed with State C not_implemented and CANNOT verify a write); rewind/fast_forward move the playhead one bar and stop; rewind_continuous/fast_forward_continuous start winding (MCU Rewind/Forward buttons) that keeps going until stop; others -> {}.",
+        description: "Control Logic Pro transport. Commands: play, stop, record, pause, rewind, fast_forward, rewind_continuous, fast_forward_continuous, toggle_cycle, toggle_metronome, set_tempo, goto_position, set_cycle_range, toggle_count_in, toggle_autopunch. Params: set_tempo -> { tempo: Float } (5.0-999.0); goto_position -> { bar: Int (1..43201) } or { position: String } where String is bar.beat.sub.tick (e.g. \"9.1.1.1\") or HH:MM:SS:FF SMPTE (e.g. \"00:00:08:12\"); set_cycle_range -> { start: Int, end: Int } (UNSUPPORTED/best-effort: Logic 12.x exposes no numeric cycle-locator fields, so this fails closed with State C not_implemented and CANNOT verify a write); rewind/fast_forward move the playhead one bar and stop; rewind_continuous/fast_forward_continuous start winding (MCU Rewind/Forward buttons) that keeps going until stop; others -> {}.",
         inputSchema: commandParamsToolSchema(commandDescription: "Transport command to execute")
     )
 
@@ -220,7 +220,7 @@ struct TransportDispatcher: OperationTraceDispatching {
             }
             let time = stringParam(params, "position", default: "1.1.1.1")
             // Validate position format before routing. Accept:
-            //   Bar/beat: "N.N.N.N" with bar 1..9999, beat 1..16, sub 1..16, tick 1..999
+            //   Bar/beat: "N.N.N.N" with bar 1..maxGotoBar, beat 1..16, sub 1..16, tick 1..999
             //   SMPTE:    "HH:MM:SS:FF" with HH 0..23, MM/SS 0..59, FF 0..99
             guard TransportDispatcher.isValidPositionString(time) else {
                 return toolInvalidParamsResult(
@@ -248,7 +248,7 @@ struct TransportDispatcher: OperationTraceDispatching {
                     "set_cycle_range requires integer 'start' and 'end'"
                 )
             }
-            // Bounds: same window as goto_position.bar (1..9999).
+            // Bounds: 1..9999.
             // Enforce start <= end so a swapped-argument typo surfaces early.
             guard (1...9999).contains(start), (1...9999).contains(end) else {
                 return toolInvalidParamsResult(

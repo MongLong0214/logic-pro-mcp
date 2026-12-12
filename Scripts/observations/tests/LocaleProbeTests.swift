@@ -37,6 +37,29 @@ struct LocaleProbeTests {
             return .success
         }?.isEmpty == true)
         precondition(LogicProbeIdentity.children(inventory: false) { _ in .noValue }?.isEmpty == true)
+        let path = "AXMenuBar/AXMenuBarItem[File]/AXMenu/AXMenuItem[Bounce]/AXMenu/AXMenuItem[Project/Section…]"
+        func resolve(_ fault: String) -> [Int]? {
+            resolveMenuPath(path, bar: 0, children: { node in
+                switch node {
+                case 0: return [1, 9]
+                case 1: return [2]
+                case 2: return fault == "duplicate parent" ? [3, 3] : [3, 6, 7, 8, 10]
+                case 3: return [4]
+                case 4: return fault == "duplicate leaf" ? [5, 5] : [5]
+                default: preconditionFailure("visited an unrelated branch")
+                }
+            }, role: { node in
+                if node == 1 || node == 9 { return "AXMenuBarItem" }
+                return node == 2 || node == 4 ? "AXMenu" : "AXMenuItem"
+            }, title: { node in
+                if node == 5 && fault == "unreadable target" { return nil }
+                return [1: "File", 3: "Bounce", 5: "Project/Section…", 9: "Window"][node]
+            })
+        }
+        precondition(resolve("four untitled siblings") == [1, 3, 5])
+        for fault in ["duplicate parent", "duplicate leaf", "unreadable target"] {
+            precondition(resolve(fault) == nil)
+        }
         for fault in ["none", "changed", "unavailable", "press", "already open", "unreadable",
                       "no transition", "foreign popup", "stuck pick", "failed cancel", "replaced menu"] {
             var trace = [String]()

@@ -94,8 +94,40 @@ def menu_rows(census):
     return [r for r in census["census"] if r.get("surface") == "arrange.menus" and r.get("role") == "AXMenuItem"]
 
 
+def measured_menu_path(strategy, census, labels):
+    """A toolbar can name the same action differently. Bind all three titles to
+    the menu readings for this locale before looking for the leaf selector."""
+    locale = census["host"]["locale"]
+
+    def title(key, role):
+        entry = labels.get("labels", {}).get(strategy.get(key), {})
+        values = {value for value, reading in entry.get("provenance", {}).items()
+                  if reading.get("locale") == locale and value in entry.get("variants", [])
+                  and reading.get("role") == role and reading.get("attribute") == "title"}
+        if (entry.get("coverage_records", {}).get(locale) and entry.get("coverage_roles", {}).get(locale) == role
+                and entry.get("coverage_attributes", {}).get(locale) == "title"):
+            values.add(entry.get("canonical"))
+        return values.pop() if len(values) == 1 else None
+
+    bar, parent, leaf = title("bar", "AXMenuBarItem"), title("under", "AXMenuItem"), title("label", "AXMenuItem")
+    if not all((bar, parent, leaf)):
+        return None, "no unique measured menu path for this locale"
+    expected = f"AXMenuBar/AXMenuBarItem[{bar}]/AXMenu/AXMenuItem[{parent}]/AXMenu/AXMenuItem[{leaf}]"
+    matches = [r for r in menu_rows(census) if fold(r["path"]) == fold(expected)]
+    if len(matches) != 1:
+        return None, f"{len(matches)} menu items match {expected}"
+    row = matches[0]
+    titles = _titles(row["path"])
+    if (not strategy.get("identifier") or row.get("identifier") != strategy["identifier"]
+            or row.get("enabled") is not True or len(titles) != 3 or row.get("title") != titles[-1]):
+        return None, "the measured menu command changed or is disabled"
+    return row["path"], ""
+
+
 def resolve(strategy, census, labels, menu_titles=None):
     """`(path, why)`: the unique menu path a strategy names in this census, else None and the reason."""
+    if strategy.get("under") == "bounceMenuItem":
+        return measured_menu_path(strategy, census, labels)
     rows = [r for r in menu_rows(census)
             if r.get("identifier") not in ("makeKeyAndOrderFront:", "_openRecentDocument:")
             and ("identifier" not in strategy or r.get("identifier") == strategy["identifier"])]

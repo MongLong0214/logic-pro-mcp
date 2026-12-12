@@ -105,6 +105,38 @@ struct NavigationResult: Encodable {
     var census: [Row] = []
 }
 
+/// Follow the exact path from this launch's census. A separator has no title.
+/// Never descend into a different menu to resolve a sibling's command.
+func resolveMenuPath<Handle>(
+    _ path: String, bar: Handle, children: (Handle) -> [Handle]?,
+    role: (Handle) -> String, title: (Handle) -> String?
+) -> [Handle]? {
+    var prefix = "AXMenuBar"
+    var current = bar
+    var chain: [Handle] = []
+    for _ in 0..<32 {
+        guard let items = children(current) else { return nil }
+        var match: (Handle, String, String)?
+        for item in items {
+            let kind = role(item)
+            guard kind != "?" else { return nil }
+            guard ["AXMenuBarItem", "AXMenu", "AXMenuItem"].contains(kind) else { continue }
+            let name = title(item)
+            if kind != "AXMenu" && (name?.isEmpty != false) { continue }
+            let segment = "\(prefix)/\(kind)" + (name.map { "[\($0)]" } ?? "")
+            guard path == segment || path.hasPrefix(segment + "/AX") else { continue }
+            guard match == nil, name?.contains("]/AX") != true else { return nil }
+            match = (item, kind, segment)
+        }
+        guard let (item, kind, segment) = match else { return nil }
+        if kind != "AXMenu" { chain.append(item) }
+        if path == segment { return kind == "AXMenuItem" ? chain : nil }
+        current = item
+        prefix = segment
+    }
+    return nil
+}
+
 /// A command can succeed, be unavailable with a restored menu bar, or leave an unknown state.
 /// Own a popup only after one new Logic window appears for an ancestor we just pressed.
 func invokeMenu<Handle>(

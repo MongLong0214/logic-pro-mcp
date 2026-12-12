@@ -128,40 +128,45 @@ func readSurface(_ target: AXSurface, depth: Int) -> [Row]? {
 
 func menuBarRoot() -> AXUIElement? { element(ax, kAXMenuBarAttribute as String) }
 
+// Some non-command menu entries return AXError.failure for AXTitle. They
+// cannot supply a titled path. Keep every other AX read failure fatal.
+func menuTitle(_ item: AXUIElement) -> String? {
+    guard role(item) == "AXMenuItem" else { return str(item, kAXTitleAttribute as String) }
+    var value: CFTypeRef?
+    switch AXUIElementCopyAttributeValue(item, kAXTitleAttribute as CFString, &value) {
+    case .success: return value as? String
+    case .noValue, .attributeUnsupported, .failure: return nil
+    default: LogicProbeIdentity.refuse("Cannot read a menu item title")
+    }
+}
+
 /// A shortcut must still be unique and lead to the same leaf as the earlier menu census.
 func menuPath(_ command: Spec.Open) -> [AXUIElement]? {
-    guard let bar = menuBarRoot(), ["menu-shortcut", "menu-path"].contains(command.kind) else { return nil }
-    var found: [AXUIElement]?
-    func unique(_ e: AXUIElement, path: String, ancestors: [AXUIElement], depth: Int) -> Bool {
+    guard let bar = menuBarRoot(),
+          let chain = resolveMenuPath(command.path, bar: bar, children: children, role: role, title: menuTitle),
+          let leaf = chain.last else { return nil }
+    let selector = str(leaf, kAXIdentifierAttribute as String)
+    guard selector != "makeKeyAndOrderFront:", selector != "_openRecentDocument:",
+          command.identifier == nil || selector == command.identifier else { return nil }
+    if command.kind == "menu-path" { return chain }
+    guard command.kind == "menu-shortcut", let char = command.char, let mods = command.mods else { return nil }
+    var found = false
+    func unique(_ e: AXUIElement, depth: Int) -> Bool {
         guard depth <= 32, let entries = children(e) else { return false }
         for item in entries {
             let kind = role(item)
             guard kind != "?" else { return false }
-            let chain = ["AXMenuItem", "AXMenuBarItem"].contains(kind) ? ancestors + [item] : ancestors
-            let title = str(item, kAXTitleAttribute as String).map { "[\($0)]" } ?? ""
-            let next = "\(path)/\(kind)\(title)"
-            if kind == "AXMenuItem" {
-                let matches: Bool
-                if command.kind == "menu-shortcut" {
-                    guard let char = command.char, let mods = command.mods else { return false }
-                    matches = str(item, "AXMenuItemCmdChar")?.lowercased() == char.lowercased()
-                        && attr(item, "AXMenuItemCmdModifiers") as? Int == mods
-                } else {
-                    matches = next == command.path
-                }
-                if matches {
-                    let selector = str(item, kAXIdentifierAttribute as String)
-                    guard found == nil, next == command.path,
-                          selector != "makeKeyAndOrderFront:", selector != "_openRecentDocument:",
-                          command.identifier == nil || selector == command.identifier else { return false }
-                    found = chain
-                }
+            if kind == "AXMenuItem",
+               str(item, "AXMenuItemCmdChar")?.lowercased() == char.lowercased(),
+               attr(item, "AXMenuItemCmdModifiers") as? Int == mods {
+                guard !found, CFEqual(item, leaf) else { return false }
+                found = true
             }
-            if !unique(item, path: next, ancestors: chain, depth: depth + 1) { return false }
+            if !unique(item, depth: depth + 1) { return false }
         }
         return true
     }
-    return unique(bar, path: "AXMenuBar", ancestors: [], depth: 0) ? found : nil
+    return unique(bar, depth: 0) && found ? chain : nil
 }
 
 // Cocoa Save and Open panels can expose a CancelButton without AXCancelButton.
@@ -275,7 +280,7 @@ if arguments.contains("--shortcuts") {
         if depth > 6 { return }
         for k in children(e) ?? [] {
             let r = role(k)
-            let p = "\(path)/\(r)" + ((r == "AXMenuItem" || r == "AXMenuBarItem") ? (str(k, kAXTitleAttribute as String).map { "[\($0)]" } ?? "") : "")
+            let p = "\(path)/\(r)" + ((r == "AXMenuItem" || r == "AXMenuBarItem") ? (menuTitle(k).map { "[\($0)]" } ?? "") : "")
             if r == "AXMenuItem", let c = str(k, "AXMenuItemCmdChar"), !c.isEmpty {
                 found.append(Shortcut(path: p, char: c, mods: (attr(k, "AXMenuItemCmdModifiers") as? Int) ?? -1))
             }

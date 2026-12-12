@@ -129,9 +129,9 @@ extension TrackDispatcher {
         let bar: Int
         if params["bar"] != nil {
             guard let parsed = intParamOrNil(params, "bar"),
-                  (1...9999).contains(parsed) else {
+                  (1...TransportDispatcher.maxGotoBar).contains(parsed) else {
                 return toolInvalidParamsResult(
-                    "record_sequence 'bar' must be an integer in 1..9999"
+                    "record_sequence 'bar' must be an integer in 1..\(TransportDispatcher.maxGotoBar)"
                 )
             }
             bar = parsed

@@ -512,6 +512,67 @@ for wrong in (dict(fine, appeared=[APPEARED, {"role": "AXSheet"}]), dict(fine, c
     case("an unexpected surface never supplies a row or permits a second step",
          not ok and not rows and calls == ["A"])
 
+
+# These three names and the selector are the actual File submenu paths of the
+# ten navigation-free captures at 2c18b6e7c. The toolbar uses a different Italian name.
+bounce_paths = {
+    "de-DE": ("Ablage", "Bouncen", "Projekt oder Abschnitt …"),
+    "en-US": ("File", "Bounce", "Project or Section…"),
+    "es-ES": ("Archivo", "Bounce", "Proyecto o sección…"),
+    "fr-FR": ("Fichier", "Bounce", "Projet ou section…"),
+    "it-IT": ("File", "Esegui il bounce", "Progetto o sezione…"),
+    "ja-JP": ("ファイル", "バウンス", "プロジェクトまたは選択範囲…"),
+    "ko-KR": ("파일", "바운스", "프로젝트 또는 섹션…"),
+    "pt-BR": ("Arquivo", "Renderizar", "Projeto ou Seção…"),
+    "zh-CN": ("文件", "并轨", "项目或部分…"),
+    "zh-TW": ("檔案", "併軌", "計畫案或段落⋯"),
+}
+bounce, = [s for s in plan_json["steps"] if s["id"] == "bounce"]
+policy = json.loads((HERE.parent / "docs/locale/ui-labels.json").read_text(encoding="utf-8"))
+case("bounce covers each supported locale", set(bounce_paths) == set(policy["supported_locales"]))
+
+
+def bounce_leaf(bar, parent, title):
+    path = f"AXMenuBar/AXMenuBarItem[{bar}]/AXMenu/AXMenuItem[{parent}]/AXMenu/AXMenuItem[{title}]"
+    return dict(role="AXMenuItem", surface="arrange.menus", title=title, path=path,
+                enabled=True, identifier="globalMenuItemCall:")
+
+
+tables = load(HERE / "logic_ui_labels.py", "bounce_projections")
+for loc, titles in bounce_paths.items():
+    case(f"{loc} menu paths are reachable from the bounce helper",
+         all(title.lower() in choices for title, choices in zip(titles, (
+             tables.FILE_MENU_BAR_ITEM, tables.BOUNCE_DIALOG_KEYWORDS, tables.BOUNCE_PROJECT_OR_SECTION))))
+    leaf = bounce_leaf(*titles)
+    captured = dict(host={"locale": loc}, census=[leaf])
+    target, reason = evidence.open_spec(bounce, captured, policy)
+    case(f"{loc} binds the File submenu and selector in the live spec",
+         target and target["open"] == dict(kind="menu-path", path=leaf["path"], identifier=leaf["identifier"]), reason)
+
+italian = bounce_leaf(*bounce_paths["it-IT"])
+for problem, candidates in (
+    ("toolbar name", [bounce_leaf("File", "Bounce", italian["title"])]),
+    ("different bar", [bounce_leaf("Edit", *bounce_paths["it-IT"][1:])]),
+    ("extra submenu", [dict(italian, path=italian["path"].replace("]/AXMenu/", "]/AXMenu/AXMenuItem[X]/AXMenu/", 1))]),
+    ("other selector", [dict(italian, identifier="other:")]),
+    ("absent selector", [dict(italian, identifier=None)]),
+    ("disabled target", [dict(italian, enabled=False)]),
+    ("changed leaf", [dict(italian, title="other")]),
+    ("ambiguous path", [italian, dict(italian, identifier="other:")]),
+    ("duplicated command", [italian, italian]),
+    ("another language", [bounce_leaf(*bounce_paths["en-US"])]),
+):
+    captured = dict(host={"locale": "it-IT"}, census=candidates)
+    case(f"bounce rejects {problem}", evidence.open_spec(bounce, captured, policy)[0] is None)
+
+for problem, edits in (("toolbar", dict(role="AXButton")), ("tooltip", dict(attribute="help")),
+                       ("another locale", dict(locale="en-US"))):
+    changed = json.loads(json.dumps(policy))
+    changed["labels"]["bounceMenuItem"]["provenance"][bounce_paths["it-IT"][1]].update(edits)
+    captured = dict(host={"locale": "it-IT"}, census=[italian])
+    case(f"the Italian menu name cannot come from {problem}",
+         evidence.open_spec(bounce, captured, changed)[0] is None)
+
 if failures:
     for line in failures:
         print(f"FAIL {line}")
