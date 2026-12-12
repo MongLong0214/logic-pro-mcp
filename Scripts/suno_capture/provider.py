@@ -224,8 +224,14 @@ class Provider:
         pcm = identity([media["pcm_sha256"], media["rate"], media["channels"], media["frames"]])
         self.bind_input(operation + "_pcm", pcm, audio_id)
 
+    def recover_split(self, clip, source_sha, mode):
+        """Explicitly resolve a lost response. Never start a new operation."""
+        return self._split(clip, source_sha, mode, recovering=True)
+
     def split(self, clip, source_sha, mode):
-        """Record the creation once. Resume only by querying an identified group."""
+        return self._split(clip, source_sha, mode, recovering=False)
+
+    def _split(self, clip, source_sha, mode, *, recovering):
         require(mode in PARTS and 0 < clip["seconds"] <= 960 and not clip["stem"] and
                 clip["mix"], "split_unavailable")
         current = self.clip(clip["id"])
@@ -248,8 +254,16 @@ class Provider:
                     raise Unavailable(state["refusal"])
                 if state.get("status") in ("complete", "partial"):
                     return state["entries"]
-                require(state.get("group"), "creation_unresolved")
+                if not state.get("group"):
+                    require(recovering and not state.get("recovered") and state.get("key")
+                            and 0 <= self.now() - state["created"] < 86400, "creation_unresolved")
+                    # Use the exact original key once inside the idempotency
+                    # window. A second lost response stops further submission.
+                    self.balance("generate.stems")
+                    state["recovered"] = True
+                    commit()
             else:
+                require(not recovering, "creation_unresolved")
                 cost = 10 if mode == "two" else 50
                 available = self.balance("generate.stems")
                 require(available >= cost, "quota_exhausted")

@@ -529,6 +529,31 @@ class Capture(unittest.TestCase):
                     self.provider.split(clip, child["media"]["sha256"], "two")
         self.assertFalse(any(name == "audio_stems_create" for name, _ in self.calls))
 
+    def test_key_reuse_and_group_polling_are_distinct(self):
+        clip, digest = self.split_inputs()
+        keys = []
+        def create(args):
+            keys.append(args["idempotency_key"])
+            if len(keys) == 1:
+                raise TimeoutError()
+            return dict(id="found")
+        self.behavior.update(audio_stems_create=create, audio_stems_retrieve=lambda a: dict(
+            source_audio_id="mix", id="found", mode="two", status="partial",
+            stems=[dict(name="instrumental", take=1, audio_id="stem", status="complete")]))
+        with self.assertRaisesRegex(Unavailable, "response_lost"):
+            self.provider.split(clip, digest, "two")
+        with self.assertRaisesRegex(Unavailable, "creation_unresolved"):
+            self.provider.split(clip, digest, "two")
+        self.assertEqual(len(keys), 1)
+        recover = self.provider.recover_split
+        self.clock += 40
+        self.assertEqual(recover(clip, digest, "two")[0]["id"], "stem")
+        self.assertEqual(recover(clip, digest, "two")[0]["id"], "stem")
+        self.assertEqual(keys, [keys[0], keys[0]])
+        with self.assertRaisesRegex(Unavailable, "creation_unresolved"):
+            recover(clip, digest, "twelve")
+        self.assertEqual(len(keys), 2)
+
     def test_studio_rendered_midi_voice_cut_silence_and_cache(self):
         self.source["instruments"] = {"lane-0": {"instrument": "keys", "harmonics": [1, .1]}}
         result = suno_capture(self.provider, "job", **self.source)
@@ -650,6 +675,8 @@ class Capture(unittest.TestCase):
         with self.assertRaisesRegex(Unavailable, "response_lost"):
             self.provider.split(clip, digest, "two")
         self.clock += 86401
+        with self.assertRaisesRegex(Unavailable, "creation_unresolved"):
+            self.provider.recover_split(clip, digest, "two")
         with self.assertRaisesRegex(Unavailable, "creation_unresolved"):
             self.provider.split(clip, digest, "two")
         self.assertEqual(sum(name == "audio_stems_create" for name, _ in self.calls), 1)
