@@ -36,10 +36,12 @@ class AutomationProbeTests(unittest.TestCase):
 
     def test_absent_rows_and_empty_rows_are_distinct(self):
         for read in ({"status": -1, "elements": None}, {"status": 0, "elements": None}):
-            with self.assertRaises(RuntimeError):
-                probe.rows_of(read)
-        self.assertEqual(probe.rows_of({"status": 0, "elements": []}), [])
-
+            sample = probe.Capture(None)
+            self.assertEqual(sample.array(read, "AXRows"), [])
+            self.assertTrue(sample.gaps)
+        sample = probe.Capture(None)
+        self.assertEqual(sample.array({"status": 0, "elements": []}, "AXRows"), [])
+        self.assertEqual(sample.gaps, [])
 
     def test_foreign_process_selection_stops_before_any_action(self):
         for observed, override in [([2], None), ([1, 2], None), ([1], "com.apple.mobilelogic")]:
@@ -70,16 +72,39 @@ class AutomationProbeTests(unittest.TestCase):
 
     def test_region_header_or_incomplete_event_cannot_be_stable(self):
         headers = ["L", "M", "Position", "Status", "Ch", "Num", "Val", "Length/Info"]
-        event = ["1 1 1 1", "Note", "1", "C3", "100", "0 0 3 48"]
+        event = ["1 1 1 1", "Note", 1, 60, "100", "0 0 3 48"]
         for titles, cells in [(headers[:6], [event]), (headers, [[]]), (headers, []),
-                              (headers, [event[:-1] + [None]])]:
-            with self.assertRaises(RuntimeError):
-                probe.validate_events("en", titles, cells)
-        probe.validate_events("en", headers, [event])
+                              (headers, [event[:-1] + [None]]), (headers, [event[:2] + [True] + event[3:]])]:
+            self.assertTrue(probe.event_gaps("en", titles, cells))
+        self.assertEqual(probe.event_gaps("en", headers, [event]), [])
+
+    def test_only_measured_leaves_may_answer_without_children(self):
+        # One rule for every traversal. A container that answers "no children" is unread.
+        ax = Mock()
+        for kind, status, complete in [("AXButton", -25212, True), ("AXSplitter", -25205, True),
+                                       ("AXSlider", -25212, False), ("AXLayoutItem", -25212, False),
+                                       ("AXCell", -25212, False), ("AXButton", -25204, False),
+                                       ("AXGroup", -25205, False), (None, -25212, False)]:
+            with self.subTest(kind=kind, status=status):
+                ax.elements.return_value = {"status": status, "elements": None}
+                self.assertEqual(probe.child_list(ax, "node", kind)[2] is None, complete)
+
+    def test_an_empty_lane_is_known_only_through_an_empty_selection(self):
+        for chosen, complete in [({"status": 0, "elements": []}, True), ({"status": 0, "elements": ["x"]}, False),
+                                 ({"status": -25204, "elements": None}, False)]:
+            with self.subTest(chosen=chosen):
+                ax = Mock()
+                ax.elements.side_effect = [{"status": -25212, "elements": None}, chosen]
+                self.assertEqual(probe.child_list(ax, "lane", "AXLayoutArea")[2] is None, complete)
 
 
 class FakeAX:
-    """The native boundary of the probe, including the menu and two independent flag reads."""
+    """The native boundary of the probe, including the menu and two independent Event List reads.
+
+    `read_hook(item, key)` and `child_hook(item, key, previous)` replace one answer when they return
+    one. `previous` is the attribute read immediately before, so a hook can fail only the census pass,
+    which reads AXHelp last and then AXChildren.
+    """
     app = "application"
     headings = ["L", "M", "Position", "Status", "Ch", "Num", "Val", "Length/Info"]
 
@@ -89,17 +114,20 @@ class FakeAX:
         self.ax.AXUIElementIsAttributeSettable.return_value = 0
         self.cf = Mock()
         self.actions = []
-        self.missing_header = self.mute_change = self.bad_flag = False
+        self.mute_change = self.bad_flag = False
         self.foreign = False
         self.previous = None
         self.event_read = 0
+        self.read_hook = lambda item, key: None
+        self.child_hook = lambda item, key, previous: None
         self.tree = dict(main_window=["rail", "arrange_content"], rail=["h1", "h2", "h3", "h4"],
                          h4=["parameter_box", "mode_box", "level_box"], fourth=["clip"],
                          bar=["mix_root", "edit_root", "window_root"], mix_root=["mix_menu"],
                          mix_menu=["show_lanes", "create_root"], create_root=["create_menu"],
                          create_menu=["make_points"], edit_root=["edit_menu"], edit_menu=["undo_item"],
                          window_root=["window_menu"], window_menu=["show_list"],
-                         list_window=["grid"], title_row=list(range(8)), data_row=list(range(10, 18)))
+                         list_window=["grid"], title_row=list(range(8)), data_row=list(range(10, 18)),
+                         volume_slider=["indicator"])
         self.titles = dict(mix_root="Mix", edit_root="Edit", window_root="Window",
                            show_lanes="Show Automation", create_root="Create Track Automation",
                            make_points="Create 2 Automation Points at Region Borders", show_list="Open Event List")
@@ -116,9 +144,13 @@ class FakeAX:
 
     def value(self, item, key):
         self.previous = (item, key)
+        hooked = self.read_hook(item, key)
+        if hooked is not None:
+            return hooked
         roles = dict(main_window="AXWindow", list_window="AXWindow", rail="AXGroup", arrange_content="AXGroup",
                      bar="AXMenuBar", grid="AXTable", clip="AXLayoutItem", h4="AXLayoutItem", divider="AXSplitter",
-                     parameter_box="AXPopUpButton", mode_box="AXPopUpButton", level_box="AXButton")
+                     parameter_box="AXPopUpButton", mode_box="AXPopUpButton", level_box="AXButton",
+                     volume_slider="AXSlider", indicator="AXValueIndicator", sheet_child="AXSheet")
         for root in ("mix_menu", "edit_menu", "create_menu", "window_menu"):
             roles[root] = "AXMenu"
         for header in ("h1", "h2", "h3"):
@@ -130,14 +162,17 @@ class FakeAX:
             roles[index + 10] = "AXCell"
         names = dict(arrange_content="Tracks contents", fourth="fourth-track", h4="fourth-track",
                      clip="fixture-clip", parameter_box="Automation Parameter", mode_box="Automation Mode",
-                     level_box="Automation Value", mute_flag="Muted")
+                     level_box="Automation Value", mute_flag="Muted", volume_slider="Volume")
         names.update({n: "cell text" for n in range(22, 28)})
         titles = {**self.titles, "undo_item": "Undo Create 2 Track Automation Points at Region Borders"
                   if "make_points" in self.actions else "Undo Earlier"}
         titles.update(enumerate(self.headings))
-        values = dict(parameter_box="Volume", mode_box="Read", level_box=0, mute_flag=1)
+        # Ch and Num carry numbers. Val's raw value is not what the list shows.
+        values = {"parameter_box": "Volume", "mode_box": "Read", "level_box": 0, "mute_flag": 1,
+                  24: 1, 25: 60, 26: 17}
+        shown = {"level_box": "+0.0 dB", "volume_slider": "+0.0 dB", 26: "100"}
         attrs = {"AXRole": roles.get(item, "AXButton"), "AXSubrole": "AXSortButton",
-                 "AXValue": values.get(item), "AXValueDescription": "+0.0 dB" if item == "level_box" else None,
+                 "AXValue": values.get(item), "AXValueDescription": shown.get(item),
                  "AXDescription": names.get(item), "AXHelp": "MIDI region" if item == "clip" else None,
                  "AXDocument": None if self.foreign else self.path.as_uri(), "AXFrontmost": True,
                  "AXMain": True, "AXSelected": item == "clip", "AXTitle": titles.get(item),
@@ -146,9 +181,15 @@ class FakeAX:
 
     def elements(self, item, key):
         previous, self.previous = self.previous, None
+        hooked = self.child_hook(item, key, previous)
+        if hooked is not None:
+            return hooked
         rows = self.tree.get(item, [])
         if item == "divider":
             return {"status": -25212, "elements": None}
+        if key == "AXSheets":
+            # Logic answers AXSheets as unsupported, also while a sheet is visible.
+            return {"status": -25205, "elements": None}
         if key == "AXWindows":
             rows = ["main_window"] + (["list_window"] if "show_list" in self.actions else [])
         elif key == "AXSelectedChildren":
@@ -160,8 +201,6 @@ class FakeAX:
                 if "show_lanes" in self.actions:
                     rows.append("lane_button")
             rows.append("drop")
-        elif item == "h4" and self.missing_header and previous and previous[0] == item:
-            return {"status": -25212, "elements": None}
         elif key == "AXRows":
             self.event_read += 1
             rows = ["data_row"]
@@ -207,9 +246,24 @@ class ProbeTests(unittest.TestCase):
             probe.probe("en", self.ax.path, scenario, result)
         return result
 
+    def fresh(self):
+        self.ax = FakeAX(self.ax.path)
+        return self.ax
+
+    def assert_refused_with_both_samples(self, pattern):
+        with self.assertRaisesRegex(RuntimeError, pattern):
+            self.run_probe()
+        self.assertNotIn("stable", self.output)
+        for key in ("first", "second"):
+            self.assertIn(key, self.output)
+            self.assertTrue(self.output[key]["gaps"])
+
+    # --- a census is complete or refused ---
+
     def test_missing_header_children_cannot_make_two_matching_hashes(self):
-        self.ax.missing_header = True
-        with self.assertRaisesRegex(RuntimeError, "header.*-25212"):
+        self.ax.child_hook = lambda item, key, previous: (
+            {"status": -25212, "elements": None} if item == "h4" and previous == ("h4", "AXHelp") else None)
+        with self.assertRaisesRegex(RuntimeError, r"AXChildren \(-25212\)"):
             self.run_probe("create")
         self.assertNotIn("make_points", self.ax.actions)
 
@@ -231,16 +285,120 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(rows[4]["child_status"], -25212)
             self.assertEqual(rows[4]["child_count"], 0)
 
+    def test_slider_without_its_indicator_is_an_incomplete_census(self):
+        # A header slider answering no children in both captures used to hide its indicator.
+        self.ax.tree["h4"].append("volume_slider")
+        result = self.run_probe("create")
+        self.assertEqual([r["AXRole"]["value"] for r in result["census"]["before"]["readings"][4:6]],
+                         ["AXSlider", "AXValueIndicator"])
+        for status in (-25205, -25212):
+            with self.subTest(status=status):
+                self.fresh().tree["h4"].append("volume_slider")
+                self.ax.child_hook = lambda item, key, previous, status=status: (
+                    {"status": status, "elements": None}
+                    if item == "volume_slider" and previous == (item, "AXHelp") else None)
+                with self.assertRaisesRegex(RuntimeError, rf"AXSlider AXChildren \({status}\)"):
+                    self.run_probe("create")
+                self.assertNotIn("make_points", self.ax.actions)
+                self.assertTrue(self.output["census"]["before"]["gaps"])
+
+    def test_container_without_children_stops_the_guard_before_any_action(self):
+        # The same rule in the guard walk: another track header cannot answer "no children".
+        self.ax.child_hook = lambda item, key, previous: (
+            {"status": -25212, "elements": None} if item == "h2" and key == "AXChildren" else None)
+        with self.assertRaisesRegex(RuntimeError, r"AXLayoutItem AXChildren \(-25212\)"):
+            self.run_probe("create")
+        self.assertEqual(self.ax.actions, [])
+
+    def test_unreadable_selection_is_refused(self):
+        # A failed AXSelectedChildren read could hide a second selection.
+        self.ax.child_hook = lambda item, key, previous: (
+            {"status": -25204, "elements": None} if item == "third" and key == "AXSelectedChildren" else None)
+        with self.assertRaises(RuntimeError):
+            self.run_probe("create")
+        self.assertEqual(self.ax.actions, [])
+
+    def test_unreadable_event_row_is_never_two_empty_rows(self):
+        # A row whose AXChildren failed twice used to read as [[]] twice.
+        self.ax.child_hook = lambda item, key, previous: (
+            {"status": -25204, "elements": None} if item == "data_row" else None)
+        self.assert_refused_with_both_samples(r"-25204")
+
+    # --- two Event List reads agree only when every field attribute agrees ---
+
     def test_changed_mute_is_not_stable(self):
         self.ax.mute_change = True
         with self.assertRaisesRegex(RuntimeError, "Changing event rows"):
             self.run_probe()
 
+    def test_velocity_change_behind_a_constant_description_is_not_stable(self):
+        self.ax.read_hook = lambda item, key: (
+            {"status": 0, "value": "100" if self.ax.event_read == 1 else "90"}
+            if (item, key) == (26, "AXValueDescription") else None)
+        with self.assertRaisesRegex(RuntimeError, "Changing event rows"):
+            self.run_probe()
+        self.assertEqual([self.output[k]["rows"][0][4] for k in ("first", "second")], ["100", "90"])
+
+    def test_raw_value_change_behind_constant_text_is_not_stable(self):
+        # Val shows AXValueDescription; its AXValue changing is still a change.
+        self.ax.read_hook = lambda item, key: (
+            {"status": 0, "value": 17 if self.ax.event_read == 1 else 18} if (item, key) == (26, "AXValue") else None)
+        with self.assertRaisesRegex(RuntimeError, "Changing event rows"):
+            self.run_probe()
+        self.assertEqual(self.output["first"]["rows"], self.output["second"]["rows"])
+
+    def test_description_cannot_stand_in_for_the_displayed_value(self):
+        self.ax.read_hook = lambda item, key: (
+            {"status": -25212, "value": None} if (item, key) == (26, "AXValueDescription") else None)
+        self.assert_refused_with_both_samples("Val")
+
+    def test_complete_reads_retain_every_field_attribute(self):
+        result = self.run_probe()
+        self.assertTrue(result["stable"])
+        self.assertEqual(result["first"]["rows"], [["cell text", "cell text", 1, 60, "100", "cell text"]])
+        self.assertEqual(result["first"]["fields"][0][4]["AXDescription"], {"status": 0, "value": "cell text"})
+        self.assertEqual(result["first"]["fields"][0][4]["AXValue"], {"status": 0, "value": 17})
+
+    # --- one guard before every action and every capture ---
+
+    def test_sheet_listed_only_in_axsheets_never_receives_an_action(self):
+        for read in ({"status": 0, "elements": ["sheet"]}, {"status": -25204, "elements": None},
+                     {"status": 0, "elements": None, "not_an_array": True}):
+            with self.subTest(read=read):
+                self.fresh().child_hook = lambda item, key, previous, read=read: (
+                    read if (item, key) == ("main_window", "AXSheets") else None)
+                with self.assertRaisesRegex(RuntimeError, "AXSheets"):
+                    self.run_probe("create")
+                self.assertEqual(self.ax.actions, [])
+
+    def test_descendant_sheet_never_receives_an_action(self):
+        self.ax.tree["main_window"].append("sheet_child")
+        with self.assertRaisesRegex(RuntimeError, "sheet"):
+            self.run_probe("create")
+        self.assertEqual(self.ax.actions, [])
+
+    def test_sheet_on_the_event_list_stops_the_second_read(self):
+        self.ax.child_hook = lambda item, key, previous: (
+            {"status": 0, "elements": ["sheet"]}
+            if (item, key) == ("list_window", "AXSheets") and self.ax.event_read else None)
+        with self.assertRaisesRegex(RuntimeError, "AXSheets"):
+            self.run_probe()
+        self.assertIn("first", self.output)
+        self.assertNotIn("second", self.output)
+        self.assertNotIn("stable", self.output)
+
+    def test_foreign_project_never_receives_an_action(self):
+        self.ax.foreign = True
+        with self.assertRaises(RuntimeError):
+            self.run_probe("create")
+        self.assertEqual(self.ax.actions, [])
+
+    # --- a failed read is data in the sample, not an exception ---
+
     def test_failed_flag_read_is_not_an_empty_flag(self):
         for status in (-25204, -25200, -25212):
             with self.subTest(status=status):
-                self.ax = FakeAX(self.ax.path)
-                self.ax.bad_flag = status
+                self.fresh().bad_flag = status
                 with self.assertRaisesRegex(RuntimeError, str(status)):
                     self.run_probe()
                 self.assertNotIn("stable", self.output)
@@ -248,11 +406,30 @@ class ProbeTests(unittest.TestCase):
                     self.assertEqual(self.output[key]["flags"][0][0], {"status": status, "unreadable": True})
                     self.assertEqual(len(self.output[key]["rows"]), 1)
 
-    def test_foreign_project_never_receives_an_action(self):
-        self.ax.foreign = True
-        with self.assertRaises(RuntimeError):
+    def test_failed_attribute_on_a_populated_flag_keeps_both_samples(self):
+        self.ax.child_hook = lambda item, key, previous: (
+            {"status": 0, "elements": ["lock_flag"]} if item == 10 else None)
+        self.ax.read_hook = lambda item, key: (
+            {"status": -25204, "value": None} if (item, key) == ("lock_flag", "AXValue") else None)
+        self.assert_refused_with_both_samples(r"L AXValue \(-25204\)")
+        for key in ("first", "second"):
+            self.assertEqual(self.output[key]["flags"][0][0]["AXValue"], {"status": -25204, "value": None})
+
+    def test_failed_field_attribute_keeps_both_samples(self):
+        self.ax.read_hook = lambda item, key: (
+            {"status": -25204, "value": None} if (item, key) == (26, "AXValueDescription") else None)
+        self.assert_refused_with_both_samples(r"Val AXValueDescription \(-25204\)")
+
+    def test_failed_census_attribute_after_creation_keeps_both_censuses(self):
+        self.ax.read_hook = lambda item, key: (
+            {"status": -25204, "value": None}
+            if (item, key) == ("h4", "AXSelected") and "make_points" in self.ax.actions else None)
+        with self.assertRaisesRegex(RuntimeError, r"AXSelected \(-25204\)"):
             self.run_probe("create")
-        self.assertEqual(self.ax.actions, [])
+        census = self.output["census"]
+        self.assertEqual(census["before"]["gaps"], [])
+        self.assertTrue(census["after"]["gaps"])
+        self.assertNotIn("identical", census)
 
 
 if __name__ == "__main__":

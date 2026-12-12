@@ -1,7 +1,7 @@
 {
-  "id": "2026-12-12-issue-1723-automation-lane",
+  "id": "2026-12-13-issue-1723-automation-lane",
   "schema": 3,
-  "date": "2026-12-12",
+  "date": "2026-12-13",
   "issues": [
     1723,
     884
@@ -27,7 +27,7 @@
     "Scripts/livekit/probe_1723_automation_lane.py"
   ],
   "evidence": [
-    "evidence/2026-12-12-issue-1723-automation-lane.runs.json"
+    "evidence/2026-12-13-issue-1723-automation-lane.runs.json"
   ],
   "method": "Repeated all six scenarios on 2026-12-13, each on a fresh saved copy. Checked the desktop process, project, selected region, fourth track, visible Volume lane and localized Undo entries. In both creation and conversion trials, recorded all attributes, statuses and children of the bound header and selected region before and after creating points. Each census digest indexes the matching array in readings_by_sha256. Hash the UTF-8 JSON array with sorted keys, unescaped Unicode and default Python separators. Read the separate Event List twice, including Lock and Mute.",
   "observations": [
@@ -112,6 +112,7 @@
   "limits": [
     "The two snapshots document six data columns. Lock and Mute are unknown. An unreadable flag cannot establish an empty cell or an unchanged row.",
     "The census covers the header and selected region. It excludes the lane container and other tracks.",
+    "Each saved data field is AXDescription, or AXValueDescription where the description was empty. The other attribute was not kept, so these runs cannot show a value that changed behind a constant description.",
     "Conversion changes the copy. The three fader rows do not establish the identity or level of the two original points. No relative trim, plug-in or marker-range operation was tested."
   ],
   "supersedes": null,
