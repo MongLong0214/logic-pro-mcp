@@ -521,7 +521,7 @@ enum WorkflowSkillCatalog {
         ],
         "logic_mixer": [
             "set_volume", "set_pan", "set_master_volume",
-            "insert_plugin", "set_plugin_param", "bank", "set_output_verified", "get_output_verified", "get_input_bus_verified", "set_input_bus_verified", "get_send_destination_verified", "set_send_output_verified", "get_send_bypass_verified", "set_send_bypass_verified", "set_send_level_verified", "set_send_mode_verified",
+            "insert_plugin", "remove_plugin", "set_plugin_param", "bank", "set_output_verified", "get_output_verified", "get_input_bus_verified", "set_input_bus_verified", "get_send_destination_verified", "set_send_output_verified", "get_send_bypass_verified", "set_send_bypass_verified", "set_send_level_verified", "set_send_mode_verified",
         ],
         "logic_plugins": [
             "get_inventory", "get_host_parameter_manifest", "get_param_verified", "get_channel_eq_state_verified", "plan_parameter_changes", "set_param_verified", "set_eq_band_verified", "insert_verified", "set_bypass_verified",

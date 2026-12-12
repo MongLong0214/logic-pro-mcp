@@ -2758,6 +2758,16 @@ enum AXLocalePolicy {
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAGUI.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/list#value"
     )
 
+    /// The item at the top of an OCCUPIED insert slot's plug-in menu that empties the slot (#1618).
+    static let pluginSlotNoPluginMenuItem = LabelSet(
+        canonical: "No Plug-in",
+        variants: ["플러그인 없음", "プラグインなし", "Kein Plug-in", "Ningún módulo", "Aucun module",
+                   "Nessun plugin", "Nenhum Plug-in", "没有插件", "沒有外掛模組"],
+        rationale: "Empties an occupied insert slot from its own plug-in menu (remove_plugin, #1618). "
+            + "Derived from Apple's own row in every locale Logic ships.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/No%20Plug-in#value"
+    )
+
     /// The word for a menu, as it appears INSIDE an AX action name.
     ///
     /// Logic localizes its custom action names. Measured 2026-09-18 on Logic 12.3 ko-KR: every
@@ -3981,6 +3991,7 @@ enum AXLocalePolicy {
         pluginEditorBypassControl,
         pluginSlotOpenControl,
         pluginSlotListControl,
+        pluginSlotNoPluginMenuItem,
         menuActionNameFragment,
         cycleRangeLabel,
         cycleRangeStart,

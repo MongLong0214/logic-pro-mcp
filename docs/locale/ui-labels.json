@@ -9,16 +9,16 @@
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 145, "superseded": 12, "unknown_version": 0, "unverified": 0, "derived": 105, "unmeasured": 1, "retired": 1, "not_measured_on_current": 118},
-  "ko-KR": {"current": 172, "superseded": 9, "unknown_version": 0, "unverified": 0, "derived": 81, "unmeasured": 1, "retired": 1, "not_measured_on_current": 91},
-  "ja-JP": {"current": 157, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 101, "unmeasured": 3, "retired": 1, "not_measured_on_current": 106},
-  "de-DE": {"current": 151, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 106, "unmeasured": 3, "retired": 1, "not_measured_on_current": 112},
-  "es-ES": {"current": 155, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 102, "unmeasured": 4, "retired": 1, "not_measured_on_current": 108},
-  "fr-FR": {"current": 148, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 110, "unmeasured": 4, "retired": 1, "not_measured_on_current": 115},
-  "it-IT": {"current": 146, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 105, "unmeasured": 11, "retired": 1, "not_measured_on_current": 117},
-  "pt-BR": {"current": 123, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 129, "unmeasured": 11, "retired": 1, "not_measured_on_current": 140},
-  "zh-CN": {"current": 160, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 96, "unmeasured": 5, "retired": 1, "not_measured_on_current": 103},
-  "zh-TW": {"current": 144, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 102, "unmeasured": 15, "retired": 1, "not_measured_on_current": 119}
+  "en-US": {"current": 145, "superseded": 12, "unknown_version": 0, "unverified": 0, "derived": 106, "unmeasured": 1, "retired": 1, "not_measured_on_current": 119},
+  "ko-KR": {"current": 172, "superseded": 9, "unknown_version": 0, "unverified": 0, "derived": 82, "unmeasured": 1, "retired": 1, "not_measured_on_current": 92},
+  "ja-JP": {"current": 157, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 102, "unmeasured": 3, "retired": 1, "not_measured_on_current": 107},
+  "de-DE": {"current": 151, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 107, "unmeasured": 3, "retired": 1, "not_measured_on_current": 113},
+  "es-ES": {"current": 155, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 103, "unmeasured": 4, "retired": 1, "not_measured_on_current": 109},
+  "fr-FR": {"current": 148, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 111, "unmeasured": 4, "retired": 1, "not_measured_on_current": 116},
+  "it-IT": {"current": 146, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 106, "unmeasured": 11, "retired": 1, "not_measured_on_current": 118},
+  "pt-BR": {"current": 123, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 130, "unmeasured": 11, "retired": 1, "not_measured_on_current": 141},
+  "zh-CN": {"current": 160, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 97, "unmeasured": 5, "retired": 1, "not_measured_on_current": 104},
+  "zh-TW": {"current": 144, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 103, "unmeasured": 15, "retired": 1, "not_measured_on_current": 120}
  },
  "labels": {
   "allMIDITracksAsMIDIFileMenuItem": {
@@ -1351,7 +1351,7 @@
    "rationale": "Track-menu leaf, derived from the row Apple keys it under so every language ",
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
-   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Flatten Stack", "ko-KR": "strings:ko:ships_up_to_case:스택 평탄화", "ja-JP": "strings:ja:ships_up_to_case:スタックをフラット化", "de-DE": "strings:de:ships_up_to_case:Spurstapel reduzieren", "es-ES": "strings:es:ships_up_to_case:Compactar pila", "fr-FR": "strings:fr:ships_up_to_case:Aplatir la pile", "it-IT": "strings:it:ships_up_to_case:Compatta pila", "pt-BR": "strings:pt:ships_up_to_case:Nivelar Stack", "zh-CN": "strings:zh_CN:ships_up_to_case:展平堆栈", "zh-TW": "strings:zh_TW:ships_up_to_case:壓平堆疊"}
+   "coverage_derived": {"en-US": "quickhelp:en:ships_up_to_case:Flatten Stack", "ko-KR": "quickhelp:ko:ships_up_to_case:스택 평탄화", "ja-JP": "quickhelp:ja:ships_up_to_case:スタックをフラット化", "de-DE": "strings:de:ships_up_to_case:Spurstapel reduzieren", "es-ES": "quickhelp:es:ships_up_to_case:Compactar pila", "fr-FR": "strings:fr:ships_up_to_case:Aplatir la pile", "it-IT": "strings:it:ships_up_to_case:Compatta pila", "pt-BR": "strings:pt:ships_up_to_case:Nivelar Stack", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:展平堆栈", "zh-TW": "strings:zh_TW:ships_up_to_case:壓平堆疊"}
   },
   "folderStackRadio": {
    "canonical": "Folder stack",
@@ -2933,6 +2933,14 @@
    "coverage_derived": {"zh-TW": "strings:zh_TW:ships_up_to_case:列表"},
    "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current"}
   },
+  "pluginSlotNoPluginMenuItem": {
+   "canonical": "No Plug-in",
+   "variants": ["플러그인 없음", "プラグインなし", "Kein Plug-in", "Ningún módulo", "Aucun module", "Nessun plugin", "Nenhum Plug-in", "没有插件", "沒有外掛模組"],
+   "rationale": "Empties an occupied insert slot from its own plug-in menu (remove_plugin, #1618). ",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "quickhelp:en:ships_up_to_case:No Plug-in", "ko-KR": "quickhelp:ko:ships_up_to_case:플러그인 없음", "ja-JP": "quickhelp:ja:ships_up_to_case:プラグインなし", "de-DE": "quickhelp:de:ships_up_to_case:Kein Plug-in", "es-ES": "strings:es:ships_up_to_case:Ningún módulo", "fr-FR": "strings:fr:ships_up_to_case:Aucun module", "it-IT": "strings:it:ships_up_to_case:Nessun plugin", "pt-BR": "strings:pt:ships_up_to_case:Nenhum Plug-in", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:没有插件", "zh-TW": "strings:zh_TW:ships_up_to_case:沒有外掛模組"}
+  },
   "pluginSlotOpenControl": {
    "canonical": "open",
    "variants": ["열기", "開く", "geöffnet", "abrir", "ouvrir", "apri", "打开", "打開"],
@@ -4129,7 +4137,7 @@
    "rationale": "New Track Stack sheet radio button, derived from the row Apple keys it under so every language ",
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
-   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Summing stack", "ko-KR": "strings:ko:ships_up_to_case:서밍 스택", "ja-JP": "strings:ja:ships_up_to_case:サミングスタック", "de-DE": "strings:de:ships_up_to_case:Summenstapel", "es-ES": "strings:es:ships_up_to_case:Pila de suma", "fr-FR": "strings:fr:ships_up_to_case:Pile de sommation", "it-IT": "strings:it:ships_up_to_case:Pila somma", "pt-BR": "strings:pt:ships_up_to_case:Conjunto de soma", "zh-CN": "strings:zh_CN:ships_up_to_case:总和堆栈", "zh-TW": "strings:zh_TW:ships_up_to_case:匯合堆疊"}
+   "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:Summing stack", "ko-KR": "niblabels:ko:ships_up_to_case:서밍 스택", "ja-JP": "strings:ja:ships_up_to_case:サミングスタック", "de-DE": "niblabels:de:ships_up_to_case:Summenstapel", "es-ES": "niblabels:es:ships_up_to_case:Pila de suma", "fr-FR": "niblabels:fr:ships_up_to_case:Pile de sommation", "it-IT": "niblabels:it:ships_up_to_case:Pila somma", "pt-BR": "niblabels:pt:ships_up_to_case:Conjunto de soma", "zh-CN": "niblabels:zh_CN:ships_up_to_case:总和堆栈", "zh-TW": "niblabels:zh_TW:ships_up_to_case:匯合堆疊"}
   },
   "systemOverloadAlertText": {
    "canonical": "System Overload\nThe audio engine was unable to process all required data in time.",

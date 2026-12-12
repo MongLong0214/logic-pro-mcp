@@ -95,7 +95,7 @@
     "absence/stringsdict.zh_TW.folded.u32": "cb05cb91b11c48fe49a45e09d77fedcdb82e237cb5559654e5093de245938d5d",
     "absence/stringsdict.zh_TW.u32": "f396f46dccd91e159f69cd928d001dac04748839952868531008624bfaf787a5",
     "absence/translated.en.u32": "e2d776fd8301c227d6604fe67a7ac94db6a21876437e0c5e30ea6a31efd989d7",
-    "index/madsp.tsv": "d52ff5ba7a4e6f622d624e275488705246f52a0fffc9501c72d9976071e5cf82",
+    "index/madsp.tsv": "81015c0da05cdc64ebc81341a7698cc35cb0cd82c5e932391aad1e5d718f1090",
     "index/madsp.values.tsv": "81c2945e23ef803ec6c80a4b3b1dab6f4d4d7f16554dc07956accb89e667190f",
     "index/nib.tsv": "cfa538478c6a0197d838e2629612e14ec1706fd42e09252351619754c7b2d59c",
     "index/nib.values.tsv": "81c2945e23ef803ec6c80a4b3b1dab6f4d4d7f16554dc07956accb89e667190f",
@@ -109,12 +109,12 @@
     "index/pluginsettings.values.tsv": "81c2945e23ef803ec6c80a4b3b1dab6f4d4d7f16554dc07956accb89e667190f",
     "index/quickhelp.tsv": "c7137fa138879937177d7a89744a05e3de1156887d4e51a931cafa9744e23782",
     "index/quickhelp.values.tsv": "01a53e19bfe9c395f7453ba98b326b9cad62d4ea2c3f399c906deca7c3ea2ddc",
-    "index/strings.tsv": "2093f0d0423db802d8da66d7c0a3417ef6d8fe79505c47f1f272aa6915bf5f68",
+    "index/strings.tsv": "7587ef9dc4955a4247dcb9dd6c41b60b86dd0324d3a9392db5a2212efb03c9c6",
     "index/strings.values.tsv": "0bd5510b6881b2579e6f9ccec6f293f773b83c73518d65fc439564f9a0446524",
     "index/stringsdict.tsv": "538081502dfdd84fb916e331a08b1682b64807cdbc2adbfe6faf9c70a983a511",
     "index/stringsdict.values.tsv": "81c2945e23ef803ec6c80a4b3b1dab6f4d4d7f16554dc07956accb89e667190f",
-    "ledger/casefold.tsv": "7feb200a3888d80673f13f4617e9732707c6fedc53a5986c1bec4c13b82f3392",
-    "ledger/presence.tsv": "363354b183fe4cbca8e03db5d00135862da596e1ddb384a524d8fc3b1bc7cbad"
+    "ledger/casefold.tsv": "4dce75dfd85aba460901e50d4df600a1c74abbc51be1638474312763b423db8e",
+    "ledger/presence.tsv": "da782a4718ca520892fc833c81dfb17b57a310e570700c17cb107d98e2e21723"
   },
   "extractor_version": 3,
   "ledger_casefold_entries": {
@@ -123,41 +123,41 @@
     },
     "niblabels": {
       "-": 40,
-      "de": 31,
-      "en": 36,
-      "es": 30,
-      "fr": 32,
-      "it": 32,
+      "de": 32,
+      "en": 37,
+      "es": 31,
+      "fr": 33,
+      "it": 33,
       "ja": 38,
-      "ko": 42,
-      "pt": 32,
-      "zh_CN": 37,
-      "zh_TW": 35
+      "ko": 43,
+      "pt": 33,
+      "zh_CN": 38,
+      "zh_TW": 36
     },
     "nibstrings": {
       "en": 116
     },
     "quickhelp": {
-      "de": 65,
-      "en": 74,
-      "es": 68,
+      "de": 66,
+      "en": 76,
+      "es": 69,
       "fr": 13,
-      "ja": 77,
-      "ko": 83,
-      "zh_CN": 59
+      "ja": 79,
+      "ko": 85,
+      "zh_CN": 61
     },
     "strings": {
       "-": 2,
-      "de": 234,
-      "en": 234,
-      "es": 239,
-      "fr": 226,
-      "it": 231,
-      "ja": 235,
-      "ko": 233,
-      "pt": 240,
-      "zh_CN": 225,
-      "zh_TW": 211
+      "de": 235,
+      "en": 235,
+      "es": 240,
+      "fr": 227,
+      "it": 232,
+      "ja": 236,
+      "ko": 234,
+      "pt": 241,
+      "zh_CN": 226,
+      "zh_TW": 212
     }
   },
   "ledger_presence_entries": {
@@ -187,29 +187,29 @@
       "-": 7
     },
     "quickhelp": {
-      "de": 305,
-      "en": 316,
+      "de": 306,
+      "en": 317,
       "es": 312,
-      "fr": 257,
-      "it": 316,
-      "ja": 357,
-      "ko": 356,
-      "pt": 317,
-      "zh_CN": 330,
-      "zh_TW": 316
+      "fr": 258,
+      "it": 317,
+      "ja": 358,
+      "ko": 357,
+      "pt": 318,
+      "zh_CN": 331,
+      "zh_TW": 317
     },
     "strings": {
       "-": 3,
-      "de": 827,
-      "en": 789,
-      "es": 816,
-      "fr": 809,
-      "it": 820,
-      "ja": 799,
-      "ko": 805,
-      "pt": 834,
-      "zh_CN": 781,
-      "zh_TW": 787
+      "de": 828,
+      "en": 790,
+      "es": 817,
+      "fr": 810,
+      "it": 821,
+      "ja": 800,
+      "ko": 806,
+      "pt": 835,
+      "zh_CN": 782,
+      "zh_TW": 788
     }
   },
   "logic": {
@@ -234,7 +234,7 @@
       "absence_false_positive": {
         "-": 9.11299e-07
       },
-      "cited_rows": 6,
+      "cited_rows": 42,
       "cited_values": 0,
       "corpus_digest": "3e015ce94a8c7ff1889b360fc443fb96667cce1302649a9d4d467b9a298bb64e",
       "english_equal_rows_in_translated_units": {},
@@ -845,7 +845,7 @@
         "zh_CN": 1.232489e-05,
         "zh_TW": 1.1653407e-05
       },
-      "cited_rows": 7824,
+      "cited_rows": 7854,
       "cited_values": 4914,
       "corpus_digest": "be163333a326c4ef3d9e1b4923e399cc1fcf01fd04652a26f3b849a6d8a7c641",
       "english_equal_rows_in_translated_units": {
