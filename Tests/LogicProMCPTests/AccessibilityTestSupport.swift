@@ -128,15 +128,23 @@ final class FakeAXRuntimeBuilder: @unchecked Sendable {
         let batch: (@Sendable (AXUIElement, [String]) -> Result<[AnyObject], AXHelpers.AXStatusError>)?
         if controlBatchReadsEnabled {
             batch = { [self] element, names in
-                // Preserve individual fault handlers for unrelated attributes.
-                guard names == [kAXValueAttribute as String, kAXDescriptionAttribute as String] ||
-                      names == [kAXValueAttribute as String, kAXRoleAttribute as String] else {
-                    return .success(names.map { _ in NSNull() })
-                }
                 beforeBatchRead?(element, names)
                 let id = key(for: element)
                 let snapshot = attributesLock.withLock { attributeStorage[id] ?? [:] }
-                return .success(names.map { bridge(snapshot[$0]) ?? NSNull() })
+                var values: [AnyObject] = []
+                for name in names {
+                    // Children live separately from scalar attributes. A name
+                    // census also batches AXRole and AXChildren in this runtime.
+                    if name == kAXChildrenAttribute as String {
+                        switch childrenResultHandler?(element) ?? .success(children[id] ?? []) {
+                        case let .success(items): values.append(items as NSArray)
+                        case let .failure(error): return .failure(error)
+                        }
+                    } else {
+                        values.append(bridge(snapshot[name]) ?? NSNull())
+                    }
+                }
+                return .success(values)
             }
         } else { batch = nil }
         return AXHelpers.Runtime(
