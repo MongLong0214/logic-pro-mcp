@@ -3,7 +3,7 @@ import numpy as np
 import soundfile as sf
 from scipy.sparse import csr_matrix
 
-from .media import require
+from .media import ACTIVE_PEAK, ACTIVE_POWER, require
 from .reference import checked_path, onsets, spectral_blocks
 
 
@@ -68,13 +68,27 @@ def observe(root, part, *, model=None):
     short = 2**round(np.log2(rate * 1024 / 48000))
     flux, levels = [], []
     previous = np.zeros((1, short//2 + 1))
+    # A short impulse can cross the acquisition peak limit with almost
+    # no windowed power. Keep raw hop support, including the final partial hop.
+    support = []
     with sf.SoundFile(path) as src:
+        for block in src.blocks(blocksize=hop * 256):
+            starts = np.arange(0, len(block), hop)
+            widths = np.diff(np.r_[starts, len(block)])
+            peaks = np.maximum.reduceat(np.max(np.abs(block), axis=1), starts)
+            power = np.add.reduceat(block * block, starts, axis=0) / widths[:, None]
+            support.extend((peaks >= ACTIVE_PEAK) | np.any(power >= ACTIVE_POWER, axis=1))
         for _, (power,) in spectral_blocks([src], rate, length, short, hop):
             mag = np.sqrt(power.sum(axis=1))
             flux.extend(np.maximum(0, np.diff(mag, axis=0, prepend=previous)).sum(axis=1))
             previous = mag[-1:].copy()
             levels.extend((mag**2).sum(axis=1))
     attacks = onsets(np.asarray(flux), hop, rate).tolist()
+    for index, neighbor in ((0, 1), (len(support) - 1, len(support) - 2)):
+        if support[index] and (len(support) == 1 or not support[neighbor]):
+            if all(abs(at - index * hop) >= hop * 2 for at in attacks):
+                attacks.append(index * hop)
+    attacks.sort()
     notes = []
     if part["role"] in ("drums", "noise"):
         for start, following in zip(attacks, attacks[1:] + [length]):
@@ -100,7 +114,7 @@ def observe(root, part, *, model=None):
             if length - start >= stride * 2:
                 notes.append([start, length, key, amplitude])
     # Preserve transients and active unpitched spans even when no key fits.
-    audible = np.asarray(levels) >= 10**-7.5
+    audible = np.asarray(support) | (np.asarray(levels) >= ACTIVE_POWER)
     edges = np.flatnonzero(np.diff(np.r_[False, audible, False]))
     spans = [[int(a*hop), min(length, int(b*hop))] for a, b in edges.reshape((-1, 2))]
     require(notes or attacks or spans, "transcription_unavailable")

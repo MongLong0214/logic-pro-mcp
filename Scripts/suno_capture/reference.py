@@ -7,7 +7,7 @@ import soundfile as sf
 from scipy.ndimage import median_filter
 from scipy.signal import find_peaks
 
-from .media import (Unavailable, copy_to_cache, file_hash, identity, inspect_wav,
+from .media import (ACTIVE_PEAK, ACTIVE_POWER, Unavailable, copy_to_cache, file_hash, identity, inspect_wav,
                     require, same_format)
 from .provider import PARTS, VOICE
 
@@ -121,15 +121,15 @@ def third_activity(source, start, end, rate):
     while source.tell() < end:
         block = source.read(min(65536, end - source.tell()))
         require(len(block), "incomplete_audio")
-        if np.max(np.abs(block)) >= 1e-3:
+        if np.max(np.abs(block)) >= ACTIVE_PEAK:
             return True
         buffer = np.vstack((buffer, block))
         energy = np.vstack((np.zeros(2), np.cumsum(buffer * buffer, axis=0)))
         starts = np.arange(0, max(0, len(buffer) - width + 1), hop)
-        if np.any(energy[starts + width] - energy[starts] >= width * 10**-7.5):
+        if np.any(energy[starts + width] - energy[starts] >= width * ACTIVE_POWER):
             return True
         buffer = buffer[len(starts)*hop:]
-    return any(np.any(np.mean(buffer[i:]**2, axis=0) >= 10**-7.5) for i in range(0, len(buffer), hop))
+    return any(np.any(np.mean(buffer[i:]**2, axis=0) >= ACTIVE_POWER) for i in range(0, len(buffer), hop))
 
 
 def compare(root, master, observation, limits, voice=None):

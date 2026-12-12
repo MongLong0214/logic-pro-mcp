@@ -15,6 +15,7 @@ import soundfile as sf
 from .suno_capture import Provider, suno_capture
 from .suno_capture.media import (Unavailable, copy_to_cache, identity, inspect_wav, midi_observation,
                                  unpack_lanes)
+from .suno_capture.observations import observe
 from .suno_capture.provider import PARTS
 from .suno_capture.reference import aligned, compare, freeze, mix_options, reject_voice_copy, studio_mix
 from .suno_capture.studio import export
@@ -678,6 +679,25 @@ class Capture(unittest.TestCase):
         samples = np.zeros((96000, 2))
         samples[-2, 1] = .0015
         self.assertFalse(self.asset(samples)["silent"])
+        for position in (0, -2):
+            with self.subTest(position=position):
+                spike = np.zeros_like(samples)
+                spike[position, 1] = .0015
+                event = observe(self.root, dict(media=self.asset(spike), role="noise"))
+                frame = position % len(spike)
+                self.assertTrue(any(a <= frame < b for a, b in event["spans"]))
+                self.assertTrue(any(abs(t - frame) < 240 for t in event["attacks"]))
+        voice = waveform(70, frames=len(samples))
+        self.browser.zipped.write_bytes(archive([("0 Notes.wav", wave(samples)),
+                                               ("1 Vocal Cuts.wav", wave(voice)),
+                                               ("2 Empty.wav", wave(samples * 0))]))
+        self.behavior["audio_retrieve"] = lambda a: dict(id=a["id"], status="complete", metadata=dict(duration=2))
+        url = "https://example.org/boundary"
+        self.urls[url] = wave(samples + voice)
+        self.behavior["audio_download"] = lambda args: dict(status="ok", format="wav", url=url)
+        result = suno_capture(self.provider, "late-attack", **self.source)
+        self.assertEqual(result.get("status"), "ok", result.get("reason"))
+        self.assertIn("observation", result["manifest"]["parts"][0])
         samples[0, 0] = np.nan
         with self.assertRaisesRegex(Unavailable, "nonfinite_audio"):
             self.asset(samples)

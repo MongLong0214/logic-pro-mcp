@@ -16,6 +16,10 @@ import numpy as np
 import soundfile as sf
 
 
+ACTIVE_PEAK = 1e-3
+ACTIVE_POWER = 10**-7.5
+
+
 class Unavailable(Exception):
     """Only stable error codes may cross the host boundary."""
 
@@ -133,11 +137,11 @@ def inspect_wav(path):
                     total = np.vstack((np.zeros(2), np.cumsum(data * data, axis=0)))
                     starts = np.arange(0, max(0, len(data) - width + 1), hop)
                     level = total[starts + width] - total[starts]
-                    silent = peak < 1e-3 and not np.any(level >= width * 10**-7.5)
+                    silent = peak < ACTIVE_PEAK and not np.any(level >= width * ACTIVE_POWER)
                     tail = data[len(starts)*hop:]
             if silent:
                 for start in range(0, len(tail), hop):
-                    if np.any(np.mean(tail[start:] ** 2, axis=0) >= 10**-7.5):
+                    if np.any(np.mean(tail[start:] ** 2, axis=0) >= ACTIVE_POWER):
                         silent = False
                         break
             byte_width = {"PCM_16": 2, "PCM_24": 3, "FLOAT": 4, "PCM_32": 4}
