@@ -25,6 +25,7 @@ import contextlib
 import fcntl
 import json
 import os
+from pathlib import Path
 import re
 import socket
 import time
@@ -310,6 +311,97 @@ def competing_now(own_pids=()):
     return obs.readable(competing(rows, own_pids), rows_seen=len(rows))
 
 
+def _parent_argv():
+    """Read only the direct parent's counted argument vector. Never log its contents."""
+    import ctypes
+    import sys
+    if sys.platform != "darwin":
+        return None
+    # Darwin KERN_PROCARGS2 starts with argc, executable and padding.
+    # Stop after argc strings. The data after them is not an argument.
+    pid = os.getppid()
+    mib = (ctypes.c_int * 3)(1, 49, pid)
+    capacity = os.sysconf("SC_ARG_MAX")
+    if not 0 < capacity <= 8 * 1024 * 1024:
+        return None
+    buffer = ctypes.create_string_buffer(capacity)
+    size = ctypes.c_size_t(capacity)
+    try:
+        libc = ctypes.CDLL(None)
+        if libc.sysctl(mib, 3, buffer, ctypes.byref(size), None, 0) or size.value <= 4:
+            return None
+        argc = ctypes.c_int.from_buffer(buffer).value
+        if not 1 <= argc <= 4096:
+            return None
+        pos = ctypes.sizeof(ctypes.c_int)
+        data = memoryview(buffer).cast("B")
+        while pos < size.value and data[pos]:
+            pos += 1
+        while pos < size.value and not data[pos]:
+            pos += 1
+        args = []
+        for _ in range(argc):
+            start = pos
+            while pos < size.value and data[pos]:
+                pos += 1
+            if pos >= size.value:
+                return None
+            args.append(os.fsdecode(bytes(data[start:pos])))
+            pos += 1
+        return args if os.getppid() == pid else None
+    finally:
+        ctypes.memset(buffer, 0, capacity)
+
+
+def _isolated_parent(rivals, selector):
+    if len(rivals) != 1:
+        return False
+    parent = rivals[0]
+    if parent["pid"] != os.getppid() or parent["kind"] != "test bundle":
+        return False
+    argv = _parent_argv()
+    if not argv or os.getppid() != parent["pid"]:
+        return False
+    # ps joins arguments using spaces. Only exact argv entries can establish
+    # which tests were requested, including any additional filter forms.
+    switches = [i for i, arg in enumerate(argv) if arg.startswith(("--filter", "--skip"))]
+    if len(switches) != 1 or argv[switches[0]:switches[0]+2] != ["--filter", selector]:
+        return False
+    name = "LogicProMCPPackageTests"
+    bundle = (Path(__file__).resolve().parents[3] / ".build/debug" / (name + ".xctest")).resolve()
+    binary = bundle / "Contents/MacOS" / name
+    runner = Path(parent["comm"])
+    if runner.name not in TEST_RUNNERS and runner.resolve() != binary:
+        return False
+    if Path(argv[0]).name != runner.name:
+        return False
+    # The helper can pass the executable twice, as both the value of
+    # --test-bundle-path and a positional argument. Check the flag itself
+    # even if its value does not look like an XCTest path.
+    paths = [Path(arg).resolve() for arg in argv if ".xctest" in arg or Path(arg).name == name]
+    flags = [i for i, arg in enumerate(argv) if arg.startswith("--test-bundle-path")]
+    if not flags:
+        return len(paths) == 1 and paths[0] in (bundle, binary)
+    i = flags[0]
+    return (len(flags) == 1 and argv[i] == "--test-bundle-path" and i+1 < len(argv)
+            and Path(argv[i+1]).resolve() == binary and paths in ([binary], [binary, binary]))
+
+
+def still_exclusive(record, *, parent_test_filter=None):
+    """Recheck the original claim and competitor set before continuing live work."""
+    taken = record["lock"]
+    found = read_lock(taken["path"])
+    if not taken.get("acquired") or found.get("holder") != taken["holder"]:
+        return False
+    rivals = competing_now()
+    if not rivals["readable"]:
+        return False
+    if parent_test_filter is None:
+        return not rivals["value"]
+    return (record.get("parent_test_pid") == os.getppid()
+            and _isolated_parent(rivals["value"], parent_test_filter))
+
+
 @contextlib.contextmanager
 def claim(purpose, timeout_s, record, interval_s=5.0, path=None, break_stale=True,
           *, parent_test_filter=None):
@@ -343,16 +435,11 @@ def claim(purpose, timeout_s, record, interval_s=5.0, path=None, break_stale=Tru
         if parent_test_filter is not None:
             # A single-test Swift parent can await its own live driver. It
             # cannot authorize any other process, including a second bundle.
-            parents = [row for row in rivals["value"] if row["pid"] == os.getppid()
-                       and row["kind"] == "test bundle"
-                       and "LogicProMCPPackageTests" in row["args"]
-                       and row["args"].split().count("--filter") == 1
-                       and ("--filter " + parent_test_filter + " ") in row["args"] + " "]
-            if len(parents) != 1:
+            if not _isolated_parent(rivals["value"], parent_test_filter):
                 record["refused"] = "missing isolated parent test"
                 yield False
                 return
-            record["parent_test_pid"] = parents[0]["pid"]
+            record["parent_test_pid"] = rivals["value"][0]["pid"]
         if len(rivals["value"]) > int(parent_test_filter is not None):
             record["refused"] = "a LogicProMCP server or test bundle is running"
             yield False

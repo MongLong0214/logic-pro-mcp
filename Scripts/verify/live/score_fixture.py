@@ -5,6 +5,18 @@ from pathlib import Path
 import struct
 
 
+# Stable protocol values shared with the capture driver.
+FIRST = "first"
+REPEAT = "repeat"
+PITCH = "pitch"
+TIMING = "timing"
+VELOCITY = "velocity"
+INSTRUMENT = "instrument"
+MUTE = "mute"
+EDITS = (PITCH, TIMING, VELOCITY, INSTRUMENT, MUTE)
+STAGES = (FIRST, REPEAT, *EDITS)
+
+
 def vlq(value):
     assert 0 <= value < 1 << 28
     groups = [value & 127]
@@ -91,7 +103,7 @@ def verify_midi(path, change, *, exported=False):
                 raise ValueError("part assignment changed")
             lead = lane.name == "QA1750Lead"
             if exported:
-                lead_patch = "Solid Soul Electric Bass" if change == "instrument" else "Studio Grand"
+                lead_patch = "Solid Soul Electric Bass" if change == INSTRUMENT else "Studio Grand"
                 names = [message.name for message in lane if message.type == "instrument_name"]
                 if names != [lead_patch if lead else "Epic Cloud Formation"]:
                     raise ValueError("instrument assignment changed")
@@ -104,8 +116,8 @@ def verify_midi(path, change, *, exported=False):
     expected = {
         "QA1750Bass": [(480, 43, 82, 1080), (2160, 48, 88, 960),
                        (8160, 45, 92, 1200), (10080, 48, 80, 960)],
-        "QA1750Lead": [(4380 if change == "timing" else 4320, 70 if change == "pitch" else 69,
-                       76 if change == "velocity" else 96, 1440)],
+        "QA1750Lead": [(4380 if change == TIMING else 4320, 70 if change == PITCH else 69,
+                       76 if change == VELOCITY else 96, 1440)],
     }
     if sounding != expected:
         raise ValueError("unexpected note export by lane")

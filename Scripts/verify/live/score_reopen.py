@@ -2,12 +2,15 @@
 import argparse
 import ctypes
 from hashlib import sha256
+from io import BytesIO
 import json
 import os
 from pathlib import Path
+import plistlib
 import re
 import signal
 import subprocess
+import stat
 import sys
 import tempfile
 import time
@@ -18,7 +21,9 @@ from AppKit import NSRunningApplication, NSApplicationActivateIgnoringOtherApps
 import Quartz
 
 from . import cfbridge, exclusive
-from .score_fixture import generate, verify_midi
+from .score_fixture import (
+    EDITS, FIRST, INSTRUMENT, MUTE, PITCH, REPEAT, STAGES, TIMING, VELOCITY, generate, verify_midi
+)
 
 
 def check(ok, label):
@@ -48,12 +53,48 @@ def clean(value):
     return value
 
 
+def installed_host(app):
+    """Refuse a second installation or an app replaced since this launch."""
+    installed = Path("/Applications/Logic Pro.app").resolve(strict=True)
+    bundle = Path(app.bundleURL().path()).resolve(strict=True)
+    executable = Path(app.executableURL().path()).resolve(strict=True)
+    check(bundle == installed and executable.parent == bundle / "Contents/MacOS"
+          and not app.isTerminated(), "running Logic application")
+    plist = bundle / "Contents/Info.plist"
+    info = plistlib.loads(plist.read_bytes())
+    pin = Path(__file__).resolve().parents[3] / "docs/locale/ui-labels.json"
+    expected = json.loads(pin.read_text())["logic"]
+    check(info.get("CFBundleIdentifier") == app.bundleIdentifier() == Host.bundle
+          and info.get("CFBundleExecutable") == executable.name
+          and info.get("CFBundleShortVersionString") == expected["version"]
+          and info.get("CFBundleVersion") == expected["build"]
+          and plist.stat().st_mtime <= app.launchDate().timeIntervalSince1970(), "running Logic build")
+
+
+def identity(info):
+    check(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, "ordinary evidence file")
+    return info.st_dev, info.st_ino, info.st_size, info.st_ctime_ns, info.st_mtime_ns
+
+
+def snapshot(path):
+    """Read a single ordinary private file once, with a stable path and identity."""
+    before = identity(path.lstat())
+    check(path.resolve(strict=True) == path and before[2] <= 32 * 1024 * 1024, "unexpected evidence file")
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as source:
+        check(identity(os.fstat(source.fileno())) == before, "evidence replaced")
+        data = source.read(before[2] + 1)
+        check(len(data) == before[2] and identity(os.fstat(source.fileno())) == before
+              and identity(path.lstat()) == before, "evidence changed")
+    return data
+
+
 class Host:
     bundle = "com.apple.logic10"
 
     def __init__(self):
         apps = NSRunningApplication.runningApplicationsWithBundleIdentifier_(self.bundle)
         self.host = unique(apps, "running instance")
+        installed_host(self.host)
         self.ax = cfbridge.AX(self.host.processIdentifier(), messaging_timeout_s=1.5)
         check(self.ax.ax.AXIsProcessTrusted(), "Accessibility unavailable")
         vp = ctypes.c_void_p
@@ -68,13 +109,15 @@ class Host:
         self.existing = self.windows()
         self.existing_documents = {self.value(w, "Document") for w in self.existing}
         check(all(self.value(w, "Identifier") != "newProjectDialog" for w in self.existing), "existing chooser")
-        check(all(not self.value(w, "Modal") and not self.find(w, "Sheet", depth=1)
+        check(all(self.value(w, "Modal") == 0 and not self.find(w, "Sheet", depth=1)
                   and self.value(w, "Identifier") not in ("open-panel", "save-panel", "_NS:1217")
                   and self.value(w, "Title") != "설정" for w in self.existing), "existing dialog")
+        self.check_lane()
         self.host.activateWithOptions_(NSApplicationActivateIgnoringOtherApps)
         wait(lambda: self.value(self.ax.app, "Frontmost"), "frontmost Logic")
 
     def active(self):
+        self.check_lane()
         check(self.value(self.ax.app, "Frontmost") and not self.host.isTerminated(), "focus or process changed")
 
     def value(self, e, key):
@@ -88,7 +131,45 @@ class Host:
         return item["elements"] or []
 
     def windows(self):
-        return [w for w in self.children(self.ax.app, "Windows") if self.value(w, "Role") != "AXHelpTag"]
+        # The only proof of absence is a successfully read array. A value
+        # missing during a transition cannot serve as an empty inventory.
+        for attempt in range(4):
+            answer = self.ax.elements(self.ax.app, "AXWindows")
+            windows = answer.get("elements")
+            if answer.get("status") == 0 and isinstance(windows, list) and all(windows):
+                roles = [self.value(w, "Role") for w in windows]
+                if all(isinstance(role, str) and role for role in roles):
+                    return [w for w, role in zip(windows, roles) if role != "AXHelpTag"]
+            if attempt < 3:
+                time.sleep(.15)
+        raise RuntimeError("unreadable AXWindows inventory")
+
+    def flag(self, element, key="Value"):
+        value = self.value(element, key)
+        check(type(value) in (int, float, bool) and value in (0, 1), "unreadable control " + key)
+        return bool(value)
+
+    def modal_owner(self, dialog):
+        """Bind a modal and the main document behind it to the generated window."""
+        self.active()
+        windows = self.windows()
+        check(self.owned and windows and self.ax.same(windows[0], dialog)
+              and self.fresh(dialog) and self.fresh(self.owned)
+              and not self.ax.same(dialog, self.owned)
+              and sum(self.ax.same(w, self.owned) for w in windows[1:]) == 1
+              and self.value(self.owned, "Document") == self.document, "modal owner changed")
+        if self.flag(self.owned, "Main"):
+            check(all(not self.flag(w, "Main") for w in windows[1:] if not self.ax.same(w, self.owned)),
+                  "competing modal owner")
+        else:
+            # A native file panel temporarily clears AXMain on the project.
+            # Only the same document alone behind that panel is unambiguous.
+            check(self.document and len(windows) == 2 and self.flag(dialog, "Modal")
+                  and self.value(dialog, "Identifier") in ("open-panel", "save-panel"),
+                  "ambiguous panel owner")
+        if not self.document:
+            check(re.fullmatch(r"무제(?: \d+)? - 트랙", self.value(self.owned, "Title") or ""),
+                  "untitled owner changed")
 
     def front(self):
         self.active()
@@ -179,14 +260,15 @@ class Host:
         check(self.value(root, "Enabled"), "disabled menu " + path[-1])
         self.press(root)
 
-    def popup(self, w, popup, value):
+    def popup(self, w, popup, value, *, bound=False):
+        require_target = self.modal_owner if bound else self.current
         if self.value(popup, "Value") == value:
             return
-        self.current(w)
+        require_target(w)
         self.press(popup)
         menu = self.one(popup, "Menu", depth=1)
         item = self.one(menu, "MenuItem", value, depth=1)
-        self.current(w)
+        require_target(w)
         self.press(item)
         wait(lambda: self.value(popup, "Value") == value, "popup " + value)
 
@@ -206,9 +288,10 @@ class Host:
         wait(lambda: all(not self.ax.same(w, other) for other in self.windows()), "window closed")
 
     def key_in_panel(self, w, code):
-        self.current(w)
+        self.modal_owner(w)
         check(self.value(w, "Identifier") in ("open-panel", "save-panel"), "panel focus")
         script = ('tell application "System Events" to tell process "Logic Pro"\n'
+                  f' if unix id is not {self.host.processIdentifier()} then error "process changed"\n'
                   ' if not frontmost then error "focus lost"\n'
                   ' if (value of attribute "AXIdentifier" of window 1) is not in '
                   '{"open-panel","save-panel"} then error "panel lost"\n'
@@ -218,13 +301,14 @@ class Host:
     def panel(self, path, button, opening=False, package=False):
         ident = "open-panel" if opening else "save-panel"
         w = self.dialog(ident)
+        self.modal_owner(w)
         time.sleep(0.35)
         where = self.one(w, "PopUpButton", ident="where popup")
         if opening or self.value(where, "Value") != path.parent.name:
             self.key_in_panel(w, "5 using {command down, shift down}")
             field = wait(lambda: self.find(w, "TextField", ident="PathTextField"), "Go to Folder")[0]
             dest = str(path if opening else path.parent)
-            self.current(w)
+            self.modal_owner(w)
             self.set(field, dest)
             time.sleep(0.55)
             for _ in range(2):
@@ -237,11 +321,11 @@ class Host:
             if package:
                 check(self.value(self.one(w, "RadioButton", "패키지"), "Value") == 1, "package")
             field = self.one(w, "TextField", ident="saveAsNameTextField")
-            self.current(w)
+            self.modal_owner(w)
             self.set(field, path.stem)
         for _ in range(2):
             time.sleep(0.26)
-            self.current(w)
+            self.modal_owner(w)
             where = self.one(w, "PopUpButton", ident="where popup")
             check(self.value(where, "Value") == path.parent.name, "destination folder")
             if opening:
@@ -253,7 +337,7 @@ class Host:
                 check(self.value(field, "Value") in (path.name, path.stem), "output name")
                 check(not os.path.lexists(path) and not os.path.lexists(path.with_suffix("")), "occupied")
         ok = self.one(w, "Button", button, ident="OKButton")
-        self.current(w)
+        self.modal_owner(w)
         self.press(ok)
         wait(lambda: all(not self.ax.same(w, other) for other in self.windows()), "panel closed")
         if not opening:
@@ -264,7 +348,7 @@ class Host:
 class Qualification(Host):
     keep = "현재 프로젝트를 계속 열어두기"
 
-    def __init__(self, root):
+    def __init__(self, root, check_lane):
         self.root = root
         self.source = root / (root.name + ".mid")
         self.project = root / ("Score-" + root.name + ".logicx")
@@ -276,6 +360,7 @@ class Qualification(Host):
         self.creating = False
         self.restores = 0
         self.validated = {}
+        self.check_lane = check_lane
         super().__init__()
 
     def settings(self, restore=False, verify=False):
@@ -339,7 +424,7 @@ class Qualification(Host):
             return unique([g for g in self.find(sheet, "Group")
                            if (self.value(g, "Description") or "").startswith("MIDI,")], "MIDI")
         radio = self.one(midi(), "RadioButton", "소프트웨어 악기")
-        if not self.value(radio, "Value"):
+        if not self.flag(radio):
             self.current(w)
             self.press(radio)
         wait(lambda: self.value(midi(), "Description") == "MIDI, 소프트웨어 악기, 선택됨", "software instrument")
@@ -357,15 +442,16 @@ class Qualification(Host):
             alert = self.dialog(title="경고")
             check(any(self.value(t, "Value") == "템포 정보도 가져오겠습니까?"
                       for t in self.find(alert, "StaticText")), "tempo prompt")
-            self.current(alert)
+            self.modal_owner(alert)
             self.press(self.one(alert, "Button", "템포 가져오기"))
         wait(lambda: self.front() and self.ax.same(w, self.front()), "imported", 20)
         time.sleep(1.8)
         self.lanes()
         self.menu("파일", "별도 저장…", window=self.tracks())
         self.panel(self.project, "저장", package=True)
-        wait(lambda: self.project_front(), "saved package", 30)
-        self.owned = self.front()
+        saved = wait(self.project_front, "saved package", 30)
+        check(self.ax.same(w, saved), "saved owner changed")
+        self.owned = saved
         self.document = self.value(self.owned, "Document")
         wait(lambda: self.saved(self.owned), "saved state")
         self.export("saved")
@@ -396,7 +482,8 @@ class Qualification(Host):
 
     def close_project(self, clean_only=False):
         w = self.tracks()
-        check(self.project_front(), "only close the generated project")
+        front = self.project_front()
+        check(front and self.ax.same(w, front), "only close the generated project")
         # Never carry changed defaults through the gap between projects.
         if self.bounce_defaults:
             self.restore_output()
@@ -416,7 +503,7 @@ class Qualification(Host):
             texts = [self.value(t, "Value") or "" for t in self.find(status, "StaticText")]
             check(any("‘" + self.project.stem + "’" in v and "저장" in v for v in texts),
                   "only discard the generated project")
-            self.current(status)
+            self.modal_owner(status)
             self.press(self.one(status, "Button", "저장하지 않음"))
             wait(lambda: all(not self.ax.same(w, other) for other in self.windows()), "discarded", 20)
         wait(lambda: not any(self.shows_package(other) for other in self.windows()),
@@ -439,7 +526,7 @@ class Qualification(Host):
                 key = name[6:].lower()
                 check(name in ("QA1750Lead", "QA1750Bass") and key not in parts, "generated regions")
                 row = by_name[self.value(area, "Description")]
-                check(not self.value(self.one(row, "CheckBox", "솔로"), "Value"), "solo")
+                check(self.value(self.one(row, "CheckBox", "솔로"), "Value") == 0, "solo")
                 parts[key] = (row, region)
         check(set(parts) == {"lead", "bass"}, "two parts")
         check(not self.ax.same(parts["lead"][0], parts["bass"][0]), "separate instruments")
@@ -454,7 +541,7 @@ class Qualification(Host):
         print(change, "note events", notes, self.validated[path.name], flush=True)
 
     def validate_midi(self, path, change, *, exported=False):
-        data = path.read_bytes()
+        data = snapshot(path)
         notes = verify_midi(data, change, exported=exported)
         self.validated[path.name] = sha256(data).hexdigest()
         return notes
@@ -462,7 +549,7 @@ class Qualification(Host):
     def mute(self, lane, muted):
         row, region = self.lanes()[lane]
         button = self.one(row, "CheckBox", "음소거")
-        if self.value(button, "Value") != int(muted):
+        if self.flag(button) != muted:
             self.click(self.tracks(), button)
         row, region = self.lanes()[lane]
         check(self.value(self.one(row, "CheckBox", "음소거"), "Value") == int(muted)
@@ -474,7 +561,7 @@ class Qualification(Host):
         self.click(w, self.one(row, "RadioButton", "포커스 있음"))
         toolbar = self.one(w, "Toolbar", depth=1)
         cycle = self.one(toolbar, "CheckBox", ident="controlBar/cycleButton")
-        if self.value(cycle, "Value"):
+        if self.flag(cycle):
             self.click(w, cycle)
         check(self.value(cycle, "Value") == 0, "cycle off")
         self.menu("편집", "선택", "모두", window=self.tracks())
@@ -520,7 +607,8 @@ class Qualification(Host):
         desired = self.bounce_defaults if restore else settings
         for key, target in desired.items():
             check(actual[key] in (self.bounce_defaults[key], settings[key]), "external setting change")
-            self.popup(dialog, control("PopUpButton", key), target)
+            self.modal_owner(dialog)
+            self.popup(dialog, control("PopUpButton", key), target, bound=True)
         for key, target in desired.items():
             check(self.value(control("PopUpButton", key), "Value") == target, "bounce readback")
 
@@ -529,11 +617,13 @@ class Qualification(Host):
         self.menu("파일", "바운스", "프로젝트 또는 섹션…", window=self.tracks())
         dialog = self.dialog("_NS:1217")
         time.sleep(0.3)
+        self.modal_owner(dialog)
         return dialog
 
     def cancel_bounce(self, dialog):
-        self.current(dialog)
-        self.press(self.one(dialog, "Button", "취소"))
+        cancel = self.one(dialog, "Button", "취소")
+        self.modal_owner(dialog)
+        self.press(cancel)
         wait(self.project_front, "bounce dialog closed")
 
     def restore_output(self):
@@ -551,30 +641,36 @@ class Qualification(Host):
     def bounce(self, label, restore=False):
         path = self.root / (label + ".wav")
         dialog = self.bounce_dialog()
+        self.modal_owner(dialog)
         try:
             self.configure(dialog, restore)
         except BaseException:
             self.cancel_bounce(dialog)
             raise
-        self.current(dialog)
-        self.press(self.one(dialog, "Button", "확인"))
+        confirm = self.one(dialog, "Button", "확인")
+        self.modal_owner(dialog)
+        self.press(confirm)
         self.panel(path, "바운스")
         wait(lambda: path.stat().st_size >= 338688 * 6, "render", 120)
         time.sleep(0.45)
         wait(self.project_front, "return to generated project", 20)
         import soundfile
         time.sleep(0.35)
-        size = path.stat().st_size
-        meta = soundfile.info(path)
+        data = snapshot(path)
+        meta = soundfile.info(BytesIO(data))
         check(meta.channels == 2 and meta.samplerate == 44100 and meta.subtype == "PCM_24"
-              and meta.frames == 338688 and size == path.stat().st_size, "render format and length")
-        print(label, meta.frames, sha256(path.read_bytes()).hexdigest(), flush=True)
+              and meta.frames == 338688 and meta.format in ("WAV", "WAVEX"), "render format and length")
+        digest = sha256(data).hexdigest()
+        if not restore:
+            check(path.name not in self.validated, "duplicate render")
+            self.validated[path.name] = digest
+        print(label, meta.frames, digest, flush=True)
 
     def triplet(self, stage):
         self.last_stage = stage
         try:
             for output in ["mix", "lead", "bass"]:
-                self.mute("lead", output == "bass" or stage == "mute")
+                self.mute("lead", output == "bass" or stage == MUTE)
                 self.mute("bass", output == "lead")
                 self.bounce(f"{stage}-{output}")
         finally:
@@ -590,10 +686,10 @@ class Qualification(Host):
         check(self.value(self.one(lead, "RadioButton", "포커스 있음"), "Value") == 1, "lead focus")
         for lane, (_, item) in self.lanes().items():
             selected = lane == "lead"
-            if bool(self.value(item, "Selected")) != selected:
+            if self.flag(item, "Selected") != selected:
                 self.current(w)
                 self.set(item, selected, "Selected")
-        check(all(bool(self.value(r, "Selected")) == (lane == "lead")
+        check(all(self.flag(r, "Selected") == (lane == "lead")
                   for lane, (_, r) in self.lanes().items()), "lead only")
 
     def replace_patch(self):
@@ -672,12 +768,12 @@ class Qualification(Host):
         total = {"pitch": 1, "timing": 60, "velocity": 20}[change]
         for i in range(total):
             pos, key, vel, location, number, velocity = self.note_controls(w)
-            offset = i if change == "timing" else 0
+            offset = i if change == TIMING else 0
             check(location == ["2", "1", "3", str(1 + offset)] and number == 69
-                  and str(velocity) == str(96 - (i if change == "velocity" else 0)), "lead event")
-            if change == "pitch":
+                  and str(velocity) == str(96 - (i if change == VELOCITY else 0)), "lead event")
+            if change == PITCH:
                 self.step(w, key, 70)
-            elif change == "velocity":
+            elif change == VELOCITY:
                 self.step(w, vel, 0)
             else:
                 sliders = self.find(pos, "Slider", depth=1)
@@ -692,15 +788,15 @@ class Qualification(Host):
         try:
             self.adjust(w, change)
             _, _, _, new_position, new_key, new_velocity = self.note_controls(w)
-            check(new_position == ["2", "1", "3", "61" if change == "timing" else "1"]
-                  and new_key == (70 if change == "pitch" else 69)
-                  and str(new_velocity) == ("76" if change == "velocity" else "96"), "edited event")
+            check(new_position == ["2", "1", "3", "61" if change == TIMING else "1"]
+                  and new_key == (70 if change == PITCH else 69)
+                  and str(new_velocity) == ("76" if change == VELOCITY else "96"), "edited event")
         finally:
             self.close_window(w)
 
     def run(self):
         generate(self.source)
-        self.validate_midi(self.source, "first")
+        self.validate_midi(self.source, FIRST)
         incomplete = {"residual": ["interrupted"], "failures": {}}
         (self.root / "cleanup.json").write_text(json.dumps(incomplete))
 
@@ -714,17 +810,17 @@ class Qualification(Host):
             self.settings()
             self.new_project()
             self.open_project()
-            self.export("first")
+            self.export(FIRST)
             check(self.validated["first.mid"] == self.validated["saved.mid"],
                   "MIDI export changed after reopening")
-            self.triplet("first")
-            self.triplet("repeat")
-            for change in ("pitch", "timing", "velocity", "instrument", "mute"):
+            self.triplet(FIRST)
+            self.triplet(REPEAT)
+            for change in EDITS:
                 self.close_project()
                 self.open_project()
-                if change == "instrument":
+                if change == INSTRUMENT:
                     self.replace_patch()
-                elif change != "mute":
+                elif change != MUTE:
                     self.edit(change)
                 self.export(change)
                 self.triplet(change)
@@ -789,22 +885,34 @@ class Qualification(Host):
 
 def seal(root, validated):
     # Only a completed run with the AX session closed and lock released qualifies.
-    cleanup = json.loads((root / "cleanup.json").read_text())
+    cleanup_data = snapshot(root / "cleanup.json")
+    cleanup = json.loads(cleanup_data)
     check(cleanup == {"residual": [], "failures": {}}, "unverified cleanup")
     files = ["cleanup.json", "initial-output.json", "initial-policy.json",
              "saved.mid", root.name + ".mid"]
-    for stage in ("first", "repeat", "pitch", "timing", "velocity", "instrument", "mute"):
-        if stage != "repeat":
+    for stage in STAGES:
+        if stage != REPEAT:
             files.append(stage + ".mid")
         files.extend(f"{stage}-{part}.wav" for part in ("mix", "lead", "bass"))
-    hashes = {name: sha256((root / name).read_bytes()).hexdigest() for name in files}
+    hashes = {}
+    known = {}
     for name in files:
-        if name.endswith(".mid"):
-            check(validated.get(name) == hashes[name], "changed validated export " + name)
+        known[name] = identity((root / name).lstat())
+        data = snapshot(root / name)
+        hashes[name] = sha256(data).hexdigest()
+        if name.endswith((".mid", ".wav")):
+            check(validated.get(name) == hashes[name], "changed validated media " + name)
+        if name == "cleanup.json":
+            check(data == cleanup_data, "changed cleanup")
     temporary = root / "pending.json"
     payload = json.dumps(hashes, sort_keys=True).encode()
-    temporary.write_bytes(payload)
-    temporary.rename(root / "complete.json")
+    with temporary.open("xb") as output:
+        output.write(payload)
+    # A later read must not mask a replacement of an earlier capture.
+    for name, previous in known.items():
+        check(identity((root / name).lstat()) == previous, "changed during publication " + name)
+    os.link(temporary, root / "complete.json")
+    temporary.unlink()
     return sha256(payload).hexdigest()
 
 
@@ -822,7 +930,11 @@ def main():
             r"^(?:LogicProMCPTests\.ScoreReopenTests/(?:compareReopenedRenders\(\)))(?:/|$)")
     with exclusive.claim("score measurement", 15, record, **options) as acquired:
         check(acquired, record.get("refused"))
-        fixture = Qualification(root)
+
+        def check_lane():
+            check(exclusive.still_exclusive(record, **options), "live lane changed")
+
+        fixture = Qualification(root, check_lane)
         try:
             fixture.run()
         finally:
