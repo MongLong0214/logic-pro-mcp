@@ -412,7 +412,7 @@ for second in ("missing", "learned", "read", "relaunched"):
             nav["steps"].append(dict(report, rows=0, status="UNRESOLVED"))
         else:
             nav["steps"].append(dict(report, rows=2, status="OPENED", restored=True, project_untouched=True,
-                                     appeared=[window], closed_by=["CancelButton(AXWindow)"]))
+                                     appeared=[window], closed_by=["AXCancelButton(AXWindow)"]))
             nav["census"].append(dict(window, surface="s", step=step["id"], path="AXWindow[Test]", identifier=step["id"]))
             nav["census"].append(dict(surface="s", step=step["id"], role="AXButton",
                                       path="AXWindow[Test]/AXButton", identifier="CancelButton"))
