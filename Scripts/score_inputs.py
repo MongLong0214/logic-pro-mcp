@@ -43,11 +43,17 @@ def _format(raw):
     return rate, width, ("FLOAT" if tag == 3 else "PCM") + str(bits)
 
 
-def inspect_wav(path):
+def _open(directory, name):
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    return os.fdopen(fd, "rb")
+
+
+def inspect_wav(path, *, directory, initial):
     """Hash and validate the same bytes. Never follow a link to an input."""
     whole, pcm = hashlib.sha256(), hashlib.sha256()
-    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as src:
+    with _open(directory, path.name) as src:
         before = os.fstat(src.fileno())
+        require(_stamp(before) == initial, "input_changed")
         require(stat.S_ISREG(before.st_mode), "invalid_file")
 
         def read(n):
@@ -89,21 +95,32 @@ def inspect_wav(path):
             if count & 1:
                 read(1)
         require(frames, "invalid_wav")
-        require(_stamp(before) == _stamp(os.fstat(src.fileno())) == _stamp(path.lstat()), "input_changed")
+        require(_stamp(os.fstat(src.fileno())) == initial, "input_changed")
     return dict(file=path.name, sha256=whole.hexdigest(), pcm_sha256=pcm.hexdigest(), rate=rate,
                 frames=frames, channels=2, encoding=encoding, silent=not audible)
 
 
-def _inventory(folder):
-    require(folder.is_dir() and not folder.is_symlink(), "invalid_folder")
+def _inventory(directory):
     files = {}
-    for entry in folder.iterdir():
-        if entry.name == ".DS_Store":
+    for name in os.listdir(directory):
+        if name == ".DS_Store":
             continue
-        st = entry.lstat()
-        require(stat.S_ISREG(st.st_mode) and entry.suffix.casefold() == ".wav", "invalid_file")
-        files[entry.name] = _stamp(st)
+        st = os.stat(name, dir_fd=directory, follow_symlinks=False)
+        require(stat.S_ISREG(st.st_mode) and Path(name).suffix.casefold() == ".wav", "invalid_file")
+        files[name] = _stamp(st)
     return files
+
+
+def _recheck(directory, initial, rows):
+    for row in rows:
+        name = row["file"]
+        with _open(directory, name) as src:
+            require(_stamp(os.fstat(src.fileno())) == initial[name], "input_changed")
+            digest = hashlib.sha256()
+            for block in iter(lambda: src.read(262144), b""):
+                digest.update(block)
+            require(digest.hexdigest() == row["sha256"], "input_changed")
+    require(_inventory(directory) == initial, "input_changed")
 
 
 def _vocal(name):
@@ -114,8 +131,12 @@ def _vocal(name):
 def validate(folder, *, mix="mix.wav", exclude_vocals=(), instrumental_mix=False, expected=None):
     """Return private relative names and hashes. Recheck a retained digest before reuse."""
     folder = Path(folder)
+    directory = None
     try:
-        files = _inventory(folder)
+        require(folder.is_dir() and not folder.is_symlink(), "invalid_folder")
+        directory = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        initial = _stamp(os.fstat(directory))
+        files = _inventory(directory)
         names = sorted(files)
         require(len({unicodedata.normalize("NFC", n).casefold() for n in names}) == len(names),
                 "duplicate_input")
@@ -124,7 +145,7 @@ def validate(folder, *, mix="mix.wav", exclude_vocals=(), instrumental_mix=False
                 and all(type(n) is str and n in files for n in exclude_vocals)
                 and len(set(exclude_vocals)) == len(exclude_vocals)
                 and mix not in exclude_vocals and not _vocal(mix), "invalid_role")
-        full = inspect_wav(folder / mix)
+        full = inspect_wav(folder / mix, directory=directory, initial=files[mix])
         require(not full["silent"], "silent_input")
         parts, excluded, seen = [], [], set()
         if not instrumental_mix:
@@ -134,7 +155,7 @@ def validate(folder, *, mix="mix.wav", exclude_vocals=(), instrumental_mix=False
                 continue
             label = re.sub(r"[\W_]+", "", Path(name).stem.casefold())
             require(label not in {"mix", "fullmix", "master", "fullsong"}, "invalid_role")
-            row = inspect_wav(folder / name)
+            row = inspect_wav(folder / name, directory=directory, initial=files[name])
             require((row["rate"], row["frames"]) == (full["rate"], full["frames"]), "clock_mismatch")
             if not row["silent"]:
                 key = row["encoding"], row["pcm_sha256"]
@@ -146,9 +167,13 @@ def validate(folder, *, mix="mix.wav", exclude_vocals=(), instrumental_mix=False
                 require(not row["silent"], "silent_input")
                 parts.append(dict(row, part=f"part-{len(parts)+1:03d}", role="instrument", included=True))
         require(parts, "missing_instrument")
-        require(_inventory(folder) == files, "input_changed")
+        _recheck(directory, files, [full, *parts, *excluded])
+        require(_stamp(os.fstat(directory)) == initial == _stamp(folder.lstat()), "input_changed")
     except OSError:
         raise InvalidInput("unreadable_input") from None
+    finally:
+        if directory is not None:
+            os.close(directory)
     report = dict(version=1, rate=full["rate"], frames=full["frames"], channels=2,
                   mix=dict(full, role="instrumental" if instrumental_mix else "timing"),
                   parts=parts, excluded=excluded,

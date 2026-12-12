@@ -103,8 +103,8 @@ class Inputs(unittest.TestCase):
 
     def test_mutation_during_read_cannot_become_a_frozen_baseline(self):
         inspect = inputs.inspect_wav
-        def change(path):
-            result = inspect(path)
+        def change(path, **options):
+            result = inspect(path, **options)
             if path == self.mix:
                 self.bass.write_bytes(audio(peak=49))
             return result
@@ -133,6 +133,26 @@ class Inputs(unittest.TestCase):
     def test_excluded_vocals_still_need_the_same_clock(self):
         (self.root/"01 Lead Vocals.wav").write_bytes(audio(frames=100))
         self.check("clock_mismatch")
+
+    def test_folder_replacement_and_restoration_cannot_mix_versions(self):
+        inspect = inputs.inspect_wav
+        with tempfile.TemporaryDirectory(dir=self.root.parent) as staging:
+            alternate, saved = Path(staging)/"B", Path(staging)/"A"
+            alternate.mkdir()
+            (alternate/self.mix.name).write_bytes(audio(peak=35))
+            (alternate/self.bass.name).write_bytes(audio(peak=51))
+            def swap(path, **options):
+                if path.name != self.bass.name:
+                    return inspect(path, **options)
+                self.root.rename(saved)
+                alternate.rename(self.root)
+                try:
+                    return inspect(path, **options)
+                finally:
+                    self.root.rename(alternate)
+                    saved.rename(self.root)
+            with patch.object(inputs,"inspect_wav",side_effect=swap):
+                self.check("input_changed")
 
     def test_cli_exposes_counts_and_a_digest_without_filenames(self):
         def call():
