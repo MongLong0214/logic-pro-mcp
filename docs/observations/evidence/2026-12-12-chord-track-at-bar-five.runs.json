@@ -1,35 +1,5 @@
-[
-  {
-    "positions": [
-      "12.4",
-      "5.1"
-    ],
-    "stopped": true,
-    "tracked_focus": "tracks_content_group",
-    "selected_header": 3,
-    "action": "AXPress",
-    "status": 0,
-    "observed_popovers": 0,
-    "observed_items": 0,
-    "first_edit_item_title_unchanged": true,
-    "child_status_available": false
-  },
-  {
-    "positions": [
-      "12.4",
-      "5.1"
-    ],
-    "stopped": true,
-    "tracked_focus": "tracks_content_group",
-    "selected_header": 3,
-    "action": "AXShowMenu",
-    "status": 0,
-    "observed_menus": 0,
-    "observed_items": 0,
-    "first_edit_item_title_unchanged": true,
-    "child_status_available": false
-  },
-  {
+{
+  "passive": {
     "positions": [
       "12.4",
       "5.1"
@@ -54,5 +24,50 @@
       "child_roles": null,
       "observed_popovers": 0
     }
+  },
+  "supervised_actions": {
+    "question": "Can either a button result or a context-menu request establish a chord at the stopped playhead?",
+    "verdict": "inconclusive",
+    "observations": [
+      {
+        "positions": [
+          "12.4",
+          "5.1"
+        ],
+        "stopped": true,
+        "tracked_focus": "tracks_content_group",
+        "selected_header": 3,
+        "action": "AXPress",
+        "status": 0,
+        "observed_popovers": 0,
+        "observed_items": 0,
+        "first_edit_item_title_unchanged": true,
+        "child_status_available": false
+      },
+      {
+        "positions": [
+          "12.4",
+          "5.1"
+        ],
+        "stopped": true,
+        "tracked_focus": "tracks_content_group",
+        "selected_header": 3,
+        "action": "AXShowMenu",
+        "status": 0,
+        "observed_menus": 0,
+        "observed_items": 0,
+        "first_edit_item_title_unchanged": true,
+        "child_status_available": false
+      }
+    ],
+    "limits": [
+      "The first two probes did not preserve the status of the child read. Zero observed items is not a verified empty lane.",
+      "The first Edit menu item was a diagnostic only. No independent chord readback or qualified Undo was established."
+    ],
+    "reverify": {
+      "kind": "manual",
+      "command": "Supervise two fresh disposable copies. In each, stop at bar five beat one with the same header and MIDI region selected and the Chord Track visible. Inspect the initial chord events and Undo item. Press Create Chord once on one copy. Request the lane context menu once on the other. Record each action status, any menu or popover, the subsequent child status, chord positions and properties and Undo item. Discard both copies without saving.",
+      "expected": "Both original calls returned success without independent proof of a new chord. A new claim requires a readable before and after event comparison including position, root, quality and bass."
+    }
   }
-]
+}
