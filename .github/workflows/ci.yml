@@ -17,16 +17,8 @@ defaults:
     shell: bash
 
 env:
-  # The sorted test inventory is dealt round-robin into this many shards by
-  # Scripts/ci-test-shard-manifest.py, and `test-shards` below runs one matrix job per shard.
-  # The matrix literal must list exactly 0 .. TEST_SHARD_COUNT-1 (an Actions matrix cannot read
-  # `env`); a missing shard fails product-validation and an extra one fails its own job.
-  # Measured on run 45950480151 at 8077 tests: the serial suite took 2572 s in total, one suite
-  # (Issue965HeldSelectionAssociationTests) alone took 808 s, so a split by suite cannot run
-  # faster than 808 s, while dealing tests round-robin spreads that suite over every shard. The
-  # same timings give the slowest of 2 / 3 / 4 / 5 shards as 1305 / 918 / 682 / 560 s. Four
-  # leaves one of the five macOS jobs an account may run at once free; each shard also costs about
-  # two minutes of checkout, artifact download and extraction that does not shrink with it.
+  # Keep four exact serial manifests. Each of two arm64 runners runs a pair in independent
+  # SwiftPM scratch and temporary directories. The aggregate checks every result and profile.
   TEST_SHARD_COUNT: '4'
 
 # Every macOS job below runs on `macos-15`, an arm64 image: the architecture the product ships
@@ -81,9 +73,11 @@ jobs:
              ! LC_ALL=C grep -Eq '^:[^[:space:]]+ [^[:space:]]+ [0-9a-f]{40} [0-9a-f]{40} [A-Z][[:space:]](Sources/|Tests/|Package[.]swift$|Package[.]resolved$)' "$changes"; then
             native_required=false
           fi
-          echo "mode=$mode" >> "$GITHUB_OUTPUT"
-          echo "native-required=$native_required" >> "$GITHUB_OUTPUT"
-          echo "full-validation=$full_validation" >> "$GITHUB_OUTPUT"
+          {
+            echo "mode=$mode"
+            echo "native-required=$native_required"
+            echo "full-validation=$full_validation"
+          } >> "$GITHUB_OUTPUT"
 
   # Canon and locale validation is intentionally independent of change-scope. A documentation
   # edit can alter a citation, observation or generated mapping just as readily as a source edit,
@@ -166,6 +160,7 @@ jobs:
       # an artifact that was never uploaded. The job has no other path to success than the upload
       # (if-no-files-found: error), so a successful result means this name exists.
       runtime-artifact: release-runtime-${{ github.run_id }}-${{ github.run_attempt }}
+      listing-artifact: listing-macos-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -278,11 +273,19 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Check the macOS listing artifact name
+        env:
+          LISTING_ARTIFACT: ${{ needs.release-build.outputs.listing-artifact }}
+        run: |
+          set -euo pipefail
+          pattern="^listing-macos-${GITHUB_RUN_ID}-([1-9][0-9]*)\$"
+          [[ "$LISTING_ARTIFACT" =~ $pattern ]]
+          test "${BASH_REMATCH[1]}" -le "$GITHUB_RUN_ATTEMPT"
       - name: Build the listing build
         run: swift build -c release --product LogicProMCPListing
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: listing-macos-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ needs.release-build.outputs.listing-artifact }}
           path: ${{ runner.temp }}/listing
       - name: Diff the listing against the macOS server's
         run: |
@@ -405,9 +408,9 @@ jobs:
     timeout-minutes: 120
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 2
       matrix:
-        shard: [0, 1, 2, 3]
+        shard: [0, 1]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -455,48 +458,70 @@ jobs:
 
       - name: Run this exact serial shard
         env:
-          SHARD: ${{ matrix.shard }}
+          PAIR: ${{ matrix.shard }}
         run: |
           set -euo pipefail
           runtime="$RUNNER_TEMP/test-runtime"
-          out="$RUNNER_TEMP/test-shard-$SHARD"
-          xunit_dir="$out/xunit"
-          PROFRAW_DIR="$RUNNER_TEMP/logicpromcp-profraw-$SHARD"
-          COVERAGE_LOG="$out/test.log"
-          mkdir -p "$out" "$xunit_dir" "$PROFRAW_DIR"
-          test "$SHARD" -ge 0
-          test "$SHARD" -lt "$TEST_SHARD_COUNT"
+          test "$TEST_SHARD_COUNT" = 4
+          [[ "$PAIR" = 0 || "$PAIR" = 1 ]]
           test "$(cat "$runtime/candidate-sha.txt")" = "$GITHUB_SHA"
           test "$(cat "$RUNNER_TEMP/release-runtime/candidate-sha.txt")" = "$GITHUB_SHA"
+          # Several process tests open the debug and release executables from the checkout.
+          # Install them before either process starts and keep each profile tree private.
           tar -xzf "$runtime/runtime.tar.gz" -C "$GITHUB_WORKSPACE"
           mkdir -p .build/release
           cp "$RUNNER_TEMP/release-runtime/LogicProMCP" .build/release/LogicProMCP
           chmod +x .build/release/LogicProMCP
-          triple_debug=$(readlink .build/debug)
-          test -x ".build/$triple_debug/LogicProMCPPackageTests.xctest/Contents/MacOS/LogicProMCPPackageTests"
-          test -x ".build/$triple_debug/LogicProMCP"
-          test -x .build/release/LogicProMCP
-          swift test list --skip-build > "$RUNNER_TEMP/inventory-$SHARD-raw.txt"
-          LC_ALL=C sort "$RUNNER_TEMP/inventory-$SHARD-raw.txt" > "$RUNNER_TEMP/inventory-$SHARD.txt"
-          cmp "$runtime/inventory.txt" "$RUNNER_TEMP/inventory-$SHARD.txt"
-          test -s "$runtime/shard-$SHARD.txt"
-          test -s "$runtime/shard-$SHARD.filter"
+          other="$RUNNER_TEMP/second-runtime"
+          mkdir "$other"
+          tar -xzf "$runtime/runtime.tar.gz" -C "$other"
 
-          export LLVM_PROFILE_FILE="$PROFRAW_DIR/%m-%p.profraw"
-          swift test --skip-build --enable-code-coverage --no-parallel \
-            --xunit-output "$xunit_dir/results.xml" --filter "$(cat "$runtime/shard-$SHARD.filter")" \
-            2>&1 | tee "$COVERAGE_LOG"
-          python3 Scripts/ci-test-shard-manifest.py verify-xunit \
-            --expected "$runtime/shard-$SHARD.txt" \
-            --xunit-directory "$xunit_dir" \
-            --actual "$out/actual-shard-$SHARD.txt" \
-            --not-run Tests/not-run-on-hosted.json
-          find .build -type f -path '*/debug/codecov/default.profdata' \
-            > "$RUNNER_TEMP/profiles-$SHARD.txt"
-          test "$(grep -c . "$RUNNER_TEMP/profiles-$SHARD.txt")" = 1
-          cp "$(cat "$RUNNER_TEMP/profiles-$SHARD.txt")" "$out/shard-$SHARD.profdata"
+          run_serial_shard() (
+            set -euo pipefail
+            SHARD=$1
+            scratch=$2
+            test "$SHARD" -ge 0
+            test "$SHARD" -lt "$TEST_SHARD_COUNT"
+            out="$RUNNER_TEMP/test-shard-$PAIR/shard-$SHARD"
+            xunit_dir="$out/xunit"
+            PROFRAW_DIR="$RUNNER_TEMP/logicpromcp-profraw-$SHARD"
+            COVERAGE_LOG="$out/test.log"
+            export TMPDIR="$RUNNER_TEMP/tmp-$SHARD/"
+            mkdir -p "$xunit_dir" "$PROFRAW_DIR" "$TMPDIR"
+            triple_debug=$(readlink "$scratch/debug")
+            test -x "$scratch/$triple_debug/LogicProMCPPackageTests.xctest/Contents/MacOS/LogicProMCPPackageTests"
+            test -x "$scratch/$triple_debug/LogicProMCP"
+            test -x .build/release/LogicProMCP
+            swift test list --skip-build --scratch-path "$scratch" > "$RUNNER_TEMP/inventory-$SHARD-raw.txt"
+            LC_ALL=C sort "$RUNNER_TEMP/inventory-$SHARD-raw.txt" > "$RUNNER_TEMP/inventory-$SHARD.txt"
+            cmp "$runtime/inventory.txt" "$RUNNER_TEMP/inventory-$SHARD.txt"
+            test -s "$runtime/shard-$SHARD.txt"
+            test -s "$runtime/shard-$SHARD.filter"
 
-      - name: Keep this shard's evidence
+            export LLVM_PROFILE_FILE="$PROFRAW_DIR/%m-%p.profraw"
+            swift test --skip-build --enable-code-coverage --no-parallel --scratch-path "$scratch" \
+              --xunit-output "$xunit_dir/results.xml" --filter "$(cat "$runtime/shard-$SHARD.filter")" \
+              2>&1 | tee "$COVERAGE_LOG"
+            python3 Scripts/ci-test-shard-manifest.py verify-xunit \
+              --expected "$runtime/shard-$SHARD.txt" \
+              --xunit-directory "$xunit_dir" \
+              --actual "$out/actual-shard-$SHARD.txt" \
+              --not-run Tests/not-run-on-hosted.json
+            find "$scratch" -type f -path '*/debug/codecov/default.profdata' \
+              > "$RUNNER_TEMP/profiles-$SHARD.txt"
+            test "$(grep -c . "$RUNNER_TEMP/profiles-$SHARD.txt")" = 1
+            cp "$(cat "$RUNNER_TEMP/profiles-$SHARD.txt")" "$out/shard-$SHARD.profdata"
+          )
+          run_serial_shard "$PAIR" "$GITHUB_WORKSPACE/.build" &
+          first=$!
+          run_serial_shard "$((PAIR + 2))" "$other/.build" &
+          second=$!
+          failed=0
+          wait "$first" || failed=1
+          wait "$second" || failed=1
+          test "$failed" = 0
+
+      - name: Keep both shards' evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -510,7 +535,8 @@ jobs:
     name: product-validation
     needs: [change-scope, release-build, test-build, test-shards]
     if: always()
-    runs-on: ${{ needs.change-scope.outputs.full-validation == 'true' && 'macos-15' || 'ubuntu-latest' }}
+    # A missing producer must fail the job, even when macOS capacity is exhausted.
+    runs-on: ${{ needs.change-scope.outputs.full-validation == 'true' && needs.release-build.result == 'success' && needs.test-build.result == 'success' && needs.test-shards.result == 'success' && 'macos-15' || 'ubuntu-latest' }}
     timeout-minutes: 20
     outputs:
       outcome: ${{ steps.product.outcome }}
@@ -783,7 +809,7 @@ jobs:
   build:
     name: build
     runs-on: ubuntu-latest
-    needs: [change-scope, canon-locales, native-logic-e2e, product-validation]
+    needs: [change-scope, canon-locales, linux-listing, native-logic-e2e, product-validation]
     if: always()
     timeout-minutes: 5
     steps:
@@ -791,6 +817,7 @@ jobs:
         env:
           SCOPE: ${{ needs.change-scope.result }}
           CANON_LOCALES: ${{ needs.canon-locales.result }}
+          LINUX_LISTING: ${{ needs.linux-listing.result }}
           MODE: ${{ needs.change-scope.outputs.mode }}
           NATIVE_LOGIC: ${{ needs.native-logic-e2e.result }}
           VALIDATION: ${{ needs.product-validation.result }}
@@ -800,6 +827,7 @@ jobs:
           set -euo pipefail
           test "$SCOPE" = success
           test "$CANON_LOCALES" = success
+          test "$LINUX_LISTING" = success
           test "$NATIVE_LOGIC" = success
           test "$VALIDATION" = success
           if [ "$MODE" = full ]; then
