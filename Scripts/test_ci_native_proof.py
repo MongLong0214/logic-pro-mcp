@@ -4,12 +4,13 @@ import copy
 import hashlib
 import json
 import os
-import plistlib
+import fcntl
 import subprocess
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 import ci_native_proof as proof
 
@@ -49,7 +50,7 @@ def write(work, data):
         (work / f"{key}.json").write_text(json.dumps(value))
 
 
-INSTALLED = dict(CFBundleIdentifier="com.apple.logic10", CFBundleShortVersionString="13.0", CFBundleVersion="7801")
+IMAGE = ["com.apple.logic10", "13.0", "7801", "plist-hash", 1, 2, 3]
 
 
 class NativeProof(unittest.TestCase):
@@ -60,9 +61,50 @@ class NativeProof(unittest.TestCase):
         self.sha = "c" * 40
         self.data = fixture(self.sha, "a" * 40, "b" * 40, "0" * 64)
 
-    def check(self, data, installed=INSTALLED):
+        self.marker = self.root / "build-proof"
+        self.marker.write_text(proof.binding(self.sha, self.data["statuses"][0], IMAGE))
+
+    def check(self, data, image=IMAGE):
         write(self.root, data)
-        proof.check(self.root, self.sha, 7, 2, installed)
+        proof.check(self.root, self.sha, 7, 2, image, self.marker)
+
+    def test_observed_build_requires_one_process_mapping_the_same_executable(self):
+        image = (Path("/test/app"), IMAGE)
+        for pids, mapped, after, valid in [
+            ("42", "ftxt\ni2\nn/test/app", image, True),
+            ("42\n43", "ftxt\ni2\nn/test/app", image, False),
+            ("42", "ftxt\ni1\nn/test/app", image, False),
+            ("42", "ftxt\ni2\nn/another/app", image, False),
+            ("42", "ftxt\ni2\nn/test/app", (image[0], [*IMAGE[:-1], 9]), False),
+        ]:
+            with self.subTest(pids=pids, mapped=mapped, valid=valid), \
+                    mock.patch.object(proof, "installation", side_effect=[image, after]), \
+                    mock.patch.object(proof.subprocess, "check_output", side_effect=[pids, mapped]):
+                if valid:
+                    self.assertEqual(proof.observed_image(), ["42", IMAGE])
+                else:
+                    with self.assertRaises(ValueError):
+                        proof.observed_image()
+
+    def test_requires_the_previous_publishers_observed_build_and_exact_status_id(self):
+        self.marker.unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.check(self.data)
+        for observed in (IMAGE, [*IMAGE[:2], "7999", *IMAGE[3:]]):
+            write(self.root, {"before": [12, observed], "after": [12, observed],
+                              "confirmed": self.data["statuses"][0]})
+            proof.remember(self.root, self.sha, self.marker)
+            if observed == IMAGE:
+                self.check(self.data)
+            else:
+                with self.assertRaises(ValueError):
+                    self.check(self.data)
+        write(self.root, {"after": [13, IMAGE]})
+        with self.assertRaises(ValueError):
+            proof.remember(self.root, self.sha, self.marker)
+        self.marker.write_text(proof.binding(self.sha, dict(self.data["statuses"][0], id=58), IMAGE))
+        with self.assertRaises(ValueError):
+            self.check(self.data)
 
     def test_only_unassigned_shards_or_the_unassigned_aggregate_are_reusable(self):
         self.check(self.data)
@@ -97,7 +139,7 @@ class NativeProof(unittest.TestCase):
                 row[path.split(".")[-1]] = value
                 self.check(data)
         with self.assertRaises(ValueError):
-            self.check(self.data, dict(INSTALLED, CFBundleIdentifier="other"))
+            self.check(self.data, ["other", *IMAGE[1:]])
         self.data["statuses"].insert(0, dict(self.data["statuses"][0], state="pending", id=41))
         with self.assertRaises(ValueError):
             self.check(self.data)
@@ -128,11 +170,15 @@ class NativeProof(unittest.TestCase):
         scripts.mkdir(parents=True)
         (trusted / "docs/canon").mkdir(parents=True)
         (trusted / "docs/canon/MANIFEST.json").write_text(json.dumps(self.data["manifest"]))
-        (self.root / "Info.plist").write_bytes(plistlib.dumps(INSTALLED))
+        workflow = Path(".github/workflows/ci.yml")
+        (trusted / workflow).parent.mkdir(parents=True)
+        (trusted / workflow).write_text((source.parent / workflow).read_text())
+        (trusted / "json.py").write_text('raise RuntimeError("isolated Python is required")')
         (scripts / "release-qualify.sh").write_text('touch "$FIXTURE/live"; exit 8\n')
         helper = (source / "ci_native_proof.py").read_text()
-        (scripts / "ci_native_proof.py").write_text(helper.replace(
-            "/Applications/Logic Pro.app/Contents/Info.plist", str(self.root / "Info.plist")))
+        main = 'if __name__ == "__main__":'
+        (scripts / "ci_native_proof.py").write_text(helper.replace(main,
+            f"def installation(): return None, {IMAGE!r}\n" + main))
         wrapper = (source / "ci-native-qualify.sh").read_text()
         stub = r"""
 trusted_api() {
@@ -150,7 +196,7 @@ trusted_api() {
       reply=statuses
       if [ -e "$FIXTURE/post" ]; then reply=published
       elif [ -f "$work/runtime.zip" ] && [ "$RACE" = yes ]; then reply=changed; fi ;;
-    "POST repos/$REPO/statuses/$SHA") echo "$*" >> "$FIXTURE/post"; return ;;
+    "POST repos/$REPO/statuses/$SHA") echo "$*" >> "$FIXTURE/post"; return 23 ;;
     *) echo "unexpected API call $*" >&2; exit 99 ;;
   esac
   cat "$FIXTURE/$reply.json"
@@ -171,7 +217,8 @@ trusted_api() {
         base = git("rev-parse", "HEAD")
         git("update-ref", "refs/remotes/origin/main", base)
         git("worktree", "add", "-q", "--detach", str(candidate), base)
-        git("commit", "-qm", "head", "--allow-empty", repo=candidate)
+        (candidate / "json.py").write_text('raise RuntimeError("candidate code executed")')
+        git("commit", "-qam", "head", repo=candidate)
         head = git("rev-parse", "HEAD", repo=candidate)
         git("checkout", "-q", "--detach", base, repo=candidate)
         git("merge", "--no-ff", "-qm", "merge", head, repo=candidate)
@@ -185,17 +232,42 @@ trusted_api() {
         data["artifacts"] = {"artifacts": [dict(data["artifact"], name="release-runtime-7-1", expired=False)]}
         message = f"Native PASS a=2 id=9 d={digest}"
         target = f"https://github.com/{proof.REPO}/actions/runs/7/attempts/2"
-        data["published"] = [dict(data["statuses"][0], description=message, target_url=target, id=41)]
+        data["published"] = [dict(data["statuses"][0], state="failure", id=42),
+                             dict(data["statuses"][0], description=message, target_url=target, id=41)]
         data["changed"] = [dict(data["statuses"][0], state="failure")]
         write(self.root, data)
-        for race in ("yes", "no"):
-            done = subprocess.run(["/bin/bash", scripts / "ci-native-qualify.sh", sha, "7", candidate, "--reuse-only"],
-                                  env={"PATH": os.environ["PATH"], "FIXTURE": str(self.root), "RACE": race},
+        directory = self.root / ".cache/logic-pro-mcp/native"
+        directory.mkdir(parents=True)
+        def invoke(race="no", merge=sha):
+            return subprocess.run(["/bin/bash", scripts / "ci-native-qualify.sh", merge, "7", candidate, "--reuse-only"],
+                                  cwd=candidate, env={"PATH": os.environ["PATH"], "HOME": str(self.root),
+                                  "FIXTURE": str(self.root), "PYTHONPATH": str(candidate), "RACE": race},
                                   input="fixture-token\n", text=True, capture_output=True, timeout=30)
-            self.assertEqual(done.returncode, 76 if race == "yes" else 0, done.stderr)
-            self.assertFalse((self.root / "live").exists() or (self.root / "executed").exists())
-            if race == "yes":
-                self.assertFalse((self.root / "post").exists())
+
+        with (directory / f"{sha}.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertEqual(invoke().returncode, 75)
+        self.assertEqual(invoke().returncode, 76, "a status alone has no proof of the observed build")
+        marker = directory / f"{sha}-7"
+        marker.write_text(proof.binding(sha, data["statuses"][0], IMAGE))
+        self.assertEqual(invoke("yes").returncode, 76, "the second proof must catch a later failure")
+        (candidate / workflow).write_text("name: changed consumer\n")
+        git("commit", "-qam", "different guards", repo=candidate)
+        changed = git("rev-parse", "HEAD", repo=candidate)
+        git("checkout", "-q", "--detach", base, repo=candidate)
+        git("merge", "--no-ff", "-qm", "other merge", changed, repo=candidate)
+        other = git("rev-parse", "HEAD", repo=candidate)
+        alternate = fixture(other, changed, base, digest)
+        write(self.root, {"run": alternate["run"], "previous": alternate["previous"],
+                          "jobpage": alternate["jobs"][0], "combined": alternate["combined"]})
+        (directory / f"{other}-7").write_text(proof.binding(other, data["statuses"][0], IMAGE))
+        self.assertEqual(invoke(merge=other).returncode, 76)
+        self.assertFalse((self.root / "post").exists())
+        git("checkout", "-q", "--detach", sha, repo=candidate)
+        write(self.root, data)
+        done = invoke()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertFalse((self.root / "live").exists() or (self.root / "executed").exists())
         self.assertEqual((self.root / "post").read_text().splitlines(), [
             f"POST repos/{proof.REPO}/statuses/{sha} state success context {proof.CONTEXT} "
             f"description {message} target_url {target}"])

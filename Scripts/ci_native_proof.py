@@ -3,8 +3,11 @@
 The caller has already checked the active run, its ordered parents and the release artifact.
 This code runs from protected main and reads only data. Any uncertainty requires fresh qualification.
 """
+import hashlib
 import json
+import os
 import plistlib
+import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -62,7 +65,48 @@ def check_cancellations(pages, run_id, attempt, head):
         require(job["conclusion"] == "failure" and failures == [step], f"unexpected failure in {name}")
 
 
-def check(work, sha, run_id, attempt, installed):
+def installation():
+    """Identify the installed bundle, including executable replacement with preserved mtimes."""
+    contents = Path("/Applications/Logic Pro.app/Contents")
+    raw = (contents / "Info.plist").read_bytes()
+    info = plistlib.loads(raw)
+    executable = contents / "MacOS" / info["CFBundleExecutable"]
+    stat = executable.stat()
+    identity = (info["CFBundleIdentifier"], info["CFBundleShortVersionString"], str(info["CFBundleVersion"]))
+    image = [*identity, hashlib.sha256(raw).hexdigest(), stat.st_dev, stat.st_ino, stat.st_ctime_ns]
+    return executable, image
+
+
+def observed_image():
+    """Only a single running process mapping this executable can seed a reuse proof."""
+    executable, image = installation()
+    pids = subprocess.check_output(["/usr/bin/pgrep", "-x", "Logic Pro"], text=True, timeout=5).splitlines()
+    require(len(pids) == 1 and pids[0].isdigit(), "expected one running app")
+    mapped = subprocess.check_output(["/usr/sbin/lsof", "-nP", "-a", "-p", pids[0], "-d", "txt",
+                                      "-Ffin", "--", str(executable)], text=True, timeout=10).splitlines()
+    require(f"i{image[-2]}" in mapped and "n" + str(executable) in mapped
+            and installation() == (executable, image), "running app does not match installed image")
+    return [pids[0], image]
+
+
+def binding(sha, row, image):
+    # Bind to a specific GitHub status ID as well as the source, run, artifact and observed build.
+    data = [sha, row["id"], row["target_url"], row["description"], image]
+    return hashlib.sha256(json.dumps(data, separators=(",", ":")).encode()).hexdigest()
+
+
+def remember(work, sha, marker):
+    observed = json.loads((work / "before.json").read_text())
+    require(observed == json.loads((work / "after.json").read_text()), "app changed during qualification")
+    status = json.loads((work / "confirmed.json").read_text())
+    value = binding(sha, status, observed[1])
+    temporary = marker.with_suffix(f".tmp-{os.getpid()}")
+    temporary.write_text(value)
+    temporary.replace(marker)
+    require(marker.read_text() == value, "could not confirm saved build identity")
+
+
+def check(work, sha, run_id, attempt, image, marker):
     def read(name):
         return json.loads((work / (name + ".json")).read_text(encoding="utf-8"))
 
@@ -93,14 +137,21 @@ def check(work, sha, run_id, attempt, installed):
             <= timestamp(run["run_started_at"]), "native success was outside the prior attempt")
     check_cancellations(read("jobs"), run_id, prior, run["head_sha"])
     logic = read("manifest")["logic"]
-    require(installed["CFBundleIdentifier"] == "com.apple.logic10"
-            and installed["CFBundleShortVersionString"] == logic["version"]
-            and str(installed["CFBundleVersion"]) == logic["build"], "installed Logic changed")
+    require(image[:3] == ["com.apple.logic10", logic["version"], logic["build"]]
+            and marker.read_text() == binding(sha, row, image), "no prior qualification on this installation")
 
 
 if __name__ == "__main__":
     try:
-        with open("/Applications/Logic Pro.app/Contents/Info.plist", "rb") as handle:
-            check(Path(sys.argv[1]), sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), plistlib.load(handle))
-    except (AttributeError, IndexError, KeyError, OSError, TypeError, ValueError, plistlib.InvalidFileException) as error:
-        sys.exit(f"Fresh native qualification required: {error}")
+        if sys.argv[1] == "observe":
+            print(json.dumps(observed_image()))
+        elif sys.argv[1] == "remember":
+            remember(Path(sys.argv[2]), sys.argv[3], Path(sys.argv[4]))
+        elif sys.argv[1] == "check":
+            check(Path(sys.argv[2]), sys.argv[3], int(sys.argv[4]), int(sys.argv[5]), installation()[1],
+                  Path(sys.argv[6]))
+        else:
+            sys.exit("Unknown proof operation")
+    except (AttributeError, IndexError, KeyError, OSError, TypeError, ValueError, subprocess.SubprocessError,
+            plistlib.InvalidFileException) as error:
+        sys.exit(f"Native build proof unavailable: {error}")

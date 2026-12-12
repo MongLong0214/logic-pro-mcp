@@ -23,7 +23,7 @@ if { [ "$#" -ne 3 ] && [ "$reuse_only" != 1 ]; } || ! [[ "$SHA" =~ ^[0-9a-f]{40}
   echo "Usage: $0 EXACT_CANDIDATE_SHA CI_RUN_ID /path/to/clean-candidate-worktree [--reuse-only]" >&2
   exit 1
 fi
-command -v python3 >/dev/null
+command -v python3 -I >/dev/null
 if [ "${LOGIC_NATIVE_STATUS_TOKEN+x}" = x ] || [ "${GH_TOKEN+x}" = x ] \
     || [ "${GITHUB_TOKEN+x}" = x ]; then
   echo "Error: pass the trusted status token on stdin; token environment variables are refused." >&2
@@ -38,6 +38,7 @@ fi
 # children receive it through stdin only; candidate code receives neither the token nor stdin.
 
 CANDIDATE_ROOT="$(cd "$CANDIDATE_ROOT" && pwd -P)"
+cd "$TRUSTED_ROOT"
 require_release_origin() {
   local root="$1" origin_url
   origin_url="$(git -C "$root" remote get-url origin)"
@@ -58,6 +59,18 @@ test -z "$(git -C "$TRUSTED_ROOT" status --porcelain)"
 test "$(git -C "$CANDIDATE_ROOT" rev-parse HEAD)" = "$SHA"
 test -z "$(git -C "$CANDIDATE_ROOT" status --porcelain)"
 
+# This macOS host is the only trusted publisher. Hold the same lock across both
+# live and reuse invocations, through final validation and status readback.
+proof_dir="$HOME/.cache/logic-pro-mcp/native"
+mkdir -p -m 700 "$proof_dir"
+exec 9>>"$proof_dir/$SHA.lock"
+python3 -I -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)' || {
+  echo "A trusted publisher already owns this merge" >&2
+  exit 75
+}
+marker="$proof_dir/$SHA-$RUN_ID"
+proof() { python3 -I "$TRUSTED_ROOT/Scripts/ci_native_proof.py" "$@"; }
+
 work="$(mktemp -d "${TMPDIR:-/tmp}/logic-pro-mcp-native-ci.XXXXXX")"
 # Results are posted only once the run attempt is known; `target_url` stays empty until then.
 target_url=""
@@ -69,7 +82,7 @@ run_ended=0
 trusted_api() {
   local method="$1" endpoint="$2"
   shift 2
-  printf '%s\n' "$status_token" | python3 -c '
+  printf '%s\n' "$status_token" | python3 -I -c '
 import json, math, signal, sys, urllib.error, urllib.parse, urllib.request
 
 class StripCrossOriginAuthorization(urllib.request.HTTPRedirectHandler):
@@ -144,17 +157,17 @@ post_status() {
 success_already_published() {
   trusted_api GET "repos/$REPO/commits/$SHA/statuses?per_page=100" \
     > "$work/statuses-recheck.json" 2>/dev/null || return 1
-  python3 - "$work/statuses-recheck.json" "$CONTEXT" "$target_url" "$receipt" <<'PY'
+  python3 -I - "$work/statuses-recheck.json" "$CONTEXT" "$target_url" "$receipt" > "$work/confirmed.json" <<'PY'
 import json, sys
 rows = json.load(open(sys.argv[1], encoding="utf-8"))
 context, target, receipt = sys.argv[2:5]
 for row in rows if isinstance(rows, list) else []:
-    if str(row.get("context")).casefold() != context:
+    if row.get("context") != context or row.get("target_url") != target:
         continue
     creator = row.get("creator") or {}
-    if (row.get("context") == context and row.get("target_url") == target
-            and row.get("state") == "success" and row.get("description") == receipt
+    if (row.get("state") == "success" and row.get("description") == receipt
             and creator.get("login") == "MongLong0214" and creator.get("id") == 97578200):
+        print(json.dumps(row))
         raise SystemExit(0)
     break
 raise SystemExit(1)
@@ -179,7 +192,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 validate_run() {
-  python3 - "$1" "$SHA" "$RUN_ID" "$REPO" "$2" "$CANDIDATE_ROOT" "${3:-}" "${4:-}" <<'PY'
+  python3 -I - "$1" "$SHA" "$RUN_ID" "$REPO" "$2" "$CANDIDATE_ROOT" "${3:-}" "${4:-}" <<'PY'
 import json, subprocess, sys
 run = json.load(open(sys.argv[1], encoding="utf-8"))
 expected_sha, expected_id, expected_repo = sys.argv[2], int(sys.argv[3]), sys.argv[4]
@@ -254,7 +267,7 @@ PY
 lookup_fork_pull_request() {
   local run_file="$1" head_query
   rm -f "$work/resolved-pulls.json"
-  head_query="$(python3 - "$run_file" <<'PY'
+  head_query="$(python3 -I - "$run_file" <<'PY'
 import json, sys, urllib.parse
 run = json.load(open(sys.argv[1], encoding="utf-8"))
 if not run.get("pull_requests") and run.get("event") == "pull_request":
@@ -267,7 +280,7 @@ PY
 )"
   [ -n "$head_query" ] || return 0
   trusted_api GET "repos/$REPO/pulls?$head_query" > "$work/pulls.json"
-  python3 - "$run_file" "$work/pulls.json" "$REPO" "$work/resolved-pulls.json" <<'PY'
+  python3 -I - "$run_file" "$work/pulls.json" "$REPO" "$work/resolved-pulls.json" <<'PY'
 import json, sys
 run = json.load(open(sys.argv[1], encoding="utf-8"))
 pulls = json.load(open(sys.argv[2], encoding="utf-8"))
@@ -294,7 +307,7 @@ PY
 apply_fork_pull_request() {
   local run_file="$1"
   [ -f "$work/resolved-pulls.json" ] || return 0
-  python3 - "$run_file" "$work/resolved-pulls.json" <<'PY'
+  python3 -I - "$run_file" "$work/resolved-pulls.json" <<'PY'
 import json, sys
 run = json.load(open(sys.argv[1], encoding="utf-8"))
 if not run.get("pull_requests"):
@@ -323,20 +336,20 @@ fetch_run_jobs() {
   while [ "$page" -le 20 ]; do
     trusted_api GET "repos/$REPO/actions/runs/$RUN_ID/jobs?filter=all&per_page=100&page=$page" \
       > "$work/jobs-page-$page.json"
-    count="$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["jobs"]))' \
+    count="$(python3 -I -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["jobs"]))' \
       "$work/jobs-page-$page.json")"
     [ "$count" -ge 100 ] || break
     page=$((page + 1))
   done
   [ "$page" -le 20 ] || page=20
-  python3 - "$work" "$page" > "$work/jobs.json" <<'PY'
+  python3 -I - "$work" "$page" > "$work/jobs.json" <<'PY'
 import json, sys
 print(json.dumps([json.load(open(f"{sys.argv[1]}/jobs-page-{n}.json", encoding="utf-8"))
                   for n in range(1, int(sys.argv[2]) + 1)]))
 PY
 }
 select_artifact_attempt() {
-  python3 - "$1" "$run_attempt" "$work/attempt.json" <<'PY'
+  python3 -I - "$1" "$run_attempt" "$work/attempt.json" <<'PY'
 import json, sys
 from datetime import datetime
 def when(text):
@@ -367,7 +380,7 @@ print(min(origin) if here else max(origin))
 PY
 }
 validate_artifacts() {
-  python3 - "$1" "$RUN_ID" "$2" "$3" "$run_attempt" <<'PY'
+  python3 -I - "$1" "$RUN_ID" "$2" "$3" "$run_attempt" <<'PY'
 import json, re, sys
 body = json.load(open(sys.argv[1], encoding="utf-8"))
 name = f"release-runtime-{sys.argv[2]}-{sys.argv[3]}"
@@ -395,9 +408,9 @@ fetch_run_jobs
 artifact_attempt="$(select_artifact_attempt "$work/jobs.json")"
 validate_artifacts "$work/artifacts.json" "$artifact_attempt" "$work/artifact.json"
 
-artifact_id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' \
+artifact_id="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' \
   "$work/artifact.json")"
-artifact_digest="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["digest"])' \
+artifact_digest="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["digest"])' \
   "$work/artifact.json")"
 artifact_hash="${artifact_digest#sha256:}"
 target_url="https://github.com/$REPO/actions/runs/$RUN_ID/attempts/$run_attempt"
@@ -408,11 +421,13 @@ test "${#receipt}" -le 140
 verify_prior_success() {
   [ "$artifact_attempt" -lt "$run_attempt" ] || return 76
   [ "$(git -C "$CANDIDATE_ROOT" rev-parse "$SHA^1")" = "$(git -C "$TRUSTED_ROOT" rev-parse HEAD)" ] || return 76
+  local workflow=.github/workflows/ci.yml
+  [ "$(git -C "$CANDIDATE_ROOT" rev-parse "$SHA:$workflow")" = "$(git rev-parse "HEAD:$workflow")" ] || return 76
   git -C "$CANDIDATE_ROOT" show "$SHA:docs/canon/MANIFEST.json" > "$work/manifest.json" || return 76
   trusted_api GET "repos/$REPO/actions/runs/$RUN_ID/attempts/$((run_attempt - 1))" > "$work/previous.json" || return 76
   trusted_api GET "repos/$REPO/commits/$SHA/status?per_page=100" > "$work/combined.json" || return 76
   trusted_api GET "repos/$REPO/commits/$SHA/statuses?per_page=100" > "$work/statuses.json" || return 76
-  python3 -I "$TRUSTED_ROOT/Scripts/ci_native_proof.py" "$work" "$SHA" "$RUN_ID" "$run_attempt" || return 76
+  proof check "$work" "$SHA" "$RUN_ID" "$run_attempt" "$marker" || return 76
 }
 if [ "$reuse_only" = 1 ]; then
   verify_prior_success
@@ -424,7 +439,7 @@ fi
 mkdir "$work/runtime"
 trusted_api GET "repos/$REPO/actions/artifacts/$artifact_id/zip" > "$work/runtime.zip"
 test "$(shasum -a 256 "$work/runtime.zip" | awk '{print $1}')" = "$artifact_hash"
-python3 - "$work/runtime.zip" "$work/runtime" <<'PY'
+python3 -I - "$work/runtime.zip" "$work/runtime" <<'PY'
 import os, shutil, stat, sys, zipfile
 
 archive_path, destination = sys.argv[1], os.path.realpath(sys.argv[2])
@@ -468,11 +483,13 @@ PY
 test "$(cat "$work/runtime/candidate-sha.txt")" = "$SHA"
 if [ "$reuse_only" = 0 ]; then
   chmod 0755 "$work/runtime/LogicProMCP"
-  # The candidate receives neither the status token nor the publisher's gh config.
+  # Failure to observe an image disables future reuse without changing the live verdict.
+  proof observe > "$work/before.json" || true
   env -u GH_TOKEN -u GITHUB_TOKEN -u LOGIC_NATIVE_STATUS_TOKEN -u status_token \
     GH_CONFIG_DIR="$work/candidate-gh-empty" \
     bash "$TRUSTED_ROOT/Scripts/release-qualify.sh" \
-      "$work/runtime/LogicProMCP" "$CANDIDATE_ROOT" < /dev/null
+    "$work/runtime/LogicProMCP" "$CANDIDATE_ROOT" < /dev/null 9>&-
+  proof observe > "$work/after.json" || true
 fi
 test "$(cat "$work/runtime/candidate-sha.txt")" = "$SHA"
 test "$(shasum -a 256 "$work/runtime.zip" | awk '{print $1}')" = "$artifact_hash"
@@ -499,9 +516,18 @@ trusted_api GET "repos/$REPO/actions/runs/$RUN_ID" > "$work/run-success.json"
 apply_fork_pull_request "$work/run-success.json"
 validate_run "$work/run-success.json" "$work/run-success-attempt.txt" "$run_attempt" final \
   || { validate_status="$?"; [ "$validate_status" -ne 75 ] || run_ended=1; exit "$validate_status"; }
-post_status success "$receipt"
-succeeded=1
-success_already_published || { echo "Could not confirm the exact native status" >&2; exit 1; }
+# A dropped POST response can still mean success. Never overwrite an acknowledged
+# or independently confirmed success with a failure from the EXIT trap.
+identity_confirmed=0
+post_status success "$receipt" || echo "Status response lost. Reading the exact target back." >&2
+for delay in 0 1 2; do
+  sleep "$delay"
+  if success_already_published; then succeeded=1; break; fi
+  if [ "$delay" = 2 ]; then echo "Could not confirm the exact native status" >&2; exit 1; fi
+done
+if [ "$reuse_only" = 0 ] && [ -s "$work/before.json" ] && [ -s "$work/after.json" ]; then
+  proof remember "$work" "$SHA" "$marker" || echo "Future retries need fresh qualification" >&2
+fi
 trap - EXIT INT TERM
 rm -rf "$work"
 if [ "$reuse_only" = 1 ]; then
