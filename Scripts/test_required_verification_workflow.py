@@ -655,7 +655,7 @@ class RequiredVerificationWorkflow(unittest.TestCase):
             (work / "artifact.json").write_text('{"id": 1}\n')
             harness = f"""set -euo pipefail
 SHA={merge} RUN_ID=7 REPO=o/r CANDIDATE_ROOT={repo} work={work}
-run_attempt=2 artifact_attempt=2 receipt=receipt run_ended=0 reuse_only=0 succeeded=0 CANCEL_AT={cancel_at or "none"}
+run_attempt=2 artifact_attempt=2 receipt=receipt target_url=target run_ended=0 reuse_only=0 succeeded=0 CANCEL_AT={cancel_at or "none"}
 trusted_api() {{
   echo "$2" >> "$work/calls"
   case "$2" in
@@ -671,7 +671,8 @@ trusted_api() {{
 fetch_run_jobs() {{ :; }}
 select_artifact_attempt() {{ echo 2; }}
 validate_artifacts() {{ echo '{{"id": 1}}' > "$3"; }}
-post_status() {{ echo "$1" >> "$work/posts"; }}
+post_status() {{ echo "$1" >> "$work/posts"; echo '{{}}' > "$work/status-ack.json"; }}
+proof() {{ return 1; }}
 success_already_published() {{ :; }}
 {function}
 {tail}

@@ -19,7 +19,12 @@ def at(minute):
     return f"2026-12-01T00:{minute:02d}:00Z"
 
 
-def fixture(sha, head, base, digest, shards=2):
+IMAGE = ["com.apple.logic10", "13.0", "7801", "plist-hash", 1, 2, 3]
+WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml"
+SHARDS = proof.protected_shards(WORKFLOW.read_text())
+
+
+def fixture(sha, head, base, digest, shards=len(SHARDS)):
     run = dict(id=7, event="pull_request", repository={"full_name": proof.REPO}, path=".github/workflows/ci.yml",
                head_sha=head, run_attempt=2, status="in_progress", conclusion=None, run_started_at=at(40),
                pull_requests=[dict(head={"sha": head}, base=dict(sha=base, ref="main",
@@ -29,6 +34,10 @@ def fixture(sha, head, base, digest, shards=2):
     status = dict(context=proof.CONTEXT, id=40, state="success",
                   target_url=f"https://github.com/{proof.REPO}/actions/runs/7/attempts/1",
                   description=f"Native PASS a=1 id=9 d={digest}", created_at=at(15))
+    creator = dict(login="MongLong0214", id=97578200)
+    fingerprint = proof.binding(sha, status["target_url"], status["description"], IMAGE)
+    start = dict(status, state="pending", id=39, created_at=at(10), creator=creator,
+                 description=f"Native RUN a=1 id=9 i={fingerprint}")
     jobs = []
     for name in sorted(proof.PRODUCERS | set(proof.CONSUMERS) | {f"test-shards ({i})" for i in range(shards)}):
         job = dict(run_id=7, run_attempt=1, head_sha=head, name=name, started_at=at(1), completed_at=at(8),
@@ -42,15 +51,12 @@ def fixture(sha, head, base, digest, shards=2):
     return dict(run=run, previous=previous, jobs=[dict(total_count=len(jobs), jobs=jobs)],
                 artifact={"id": 9, "digest": "sha256:" + digest}, manifest={"logic": {"version": "13.0", "build": "7801"}},
                 combined=dict(sha=sha, repository=run["repository"], statuses=[status]),
-                statuses=[dict(status, creator=dict(login="MongLong0214", id=97578200))])
+                statuses=[dict(status, creator=creator), start])
 
 
 def write(work, data):
     for key, value in data.items():
         (work / f"{key}.json").write_text(json.dumps(value))
-
-
-IMAGE = ["com.apple.logic10", "13.0", "7801", "plist-hash", 1, 2, 3]
 
 
 class NativeProof(unittest.TestCase):
@@ -61,12 +67,9 @@ class NativeProof(unittest.TestCase):
         self.sha = "c" * 40
         self.data = fixture(self.sha, "a" * 40, "b" * 40, "0" * 64)
 
-        self.marker = self.root / "build-proof"
-        self.marker.write_text(proof.binding(self.sha, self.data["statuses"][0], IMAGE))
-
-    def check(self, data, image=IMAGE):
+    def check(self, data, image=IMAGE, expected=SHARDS):
         write(self.root, data)
-        proof.check(self.root, self.sha, 7, 2, image, self.marker)
+        proof.check(self.root, self.sha, 7, 2, image, expected)
 
     def test_observed_build_requires_one_process_mapping_the_same_executable(self):
         image = (Path("/test/app"), IMAGE)
@@ -86,29 +89,41 @@ class NativeProof(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         proof.observed_image()
 
-    def test_requires_the_previous_publishers_observed_build_and_exact_status_id(self):
-        self.marker.unlink()
-        with self.assertRaises(FileNotFoundError):
-            self.check(self.data)
-        for observed in (IMAGE, [*IMAGE[:2], "7999", *IMAGE[3:]]):
-            write(self.root, {"before": [12, observed], "after": [12, observed],
-                              "confirmed": self.data["statuses"][0]})
-            proof.remember(self.root, self.sha, self.marker)
-            if observed == IMAGE:
-                self.check(self.data)
-            else:
-                with self.assertRaises(ValueError):
-                    self.check(self.data)
-        write(self.root, {"after": [13, IMAGE]})
-        with self.assertRaises(ValueError):
-            proof.remember(self.root, self.sha, self.marker)
-        self.marker.write_text(proof.binding(self.sha, dict(self.data["statuses"][0], id=58), IMAGE))
+    def test_installation_comes_from_the_trusted_start_in_the_same_attempt(self):
+        self.check(self.data)
+        for mutation in (dict(id=41), dict(target_url="unrelated"), dict(description="missing proof"),
+                         dict(state="failure"), dict(created_at=at(20)), dict(creator={"id": 0})):
+            data = copy.deepcopy(self.data)
+            data["statuses"][1].update(mutation)
+            with self.subTest(mutation=mutation), self.assertRaises(ValueError):
+                self.check(data)
+        for field in (2, 3, 4, 5, 6):
+            image = list(IMAGE)
+            image[field] = "different"
+            with self.subTest(changed=field), self.assertRaises(ValueError):
+                self.check(self.data, image)
+        self.data["statuses"].pop()
+        # A matching file writable by the candidate can never replace GitHub's observation.
+        (self.root / "build-proof").write_text(proof.binding(self.sha, "target", "receipt", IMAGE))
         with self.assertRaises(ValueError):
             self.check(self.data)
 
+    def test_exact_protected_matrix(self):
+        for count in (2, 4):
+            data = fixture(self.sha, "a" * 40, "b" * 40, "0" * 64, count)
+            job = "\n  test-shards:\n      matrix:\n        shard: "
+            expected = proof.protected_shards(job + json.dumps(list(range(count))))
+            self.check(data, expected=expected)
+            with self.assertRaises(ValueError):
+                self.check(data, expected=proof.protected_shards(job + json.dumps(list(range(6 - count)))))
+        for workflow in ("", job + "[0]", job + "[0, 0]", job + "[0, 1]\n        exclude: []",
+                         job + "[0, 1]\n        shard: [0, 1]"):
+            with self.subTest(workflow=workflow), self.assertRaises(ValueError):
+                proof.protected_shards(workflow)
+
     def test_only_unassigned_shards_or_the_unassigned_aggregate_are_reusable(self):
         self.check(self.data)
-        data = fixture(self.sha, "a" * 40, "b" * 40, "0" * 64, 4)
+        data = fixture(self.sha, "a" * 40, "b" * 40, "0" * 64)
         rows = data["jobs"][0]["jobs"]
         data["jobs"] = [dict(total_count=len(rows), jobs=part) for part in (rows[:6], rows[6:])]
         self.check(data)
@@ -174,18 +189,40 @@ class NativeProof(unittest.TestCase):
         (trusted / workflow).parent.mkdir(parents=True)
         (trusted / workflow).write_text((source.parent / workflow).read_text())
         (trusted / "json.py").write_text('raise RuntimeError("isolated Python is required")')
-        (scripts / "release-qualify.sh").write_text('touch "$FIXTURE/live"; exit 8\n')
+        (scripts / "release-qualify.sh").write_text(
+            'touch "$FIXTURE/live"\n'
+            'echo wrong > "$FIXTURE/before.json"\n'
+            'echo wrong > "$FIXTURE/after.json"\n'
+            'exit 0\n')
         helper = (source / "ci_native_proof.py").read_text()
         main = 'if __name__ == "__main__":'
         (scripts / "ci_native_proof.py").write_text(helper.replace(main,
-            f"def installation(): return None, {IMAGE!r}\n" + main))
+            f"def installation(): return None, {IMAGE!r}\n" +
+            "import os\n"
+            "def observed_image():\n"
+            "    fixture = Path(os.environ['FIXTURE'])\n"
+            "    pid = '99' if os.environ['RACE']=='app' and (fixture/'live').exists() else '42'\n"
+            f"    return [pid, {IMAGE!r}]\n" + main))
         wrapper = (source / "ci-native-qualify.sh").read_text()
         stub = r"""
 trusted_api() {
   echo "$*" >> "$FIXTURE/calls"
   local reply
   case "$1 $2" in
-    "GET repos/$REPO/actions/runs/7") reply=run ;;
+    "GET repos/$REPO/actions/runs/7")
+      if [ -e "$work/runtime.zip" ] && [ "$RACE" = lock ]; then
+        python3 -I - "$FIXTURE/.cache/logic-pro-mcp/native/$SHA.lock" <<'PY'
+import fcntl, sys
+with open(sys.argv[1], "a") as lock:
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit(0)
+    sys.exit("a second publisher could write during the final GET")
+PY
+        touch "$FIXTURE/contended"
+      fi
+      reply=run ;;
     "GET repos/$REPO/actions/runs/7/attempts/2") reply=run ;;
     "GET repos/$REPO/actions/runs/7/attempts/1") reply=previous ;;
     "GET repos/$REPO/actions/runs/7/jobs?"*) reply=jobpage ;;
@@ -194,9 +231,16 @@ trusted_api() {
     "GET repos/$REPO/commits/$SHA/status?"*) reply=combined ;;
     "GET repos/$REPO/commits/$SHA/statuses?"*)
       reply=statuses
-      if [ -e "$FIXTURE/post" ]; then reply=published
+      if [ -e "$FIXTURE/post" ]; then
+        if [ "$RESPONSE" = full ]; then
+          if grep -q 'state success' "$FIXTURE/post"; then reply=published; fi
+        elif [ "$RESPONSE" = lost ]; then reply=published
+        else return 23; fi
       elif [ -f "$work/runtime.zip" ] && [ "$RACE" = yes ]; then reply=changed; fi ;;
-    "POST repos/$REPO/statuses/$SHA") echo "$*" >> "$FIXTURE/post"; return 23 ;;
+    "POST repos/$REPO/statuses/$SHA")
+      echo "$*" >> "$FIXTURE/post"
+      if [ "$RESPONSE" = full ] || [ "$RESPONSE" = ack ]; then cat "$FIXTURE/ack.json"; return; fi
+      echo "HTTP Error 502" >&2; return 23 ;;
     *) echo "unexpected API call $*" >&2; exit 99 ;;
   esac
   cat "$FIXTURE/$reply.json"
@@ -205,6 +249,9 @@ trusted_api() {
         wrapper = wrapper[:wrapper.index("trusted_api() {")] + stub + wrapper[wrapper.index("post_status() {"):]
         wrapper = wrapper.replace('git -C "$TRUSTED_ROOT" fetch --quiet origin main', ":")
         self.assertNotIn(" fetch ", wrapper)
+        # Never use the developer's actual publisher lock in an offline test.
+        self.assertIn("pwd.getpwuid(os.getuid()).pw_dir", wrapper)
+        wrapper = wrapper.replace("pwd.getpwuid(os.getuid()).pw_dir", 'os.environ["FIXTURE"]')
         (scripts / "ci-native-qualify.sh").write_text(wrapper)
 
         def git(*args, repo=trusted):
@@ -235,21 +282,28 @@ trusted_api() {
         data["published"] = [dict(data["statuses"][0], state="failure", id=42),
                              dict(data["statuses"][0], description=message, target_url=target, id=41)]
         data["changed"] = [dict(data["statuses"][0], state="failure")]
+        data["ack"] = data["published"][1]
         write(self.root, data)
         directory = self.root / ".cache/logic-pro-mcp/native"
         directory.mkdir(parents=True)
-        def invoke(race="no", merge=sha):
-            return subprocess.run(["/bin/bash", scripts / "ci-native-qualify.sh", merge, "7", candidate, "--reuse-only"],
-                                  cwd=candidate, env={"PATH": os.environ["PATH"], "HOME": str(self.root),
+        def invoke(race="no", merge=sha, response="lost", reuse=True):
+            args = ["/bin/bash", scripts / "ci-native-qualify.sh", merge, "7", candidate]
+            if reuse:
+                args.append("--reuse-only")
+            return subprocess.run(args, cwd=candidate, env={"PATH": os.environ["PATH"],
+                                  "HOME": str(self.root / "different-home"), "RESPONSE": response,
                                   "FIXTURE": str(self.root), "PYTHONPATH": str(candidate), "RACE": race},
                                   input="fixture-token\n", text=True, capture_output=True, timeout=30)
 
         with (directory / f"{sha}.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            self.assertEqual(invoke().returncode, 75)
-        self.assertEqual(invoke().returncode, 76, "a status alone has no proof of the observed build")
-        marker = directory / f"{sha}-7"
-        marker.write_text(proof.binding(sha, data["statuses"][0], IMAGE))
+            blocked = invoke()
+            self.assertEqual(blocked.returncode, 75, blocked.stderr)
+        row = data["statuses"][0]
+        (directory / f"{sha}-7").write_text(proof.binding(sha, row["target_url"], row["description"], IMAGE))
+        write(self.root, {"statuses": [row]})
+        self.assertEqual(invoke().returncode, 76, "an apparent local proof cannot replace the trusted start")
+        write(self.root, data)
         self.assertEqual(invoke("yes").returncode, 76, "the second proof must catch a later failure")
         (candidate / workflow).write_text("name: changed consumer\n")
         git("commit", "-qam", "different guards", repo=candidate)
@@ -260,13 +314,13 @@ trusted_api() {
         alternate = fixture(other, changed, base, digest)
         write(self.root, {"run": alternate["run"], "previous": alternate["previous"],
                           "jobpage": alternate["jobs"][0], "combined": alternate["combined"]})
-        (directory / f"{other}-7").write_text(proof.binding(other, data["statuses"][0], IMAGE))
         self.assertEqual(invoke(merge=other).returncode, 76)
         self.assertFalse((self.root / "post").exists())
         git("checkout", "-q", "--detach", sha, repo=candidate)
         write(self.root, data)
-        done = invoke()
+        done = invoke("lock")
         self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertTrue((self.root / "contended").exists())
         self.assertFalse((self.root / "live").exists() or (self.root / "executed").exists())
         self.assertEqual((self.root / "post").read_text().splitlines(), [
             f"POST repos/{proof.REPO}/statuses/{sha} state success context {proof.CONTEXT} "
@@ -274,6 +328,40 @@ trusted_api() {
         calls = (self.root / "calls").read_text().splitlines()
         self.assertTrue(calls[-1].endswith(f"/commits/{sha}/statuses?per_page=100"))
         self.assertTrue(calls[-3].endswith("/actions/runs/7"))
+
+        post = self.root / "post"
+        for response, code in (("ack", 0), ("uncertain", 79)):
+            post.unlink()
+            done = invoke(response=response)
+            self.assertEqual(done.returncode, code, done.stderr)
+            self.assertEqual(len(post.read_text().splitlines()), 1)
+            self.assertIn("state success", post.read_text())
+            self.assertNotIn("502", done.stderr)
+
+        post.unlink()
+        write(self.root, {"statuses": data["published"]})
+        done = invoke(reuse=False)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertFalse(post.exists() or (self.root / "live").exists())
+
+        write(self.root, data)
+        done = invoke(reuse=False)
+        self.assertNotEqual(done.returncode, 0, "a lost pending POST must not start the candidate")
+        self.assertFalse((self.root / "live").exists())
+        self.assertIn("state pending", post.read_text())
+        self.assertIn("i=" + proof.binding(sha, target, message, IMAGE), post.read_text())
+
+        for race, code in (("no", 0), ("app", 1)):
+            post.unlink()
+            (self.root / "live").unlink(missing_ok=True)
+            done = invoke(race=race, response="full", reuse=False)
+            self.assertEqual(done.returncode, code, done.stderr)
+            self.assertTrue((self.root / "live").exists())
+            writes = post.read_text().splitlines()
+            self.assertEqual(len(writes), 2)
+            self.assertIn("state pending", writes[0])
+            self.assertIn("i=" + proof.binding(sha, target, message, IMAGE), writes[0])
+            self.assertIn("state success" if code == 0 else "state failure", writes[1])
 
 
 if __name__ == "__main__":

@@ -23,7 +23,7 @@ if { [ "$#" -ne 3 ] && [ "$reuse_only" != 1 ]; } || ! [[ "$SHA" =~ ^[0-9a-f]{40}
   echo "Usage: $0 EXACT_CANDIDATE_SHA CI_RUN_ID /path/to/clean-candidate-worktree [--reuse-only]" >&2
   exit 1
 fi
-command -v python3 -I >/dev/null
+command -v python3 >/dev/null
 if [ "${LOGIC_NATIVE_STATUS_TOKEN+x}" = x ] || [ "${GH_TOKEN+x}" = x ] \
     || [ "${GITHUB_TOKEN+x}" = x ]; then
   echo "Error: pass the trusted status token on stdin; token environment variables are refused." >&2
@@ -61,14 +61,14 @@ test -z "$(git -C "$CANDIDATE_ROOT" status --porcelain)"
 
 # This macOS host is the only trusted publisher. Hold the same lock across both
 # live and reuse invocations, through final validation and status readback.
-proof_dir="$HOME/.cache/logic-pro-mcp/native"
-mkdir -p -m 700 "$proof_dir"
+# All trusted invocations on this account share the lock even under different HOME values.
+proof_dir="$(python3 -I -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)')/.cache/logic-pro-mcp/native"
+(umask 077; mkdir -p "$proof_dir")
 exec 9>>"$proof_dir/$SHA.lock"
 python3 -I -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)' || {
   echo "A trusted publisher already owns this merge" >&2
   exit 75
 }
-marker="$proof_dir/$SHA-$RUN_ID"
 proof() { python3 -I "$TRUSTED_ROOT/Scripts/ci_native_proof.py" "$@"; }
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/logic-pro-mcp-native-ci.XXXXXX")"
@@ -149,27 +149,31 @@ post_status() {
   local state="$1" description="$2"
   trusted_api POST "repos/$REPO/statuses/$SHA" \
     state "$state" context "$CONTEXT" description "$description" \
-    target_url "$target_url" >/dev/null
+    target_url "$target_url" > "$work/status-ack.json"
 }
 
 # True when a trusted success carrying this receipt is already published for this exact target.
 # A success whose response was lost must not be followed by a failure.
 success_already_published() {
   trusted_api GET "repos/$REPO/commits/$SHA/statuses?per_page=100" \
-    > "$work/statuses-recheck.json" 2>/dev/null || return 1
-  python3 -I - "$work/statuses-recheck.json" "$CONTEXT" "$target_url" "$receipt" > "$work/confirmed.json" <<'PY'
+    > "$work/statuses-recheck.json" 2>/dev/null || return 2
+  python3 -I - "$work/statuses-recheck.json" "$CONTEXT" "$target_url" "$receipt" <<'PY'
 import json, sys
-rows = json.load(open(sys.argv[1], encoding="utf-8"))
+try:
+    rows = json.load(open(sys.argv[1], encoding="utf-8"))
+except (OSError, ValueError):
+    raise SystemExit(2)
+if not isinstance(rows, list) or any(not isinstance(r, dict) for r in rows):
+    raise SystemExit(2)
 context, target, receipt = sys.argv[2:5]
-for row in rows if isinstance(rows, list) else []:
+for row in rows:
     if row.get("context") != context or row.get("target_url") != target:
         continue
     creator = row.get("creator") or {}
     if (row.get("state") == "success" and row.get("description") == receipt
             and creator.get("login") == "MongLong0214" and creator.get("id") == 97578200):
-        print(json.dumps(row))
         raise SystemExit(0)
-    break
+    raise SystemExit(3)
 raise SystemExit(1)
 PY
 }
@@ -427,13 +431,27 @@ verify_prior_success() {
   trusted_api GET "repos/$REPO/actions/runs/$RUN_ID/attempts/$((run_attempt - 1))" > "$work/previous.json" || return 76
   trusted_api GET "repos/$REPO/commits/$SHA/status?per_page=100" > "$work/combined.json" || return 76
   trusted_api GET "repos/$REPO/commits/$SHA/statuses?per_page=100" > "$work/statuses.json" || return 76
-  proof check "$work" "$SHA" "$RUN_ID" "$run_attempt" "$marker" || return 76
+  proof check "$work" "$SHA" "$RUN_ID" "$run_attempt" || return 76
 }
 if [ "$reuse_only" = 1 ]; then
   verify_prior_success
 else
+  # An interrupted caller can come back after a delivered success. Do not reset
+  # it to pending, including when we cannot currently observe the status history.
+  if success_already_published; then
+    echo "This exact attempt already has a trusted native success."
+    exit 0
+  else
+    history=$?
+    if [ "$history" = 2 ]; then echo "Could not read native status history" >&2; exit 79; fi
+  fi
+  # Only the trusted parent retains the observed process token. GitHub records
+  # the installation commitment before any candidate code gets to execute.
+  before="$(proof observe "$SHA" "$target_url" "$receipt")" || before=""
+  pending="Native RUN a=$run_attempt id=$artifact_id d=$artifact_hash"
+  if [ -n "$before" ]; then pending="Native RUN a=$run_attempt id=$artifact_id i=${before#* }"; fi
   identity_confirmed=1
-  post_status pending "Native RUN a=$run_attempt id=$artifact_id d=$artifact_hash"
+  post_status pending "$pending"
 fi
 
 mkdir "$work/runtime"
@@ -483,13 +501,14 @@ PY
 test "$(cat "$work/runtime/candidate-sha.txt")" = "$SHA"
 if [ "$reuse_only" = 0 ]; then
   chmod 0755 "$work/runtime/LogicProMCP"
-  # Failure to observe an image disables future reuse without changing the live verdict.
-  proof observe > "$work/before.json" || true
   env -u GH_TOKEN -u GITHUB_TOKEN -u LOGIC_NATIVE_STATUS_TOKEN -u status_token \
     GH_CONFIG_DIR="$work/candidate-gh-empty" \
     bash "$TRUSTED_ROOT/Scripts/release-qualify.sh" \
     "$work/runtime/LogicProMCP" "$CANDIDATE_ROOT" < /dev/null 9>&-
-  proof observe > "$work/after.json" || true
+  if [ -n "$before" ] && [ "$(proof observe "$SHA" "$target_url" "$receipt")" != "$before" ]; then
+    echo "Logic process or installed image changed during live qualification" >&2
+    exit 1
+  fi
 fi
 test "$(cat "$work/runtime/candidate-sha.txt")" = "$SHA"
 test "$(shasum -a 256 "$work/runtime.zip" | awk '{print $1}')" = "$artifact_hash"
@@ -519,14 +538,29 @@ validate_run "$work/run-success.json" "$work/run-success-attempt.txt" "$run_atte
 # A dropped POST response can still mean success. Never overwrite an acknowledged
 # or independently confirmed success with a failure from the EXIT trap.
 identity_confirmed=0
-post_status success "$receipt" || echo "Status response lost. Reading the exact target back." >&2
+acknowledged=0
+if post_status success "$receipt" 2>"$work/post-error" &&
+    proof ack "$target_url" "$receipt" < "$work/status-ack.json" 2>/dev/null; then
+  acknowledged=1
+fi
+unavailable=1
 for delay in 0 1 2; do
   sleep "$delay"
-  if success_already_published; then succeeded=1; break; fi
-  if [ "$delay" = 2 ]; then echo "Could not confirm the exact native status" >&2; exit 1; fi
+  if success_already_published; then
+    succeeded=1
+    break
+  else
+    observation=$?
+    if [ "$observation" != 2 ]; then unavailable=0; fi
+  fi
 done
-if [ "$reuse_only" = 0 ] && [ -s "$work/before.json" ] && [ -s "$work/after.json" ]; then
-  proof remember "$work" "$SHA" "$marker" || echo "Future retries need fresh qualification" >&2
+if [ "$succeeded" != 1 ]; then
+  if [ "$unavailable" = 1 ] && [ "$acknowledged" = 1 ]; then
+    echo "GitHub acknowledged this native success. The required hosted check must confirm it." >&2
+  else
+    echo "Native status delivery uncertain. Inspect this attempt before any further publication." >&2
+    exit 79
+  fi
 fi
 trap - EXIT INT TERM
 rm -rf "$work"
