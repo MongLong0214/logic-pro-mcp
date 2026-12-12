@@ -751,13 +751,20 @@ def isolation_cases():
 
     for replay in (False, True):
         for succeed in (False, True):
-            root, log, plan = writing_fixture()
+            root, log, plan = writing_fixture(fail_at=None)
+            receipt = log.parent / "private-commit"
             initial = g(root, "rev-parse", "HEAD")
             observation = root / "docs/observations"
             plan["census"] = (f"echo outside > '{observation}/seed.json' && echo filed > '{observation}/other.json'"
                               + (" && echo own > docs/observations/own.json" if succeed else " && false"))
-            plan["commit"] = "git add docs && git -c user.name=T -c user.email=t@t commit -qm readings"
+            plan["commit"] = ("git add docs && git -c user.name=T -c user.email=t@t commit -qm readings"
+                              f" && git rev-parse HEAD > '{receipt}'")
             result, facts, _, _ = run(engine, root, plan, evidence="read.json" if replay else None)
+            case(f"private filing reaches the intended refusal (replay={replay}, filed={succeed})",
+                 facts.get("failed_step") == ("clean" if succeed else "census")
+                 and receipt.is_file() == succeed
+                 and (not succeed or g(root, "show", receipt.read_text().strip()
+                                       + ":docs/observations/own.json") == "own"), facts)
             case(f"never recover or adopt another writer's observation (replay={replay}, filed={succeed})",
                  result == "FAIL" and g(root, "rev-parse", "HEAD") == initial
                  and (observation / "seed.json").read_text() == "outside\n"
@@ -940,7 +947,8 @@ shadow = Path(tempfile.mkdtemp())
 shutil.copytree(HERE, shadow / "Scripts", ignore=shutil.ignore_patterns("__pycache__"))
 lockdir = str(Path(tempfile.mkdtemp()) / "lock")
 os.environ["LPM_LIVE_LOCK"] = lockdir
-other = subprocess.Popen(["sleep", "30"])
+# Hold the lock until the last case even on a busy test host.
+other = subprocess.Popen(["cat"], stdin=subprocess.PIPE)
 fixdir = tempfile.mkdtemp()
 env = dict(os.environ, LPM_LIVE_LOCK=lockdir, LPM_LOCALE_FIXTURE=fixdir, PATH=str(tools))
 env.pop("LPM_LIVE_LOCK_INHERITED", None)
@@ -954,8 +962,10 @@ try:
         return str(base / "Scripts/observations" / name)
     rc, out = tool(HERE, sys.executable, at(HERE.parent, "nav-census.py"), "ja-JP", "--compare")
     case("nav-census.py refuses while another holds Logic", rc == 2 and "REFUSED" in out and "another live run" in out, (rc, out))
-    rc, out = tool(HERE, sys.executable, at(HERE.parent, "label-census.py"), "run", "ja-JP")
-    case("label-census.py run refuses while another holds Logic", rc == 2 and "REFUSED" in out and "another live run" in out, (rc, out))
+    for command in ("run", "compare"):
+        rc, out = tool(HERE, sys.executable, at(HERE.parent, "label-census.py"), command, "ja-JP")
+        case(f"label-census.py {command} refuses while another holds Logic",
+             rc == 2 and "REFUSED" in out and "another live run" in out, (rc, out))
     rc, out = tool(HERE, "/bin/bash", at(HERE.parent, "locale-switch.sh"), "ja-JP")
     case("locale-switch.sh refuses while another holds Logic", rc == 6 and "REFUSED" in out, (rc, out))
     # Knowing another live job’s pid does not make this sibling its child.
@@ -976,11 +986,16 @@ try:
     lab = HERE.parent / "Scripts/observations/label-census.py"
     src = lab.read_text(encoding="utf-8")
     old = 'ok, release = live_lock.take(f"label-census {args.cmd} {args.locale}")'
-    assert src.count(old) == 1 and src.count("census = capture()") == 1
-    (shadow / "Scripts/observations/label-census.py").write_text(
-        src.replace(old, "ok, release = True, lambda: None").replace("census = capture()", "return 99"), encoding="utf-8")
-    rc, out = tool(shadow, sys.executable, at(shadow, "label-census.py"), "run", "ja-JP")
-    case("MUTANT: label-census.py run without the lock goes on to read Logic", rc == 99, (rc, out))
+    compare = "return compare(args.locale, declared, labels_mod, args.dump, args.record)"
+    if any(src.count(line) != 1 for line in (old, compare, "census = capture()")):
+        raise RuntimeError("cannot safely stub both live label-census entry points")
+    mutant = src.replace(old, "ok, release = True, lambda: None")
+    mutant = mutant.replace("census = capture()", "return 99").replace(compare, "return 98")
+    (shadow / "Scripts/observations/label-census.py").write_text(mutant, encoding="utf-8")
+    for command, sentinel in (("run", 99), ("compare", 98)):
+        rc, out = tool(shadow, sys.executable, at(shadow, "label-census.py"), command, "ja-JP")
+        case(f"MUTANT: label-census.py {command} without the lock reaches its handler",
+             rc == sentinel, (rc, out))
     sw = HERE.parent / "Scripts/observations/locale-switch.sh"
     src = sw.read_text(encoding="utf-8")
     old = 'LOCK_TOKEN=$(python3 "$HERE/live_lock.py" acquire "locale-switch $LOCALE") ||'
@@ -993,8 +1008,7 @@ try:
          'os.environ["LPM_LIVE_LOCK_INHERITED"] = str(os.getpid())' in ENGINE.read_text(encoding="utf-8"))
 finally:
     live.release(pid=other.pid)
-    other.kill()
-    other.wait()
+    other.communicate()
 
 if not live.acquire("parent campaign"):
     raise RuntimeError("could not reserve the parent lock")
