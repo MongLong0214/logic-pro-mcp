@@ -6656,6 +6656,52 @@ func testIssue1396GainProtocolOracleChecksMeasuredRawTypeAndUnit(_ param: String
     #expect(fixture.controlsCheckboxPressCount.value == 0)
 }
 
+@Test(arguments: [false, true])
+func testIssue306ManifestWithholdsRowsAfterUnconfirmedCleanup(_ closeFails: Bool) async throws {
+    // An existing editor stays open. An editor opened for this request must close.
+    let fixture = LiveFixture(
+        pluginSlotName: "Compressor",
+        pluginWindowPresent: !closeFails, openWindowOnSlotPress: closeFails,
+        pluginCloseControlFailsToClose: closeFails,
+        controlsViewRowLabel: "Limiter On", controlsViewInitiallySelected: closeFails,
+        viewMenuBecomesUnavailableAfterControlsSelection: !closeFails, viewSettleDelay: 0
+    )
+    fixture.builder.setAttribute(
+        fixture.builder.element(1001), kAXDocumentAttribute as String,
+        URL(fileURLWithPath: expectedPath).absoluteString
+    )
+    let result = await AccessibilityChannel.defaultGetHostParameterManifest(params: [
+        "track": "0", "insert": "6", "plugin": "Compressor",
+        "expected_build_fingerprint": "vendor-build-unverified",
+        "project_expected_path": expectedPath, "expected_track_name": trackName,
+        "expected_slot_read_status": "ok", "expected_plugin_identity": "logic.stock.effect.compressor",
+    ], runtime: parameterReadRuntime(fixture))
+    let object = try #require(sharedJSONObject(result.message))
+    #expect(object["state"] as? String == "C")
+    let expectedError = closeFails ? "readback_unavailable" : "plugin_view_not_confirmed"
+    #expect(object["error"] as? String == expectedError)
+    #expect(!(try #require(object["safe_to_retry"] as? Bool)))
+    #expect(!(try #require(object["write_attempted"] as? Bool)))
+    #expect(object["parameters"] == nil)
+    #expect(object["row_observations"] == nil)
+    #expect(object["manifest_fingerprint"] == nil)
+    let restored = try #require(object["plugin_view_restore_observed"] as? Bool)
+    if closeFails {
+        #expect(restored)
+        #expect(!(try #require(object["editor_close_observed"] as? Bool)))
+        #expect(try #require(object["editor_still_open"] as? Bool))
+        #expect(fixture.pluginCloseControlPressCount.value == 3)
+    } else {
+        #expect(!restored)
+        #expect(try #require(object["plugin_view_restore_attempted"] as? Bool))
+        #expect(try #require(object["plugin_view_left_changed"] as? Bool))
+        #expect(object["editor_close_attempted"] == nil)
+        #expect(fixture.pluginCloseControlPressCount.value == 0)
+    }
+    #expect(fixture.sliderWriteCount.value == 0)
+    #expect(fixture.controlsCheckboxPressCount.value == 0)
+}
+
 @Test func testIssue306HostParameterManifestRejectsTargetDriftDuringViewRestoration() async throws {
     let fixture = LiveFixture(
         pluginSlotName: "Compressor",
@@ -6806,6 +6852,7 @@ func testIssue1396GainProtocolOracleChecksMeasuredRawTypeAndUnit(_ param: String
     try await FeatureFlags.withAdr002TargetRefForTests(true) {
         let fixture = LiveFixture(
             pluginSlotName: "Compressor",
+            pluginWindowPresent: false, openWindowOnSlotPress: true,
             controlsViewRowLabel: "Limiter On",
             controlsCheckboxBefore: true,
             controlsViewInitiallySelected: true,
@@ -6857,6 +6904,8 @@ func testIssue1396GainProtocolOracleChecksMeasuredRawTypeAndUnit(_ param: String
         )
         let object = try #require(sharedJSONObject(sharedToolText(result)))
         #expect(object["state"] as? String == "A", "Public reader must be reachable: \(object)")
+        #expect(try #require(object["editor_close_observed"] as? Bool))
+        #expect(fixture.pluginCloseControlPressCount.value == 1)
         #expect(object["target_ref"] as? String == reference.rawValue)
         #expect(object["target_fingerprint"] as? String == fingerprint)
         #expect(!(try #require(object["write_attempted"] as? Bool)))
@@ -6870,13 +6919,17 @@ func testIssue1396GainProtocolOracleChecksMeasuredRawTypeAndUnit(_ param: String
     }
 }
 
-@Test func testIssue306PublicManifestBindsUncataloguedThirdPartyDisplayIdentity() async throws {
+@Test(arguments: ["closed", "duplicate", "editor", "controls"])
+func testIssue306PublicManifestBindsUncataloguedThirdPartyDisplayIdentity(_ entry: String) async throws {
     try await FeatureFlags.withAdr002TargetRefForTests(true) {
         let fixture = LiveFixture(
             pluginSlotName: "Raum",
+            pluginWindowPresent: entry == "editor" || entry == "controls",
+            openWindowOnSlotPress: true,
+            pluginSlotNamesByTrack: entry == "duplicate" ? [0: [0: "Raum", 6: "Raum"]] : [:],
             controlsViewRowLabel: "Mix:",
             controlsCheckboxBefore: true,
-            controlsViewInitiallySelected: true,
+            controlsViewInitiallySelected: entry != "editor",
             viewSettleDelay: 0
         )
         fixture.builder.setAttribute(
@@ -6925,8 +6978,26 @@ func testIssue1396GainProtocolOracleChecksMeasuredRawTypeAndUnit(_ param: String
         )
         let object = try #require(sharedJSONObject(sharedToolText(result)))
 
+        #expect(fixture.axActions.value.isEmpty)
+        #expect(fixture.targetOpenControlPressCount.value == 0)
+        #expect(fixture.pluginCloseControlPressCount.value == 0)
+        #expect(fixture.controlsViewMenuPressCount.value == 0)
+        #expect(fixture.editorViewMenuPressCount.value == 0)
+        #expect(!(try #require(object["opener_action_attempted"] as? Bool)))
+        #expect(!(try #require(object["write_attempted"] as? Bool)))
+        if entry != "controls" {
+            #expect(object["state"] as? String == "C")
+            let expected = entry == "editor" ? "plugin_view_not_confirmed" : "window_identity_unresolved"
+            #expect(object["error"] as? String == expected)
+            #expect(object["row_observations"] == nil)
+            #expect(object["parameters"] == nil)
+            return
+        }
         #expect(object["state"] as? String == "A", "Third-party reader: \(object)")
         #expect(object["plugin_name"] as? String == "Raum")
+        #expect(try #require(object["plugin_view_restore_observed"] as? Bool))
+        #expect(!(try #require(object["plugin_view_restore_attempted"] as? Bool)))
+        #expect(object["editor_close_observed"] == nil)
         #expect(object["canonical_plugin_identifier"] is NSNull)
         #expect(object["build_fingerprint_source"] as? String == "caller_expected_unverified")
         #expect(!(try #require(object["approved"] as? Bool)))

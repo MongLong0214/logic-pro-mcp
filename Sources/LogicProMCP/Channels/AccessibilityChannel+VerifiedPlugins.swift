@@ -3489,8 +3489,26 @@ extension AccessibilityChannel {
             HonestContract.encodeV2StateC(error: error, extras: extras)
         }
 
+        // A display name alone gives no evidence that a vendor editor can
+        // switch views or be closed safely. Do not open one, even to resolve
+        // duplicate inserts. Reading an existing Controls table is sufficient.
+        func missingBoundControlsEditor() -> ChannelResult {
+            .error(HonestContract.encodeV2StateC(error: .windowIdentityUnresolved, extras: [
+                "operation": operation,
+                "target_identity": identity,
+                "what_was_attempted": "resolve one existing editor for the occupied insert",
+                "what_was_observed": duplicatedPluginInstance
+                    ? "the plug-in name occurs at multiple inserts on this strip"
+                    : "no matching editor was already open",
+                "opener_action_attempted": false,
+                "safe_to_retry": false,
+                "write_attempted": false,
+            ]))
+        }
+
         let resultAfterAcquisition: ChannelResult = await {
         if duplicatedPluginInstance {
+            if matchesTargetBoundObservedPluginName { return missingBoundControlsEditor() }
             // #726 follow-up measurement: when no matching editor is open, one
             // target-slot `열기` press creates the target editor. A pre-existing
             // editor makes the result indistinguishable, and a hidden sibling can
@@ -3703,6 +3721,8 @@ extension AccessibilityChannel {
                 pluginID: pluginID,
                 observedNames: observedNames
             ))
+        case .none where matchesTargetBoundObservedPluginName:
+            return missingBoundControlsEditor()
         case .none, .unique:
             break
         }
@@ -3938,6 +3958,7 @@ extension AccessibilityChannel {
         switch ControlsViewBooleanParameterWriter.prepareView(
             requiredView,
             in: window,
+            allowViewSwitch: !matchesTargetBoundObservedPluginName,
             windowRefresher: refreshPluginWindowForViewSelection,
             allowingChanges: viewChangesAllowed,
             headerBoundUndescribedView: usesControlsView ? readViewIsBound : nil,
@@ -3948,7 +3969,9 @@ extension AccessibilityChannel {
                 "operation": operation,
                 "target_identity": identity,
                 "param": paramAlias,
-                "what_was_attempted": "select the plugin-window View menu item and confirm the required \(requiredView.rawValue) structure before locating its control",
+                "what_was_attempted": matchesTargetBoundObservedPluginName
+                    ? "confirm an existing Controls view without opening the View menu"
+                    : "select the plugin-window View menu item and confirm the required \(requiredView.rawValue) structure before locating its control",
                 "what_was_observed": failure.observation,
                 "safe_to_retry": false,
                 "write_attempted": false,
@@ -4092,13 +4115,36 @@ extension AccessibilityChannel {
                     "the acquired target/editor context ended during its Controls-view manifest read"
                 ))
             }
+            // A manifest describes the result of the whole read. Keep the
+            // cleanup receipt separate until the temporary view and any
+            // editor we opened have both been accounted for.
+            var cleanup: [String: Any] = [:]
+            appendPluginViewRestoration(to: &cleanup)
+            // The State C funnel must not replace this receipt with the
+            // result of a second, no-op restore.
+            restorePluginViewOnExit = nil
+            let mustClose = !constructedWindowsNeedingCleanup.isEmpty
+            appendOwnedEditorCleanup(to: &cleanup)
+            let restored = cleanup["plugin_view_restore_observed"] as? Bool == true
+            guard restored, !mustClose || cleanup["editor_close_observed"] as? Bool == true else {
+                cleanup["operation"] = operation
+                cleanup["target_identity"] = identity
+                cleanup["write_attempted"] = false
+                cleanup["safe_to_retry"] = false
+                cleanup["what_was_attempted"] = "restore the original view and close any editor opened for the manifest"
+                cleanup["what_was_observed"] = restored
+                    ? "closure of the acquired editor was not confirmed"
+                    : "restoration of the original plug-in view was not confirmed"
+                return .error(HonestContract.encodeV2StateC(
+                    error: restored ? .readbackUnavailable : .pluginViewNotConfirmed, extras: cleanup
+                ))
+            }
             var extras = hostParameterManifestEnvelope(
                 observation,
                 operation: operation,
                 targetIdentity: identity
             )
-            appendPluginViewRestoration(to: &extras)
-            appendOwnedEditorCleanup(to: &extras)
+            extras.merge(cleanup) { _, observed in observed }
             return .success(HonestContract.encodeV2StateA(extras: extras))
         }
         if let controlsReadKind, let controlsViewRowLabel,
