@@ -263,7 +263,7 @@ class Provider:
                                     source=clip["id"], source_sha=source_sha, mode=mode))
             if result["status"] == "complete":
                 require(len(entries) == 2 * len(PARTS[mode]), "split_unavailable")
-            state.update(entries=entries, status=result["status"])
+            state.update(entries=entries, status=result["status"], origin="generate.stems")
             commit()
             return entries
 
@@ -284,6 +284,9 @@ class Provider:
                     and state["source_sha"] == selected.get("source_sha")
                     and any(all(selected.get(k) == row[k] for k in fields)
                             for row in state["entries"]), "ineligible_midi")
+            # Only a retrieved Get Stems group conveys the free transcription.
+            # Legacy memberships without this evidence retain the paid limit.
+            free = state.get("origin") == "generate.stems"
         metadata = selected["media"]
         with self.transaction("audio_download", dict(id=selected["id"], format="wav")) as (state, _):
             require(state.get("source") == selected["id"] and state.get("asset") == metadata,
@@ -292,9 +295,9 @@ class Provider:
                 "artifact_changed")
         self.bind_recording("audio_midi", metadata, selected["id"])
         self.bind_input("audio_midi", metadata["sha256"], selected["id"])
-        return self._asset(selected["id"], True)
+        return self._asset(selected["id"], True, midi_cost=0 if free else 10)
 
-    def _asset(self, clip_id, midi):
+    def _asset(self, clip_id, midi, *, midi_cost=10):
         operation = "audio_midi" if midi else "audio_download"
         args = {"id": clip_id}
         if not midi:
@@ -313,8 +316,8 @@ class Provider:
             if not state:
                 if midi:
                     available = self.balance("audio.midi")
-                    require(available >= 10, "quota_exhausted")
-                    state.update(before=available, maximum_cost=10)
+                    require(available >= midi_cost, "quota_exhausted")
+                    state.update(before=available, maximum_cost=midi_cost)
                 else:
                     # Previously entitled downloads can succeed even at zero.
                     # No automatic debit when the provider asks for confirmation.

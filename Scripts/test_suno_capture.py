@@ -222,6 +222,28 @@ class Capture(unittest.TestCase):
         self.assertFalse(self.provider.clip("mix")["mix"])
         self.assertEqual(sum(n == "audio_stems_create" for n, _ in self.calls), 1)
 
+    def test_zero_balance_allows_only_verified_free_members_with_feature(self):
+        part, = self.stem_ledger(self.asset(waveform()), ["bass-1"])
+        features = ["audio.midi"]
+        self.behavior["account_usage"] = lambda args: dict(features=features,
+                                                           suno_account=dict(credits_remaining=0))
+        url = "https://example.org/free"
+        self.urls[url] = midi()
+        self.behavior["audio_midi"] = lambda args: dict(status="ok", url=url, instruments=[dict(note_count=1)])
+        with self.assertRaisesRegex(Unavailable, "quota_exhausted"):
+            self.provider.midi(part)
+        with self.provider.transaction("stems", dict(id="mix", mode="twelve")) as (state, commit):
+            state["origin"] = "generate.stems"
+            commit()
+        features.clear()
+        with self.assertRaisesRegex(Unavailable, "no_permission"):
+            self.provider.midi(part)
+        features.append("audio.midi")
+        self.assertEqual(self.provider.midi(part)["counts"], [1])
+        self.assertEqual([a for n, a in self.calls if n == "audio_midi"], [{"id": "bass-1"}])
+        receipt = json.loads(next(self.root.glob("audio_midi-*.json")).read_bytes())
+        self.assertEqual(receipt["maximum_cost"], 0)
+
     def test_studio_rendered_midi_voice_cut_silence_and_cache(self):
         self.source["instruments"] = {"lane-0": {"instrument": "keys", "harmonics": [1, .1]}}
         result = suno_capture(self.provider, "job", **self.source)
