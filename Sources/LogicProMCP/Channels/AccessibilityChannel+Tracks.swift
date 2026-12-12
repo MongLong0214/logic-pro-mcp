@@ -3314,10 +3314,21 @@ extension AccessibilityChannel {
     ) -> Bool {
         // A Mixer write that did not settle on the held header is not a selection to confirm by
         // ordinal: the row may now hold another header.
+        // A write the guard refused means the selection it was checked against changed: refuse.
+        // A write Logic rejected while the guard allowed it is left to the read-back below, as
+        // without a guard: a target that already is the only selected row needs no write.
+        var guardRefused = false
+        let guarded = validateSelection.map { validate -> AXLogicProElements.SelectionWriteGuard in
+            { rail, header in
+                let allowed = validate(rail, header)
+                if !allowed { guardRefused = true }
+                return allowed
+            }
+        }
         let outcome = AXLogicProElements.selectTrackOutcome(at: index, runtime: runtime,
             heldHeader: heldHeader, permittingWrite: permittingWrite, willWrite: willWrite,
-            validateSelection: validateSelection)
-        guard outcome != .mixerUnsettled, validateSelection == nil || outcome.permitsReadback else { return false }
+            validateSelection: guarded)
+        guard outcome != .mixerUnsettled, !guardRefused else { return false }
         var permitted = true
         let exclusive = ReadbackPoll.until(bound: 240_000, step: 8_000, confirm: false) {
             guard permittingWrite?() ?? true else { permitted = false; return true }
