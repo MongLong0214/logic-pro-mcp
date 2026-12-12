@@ -4804,9 +4804,13 @@ private func compressorScalarReadFixture(
 
 private func expectNoScalarActions(_ fixture: LiveFixture) {
     let builder = fixture.builder
-    let controls = [299_601, 299_602, 299_604, 299_610, 299_624, 100_908].map { builder.elementID(builder.element($0)) }
-    let actions = fixture.axActions.value.filter { controls.contains($0.element) }
-    #expect(actions.isEmpty)
+    let switcher = builder.elementID(builder.element(1009))
+    let viewItems = [100_902, 100_909].map { builder.elementID(builder.element($0)) }
+    let unexpected = fixture.axActions.value.filter { action in
+        if action.element == switcher { return action.name != (kAXPressAction as String) }
+        return !viewItems.contains(action.element) || action.name != (kAXPickAction as String)
+    }
+    #expect(unexpected.isEmpty)
 }
 
 private func compressorPopupReadFixture(
