@@ -326,20 +326,28 @@ struct CoordFreeTrackToggleTests {
     }
 
     private func selectingChannel(
-        _ fixture: ToggleFixture, keys: KeyMouseRecorder, ignoreRestore: Bool = false
+        _ fixture: ToggleFixture, keys: KeyMouseRecorder, ignoreRestore: Bool = false,
+        loseForeground: Bool = false, replaceOnRestore: Bool = false,
+        input: AXMouseHelper.Runtime? = nil
     ) -> AccessibilityChannel {
         let builder = fixture.builder, headers = fixture.headers
-        return makeChannel(fixture, keyRuntime: keys.runtime(), setAttribute: { element, attribute, value in
+        return makeChannel(fixture, keyRuntime: input ?? keys.runtime(), setAttribute: { element, attribute, value in
             if attribute == kAXSelectedChildrenAttribute as String, let rows = value as? [AXUIElement] {
-                if ignoreRestore && !keys.keyEvents.isEmpty { return true }
+                if ignoreRestore && (!keys.keyEvents.isEmpty || !keys.flaggedKeyEvents.isEmpty) { return true }
                 for header in headers {
                     builder.setAttribute(header, kAXSelectedAttribute as String, rows.contains { CFEqual(header, $0) })
+                }
+                if replaceOnRestore && !keys.keyEvents.isEmpty {
+                    let other = builder.element(9600)
+                    builder.setAttribute(other, kAXRoleAttribute as String, kAXLayoutItemRole as String)
+                    builder.setAttribute(other, kAXSelectedAttribute as String, true)
+                    builder.setChildren(element, [headers[0], headers[1], other])
                 }
                 return true
             }
             builder.setAttribute(element, attribute, value)
             return true
-        })
+        }, logicIsFrontmost: { !loseForeground || keys.keyEvents.isEmpty })
     }
 
     private func selectedRows(_ fixture: ToggleFixture) -> [Int] {
@@ -371,6 +379,126 @@ struct CoordFreeTrackToggleTests {
             #expect(!value)
             #expect(!result.isSuccess)
         }
+    }
+
+    @Test(arguments: [true, false])
+    func incompleteToggleSnapshotRefusesBeforeSelection(unreadableRole: Bool) async throws {
+        let f = makeToggleFixture(trackCount: 3, selected: [1, 2], nilSelected: unreadableRole ? [] : [2])
+        if unreadableRole { f.builder.setAttribute(f.headers[2], kAXRoleAttribute as String, 1) }
+        let original = selectedRows(f)
+        let keys = KeyMouseRecorder()
+        keys.onKeyEvent = { _ in f.builder.setAttribute(f.mute[0], kAXValueAttribute as String, 1) }
+        let channel = selectingChannel(f, keys: keys)
+        let result = await channel.execute(operation: "track.set_mute", params: ["index": "0", "enabled": "true"])
+        #expect(keys.keyEvents.isEmpty)
+        #expect(selectedRows(f) == original)
+        #expect(object(result.message)?["selection_error"] as? String == "selection_snapshot_unreadable")
+        #expect(HonestContract.isFallbackUnsafeStateC(result.message))
+    }
+
+    @Test(arguments: [true, false])
+    func lostSelectionPreservesToggleError(arm: Bool) async throws {
+        let f = makeToggleFixture(trackCount: 3, selected: [2])
+        let keys = KeyMouseRecorder()
+        keys.onFlaggedKey = { _, _ in
+            f.builder.setAttribute(f.arm[0], kAXValueAttribute as String, 1)
+            f.builder.setAttribute(f.recordCheckbox, kAXValueAttribute as String, "unreadable")
+        }
+        let channel = selectingChannel(f, keys: keys, ignoreRestore: true)
+        let result = await channel.execute(operation: arm ? "track.set_arm" : "track.set_mute",
+                                           params: ["index": "0", "enabled": "true"])
+        let body = try #require(object(result.message))
+        #expect(selectedRows(f) == [0])
+        #expect(body["error"] as? String == (arm ? "transport_state_unknown" : "ax_write_failed"))
+        let restored = try #require(body["selection_restored"] as? Bool)
+        #expect(!restored)
+        let attempted = try #require(body["write_attempted"] as? Bool)
+        #expect(attempted)
+        #expect(HonestContract.isFallbackUnsafeStateC(result.message))
+    }
+
+    @Test(arguments: [true, false], [true, false])
+    func armOnlyReportsLostSelection(disarming: Bool, unknownTransport: Bool) async throws {
+        let f = makeToggleFixture(trackCount: 3, selected: [2])
+        if disarming { f.builder.setAttribute(f.arm[1], kAXValueAttribute as String, 1) }
+        let keys = KeyMouseRecorder()
+        keys.onFlaggedKey = { _, _ in
+            if unknownTransport {
+                f.builder.setAttribute(f.recordCheckbox, kAXValueAttribute as String, "unreadable")
+            }
+            for index in selectedRows(f) {
+                f.builder.setAttribute(f.arm[index], kAXValueAttribute as String, index == 0 ? 1 : 0)
+            }
+        }
+        let router = ChannelRouter()
+        await router.register(selectingChannel(f, keys: keys, ignoreRestore: true))
+        let result = await TrackDispatcher.handle(
+            command: "arm_only", params: ["index": .int(0)], router: router, cache: StateCache(),
+            liveTrackArms: { (0..<3).map { .init(name: "Track \($0 + 1)", isArmed: disarming && $0 == 1) } })
+        let body = try #require(object(sharedToolText(result)))
+        #expect(keys.flaggedKeyEvents.count == 1)
+        #expect(selectedRows(f) == [disarming ? 1 : 0])
+        #expect(body["state"] as? String == (unknownTransport ? "C" : "B"))
+        if unknownTransport { #expect(body["error"] as? String == "transport_state_unknown") }
+        let restored = try #require(body["selection_restored"] as? Bool)
+        #expect(!restored)
+        let unsafe = try #require(body["fallback_unsafe"] as? Bool)
+        #expect(unsafe)
+        #expect(body["target_track"] as? Int == 0)
+    }
+
+    @Test func changedUserContextPreventsRestoreBeforeKey() async throws {
+        let f = makeToggleFixture(trackCount: 3, selected: [2])
+        let tis = FakeKeyCommandTIS(current: FakeKeyCommandTIS.korean)
+        let editor = f.builder.element(9601)
+        f.builder.setAttribute(editor, kAXRoleAttribute as String, kAXTextFieldRole as String)
+        tis.onSettle = {
+            f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, editor)
+        }
+        let keys = KeyMouseRecorder()
+        let channel = selectingChannel(f, keys: keys, input: keyRuntime(keys, tis: tis))
+        let result = await channel.execute(operation: "track.set_mute", params: ["index": "0", "enabled": "true"])
+        #expect(keys.keyEvents.isEmpty)
+        #expect(selectedRows(f) == [0])
+        let restored = try #require(object(result.message)?["selection_restored"] as? Bool)
+        #expect(!restored)
+        #expect(HonestContract.isFallbackUnsafeStateC(result.message))
+    }
+
+    @Test(arguments: ["selection", "focus", "foreground"])
+    func changedUserContextPreventsRestore(_ change: String) async throws {
+        let f = makeToggleFixture(trackCount: 3, selected: [2])
+        let keys = KeyMouseRecorder()
+        keys.onKeyEvent = { _ in
+            f.builder.setAttribute(f.mute[0], kAXValueAttribute as String, 1)
+            if change == "selection" {
+                f.builder.setAttribute(f.headers[0], kAXSelectedAttribute as String, false)
+                f.builder.setAttribute(f.headers[1], kAXSelectedAttribute as String, true)
+            } else if change == "focus" {
+                let editor = f.builder.element(9601)
+                f.builder.setAttribute(editor, kAXRoleAttribute as String, kAXTextFieldRole as String)
+                f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, editor)
+            }
+        }
+        let channel = selectingChannel(f, keys: keys, loseForeground: change == "foreground")
+        let result = await channel.execute(operation: "track.set_mute", params: ["index": "0", "enabled": "true"])
+        #expect(keys.keyEvents.count == 1)
+        #expect(selectedRows(f) == [change == "selection" ? 1 : 0])
+        let restored = try #require(object(result.message)?["selection_restored"] as? Bool)
+        #expect(!restored)
+    }
+
+    @Test(arguments: [true, false])
+    func replacementDuringRestoreIsNotVerified(multiple: Bool) async throws {
+        let f = makeToggleFixture(trackCount: 3, selected: multiple ? [1, 2] : [2])
+        let keys = KeyMouseRecorder()
+        keys.onKeyEvent = { _ in f.builder.setAttribute(f.mute[0], kAXValueAttribute as String, 1) }
+        let channel = selectingChannel(f, keys: keys, replaceOnRestore: true)
+        let result = await channel.execute(operation: "track.set_mute", params: ["index": "0", "enabled": "true"])
+        #expect(keys.keyEvents.count == 1)
+        #expect(object(result.message)?["state"] as? String == "B")
+        let restored = try #require(object(result.message)?["selection_restored"] as? Bool)
+        #expect(!restored)
     }
 
     @Test func ignoredSelectionRestoreCannotVerifyToggle() async throws {

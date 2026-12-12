@@ -2234,7 +2234,7 @@ extension AccessibilityChannel {
             return .error("Cannot find \(buttonName) button on track \(index)")
         }
         let desired: Bool = (params["enabled"] ?? "true") == "true"
-        let baseExtras: [String: Any] = [
+        var baseExtras: [String: Any] = [
             "track": index,
             "button": buttonName,
             "requested": desired,
@@ -2301,30 +2301,8 @@ extension AccessibilityChannel {
 
         let posts = KeyPostCounter()
         let countingKeys = posts.counting(keyRuntime)
-        // The two exclusive-selection confirms can both write. Keep the selection
-        // from before the first one, including each disarm and arm in arm_only.
-        var restoreSelection: (() -> Bool)?
-        func captureSelection() {
-            guard restoreSelection == nil else { return }
-            let headers = AXLogicProElements.allTrackHeaders(runtime: runtime)
-            let prior = headers.map { AXValueExtractors.extractSelectedState($0, runtime: runtime.ax) }
-            restoreSelection = {
-                guard !headers.isEmpty, prior.allSatisfy({ $0 != nil }),
-                      AXLogicProElements.allTrackHeaders(runtime: runtime).elementsEqual(headers, by: { CFEqual($0, $1) })
-                else { return false }
-                if headers.map({ AXValueExtractors.extractSelectedState($0, runtime: runtime.ax) }) == prior {
-                    return true
-                }
-                let selected = prior.indices.filter { prior[$0] == true }
-                if selected.count == 1, let original = selected.first {
-                    // The Mixer setter can move selection even when the rail acknowledges a no-op.
-                    return confirmExclusiveSelection(index: original, runtime: runtime, heldHeader: headers[original])
-                }
-                guard let rail = AXLogicProElements.getTrackHeaders(runtime: runtime) else { return false }
-                return restoreTrackSelection(headers: headers, priorSelection: prior,
-                    selectedHeaders: selected.map { headers[$0] }, trackHeaders: rail, runtime: runtime)
-            }
-        }
+        var originalSelection: ToggleSelection?
+        var selectionWritten = false
         var lastKeyPosting: KeyCommandInputSource.Posting?
         func ladder(includePress: Bool) -> [TrackToggleRung] {
             trackToggleLadder(
@@ -2338,7 +2316,13 @@ extension AccessibilityChannel {
                 processRuntime: processRuntime,
                 environment: environment,
                 includePress: includePress,
-                onSelectionWrite: captureSelection,
+                prepareSelection: {
+                    guard let prior = ToggleSelection(runtime: runtime), prior.headers.indices.contains(index)
+                    else { return false }
+                    originalSelection = prior
+                    return true
+                },
+                onSelectionWrite: { selectionWritten = true },
                 onKeyPosting: { lastKeyPosting = $0 }
             )
         }
@@ -2357,7 +2341,8 @@ extension AccessibilityChannel {
         // before the focus was read, and the control must still lie in the track's row. No
         // selection write and no key post may have been made in this call.
         if pressIsInert, case .refused(let refusal) = outcome, posts.count == 0,
-           restoreSelection == nil, refusal.error != .unsafeFocusForSyntheticKey,
+           !selectionWritten, refusal.error != .unsafeFocusForSyntheticKey,
+           refusal.extras["fallback_unsafe"] as? Bool != true,
            textEditorFocusedRefusal(runtime: runtime) == nil,
            !AXLogicProElements.dialogPresent(runtime: runtime),
            AXLogicProElements.findTrackHeader(at: index, runtime: runtime).map({
@@ -2376,7 +2361,13 @@ extension AccessibilityChannel {
         }
 
         // Restore before handling any outcome, including a refused or exhausted key.
-        let selectionRestored = restoreSelection?() ?? true
+        let selectionRestored = !selectionWritten || originalSelection?.restore(
+            afterSelecting: index, runtime: runtime, processRuntime: processRuntime) == true
+        if !selectionRestored {
+            baseExtras["selection_restored"] = false
+            baseExtras["fallback_unsafe"] = true
+            baseExtras["write_attempted"] = true
+        }
 
         // A key posted after a press whose whole poll window passed without a change is the
         // observation that the press does nothing here. The ladder reads the value before every
@@ -2466,7 +2457,7 @@ extension AccessibilityChannel {
             }
             guard selectionRestored else {
                 return .success(HonestContract.encodeStateB(reason: .readbackMismatch, extras: baseExtras.merging([
-                    "action": action, "observed": desired, "selection_restored": false, "write_attempted": true
+                    "action": action, "observed": desired
                 ].merging(restoreFailedExtras(lastKeyPosting)) { _, new in new }) { _, new in new }))
             }
             // IME-02: a landed toggle whose key left the input source changed says so.
@@ -2499,6 +2490,59 @@ extension AccessibilityChannel {
                     keyCommandExtras(keysPosted: posts.count, posting: lastKeyPosting, source: source)
                 )) { _, new in new }
             ))
+        }
+    }
+
+    // Keep the unfiltered rail. A missing role must not silently drop a selected peer.
+    private struct ToggleSelection {
+        let rail: AXUIElement
+        let headers: [AXUIElement]
+        let selected: [Bool]
+
+        init?(runtime: AXLogicProElements.Runtime) {
+            guard let rail = TrackRailSession.fresh({ AXLogicProElements.getTrackHeaders(runtime: runtime) }),
+                  case .success(let rows) = AXHelpers.childrenResult(rail, runtime: runtime.ax),
+                  !rows.isEmpty else { return nil }
+            var states: [Bool] = []
+            for row in rows {
+                guard AXHelpers.getRole(row, runtime: runtime.ax) == (kAXLayoutItemRole as String),
+                      let state = AXValueExtractors.extractSelectedState(row, runtime: runtime.ax)
+                else { return nil }
+                states.append(state)
+            }
+            self.rail = rail
+            headers = rows
+            selected = states
+        }
+
+        func restore(afterSelecting target: Int, runtime: AXLogicProElements.Runtime,
+                     processRuntime: ProcessUtils.Runtime) -> Bool {
+            func liveSelection() -> [Bool]? {
+                guard let live = ToggleSelection(runtime: runtime), CFEqual(rail, live.rail),
+                      headers.elementsEqual(live.headers, by: { CFEqual($0, $1) }) else { return nil }
+                return live.selected
+            }
+            let temporary = headers.indices.map { $0 == target }
+            func canRestore() -> Bool {
+                processRuntime.logicIsFrontmost() && syntheticKeyFocusRefusal(runtime: runtime) == nil
+                    && liveSelection() == temporary
+            }
+            if liveSelection() == selected { return true }
+            let original = selected.indices.filter { selected[$0] }
+            if original.count == 1, let index = original.first {
+                // The Mixer can move a single selection when the rail acknowledges a no-op.
+                guard canRestore() else { return false }
+                _ = AXLogicProElements.selectTrackOutcome(at: index, runtime: runtime,
+                    heldHeader: headers[index], permittingWrite: canRestore)
+            } else {
+                // One write for the whole selection. Per-row writes could clobber a newer choice.
+                let rows = original.map { headers[$0] }
+                guard canRestore() else { return false }
+                _ = AXHelpers.setAttribute(rail, kAXSelectedChildrenAttribute, rows as CFArray, runtime: runtime.ax)
+            }
+            return ReadbackPoll.until(bound: 240_000, step: 8_000, confirm: false) {
+                liveSelection() == selected
+            }
         }
     }
 
@@ -3085,6 +3129,7 @@ extension AccessibilityChannel {
         processRuntime: ProcessUtils.Runtime,
         environment: [String: String] = ProcessInfo.processInfo.environment,
         includePress: Bool = true,
+        prepareSelection: (() -> Bool)? = nil,
         onSelectionWrite: (() -> Void)? = nil,
         onKeyPosting: ((KeyCommandInputSource.Posting) -> Void)? = nil
     ) -> [TrackToggleRung] {
@@ -3107,6 +3152,7 @@ extension AccessibilityChannel {
                 runtime: runtime,
                 processRuntime: processRuntime,
                 sleepMicros: keyRuntime.sleepMicros,
+                prepareSelection: prepareSelection,
                 onSelectionWrite: onSelectionWrite
             ) { return .refused(refusal) }
 
@@ -3297,6 +3343,7 @@ extension AccessibilityChannel {
         runtime: AXLogicProElements.Runtime,
         processRuntime: ProcessUtils.Runtime,
         sleepMicros: (useconds_t) -> Void,
+        prepareSelection: (() -> Bool)? = nil,
         onSelectionWrite: (() -> Void)? = nil
     ) -> RungRefusal? {
         // Logic is brought to the front only when a read says it is not there. Activation costs about
@@ -3344,6 +3391,15 @@ extension AccessibilityChannel {
             elapsedMicros += logicFrontmostPollIntervalMicros
         }
         guard frontmostSettled else { return logicNotFrontmostRefusal(index: index) }
+        guard prepareSelection?() ?? true else {
+            return RungRefusal(
+                error: .selectionNotExclusive,
+                hint: "The original track selection could not be read completely. No selection or key was sent.",
+                extras: terminalNoHumanExtras([
+                    "selection_error": "selection_snapshot_unreadable", "fallback_unsafe": true
+                ])
+            )
+        }
         // Both confirms prepare the gate that sits directly in front of the key, which reads the rail
         // afresh and decides; they may share the rail their first lookup found.
         let confirmed = TrackRailSession.scoped { () -> Bool in

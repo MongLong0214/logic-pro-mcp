@@ -824,6 +824,9 @@ struct TrackDispatcher: OperationTraceDispatching {
                     } else {
                         unverifiedDisarm.append(t.id)
                     }
+                    if armSelectionFailure(r) != nil {
+                        return (disarmed, unverifiedDisarm, failedDisarm, r)
+                    }
                 }
                 let armResult = await router.route(
                     operation: "track.set_arm",
@@ -835,6 +838,19 @@ struct TrackDispatcher: OperationTraceDispatching {
             let unverifiedDisarm = armSequence.unverified
             let failedDisarm = armSequence.failed
             let armResult = armSequence.armResult
+            // Return the original failure, even when a peer disarm ended the sequence.
+            if var failure = armSelectionFailure(armResult) {
+                failure["operation"] = "track.arm_only"
+                failure["target_track"] = index
+                failure["armedSuccess"] = false
+                failure["verified"] = false
+                failure["disarmed"] = disarmed
+                failure["unverifiedDisarm"] = unverifiedDisarm
+                failure["failedDisarm"] = failedDisarm
+                return await finalizeTrace(toolTextResult(
+                    HonestContract.jsonString(failure), isError: !armResult.isSuccess
+                ), traceID: traceID)
+            }
             // If the primary arm action failed, return an explicit error instead
             // of a structured success payload. Partial-disarm visibility still
             // available in the error detail.
@@ -1459,6 +1475,13 @@ struct TrackDispatcher: OperationTraceDispatching {
             return true
         }
         return (json["verified"] as? Bool) == true
+    }
+
+    private static func armSelectionFailure(_ result: ChannelResult) -> [String: Any]? {
+        guard let body = trackArmEnvelope(result),
+              body["selection_restored"] as? Bool == false ||
+              body["selection_error"] as? String == "selection_snapshot_unreadable" else { return nil }
+        return body
     }
 
     private static func trackArmEnvelope(_ result: ChannelResult) -> [String: Any]? {
