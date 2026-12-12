@@ -532,7 +532,7 @@ struct PianoRollTransformTests {
         ])
     }
 
-    @Test func planBindsGenerationAndRejectsStaleApply() throws {
+    @Test func planBindsProjectEpochAndRejectsStaleApply() throws {
         let target = region()
         let plan = try #require(
             planTransform(
@@ -542,14 +542,14 @@ struct PianoRollTransformTests {
             )
         )
 
-        #expect(plan.boundGeneration == 7)
+        #expect(plan.boundProjectEpoch == 7)
         #expect(plan.predictedAfter == [note(pitch: 62)])
         #expect(
-            validateApply(plan: plan, currentGeneration: 8, currentRegion: target) == [
-                .staleGeneration(bound: 7, current: 8),
+            validateApply(plan: plan, currentSnapshot: snapshot(region: target, generation: 8)) == [
+                .staleProjectEpoch(bound: 7, current: 8),
             ]
         )
-        #expect(validateApply(plan: plan, currentGeneration: 7, currentRegion: target).isEmpty)
+        #expect(validateApply(plan: plan, currentSnapshot: plan.beforeSnapshot).isEmpty)
     }
 
     @Test func applyValidationRejectsRegionMismatch() throws {
@@ -565,10 +565,33 @@ struct PianoRollTransformTests {
         #expect(
             validateApply(
                 plan: plan,
-                currentGeneration: plan.boundGeneration,
-                currentRegion: region(index: 1)
+                currentSnapshot: snapshot(region: region(index: 1), generation: plan.boundProjectEpoch)
             ) == [.regionMismatch]
         )
+    }
+
+    @Test func velocityPlanRejectsSameEpochDriftBeforeUsingAnOccurrence() throws {
+        let first = note(pitch: 60)
+        let second = note(pitch: 61)
+        let notes = [first, first, second]
+        let plan = try #require(planTransform(
+            region: region(), selection: .occurrences([1]), transform: .setVelocity(80),
+            beforeSnapshot: snapshot(notes: notes)
+        ))
+        #expect(validateApply(plan: plan, currentSnapshot: snapshot(notes: notes)).isEmpty)
+        #expect(validateApply(plan: plan, currentSnapshot: snapshot(complete: false)) == [.snapshotIncomplete])
+        for changed in [
+            snapshot(notes: [first, second, first]),
+            snapshot(notes: [first, second]),
+            snapshot(notes: notes + [first]),
+            snapshot(notes: [first, note(pitch: 60, velocity: 99), second]),
+            snapshot(notes: [first, first, note(pitch: 61, duration: 121)]),
+            snapshot(notes: notes, ppq: 960),
+            .makeCompleteForTesting(regionReference: region(), projectEpoch: 1, ppq: 480,
+                                    notes: notes, provenance: .controlledSMFExport),
+        ] {
+            #expect(validateApply(plan: plan, currentSnapshot: changed) == [.snapshotChanged])
+        }
     }
 
     @Test func exactCompleteNextGenerationMultisetIsR1Unverified() throws {
@@ -607,7 +630,7 @@ struct PianoRollTransformTests {
         let plan = try #require(makePlan())
         let observed = snapshot(
             region: plan.regionRef,
-            generation: plan.boundGeneration + 1,
+            generation: plan.boundProjectEpoch + 1,
             complete: false,
             notes: plan.predictedAfter
         )
@@ -626,7 +649,7 @@ struct PianoRollTransformTests {
         let plan = try #require(makePlan())
         let observed = snapshot(
             region: plan.regionRef,
-            generation: plan.boundGeneration,
+            generation: plan.boundProjectEpoch,
             notes: plan.predictedAfter
         )
 
@@ -644,7 +667,7 @@ struct PianoRollTransformTests {
         let plan = try #require(makePlan())
         let observed = snapshot(
             region: region(index: 1),
-            generation: plan.boundGeneration + 1,
+            generation: plan.boundProjectEpoch + 1,
             notes: plan.predictedAfter
         )
 
@@ -669,7 +692,7 @@ struct PianoRollTransformTests {
             )
         )
         let observed = snapshot(
-            generation: plan.boundGeneration + 1,
+            generation: plan.boundProjectEpoch + 1,
             notes: [expected, unexpected]
         )
 
@@ -688,7 +711,7 @@ struct PianoRollTransformTests {
         let plan = try #require(makePlan())
         let observed = snapshot(
             region: plan.regionRef,
-            generation: plan.boundGeneration + 1,
+            generation: plan.boundProjectEpoch + 1,
             notes: plan.predictedAfter
         )
 
@@ -712,7 +735,7 @@ struct PianoRollTransformTests {
         let unscaled = note(pitch: 60, start: 120, duration: 120)
         let observed = snapshot(
             region: plan.regionRef,
-            generation: plan.boundGeneration + 1,
+            generation: plan.boundProjectEpoch + 1,
             notes: [unscaled]
         )
 
@@ -733,7 +756,7 @@ struct PianoRollTransformTests {
         let plan = try #require(makePlan())
         let observed = snapshot(
             region: plan.regionRef,
-            generation: plan.boundGeneration + 1,
+            generation: plan.boundProjectEpoch + 1,
             notes: plan.predictedAfter
         )
 
@@ -752,7 +775,7 @@ struct PianoRollTransformTests {
         let plan = try #require(makePlan())
         let observed = snapshot(
             region: plan.regionRef,
-            generation: plan.boundGeneration + 1,
+            generation: plan.boundProjectEpoch + 1,
             notes: plan.predictedAfter
         )
         let corrupted = IndependentExpectedSeam.makeCorruptedTestFixture(
@@ -783,7 +806,7 @@ struct PianoRollTransformTests {
         ]
         let observed = snapshot(
             region: plan.regionRef,
-            generation: plan.boundGeneration + 1,
+            generation: plan.boundProjectEpoch + 1,
             notes: observedNotes
         )
 
@@ -803,7 +826,7 @@ struct PianoRollTransformTests {
         let notes = [note(pitch: 60), note(pitch: 64, start: 120)]
         let observed = snapshot(
             region: plan.regionRef,
-            generation: plan.boundGeneration + 1,
+            generation: plan.boundProjectEpoch + 1,
             notes: notes
         )
         let verdict = verifyTransform(
