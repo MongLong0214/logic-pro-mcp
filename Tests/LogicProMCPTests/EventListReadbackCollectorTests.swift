@@ -2415,7 +2415,8 @@ extension EventListReadbackCollectorTests {
             let r = try? SelectedRegionEventListReader.readProduction(runtime: runtime)
             #expect(probe.violations == 0, "k \(k)")
             if let r, let body = sharedJSONObject(SelectedRegionEventListReader.responseJSON(r)) {
-                #expect(body["event_list_owner_proven"] as? Bool != true, "owner after swap k \(k)")
+                let owner = body["event_list_owner_proven"] as? Bool ?? false
+                #expect(!owner, "owner after swap k \(k)")
             }
         }
     }
@@ -2512,7 +2513,8 @@ extension EventListReadbackCollectorTests {
         }, setAttributeHandler: { e, k, v in base.ax.setAttributeValue(e, k, v) }, performActionHandler: { _, _ in true }) : base
         let result = try SelectedRegionEventListReader.readProduction(runtime: runtime)
         let body = try #require(sharedJSONObject(SelectedRegionEventListReader.responseJSON(result)))
-        #expect(body["event_list_owner_proven"] as? Bool == true)
+        let owner = try #require(body["event_list_owner_proven"] as? Bool)
+        #expect(owner)
     }
 }
 #endif
