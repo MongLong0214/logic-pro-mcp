@@ -406,7 +406,9 @@ import Testing
     let formula = try scriptContents("Formula/logic-pro-mcp.rb")
 
     let registration = try #require(formula.split(separator: "\n").first { $0.contains("mcp add --scope user logic-pro") })
-    #expect(registration.hasSuffix("LOGIC_PRO_MCP_SHARE_DIR=\"#{opt_pkgshare}\" -- \"#{opt_bin}/LogicProMCP\""))
+    #expect(formula.contains("logic_system permissions"))
+    #expect(formula.contains("only the server launched from this terminal"))
+    #expect(registration.hasSuffix("mcp add --scope user logic-pro -e LOGIC_PRO_MCP_SHARE_DIR=\"#{opt_pkgshare}\" -- \"#{opt_bin}/LogicProMCP\""))
     #expect(formula.contains("\"#{opt_bin}/LogicProMCP\" --check-permissions"))
     #expect(formula.contains("open \"#{opt_pkgshare}/SETUP.md\""))
 }

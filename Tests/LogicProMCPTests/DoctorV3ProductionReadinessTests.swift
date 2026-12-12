@@ -53,6 +53,7 @@ private func doctorV3Runtime(
         },
         readClaudeRegistration: readClaudeRegistration ?? { registration }
     )
+    runtime.runningExecutableIdentity = resolvedExecutablePath.map(SetupDoctor.Runtime.resolvedPath)
     runtime.logicApps = logicApps
     runtime.shareDirProbe = { .complete(path: "/opt/homebrew/share/logic-pro-mcp", source: "brew_pkgshare") }
     runtime.readClaudeDesktopRegistration = { .registered(command: "/Applications/Claude.app/Contents/MacOS/Claude") }
@@ -199,6 +200,42 @@ func test1655InventoryDeduplicatesHomebrewLinksAndKeepsStaleInstall(prefix: Stri
         #expect(scans.filter { $0 == binary || $0 == registered }.count == 1)
         #expect(scans.filter { $0 == other }.count == (hasStale ? 1 : 0))
     }
+}
+
+// Both public links can move together while the process that started through opt keeps running.
+@Test func test1655RetargetedLaunchAliasesStillWarnAboutAnUpgrade() throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+    try fm.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: root) }
+    let first = root.appendingPathComponent("A"), next = root.appendingPathComponent("B")
+    let opt = root.appendingPathComponent("opt"), bin = root.appendingPathComponent("bin")
+    try Data().write(to: first)
+    try Data().write(to: next)
+    for link in [opt, bin] { try fm.createSymbolicLink(at: link, withDestinationURL: first) }
+
+    let canonical = "/opt/homebrew/bin/LogicProMCP"
+    var runtime = doctorV3Runtime(
+        resolvedExecutablePath: opt.path,
+        registration: .registered(command: opt.path),
+        regular: { $0 == canonical || $0 == opt.path },
+        commandHandler: { command, _ in
+            guard command == "/usr/bin/strings" else { return nil }
+            let version = bin.resolvingSymlinksInPath() == first ? ServerConfig.serverVersion : "0.0.1"
+            return .init(exitCode: 0, stdout: "LOGIC_PRO_MCP_VERSION=\(version)\n", stderr: "")
+        }
+    )
+    let resolve = runtime.executableIdentity
+    runtime.executableIdentity = { resolve($0 == canonical ? bin.path : $0) }
+    let before = try doctorV3Check(doctorV3Report(runtime), "install.binary_inventory")
+    #expect(before.status == .pass)
+    for link in [opt, bin] {
+        try fm.removeItem(at: link)
+        try fm.createSymbolicLink(at: link, withDestinationURL: next)
+    }
+    let after = try doctorV3Check(doctorV3Report(runtime), "install.binary_inventory")
+    #expect(after.status == .warn)
+    #expect(after.evidence["stale"] == "true")
 }
 
 @Test func testDoctorV3BareRegisteredCommandResolvesCanonicalPath() throws {

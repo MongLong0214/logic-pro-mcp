@@ -64,12 +64,12 @@ class LogicProMcp < Formula
   def caveats
     <<~EOS
       The stable command path is #{opt_bin}/LogicProMCP.
-      After an upgrade, restart the client and check the running server's permissions.
+      After an upgrade, restart the affected client and run logic_system permissions there.
 
       Register with Claude Code:
         claude mcp add --scope user logic-pro -e LOGIC_PRO_MCP_SHARE_DIR="#{opt_pkgshare}" -- "#{opt_bin}/LogicProMCP"
 
-      Check macOS permissions:
+      This command checks only the server launched from this terminal.
         "#{opt_bin}/LogicProMCP" --check-permissions
 
       Complete Logic Pro integration (MCU, Key Commands, Scripter):

@@ -328,8 +328,11 @@ enum SetupDoctor {
             AXLogicProElements.blockingDialogInfo()
         }
         var fileExistsAtPath: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
-        // Keep the configured path for display while comparing the executable it selects.
-        var executableIdentity: (String) -> String = { path in
+        // Production is initialized by the entry point before the server starts.
+        // A later report must not follow an upgraded launch link to another image.
+        var runningExecutableIdentity: String?
+        var executableIdentity: (String) -> String = Runtime.resolvedPath
+        static func resolvedPath(_ path: String) -> String {
             URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path
         }
         var isRegularFile: (String) -> Bool = { path in
@@ -369,7 +372,8 @@ enum SetupDoctor {
             readClaudeRegistration: {
                 SetupDoctor.readProductionClaudeRegistration()
             },
-            logicLiveness: { LogicLivenessProbe.live() }
+            logicLiveness: { LogicLivenessProbe.live() },
+            runningExecutableIdentity: TCCResponsibility.executablePath(of: getpid()).map(Runtime.resolvedPath)
         )
     }
 

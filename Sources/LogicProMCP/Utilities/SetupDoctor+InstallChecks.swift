@@ -27,7 +27,7 @@ extension SetupDoctor {
             runtime: runtime,
             claudeRegistration: claudeRegistration
         )
-        let runningIdentity = executablePath.map(runtime.executableIdentity)
+        let runningIdentity = runtime.runningExecutableIdentity
         var rendered: [String] = []
         var stale = false
         var indeterminateStaleRisk = false
