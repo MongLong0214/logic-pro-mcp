@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+- The offline bounce verifier checks complete render sets, note removal, part isolation, PCM integrity and restoration of the working copy (#1755).
 - Reusable instrument models generate fresh 24-bit samples and a two-layer Sampler fixture from bounded parameters. The offline verifier checks each sample and zone against a deterministic rebuild (#1753).
 - Offline package checks create separate Logic project revisions and verify asset hashes, strip identity, Sampler diagnostics and reopen evidence (#1754).
 - The offline score tools estimate a conductor map from aligned local audio and an existing Logic MIDI export. They preserve the source note and control streams and report uncertain meter or pitch conflicts (#1752).
