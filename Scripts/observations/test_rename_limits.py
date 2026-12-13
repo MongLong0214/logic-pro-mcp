@@ -2,10 +2,13 @@
 from copy import deepcopy
 from datetime import datetime
 import json
+from pathlib import Path
+import sys
 import unittest
 from unittest.mock import Mock, patch
 
-from rename_limits import CASES, LABELS, ROOT, label, live_target, measure, MCP
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from Scripts.observations.rename_limits import CASES, LABELS, ROOT, label, live_target, measure, MCP
 
 KEY = "2026-12-14-issue-1692-track-name-limits"
 RECORD = ROOT / "docs/observations" / (KEY + ".json")
@@ -131,7 +134,7 @@ class RenameLimits(unittest.TestCase):
             verify(self.summary, self.runs)
 
     @patch("Scripts.observation_host.host", return_value={})
-    @patch("rename_limits.CASES", {"probe": "new"})
+    @patch("Scripts.observations.rename_limits.CASES", {"probe": "new"})
     @patch("time.sleep")
     def test_failed_restoration_fails_run(self, sleep, host):
         editor = Mock(locale="en-US", proof={})
