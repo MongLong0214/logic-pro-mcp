@@ -3186,9 +3186,6 @@ extension AccessibilityChannel {
             case let .unique(live) where CFEqual(live, window): break
             default: return refuse("the original editor was no longer unique")
             }
-            guard ControlsViewParameterEnumerator.identityEvidence(
-                for: window, expectedWindowTitle: target.trackName, exactPluginName: pluginID, runtime: runtime.ax
-            ) != nil else { return refuse("the exact editor header was not confirmed") }
             let ax = runtime.ax
             switch AXLogicProElements.pluginEditorCensus(in: window, role: kAXTableRole, runtime: ax) {
             case let .failure(error): return refuse("the table census was unreadable", failure: error)
@@ -3228,6 +3225,8 @@ extension AccessibilityChannel {
                 continue
             case .success: break
             }
+            // The window census trims header text. Bind the manifest to the raw
+            // display name on the same read that supplies its identity evidence.
             guard let observation = ControlsViewParameterEnumerator.enumerate(
                 in: window, buildFingerprint: buildFingerprint, expectedWindowTitle: target.trackName,
                 exactPluginName: pluginID, expectedTable: table, runtime: runtime.ax

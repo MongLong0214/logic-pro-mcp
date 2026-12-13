@@ -671,7 +671,7 @@ enum ControlsViewParameterEnumerator {
         return .refusedUnpairedLabelAndControl
     }
 
-    static func identityEvidence(
+    private static func identityEvidence(
         for editorWindow: AXUIElement,
         expectedWindowTitle: String?,
         exactPluginName: String?,

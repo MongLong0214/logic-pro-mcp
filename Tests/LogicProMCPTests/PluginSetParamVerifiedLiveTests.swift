@@ -8108,15 +8108,25 @@ func testIssue306PassiveManifestRequiresBoundControls(_ scenario: String) async 
     }
 }
 
+@Test func testIssue306VendorPrefixRequiresMeasuredWidth() {
+    #expect(AccessibilityChannel.passiveManifestDisplayName(for: "Superchar") == "Superchar")
+    #expect(AccessibilityChannel.passiveManifestDisplayName(for: "Supercharg") == "Supercharger")
+}
+
 @Test(arguments: ["closed", "duplicate", "editor", "controls", "truncated", "truncatedRefOnly",
                   "duplicatePrefix", "prefixAndFull", "competingPrefix", "latePeer", "wrongHeader",
-                  "settledPrefix", "shorterPeer", "longerPeer"])
+                  "settledPrefix", "shorterPeer", "longerPeer", "paddedHeader"])
 func testIssue306PublicManifestBindsUncataloguedThirdPartyDisplayIdentity(_ entry: String) async throws {
     try await FeatureFlags.withAdr002TargetRefForTests(true) {
         let vendor = !["closed", "duplicate", "editor", "controls"].contains(entry)
         let settled = entry == "settledPrefix" || entry == "longerPeer"
         let slot = vendor ? (settled ? "Supercharg" : "Supercharge") : "Raum"
         let fullName = vendor ? "Supercharger" : "Raum"
+        let header = switch entry {
+        case "paddedHeader": " " + fullName
+        case "wrongHeader": slot
+        default: fullName
+        }
         let peer = ["duplicate": "Raum", "duplicatePrefix": slot,
                     "shorterPeer": "Supercharg", "longerPeer": "Supercharge",
                     "prefixAndFull": fullName, "competingPrefix": "Supercharge XL"][entry]
@@ -8125,7 +8135,7 @@ func testIssue306PublicManifestBindsUncataloguedThirdPartyDisplayIdentity(_ entr
             pluginWindowPresent: vendor || entry == "editor" || entry == "controls",
             openWindowOnSlotPress: true,
             pluginSlotNamesByTrack: peer.map { [0: [0: $0, 6: slot]] } ?? [:],
-            pluginWindowStaticTextValues: ["보기:", entry == "wrongHeader" ? slot : fullName, trackName],
+            pluginWindowStaticTextValues: ["보기:", header, trackName],
             controlsViewRowLabel: "Mix:",
             controlsCheckboxBefore: true,
             controlsViewInitiallySelected: entry != "editor",
@@ -8198,7 +8208,7 @@ func testIssue306PublicManifestBindsUncataloguedThirdPartyDisplayIdentity(_ entr
         if !["controls", "truncated", "truncatedRefOnly", "settledPrefix"].contains(entry) {
             #expect(object["state"] as? String == "C")
             let expected = switch entry {
-            case "editor": "plugin_view_not_confirmed"
+            case "editor", "paddedHeader": "plugin_view_not_confirmed"
             case "wrongHeader": "plugin_window_plugin_mismatch"
             default: "window_identity_unresolved"
             }
