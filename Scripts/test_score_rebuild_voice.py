@@ -43,6 +43,13 @@ class Voices(unittest.TestCase):
         for order in (hits, hits[::-1]):
             self.assertGreater(dynamics._representative_hits(order, 84)[0].stop, 8000)
 
+    def test_sustained_hits_can_be_shortened_by_note_off(self):
+        hits = [voices.Strike(46, 84, 0, n, n, tone(70, n, .1))
+                for n in (2200, 2200, 2200, 2200, 11500, 12100)]
+        ranked = dynamics._representative_hits(hits, 84)
+        self.assertGreater(len(ranked[0].audio), 10000)
+        self.assertCountEqual([id(s) for s in ranked], [id(s) for s in hits])
+
     def test_local_register_consensus_does_not_flatten_a_velocity_layer(self):
         def zone(k, soft, hard, harmonic):
             return dynamics.Zone(k, k, k, soft, hard, 0, None,

@@ -151,7 +151,14 @@ def _representative_hits(takes, center):
     typical = np.median(profiles, axis=0)
     distances = np.mean(np.abs(profiles - typical), axis=1)
     scores = [_rank(s, center, True) - d for s, d in zip(takes, distances)]
-    return [takes[i] for i in sorted(range(len(scores)), key=scores.__getitem__, reverse=True)]
+    ranked = [takes[i] for i in sorted(range(len(scores)), key=scores.__getitem__, reverse=True)]
+    # A short key press can choke a longer recording. The reverse would
+    # require looping a transient or inventing another MIDI attack.
+    lengths = np.array([len(s.audio) for s in ranked])
+    target = np.quantile(lengths, .8)
+    penalty = np.maximum(0., np.log(target / lengths))
+    order = sorted(range(len(ranked)), key=lambda i: i / len(ranked) + penalty[i])
+    return [ranked[i] for i in order]
 
 
 def _rank(s, center, kit):
