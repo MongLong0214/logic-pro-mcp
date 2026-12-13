@@ -1615,8 +1615,8 @@ enum AXLocalePolicy {
 
     static let midiCommandBounceInPlace = LabelSet(
         canonical: "Bounce Regions/Cells in Place",
-        variants: ["리전/셀 바운스 후 대치", "リージョン/セルを所定の場所にバウンス", "Regionen/Zellen an gleicher Stelle bouncen", "Bounce de pasajes/celdas in situ", "Bounce des régions/cellules à leur place", "Esegui il bounce delle regioni/celle in posizione", "Renderiza as regiões/células in loco", "原位并轨片段/单元格", "在原處與區段/輸入格併軌"],
-        rationale: "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
+        variants: ["리전/셀 바운스 후 대치", "リージョン/セルを所定の場所にバウンス", "Regionen/Zellen an gleicher Stelle bouncen", "Bounce de pasajes/celdas in situ", "Bounce des régions/cellules à leur place", "Esegui il bounce delle regioni/celle in posizione", "Renderiza as regiões/células in loco", "原位并轨片段/单元格", "在原處與區段/輸入格併軌", "Bounce Regions/Cells in Place…", "리전/셀 바운스 후 대치…", "Regionen/Zellen an gleicher Stelle bouncen …"],
+        rationale: "Localized search text and measured dialog rows for Bounce in Place. A matching label cannot identify the source port.",
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/StrToolbTooltip%7C%7C%7CBounce%20Regions%2FCells%20in%20Place#value"
     )
 

@@ -288,4 +288,11 @@ enum AXLocaleValues {
         "ko": "트랙 녹음 활성화 토글",
         "pt": "Ativar/Desativar Gravação das Pistas",
     ]
+
+    /// Exact dialog rows measured in the Key Commands outline.
+    static let midiCommandBounceInPlaceRow: [String: String] = [
+        "en-US": "Bounce Regions/Cells in Place…",
+        "ko-KR": "리전/셀 바운스 후 대치…",
+        "de-DE": "Regionen/Zellen an gleicher Stelle bouncen …",
+    ]
 }

@@ -215,6 +215,27 @@ import Testing
         #expect(fixture.probe.typed.count == entries.count)
     }
 
+    @Test func bounceAcceptsOnlyTheMeasuredRowForTheCurrentLocale() throws {
+        let query = try #require(AXLocaleValues.midiCommandBounceInPlace["de-DE"])
+        let row = try #require(AXLocaleValues.midiCommandBounceInPlaceRow["de-DE"])
+        #expect(row == query + "\u{00A0}…")
+        let names = MIDIKeyCommandCheckSession.commandNames(
+            operation: "edit.bounce_in_place", query: query, locale: "de-DE"
+        )
+        #expect(names == [query, row])
+        #expect(!names.contains(query + "…"))
+    }
+
+    @Test(arguments: ["zz-ZZ", "fr-FR"])
+    func bounceWithoutAMeasuredRowAcceptsOnlyTheQuery(locale: String) {
+        let query = AXLocaleValues.midiCommandBounceInPlace[locale] ?? "Fixture"
+        let names = MIDIKeyCommandCheckSession.commandNames(
+            operation: "edit.bounce_in_place", query: query, locale: locale
+        )
+        #expect(names == [query])
+        #expect(!names.contains(query + "…"))
+    }
+
     @Test func catalogUsesOneOwnedWindowAndClassifiesEachRowAgainstItsOwnCC() {
         let fixture = fixture(uiLocale: "ko-KR", echoQuery: true)
         let entries = MIDIKeyCommandBindingCatalog.checkEntries

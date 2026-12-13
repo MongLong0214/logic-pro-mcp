@@ -59,6 +59,12 @@ enum MIDIKeyCommandCheckSession {
         case failed(stage: String)
     }
 
+    static func commandNames(operation: String, query: String, locale: String?) -> Set<String> {
+        guard operation == "edit.bounce_in_place", let locale,
+              let row = AXLocaleValues.midiCommandBounceInPlaceRow[locale] else { return [query] }
+        return [query, row]
+    }
+
     static func inspect(
         entries: [MIDIKeyCommandBindingCatalog.Entry],
         runtime: Runtime
@@ -150,14 +156,8 @@ enum MIDIKeyCommandCheckSession {
             guard held(), let typed: String = AXHelpers.getAttribute(search, kAXValueAttribute, runtime: runtime.ax),
                   typed == query else { return fail("search_readback") }
 
-            // The Bounce dialog row includes an ellipsis omitted from the search resource.
-            var names: Set<String> = [query]
-            if entry.operation == "edit.bounce_in_place" {
-                let suffix = locale == "de-DE" ? "\u{00A0}…" : "…"
-                names.insert(query + suffix)
-            }
             let labels = MIDIKeyCommandSurfaceResolver.Labels(
-                commandNames: names,
+                commandNames: commandNames(operation: entry.operation, query: query, locale: locale),
                 controlSurfaceColumnTitles: Set(AXLocalePolicy.keyCommandsControlSurfaceColumnTitle.labels)
             )
             readings.append(map(MIDIKeyCommandAXSurface.read(

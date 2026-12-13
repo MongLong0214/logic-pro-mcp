@@ -9,10 +9,10 @@
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 168, "superseded": 12, "unknown_version": 0, "unverified": 0, "derived": 102, "unmeasured": 1, "retired": 1, "not_measured_on_current": 115},
-  "ko-KR": {"current": 176, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 99, "unmeasured": 1, "retired": 1, "not_measured_on_current": 107},
+  "en-US": {"current": 169, "superseded": 12, "unknown_version": 0, "unverified": 0, "derived": 101, "unmeasured": 1, "retired": 1, "not_measured_on_current": 114},
+  "ko-KR": {"current": 177, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 98, "unmeasured": 1, "retired": 1, "not_measured_on_current": 106},
   "ja-JP": {"current": 163, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 115, "unmeasured": 3, "retired": 1, "not_measured_on_current": 120},
-  "de-DE": {"current": 157, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 120, "unmeasured": 3, "retired": 1, "not_measured_on_current": 126},
+  "de-DE": {"current": 158, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 119, "unmeasured": 3, "retired": 1, "not_measured_on_current": 125},
   "es-ES": {"current": 161, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 116, "unmeasured": 4, "retired": 1, "not_measured_on_current": 122},
   "fr-FR": {"current": 155, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 123, "unmeasured": 4, "retired": 1, "not_measured_on_current": 128},
   "it-IT": {"current": 151, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 120, "unmeasured": 11, "retired": 1, "not_measured_on_current": 132},
@@ -1940,11 +1940,19 @@
   },
   "midiCommandBounceInPlace": {
    "canonical": "Bounce Regions/Cells in Place",
-   "variants": ["리전/셀 바운스 후 대치", "リージョン/セルを所定の場所にバウンス", "Regionen/Zellen an gleicher Stelle bouncen", "Bounce de pasajes/celdas in situ", "Bounce des régions/cellules à leur place", "Esegui il bounce delle regioni/celle in posizione", "Renderiza as regiões/células in loco", "原位并轨片段/单元格", "在原處與區段/輸入格併軌"],
-   "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
+   "variants": ["리전/셀 바운스 후 대치", "リージョン/セルを所定の場所にバウンス", "Regionen/Zellen an gleicher Stelle bouncen", "Bounce de pasajes/celdas in situ", "Bounce des régions/cellules à leur place", "Esegui il bounce delle regioni/celle in posizione", "Renderiza as regiões/células in loco", "原位并轨片段/单元格", "在原處與區段/輸入格併軌", "Bounce Regions/Cells in Place…", "리전/셀 바운스 후 대치…", "Regionen/Zellen an gleicher Stelle bouncen …"],
+   "rationale": "Localized search text and measured dialog rows for Bounce in Place. A matching label cannot identify the source port.",
+   "provenance": {
+    "Bounce Regions/Cells in Place…": {"attribute": "value", "date": "2026-12-14", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "en-US", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Bounce Regions/Cells in Place…", "record": "2026-12-14-en-US-bounce-command-row", "record_sha256": "5759e875c09445cdd6baa1d7f97873089a062875c57251b36d7610374b80d726", "role": "AXStaticText"},
+    "리전/셀 바운스 후 대치…": {"attribute": "value", "date": "2026-12-14", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ko-KR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "리전/셀 바운스 후 대치…", "record": "2026-12-14-ko-KR-bounce-command-row", "record_sha256": "0284949b91d1f0cbe5daebef009f96a5399e45d3911706e222e844b3616668c7", "role": "AXStaticText"},
+    "Regionen/Zellen an gleicher Stelle bouncen …": {"attribute": "value", "date": "2026-12-14", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "de-DE", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Regionen/Zellen an gleicher Stelle bouncen …", "record": "2026-12-14-de-DE-bounce-command-row", "record_sha256": "a291b415e19114b29bbd7928ebc2c891f5eb4e42ba9f4a3c27a475e9e655e1f8", "role": "AXStaticText"}
+   },
+   "roles": ["AXStaticText"],
+   "evidence_scope": {"surfaces": ["system.preferences"], "attribute": "value", "reason": "Only the Key Commands outline row establishes the displayed text. The search field and toolbar omit the dialog punctuation.", "path_contains": "AXRow[0]/AXCell[0]/AXStaticText"},
    "match": "exact",
-   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
-   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Bounce Regions/Cells in Place", "ko-KR": "strings:ko:ships_up_to_case:리전/셀 바운스 후 대치", "ja-JP": "strings:ja:ships_up_to_case:リージョン/セルを所定の場所にバウンス", "de-DE": "strings:de:ships_up_to_case:Regionen/Zellen an gleicher Stelle bouncen", "es-ES": "strings:es:ships_up_to_case:Bounce de pasajes/celdas in situ", "fr-FR": "strings:fr:ships_up_to_case:Bounce des régions/cellules à leur place", "it-IT": "strings:it:ships_up_to_case:Esegui il bounce delle regioni/celle in posizione", "pt-BR": "strings:pt:ships_up_to_case:Renderiza as regiões/células in loco", "zh-CN": "strings:zh_CN:ships_up_to_case:原位并轨片段/单元格", "zh-TW": "strings:zh_TW:ships_up_to_case:在原處與區段/輸入格併軌"}
+   "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "derived", "de-DE": "measured", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"ja-JP": "strings:ja:ships_up_to_case:リージョン/セルを所定の場所にバウンス", "es-ES": "strings:es:ships_up_to_case:Bounce de pasajes/celdas in situ", "fr-FR": "strings:fr:ships_up_to_case:Bounce des régions/cellules à leur place", "it-IT": "strings:it:ships_up_to_case:Esegui il bounce delle regioni/celle in posizione", "pt-BR": "strings:pt:ships_up_to_case:Renderiza as regiões/células in loco", "zh-CN": "strings:zh_CN:ships_up_to_case:原位并轨片段/单元格", "zh-TW": "strings:zh_TW:ships_up_to_case:在原處與區段/輸入格併軌"},
+   "coverage_currency": {"en-US": "current", "ko-KR": "current", "de-DE": "current"}
   },
   "midiCommandCopy": {
    "canonical": "Copy",

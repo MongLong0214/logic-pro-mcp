@@ -53,7 +53,6 @@
         "markerListDeleteMenuItem",
         "menuActionNameFragment",
         "metronomeClickKeyCommandName",
-        "midiCommandBounceInPlace",
         "midiCommandCopy",
         "midiCommandCut",
         "midiCommandCycleMode",
@@ -178,7 +177,6 @@
         "markerListDeleteMenuItem",
         "menuActionNameFragment",
         "metronomeClickKeyCommandName",
-        "midiCommandBounceInPlace",
         "midiCommandCopy",
         "midiCommandCut",
         "midiCommandCycleMode",
@@ -804,7 +802,6 @@
         "markerListDeleteMenuItem",
         "menuActionNameFragment",
         "metronomeClickKeyCommandName",
-        "midiCommandBounceInPlace",
         "midiCommandCopy",
         "midiCommandCut",
         "midiCommandCycleMode",
@@ -1903,7 +1900,6 @@
       "de-DE→server.stdio_lifecycle",
       "de-DE→system.accessibility",
       "de-DE→system.bundle",
-      "de-DE→system.preferences",
       "en-US→editor.audio_track",
       "en-US→editor.piano_roll",
       "en-US→editor.step",
@@ -2097,7 +2093,6 @@
     "cells_not_measured_on_current_version.de-DE": {
       "date": "2026-12-14",
       "members": [
-        "midiCommandBounceInPlace",
         "midiCommandCopy",
         "midiCommandCut",
         "midiCommandCycleMode",
@@ -2114,7 +2109,6 @@
     "cells_not_measured_on_current_version.en-US": {
       "date": "2026-12-14",
       "members": [
-        "midiCommandBounceInPlace",
         "midiCommandCopy",
         "midiCommandCut",
         "midiCommandCycleMode",
@@ -2199,7 +2193,6 @@
     "cells_not_measured_on_current_version.ko-KR": {
       "date": "2026-12-14",
       "members": [
-        "midiCommandBounceInPlace",
         "midiCommandCopy",
         "midiCommandCut",
         "midiCommandCycleMode",

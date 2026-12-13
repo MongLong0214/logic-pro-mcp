@@ -218,8 +218,28 @@ def _locale_values(members, ref_text: str, *, strict: bool = False, not_localize
     return out
 
 
+def measured_command_rows(entry, current):
+    # The resource supplies the filter text. Only a current, exact row reading
+    # can supply the dialog variant. Never infer punctuation or a language alias.
+    rows = {}
+    for variant, block in entry.get("provenance", {}).items():
+        locale = block.get("locale")
+        if (locale not in SUPPORTED_LOCALES or block.get("observed") != variant
+                or (block.get("role"), block.get("attribute")) != ("AXStaticText", "value")):
+            continue
+        # Verify this specific reading, not another citation for the same locale.
+        cell = {"variants": entry["variants"], "coverage": entry["coverage"],
+                "provenance": {variant: block}}
+        if classify_cell(cell, locale, current) != "current":
+            continue
+        if locale in rows:
+            raise ValueError(f"Ambiguous measured Bounce command row for {locale}")
+        rows[locale] = variant
+    return rows
+
+
 def render_swift(doc: dict) -> str:
-    """One `[String: String]` per name in `LOCALE_KEYED`, keyed by the identifier Logic reports."""
+    """Resource queries and measured dialog rows keyed by the identifier Logic reports."""
     with open(SWIFT, encoding="utf-8") as handle:
         source = handle.read()
     derived = {name: ref for name, _members, ref in _derived_declarations(source)}
@@ -263,6 +283,19 @@ def render_swift(doc: dict) -> str:
         for locale in [locale for locale in SUPPORTED_LOCALES if locale in not_localized]:
             lines.append(f'        // "{locale}": not localized -- Apple ships the English file')
         lines.append("    ]")
+    entry = doc.get("labels", {}).get("midiCommandBounceInPlace", {})
+    rows = measured_command_rows(entry, doc.get("logic"))
+    lines += ["", "    /// Exact dialog rows measured in the Key Commands outline.",
+              "    static let midiCommandBounceInPlaceRow: [String: String] = ["]
+    for locale in SUPPORTED_LOCALES:
+        if locale in rows:
+            value = rows[locale].replace("\\", "\\\\").replace('"', '\\"')
+            lines.append(f'        "{locale}": "{value}",')
+    if rows:
+        lines.append("    ]")
+    else:
+        lines[-1] += ":]"
+
     lines += ["}", ""]
     if missing:
         raise SystemExit(f"LOCALE_KEYED names {missing}, which AXLocalePolicy does not declare. "
@@ -1558,7 +1591,7 @@ def main():
             fh.write(render_swift(doc))
         print(f"wrote {len(doc['labels'])} labels to docs/locale/ui-labels.json, "
               f"{len(SHIPPED_LABELS)} shipped table(s) to Scripts/logic_ui_labels.py and "
-              f"{len(LOCALE_KEYED)} locale-keyed table(s) to "
+              f"{len(LOCALE_KEYED)} resource tables and one measured row table to "
               f"Sources/LogicProMCP/Accessibility/AXLocaleValues.swift")
         return 0
     if "--check" in args:
@@ -1572,7 +1605,7 @@ def main():
             print(line)
         if stale or problems:
             return 1
-        print(f"{len(doc['labels'])} labels agree, and {len(SHIPPED_LABELS) + len(LOCALE_KEYED)} "
+        print(f"{len(doc['labels'])} labels agree, and {len(SHIPPED_LABELS) + len(LOCALE_KEYED) + 1} "
               f"generated table(s) match what this run would write; every measured cell is bound "
               f"to its record, and the current Logic is declared once")
         return 0
