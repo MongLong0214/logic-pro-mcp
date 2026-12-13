@@ -422,17 +422,6 @@ extension AccessibilityChannel {
     /// `mixer_not_visible` even when the reveal eventually succeeded.
     static let mixerRevealPollTimeoutMs = 2_500
 
-    /// Owned Mixer navigation samples its settle window by count (100 ms apart),
-    /// not by wall clock: a loaded process can overrun each sleep, and a clock
-    /// bound then gives up after one or two samples. The operation deadline
-    /// still caps the total time.
-    static let mixerSettleSampleBudget = mixerRevealPollTimeoutMs / 100
-
-    static func mixerSettleSampleAllowed(_ taken: Int) -> Bool {
-        guard taken < mixerSettleSampleBudget else { return false }
-        guard let deadline = OperationTraceContext.current?.deadline else { return true }
-        return ContinuousClock.now < deadline
-    }
 
     /// The reveal's first step, which actuates nothing: the Mixer when it is found, or the unread
     /// result when a Mixer-named container's children did not read (#982). Nil means no Mixer was
@@ -1075,9 +1064,8 @@ extension AccessibilityChannel {
             guard capturedFocusCanBeRestored() else { effects.reason = "mixer_reveal_focus_unrestorable"; return }
             let toggled = await toggle(stoppingWhen: stop)
             guard toggled || effects.attempted.contains("mixer_visibility") else { effects.reason = "mixer_reveal_refused"; return }
-            var samples = 0
+            var settle = SettleBudget(timeoutMs: mixerRevealPollTimeoutMs, intervalMs: 100)
             repeat {
-                samples += 1
                 guard await stillOwned(stoppingWhen: stop) else { effects.reason = "navigation_ownership_lost"; return }
                 let lookup = AXLogicProElements.mixerAreaLookup(in: window, runtime: runtime)
                 if let mixer = lookup.mixer {
@@ -1088,7 +1076,7 @@ extension AccessibilityChannel {
                 if lookup.childrenUnread { effects.reason = "mixer_children_unread"; return }
                 if !toggled { effects.reason = "mixer_reveal_unverified"; return }
                 do { try await Task.sleep(for: .milliseconds(100)) } catch { effects.reason = "navigation_cancelled"; return }
-            } while AccessibilityChannel.mixerSettleSampleAllowed(samples)
+            } while settle.another()
             effects.reason = "mixer_reveal_unverified"
         }
 
@@ -1683,9 +1671,9 @@ extension AccessibilityChannel {
                 // leaves the native tree. Observe only that one accepted action;
                 // neither its ACK nor a replacement Mixer proves restoration.
                 var hidden = false
-                var samples = 0
+                var settle = SettleBudget(timeoutMs: AccessibilityChannel.mixerRevealPollTimeoutMs, intervalMs: 100)
                 repeat {
-                    guard await stillOwned(stoppingWhen: stop), sameFocus(), AccessibilityChannel.mixerSettleSampleAllowed(samples),
+                    guard await stillOwned(stoppingWhen: stop), sameFocus(),
                           let observed = try? AXLogicProElements.mixerPopulationAreaLookup(
                             in: window, runtime: runtime, requiresCompleteAbsence: true,
                             checking: { try SessionPopulationObservation.requireOwnedAcquisition() }),
@@ -1702,9 +1690,8 @@ extension AccessibilityChannel {
                         hidden = true; break
                     }
                     guard let pending = observed.lookup.mixer, CFEqual(pending, revealedMixer) else { break }
-                    samples += 1
                     do { try await Task.sleep(for: .milliseconds(100)) } catch { break }
-                } while AccessibilityChannel.mixerSettleSampleAllowed(samples)
+                } while settle.another()
                 guard hidden else {
                     effects.reason = "mixer_restoration_unverified"; return effects
                 }

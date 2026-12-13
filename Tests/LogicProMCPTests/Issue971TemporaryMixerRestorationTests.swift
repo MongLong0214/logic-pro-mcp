@@ -17,6 +17,14 @@ struct Issue971TemporaryMixerRestorationTests {
         try await restore(fault: nil)
     }
 
+    /// Worst loaded case: every settle loop behaves as if its wall-clock timeout
+    /// had passed, so only `SettleBudget.defaultMinSamples` keeps it observing.
+    @Test func temporaryHideWaitsForTheRetainedMixerUnderWorstCaseLoad() async throws {
+        try await SettleBudget.$assumeTimeoutElapsed.withValue(true) {
+            try await restore(fault: nil)
+        }
+    }
+
     @Test func temporaryHideCannotPromoteAbsenceAcrossAnAwaitedCustodyCheck() async throws {
         let fixture = Issue969MixerVisibilitySetterTests.Fixture(showing: false)
         let settlement = Settlement()

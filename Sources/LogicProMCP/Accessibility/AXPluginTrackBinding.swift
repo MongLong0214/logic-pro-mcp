@@ -181,21 +181,16 @@ enum AXPluginTrackBinding {
         timeoutMs: Int = 1_200, intervalMs: Int = 100
     ) async -> Bool {
         guard timeoutMs > 0, intervalMs > 0 else { return false }
-        // Bounded by sample count, not wall clock: under load each sleep can
-        // overrun, and a clock cap then gives up after one sample. The operation
-        // deadline, when present, still caps total time.
-        let samples = max(1, timeoutMs / intervalMs)
-        let deadline = OperationTraceContext.current?.deadline
-        for taken in 1...samples {
+        var settle = SettleBudget(timeoutMs: timeoutMs, intervalMs: intervalMs)
+        repeat {
             guard !Task.isCancelled else { return false }
             if isStable(original, runtime: runtime) { return !Task.isCancelled }
-            guard taken < samples, deadline.map({ ContinuousClock.now < $0 }) ?? true else { return false }
+            guard settle.another() else { return false }
             do {
                 try await Task.sleep(for: .milliseconds(intervalMs))
             } catch {
                 return false
             }
-        }
-        return false
+        } while true
     }
 }
