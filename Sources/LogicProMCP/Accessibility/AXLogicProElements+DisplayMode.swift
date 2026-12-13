@@ -358,7 +358,7 @@ enum ControlBarDisplayMode {
             // menu settles. Keep the exact CFEqual lease: retry only the read, never broaden the
             // locator or act through the replacement. A changed window refuses immediately and a
             // popup that does not settle back to the leased control still refuses at the deadline.
-            var settle = SettleBudget(seconds: modeConfirmationTimeout, intervalSeconds: modeConfirmationPollInterval)
+            let deadline = Date().addingTimeInterval(modeConfirmationTimeout)
             repeat {
                 guard let current = currentOwner() else { return "display_mode_window_changed" }
                 guard CFEqual(current.0, window), CFEqual(current.0, lease.window) else {
@@ -368,8 +368,10 @@ enum ControlBarDisplayMode {
                    CFEqual(currentPopup, popup), CFEqual(currentPopup, lease.popup) {
                     return nil
                 }
-                Thread.sleep(forTimeInterval: modeConfirmationPollInterval)
-            } while settle.another()
+                let remaining = deadline.timeIntervalSinceNow
+                guard remaining > 0 else { break }
+                Thread.sleep(forTimeInterval: min(modeConfirmationPollInterval, remaining))
+            } while Date() < deadline
             return "display_mode_popup_changed"
         }
         return nil
@@ -425,22 +427,26 @@ enum ControlBarDisplayMode {
     private static func waitForMode(
         of popup: AXUIElement, runtime: AXHelpers.Runtime, until done: (String) -> Bool
     ) -> String? {
-        var settle = SettleBudget(seconds: modeConfirmationTimeout, intervalSeconds: modeConfirmationPollInterval)
+        let deadline = Date().addingTimeInterval(modeConfirmationTimeout)
         repeat {
             if let reading = title(of: popup, runtime: runtime), done(reading) { return reading }
-            Thread.sleep(forTimeInterval: modeConfirmationPollInterval)
-        } while settle.another()
+            let remaining = deadline.timeIntervalSinceNow
+            guard remaining > 0 else { break }
+            Thread.sleep(forTimeInterval: min(modeConfirmationPollInterval, remaining))
+        } while Date() < deadline
         return title(of: popup, runtime: runtime)
     }
 
     /// The popup's AXMenu child, which appears after AXShowMenu returns, or nil at the deadline.
     /// See `menuAppearanceTimeout`.
     private static func waitForMenu(under popup: AXUIElement, runtime: AXHelpers.Runtime) -> AXUIElement? {
-        var settle = SettleBudget(seconds: menuAppearanceTimeout, intervalSeconds: menuAppearancePollInterval)
+        let deadline = Date().addingTimeInterval(menuAppearanceTimeout)
         repeat {
             if let menu = currentMenu(under: popup, runtime: runtime) { return menu }
-            Thread.sleep(forTimeInterval: menuAppearancePollInterval)
-        } while settle.another()
+            let remaining = deadline.timeIntervalSinceNow
+            guard remaining > 0 else { break }
+            Thread.sleep(forTimeInterval: min(menuAppearancePollInterval, remaining))
+        } while Date() < deadline
         return currentMenu(under: popup, runtime: runtime)
     }
 
@@ -512,11 +518,13 @@ enum ControlBarDisplayMode {
     }
 
     private static func waitForMenuClosure(under popup: AXUIElement, runtime: AXHelpers.Runtime) -> Bool {
-        var settle = SettleBudget(seconds: modeConfirmationTimeout, intervalSeconds: modeConfirmationPollInterval)
+        let deadline = Date().addingTimeInterval(modeConfirmationTimeout)
         repeat {
             if menuIsClosed(under: popup, runtime: runtime) { return true }
-            Thread.sleep(forTimeInterval: modeConfirmationPollInterval)
-        } while settle.another()
+            let remaining = deadline.timeIntervalSinceNow
+            guard remaining > 0 else { break }
+            Thread.sleep(forTimeInterval: min(modeConfirmationPollInterval, remaining))
+        } while Date() < deadline
         return menuIsClosed(under: popup, runtime: runtime)
     }
 

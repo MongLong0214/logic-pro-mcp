@@ -153,13 +153,13 @@ extension AccessibilityChannel {
         // Independent readback: the chain is read again, row by row, until the target reads empty.
         var after: [InsertSlotSnapshot]?
         var outcome = RemoveChainOutcome.unreadable
-        var settle = SettleBudget(timeoutMs: readbackTimeoutMs, intervalMs: 100)
+        let deadline = Date().addingTimeInterval(Double(readbackTimeoutMs) / 1000.0)
         repeat {
             after = pluginSlotSnapshot(track: track, runtime: runtime)
             outcome = classifyRemoveChain(before: baseline, after: after, slot: slotIndex)
             if outcome == .removed { break }
             try? await Task.sleep(for: .milliseconds(100))
-        } while settle.another()
+        } while Date() < deadline
         // The readback is by ordinal; it speaks for the target only while the Mixer strip list reads
         // as it did at the press (review 1618-TARGET).
         if outcome == .removed,

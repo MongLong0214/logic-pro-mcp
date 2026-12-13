@@ -5388,90 +5388,146 @@ func testLibraryListIsMutuallyExclusiveWithInventoryScans() async {
 /// `scanInProgress` flag into two independent flags dropped the cross guard;
 /// this pins the original truth table.
 ///
-/// Determinism: scan A parks in its first settle wait (`librarySettle`) until
-/// the cross and self calls have returned. A holds the inventory flag from
-/// before that suspension until it returns, so B always observes it. The old
-/// version relied on B reaching the actor within A's real ~5 s of settle
-/// sleeps, which failed under load when A finished first.
+/// Determinism: scan A runs a fake tree probe (no live focus query, clicks or
+/// sleeps) that parks in its first settle wait until the cross and self calls
+/// have returned. A holds the inventory flag from before that suspension until
+/// it returns, so B always observes it. If A ends before parking, the gate
+/// reports that instead of hanging.
 @Test("library.scan_all and plugin.scan_presets are mutually exclusive (restored cross-flag guard)")
 func testLibraryAndPluginScansAreMutuallyExclusive() async {
-    // `runLiveScan` writes `Resources/library-inventory.json` on completion, a
-    // fixture other suites read (LibraryDiskScannerTests). Snapshot and restore
-    // it so this test leaves the shared file byte-identical (or absent).
+    await withInventorySnapshot {
+        let gate = ScanParkGate()
+        let channel = makeParkedLibraryScanChannel(gate: gate, hasVisibleWindow: true)
+        let scanA = startParkedLibraryScan(channel, gate: gate)
+
+        let parked = await gate.waitUntilParked()
+        #expect(parked, "scan A must reach its first settle wait")
+        if parked {
+            // CROSS (the regression): a plugin scan must be refused while a
+            // library scan is suspended in-flight.
+            let crossResult = await channel.execute(operation: "plugin.scan_presets", params: [:])
+            #expect(!crossResult.isSuccess)
+            #expect(crossResult.message.contains("already in progress"))
+
+            // SELF: a second library scan is refused.
+            let selfResult = await channel.execute(operation: "library.scan_all", params: ["mode": "ax"])
+            #expect(!selfResult.isSuccess)
+            #expect(selfResult.message.contains("already in progress"))
+        }
+
+        // Always release A; it finishes and is not itself the rejected scan.
+        await gate.release()
+        let aResult = await scanA.value
+        #expect(!parked || aResult.isSuccess)
+        #expect(!aResult.message.contains("already in progress"))
+    }
+}
+
+/// The handshake cannot hang: a scan that ends before its first settle (here,
+/// no visible window) resolves the waiter with `false` at once.
+@Test("library scan handshake resolves when the scan ends before parking")
+func testParkedLibraryScanHandshakeResolvesOnEarlyCompletion() async {
+    await withInventorySnapshot {
+        let gate = ScanParkGate()
+        let channel = makeParkedLibraryScanChannel(gate: gate, hasVisibleWindow: false)
+        let scanA = startParkedLibraryScan(channel, gate: gate)
+        let parked = await gate.waitUntilParked()
+        #expect(!parked)
+        await gate.release()
+        #expect(!(await scanA.value).isSuccess)
+    }
+}
+
+/// `runLiveScan` writes `Resources/library-inventory.json`, a fixture other
+/// suites read. Leave it byte-identical (or absent).
+private func withInventorySnapshot(_ body: () async -> Void) async {
     let inventoryURL = URL(
         fileURLWithPath: FileManager.default.currentDirectoryPath + "/Resources/library-inventory.json"
     )
     let originalInventory = try? Data(contentsOf: inventoryURL)
-    defer {
-        if let originalInventory {
-            try? originalInventory.write(to: inventoryURL, options: .atomic)
-        } else {
-            try? FileManager.default.removeItem(at: inventoryURL)
-        }
+    await body()
+    if let originalInventory {
+        try? originalInventory.write(to: inventoryURL, options: .atomic)
+    } else {
+        try? FileManager.default.removeItem(at: inventoryURL)
     }
-
-    let gate = FirstSettleGate()
-    let runtime = AccessibilityChannel.Runtime.axBacked(
-        isTrusted: { true },
-        isLogicProRunning: { true },
-        hasVisibleWindow: { true },
-        logicRuntime: makeLibraryPanelLogicRuntime(),
-        librarySettle: { _ in await gate.settle() }
-    )
-    let channel = AccessibilityChannel(runtime: runtime)
-
-    let scanA = Task.detached(priority: .userInitiated) {
-        await channel.execute(operation: "library.scan_all", params: ["mode": "ax"])
-    }
-    await gate.waitUntilHeld()
-
-    // CROSS (the regression): a plugin scan must be refused while a library scan
-    // is suspended in-flight. Pre-fix this returned the "no plugin window" error
-    // instead, because list and scan ownership was previously split.
-    let crossResult = await channel.execute(operation: "plugin.scan_presets", params: [:])
-    #expect(!crossResult.isSuccess)
-    #expect(crossResult.message.contains("already in progress"))
-
-    // SELF: a second library scan is refused (held before and after the fix;
-    // pins the rest of the truth table).
-    let selfResult = await channel.execute(operation: "library.scan_all", params: ["mode": "ax"])
-    #expect(!selfResult.isSuccess)
-    #expect(selfResult.message.contains("already in progress"))
-
-    // Release A; it finishes and is not itself the rejected scan.
-    await gate.release()
-    let aResult = await scanA.value
-    #expect(aResult.isSuccess)
-    #expect(!aResult.message.contains("already in progress"))
 }
 
-/// Parks the first settle wait until `release()`; later waits return at once.
-private actor FirstSettleGate {
-    private var held: CheckedContinuation<Void, Never>?
-    private var heldWaiters: [CheckedContinuation<Void, Never>] = []
-    private var used = false
+private func makeParkedLibraryScanChannel(gate: ScanParkGate, hasVisibleWindow: Bool) -> AccessibilityChannel {
+    let probe = TreeProbe(
+        childrenAt: { path in
+            switch path.count {
+            case 0: return ["Bass", "Drums"]
+            case 1: return ["Sub", "Funky"]
+            default: return []
+            }
+        },
+        focusOK: { true },
+        mutationSinceLastCheck: { false },
+        sleep: { _ in await gate.settle() },
+        visitedHash: { $0.joined(separator: "\u{0001}").hashValue }
+    )
+    return AccessibilityChannel(runtime: .axBacked(
+        isTrusted: { true },
+        isLogicProRunning: { true },
+        hasVisibleWindow: { hasVisibleWindow },
+        logicRuntime: makeLibraryPanelLogicRuntime(),
+        libraryTreeProbe: { _ in probe }
+    ))
+}
+
+private func startParkedLibraryScan(_ channel: AccessibilityChannel, gate: ScanParkGate) -> Task<ChannelResult, Never> {
+    Task.detached(priority: .userInitiated) {
+        let result = await channel.execute(operation: "library.scan_all", params: ["mode": "ax"])
+        await gate.scanEnded()
+        return result
+    }
+}
+
+/// Parks the first settle wait until `release()`. Waiters resolve `true` once
+/// the scan parks, `false` if it ends (or the waiting task is cancelled) first.
+private actor ScanParkGate {
+    private var parked = false
+    private var ended = false
     private var released = false
+    private var held: CheckedContinuation<Void, Never>?
+    private var waiters: [CheckedContinuation<Bool, Never>] = []
 
     func settle() async {
-        guard !used else { return }
-        used = true
+        guard !parked else { return }
+        parked = true
+        resolveWaiters(true)
         if released { return }
-        await withCheckedContinuation { continuation in
-            held = continuation
-            heldWaiters.forEach { $0.resume() }
-            heldWaiters.removeAll()
-        }
+        await withCheckedContinuation { held = $0 }
     }
 
-    func waitUntilHeld() async {
-        if held != nil { return }
-        await withCheckedContinuation { heldWaiters.append($0) }
+    func scanEnded() {
+        ended = true
+        resolveWaiters(parked)
+    }
+
+    func waitUntilParked() async -> Bool {
+        if parked { return true }
+        if ended { return false }
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled { continuation.resume(returning: false) } else { waiters.append(continuation) }
+            }
+        } onCancel: {
+            Task { await self.resolveWaiters(false) }
+        }
     }
 
     func release() {
         released = true
         held?.resume()
         held = nil
+    }
+
+    private func resolveWaiters(_ value: Bool) {
+        let pending = waiters
+        waiters.removeAll()
+        pending.forEach { $0.resume(returning: value) }
     }
 }
 

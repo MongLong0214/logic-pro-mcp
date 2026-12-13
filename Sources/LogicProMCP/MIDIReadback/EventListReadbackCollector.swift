@@ -1216,7 +1216,7 @@ enum EventListReadbackCollector {
             ))
         }
         _ = AXHelpers.performAction(button, kAXShowMenuAction as String, runtime: runtime)
-        var settle = SettleBudget(seconds: viewMenuAppearanceTimeout, intervalSeconds: viewMenuPollInterval)
+        let deadline = Date().addingTimeInterval(viewMenuAppearanceTimeout)
         repeat {
             if let menus = paneViewMenus(under: button, runtime: runtime) {
                 if menus.count == 1, let menu = menus.first {
@@ -1228,9 +1228,10 @@ enum EventListReadbackCollector {
                 }
                 if menus.count > 1 { return .unsettled }
             }
-            guard settle.another() else { break }
-            Thread.sleep(forTimeInterval: viewMenuPollInterval)
-        } while true
+            let remaining = deadline.timeIntervalSinceNow
+            guard remaining > 0 else { break }
+            Thread.sleep(forTimeInterval: min(viewMenuPollInterval, remaining))
+        } while Date() < deadline
         return .unsettled
     }
 
@@ -1272,15 +1273,16 @@ enum EventListReadbackCollector {
             return !acquisition.openedByCollector
         }
 
-        var settle = SettleBudget(seconds: viewMenuClosureTimeout, intervalSeconds: viewMenuPollInterval)
+        let deadline = Date().addingTimeInterval(viewMenuClosureTimeout)
         repeat {
             if let menus = paneViewMenus(under: acquisition.opener, runtime: runtime),
                menus.isEmpty {
                 return true
             }
-            guard settle.another() else { break }
-            Thread.sleep(forTimeInterval: viewMenuPollInterval)
-        } while true
+            let remaining = deadline.timeIntervalSinceNow
+            guard remaining > 0 else { break }
+            Thread.sleep(forTimeInterval: min(viewMenuPollInterval, remaining))
+        } while Date() < deadline
         return paneViewMenus(under: acquisition.opener, runtime: runtime)?.isEmpty == true
     }
 

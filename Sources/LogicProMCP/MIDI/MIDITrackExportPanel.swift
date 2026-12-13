@@ -365,8 +365,8 @@ final class MIDITrackExportPanel {
 
     private func wait(_ stage: String, allowingRetiringElement: Bool = false,
                       _ read: @MainActor () throws -> AXUIElement?) async throws -> AXUIElement {
-        var settle = SettleBudget(timeoutMs: 10_000, intervalMs: 100)
-        while true {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+        for attempt in 0..<100 {
             try Task.checkCancellation(); _ = try currentApp()
             do {
                 if let found = try read() { return found }
@@ -375,8 +375,9 @@ final class MIDITrackExportPanel {
                 // AppKit retires it. Reacquire read-only under the same custody;
                 // never repeat Return, Save, or another action.
             }
-            guard settle.another() else { throw Failure.unavailable("panel_transition_not_observed:\(stage)") }
-            try await sleep(100_000_000)
+            guard ContinuousClock.now < deadline else { throw Failure.unavailable("panel_transition_not_observed:\(stage)") }
+            if attempt < 99 { try await sleep(100_000_000) }
         }
+        throw Failure.unavailable("panel_transition_not_observed:\(stage)")
     }
 }

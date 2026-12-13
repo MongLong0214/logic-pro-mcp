@@ -150,12 +150,12 @@ extension AccessibilityChannel {
             // new menu, not the action's return code, and retain that exact menu for the leaf.
             extras["popup_press_returned"] = AXHelpers.performAction(target.value, kAXPressAction as String, runtime: runtime.ax)
             var menus: [AXUIElement] = []
-            var openSettle = SettleBudget(timeoutMs: timing.menuOpenTimeoutMs, intervalMs: timing.pollIntervalMs)
+            let openDeadline = Date().addingTimeInterval(Double(timing.menuOpenTimeoutMs) / 1000)
             repeat {
                 menus = try quantizeMenus(target.value, runtime.ax)
                 if !menus.isEmpty || Task.isCancelled { break }
                 await quantizePause(timing)
-            } while openSettle.another()
+            } while Date() < openDeadline
             extras["menus_opened"] = menus.count
             if Task.isCancelled {
                 if menus.count == 1 { ownedMenu = menus[0] }
@@ -194,20 +194,20 @@ extension AccessibilityChannel {
                 _ = cleanup(); return refusal(.readbackUnavailable, "cancelled")
             }
             extras["item_press_returned"] = AXHelpers.performAction(item, kAXPressAction as String, runtime: runtime.ax)
-            var closeSettle = SettleBudget(timeoutMs: timing.menuCloseTimeoutMs, intervalMs: timing.pollIntervalMs)
+            let closeDeadline = Date().addingTimeInterval(Double(timing.menuCloseTimeoutMs) / 1000)
             repeat {
                 if Task.isCancelled { break }
                 if try quantizeMenus(target.value, runtime.ax).isEmpty,
                    let pid = runtime.logicProPID(), let windows = runtime.onScreenWindowList(),
                    LogicOnScreenWindows.popupMenuCount(windows, logicPID: pid) == 0 { break }
                 await quantizePause(timing)
-            } while closeSettle.another()
+            } while Date() < closeDeadline
             let clean = cleanup()
             guard !Task.isCancelled else { return refusal(.readbackUnavailable, "cancelled") }
             guard clean, try quantizeMenus(target.value, runtime.ax).isEmpty else {
                 return refusal(.readbackUnavailable, "popup_cleanup_unconfirmed")
             }
-            var readbackSettle = SettleBudget(timeoutMs: timing.readbackTimeoutMs, intervalMs: timing.pollIntervalMs)
+            let readbackDeadline = Date().addingTimeInterval(Double(timing.readbackTimeoutMs) / 1000)
             repeat {
                 guard !Task.isCancelled else { return refusal(.readbackUnavailable, "cancelled") }
                 do {
@@ -232,7 +232,7 @@ extension AccessibilityChannel {
                     return .success(HonestContract.encodeStateA(extras: extras))
                 }
                 await quantizePause(timing)
-            } while readbackSettle.another()
+            } while Date() < readbackDeadline
             return refusal(.readbackMismatch, "grid_readback_mismatch")
         } catch let failure as QuantizeReadFailure {
             if cleanupNeeded { _ = cleanup() }

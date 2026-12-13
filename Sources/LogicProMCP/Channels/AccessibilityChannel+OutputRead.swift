@@ -1318,7 +1318,7 @@ extension AccessibilityChannel {
         let press = AXHelpers.performActionResult(slot, kAXPressAction as String, runtime: runtime.ax)
         if case .success = press { extras["popup_press_succeeded"] = true }
         else { extras["popup_press_succeeded"] = false }
-        var settle = SettleBudget(timeoutMs: timing.popupOpenTimeoutMs, intervalMs: timing.pollIntervalMs)
+        let deadline = Date().addingTimeInterval(Double(timing.popupOpenTimeoutMs) / 1_000)
         defer { observingPopupFocus(nil) }
         if inputBusOnly, sendReplacement == nil, let app, let passiveMixerFocus,
            let popup = NativeOutputReadPopup.read(physical: physical, app: app, pid: pid, runtime: runtime),
@@ -1727,7 +1727,7 @@ extension AccessibilityChannel {
             }
             if opened == nil || !(opened?.isEmpty ?? true) || !sourceOwned() { break }
             if timing.pollIntervalMs > 0 { try? await Task.sleep(for: .milliseconds(timing.pollIntervalMs)) }
-        } while !Task.isCancelled && settle.another()
+        } while !Task.isCancelled && Date() < deadline
         if mixerChildAcquisitionDiagnostic.checkpoint != "not_attempted" {
             extras["output_popup_acquisition"] = mixerChildAcquisitionDiagnostic.snapshot()
         }
@@ -2340,7 +2340,7 @@ extension AccessibilityChannel {
                 // Cancel acknowledges the action before the native popup has
                 // necessarily disappeared. Observe its bounded settlement;
                 // never send a second action or turn an unreadable into absence.
-                var settle = SettleBudget(timeoutMs: timing.popupCloseTimeoutMs, intervalMs: timing.pollIntervalMs)
+                let closeDeadline = Date().addingTimeInterval(Double(timing.popupCloseTimeoutMs) / 1_000)
                 var closed = false
                 repeat {
                     guard !interrupted(), (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
@@ -2349,9 +2349,9 @@ extension AccessibilityChannel {
                           menus.isEmpty || (menus.count == 1 && CFEqual(menus[0], root)),
                           let windows = runtime.onScreenWindowList() else { break }
                     closed = menus.isEmpty && LogicOnScreenWindows.popupMenuCount(windows, logicPID: pid) == 0
-                    if closed { break }
+                    if closed || Date() >= closeDeadline { break }
                     if timing.pollIntervalMs > 0 { try? await Task.sleep(for: .milliseconds(timing.pollIntervalMs)) }
-                } while settle.another()
+                } while Date() < closeDeadline
                 extras["popup_menu_state"] = closed ? "closed" : "not_restored"
                 guard closed, writerContextCurrent(),
                       let finalControl = assignedControl(), assigned.matches(finalControl),
@@ -2825,7 +2825,7 @@ extension AccessibilityChannel {
             // Cancel can acknowledge before the native menu and its CG window disappear.
             // Observe only this acquired root (or absence), without another action or Help.
             // The ordinary source/document/focus checks below still decide publication.
-            var settle = SettleBudget(timeoutMs: timing.popupCloseTimeoutMs, intervalMs: timing.pollIntervalMs)
+            let closeDeadline = Date().addingTimeInterval(Double(timing.popupCloseTimeoutMs) / 1_000)
             repeat {
                 guard !interrupted(), runtime.logicProPID() == pid, runtime.focusedApplicationPID() == pid,
                       let menus = currentPopupMenus(),
@@ -2845,8 +2845,9 @@ extension AccessibilityChannel {
                     }
                     break
                 }
+                if Date() >= closeDeadline { break }
                 if timing.pollIntervalMs > 0 { try? await Task.sleep(for: .milliseconds(timing.pollIntervalMs)) }
-            } while settle.another()
+            } while Date() < closeDeadline
         }
         if mixerChildPopup != nil {
             if mixerChildCleanupDiagnostic.closure == "pending" && !cleanupOnlyClosed {
@@ -3176,7 +3177,7 @@ extension AccessibilityChannel {
             return true
         }
         func exactInputSourceWithSettledFreshStoppedTransport() async -> Bool {
-            var settle = SettleBudget(timeoutMs: timing.readbackTimeoutMs, intervalMs: timing.pollIntervalMs)
+            let deadline = Date().addingTimeInterval(Double(timing.readbackTimeoutMs) / 1_000)
             func stopped(_ reason: String) -> Bool {
                 inputTransportReceipt["exit_reason"] = reason
                 return false
@@ -3187,12 +3188,13 @@ extension AccessibilityChannel {
                     return true
                 }
                 guard freshTransportFallbackRetryable else { return stopped("nonretryable") }
-                guard timing.readbackTimeoutMs > 0, settle.another() else { return stopped("deadline") }
+                guard timing.readbackTimeoutMs > 0, Date() < deadline else { return stopped("deadline") }
                 guard !interrupted() else { return stopped("interrupted") }
                 guard (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else {
                     return stopped("acquisition")
                 }
                 guard popupAbsenceObserved() else { return stopped("popup_absence") }
+                guard Date() < deadline else { return stopped("deadline") }
                 guard !interrupted() else { return stopped("interrupted") }
                 guard (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else {
                     return stopped("acquisition")
@@ -3202,11 +3204,13 @@ extension AccessibilityChannel {
                 } else {
                     await Task.yield()
                 }
+                guard Date() < deadline else { return stopped("deadline") }
                 guard !interrupted() else { return stopped("interrupted") }
                 guard (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else {
                     return stopped("acquisition")
                 }
                 guard popupAbsenceObserved() else { return stopped("popup_absence") }
+                guard Date() < deadline else { return stopped("deadline") }
                 guard !interrupted() else { return stopped("interrupted") }
                 guard (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else {
                     return stopped("acquisition")

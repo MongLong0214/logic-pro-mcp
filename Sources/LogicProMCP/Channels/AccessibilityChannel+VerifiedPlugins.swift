@@ -422,7 +422,6 @@ extension AccessibilityChannel {
     /// `mixer_not_visible` even when the reveal eventually succeeded.
     static let mixerRevealPollTimeoutMs = 2_500
 
-
     /// The reveal's first step, which actuates nothing: the Mixer when it is found, or the unread
     /// result when a Mixer-named container's children did not read (#982). Nil means no Mixer was
     /// found, and only then may a reveal run.
@@ -754,7 +753,7 @@ extension AccessibilityChannel {
         in window: AXUIElement? = nil,
         permittingObservation: () -> Bool = { true }
     ) async -> AXLogicProElements.MixerAreaLookup {
-        var settle = SettleBudget(timeoutMs: timeoutMs, intervalMs: 100)
+        let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1000.0)
         repeat {
             guard permittingObservation() else { return .notFound }
             let lookup = window.map { AXLogicProElements.mixerAreaLookup(in:$0,runtime:runtime) }
@@ -764,7 +763,7 @@ extension AccessibilityChannel {
                 return lookup
             }
             try? await Task.sleep(for: .milliseconds(100))
-        } while settle.another()
+        } while Date() < deadline
         return .notFound
     }
 
@@ -1064,8 +1063,13 @@ extension AccessibilityChannel {
             guard capturedFocusCanBeRestored() else { effects.reason = "mixer_reveal_focus_unrestorable"; return }
             let toggled = await toggle(stoppingWhen: stop)
             guard toggled || effects.attempted.contains("mixer_visibility") else { effects.reason = "mixer_reveal_refused"; return }
-            var settle = SettleBudget(timeoutMs: mixerRevealPollTimeoutMs, intervalMs: 100)
-            repeat {
+            // Wall-clock timeout AND a minimum of fresh samples; the operation
+            // deadline is a hard stop (see SettleBudget). Without an operation
+            // deadline this stays a single look, as before.
+            var settle = SettleBudget(
+                timeoutMs: OperationTraceContext.current?.deadline == nil ? 0 : mixerRevealPollTimeoutMs, intervalMs: 100)
+            while true {
+                guard SettleBudget.withinOperationDeadline() else { break }
                 guard await stillOwned(stoppingWhen: stop) else { effects.reason = "navigation_ownership_lost"; return }
                 let lookup = AXLogicProElements.mixerAreaLookup(in: window, runtime: runtime)
                 if let mixer = lookup.mixer {
@@ -1075,8 +1079,9 @@ extension AccessibilityChannel {
                 }
                 if lookup.childrenUnread { effects.reason = "mixer_children_unread"; return }
                 if !toggled { effects.reason = "mixer_reveal_unverified"; return }
+                guard settle.another() else { break }
                 do { try await Task.sleep(for: .milliseconds(100)) } catch { effects.reason = "navigation_cancelled"; return }
-            } while settle.another()
+            }
             effects.reason = "mixer_reveal_unverified"
         }
 
@@ -1140,7 +1145,8 @@ extension AccessibilityChannel {
                 return refuse("owned_mixer_refresh_before_changed")
             }
             func observed(_ visible: Bool, isolation: isolated (any Actor)? = #isolation) async -> Bool {
-                var settle = SettleBudget(timeoutMs: mixerRevealPollTimeoutMs, intervalMs: 100)
+                let end = min(OperationTraceContext.current?.deadline ?? ContinuousClock.now.advanced(by: .milliseconds(mixerRevealPollTimeoutMs)),
+                    ContinuousClock.now.advanced(by: .milliseconds(mixerRevealPollTimeoutMs)))
                 repeat {
                     guard await owned(), let state = buttonState(), CFEqual(initial.control, state.control),
                           let lookup = try? AXLogicProElements.mixerPopulationAreaLookup(in: window, runtime: runtime,
@@ -1153,7 +1159,7 @@ extension AccessibilityChannel {
                     case .childrenUnread: return false
                     }
                     do { try await Task.sleep(for: .milliseconds(100)) } catch { return false }
-                } while settle.another()
+                } while ContinuousClock.now < end
                 return false
             }
             topologyRefreshIssued = true
@@ -1672,8 +1678,9 @@ extension AccessibilityChannel {
                 // neither its ACK nor a replacement Mixer proves restoration.
                 var hidden = false
                 var settle = SettleBudget(timeoutMs: AccessibilityChannel.mixerRevealPollTimeoutMs, intervalMs: 100)
-                repeat {
-                    guard await stillOwned(stoppingWhen: stop), sameFocus(),
+                while true {
+                    guard SettleBudget.withinOperationDeadline(),
+                          await stillOwned(stoppingWhen: stop), sameFocus(),
                           let observed = try? AXLogicProElements.mixerPopulationAreaLookup(
                             in: window, runtime: runtime, requiresCompleteAbsence: true,
                             checking: { try SessionPopulationObservation.requireOwnedAcquisition() }),
@@ -1689,9 +1696,10 @@ extension AccessibilityChannel {
                               originalNativeScopeIsOwned(stoppingWhen: stop), sameFocus() else { break }
                         hidden = true; break
                     }
-                    guard let pending = observed.lookup.mixer, CFEqual(pending, revealedMixer) else { break }
+                    guard let pending = observed.lookup.mixer, CFEqual(pending, revealedMixer),
+                          settle.another() else { break }
                     do { try await Task.sleep(for: .milliseconds(100)) } catch { break }
-                } while settle.another()
+                }
                 guard hidden else {
                     effects.reason = "mixer_restoration_unverified"; return effects
                 }
@@ -1956,7 +1964,8 @@ extension AccessibilityChannel {
                       await restoreCapturedFocusAfterReveal(afterHide: !desired, stoppingWhen: stop), await owned() else { return false }
                 return true
             }
-            var settle = SettleBudget(timeoutMs: mixerRevealPollTimeoutMs, intervalMs: 100)
+            let end = min(OperationTraceContext.current?.deadline ?? ContinuousClock.now.advanced(by: .milliseconds(mixerRevealPollTimeoutMs)),
+                          ContinuousClock.now.advanced(by: .milliseconds(mixerRevealPollTimeoutMs)))
             repeat {
                 guard await ownedAfterReveal() else {
                     after = nil // The earlier sample no longer has current read custody.
@@ -1972,7 +1981,7 @@ extension AccessibilityChannel {
                 observe(lookup)
                 if after == desired || !acknowledged || !effects.attempted.contains("mixer_visibility") { break }
                 do { try await Task.sleep(for: .milliseconds(100)) } catch { break }
-            } while settle.another()
+            } while ContinuousClock.now < end
             menuRestored = await dismissOwnedMenu(permittingActuation: { await owned() }, stoppingWhen: stop)
             guard menuRestored, await owned(), sameFocus(),
                   !stop(), (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else {
@@ -5858,7 +5867,7 @@ extension AccessibilityChannel {
         timeoutMs: Int,
         contextIsCurrent: () -> Bool = { true }
     ) async -> AXLogicProElements.PluginWindowMatch {
-        var settle = SettleBudget(timeoutMs: timeoutMs, intervalMs: 100)
+        let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1_000.0)
         var lastUniqueWindow: AXUIElement?
         repeat {
             switch AXLogicProElements.pluginWindowMatch(
@@ -5880,7 +5889,7 @@ extension AccessibilityChannel {
             case .none:
                 lastUniqueWindow = nil
             }
-            guard contextIsCurrent(), settle.another() else { break }
+            guard contextIsCurrent(), Date() < deadline else { break }
             try? await Task.sleep(for: .milliseconds(100))
             // Sample once more after the last sleep even when it crossed the deadline, so an
             // editor that opened during that sleep is seen before a caller presses again.
@@ -5902,7 +5911,7 @@ extension AccessibilityChannel {
         timeoutMs: Int,
         contextIsCurrent: () -> Bool = { true }
     ) async -> Result<[AXUIElement], AXHelpers.AXStatusError> {
-        var settle = SettleBudget(timeoutMs: timeoutMs, intervalMs: 100)
+        let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1_000.0)
         var matchingEditors: [AXUIElement] = []
         repeat {
             switch AXLogicProElements.matchingPluginEditorWindows(
@@ -5919,9 +5928,9 @@ extension AccessibilityChannel {
             if !matchingEditors.isEmpty {
                 return .success(matchingEditors)
             }
-            guard contextIsCurrent(), settle.another() else { break }
+            guard contextIsCurrent(), Date() < deadline else { break }
             try? await Task.sleep(for: .milliseconds(100))
-        } while true
+        } while Date() < deadline
         return .success(matchingEditors)
     }
 
@@ -7467,7 +7476,7 @@ extension AccessibilityChannel {
         timeoutMs: Int,
         excluding preexisting: [AXUIElement] = []
     ) async -> AXUIElement? {
-        var settle = SettleBudget(timeoutMs: timeoutMs, intervalMs: 80)
+        let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1000.0)
         repeat {
             let fresh = (visibleSlotPopupMenus(runtime: runtime) ?? []).filter { menu in
                 !preexisting.contains { CFEqual($0, menu) }
@@ -7476,7 +7485,7 @@ extension AccessibilityChannel {
                 return menu
             }
             try? await Task.sleep(for: .milliseconds(80))
-        } while settle.another()
+        } while Date() < deadline
         return nil
     }
 
@@ -8039,13 +8048,13 @@ extension AccessibilityChannel {
     private static func pollFullStripInventory(
         track: Int, runtime: AXLogicProElements.Runtime, timeoutMs: Int
     ) async -> [Int: InventoryEntry]? {
-        var settle = SettleBudget(timeoutMs: timeoutMs, intervalMs: 120)
+        let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1000.0)
         repeat {
             if let inv = fullStripInventory(track: track, runtime: runtime) {
                 return inv
             }
             try? await Task.sleep(for: .milliseconds(120))
-        } while settle.another()
+        } while Date() < deadline
         return nil
     }
 
@@ -8071,7 +8080,7 @@ extension AccessibilityChannel {
         timeoutMs: Int,
         condition: ([Int: InventoryEntry]) -> Bool
     ) async -> ConditionPollResult {
-        var settle = SettleBudget(timeoutMs: timeoutMs, intervalMs: 120)
+        let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1000.0)
         var lastReadable: [Int: InventoryEntry]? = nil
         repeat {
             if let inv = fullStripInventory(track: track, runtime: runtime) {
@@ -8081,7 +8090,7 @@ extension AccessibilityChannel {
                 }
             }
             try? await Task.sleep(for: .milliseconds(120))
-        } while settle.another()
+        } while Date() < deadline
         return ConditionPollResult(satisfied: nil, lastReadable: lastReadable)
     }
 

@@ -532,7 +532,7 @@ extension AccessibilityChannel {
         var populationAfter: [AXUIElement]?
         var changedRenewal: OriginalHeaderSourceRenewal?
         var attemptedAssociation = false
-        var settle = SettleBudget(timeoutMs: timing.readbackTimeoutMs, intervalMs: timing.pollIntervalMs)
+        let deadline = Date().addingTimeInterval(Double(timing.readbackTimeoutMs) / 1000.0)
         repeat {
             let enumeration = (physical?.mixer ?? AXLogicProElements.getMixerArea(runtime: runtime))
                 .flatMap { AXLogicProElements.stripEnumeration(in: $0, runtime: runtime.ax) }
@@ -582,7 +582,7 @@ extension AccessibilityChannel {
             }
             if after == destination { break }
             if timing.pollIntervalMs > 0 { try? await Task.sleep(for: .milliseconds(timing.pollIntervalMs)) }
-        } while settle.another()
+        } while Date() < deadline
         extras["after"] = after?.json ?? NSNull()
         extras["verify_source"] = "ax_output_slot"
         extras["changed"] = after.map { $0 != before } ?? NSNull()
@@ -1521,14 +1521,14 @@ extension AccessibilityChannel {
         timing: OutputAssignmentTiming,
         runtime: AXHelpers.Runtime
     ) async -> [AXUIElement] {
-        var settle = SettleBudget(timeoutMs: timing.popupOpenTimeoutMs, intervalMs: timing.pollIntervalMs)
+        let deadline = Date().addingTimeInterval(Double(timing.popupOpenTimeoutMs) / 1000.0)
         repeat {
             let fresh = popupMenus(in: mixer, runtime: runtime).filter { menu in
                 !before.contains { CFEqual($0, menu) }
             }
             if !fresh.isEmpty { return fresh }
             if timing.pollIntervalMs > 0 { try? await Task.sleep(for: .milliseconds(timing.pollIntervalMs)) }
-        } while settle.another()
+        } while Date() < deadline
         return []
     }
 
@@ -1544,14 +1544,14 @@ extension AccessibilityChannel {
         permittingCleanup: () -> Bool = { true }
     ) async -> [String: Any] {
         if waitForSelfClose {
-            var settle = SettleBudget(timeoutMs: timing.popupCloseTimeoutMs, intervalMs: timing.pollIntervalMs)
+            let deadline = Date().addingTimeInterval(Double(timing.popupCloseTimeoutMs) / 1000.0)
             repeat {
                 if let pid = runtime.logicProPID(), let windows = runtime.onScreenWindowList(),
                    LogicOnScreenWindows.popupMenuCount(windows, logicPID: pid) == 0 {
                     break
                 }
                 if timing.pollIntervalMs > 0 { try? await Task.sleep(for: .milliseconds(timing.pollIntervalMs)) }
-            } while settle.another()
+            } while Date() < deadline
         }
         guard permittingCleanup() else {
             // A self-closed popup needs no cleanup authority or action. The

@@ -927,8 +927,7 @@ enum TempoMapAX {
                 in: window,
                 localeIdentifier: localeIdentifier,
                 runtime: runtime,
-                settleSeconds: postWriteSettleInterval,
-                deadline: deadline
+                deadline: min(deadline, Date().addingTimeInterval(postWriteSettleInterval))
             ) {
             case let .success(observed):
                 next = observed
@@ -1002,13 +1001,10 @@ enum TempoMapAX {
         in window: AXUIElement,
         localeIdentifier: String?,
         runtime: AXLogicProElements.Runtime,
-        settleSeconds: TimeInterval,
         deadline: Date
     ) -> SettleOutcome {
         var corroborationCandidate: Event?
         var lastObservedTempo = current.tempo
-        var settle = SettleBudget(
-            seconds: settleSeconds, intervalSeconds: Double(postWriteSettlePollMicros) / 1_000_000, deadline: deadline)
         while Date() < deadline {
             do {
                 let reread = try read(
@@ -1074,8 +1070,7 @@ enum TempoMapAX {
                     lastObserved: lastObservedTempo
                 )
             }
-            guard settle.another() else { break }
-            usleep(postWriteSettlePollMicros)
+            if Date() < deadline { usleep(postWriteSettlePollMicros) }
         }
         return .failure(
             .deadlineExceeded(observed: lastObservedTempo, target: target),

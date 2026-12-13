@@ -44,6 +44,13 @@ struct SettleBudget {
             deadline: deadline.map { ContinuousClock.now.advanced(by: .seconds($0.timeIntervalSinceNow)) })
     }
 
+    /// False once the current operation's deadline has passed: observe nothing
+    /// and act on nothing after it.
+    static func withinOperationDeadline() -> Bool {
+        guard let deadline = OperationTraceContext.current?.deadline else { return true }
+        return ContinuousClock.now < deadline
+    }
+
     /// Records one sample; true while another sample is allowed.
     mutating func another() -> Bool {
         taken += 1
