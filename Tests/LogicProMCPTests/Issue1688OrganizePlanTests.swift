@@ -276,6 +276,70 @@ struct Issue1688OrganizePlanTests {
         }
     }
 
+    /// Live L1Org35b: Logic left keyboard focus on the Mixer's own group, so the association
+    /// entry refused and every track stayed unverified. Focus is not a user precondition: a
+    /// strip, the Mixer group or the rail each admit the owned association, in sessions of 35
+    /// and 60 tracks of mixed types, in English and Korean, and the plan has executable steps.
+    @Test(arguments: [("strip", 35, "en"), ("mixer", 35, "en"), ("mixer", 35, "ko"), ("rail", 35, "ko"),
+                      ("rail", 35, "en"), ("mixer", 60, "en"), ("mixer", 60, "ko")])
+    func everyPassiveFocusYieldsAPlanForALargeMixedSession(focus: String, tracks: Int, locale: String) async throws {
+        let f = try Issue965HeldSelectionAssociationTests.Fixture(trackCount: tracks)
+        let kinds = locale == "ko" ? ["오디오", "악기", "Aux", "Drummer"] : ["Audio", "Inst", "Aux", "Drummer"]
+        for index in f.strips.indices {
+            Self.addStripText(f, strip: index, id: 1_993_000 + index, description: locale == "ko" ? "레이블" : "label",
+                              value: "\(kinds[index % kinds.count]) \(index + 1)")
+        }
+        let initialSelected = f.strips[1]
+        switch focus {
+        case "mixer":
+            f.selectionKeepsPassiveMixerFocus = true
+            f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, f.mixer)
+            f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [initialSelected])
+        case "rail":
+            f.selectionKeepsPassiveRailFocus = true
+            f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, f.rail)
+            f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [initialSelected])
+        default: break
+        }
+        if focus != "strip" {
+            // A passive container is not a text surface: its value is not settable and its
+            // text attributes are definitively absent, as on Logic.
+            let container = focus == "mixer" ? f.mixer : f.rail
+            f.builder.setAttributeSettable(container, kAXValueAttribute as String, false)
+            f.routingReadResult = { element, attribute in
+                if CFEqual(element, container), [kAXValueAttribute, kAXSelectedTextAttribute,
+                    kAXNumberOfCharactersAttribute, kAXInsertionPointLineNumberAttribute]
+                    .map({ $0 as String }).contains(attribute) {
+                    return .failure(.init(raw: AXError.noValue.rawValue))
+                }
+                return nil
+            }
+        }
+        let cache = StateCache(), registry = TargetRegistry()
+        let report = try await Issue965HeldSelectionAssociationTests().inspect(f, cache: cache, registry: registry,
+            domains: ["tracks", "strips", "associations"])
+        let snapshot = try #require(report["snapshot_id"] as? String, "\(report)")
+        let rows = try #require((report["tracks"] as? [String: Any])?["rows"] as? [[String: Any]])
+        let refs = rows.compactMap { $0["track_ref"] as? String }
+        #expect(refs.count == tracks)
+        let associations = (report["associations"] as? [String: Any])?["rows"] as? [[String: Any]] ?? []
+        #expect(associations.count == tracks, "\(focus) \(tracks) \(locale)")
+        let overrides: [Value] = refs.map { .object(["target_ref": .string($0), "name": .string("Kick")]) }
+        let plan = try await Self.organize(snapshot, overrides: overrides, cache: cache, registry: registry)
+        let planned = try #require(plan["tracks"] as? [[String: Any]], "\(plan)")
+        let eligible = planned.filter { $0["excluded"] == nil }
+        // Aux strips are preserved; audio, instrument and drummer strips are eligible.
+        #expect(eligible.count == f.strips.indices.filter { $0 % 4 != 2 }.count, "\(focus) \(tracks) \(locale)")
+        #expect(planned.allSatisfy { ($0["excluded"] as? String) != "track_type_unverified" })
+        let renames = (plan["steps"] as? [[String: Any]] ?? []).filter {
+            $0["kind"] as? String == "rename" && $0["executable"] as? Bool == true
+        }
+        #expect(renames.count == eligible.count && !renames.isEmpty)
+        #expect(f.builder.attributeValue(f.app, kAXFocusedUIElementAttribute as String).map {
+            CFEqual($0 as AnyObject, focus == "mixer" ? f.mixer : focus == "rail" ? f.rail : initialSelected)
+        } == true, "the original focus is restored")
+    }
+
     /// REG-01: type evidence needs an owned association, which needs navigation. A
     /// navigation-free inspection is refused with that requirement instead of a plan that
     /// can only exclude every track, and the listing states the same requirement.

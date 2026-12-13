@@ -149,7 +149,8 @@ extension AccessibilityChannel {
                   let enumeration = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer, runtime: logic.ax),
                   enumeration.strips.filter({ CFEqual($0, focus) }).count == 1
                     || (allowsSelectedChildRailEntry && (railPath.contains { CFEqual($0, focus) }
-                        || retainedHeaderFocus != nil)),
+                        || retainedHeaderFocus != nil
+                        || Self.path(mixer, to: window, ax: logic.ax)?.contains { CFEqual($0, focus) } == true)),
                   let path = Self.path(mixer, to: window, ax: logic.ax),
                   let viewport = Self.viewport(window, ax: logic.ax),
                   let viewportPaths = Self.viewportPaths(viewport, window: window, ax: logic.ax),
@@ -206,11 +207,25 @@ extension AccessibilityChannel {
                                        allowsSelectedChildRailEntry: Bool,
                                        retainedHeaderFocus: OwnedTrackStackObservationNavigation.ReadFocusScope.PassiveHeaderReadFocus?,
                                        retainedMixer: AXUIElement?) -> AXUIElement? {
-            guard allowsSelectedChildRailEntry,
-                  railPath.contains(where: { CFEqual($0, focus) }) || retainedHeaderFocus != nil else {
-                // Preserve scalar/default acquisition exactly: the focus's
-                // original physical parent supplies its Mixer candidate.
-                return AXHelpers.getAttribute(focus, kAXParentAttribute as String, runtime: logic.ax)
+            let scalarParent: AXUIElement? = AXHelpers.getAttribute(focus, kAXParentAttribute as String, runtime: logic.ax)
+            guard allowsSelectedChildRailEntry else { return scalarParent }
+            if !railPath.contains(where: { CFEqual($0, focus) }), retainedHeaderFocus == nil {
+                // #1688: Logic leaves keyboard focus on the Mixer's own container
+                // as often as on a strip. That container is a passive focus like
+                // the rail: the pair still comes only from the exclusive header
+                // selection and the Mixer's reciprocal selected child, and the
+                // original focus is restored. Any other focus keeps the scalar path.
+                // A strip (layout item) keeps the scalar path and its exact reads.
+                guard let role = AXHelpers.getRole(focus, runtime: logic.ax),
+                      [kAXGroupRole as String, kAXLayoutAreaRole as String, kAXScrollAreaRole as String].contains(role)
+                else { return scalarParent }
+                guard case .found(let mixer) = (try? AXLogicProElements.mixerPopulationAreaLookup(
+                    in: window, runtime: logic, requiresCompleteAbsence: true,
+                    checking: { try SessionPopulationObservation.requireOwnedAcquisition() }))?.lookup,
+                      let mixerPath = Self.path(mixer, to: window, ax: logic.ax),
+                      !CFEqual(focus, window),
+                      mixerPath.contains(where: { CFEqual($0, focus) }) else { return scalarParent }
+                return mixer
             }
             if let retainedMixer {
                 // Renew this already-held native owner, not a whole-window Help
@@ -1051,8 +1066,8 @@ extension AccessibilityChannel {
                   let role = AXHelpers.getRole(focus, runtime: logic.ax),
                   [kAXGroupRole as String, kAXListRole as String, kAXLayoutAreaRole as String].contains(role),
                   AXHelpers.isAttributeSettable(focus, kAXValueAttribute as String, runtime: logic.ax) == false,
-                  let currentPath = Self.path(rail, to: window, ax: logic.ax), Self.same(railPath, currentPath),
-                  currentPath.contains(where: { CFEqual($0, focus) }) else { lost = true; return false }
+                  Self.passiveContainerPathMatches(focus, rail: rail, railPath: railPath,
+                    mixer: mixer, mixerPath: path, window: window, ax: logic.ax) else { lost = true; return false }
             let attributes = [kAXValueAttribute, kAXSelectedTextAttribute,
                               kAXNumberOfCharactersAttribute, kAXInsertionPointLineNumberAttribute] as [String]
             let readings = AXHelpers.getNonHelpAttributes(focus, attributes, runtime: logic.ax,
@@ -1064,6 +1079,21 @@ extension AccessibilityChannel {
                 return false
             }) else { lost = true; return false }
             return true
+        }
+
+        /// A passive container focus lies on the unchanged rail path or, #1688, on the
+        /// unchanged Mixer path (its container), never the window here (handled above).
+        private static func passiveContainerPathMatches(
+            _ focus: AXUIElement, rail: AXUIElement, railPath: [AXUIElement],
+            mixer: AXUIElement, mixerPath: [AXUIElement], window: AXUIElement, ax: AXHelpers.Runtime
+        ) -> Bool {
+            if railPath.contains(where: { CFEqual($0, focus) }) {
+                guard let current = path(rail, to: window, ax: ax) else { return false }
+                return same(railPath, current) && current.contains(where: { CFEqual($0, focus) })
+            }
+            guard mixerPath.contains(where: { CFEqual($0, focus) }),
+                  let current = path(mixer, to: window, ax: ax) else { return false }
+            return same(mixerPath, current) && current.contains(where: { CFEqual($0, focus) })
         }
 
         private func passiveStripMatches(_ focus: AXUIElement) -> Bool {
@@ -2345,7 +2375,8 @@ extension AccessibilityChannel {
             let originalFocusMatches: Bool
             if let originalRailFocus, CFEqual(originalRailFocus, originalFocus) {
                 originalFocusMatches = passiveAssociationFocusMatches(originalFocus)
-                    && railPath.contains(where: { CFEqual($0, originalFocus) })
+                    && (railPath.contains(where: { CFEqual($0, originalFocus) })
+                        || path.contains(where: { CFEqual($0, originalFocus) }))
             } else {
                 originalFocusMatches = passiveStripMatches(originalFocus)
                     && Self.path(originalFocus, to: window, ax: logic.ax)
