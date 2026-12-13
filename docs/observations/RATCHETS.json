@@ -60,6 +60,7 @@
         "mixerMenuShowDirection",
         "mixerScrollToMenuItem",
         "mixerScrollToOutputsMenuItem",
+        "mixerStripTypeNumberLabel",
         "mixerTrackStackSwitch",
         "mixerTypeFilterBus",
         "mixerTypeFilterInput",
@@ -175,6 +176,7 @@
         "mixerScrollToMenuItem",
         "mixerScrollToOutputsMenuItem",
         "mixerStripNameField",
+        "mixerStripTypeNumberLabel",
         "mixerTrackStackSwitch",
         "mixerTypeFilterBus",
         "mixerTypeFilterInput",
@@ -282,6 +284,7 @@
         "mixerMenuShowDirection",
         "mixerScrollToMenuItem",
         "mixerScrollToOutputsMenuItem",
+        "mixerStripTypeNumberLabel",
         "mixerTrackStackSwitch",
         "mixerTypeFilterBus",
         "mixerTypeFilterInput",
@@ -397,6 +400,7 @@
         "mixerMenuShowDirection",
         "mixerScrollToMenuItem",
         "mixerScrollToOutputsMenuItem",
+        "mixerStripTypeNumberLabel",
         "mixerTrackStackSwitch",
         "mixerTypeFilterBus",
         "mixerTypeFilterInput",
@@ -522,6 +526,7 @@
         "mixerMenuShowDirection",
         "mixerScrollToMenuItem",
         "mixerScrollToOutputsMenuItem",
+        "mixerStripTypeNumberLabel",
         "mixerTrackStackSwitch",
         "mixerTypeFilterBus",
         "mixerTypeFilterInput",
@@ -635,6 +640,7 @@
         "mixerMenuShowDirection",
         "mixerScrollToMenuItem",
         "mixerScrollToOutputsMenuItem",
+        "mixerStripTypeNumberLabel",
         "mixerTrackStackSwitch",
         "mixerTypeFilterBus",
         "mixerTypeFilterInput",
@@ -745,6 +751,7 @@
         "mixerMenuShowDirection",
         "mixerScrollToMenuItem",
         "mixerScrollToOutputsMenuItem",
+        "mixerStripTypeNumberLabel",
         "mixerTrackStackSwitch",
         "noInputMenuLabel",
         "noOutputLabel",
@@ -863,6 +870,7 @@
         "mixerScrollToMenuItem",
         "mixerScrollToOutputsMenuItem",
         "mixerStripNameField",
+        "mixerStripTypeNumberLabel",
         "mixerTrackStackSwitch",
         "mixerTypeFilterBus",
         "mixerTypeFilterInput",
@@ -991,6 +999,7 @@
         "mixerMenuShowDirection",
         "mixerScrollToMenuItem",
         "mixerScrollToOutputsMenuItem",
+        "mixerStripTypeNumberLabel",
         "mixerTrackStackSwitch",
         "noInputMenuLabel",
         "noOutputLabel",
@@ -1107,6 +1116,7 @@
         "mixerNamedElement",
         "mixerPresentationAll",
         "mixerScrollToMenuItem",
+        "mixerStripTypeNumberLabel",
         "mixerTrackStackSwitch",
         "moveMenuItem",
         "noInputMenuLabel",
@@ -1984,93 +1994,74 @@
   "note": "What the ledger does not know, as SETS of identities. A member may leave; a new member fails CI. Sets rather than counts because a count is defeated by a swap — add one undocumented variant, document a different one, and the total is unchanged while the ledger knows strictly less about a new string. The guard also compares against the MERGE BASE, so raising the file in the same commit as the regression does not help. Raising requires a dated reason under `raised`. ADR-019 D8. Live: observations-status.py --unproven",
   "raised": {
     "cells_not_measured_on_current_version.de-DE": {
-      "date": "2026-12-12",
+      "date": "2026-12-13",
       "members": [
-        "bounceFileTypeCaf",
-        "bounceUncompressedDestination"
+        "mixerStripTypeNumberLabel"
       ],
-      "reason": "#1695 adds the documented ten-locale campaign captures with unresolved gaps. The Italian menu opener is measured and the dialog remains unverified."
+      "reason": "#1688 mixerStripTypeNumberLabel is derived from Apple's MAMixer label row and not yet measured live on Logic 13.0 in any locale; ko-KR is being measured by Lane 1"
     },
     "cells_not_measured_on_current_version.en-US": {
-      "date": "2026-12-12",
+      "date": "2026-12-13",
       "members": [
-        "bounceFileTypeCaf",
-        "bounceUncompressedDestination",
-        "mixerStripNameField"
+        "mixerStripTypeNumberLabel"
       ],
-      "reason": "#1695 adds the documented ten-locale campaign captures with unresolved gaps. The Italian menu opener is measured and the dialog remains unverified."
+      "reason": "#1688 mixerStripTypeNumberLabel is derived from Apple's MAMixer label row and not yet measured live on Logic 13.0 in any locale; ko-KR is being measured by Lane 1"
     },
     "cells_not_measured_on_current_version.es-ES": {
-      "date": "2026-12-12",
+      "date": "2026-12-13",
       "members": [
-        "bounceFileTypeCaf",
-        "bounceUncompressedDestination"
+        "mixerStripTypeNumberLabel"
       ],
-      "reason": "#1695 adds the documented ten-locale campaign captures with unresolved gaps. The Italian menu opener is measured and the dialog remains unverified."
+      "reason": "#1688 mixerStripTypeNumberLabel is derived from Apple's MAMixer label row and not yet measured live on Logic 13.0 in any locale; ko-KR is being measured by Lane 1"
     },
     "cells_not_measured_on_current_version.fr-FR": {
-      "date": "2026-12-12",
+      "date": "2026-12-13",
       "members": [
-        "bounceFileTypeCaf",
-        "bounceUncompressedDestination"
+        "mixerStripTypeNumberLabel"
       ],
-      "reason": "#1695 adds the documented ten-locale campaign captures with unresolved gaps. The Italian menu opener is measured and the dialog remains unverified."
+      "reason": "#1688 mixerStripTypeNumberLabel is derived from Apple's MAMixer label row and not yet measured live on Logic 13.0 in any locale; ko-KR is being measured by Lane 1"
     },
     "cells_not_measured_on_current_version.it-IT": {
-      "date": "2026-12-12",
+      "date": "2026-12-13",
       "members": [
-        "bounceAddToProjectSetting",
-        "bounceFileTypeCaf",
-        "bounceFileTypeWave",
-        "bounceSampleRateLabel",
-        "bounceUncompressedDestination"
+        "mixerStripTypeNumberLabel"
       ],
-      "reason": "#1695 adds the documented ten-locale campaign captures with unresolved gaps. The Italian menu opener is measured and the dialog remains unverified."
+      "reason": "#1688 mixerStripTypeNumberLabel is derived from Apple's MAMixer label row and not yet measured live on Logic 13.0 in any locale; ko-KR is being measured by Lane 1"
     },
     "cells_not_measured_on_current_version.ja-JP": {
-      "date": "2026-12-12",
+      "date": "2026-12-13",
       "members": [
-        "bounceFileTypeCaf",
-        "bounceUncompressedDestination"
+        "mixerStripTypeNumberLabel"
       ],
-      "reason": "#1695 adds the documented ten-locale campaign captures with unresolved gaps. The Italian menu opener is measured and the dialog remains unverified."
+      "reason": "#1688 mixerStripTypeNumberLabel is derived from Apple's MAMixer label row and not yet measured live on Logic 13.0 in any locale; ko-KR is being measured by Lane 1"
     },
     "cells_not_measured_on_current_version.ko-KR": {
-      "date": "2026-12-12",
+      "date": "2026-12-13",
       "members": [
-        "bounceFileTypeCaf",
-        "bounceUncompressedDestination",
-        "mixerMenuHideDirection",
-        "quantizeModePopupValue",
-        "settingPopupValue",
-        "showMixerMenuItem",
-        "stepInputKeyboardWindowTitle"
+        "mixerStripTypeNumberLabel"
       ],
-      "reason": "#1695 adds the documented ten-locale campaign captures with unresolved gaps. The Italian menu opener is measured and the dialog remains unverified."
+      "reason": "#1688 mixerStripTypeNumberLabel is derived from Apple's MAMixer label row and not yet measured live on Logic 13.0 in any locale; ko-KR is being measured by Lane 1"
     },
     "cells_not_measured_on_current_version.pt-BR": {
-      "date": "2026-12-12",
+      "date": "2026-12-13",
       "members": [
-        "bounceFileTypeCaf",
-        "bounceUncompressedDestination"
+        "mixerStripTypeNumberLabel"
       ],
-      "reason": "#1695 adds the documented ten-locale campaign captures with unresolved gaps. The Italian menu opener is measured and the dialog remains unverified."
+      "reason": "#1688 mixerStripTypeNumberLabel is derived from Apple's MAMixer label row and not yet measured live on Logic 13.0 in any locale; ko-KR is being measured by Lane 1"
     },
     "cells_not_measured_on_current_version.zh-CN": {
-      "date": "2026-12-12",
+      "date": "2026-12-13",
       "members": [
-        "bounceFileTypeCaf",
-        "bounceUncompressedDestination"
+        "mixerStripTypeNumberLabel"
       ],
-      "reason": "#1695 adds the documented ten-locale campaign captures with unresolved gaps. The Italian menu opener is measured and the dialog remains unverified."
+      "reason": "#1688 mixerStripTypeNumberLabel is derived from Apple's MAMixer label row and not yet measured live on Logic 13.0 in any locale; ko-KR is being measured by Lane 1"
     },
     "cells_not_measured_on_current_version.zh-TW": {
-      "date": "2026-12-12",
+      "date": "2026-12-13",
       "members": [
-        "bounceFileTypeCaf",
-        "bounceUncompressedDestination"
+        "mixerStripTypeNumberLabel"
       ],
-      "reason": "#1695 adds the documented ten-locale campaign captures with unresolved gaps. The Italian menu opener is measured and the dialog remains unverified."
+      "reason": "#1688 mixerStripTypeNumberLabel is derived from Apple's MAMixer label row and not yet measured live on Logic 13.0 in any locale; ko-KR is being measured by Lane 1"
     },
     "label_readings_from_a_superseded_build": {
       "date": "2026-11-17",
