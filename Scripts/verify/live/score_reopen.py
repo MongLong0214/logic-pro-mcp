@@ -111,7 +111,12 @@ def document_path(document):
     return Path(path).resolve()
 
 
+class PendingWindowRead(Exception):
+    """Only a read in the post-New poll can request another observation."""
+
+
 class Host:
+    polling_new = False
     bundle = "com.apple.logic10"
 
     def __init__(self):
@@ -146,11 +151,19 @@ class Host:
 
     def value(self, e, key):
         item = self.ax.value(e, "AX" + key)
+        # An unsupported optional attribute (e.g. Document on the chooser)
+        # still means absent. Required identity fields must actually be read.
+        if self.polling_new and (item["status"] == cfbridge.AX_CANNOT_COMPLETE or
+                                 (item["status"] == cfbridge.AX_ATTRIBUTE_UNSUPPORTED
+                                  and key in ("Frontmost", "Role", "Subrole"))):
+            raise PendingWindowRead
         check(item["status"] in (0, *cfbridge.AX_ANSWERS), f"read {key} {item['status']}")
         return clean(item["value"])
 
     def children(self, e, name="Children"):
         item = self.ax.elements(e, "AX" + name)
+        if self.polling_new and item["status"] in (cfbridge.AX_CANNOT_COMPLETE, cfbridge.AX_ATTRIBUTE_UNSUPPORTED):
+            raise PendingWindowRead
         check(item["status"] in (0, *cfbridge.AX_ANSWERS), f"list {name} {item['status']}")
         return item["elements"] or []
 
@@ -186,6 +199,9 @@ class Host:
         for attempt in range(4):
             try:
                 answer = self.ax.elements(self.ax.app, "AXWindows")
+                if self.polling_new and answer.get("status") in (
+                        cfbridge.AX_CANNOT_COMPLETE, cfbridge.AX_ATTRIBUTE_UNSUPPORTED):
+                    raise PendingWindowRead
                 windows = answer.get("elements")
                 check(answer.get("status") == 0 and isinstance(windows, list), "window list")
                 views = []
@@ -198,6 +214,8 @@ class Host:
             except TimeoutError:
                 raise  # A termination or live deadline must unwind through cleanup.
             except (RuntimeError, ValueError, OSError) as error:
+                if self.polling_new:
+                    raise
                 if attempt == 3:
                     raise RuntimeError("unreadable AXWindows inventory or document") from error
                 time.sleep(.15)
@@ -469,16 +487,28 @@ class Qualification(Host):
         button = self.ax.copy(w, "AXCloseButton")[1]
         return button and self.value(button, "Edited") == 0
 
+    def new_window(self):
+        view = self.front_view()
+        if view and self.fresh(view.element) and (
+                self.value(view.element, "Identifier") == "newProjectDialog"
+                or self.find(view.element, "Sheet", "새로운 트랙", depth=1)):
+            return view
+
+    def poll_new_window(self):
+        # AX messaging timeouts arrive as kAXErrorCannotComplete. Python
+        # TimeoutError includes the live deadline and must unwind immediately.
+        self.polling_new = True
+        try:
+            return self.new_window()
+        except PendingWindowRead:
+            return None
+        finally:
+            self.polling_new = False
+
     def new_project(self):
         self.creating = True
         self.menu("파일", "신규")
-        def new():
-            view = self.front_view()
-            if view and self.fresh(view.element) and (
-                    self.value(view.element, "Identifier") == "newProjectDialog"
-                    or self.find(view.element, "Sheet", "새로운 트랙", depth=1)):
-                return view
-        view = wait(new, "empty project", 25)
+        view = wait(self.poll_new_window, "empty project", 25)
         w = view.element
         if self.value(w, "Identifier") == "newProjectDialog":
             check(any(self.value(t, "Value") == "비어 있는 프로젝트 생성"
@@ -486,7 +516,7 @@ class Qualification(Host):
             self.current(w)
             self.press(self.one(w, "Button", "선택"))
             wait(lambda: all(not self.ax.same(w, other) for other in self.windows()), "chooser closed")
-            view = wait(new, "new track creation", 20)
+            view = wait(self.new_window, "new track creation", 20)
             w = view.element
         check(view.subrole == "AXStandardWindow" and self.untitled(w), "untitled project")
         check(not view.path or view.path not in self.existing_documents, "document already existed")

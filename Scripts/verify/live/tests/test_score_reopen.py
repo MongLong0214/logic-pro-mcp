@@ -75,6 +75,70 @@ class DriverTests(unittest.TestCase):
         fixture.ax = Mock()
         fixture.ax.same.side_effect = lambda a, b: a == b
 
+    def new_fixture(self, statuses):
+        job = self.job
+        job.existing = []
+        job.host = Mock()
+        job.host.isTerminated.return_value = False
+        job.menu, job.press = Mock(), Mock()
+        job.ax.elements.return_value = dict(status=0, elements=[31])
+        job.find = Mock(return_value=[32])
+        pending = iter(statuses)
+
+        def read(element, name):
+            if name == "AXFrontmost":
+                return dict(status=next(pending), value=True)
+            return dict(status=0, value={"AXRole": "AXWindow", "AXSubrole": "AXStandardWindow",
+                                        "AXTitle": "무제 1 - 트랙"}.get(name))
+
+        job.ax.value.side_effect = read
+        return job
+
+    def test_busy_after_new_polls_again_without_reissuing_new(self):
+        for status in (-25204, -25205):
+            with self.subTest(status=status), patch.object(live.time, "sleep") as sleep:
+                job = self.new_fixture([status, status, 0])
+                job.creating = True
+                self.assertEqual(live.wait(job.poll_new_window, "empty project", 25).element, 31)
+                self.assertEqual(sleep.call_count, 2)
+                job.press.assert_not_called()
+                self.assertFalse(job.polling_new)
+
+    def test_busy_after_new_expires_at_original_deadline(self):
+        job = self.new_fixture([-25204] * 4)
+        with patch.object(live.time, "monotonic", side_effect=[0, 12, 24, 25.1]), \
+                patch.object(live.time, "sleep"), self.assertRaisesRegex(TimeoutError, "empty project"):
+            job.new_project()
+        job.menu.assert_called_once_with("파일", "신규")
+        job.press.assert_not_called()
+        self.assertFalse(job.polling_new)
+        with self.assertRaisesRegex(RuntimeError, "Frontmost"):
+            job.active()
+
+    def test_new_restarts_window_snapshot_and_rechecks_lease(self):
+        job = self.new_fixture([0, 0, 0])
+        job.creating = True
+        job.ax.elements.side_effect = [
+            dict(status=-25204, elements=[81]), dict(status=-25205, elements=[]),
+            dict(status=0, elements=[31]),
+        ]
+        with patch.object(live.time, "sleep") as sleep:
+            self.assertEqual(live.wait(job.poll_new_window, "empty project", 25).element, 31)
+        self.assertEqual(sleep.call_count, 2)
+        self.assertEqual(job.check_lane.call_count, 3)
+        job.find.assert_called_once_with(31, "Sheet", "새로운 트랙", depth=1)
+
+    def test_new_does_not_retry_lost_focus_or_termination(self):
+        job = self.new_fixture([])
+        job.ax.value.side_effect = [dict(status=0, value=False), TimeoutError("qualification deadline")]
+        with patch.object(live.time, "sleep") as sleep:
+            with self.assertRaisesRegex(RuntimeError, "focus"):
+                job.new_project()
+            with self.assertRaisesRegex(TimeoutError, "qualification deadline"):
+                job.poll_new_window()
+            sleep.assert_not_called()
+            self.assertFalse(job.polling_new)
+
     def test_ambiguous_reopen_keeps_residual_when_window_is_not_frontmost(self):
         job = self.job
         job.project.mkdir()
