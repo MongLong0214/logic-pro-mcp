@@ -38,6 +38,224 @@ struct TempoMapAXTests {
         }
     }
 
+    @Test("a segmented tempo uses a freshly resolved units slider for each direction")
+    func segmentedTempoRoundTrip() {
+        let fixture = TempoListFixture(tempo: 120, reportedCountText: "2개의 이벤트", peerTempo: 115)
+        for (start, target) in [(120.0, 119.0), (119.0, 120.0)] {
+            let outcome = TempoMapAX.setExistingTempo(
+                at: 0, to: target, in: fixture.window, localeIdentifier: "ko-KR", clock: fixture.clock(), runtime: fixture.runtime()
+            )
+            #expect(outcome == .converged(initial: start, observed: target, writes: 1))
+        }
+        #expect(Set(fixture.writeElementIDs).count == 2)
+        #expect(fixture.groupWrites == 0)
+        #expect(fixture.unitActions == [kAXDecrementAction as String, kAXIncrementAction as String])
+        #expect(fixture.currentTempo == 120)
+    }
+
+    @Test("missing, duplicated and reordered slider descriptions refuse before any control action")
+    func malformedSegmentsDoNotFallBackToGroupWrites() throws {
+        for segments in [[], Array(0...5), [0, 1, 2, 2, 4, 5, 6], [0, 1, 3, 2, 4, 5, 6]] {
+            let fixture = TempoListFixture(tempo: 120, segments: segments)
+            let outcome = TempoMapAX.setExistingTempo(
+                at: 0, to: 119, in: fixture.window, localeIdentifier: "ko-KR", clock: fixture.clock(), runtime: fixture.runtime()
+            )
+            let refused = try #require(refusal(from: outcome))
+            #expect(refused.failure == .tempoControlUnavailable)
+            #expect(refused.forward.attempts == 0)
+            #expect(fixture.writeElementIDs.isEmpty)
+            #expect(fixture.unitActions.isEmpty)
+            #expect(fixture.groupWrites == 0)
+            #expect(fixture.currentTempo == 120)
+        }
+    }
+
+    @Test("a fractional starting tempo refuses before any action in either direction")
+    func fractionalStartRefuses() throws {
+        for start in [119.125, 127.99, 128.01] {
+            for target in [start.rounded(.up), start.rounded(.down)] {
+                let fixture = TempoListFixture(tempo: start)
+                let result = try #require(refusal(from: TempoMapAX.setExistingTempo(
+                    at: 0, to: target, in: fixture.window, localeIdentifier: "ko-KR", clock: fixture.clock(), runtime: fixture.runtime()
+                )))
+                #expect(result.failure == .unsupportedStartingTempo(start))
+                #expect(result.forward == .none)
+                #expect(fixture.currentTempo == start)
+                #expect(fixture.groupWrites == 0)
+                #expect(fixture.unitActions.isEmpty)
+            }
+        }
+    }
+
+    @Test("a disappearing slider group cannot authorize a second step or an inverse")
+    func controlsLostAfterFirstAction() throws {
+        let fixture = TempoListFixture(tempo: 118)
+        fixture.dropControlsAfterStep = true
+        let result = try #require(refusal(from: TempoMapAX.setExistingTempo(
+            at: 0, to: 120, in: fixture.window, localeIdentifier: "ko-KR", clock: fixture.clock(), runtime: fixture.runtime()
+        )))
+        #expect(result.failure == .tempoControlUnavailable)
+        #expect(result.forward == .init(attempts: 1, acceptedWrites: 1, finalObserved: 119))
+        #expect(result.rollback == .failed(failure: .tempoControlUnavailable, writes: 0, finalObserved: 119))
+        #expect(fixture.groupWrites == 0)
+        #expect(fixture.unitActions.count == 1)
+    }
+
+    @Test("a landed action with a missing reply has an observed effect but no authority to retry")
+    func lostActionAcknowledgement() throws {
+        let fixture = TempoListFixture(tempo: 120)
+        fixture.loseAcknowledgement = true
+        let outcome = TempoMapAX.setExistingTempo(
+            at: 0, to: 119, in: fixture.window, localeIdentifier: "ko-KR", clock: fixture.clock(), runtime: fixture.runtime()
+        )
+        let status = AXHelpers.AXStatusError(raw: AXError.cannotComplete.rawValue)
+        #expect(outcome == .unresolved(
+            failure: .actionUnconfirmed(.status(status)),
+            forward: .init(attempts: 1, acceptedWrites: 0, finalObserved: 119)
+        ))
+        #expect(fixture.unitActions == [kAXDecrementAction as String])
+        #expect(fixture.currentTempo == 119)
+    }
+
+    @Test("a timeout after an unmeasured jump cannot authorize undoing a different edit")
+    func unstablePeerAfterJumpDoesNotAuthorizeRollback() throws {
+        let fixture = TempoListFixture(
+            tempo: 118, reportedCountText: "2개의 이벤트", peerTempo: 115,
+            targetDriftPhase: .firstSettleAfterFirstAcceptedWrite
+        )
+        fixture.peerTimecodeDrift = true
+        let outcome = TempoMapAX.setExistingTempo(
+            at: 0, to: 120, in: fixture.window, localeIdentifier: "ko-KR",
+            convergenceDeadlineOverride: 0.18, clock: fixture.clock(), runtime: fixture.runtime()
+        )
+        #expect(outcome == .unresolved(
+            failure: .unmeasuredStep(previous: 118, observed: 120, target: 120),
+            forward: .init(attempts: 1, acceptedWrites: 1, finalObserved: 120)
+        ))
+        #expect(fixture.currentTempo == 120)
+        #expect(fixture.unitActions == [kAXIncrementAction as String])
+    }
+
+    @Test("an unconfirmed one-BPM external change never authorizes an inverse")
+    func unstablePeerAfterStuckStepDoesNotAuthorizeRollback() throws {
+        let fixture = TempoListFixture(
+            tempo: 118, reportedCountText: "2개의 이벤트", steps: [.stuck], peerTempo: 115,
+            targetDriftPhase: .firstSettleAfterFirstAcceptedWrite
+        )
+        fixture.peerTimecodeDrift = true
+        let outcome = TempoMapAX.setExistingTempo(
+            at: 0, to: 120, in: fixture.window, localeIdentifier: "ko-KR",
+            convergenceDeadlineOverride: 0.18, clock: fixture.clock(), runtime: fixture.runtime()
+        )
+        #expect(outcome == .unresolved(
+            failure: .deadlineExceeded(observed: 119, target: 120),
+            forward: .init(attempts: 1, acceptedWrites: 1, finalObserved: 119)
+        ))
+        #expect(fixture.currentTempo == 119)
+        #expect(fixture.unitActions == [kAXIncrementAction as String])
+    }
+
+    @Test("a rejected second slider action permits restoring just the confirmed first step")
+    func invalidSecondSliderRestoresOnlyTheFirstStep() throws {
+        let fixture = TempoListFixture(tempo: 118, steps: [.toward, .invalidSlider, .toward])
+        let result = try #require(refusal(from: TempoMapAX.setExistingTempo(
+            at: 0, to: 120, in: fixture.window, localeIdentifier: "ko-KR", clock: fixture.clock(), runtime: fixture.runtime()
+        )))
+        #expect(result.failure == .axWriteFailed)
+        #expect(result.forward == .init(attempts: 2, acceptedWrites: 1, finalObserved: 119))
+        #expect(result.rollback == .restored(writes: 1, finalObserved: 118))
+        #expect(Set(fixture.writeElementIDs).count == 3)
+        #expect(fixture.unitActions == [kAXIncrementAction as String, kAXIncrementAction as String,
+                                        kAXDecrementAction as String])
+        #expect(fixture.currentTempo == 118)
+    }
+
+    @Test("an ambiguous second action does not authorize another write")
+    func lostSecondReplyCannotAuthorizeAnInverse() throws {
+        let fixture = TempoListFixture(tempo: 118, steps: [.toward, .lostReply])
+        let outcome = TempoMapAX.setExistingTempo(
+            at: 0, to: 120, in: fixture.window, localeIdentifier: "ko-KR", clock: fixture.clock(), runtime: fixture.runtime()
+        )
+        let status = AXHelpers.AXStatusError(raw: AXError.cannotComplete.rawValue)
+        #expect(outcome == .unresolved(
+            failure: .actionUnconfirmed(.status(status)),
+            forward: .init(attempts: 2, acceptedWrites: 1, finalObserved: 120)
+        ))
+        #expect(fixture.unitActions == [kAXIncrementAction as String, kAXIncrementAction as String])
+        #expect(fixture.currentTempo == 120)
+    }
+
+    @Test("six stale row reads do not prove the accepted action had no effect")
+    func sixStaleReadsBeforeTheNewTempo() {
+        let fixture = TempoListFixture(tempo: 118, postWriteRenderDelayAXRowsReads: 6, segments: Array(0...6))
+        let result = TempoMapAX.setExistingTempo(
+            at: 0, to: 119, in: fixture.window, localeIdentifier: "ko-KR", clock: fixture.clock(), runtime: fixture.runtime()
+        )
+        #expect(result == .converged(initial: 118, observed: 119, writes: 1))
+        #expect(fixture.currentTempo == 119)
+        #expect(fixture.unitActions == [kAXIncrementAction as String])
+    }
+
+    @Test("an action whose effect stays outside the settle bound is unresolved")
+    func staleUntilDeadlineDoesNotCertifyNoEffect() throws {
+        let fixture = TempoListFixture(tempo: 118, postWriteRenderDelayAXRowsReads: 1000)
+        let outcome = TempoMapAX.setExistingTempo(
+            at: 0, to: 119, in: fixture.window, localeIdentifier: "ko-KR",
+            convergenceDeadlineOverride: 0.18, clock: fixture.clock(), runtime: fixture.runtime()
+        )
+        #expect(outcome == .unresolved(
+            failure: .deadlineExceeded(observed: 118, target: 119),
+            forward: .init(attempts: 1, acceptedWrites: 1, finalObserved: 118)
+        ))
+        #expect(fixture.currentTempo == 119)
+        #expect(fixture.unitActions == [kAXIncrementAction as String])
+    }
+
+    @Test("a change first seen after unchanged reads never authorizes an inverse")
+    func lateExternalChangeDoesNotAuthorizeRollback() async throws {
+        // 119 completes the walk at cancellation; 120 still needs a second write.
+        for target in [119.0, 120.0] {
+            let fixture = TempoListFixture(
+                tempo: 118, steps: [.stuck, .toward],
+                targetDriftPhase: .beforeSecondFreshWrite, cancelAfterAcceptedWriteCount: 1
+            )
+            let outcome = await Task {
+                TempoMapAX.setExistingTempo(
+                    at: 0, to: target, in: fixture.window, localeIdentifier: "ko-KR", clock: fixture.clock(), runtime: fixture.runtime()
+                )
+            }.value
+            #expect(outcome == .unresolved(
+                failure: .unattributedChange(previous: 118, observed: 119, target: target),
+                forward: .init(attempts: 1, acceptedWrites: 1, finalObserved: 119)
+            ))
+            #expect(fixture.unitActions == [kAXIncrementAction as String])
+            #expect(fixture.currentTempo == 119)
+        }
+    }
+
+    @Test("a change first seen after unchanged reads during rollback authorizes no further inverse")
+    func lateExternalChangeDuringRollbackStopsTheInverse() throws {
+        let fixture = TempoListFixture(
+            tempo: 122, steps: [.toward, .toward, .invalidSlider, .stuck],
+            targetDriftPhase: .rollbackSettleAfterThirdAcceptedWrite
+        )
+        let outcome = TempoMapAX.setExistingTempo(
+            at: 0, to: 118, in: fixture.window, localeIdentifier: "ko-KR", clock: fixture.clock(), runtime: fixture.runtime()
+        )
+        #expect(outcome == .refused(
+            failure: .axWriteFailed,
+            forward: .init(attempts: 3, acceptedWrites: 2, finalObserved: 120),
+            rollback: .failed(
+                failure: .unattributedChange(previous: 120, observed: 121, target: 122),
+                writes: 1,
+                finalObserved: 121
+            )
+        ))
+        let decrement = kAXDecrementAction as String
+        #expect(fixture.unitActions == [decrement, decrement, decrement, kAXIncrementAction as String])
+        #expect(fixture.currentTempo == 121)
+    }
+
     @Test("one-BPM writes converge and report the actual number of writes")
     func writeConvergesInDistanceDerivedSteps() {
         let fixture = TempoListFixture(tempo: 118, steps: [.toward, .toward])
@@ -47,7 +265,7 @@ struct TempoMapAXTests {
             to: 120,
             in: fixture.window,
             localeIdentifier: "ko-KR",
-            runtime: fixture.runtime()
+            clock: fixture.clock(), runtime: fixture.runtime()
         )
 
         #expect(outcome == .converged(initial: 118, observed: 120, writes: 2))
@@ -55,7 +273,7 @@ struct TempoMapAXTests {
         #expect(fixture.writeElementIDs.count == 2)
     }
 
-    @Test("a write that does not move refuses and names the no-move observation")
+    @Test("a write with no visible change is unresolved at the settle deadline, never a proven no-move")
     func writeThatDoesNotMoveRefuses() throws {
         let fixture = TempoListFixture(tempo: 118, steps: [.stuck])
 
@@ -64,14 +282,14 @@ struct TempoMapAXTests {
             to: 120,
             in: fixture.window,
             localeIdentifier: "ko-KR",
-            runtime: fixture.runtime()
+            clock: fixture.clock(), runtime: fixture.runtime()
         )
-        let refusedOutcome = try #require(refusal(from: outcome))
 
-        #expect(refusedOutcome.failure == .didNotMove(previous: 118, observed: 118, target: 120))
-        #expect(refusedOutcome.failure.description.contains("did not move"))
-        #expect(refusedOutcome.forward == .init(attempts: 1, acceptedWrites: 1, finalObserved: 118))
-        #expect(refusedOutcome.rollback == .notNeeded(writes: 0, finalObserved: 118))
+        #expect(outcome == .unresolved(
+            failure: .deadlineExceeded(observed: 118, target: 120),
+            forward: .init(attempts: 1, acceptedWrites: 1, finalObserved: 118)
+        ))
+        #expect(fixture.unitActions == [kAXIncrementAction as String])
     }
 
     @Test("a one-BPM move away from the target refuses without restoration")
@@ -83,7 +301,7 @@ struct TempoMapAXTests {
             to: 120,
             in: fixture.window,
             localeIdentifier: "ko-KR",
-            runtime: fixture.runtime()
+            clock: fixture.clock(), runtime: fixture.runtime()
         )
         let refusedOutcome = try #require(refusal(from: outcome))
 
@@ -108,7 +326,7 @@ struct TempoMapAXTests {
             to: 120,
             in: fixture.window,
             localeIdentifier: "ko-KR",
-            runtime: fixture.runtime()
+            clock: fixture.clock(), runtime: fixture.runtime()
         )
 
         #expect(outcome == .alreadyAtTarget(observed: 120))
@@ -129,7 +347,7 @@ struct TempoMapAXTests {
             to: 120,
             in: fixture.window,
             localeIdentifier: "ko-KR",
-            runtime: fixture.runtime()
+            clock: fixture.clock(), runtime: fixture.runtime()
         )
         let refusedOutcome = try #require(refusal(from: outcome))
 
@@ -157,7 +375,7 @@ struct TempoMapAXTests {
             to: 120,
             in: fixture.window,
             localeIdentifier: "ko-KR",
-            runtime: fixture.runtime()
+            clock: fixture.clock(), runtime: fixture.runtime()
         )
         let refusedOutcome = try #require(refusal(from: outcome))
 
@@ -189,31 +407,24 @@ struct TempoMapAXTests {
             to: 119,
             in: fixture.window,
             localeIdentifier: "ko-KR",
-            runtime: fixture.runtime()
+            clock: fixture.clock(), runtime: fixture.runtime()
         )
-        let refusedOutcome = try #require(refusal(from: outcome))
 
-        #expect(refusedOutcome.failure == .ambiguousPosition(
-            position: "1 1 1 1 ",
-            matches: 2
+        #expect(outcome == .unresolved(
+            failure: .ambiguousPosition(position: "1 1 1 1 ", matches: 2),
+            forward: .init(attempts: 1, acceptedWrites: 1, finalObserved: 119)
         ))
-        #expect(refusedOutcome.forward == .init(
-            attempts: 1,
-            acceptedWrites: 1,
-            finalObserved: 119
-        ))
-        #expect(refusedOutcome.rollback == .restored(writes: 1, finalObserved: 118))
-        #expect(fixture.currentTempo == 118)
-        #expect(fixture.writeElementIDs.count == 2)
+        #expect(fixture.currentTempo == 119)
+        #expect(fixture.unitActions == [kAXIncrementAction as String])
     }
 
     @Test("a transient duplicate at rollback entry refuses before a restore write")
     func duplicateAtRollbackEntryPreservesPrimaryFailure() throws {
         let fixture = TempoListFixture(
             tempo: 118,
-            steps: [.toward, .stuck, .toward],
+            steps: [.toward, .invalidSlider, .toward],
             duplicatePositionTempo: 130,
-            duplicateInjectionPhase: .rollbackEntryAfterSecondAcceptedWrite
+            duplicateInjectionPhase: .rollbackEntryAfterRejectedSecondStep
         )
 
         let outcome = TempoMapAX.setExistingTempo(
@@ -221,18 +432,14 @@ struct TempoMapAXTests {
             to: 121,
             in: fixture.window,
             localeIdentifier: "ko-KR",
-            runtime: fixture.runtime()
+            clock: fixture.clock(), runtime: fixture.runtime()
         )
         let refusedOutcome = try #require(refusal(from: outcome))
 
-        #expect(refusedOutcome.failure == .didNotMove(
-            previous: 119,
-            observed: 119,
-            target: 121
-        ))
+        #expect(refusedOutcome.failure == .axWriteFailed)
         #expect(refusedOutcome.forward == .init(
             attempts: 2,
-            acceptedWrites: 2,
+            acceptedWrites: 1,
             finalObserved: 119
         ))
         #expect(refusedOutcome.rollback == .failed(
@@ -259,7 +466,7 @@ struct TempoMapAXTests {
             to: 120,
             in: fixture.window,
             localeIdentifier: "ko-KR",
-            runtime: fixture.runtime()
+            clock: fixture.clock(), runtime: fixture.runtime()
         )
         let refusedOutcome = try #require(refusal(from: outcome))
         let expected = [TempoMapAX.UnrelatedEventWitness(
@@ -302,9 +509,8 @@ struct TempoMapAXTests {
             to: 119,
             in: fixture.window,
             localeIdentifier: "ko-KR",
-            runtime: fixture.runtime()
+            clock: fixture.clock(), runtime: fixture.runtime()
         )
-        let refusedOutcome = try #require(refusal(from: outcome))
         let expected = [TempoMapAX.UnrelatedEventWitness(
             index: 1,
             position: "2 1 1 1 ",
@@ -316,19 +522,9 @@ struct TempoMapAXTests {
             tempo: 137
         )]
 
-        #expect(refusedOutcome.failure == .unrelatedEventsChanged(
-            expected: expected,
-            observed: observed
-        ))
-        #expect(refusedOutcome.forward == .init(
-            attempts: 1,
-            acceptedWrites: 1,
-            finalObserved: 119
-        ))
-        #expect(refusedOutcome.rollback == .failed(
+        #expect(outcome == .unresolved(
             failure: .unrelatedEventsChanged(expected: expected, observed: observed),
-            writes: 0,
-            finalObserved: 119
+            forward: .init(attempts: 1, acceptedWrites: 1, finalObserved: 119)
         ))
         #expect(fixture.currentTempo == 119)
         #expect(fixture.writeElementIDs.count == 1)
@@ -339,9 +535,9 @@ struct TempoMapAXTests {
         let fixture = TempoListFixture(
             tempo: 118,
             reportedCountText: "2개의 이벤트",
-            steps: [.toward, .stuck, .toward],
+            steps: [.toward, .invalidSlider, .toward],
             peerTempo: 130,
-            peerDriftPhase: .rollbackEntryAfterSecondAcceptedWrite
+            peerDriftPhase: .rollbackEntryAfterRejectedSecondStep
         )
 
         let outcome = TempoMapAX.setExistingTempo(
@@ -349,7 +545,7 @@ struct TempoMapAXTests {
             to: 121,
             in: fixture.window,
             localeIdentifier: "ko-KR",
-            runtime: fixture.runtime()
+            clock: fixture.clock(), runtime: fixture.runtime()
         )
         let refusedOutcome = try #require(refusal(from: outcome))
         let expected = [TempoMapAX.UnrelatedEventWitness(
@@ -363,14 +559,10 @@ struct TempoMapAXTests {
             tempo: 137
         )]
 
-        #expect(refusedOutcome.failure == .didNotMove(
-            previous: 119,
-            observed: 119,
-            target: 121
-        ))
+        #expect(refusedOutcome.failure == .axWriteFailed)
         #expect(refusedOutcome.forward == .init(
             attempts: 2,
-            acceptedWrites: 2,
+            acceptedWrites: 1,
             finalObserved: 119
         ))
         #expect(refusedOutcome.rollback == .failed(
@@ -395,7 +587,7 @@ struct TempoMapAXTests {
             to: 120,
             in: fixture.window,
             localeIdentifier: "ko-KR",
-            runtime: fixture.runtime()
+            clock: fixture.clock(), runtime: fixture.runtime()
         )
         let refusedOutcome = try #require(refusal(from: outcome))
 
@@ -426,7 +618,7 @@ struct TempoMapAXTests {
             to: 121,
             in: fixture.window,
             localeIdentifier: "ko-KR",
-            runtime: fixture.runtime()
+            clock: fixture.clock(), runtime: fixture.runtime()
         )
         let refusedOutcome = try #require(refusal(from: outcome))
 
@@ -461,7 +653,7 @@ struct TempoMapAXTests {
             to: 120,
             in: fixture.window,
             localeIdentifier: "ko-KR",
-            runtime: fixture.runtime()
+            clock: fixture.clock(), runtime: fixture.runtime()
         )
         let refusedOutcome = try #require(refusal(from: outcome))
 
@@ -488,8 +680,8 @@ struct TempoMapAXTests {
     func selectedTempoDriftAtRollbackEntryPreservesPrimaryFailure() throws {
         let fixture = TempoListFixture(
             tempo: 118,
-            steps: [.toward, .stuck, .toward],
-            targetDriftPhase: .rollbackEntryAfterSecondAcceptedWrite
+            steps: [.toward, .invalidSlider, .toward],
+            targetDriftPhase: .rollbackEntryAfterRejectedSecondStep
         )
 
         let outcome = TempoMapAX.setExistingTempo(
@@ -497,18 +689,14 @@ struct TempoMapAXTests {
             to: 121,
             in: fixture.window,
             localeIdentifier: "ko-KR",
-            runtime: fixture.runtime()
+            clock: fixture.clock(), runtime: fixture.runtime()
         )
         let refusedOutcome = try #require(refusal(from: outcome))
 
-        #expect(refusedOutcome.failure == .didNotMove(
-            previous: 119,
-            observed: 119,
-            target: 121
-        ))
+        #expect(refusedOutcome.failure == .axWriteFailed)
         #expect(refusedOutcome.forward == .init(
             attempts: 2,
-            acceptedWrites: 2,
+            acceptedWrites: 1,
             finalObserved: 119
         ))
         #expect(refusedOutcome.rollback == .failed(
@@ -531,7 +719,7 @@ struct TempoMapAXTests {
                 to: 120,
                 in: fixture.window,
                 localeIdentifier: "ko-KR",
-                runtime: fixture.runtime()
+                clock: fixture.clock(), runtime: fixture.runtime()
             )
         }.value
         let refusedOutcome = try #require(refusal(from: outcome))
@@ -557,7 +745,7 @@ struct TempoMapAXTests {
                 to: 120,
                 in: fixture.window,
                 localeIdentifier: "ko-KR",
-                runtime: fixture.runtime()
+                clock: fixture.clock(), runtime: fixture.runtime()
             )
         }.value
         let refusedOutcome = try #require(refusal(from: outcome))
@@ -587,7 +775,7 @@ struct TempoMapAXTests {
                 to: 119,
                 in: fixture.window,
                 localeIdentifier: "ko-KR",
-                runtime: fixture.runtime()
+                clock: fixture.clock(), runtime: fixture.runtime()
             )
         }.value
         let refusedOutcome = try #require(refusal(from: outcome))
@@ -612,7 +800,7 @@ struct TempoMapAXTests {
             to: 120,
             in: fixture.window,
             localeIdentifier: "ko-KR",
-            runtime: fixture.runtime()
+            clock: fixture.clock(), runtime: fixture.runtime()
         )
         let firstWriteGroup = try #require(fixture.writeElementIDs.first)
         let lastWriteGroup = try #require(fixture.writeElementIDs.last)
@@ -667,18 +855,18 @@ struct TempoMapAXTests {
 
     @Test("a partial forward walk restores through the same fresh convergence loop")
     func failedWriteRollsBackByConverging() throws {
-        let fixture = TempoListFixture(tempo: 118, steps: [.toward, .stuck, .toward])
+        let fixture = TempoListFixture(tempo: 118, steps: [.toward, .invalidSlider, .toward])
 
         let outcome = TempoMapAX.setExistingTempo(
             at: 0,
             to: 121,
             in: fixture.window,
             localeIdentifier: "ko-KR",
-            runtime: fixture.runtime()
+            clock: fixture.clock(), runtime: fixture.runtime()
         )
         let refusedOutcome = try #require(refusal(from: outcome))
 
-        #expect(refusedOutcome.failure == .didNotMove(previous: 119, observed: 119, target: 121))
+        #expect(refusedOutcome.failure == .axWriteFailed)
         #expect(refusedOutcome.rollback == .restored(writes: 1, finalObserved: 118))
         #expect(fixture.currentTempo == 118)
         #expect(fixture.writeElementIDs.count == 3)
@@ -781,6 +969,31 @@ struct TempoMapAXTests {
         }
     }
 
+    @Test("equal event counts cannot hide a changed BPM between passes")
+    func equalCountContentDriftRefuses() {
+        let fixture = TempoListFixture(tempo: 118, targetDriftPhase: .betweenInitialPasses)
+        #expect(throws: TempoMapAX.ReadRefusal.eventContentChanged) {
+            _ = try TempoMapAX.read(in: fixture.window, localeIdentifier: "ko-KR", runtime: fixture.runtime())
+        }
+        #expect(fixture.currentTempo == 119)
+    }
+
+    @Test("a changing initial list cannot supply a baseline for a write or rollback")
+    func equalCountContentDriftPreventsWrite() throws {
+        let fixture = TempoListFixture(tempo: 118, steps: [.toward], targetDriftPhase: .betweenInitialPasses)
+        let outcome = TempoMapAX.setExistingTempo(
+            at: 0, to: 120, in: fixture.window, localeIdentifier: "ko-KR", clock: fixture.clock(), runtime: fixture.runtime()
+        )
+        let refused = try #require(refusal(from: outcome))
+        #expect(refused.failure == .readFailed(.eventContentChanged))
+        #expect(refused.forward.attempts == 0)
+        #expect(refused.forward.acceptedWrites == 0)
+        #expect(refused.forward.finalObserved == nil)
+        #expect(refused.rollback == .notNeeded(writes: 0, finalObserved: nil))
+        #expect(fixture.currentTempo == 119)
+        #expect(fixture.writeElementIDs.isEmpty)
+    }
+
     @Test("two agreeing but changing row/count witnesses refuse as unstable")
     func changingWitnessPairRefuses() {
         let fixture = TempoListFixture(
@@ -810,11 +1023,11 @@ struct TempoMapAXTests {
     func documentedTempoEndpointsAreAccepted() {
         let lower = TempoListFixture(tempo: 6)
         let lowerOutcome = TempoMapAX.setExistingTempo(
-            at: 0, to: 5, in: lower.window, localeIdentifier: "ko-KR", runtime: lower.runtime()
+            at: 0, to: 5, in: lower.window, localeIdentifier: "ko-KR", clock: lower.clock(), runtime: lower.runtime()
         )
         let upper = TempoListFixture(tempo: 998)
         let upperOutcome = TempoMapAX.setExistingTempo(
-            at: 0, to: 999, in: upper.window, localeIdentifier: "ko-KR", runtime: upper.runtime()
+            at: 0, to: 999, in: upper.window, localeIdentifier: "ko-KR", clock: upper.clock(), runtime: upper.runtime()
         )
 
         #expect(lowerOutcome == .converged(initial: 6, observed: 5, writes: 1))
@@ -830,7 +1043,7 @@ struct TempoMapAXTests {
                 to: target,
                 in: fixture.window,
                 localeIdentifier: "ko-KR",
-                runtime: fixture.runtime()
+                clock: fixture.clock(), runtime: fixture.runtime()
             )
             let refusedOutcome = try #require(refusal(from: outcome))
 
@@ -853,7 +1066,7 @@ struct TempoMapAXTests {
             in: fixture.window,
             localeIdentifier: "ko-KR",
             convergenceDeadlineOverride: 600,
-            runtime: fixture.runtime()
+            clock: fixture.clock(), runtime: fixture.runtime()
         )
         let refusedOutcome = try #require(refusal(from: outcome))
 
@@ -874,7 +1087,7 @@ struct TempoMapAXTests {
             in: fixture.window,
             localeIdentifier: "ko-KR",
             convergenceDeadlineOverride: -1,
-            runtime: fixture.runtime()
+            clock: fixture.clock(), runtime: fixture.runtime()
         )
         let refusedOutcome = try #require(refusal(from: outcome))
         var namedTheDeadline = false
@@ -893,7 +1106,7 @@ struct TempoMapAXTests {
             to: 119,
             in: fixture.window,
             localeIdentifier: "ko-KR",
-            runtime: fixture.runtime()
+            clock: fixture.clock(), runtime: fixture.runtime()
         )
         let refusedOutcome = try #require(refusal(from: outcome))
 
@@ -910,7 +1123,7 @@ struct TempoMapAXTests {
     func rollbackDeadlineUsesOverride() throws {
         let fixture = TempoListFixture(
             tempo: 118,
-            steps: [.toward, .stuck],
+            steps: [.toward, .invalidSlider],
             decreasingWriteDelay: 0.75
         )
         let outcome = TempoMapAX.setExistingTempo(
@@ -919,11 +1132,11 @@ struct TempoMapAXTests {
             in: fixture.window,
             localeIdentifier: "ko-KR",
             convergenceDeadlineOverride: 0.5,
-            runtime: fixture.runtime()
+            clock: fixture.clock(), runtime: fixture.runtime()
         )
         let refusedOutcome = try #require(refusal(from: outcome))
 
-        #expect(refusedOutcome.failure == .didNotMove(previous: 119, observed: 119, target: 121))
+        #expect(refusedOutcome.failure == .axWriteFailed)
         let rollbackReachedDeadline: Bool
         if case let .failed(failure: .deadlineExceeded(observed, target), writes: writes, finalObserved: finalObserved) = refusedOutcome.rollback {
             rollbackReachedDeadline = observed == 119 && target == 118 && writes == 1 && finalObserved == 119
@@ -943,7 +1156,7 @@ struct TempoMapAXTests {
             to: 119,
             in: fixture.window,
             localeIdentifier: "ko-KR",
-            runtime: fixture.runtime()
+            clock: fixture.clock(), runtime: fixture.runtime()
         )
 
         #expect(outcome == .converged(initial: 118, observed: 119, writes: 1))
@@ -964,7 +1177,7 @@ struct TempoMapAXTests {
             in: fixture.window,
             localeIdentifier: "ko-KR",
             convergenceDeadlineOverride: 10,
-            runtime: fixture.runtime()
+            clock: fixture.clock(), runtime: fixture.runtime()
         )
 
         #expect(outcome == .converged(initial: 118, observed: 119, writes: 1))
@@ -983,7 +1196,7 @@ struct TempoMapAXTests {
             to: 119,
             in: fixture.window,
             localeIdentifier: "ko-KR",
-            runtime: fixture.runtime()
+            clock: fixture.clock(), runtime: fixture.runtime()
         )
 
         #expect(outcome == .converged(initial: 118, observed: 119, writes: 1))
@@ -1002,19 +1215,12 @@ struct TempoMapAXTests {
             to: 119,
             in: fixture.window,
             localeIdentifier: "ko-KR",
-            runtime: fixture.runtime()
+            clock: fixture.clock(), runtime: fixture.runtime()
         )
-        let refusedOutcome = try #require(refusal(from: outcome))
 
-        #expect(refusedOutcome.failure == .deadlineExceeded(observed: 118, target: 119))
-        #expect(refusedOutcome.forward == .init(attempts: 1, acceptedWrites: 1, finalObserved: 118))
-        #expect(refusedOutcome.rollback == .failed(
-            failure: .readFailed(.axReadFailed(
-                site: "Tempo List AXRows",
-                status: AXHelpers.AXStatusError(raw: AXError.invalidUIElement.rawValue)
-            )),
-            writes: 0,
-            finalObserved: 118
+        #expect(outcome == .unresolved(
+            failure: .deadlineExceeded(observed: 118, target: 119),
+            forward: .init(attempts: 1, acceptedWrites: 1, finalObserved: 118)
         ))
         #expect(fixture.writeElementIDs.count == 1)
     }
@@ -1032,14 +1238,15 @@ struct TempoMapAXTests {
             to: 119,
             in: fixture.window,
             localeIdentifier: "ko-KR",
-            runtime: fixture.runtime()
+            clock: fixture.clock(), runtime: fixture.runtime()
         )
-        let refusedOutcome = try #require(refusal(from: outcome))
 
-        #expect(refusedOutcome.failure == .deadlineExceeded(observed: 119, target: 119))
-        #expect(refusedOutcome.forward == .init(attempts: 1, acceptedWrites: 1, finalObserved: 119))
-        #expect(refusedOutcome.rollback == .restored(writes: 1, finalObserved: 118))
-        #expect(fixture.currentTempo == 118)
+        #expect(outcome == .unresolved(
+            failure: .deadlineExceeded(observed: 119, target: 119),
+            forward: .init(attempts: 1, acceptedWrites: 1, finalObserved: 119)
+        ))
+        #expect(fixture.currentTempo == 119)
+        #expect(fixture.unitActions == [kAXIncrementAction as String])
     }
 
     @Test("a transient rebuild clears corroboration without erasing the last observation")
@@ -1055,14 +1262,15 @@ struct TempoMapAXTests {
             to: 119,
             in: fixture.window,
             localeIdentifier: "ko-KR",
-            runtime: fixture.runtime()
+            clock: fixture.clock(), runtime: fixture.runtime()
         )
-        let refusedOutcome = try #require(refusal(from: outcome))
 
-        #expect(refusedOutcome.failure == .deadlineExceeded(observed: 119, target: 119))
-        #expect(refusedOutcome.forward == .init(attempts: 1, acceptedWrites: 1, finalObserved: 119))
-        #expect(refusedOutcome.rollback == .restored(writes: 1, finalObserved: 118))
-        #expect(fixture.currentTempo == 118)
+        #expect(outcome == .unresolved(
+            failure: .deadlineExceeded(observed: 119, target: 119),
+            forward: .init(attempts: 1, acceptedWrites: 1, finalObserved: 119)
+        ))
+        #expect(fixture.currentTempo == 119)
+        #expect(fixture.unitActions == [kAXIncrementAction as String])
     }
 
     @Test("an unmeasured step that crosses the target refuses without restoration")
@@ -1074,7 +1282,7 @@ struct TempoMapAXTests {
             to: 120,
             in: fixture.window,
             localeIdentifier: "ko-KR",
-            runtime: fixture.runtime()
+            clock: fixture.clock(), runtime: fixture.runtime()
         )
         let refusedOutcome = try #require(refusal(from: outcome))
 
@@ -1098,7 +1306,7 @@ struct TempoMapAXTests {
             to: 120,
             in: fixture.window,
             localeIdentifier: "ko-KR",
-            runtime: fixture.runtime()
+            clock: fixture.clock(), runtime: fixture.runtime()
         )
         let refusedOutcome = try #require(refusal(from: outcome))
 
@@ -1115,18 +1323,18 @@ struct TempoMapAXTests {
 
     @Test("a rollback that drifts carries its write count and final observed tempo")
     func failedRollbackReportsPartialRestoreReceipt() throws {
-        let fixture = TempoListFixture(tempo: 118, steps: [.toward, .stuck, .away])
+        let fixture = TempoListFixture(tempo: 118, steps: [.toward, .invalidSlider, .away])
 
         let outcome = TempoMapAX.setExistingTempo(
             at: 0,
             to: 121,
             in: fixture.window,
             localeIdentifier: "ko-KR",
-            runtime: fixture.runtime()
+            clock: fixture.clock(), runtime: fixture.runtime()
         )
         let refusedOutcome = try #require(refusal(from: outcome))
 
-        #expect(refusedOutcome.failure == .didNotMove(previous: 119, observed: 119, target: 121))
+        #expect(refusedOutcome.failure == .axWriteFailed)
         #expect(refusedOutcome.rollback == .failed(
             failure: .movedAway(previous: 119, observed: 120, target: 118),
             writes: 1,
@@ -1154,6 +1362,8 @@ private final class TempoListFixture: @unchecked Sendable {
     enum Step {
         case toward
         case stuck
+        case invalidSlider
+        case lostReply
         case away
         case largeAway
         case crossing
@@ -1171,20 +1381,22 @@ private final class TempoListFixture: @unchecked Sendable {
         case initial
         case beforeFirstFreshWrite
         case firstSettle
-        case rollbackEntryAfterSecondAcceptedWrite
+        case rollbackEntryAfterRejectedSecondStep
     }
 
     enum PeerDriftPhase {
         case beforeFirstFreshWrite
         case firstSettle
-        case rollbackEntryAfterSecondAcceptedWrite
+        case rollbackEntryAfterRejectedSecondStep
     }
 
     enum TargetDriftPhase {
+        case betweenInitialPasses
         case beforeFirstFreshWrite
         case beforeSecondFreshWrite
         case firstSettleAfterFirstAcceptedWrite
-        case rollbackEntryAfterSecondAcceptedWrite
+        case rollbackEntryAfterRejectedSecondStep
+        case rollbackSettleAfterThirdAcceptedWrite
     }
 
     struct WitnessPair {
@@ -1203,6 +1415,14 @@ private final class TempoListFixture: @unchecked Sendable {
     private var steps: [Step]
     private var stepIndex = 0
     private var generation = 0
+    var loseAcknowledgement = false
+    var dropControlsAfterStep = false
+    var peerTimecodeDrift = false
+    private var peerTimecode: AXUIElement?
+    private(set) var groupWrites = 0
+    private let segments: [Int]
+    private var unitsSlider: AXUIElement?
+    private(set) var unitActions: [String] = []
     private var activeTempoGroup: AXUIElement?
     private var activeTempoCell: AXUIElement?
     private var activeRow: AXUIElement?
@@ -1237,6 +1457,11 @@ private final class TempoListFixture: @unchecked Sendable {
     private var targetDriftInjected = false
     private var postWriteAXRowsResultReads = 0
     private var pendingRenderAXRowsReads = 0
+    /// Virtual time for `clock()`: each AXRows read costs `virtualReadCost`, and the post-write
+    /// read numbered `virtualSlowRead.at` costs `virtualSlowRead.cost` instead.
+    private var virtualNow = Date(timeIntervalSinceReferenceDate: 0)
+    var virtualReadCost: TimeInterval = 0.01
+    var virtualSlowRead: (at: Int, cost: TimeInterval)?
     private var renderPending = false
     private(set) var currentTempo: Double
     private(set) var writeElementIDs: [Int] = []
@@ -1265,8 +1490,10 @@ private final class TempoListFixture: @unchecked Sendable {
         peerTempo: Double? = nil,
         peerDriftPhase: PeerDriftPhase? = nil,
         targetDriftPhase: TargetDriftPhase? = nil,
-        cancelAfterAcceptedWriteCount: Int? = nil
+        cancelAfterAcceptedWriteCount: Int? = nil,
+        segments: [Int] = Array(0...6)
     ) {
+        self.segments = segments
         self.currentTempo = tempo
         self.steps = steps
         self.axRowsReadFailures = axRowsReadFailures
@@ -1325,16 +1552,41 @@ private final class TempoListFixture: @unchecked Sendable {
         renderCurrentRow()
     }
 
+    /// Time counted in AX reads and poll sleeps, independent of the host's speed.
+    func clock() -> TempoMapAX.Clock {
+        TempoMapAX.Clock(
+            now: { [self] in virtualNow },
+            sleep: { [self] micros in virtualNow += TimeInterval(micros) / 1_000_000 }
+        )
+    }
+
     func runtime() -> AXLogicProElements.Runtime {
         builder.makeLogicRuntime(
             appElement: app,
             attributeValueHandler: { [self] element, attribute in
+                if peerTimecodeDrift, let peerTimecode, CFEqual(element, peerTimecode),
+                   attribute == kAXDescriptionAttribute as String,
+                   postWriteAXRowsReads == 4 {
+                    // The second pair disagrees and exhausts the forward deadline.
+                    // A later rollback read would be stable at the external value.
+                    virtualNow += 0.24
+                    return .some("01:00:02:01.00" as NSString)
+                }
                 if attribute == "AXRows", CFEqual(element, table) {
                     if !writeElementIDs.isEmpty {
                         postWriteAXRowsReads += 1
+                        if let slow = virtualSlowRead, slow.at == postWriteAXRowsReads {
+                            virtualNow += slow.cost
+                        } else {
+                            virtualNow += virtualReadCost
+                        }
+                    } else {
+                        virtualNow += virtualReadCost
+                    }
+                    if !writeElementIDs.isEmpty {
                         if postWriteAXRowsReads == postWriteAXRowsReadDelayAt,
                            postWriteAXRowsReadDelay > 0 {
-                            Thread.sleep(forTimeInterval: postWriteAXRowsReadDelay)
+                            virtualNow += postWriteAXRowsReadDelay
                         }
                     }
                     advancePendingRenderIfNeeded()
@@ -1398,7 +1650,7 @@ private final class TempoListFixture: @unchecked Sendable {
                     postWriteAXRowsResultReads += 1
                     if postWriteAXRowsResultReads == postWriteAXRowsReadFailureAt {
                         if postWriteAXRowsReadFailureDelay > 0 {
-                            Thread.sleep(forTimeInterval: postWriteAXRowsReadFailureDelay)
+                            virtualNow += postWriteAXRowsReadFailureDelay
                         }
                         return .failure(
                             AXHelpers.AXStatusError(raw: AXError.invalidUIElement.rawValue)
@@ -1424,31 +1676,35 @@ private final class TempoListFixture: @unchecked Sendable {
                 }
                 return nil
             },
-            setAttributeHandler: { [self] element, attribute, value in
-                guard attribute == (kAXValueAttribute as String),
-                      let activeTempoGroup,
-                      CFEqual(element, activeTempoGroup),
-                      let requested = value as? NSNumber else {
-                    return false
-                }
+            setAttributeHandler: { [self] _, _, _ in
+                groupWrites += 1
+                return false
+            },
+            performActionHandler: nil,
+            performActionResultHandler: { [self] element, action in
+                unitActions.append(action)
+                guard let unitsSlider, CFEqual(element, unitsSlider),
+                      action == kAXIncrementAction as String || action == kAXDecrementAction as String
+                else { return .failure(.init(raw: AXError.invalidUIElement.rawValue)) }
                 writeElementIDs.append(builder.elementID(element))
-                if rejectWrites { return false }
-                let decreasingWrite = requested.doubleValue < currentTempo
+                if rejectWrites { return .failure(.init(raw: AXError.actionUnsupported.rawValue)) }
+                let decreasingWrite = action == kAXDecrementAction as String
                 let step = stepIndex < steps.count ? steps[stepIndex] : .toward
                 stepIndex += 1
                 switch step {
-                case .toward:
-                    currentTempo += requested.doubleValue > currentTempo ? 1 : -1
+                case .invalidSlider:
+                    renderCurrentRow()
+                    return .failure(.init(raw: AXError.invalidUIElement.rawValue))
+                case .toward, .lostReply:
+                    currentTempo += !decreasingWrite ? 1 : -1
                 case .stuck:
                     break
                 case .away:
-                    currentTempo += requested.doubleValue > currentTempo ? -1 : 1
+                    currentTempo += !decreasingWrite ? -1 : 1
                 case .largeAway:
-                    currentTempo += requested.doubleValue > currentTempo ? -2 : 2
+                    currentTempo += !decreasingWrite ? -2 : 2
                 case .crossing:
-                    currentTempo = requested.doubleValue > currentTempo
-                        ? requested.doubleValue + 1
-                        : requested.doubleValue - 1
+                    currentTempo += decreasingWrite ? -3 : 3
                 }
                 acceptedWriteCount += 1
                 if acceptedWriteCount == cancelAfterAcceptedWriteCount {
@@ -1457,11 +1713,11 @@ private final class TempoListFixture: @unchecked Sendable {
                 inventoryPassesSinceLastAcceptedWrite = 0
                 scheduleCurrentRowRender()
                 if decreasingWrite, decreasingWriteDelay > 0 {
-                    Thread.sleep(forTimeInterval: decreasingWriteDelay)
+                    virtualNow += decreasingWriteDelay
                 }
-                return true
-            },
-            performActionHandler: nil
+                if loseAcknowledgement || step == .lostReply { return .failure(.init(raw: AXError.cannotComplete.rawValue)) }
+                return .success(())
+            }
         )
     }
 
@@ -1490,6 +1746,15 @@ private final class TempoListFixture: @unchecked Sendable {
         builder.setAttribute(tempoGroup, kAXDescriptionAttribute as String, String(format: "%.4f", currentTempo))
         builder.setAttribute(smpteGroup, kAXDescriptionAttribute as String, "01:00:00:00.00")
         builder.setChildren(positionCell, [positionGroup])
+        let available = dropControlsAfterStep && acceptedWriteCount > 0 ? [] : segments
+        let controls = available.enumerated().map { offset, segment in
+            let slider = builder.element(901_000 + generation * 10 + offset)
+            builder.setRole(slider, kAXSliderRole as String)
+            builder.setAttribute(slider, kAXDescriptionAttribute as String, "Segment \(segment)")
+            return slider
+        }
+        unitsSlider = controls.indices.contains(3) ? controls[3] : nil
+        builder.setChildren(tempoGroup, controls)
         builder.setChildren(tempoCell, [tempoGroup])
         builder.setChildren(smpteCell, [smpteGroup])
         builder.setChildren(row, [positionCell, tempoCell, smpteCell])
@@ -1562,6 +1827,7 @@ private final class TempoListFixture: @unchecked Sendable {
                 kAXDescriptionAttribute as String,
                 String(format: "%.4f", peerTempo)
             )
+            peerTimecode = peerSMPTEGroup
             builder.setAttribute(
                 peerSMPTEGroup,
                 kAXDescriptionAttribute as String,
@@ -1601,9 +1867,8 @@ private final class TempoListFixture: @unchecked Sendable {
         case .firstSettle:
             shouldInject = acceptedWriteCount == 1
                 && inventoryPassesSinceLastAcceptedWrite == 0
-        case .rollbackEntryAfterSecondAcceptedWrite:
-            shouldInject = acceptedWriteCount == 2
-                && inventoryPassesSinceLastAcceptedWrite >= 4
+        case .rollbackEntryAfterRejectedSecondStep:
+            shouldInject = writeElementIDs.count == 2 && acceptedWriteCount == 1
         }
         guard shouldInject else { return }
 
@@ -1623,9 +1888,8 @@ private final class TempoListFixture: @unchecked Sendable {
         case .firstSettle:
             shouldDrift = acceptedWriteCount == 1
                 && inventoryPassesSinceLastAcceptedWrite == 0
-        case .rollbackEntryAfterSecondAcceptedWrite:
-            shouldDrift = acceptedWriteCount == 2
-                && inventoryPassesSinceLastAcceptedWrite >= 4
+        case .rollbackEntryAfterRejectedSecondStep:
+            shouldDrift = writeElementIDs.count == 2 && acceptedWriteCount == 1
         }
         guard shouldDrift else { return }
 
@@ -1639,6 +1903,8 @@ private final class TempoListFixture: @unchecked Sendable {
 
         let shouldDrift: Bool
         switch targetDriftPhase {
+        case .betweenInitialPasses:
+            shouldDrift = acceptedWriteCount == 0 && inventoryPassesObserved == 1
         case .beforeFirstFreshWrite:
             shouldDrift = acceptedWriteCount == 0 && inventoryPassesObserved >= 2
         case .beforeSecondFreshWrite:
@@ -1647,8 +1913,10 @@ private final class TempoListFixture: @unchecked Sendable {
         case .firstSettleAfterFirstAcceptedWrite:
             shouldDrift = acceptedWriteCount == 1
                 && inventoryPassesSinceLastAcceptedWrite == 0
-        case .rollbackEntryAfterSecondAcceptedWrite:
-            shouldDrift = acceptedWriteCount == 2
+        case .rollbackEntryAfterRejectedSecondStep:
+            shouldDrift = writeElementIDs.count == 2 && acceptedWriteCount == 1
+        case .rollbackSettleAfterThirdAcceptedWrite:
+            shouldDrift = acceptedWriteCount == 3
                 && inventoryPassesSinceLastAcceptedWrite >= 4
         }
         guard shouldDrift else { return }
@@ -1701,5 +1969,114 @@ private final class TempoListFixture: @unchecked Sendable {
         }
         renderPending = false
         renderCurrentRow()
+    }
+}
+
+extension TempoMapAXTests {
+    /// Logic's measured unit slider steps were visible in the first read pair (docs/observations/
+    /// 2026-12-12-tempo-list-control-readback.json); no late render after corroborated unchanged
+    /// reads was ever measured. Such a render reads exactly like a stuck action followed by an
+    /// external one-BPM edit, so an intermediate step that appears late must stop the walk.
+    @Test(
+        "a render that arrives before the old value is corroborated twice keeps the walk going",
+        arguments: [1, 2, 3], [(118.0, 121.0), (60.0, 58.0)]
+    )
+    func earlyRenderConverges(delay: Int, walk: (start: Double, target: Double)) {
+        let fixture = TempoListFixture(tempo: walk.start, postWriteRenderDelayAXRowsReads: delay)
+        let outcome = TempoMapAX.setExistingTempo(
+            at: 0, to: walk.target, in: fixture.window, localeIdentifier: "ko-KR", clock: fixture.clock(), runtime: fixture.runtime()
+        )
+        let writes = Int(abs(walk.target - walk.start))
+        #expect(outcome == .converged(initial: walk.start, observed: walk.target, writes: writes))
+        #expect(fixture.unitActions.count == writes)
+    }
+
+    @Test(
+        "a late intermediate render reads like a stuck write plus an external edit, so the walk stops without an inverse",
+        arguments: [4, 5, 6, 7, 8], [(118.0, 121.0), (60.0, 58.0)]
+    )
+    func lateIntermediateRenderStopsWithoutInverse(delay: Int, walk: (start: Double, target: Double)) {
+        let fixture = TempoListFixture(tempo: walk.start, postWriteRenderDelayAXRowsReads: delay)
+        let outcome = TempoMapAX.setExistingTempo(
+            at: 0, to: walk.target, in: fixture.window, localeIdentifier: "ko-KR", clock: fixture.clock(), runtime: fixture.runtime()
+        )
+        let step: Double = walk.target > walk.start ? 1 : -1
+        #expect(outcome == .unresolved(
+            failure: .unattributedChange(previous: walk.start, observed: walk.start + step, target: walk.target),
+            forward: .init(attempts: 1, acceptedWrites: 1, finalObserved: walk.start + step)
+        ))
+        #expect(fixture.unitActions.count == 1)
+        #expect(fixture.currentTempo == walk.start + step)
+    }
+
+    @Test("a late render that completes the walk converges", arguments: 1...8, [(118.0, 119.0), (60.0, 59.0)])
+    func lateFinalRenderConverges(delay: Int, walk: (start: Double, target: Double)) {
+        let fixture = TempoListFixture(tempo: walk.start, postWriteRenderDelayAXRowsReads: delay)
+        let outcome = TempoMapAX.setExistingTempo(
+            at: 0, to: walk.target, in: fixture.window, localeIdentifier: "ko-KR", clock: fixture.clock(), runtime: fixture.runtime()
+        )
+        #expect(outcome == .converged(initial: walk.start, observed: walk.target, writes: 1))
+        #expect(fixture.unitActions.count == 1)
+    }
+
+    @Test("a late external one-BPM change is never taken as the write and never inverted",
+          arguments: [(60.0, 61.0), (60.0, 62.0), (200.0, 199.0)])
+    func lateExternalChangeIsNotOurs(walk: (start: Double, target: Double)) {
+        let fixture = TempoListFixture(
+            tempo: walk.start, steps: [.stuck, .toward, .toward], targetDriftPhase: .beforeSecondFreshWrite
+        )
+        let outcome = TempoMapAX.setExistingTempo(
+            at: 0, to: walk.target, in: fixture.window, localeIdentifier: "ko-KR", clock: fixture.clock(), runtime: fixture.runtime()
+        )
+        #expect(fixture.unitActions.count == 1)
+        #expect(fixture.currentTempo == walk.start + 1)
+        if case .converged = outcome { #expect(walk.target == walk.start + 1) }
+        if case .refused = outcome { Issue.record("no inverse may follow an external change: \(outcome)") }
+    }
+
+    @Test("an external edit landing with a late render stops the walk without an inverse",
+          arguments: [4, 6, 8], [(118.0, 121.0), (60.0, 63.0)])
+    func externalEditWithLateRenderStops(delay: Int, walk: (start: Double, target: Double)) {
+        let fixture = TempoListFixture(
+            tempo: walk.start, postWriteRenderDelayAXRowsReads: delay, targetDriftPhase: .beforeSecondFreshWrite
+        )
+        let outcome = TempoMapAX.setExistingTempo(
+            at: 0, to: walk.target, in: fixture.window, localeIdentifier: "ko-KR", clock: fixture.clock(), runtime: fixture.runtime()
+        )
+        guard case .unresolved = outcome else {
+            Issue.record("expected unresolved, got \(outcome)")
+            return
+        }
+        #expect(fixture.unitActions.count == 1)
+        #expect(fixture.currentTempo == walk.start + 2)
+    }
+
+    @Test("a corroborating read that starts before the deadline converges even if it ends after it")
+    func corroborationStartedBeforeDeadlineConverges() {
+        let fixture = TempoListFixture(tempo: 118)
+        // Post-write read 4 is the second pass of the corroborating read; it outlasts the bound.
+        fixture.virtualSlowRead = (at: 4, cost: 1.0)
+        let outcome = TempoMapAX.setExistingTempo(
+            at: 0, to: 119, in: fixture.window, localeIdentifier: "ko-KR",
+            convergenceDeadlineOverride: 0.5, clock: fixture.clock(), runtime: fixture.runtime()
+        )
+        #expect(outcome == .converged(initial: 118, observed: 119, writes: 1))
+        #expect(fixture.unitActions.count == 1)
+    }
+
+    @Test("a render that never arrives within the counted deadline is unresolved, not reported as reached")
+    func countedDeadlineExpires() {
+        let fixture = TempoListFixture(tempo: 60, postWriteRenderDelayAXRowsReads: 1000)
+        let outcome = TempoMapAX.setExistingTempo(
+            at: 0, to: 59, in: fixture.window, localeIdentifier: "ko-KR",
+            clock: fixture.clock(), runtime: fixture.runtime()
+        )
+        let failure = TempoMapAX.WriteFailure.deadlineExceeded(observed: 60, target: 59)
+        #expect(outcome == .unresolved(
+            failure: failure,
+            forward: .init(attempts: 1, acceptedWrites: 1, finalObserved: 60)
+        ))
+        #expect(failure.description.contains("before 59.0 was confirmed"))
+        #expect(fixture.unitActions.count == 1)
     }
 }
