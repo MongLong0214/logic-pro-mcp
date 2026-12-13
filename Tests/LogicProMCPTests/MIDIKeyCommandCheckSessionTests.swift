@@ -204,8 +204,9 @@ import Testing
         #expect(fixture.probe.closePresses == 0)
     }
 
-    @Test func onlyBounceAcceptsTheDialogEllipsisOnTheExactLocalizedRow() {
-        let fixture = fixture(uiLocale: "ko-KR", echoQuery: true, rowSuffix: "…")
+    @Test(arguments: [("ko-KR", "…"), ("en-US", "…"), ("de-DE", "\u{00A0}…")])
+    func onlyBounceAcceptsTheDialogEllipsisOnTheExactLocalizedRow(locale: String, suffix: String) {
+        let fixture = fixture(uiLocale: locale, echoQuery: true, rowSuffix: suffix)
         let entries = MIDIKeyCommandBindingCatalog.checkEntries
         let outcome = MIDIKeyCommandCheckSession.inspect(entries: entries, runtime: fixture.runtime)
         #expect(outcome == .inspected(entries.map {

@@ -151,7 +151,11 @@ enum MIDIKeyCommandCheckSession {
                   typed == query else { return fail("search_readback") }
 
             // The Bounce dialog row includes an ellipsis omitted from the search resource.
-            let names: Set<String> = entry.operation == "edit.bounce_in_place" ? [query, query + "…"] : [query]
+            var names: Set<String> = [query]
+            if entry.operation == "edit.bounce_in_place" {
+                let suffix = locale == "de-DE" ? "\u{00A0}…" : "…"
+                names.insert(query + suffix)
+            }
             let labels = MIDIKeyCommandSurfaceResolver.Labels(
                 commandNames: names,
                 controlSurfaceColumnTitles: Set(AXLocalePolicy.keyCommandsControlSurfaceColumnTitle.labels)
