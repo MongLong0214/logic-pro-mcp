@@ -2051,9 +2051,9 @@ extension Issue965HeldSelectionAssociationTests {
                 guard profile.hasPrefix("later_"), f.renewedOutputCancels == 1,
                       CFEqual(element, peerInput), attribute == kAXDescriptionAttribute as String else { return }
                 f.routingClassifierHelpReads += 1
-                // Two cleanup reads and eight first-population reads precede
-                // this first deciding read of the corroborating population.
-                guard f.routingClassifierHelpReads == 11 else { return }
+                // Seven earlier owned reads precede this first deciding read of the
+                // corroborating population (#1606: Mixer discovery no longer reads strip contents).
+                guard f.routingClassifierHelpReads == 8 else { return }
                 f.routingLateScopeInjected = true
                 switch profile {
                 case "later_input":

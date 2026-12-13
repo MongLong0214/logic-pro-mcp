@@ -3,6 +3,28 @@ import Foundation
 
 /// Issuance-time, process-local custody. Never encoded or reconstructed from a name/index.
 enum AXTrackBinding {
+    /// Positive structural contradictions (a bound header observed as a stack
+    /// header, or absent from its rail) seen during one operation. They are facts
+    /// about the carrier at observation time, so a refusal must still retire the
+    /// references they contradict; a later flat read cannot revive them.
+    final class StructuralContradictions: @unchecked Sendable {
+        private let lock = NSLock()
+        private var carriers: [(window: AXUIElement, header: AXUIElement, document: String)] = []
+        func record(window: AXUIElement, header: AXUIElement, document: String) {
+            lock.withLock { carriers.append((window, header, document)) }
+        }
+        func contradicts(_ binding: Binding) -> Bool {
+            lock.withLock {
+                carriers.contains {
+                    CFEqual($0.window, binding.window) && CFEqual($0.header, binding.header)
+                        && $0.document.utf8.elementsEqual(binding.document.utf8)
+                }
+            }
+        }
+        var isEmpty: Bool { lock.withLock { carriers.isEmpty } }
+    }
+    @TaskLocal static var contradictions: StructuralContradictions?
+
     /// Only the owned temporary disclosure can create this non-Codable scope.
     /// Restoration or an observed loss ends it irreversibly, including recycled AX handles.
     final class Exposure: @unchecked Sendable {
@@ -230,6 +252,49 @@ enum AXTrackBinding {
                   // ownership and passive-focus checks; other paths retain it here.
                   scopeClosesInsideObservation || currentWindowAndDocumentMatch(),
                   ExactTrackNameAdapter.operationPermitted() else { exposure?.end(); return nil }
+            let matches = headers.indices.filter { CFEqual(headers[$0], header) }
+            return matches.count == 1 ? matches[0] : nil
+        }
+
+        /// Current indexes for many bindings from one validated rail per
+        /// window/document scope: one discovery opens it, each binding's own
+        /// header shape and the shared population are checked against it, and a
+        /// second discovery must return the same rail unchanged. Never one
+        /// whole-window traversal per binding.
+        static func currentIndices(of bindings: [Binding]) -> [Int?] {
+            var result = [Int?](repeating: nil, count: bindings.count)
+            var pending = Array(bindings.indices)
+            while let lead = pending.first {
+                let scope = bindings[lead]
+                let group = pending.filter {
+                    CFEqual(bindings[$0].window, scope.window)
+                        && bindings[$0].document.utf8.elementsEqual(scope.document.utf8)
+                }
+                pending.removeAll { group.contains($0) }
+                guard ExactTrackNameAdapter.operationPermitted(), scope.currentWindowAndDocumentMatch(),
+                      case .read(let headers) = AXLogicProElements.allTrackHeadersVerifiedRead(
+                        in: scope.window, runtime: scope.runtime) else {
+                    for index in group { bindings[index].exposure?.end() }
+                    continue
+                }
+                var found: [(Int, Int)] = []
+                for index in group {
+                    if let current = bindings[index].index(inValidatedRail: headers) { found.append((index, current)) }
+                }
+                guard case .read(let closing) = AXLogicProElements.allTrackHeadersVerifiedRead(
+                        in: scope.window, runtime: scope.runtime),
+                      closing.count == headers.count, zip(closing, headers).allSatisfy({ CFEqual($0, $1) }),
+                      scope.currentWindowAndDocumentMatch() else { continue }
+                for (index, current) in found { result[index] = current }
+            }
+            return result
+        }
+
+        private func index(inValidatedRail headers: [AXUIElement]) -> Int? {
+            guard ExactTrackNameAdapter.operationPermitted(), shape.isCurrent, exposure?.isCurrent ?? true,
+                  projectPath != nil, shape.observePopulation(headers),
+                  shape.observe(AXValueExtractors.extractTrackStackState(from: header, runtime: runtime.ax).isStackHeader)
+            else { exposure?.end(); return nil }
             let matches = headers.indices.filter { CFEqual(headers[$0], header) }
             return matches.count == 1 ? matches[0] : nil
         }
@@ -547,25 +612,30 @@ extension AXLogicProElements {
         }
     }
 
+    /// A selection change must still be safe on the actual rail and header about to be written.
+    typealias SelectionWriteGuard = (_ rail: AXUIElement, _ header: AXUIElement) -> Bool
+
     static func selectTrackOutcome(
         at index: Int,
         runtime: Runtime = .production,
         heldHeader: AXUIElement? = nil,
         permittingWrite: (() -> Bool)? = nil,
-        willWrite: (() -> Void)? = nil
+        willWrite: (() -> Void)? = nil,
+        validateSelection: SelectionWriteGuard? = nil
     ) -> TrackSelectionOutcome {
         guard let header = findTrackHeader(at: index, runtime: runtime),
               heldHeader.map({ CFEqual($0, header) }) ?? true else { return .failed }
-        func permitted() -> Bool {
-            guard permittingWrite?() ?? true else { return false }
-            guard let heldHeader else { return true }
-            // A permission that decides a write reads the rail as discovery finds it now.
-            guard TrackRailSession.fresh({ findTrackHeader(at: index, runtime: runtime) })
-                .map({ CFEqual($0, heldHeader) }) ?? false else {
-                return false
+        func permitted(on rail: AXUIElement? = nil) -> Bool {
+            if let heldHeader {
+                guard permittingWrite?() ?? true,
+                      TrackRailSession.fresh({ findTrackHeader(at: index, runtime: runtime) })
+                        .map({ CFEqual($0, heldHeader) }) ?? false else { return false }
             }
-            // The last AX lookup can revoke custody; permission must follow it.
-            return permittingWrite?() ?? true
+            guard permittingWrite?() ?? true else { return false }
+            guard let validateSelection else { return true }
+            guard let current = rail ?? TrackRailSession.fresh({ getTrackHeaders(runtime: runtime) })
+            else { return false }
+            return validateSelection(current, header)
         }
 
         // Step 1 (v3.0.9 primary path) — AXSelectedChildren on parent group.
@@ -589,7 +659,7 @@ extension AXLogicProElements {
                     return permitted() ? .selected : .failed
                 }
                 switch selectViaMixerStrip(header: header, index: index, runtime: runtime,
-                                           permitted: permitted, willWrite: willWrite) {
+                                           permitted: { permitted() }, willWrite: willWrite) {
                 case .selected: return .selected
                 case .custodyLost: return .failed
                 case .unsettled:
@@ -607,11 +677,11 @@ extension AXLogicProElements {
                 }
             }
             let arr = [header] as CFArray
-            guard permitted() else { return .failed }
             // The rail the write goes to is the one discovery finds now, and it holds the retained
             // header: a write to a rail that was retired in the meantime would land nowhere.
             guard let railNow = TrackRailSession.fresh({ getTrackHeaders(runtime: runtime) }),
-                  isElement(header, within: railNow, runtime: runtime) else { return .failed }
+                  isElement(header, within: railNow, runtime: runtime),
+                  permitted(on: railNow) else { return .failed }
             willWrite?()
             if AXHelpers.setAttribute(railNow, kAXSelectedChildrenAttribute, arr, runtime: runtime.ax) {
                 // Measured on Logic 13.0 (7801): this setter returns success and the selection does
@@ -630,7 +700,7 @@ extension AXLogicProElements {
                 // The rail write was acknowledged without effect. The main Mixer's own
                 // AXSelectedChildren is the one setter measured to move the selection.
                 switch selectViaMixerStrip(header: header, index: index, runtime: runtime,
-                                           permitted: permitted, willWrite: willWrite) {
+                                           permitted: { permitted() }, willWrite: willWrite) {
                 case .selected:
                     // The rail write was acknowledged, the selection did not move through the
                     // whole poll, and the Mixer write then moved it.
@@ -1058,7 +1128,8 @@ extension AXLogicProElements {
     static func allTrackHeadersVerifiedRead(
         in window: AXUIElement,
         runtime: Runtime = .production,
-        observingExposure: AXTrackBinding.Exposure? = nil
+        observingExposure: AXTrackBinding.Exposure? = nil,
+        requiringUniqueRail: Bool = false
     ) -> VerifiedTrackHeaderRead {
         guard !projectPickerPreventsTrackRead(window, runtime: runtime) else {
             return .unavailable
@@ -1066,6 +1137,10 @@ extension AXLogicProElements {
         switch verifiedTrackHeaderCandidates(in: window, maxDepth: 32, runtime: runtime.ax,
                                              observingExposure: observingExposure) {
         case .complete(let candidates):
+            if requiringUniqueRail,
+               candidates.lists.count + candidates.scrollAreas.count + candidates.groups.count != 1 {
+                return .unavailable
+            }
             switch readTrackHeaderCandidates(candidates, runtime: runtime.ax) {
             case .read(let headers):
                 return .read(headers)

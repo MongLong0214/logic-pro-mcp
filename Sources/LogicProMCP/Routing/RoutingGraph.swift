@@ -231,6 +231,14 @@ struct RoutingGraph: Codable, Equatable, Sendable {
         case coverage
     }
 
+    // Paths follow node IDs. Splitting a referenced receiver's input and
+    // output across two IDs can conceal a return to the proposed source.
+    fileprivate var supportsPathChecks: Bool {
+        guard complete, isConsistent else { return false }
+        let references = nodes.compactMap(\.targetRef)
+        return Set(references).count == references.count
+    }
+
     var isConsistent: Bool {
         // Completeness is the coverage's to claim, and an edge is published only from a domain
         // that was read.
@@ -315,7 +323,7 @@ enum RoutingPathState: String, Sendable {
 /// bypass and level never delete an observed send connection. Callers bind the graph to their
 /// capture before using this shared #291 predicate. No scanner or planner policy lives here.
 func routingPath(from sourceRef: TargetReference, to sinkNodeID: String, in graph: RoutingGraph) -> RoutingPathState {
-    guard graph.complete, graph.isConsistent else { return .unverified }
+    guard graph.supportsPathChecks else { return .unverified }
     let sources = graph.nodes.filter { $0.targetRef == sourceRef }
     let sinks = graph.nodes.filter { $0.id == sinkNodeID }
     guard sources.count == 1, let source = sources.first,
@@ -344,7 +352,7 @@ func routingPath(from sourceRef: TargetReference, to sinkNodeID: String, in grap
 /// evidence only, not audio safety or permission to repair an intentional existing path.
 /// The caller owns capture binding and execution-time observation; absent evidence stays unknown.
 func routingIntroducesCycle(before: RoutingGraph, after: RoutingGraph) -> Bool? {
-    guard before.complete, after.complete, before.isConsistent, after.isConsistent,
+    guard before.supportsPathChecks, after.supportsPathChecks,
           before.projectReference == after.projectReference,
           before.projectEpoch == after.projectEpoch, before.snapshotId == after.snapshotId else { return nil }
     let previous = Dictionary(grouping: before.edges, by: \.source)
@@ -361,7 +369,7 @@ func routingIntroducesCycle(before: RoutingGraph, after: RoutingGraph) -> Bool? 
 /// execution safety remain the caller's responsibility, as with routingIntroducesCycle.
 func routingConnectionIntroducesCycle(from source: String, to destination: String,
                                       in graph: RoutingGraph) -> Bool? {
-    guard graph.complete, graph.isConsistent,
+    guard graph.supportsPathChecks,
           graph.nodes.filter({ $0.id == source }).count == 1,
           graph.nodes.filter({ $0.id == destination }).count == 1 else { return nil }
     let adjacency = Dictionary(grouping: graph.edges, by: \.source)

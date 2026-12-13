@@ -75,21 +75,55 @@ actor FailingStartChannel: Channel {
     }
 }
 
+/// Async gate: the blocked side suspends instead of parking a cooperative-pool
+/// thread, and the test side waits for the event itself rather than a deadline,
+/// so a saturated pool under parallel tests cannot make either side miss.
 private final class BlockingStopProbe: @unchecked Sendable {
-    private let entered = DispatchSemaphore(value: 0)
-    private let release = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private var entered = false
+    private var released = false
+    private var enteredWaiters: [CheckedContinuation<Void, Never>] = []
+    private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
 
-    func waitUntilStopCalled(timeout: DispatchTimeInterval = .seconds(1)) -> Bool {
-        entered.wait(timeout: .now() + timeout) == .success
+    var wasStopCalled: Bool {
+        lock.withLock { entered }
+    }
+
+    func waitUntilStopCalled() async {
+        await withCheckedContinuation { continuation in
+            let resumeNow = lock.withLock { () -> Bool in
+                if entered { return true }
+                enteredWaiters.append(continuation)
+                return false
+            }
+            if resumeNow { continuation.resume() }
+        }
     }
 
     func unblock() {
-        release.signal()
+        let waiters = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+            released = true
+            defer { releaseWaiters.removeAll() }
+            return releaseWaiters
+        }
+        waiters.forEach { $0.resume() }
     }
 
-    func blockUntilReleased() {
-        entered.signal()
-        release.wait()
+    func blockUntilReleased() async {
+        let waiters = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+            entered = true
+            defer { enteredWaiters.removeAll() }
+            return enteredWaiters
+        }
+        waiters.forEach { $0.resume() }
+        await withCheckedContinuation { continuation in
+            let resumeNow = lock.withLock { () -> Bool in
+                if released { return true }
+                releaseWaiters.append(continuation)
+                return false
+            }
+            if resumeNow { continuation.resume() }
+        }
     }
 }
 
@@ -105,7 +139,7 @@ private actor BlockingStopChannel: Channel {
     func start() async throws {}
 
     func stop() async {
-        probe.blockUntilReleased()
+        await probe.blockUntilReleased()
     }
 
     func execute(operation: String, params: [String : String]) async -> ChannelResult {
@@ -153,7 +187,7 @@ private actor BlockingKeyCmdTransport: KeyCmdTransportProtocol {
     func send(_ bytes: [UInt8]) async throws {
         if blockPoint == .firstSend, sentBytes.isEmpty {
             blockPoint = .none
-            probe.blockUntilReleased()
+            await probe.blockUntilReleased()
         }
         sentBytes.append(bytes)
     }
@@ -161,7 +195,7 @@ private actor BlockingKeyCmdTransport: KeyCmdTransportProtocol {
     func readiness() async -> KeyCmdTransportReadiness {
         if blockPoint == .readiness {
             blockPoint = .none
-            probe.blockUntilReleased()
+            await probe.blockUntilReleased()
         }
         return KeyCmdTransportReadiness(available: true, detail: "blocking transport ready")
     }
@@ -192,7 +226,7 @@ private actor BlockingOperationReadyChannel: OperationReadinessProviding {
     }
 
     func isReady(operation: String) async -> Bool {
-        probe.blockUntilReleased()
+        await probe.blockUntilReleased()
         return true
     }
 
@@ -413,7 +447,7 @@ private func waitUntil(
     let route = Task {
         await router.route(operation: "transport.toggle_metronome")
     }
-    #expect(probe.waitUntilStopCalled())
+    await probe.waitUntilStopCalled()
     await keyCommands.stop()
     probe.unblock()
 
@@ -448,7 +482,7 @@ private func waitUntil(
     let route = Task {
         await router.route(operation: "transport.toggle_metronome")
     }
-    #expect(probe.waitUntilStopCalled())
+    await probe.waitUntilStopCalled()
     await router.register(replacement)
     probe.unblock()
 
@@ -478,14 +512,16 @@ private func waitUntil(
     let route = Task {
         await router.route(operation: "transport.toggle_metronome")
     }
-    #expect(probe.waitUntilStopCalled())
+    await probe.waitUntilStopCalled()
     let stop = Task {
         await keyCommands.stop()
         await stopCompletion.markCompleted()
     }
-    #expect(try await waitUntil {
-        !(await keyCommands.isReady(operation: "transport.toggle_metronome"))
-    })
+    // stop() flips readiness before it suspends on the in-flight drain; wait for
+    // that state change itself, not a wall-clock deadline.
+    while await keyCommands.isReady(operation: "transport.toggle_metronome") {
+        await Task.yield()
+    }
     #expect(!(await stopCompletion.isCompleted()))
 
     probe.unblock()
@@ -1057,7 +1093,7 @@ private func verifiedReadbackMismatchEnvelope() -> String {
     }
 
     #expect(try await waitUntil { await completion.isCompleted() })
-    #expect(!(probe.waitUntilStopCalled(timeout: .milliseconds(10))))
+    #expect(!probe.wasStopCalled)
 
     probe.unblock()
     await stopTask.value

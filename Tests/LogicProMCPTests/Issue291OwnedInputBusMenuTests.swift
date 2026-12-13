@@ -406,7 +406,9 @@ struct Issue291OwnedInputBusMenuTests {
         f.onChildrenResultRead = { node in
             if state == "final_document", probe.freshPlayReads >= 5, CFEqual(node, f.strips[0]) {
                 probe.postFreshStripReads += 1
-                if probe.postFreshStripReads == 8 {
+                // #1606: the third strip census after the fresh stopped-transport proof. Mixer
+                // discovery no longer reads strip children, so only the owned checks count here.
+                if probe.postFreshStripReads == 3 {
                     probe.finalDriftInjected = true
                     f.b.setAttribute(f.window, kAXDocumentAttribute as String, "file:///foreign.logicx")
                 }
