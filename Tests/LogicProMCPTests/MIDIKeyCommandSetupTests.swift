@@ -586,7 +586,11 @@ func midiSetupApplyDoesNotPublishRoutingAuthority(conflict: Bool) async throws {
     #expect(body["mode"] as? String == "apply")
     #expect(body["bound_operations"] as? [String] == [])
     let attempted = try #require(body["configuration_write_attempted"] as? Bool)
-    #expect(attempted != conflict)
+    if conflict {
+        #expect(!attempted)
+    } else {
+        #expect(attempted)
+    }
     let field = conflict ? "conflicting_operations" : "source_unverified_operations"
     #expect(body[field] as? [String] == ["transport.toggle_metronome"])
 }
