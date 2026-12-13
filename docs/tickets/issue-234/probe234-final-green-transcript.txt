@@ -135,7 +135,7 @@ track: 3
 
 ===== AC-4.3: project.save WITH auto-opened Gain editor (SUCCESS expected) =====
 {
- "document_path": "/Users/isaac/Music/Logic/Untitled 54.logicx",
+ "document_path": "/Users/user/Music/Logic/Untitled 54.logicx",
  "method": "applescript",
  "observed_mtime": "2026-07-04T21:48:47Z",
  "operation": "project.save",
