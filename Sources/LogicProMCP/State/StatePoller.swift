@@ -16,12 +16,17 @@ actor StatePoller {
         static let unchanged = RefreshReceipt(changedSections: [])
     }
 
-    /// An explicit refresh can arrive while the background cycle is suspended inside the AX
-    /// channel. The actor is free to accept that request, but the synchronous AX reader needs a
-    /// thread-safe signal it can ask at its existing owned stop boundaries.
+    /// A refresh or a foreground write can arrive after the tick has started. The synchronous
+    /// AX reader checks both at its existing stop boundaries. Once interrupted, the scan must
+    /// stay interrupted even if the write releases its claim before the final check.
     private final class BackgroundCycleYieldSignal: @unchecked Sendable {
         private let lock = NSLock()
+        private let mutationInFlight: @Sendable () -> Bool
         private var requested = false
+
+        init(mutationInFlight: @escaping @Sendable () -> Bool) {
+            self.mutationInFlight = mutationInFlight
+        }
 
         func request() {
             lock.lock()
@@ -30,8 +35,10 @@ actor StatePoller {
         }
 
         var isRequested: Bool {
+            let mutating = mutationInFlight()
             lock.lock()
             defer { lock.unlock() }
+            if mutating { requested = true }
             return requested
         }
     }
@@ -482,7 +489,7 @@ actor StatePoller {
         cycleInProgress = true
         let mine: RefreshReceipt
         if yieldingToTextEditing {
-            let signal = BackgroundCycleYieldSignal()
+            let signal = BackgroundCycleYieldSignal(mutationInFlight: runtime.mutationInFlight)
             activeBackgroundCycleYieldSignal = signal
             mine = await Self.$backgroundCycleYieldSignal.withValue(signal) {
                 await pollOnce(
@@ -865,9 +872,9 @@ actor StatePoller {
     }
 
     private static func backgroundReadYields(
-        to focus: AccessibilityChannel.LogicKeyboardFocus
+        to focus: @autoclosure () -> AccessibilityChannel.LogicKeyboardFocus
     ) -> Bool {
-        backgroundCycleYieldSignal?.isRequested == true || backgroundTickYields(to: focus)
+        backgroundCycleYieldSignal?.isRequested == true || backgroundTickYields(to: focus())
     }
 
     /// #1565: the poller's AX work is labelled as its own, so a client read that waits for
