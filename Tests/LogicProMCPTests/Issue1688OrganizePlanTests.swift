@@ -372,7 +372,8 @@ struct Issue1688OrganizePlanTests {
         #expect(f.selections.isEmpty, "no rail selection write")
         #expect(f.mixerSelectionWrites.isEmpty, "no Mixer selection write")
         let selected = f.headers.map { f.builder.attributeValue($0, kAXSelectedAttribute as String) as? Bool }
-        #expect(selected.first == true && selected.dropFirst().allSatisfy { $0 == false })
+        let originalSelectionKept = selected == [true] + Array(repeating: false, count: f.headers.count - 1)
+        #expect(originalSelectionKept)
         let finalFocus = try #require(f.builder.attributeValue(f.app, kAXFocusedUIElementAttribute as String))
         let unchanged = CFEqual(finalFocus as AnyObject, container)
         #expect(unchanged, "focus untouched")
