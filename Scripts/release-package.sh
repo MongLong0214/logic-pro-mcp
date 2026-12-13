@@ -64,7 +64,7 @@ if codesign --verify --all-architectures -R="$project_requirement" "$binary_file
     echo "::error::no architectures to verify"
     exit 1
   fi
-  for arch in "${slices[@]}"; do
+  for arch in ${slices[@]+"${slices[@]}"}; do
     if ! actual=$(codesign -d --architecture "$arch" -r- "$binary_file" 2>&1 | grep '^designated') ||
        [ "$actual" != "designated => $project_requirement" ]; then
       echo "::error::unexpected designated requirement for $arch"
