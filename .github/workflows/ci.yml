@@ -131,6 +131,7 @@ jobs:
             Scripts/test_locale_rules.py
             Scripts/test_locale_campaign_script.py
             Scripts/test_observation_size.py
+            Scripts/observations/test_midi_receiver.py
             Scripts/test_lfs_checkout.py
             Scripts/test_logic_build_drift_agent.py
             Scripts/test_locale_nav.py
