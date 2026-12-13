@@ -221,6 +221,20 @@ An issued `mixer_strip_ref` (`mix_`) identifies an observed physical Mixer strip
 
 For `set_volume`, `set_pan` and `set_output_verified`, a physical `mix_` reference uses controls in that same strip and rechecks its observed document/window/Mixer membership before actuation. The same physical strip may move within a completely readable Mixer enumeration; replacement, removal or changed project/topology is not identity continuity. Do not combine a physical reference with a track/index selector. `trk_` and explicit legacy selectors retain their existing separate behavior; old track-shaped `mix_` bindings without a physical observation are not write authority. Native AX has no atomic compare-and-act guarantee, and an uncertain after-read must not be treated as verified success.
 
+#### Insert an effect on a send receiver
+
+1. Use `set_send_output_verified` to route an occupied send to the desired bus. For a fresh send, first create the Stereo Output send as described above and refresh the source reference. For an occupied send, supply its checked destination as `expected_current`, set `replace_existing` to true and request the bus destination. Set `allow_create_aux` to true only when a new receiver is needed. Continue only on verified State A.
+2. Use the returned `created_aux.strip_index` for a new receiver. For an existing receiver, confirm the intended strip with `get_input_bus_verified` and use its current physical Mixer ordinal. Refresh after topology changes.
+3. Call `insert_plugin` with the receiver ordinal as `track` and the bus number (1–256) as `expected_input_bus`. For example, if physical strip 4 receives Bus 1, use the following arguments.
+
+   ```json
+   {"command":"insert_plugin","track":4,"expected_input_bus":1,"plugin_name":"ChromaVerb","confirmed":true}
+   ```
+
+   The optional guard checks for a single receiver among the visible Mixer strips. An unreadable peer input prevents confirmation. Channel type and hidden strips remain outside this check. An unverified result after selection requires fresh inspection before any further action. On State A, check `observed_input_bus`, `observed_plugin_name`, `slot` and `preexisting_slots_unchanged`.
+
+4. Refresh the source reference and call `get_send_destination_verified` for the same send ordinal. Confirm that `current_destination` still names the requested bus. Use `set_send_level_verified` with the current level as `expected_current` and the desired `level_db`. Each operation has its own receipt. Removing an insert does not undo the send or delete its Aux.
+
 ### `logic_plugins`
 
 This is the stock-plugin inventory, parameter-read and verified apply-back surface.

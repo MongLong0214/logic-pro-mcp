@@ -64,7 +64,7 @@ extension AccessibilityChannel {
     static func defaultInsertPlugin(
         params: [String: String],
         runtime: AXLogicProElements.Runtime = .production,
-        selectPlugin: (PluginInsertSpec, AXUIElement, String?, AXHelpers.Runtime) async -> MenuSelectionOutcome = selectLivePluginFromOpenMenu,
+        selectPlugin: ((PluginInsertSpec, AXUIElement, String?, AXHelpers.Runtime) async -> MenuSelectionOutcome)? = nil,
         rollback: () -> Bool = undoLastLogicAction,
         readbackTimeoutMs: Int = 2_000,
         beforePress: () -> Void = {}
@@ -74,6 +74,13 @@ extension AccessibilityChannel {
             return .error(HonestContract.encodeStateC(
                 error: .invalidParams,
                 hint: "insert_plugin requires explicit 'track' (Int >= 0)"
+            ))
+        }
+        let expectedBus = params["expected_input_bus"].flatMap(Int.init)
+        if params["expected_input_bus"] != nil, !(1...256).contains(expectedBus ?? 0) {
+            return .error(HonestContract.encodeStateC(
+                error: .invalidParams, hint: "expected_input_bus must be a bus number from 1 to 256",
+                extras: ["write_attempted": false]
             ))
         }
         // Optional: without one the plug-in goes into the first empty Audio FX slot.
@@ -259,13 +266,31 @@ extension AccessibilityChannel {
                   census.unreadableChildren == 0, census.strips.indices.contains(track) else { return nil }
             return census.strips
         }
+        // A send can create a strip between inventory and insertion. Prove the
+        // bus on the retained receiver, not just its ordinal or display name.
+        func receiverIsCurrent() -> Bool {
+            guard let expectedBus else { return true }
+            guard let current = currentStrips(), CFEqual(current[track], strip) else { return false }
+            for (index, peer) in current.enumerated() where index != track {
+                let input = AXLogicProElements.inputSlotReading(in: peer, runtime: runtime.ax)
+                if input == .unreadable || busNumber(feeding: input) == expectedBus { return false }
+            }
+            guard busNumber(feeding: AXLogicProElements.inputSlotReading(in: strip, runtime: runtime.ax)) == expectedBus,
+                  let final = currentStrips(), final.count == current.count else { return false }
+            return zip(current, final).allSatisfy { CFEqual($0, $1) }
+        }
         func stableOrdinal() -> [AXUIElement]? {
             guard stripNames[track] != nil, let current = currentStrips(),
                   current.map({ AXHelpers.getDescription($0, runtime: runtime.ax) }) == stripNames else { return nil }
             return current
         }
+        var lostReceiver = false
         func readChain() -> [InsertSlotSnapshot]? {
-            guard let current = currentStrips(),
+            guard !lostReceiver, receiverIsCurrent() else {
+                lostReceiver = true
+                return nil
+            }
+            guard let current = currentStrips(), expectedBus == nil || CFEqual(current[track], strip),
                   let rows = verifiedInsertSlots(in: current[track], runtime: runtime.ax),
                   !rows.contains(where: { $0.readStatus == .unclassified }), ownsMixer() else { return nil }
             return rows.map(InsertSlotSnapshot.init)
@@ -287,6 +312,13 @@ extension AccessibilityChannel {
                   AXLogicProElements.elementFrame(stub.element, runtime: runtime.ax) == appendFrame else { return nil }
             return stub
         }
+        if let expectedBus, !receiverIsCurrent() {
+            return .error(HonestContract.encodeStateC(
+                error: .routingDependencyUnknown,
+                hint: "The selected strip is not the only confirmed receiver of the requested input bus.",
+                extras: ["track": track, "expected_input_bus": expectedBus, "write_attempted": false]
+            ))
+        }
         guard let fresh = currentSlot(), fresh.isEmpty, CFEqual(fresh.element, targetSlot.element),
               ownsMixer(), pluginOperationIsCurrent() else {
             var details: [String: Any] = ["track": track, "slot": slotIndex, "write_attempted": false]
@@ -304,7 +336,25 @@ extension AccessibilityChannel {
                 extras: ["track": track, "slot": slotIndex, "write_attempted": false]
             ))
         }
-        let selection = await selectPlugin(spec, app, configuration, runtime.ax)
+        func maySelect() -> Bool {
+            guard expectedBus != nil else { return true }
+            guard !lostReceiver, receiverIsCurrent(), let slot = currentSlot(),
+                  slot.isEmpty, CFEqual(slot.element, targetSlot.element) else {
+                lostReceiver = true
+                return false
+            }
+            return pluginOperationIsCurrent()
+        }
+        let selection: MenuSelectionOutcome
+        if !maySelect() {
+            selection = .noPathWalked([])
+        } else if let selectPlugin {
+            selection = await selectPlugin(spec, app, configuration, runtime.ax)
+        } else {
+            selection = await selectLivePluginFromOpenMenu(
+                spec: spec, app: app, configuration: configuration, runtime: runtime.ax,
+                beforeSelection: maySelect)
+        }
         guard selection.succeeded else {
             // #1016 — the slot press opened a menu, and this refusal leaves it on screen unless it
             // is closed here. A blind Escape said nothing about whether it worked, and an open Logic
@@ -331,6 +381,14 @@ extension AccessibilityChannel {
                     + "Logic popup-menu state after this refusal; the operation terminated because an "
                     + "open menu can block Logic's AppleEvent handler."
             }
+            if lostReceiver, let expectedBus {
+                refusalExtras["expected_input_bus"] = expectedBus
+                refusalExtras["menu_failure"] = "receiver_unverified"
+                return .error(HonestContract.encodeStateC(
+                    error: .routingDependencyUnknown,
+                    hint: "The receiver or empty slot changed while its plug-in menu was open.",
+                    extras: refusalExtras))
+            }
             return .error(HonestContract.encodeStateC(
                 error: .axWriteFailed,
                 hint: menuSelectionHint(selection, spec: spec),
@@ -342,7 +400,7 @@ extension AccessibilityChannel {
         let deadline = Date().addingTimeInterval(Double(readbackTimeoutMs) / 1000)
         var afterSnapshot = readChain()
         while afterSnapshot.flatMap({ $0.indices.contains(slotIndex) ? $0[slotIndex].name : nil }) == nil,
-              Date() < deadline, ownsMixer(), pluginOperationIsCurrent() {
+              !lostReceiver, Date() < deadline, ownsMixer(), pluginOperationIsCurrent() {
             try? await Task.sleep(for: .milliseconds(100))
             afterSnapshot = readChain()
         }
@@ -368,6 +426,16 @@ extension AccessibilityChannel {
         case .mounted, .unchanged, .wrongPluginAtTarget: extras["preexisting_slots_unchanged"] = true
         case .unexpectedChange: extras["preexisting_slots_unchanged"] = false
         case .unreadable: extras["preexisting_slots_unchanged"] = NSNull()
+        }
+        func unverifiedReceiver() -> ChannelResult {
+            extras.removeValue(forKey: "inverse")
+            extras["rollback_attempted"] = false
+            extras["rollback_not_attempted_reason"] = "receiver_unverified"
+            return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras))
+        }
+        if let expectedBus {
+            extras["expected_input_bus"] = expectedBus
+            guard !lostReceiver, receiverIsCurrent() else { return unverifiedReceiver() }
         }
         if let observed, spec.matches(observed), outcome == .mounted {
             // Only now is the requested plug-in confirmed at the requested slot of the retained
@@ -411,6 +479,10 @@ extension AccessibilityChannel {
             } else {
                 extras["post_insert_editor_cleanup_observed"] = false
                 extras["post_insert_editor_cleanup_reason"] = "target_not_stable"
+            }
+            if let expectedBus {
+                guard !lostReceiver, receiverIsCurrent() else { return unverifiedReceiver() }
+                extras["observed_input_bus"] = expectedBus
             }
             return .success(HonestContract.encodeStateA(extras: extras))
         }
@@ -642,7 +714,8 @@ extension AccessibilityChannel {
         spec: PluginInsertSpec,
         app: AXUIElement,
         configuration: String?,
-        runtime: AXHelpers.Runtime
+        runtime: AXHelpers.Runtime,
+        beforeSelection: () -> Bool
     ) async -> MenuSelectionOutcome {
         guard let rootMenu = findAudioPluginRootMenu(in: app, runtime: runtime) else {
             return .rootMenuNotFound
@@ -650,7 +723,7 @@ extension AccessibilityChannel {
         var attempts: [MenuPathOutcome] = []
         for path in spec.menuPaths {
             let outcome = await pressMenuPath(
-                path, rootMenu: rootMenu, configuration: configuration, runtime: runtime
+                path, rootMenu: rootMenu, configuration: configuration, runtime: runtime, beforeSelection: beforeSelection
             )
             attempts.append(outcome)
             if case .pressed = outcome { return .selected(outcome) }
@@ -717,7 +790,8 @@ extension AccessibilityChannel {
         _ path: [String],
         rootMenu: AXUIElement,
         configuration: String?,
-        runtime: AXHelpers.Runtime
+        runtime: AXHelpers.Runtime,
+        beforeSelection: () -> Bool
     ) async -> MenuPathOutcome {
         guard !path.isEmpty else { return .segmentMissing("") }
         var menu = rootMenu
@@ -728,7 +802,7 @@ extension AccessibilityChannel {
             if AXHelpers.getChildren(item, runtime: runtime).first(where: {
                 (AXHelpers.getRole($0, runtime: runtime) ?? "") == (kAXMenuRole as String)
             }) == nil {
-                guard pluginOperationIsCurrent() else { return .pressRefused(leaf: segment) }
+                guard beforeSelection(), pluginOperationIsCurrent() else { return .pressRefused(leaf: segment) }
                 _ = AXHelpers.performAction(item, kAXPressAction, runtime: runtime)
                 try? await Task.sleep(for: .milliseconds(200))
             }
@@ -747,7 +821,7 @@ extension AccessibilityChannel {
               let leaf = menuItem(named: wanted, in: menu, runtime: runtime) else {
             return .leafMissing(wanted: preferred, offered: offered)
         }
-        return pluginOperationIsCurrent() && AXHelpers.performAction(leaf, kAXPressAction, runtime: runtime)
+        return beforeSelection() && pluginOperationIsCurrent() && AXHelpers.performAction(leaf, kAXPressAction, runtime: runtime)
             ? .pressed(leaf: wanted)
             : .pressRefused(leaf: wanted)
     }

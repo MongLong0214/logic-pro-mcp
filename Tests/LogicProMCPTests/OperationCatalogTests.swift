@@ -128,7 +128,7 @@ struct OperationCatalogTests {
         .mixerInsertPlugin: [
             // #871 `configuration` (and its alias) name the CHANNEL CONFIGURATION, used only when
             // the strip offers several and none is the spec's preference.
-            "channel_configuration", "configuration",
+            "channel_configuration", "configuration", "expected_input_bus",
             "confirmed", "insert", "name", "plugin", "plugin_name", "slot", "track_index",
         ],
         .navigateGotoBar: ["bar"],
@@ -330,6 +330,24 @@ struct OperationCatalogTests {
             return nil
         }
         return params
+    }
+
+    @Test(arguments: [0, 1, 256, 257])
+    func issue1618ReceiverParameter(_ bus: Int) async throws {
+        let router = ChannelRouter()
+        let probe = CatalogSelectorProbeChannel(id: .accessibility)
+        await router.register(probe)
+        _ = await MixerDispatcher.handle(command: "insert_plugin", params: [
+            "track": .int(4), "plugin_name": .string("ChromaVerb"), "confirmed": .bool(true),
+            "expected_input_bus": .int(bus),
+        ], router: router, cache: StateCache())
+        let calls = await probe.invocations()
+        if (1...256).contains(bus) {
+            #expect(calls.count == 1)
+            #expect(calls.first?.params["expected_input_bus"] == String(bus))
+        } else {
+            #expect(calls.isEmpty)
+        }
     }
 
     private func routedSelectorInvocations(
