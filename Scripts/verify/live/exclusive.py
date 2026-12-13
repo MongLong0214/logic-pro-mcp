@@ -25,6 +25,7 @@ import contextlib
 import fcntl
 import json
 import os
+from pathlib import Path
 import re
 import socket
 import time
@@ -318,8 +319,93 @@ def competing_now(own_pids=()):
     return obs.readable(competing(rows, own_pids), rows_seen=len(rows))
 
 
+def _parent_argv():
+    """Read only the direct parent's counted argument vector. Never log its contents."""
+    import ctypes
+    import sys
+    if sys.platform != "darwin":
+        return None
+    # Darwin KERN_PROCARGS2 starts with argc, executable and padding.
+    # Stop after argc strings. The data after them is not an argument.
+    pid = os.getppid()
+    mib = (ctypes.c_int * 3)(1, 49, pid)
+    capacity = os.sysconf("SC_ARG_MAX")
+    if not 0 < capacity <= 8 * 1024 * 1024:
+        return None
+    buffer = ctypes.create_string_buffer(capacity)
+    size = ctypes.c_size_t(capacity)
+    try:
+        libc = ctypes.CDLL(None)
+        if libc.sysctl(mib, 3, buffer, ctypes.byref(size), None, 0) or size.value <= 4:
+            return None
+        argc = ctypes.c_int.from_buffer(buffer).value
+        if not 1 <= argc <= 4096:
+            return None
+        pos = ctypes.sizeof(ctypes.c_int)
+        data = memoryview(buffer).cast("B")
+        while pos < size.value and data[pos]:
+            pos += 1
+        while pos < size.value and not data[pos]:
+            pos += 1
+        args = []
+        for _ in range(argc):
+            start = pos
+            while pos < size.value and data[pos]:
+                pos += 1
+            if pos >= size.value:
+                return None
+            args.append(os.fsdecode(bytes(data[start:pos])))
+            pos += 1
+        return args if os.getppid() == pid else None
+    finally:
+        ctypes.memset(buffer, 0, capacity)
+
+
+def _isolated_parent(rivals, selector):
+    if len(rivals) != 1:
+        return False
+    parent = rivals[0]
+    if parent["pid"] != os.getppid() or parent["kind"] != "test bundle":
+        return False
+    argv = _parent_argv()
+    if not argv or len(argv) != 11 or os.getppid() != parent["pid"]:
+        return False
+    # Match the entire counted vector from release-qualify.sh. Configuration
+    # files can append filters, and even an unfamiliar switch may select tests.
+    runner = Path(parent["comm"])
+    if not runner.is_absolute() or runner.name != "swiftpm-testing-helper":
+        return False
+    root = Path(__file__).resolve().parents[3] / ".build"
+    name = "LogicProMCPPackageTests"
+    binary = str((root / "debug" / (name + ".xctest") / "Contents/MacOS" / name).resolve())
+    directory = Path(argv[7]).parent.name
+    if not re.fullmatch(r"release\.[A-Za-z0-9]{6}", directory):
+        return False
+    output = str(root / "live-tests" / directory / "results.xml")
+    return argv == [
+        str(runner), "--test-bundle-path", binary, "--no-parallel", "--filter", selector,
+        "--xunit-output", output, binary, "--testing-library", "swift-testing",
+    ]
+
+
+def still_exclusive(record, *, parent_test_filter=None):
+    """Recheck the original claim and competitor set before continuing live work."""
+    taken = record["lock"]
+    found = read_lock(taken["path"])
+    if not taken.get("acquired") or found.get("holder") != taken["holder"]:
+        return False
+    rivals = competing_now()
+    if not rivals["readable"]:
+        return False
+    if parent_test_filter is None:
+        return not rivals["value"]
+    return (record.get("parent_test_pid") == os.getppid()
+            and _isolated_parent(rivals["value"], parent_test_filter))
+
+
 @contextlib.contextmanager
-def claim(purpose, timeout_s, record, interval_s=5.0, path=None, break_stale=True):
+def claim(purpose, timeout_s, record, interval_s=5.0, path=None, break_stale=True,
+          *, parent_test_filter=None):
     """Hold the live lane for the body of a `with`; always release.
 
     `record` is a dict the caller keeps: `lock`, `competing` and `release` are written into it, so
@@ -347,7 +433,15 @@ def claim(purpose, timeout_s, record, interval_s=5.0, path=None, break_stale=Tru
             record["refused"] = "the process table could not be read"
             yield False
             return
-        if rivals["value"]:
+        if parent_test_filter is not None:
+            # A single-test Swift parent can await its own live driver. It
+            # cannot authorize any other process, including a second bundle.
+            if not _isolated_parent(rivals["value"], parent_test_filter):
+                record["refused"] = "missing isolated parent test"
+                yield False
+                return
+            record["parent_test_pid"] = rivals["value"][0]["pid"]
+        if len(rivals["value"]) > int(parent_test_filter is not None):
             record["refused"] = "a LogicProMCP server or test bundle is running"
             yield False
             return
