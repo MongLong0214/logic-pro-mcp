@@ -322,6 +322,25 @@ struct Issue966ApprovedRoutingDiffTests {
         #expect(!executable)
     }
 
+    @Test(arguments: [false, true])
+    func outputPrefixDistinguishesMissingReturnFromPlannedRemoval(_ remove: Bool) throws {
+        var candidates = nodes()
+        var assignments = edges()
+        if remove {
+            assignments.append(edge(.inputAssignment, "previous_opaque", "source_opaque"))
+        } else {
+            candidates.removeAll { $0.id == "receiver_one" }
+            candidates.append(RoutingNode(id: "receiver_one", kind: .aux, displayName: "Same",
+                busNumber: nil, targetRef: nil, outputClassification: .bus))
+        }
+        let body = try plan(graph(nodes: candidates, edges: assignments), noOutput: remove)
+        let delta = try proposal(body)
+        #expect(delta["status"]?.stringValue == "proposed")
+        let reasons = try #require(body["reasons"]?.arrayValue)
+        #expect(reasons.contains(.string("routing_prefix_cycle_unverified")) == !remove)
+        #expect(body["steps"] == body["preview"])
+    }
+
     @Test func deliberateDisconnectionWithoutProtectionDoesNotInventMusicalIntent() throws {
         let body = try plan(protectedGraph(), noOutput: true, policyExtras: ["sends": .array([.object([
             "target": .string("approved"), "physical_slot": .int(5), "remove": .bool(true)])])])

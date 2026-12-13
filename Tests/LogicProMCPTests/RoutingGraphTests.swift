@@ -161,6 +161,42 @@ struct RoutingGraphTests {
         #expect(routingPath(from: sourceRef, to: aux.id, in: recorded) == .unverified)
     }
 
+    @Test(arguments: ["missing", "wrong_kind", "feedback", "safe", "no_output"])
+    func busReturnRequiresItsOwnOutputEdge(_ route: String) throws {
+        let receiver = RoutingNode(id: "receiver", kind: .aux, displayName: "Return",
+            busNumber: nil, targetRef: nil, outputClassification: route == "no_output" ? .noOutput : .bus)
+        let output = RoutingNode(id: "output", kind: .output, displayName: "Output", busNumber: nil, targetRef: nil)
+        let nodes = [trackNode, busNode(1), busNode(2), busNode(3), receiver, output]
+        var edges = [
+            assignment(.inputAssignment, source: "bus-1", destination: receiver.id),
+            assignment(.inputAssignment, source: "bus-2", destination: trackNode.id),
+        ]
+        if route == "feedback" || route == "safe" || route == "wrong_kind" {
+            let destination = route == "wrong_kind" ? output.id : (route == "feedback" ? "bus-2" : "bus-3")
+            edges.append(assignment(.mainOutput, source: receiver.id, destination: destination))
+        }
+        let before = graph(nodes: nodes, edges: edges)
+        let after = graph(nodes: nodes, edges: edges + [
+            assignment(.mainOutput, source: trackNode.id, destination: "bus-1"),
+        ])
+        let decision = evaluate(request(), against: before)
+        let path = routingPath(from: sourceRef, to: "bus-2", in: after)
+        let cycle = routingIntroducesCycle(before: before, after: after)
+        #expect(!decision.writeAttempted)
+        if route == "missing" || route == "wrong_kind" {
+            #expect(!decision.allowed)
+            #expect(path == .unverified)
+            #expect(cycle == nil)
+            #expect(routingConnectionIntroducesCycle(from: trackNode.id, to: "bus-1", in: before) == nil)
+        } else {
+            let feedback = route == "feedback"
+            #expect(decision.allowed == !feedback)
+            #expect(path == (feedback ? .connected : .disconnected))
+            let detected = try #require(cycle as Bool?)
+            if feedback { #expect(detected) } else { #expect(!detected) }
+        }
+    }
+
     @Test(arguments: [false, true], [false, true])
     func intermediateReturnIdentityMustBeUnambiguous(sharedReference: Bool, reverse: Bool) throws {
         let receiver = TargetReference(rawValue: "mix_receiver")

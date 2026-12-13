@@ -236,7 +236,16 @@ struct RoutingGraph: Codable, Equatable, Sendable {
     fileprivate var supportsPathChecks: Bool {
         guard complete, isConsistent else { return false }
         let references = nodes.compactMap(\.targetRef)
-        return Set(references).count == references.count
+        guard Set(references).count == references.count else { return false }
+
+        // A bus-fed receiver that reports a Bus output is not a terminal.
+        // Without its exact outgoing arc, traversal could miss a feedback path.
+        let receivers = Set(edges.filter { $0.kind == .inputAssignment }.map(\.destination))
+        let buses = Set(nodes.filter { $0.kind == .bus }.map(\.id))
+        let routed = Set(edges.filter { $0.kind == .mainOutput && buses.contains($0.destination) }.map(\.source))
+        return nodes.allSatisfy {
+            $0.outputClassification != .bus || !receivers.contains($0.id) || routed.contains($0.id)
+        }
     }
 
     var isConsistent: Bool {
