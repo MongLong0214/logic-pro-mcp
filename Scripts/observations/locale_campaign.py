@@ -83,6 +83,26 @@ STEP_ORDER = ("precheck", "clean", "lock", "switch", "census", "navigate", "prun
 COMMIT_PATHS = ("docs", "Scripts/logic_ui_labels.py", "Sources/LogicProMCP/Accessibility")
 GAPS = tuple(k for k in CURRENCY_CLASSES if k not in ("current", "derived", "retired"))
 
+# Only exact, fixed diagnostics from label-census.py may enter the public RESULT.
+# Other output can contain local paths, project titles or captured UI text.
+CENSUS_REFUSALS = {
+    f"REFUSED: census failed (2) -- is Logic Pro running? {message}": message
+    for message in (
+        "Cannot read the accessibility children",
+        "Cannot establish the menu inventory",
+        "Cannot establish the menu bar inventory",
+        "A menu role changed during the census",
+        "A new surface appeared inside the project",
+        "Expected only the fixture window without a sheet",
+        "Cannot inspect the open project",
+        "Expected the configured fixture document",
+        "Exactly one running Logic Pro is required",
+        "The running Logic Pro must be the installed app",
+        "Cannot bind this launch of Logic Pro to its version and build",
+        "Logic Pro changed during the census",
+    )
+}
+
 
 def valid_cells(cells):
     return (isinstance(cells, dict) and set(cells) == {*GAPS, "current", "derived", "retired", "not_measured_on_current"}
@@ -248,7 +268,12 @@ class Campaign:
         if text:
             self.out(text.rstrip())
         if code not in ok:
-            raise Refusal(name, f"`{name}` exited {code}")
+            reason = f"`{name}` exited {code}"
+            if name == "census" and code == 2:
+                detail = CENSUS_REFUSALS.get(text.strip())
+                if detail:
+                    reason += f" ({detail})"
+            raise Refusal(name, reason)
         return text
 
     # -- steps ------------------------------------------------------------------------------------
