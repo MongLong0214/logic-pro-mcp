@@ -5661,6 +5661,64 @@ func testMixerVolumeCrossesToTheNearestDetent(
                         nudges: nudges, reversing: reversing)
 }
 
+@Test(arguments: [101.0, 95.0, 128.0, 68.0], [false, true])
+func testIssue1606FirstNudgeDropoutStillResolvesTravel(_ start: Double, _ delayed: Bool) async throws {
+    let builder = FakeAXRuntimeBuilder()
+    let app = builder.element(1_606_710), window = builder.element(1_606_711)
+    builder.setAttribute(app, kAXMainWindowAttribute as String, window)
+    let controls = attachTrackHeaderRail(
+        builder, window: window, siblings: [], baseID: 1_606_720,
+        volume: (value: start, min: 0, max: 233),
+        pan: (value: 64, min: 0, max: 127)
+    )
+    // Lose the whole read window. A delayed host also replays the starting
+    // position twice before reporting the actual result of that action.
+    let missing: [Double?] = [nil, nil, nil, nil]
+    let samples = FirstNudgeReadback(missing + (delayed ? [start, start] : []), firstNudgeMoves: true)
+    let runtime = nudgeResponsiveLogicRuntime(builder, app: app, valueWrites: .ignored, transient: samples)
+    let channel = makeAXBackedAccessibilityChannel(builder: builder, app: app, logicRuntime: runtime)
+    let result = await channel.execute(
+        operation: "mixer.set_volume", params: ["index": "0", "value": "0.5"]
+    )
+    let receipt = decodeAccessibilityJSON(result.message)
+    let near = abs(start - 98) < 5
+    let expected = near ? start : 98
+    #expect(headerRaw(builder, controls.volume) == expected)
+    #expect(headerRaw(builder, controls.pan) == 64)
+    #expect(receipt["state"] as? String == "A")
+    #expect(receipt["observed_raw"] as? Double == expected)
+    let exact = try #require(receipt["reached_exact"] as? Bool)
+    #expect(exact != near)
+    #expect(samples.fineWrites.count == (near ? 1 : 0))
+    expectVolumeActions(builder, slider: controls.volume, increasing: start < 98,
+                        nudges: near ? 1 : 3, reversing: near)
+}
+
+@Test(arguments: [
+    [91.0, nil], [111.0, 111.0], [nil, nil, nil, nil], Array(repeating: 101.0 as Double?, count: 14),
+])
+func testIssue1606NoNewWriteWhenTheLostNudgeRemainsUnconfirmed(_ late: [Double?]) async throws {
+    let builder = FakeAXRuntimeBuilder()
+    let app = builder.element(1_606_810), window = builder.element(1_606_811)
+    builder.setAttribute(app, kAXMainWindowAttribute as String, window)
+    let controls = attachTrackHeaderRail(
+        builder, window: window, siblings: [], baseID: 1_606_820,
+        volume: (value: 101, min: 0, max: 233),
+        pan: (value: 64, min: 0, max: 127)
+    )
+    let samples = FirstNudgeReadback([nil, nil, nil, nil] + late, firstNudgeMoves: true)
+    let runtime = nudgeResponsiveLogicRuntime(builder, app: app, transient: samples)
+    let channel = makeAXBackedAccessibilityChannel(builder: builder, app: app, logicRuntime: runtime)
+    let result = await channel.execute(
+        operation: "mixer.set_volume", params: ["index": "0", "value": "0.5"]
+    )
+    let receipt = decodeAccessibilityJSON(result.message)
+    expectVolumeActions(builder, slider: controls.volume, increasing: false, nudges: 1)
+    #expect(samples.fineWrites.count == 0)
+    #expect(headerRaw(builder, controls.volume) == 91)
+    #expect(receipt["state"] as? String == "B")
+}
+
 // The first decrement is ignored. A transient 102 can persist across the
 // first fine write or even outlast the entire initial polling interval.
 private let ignoredVolumeNudgeReadings: [[Double?]] = {

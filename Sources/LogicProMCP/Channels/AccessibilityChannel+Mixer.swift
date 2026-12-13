@@ -728,6 +728,27 @@ extension AccessibilityChannel {
             return next
         }
 
+        // A lost read does not finish the nudge. Resolve its crossing before
+        // entering fine motion. Only two matching observations on the original
+        // scale can establish that it actually moved in the commanded direction.
+        func settleNudge(after start: Double) -> Double? {
+            let result = MixerSettle.read(after: start, sleep: sampleWait, read: readSlider)
+            guard headerVolume, result == nil else { return result }
+            var last: Double?
+            var confirmed: Double?
+            _ = MixerSettle.read(after: start, sleep: sampleWait) {
+                guard case .sample(let sample) = observeSliderOnce(), sameScale(sample.range, range),
+                      (range.min...range.max).contains(sample.raw) else { return nil }
+                let advanced = start < targetRaw ? sample.raw > start : sample.raw < start
+                if advanced, sample.raw == last {
+                    confirmed = sample.raw
+                }
+                last = sample.raw
+                return sample.raw
+            }
+            return confirmed
+        }
+
         var finishWithFineSteps = rawUnitRange
         let startRaw = opening?.raw ?? readSlider()
         var current = startRaw
@@ -740,7 +761,10 @@ extension AccessibilityChannel {
             guard controlIsCurrent() else { break }
             _ = AXHelpers.performAction(slider, goingUp ? kAXIncrementAction : kAXDecrementAction, runtime: runtime.ax)
             steps += 1
-            guard var next = MixerSettle.read(after: cur, sleep: sampleWait, read: readSlider) else { break }
+            guard var next = settleNudge(after: cur) else {
+                if headerVolume { finishWithFineSteps = false }
+                break
+            }
             if next == cur {
                 usleep(150_000)
                 next = readSlider() ?? next
