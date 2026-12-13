@@ -797,13 +797,17 @@ extension AXLogicProElements {
         let requiresNonStripChildren = sawUnreadCandidateText && !isInspector && isMixerContainerRole(role)
         if requiresNonStripChildren, legacyRole != nil { sawIncompleteAbsence = true }
 
+        // #1606: a candidate's strips are counted from their roles; their subtrees hold controls,
+        // never a Mixer. Walking every strip's controls made one discovery read cost O(strips x
+        // controls) AX calls (7.7 s on 40 tracks).
+        var countedStrips: [AXUIElement] = []
         if isMixerContainer {
             var stripCount = 0
             for child in children {
                 try check()
                 let childRole = AXHelpers.getRole(child, runtime: runtime)
                 observingExposure?.observeRole(element: child, role: childRole)
-                if childRole == (kAXLayoutItemRole as String) { stripCount += 1 }
+                if childRole == (kAXLayoutItemRole as String) { stripCount += 1; countedStrips.append(child) }
             }
             if stripCount > 0 || legacyRole != nil {
                 candidates.append(MixerAreaCandidate(
@@ -821,7 +825,7 @@ extension AXLogicProElements {
             }
         }
 
-        for child in children {
+        for child in children where !countedStrips.contains(where: { CFEqual($0, child) }) {
             if try collectMixerAreaCandidates(
                 child,
                 runtime: runtime,
