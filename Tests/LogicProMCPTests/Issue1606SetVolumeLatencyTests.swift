@@ -196,8 +196,11 @@ struct Issue1606SetVolumeLatencyTests {
         #expect(fader.separateOpeningReads.count <= 2)
         if incompleteReads == 4 {
             #expect(fader.moves.isEmpty)
+            #expect(fader.batches == 4)
             #expect(body["state"] as? String == "C")
-            #expect(body["write_attempted"] as? Bool == false)
+            #expect(body["error"] as? String == "readback_unavailable")
+            let attempted = try #require(body["write_attempted"] as? Bool)
+            #expect(!attempted)
             return
         }
         let direction = start < 98 ? kAXIncrementAction as String : kAXDecrementAction as String
