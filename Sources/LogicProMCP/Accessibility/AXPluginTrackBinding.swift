@@ -197,18 +197,16 @@ enum AXPluginTrackBinding {
         timeoutMs: Int = 1_200, intervalMs: Int = 100
     ) async -> Bool {
         guard timeoutMs > 0, intervalMs > 0 else { return false }
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .milliseconds(timeoutMs))
-        while !Task.isCancelled, clock.now < deadline {
+        var settle = SettleBudget(timeoutMs: timeoutMs, intervalMs: intervalMs)
+        repeat {
+            guard !Task.isCancelled else { return false }
             if isStable(original, runtime: runtime) { return !Task.isCancelled }
-            let remaining = clock.now.duration(to: deadline)
-            guard remaining > .zero else { return false }
+            guard settle.another() else { return false }
             do {
-                try await Task.sleep(for: min(remaining, .milliseconds(intervalMs)))
+                try await Task.sleep(for: .milliseconds(intervalMs))
             } catch {
                 return false
             }
-        }
-        return false
+        } while true
     }
 }

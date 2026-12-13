@@ -18,6 +18,36 @@ actor AccessibilityChannel: Channel {
     // resolve_path lookup does not queue behind synchronous AX work on this
     // actor; see `execute`.
     private let libraryScans = LibraryScanCache()
+
+    /// #1606: routed operations waiting to enter this actor. Background polling reads it at its
+    /// existing stop points and yields, so a user operation never waits behind a whole walk.
+    final class WaitingOperations: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+        func enter() { lock.lock(); count += 1; lock.unlock() }
+        func leave() { lock.lock(); count -= 1; lock.unlock() }
+        var any: Bool { lock.lock(); defer { lock.unlock() }; return count > 0 }
+    }
+    private let waitingOperations = WaitingOperations()
+    nonisolated var hasWaitingOperation: Bool { waitingOperations.any }
+
+    /// #1606: the one door every non-private entry into this actor goes through. A caller other
+    /// than the background poller is counted from before it queues until it gets in, so a running
+    /// background walk sees it at its next stop point and yields.
+    nonisolated func admitted<T: Sendable>(
+        _ work: @Sendable (isolated AccessibilityChannel) async throws -> T
+    ) async rethrows -> T {
+        let counted = AXActorOccupancy.owner != AXActorOccupancy.backgroundPoller
+        if counted { waitingOperations.enter() }
+        return try await enterAdmitted(counted: counted, work)
+    }
+
+    private func enterAdmitted<T: Sendable>(
+        counted: Bool, _ work: @Sendable (isolated AccessibilityChannel) async throws -> T
+    ) async rethrows -> T {
+        if counted { waitingOperations.leave() }
+        return try await work(self)
+    }
     private var lastRoutedCategory: String? = nil
     private var lastRoutedPreset: String? = nil
 
@@ -118,6 +148,9 @@ actor AccessibilityChannel: Channel {
         let confirmNewTrackDialog: @Sendable () -> Void
         let canPostEvents: @Sendable () -> Bool
         let scanLibraryDisk: @Sendable () throws -> LibraryRoot
+        /// Replaces the live Library tree probe (AX reads, focus, clicks, settle
+        /// waits) for `library.scan_all {mode:ax}`; nil = production probe.
+        let libraryTreeProbe: (@Sendable (AXLogicProElements.Runtime) -> TreeProbe)?
         // v3.1.5 AppleScript-primary helpers (markersAppleScript /
         // projectInfoAppleScript / tracksAppleScript) removed in v3.1.8 —
         // see Issue #7. The dictionary terms they relied on (tracks /
@@ -164,6 +197,7 @@ actor AccessibilityChannel: Channel {
             scanLibraryDisk: @escaping @Sendable () throws -> LibraryRoot = {
                 try LibraryDiskScanner.scan()
             },
+            libraryTreeProbe: (@Sendable (AXLogicProElements.Runtime) -> TreeProbe)? = nil,
             logicRuntime: AXLogicProElements.Runtime = .production,
             observationMouseRuntime: AXMouseHelper.Runtime? = nil
         ) {
@@ -198,6 +232,7 @@ actor AccessibilityChannel: Channel {
             self.confirmNewTrackDialog = confirmNewTrackDialog
             self.canPostEvents = canPostEvents
             self.scanLibraryDisk = scanLibraryDisk
+            self.libraryTreeProbe = libraryTreeProbe
             self.logicRuntime = logicRuntime
             self.observationMouseRuntime = observationMouseRuntime
         }
@@ -221,6 +256,7 @@ actor AccessibilityChannel: Channel {
             scanLibraryDisk: @escaping @Sendable () throws -> LibraryRoot = {
                 try LibraryDiskScanner.scan()
             },
+            libraryTreeProbe: (@Sendable (AXLogicProElements.Runtime) -> TreeProbe)? = nil,
             runTempoFallback: @escaping @Sendable (String) -> Bool = { tempo in
                 AccessibilityChannel.runTempoFallbackScript(tempo: tempo)
             }
@@ -313,6 +349,7 @@ actor AccessibilityChannel: Channel {
                 confirmNewTrackDialog: confirmNewTrackDialog,
                 canPostEvents: canPostEvents,
                 scanLibraryDisk: scanLibraryDisk,
+                libraryTreeProbe: libraryTreeProbe,
                 logicRuntime: logicRuntime,
                 observationMouseRuntime: observationMouseRuntime
             )
@@ -328,13 +365,23 @@ actor AccessibilityChannel: Channel {
         self.runtime = runtime
     }
 
-    func readTrackStates() -> [TrackState]? {
+    nonisolated func readTrackStates() async -> [TrackState]? {
+        await admitted { $0.readTrackStatesAdmitted() }
+    }
+
+    private func readTrackStatesAdmitted() -> [TrackState]? {
         let token = occupancy.enter("track.read_track_states")
         defer { occupancy.exit(token) }
         return runtime.trackStates()
     }
 
-    func readMixerStates(stoppingWhen stop: @escaping @Sendable () -> Bool) -> (states: [ChannelStripState]?, yielded: Bool, provided: Bool) {
+    nonisolated func readMixerStates(
+        stoppingWhen stop: @escaping @Sendable () -> Bool
+    ) async -> (states: [ChannelStripState]?, yielded: Bool, provided: Bool) {
+        await admitted { $0.readMixerStatesAdmitted(stoppingWhen: stop) }
+    }
+
+    private func readMixerStatesAdmitted(stoppingWhen stop: @escaping @Sendable () -> Bool) -> (states: [ChannelStripState]?, yielded: Bool, provided: Bool) {
         guard let reader = runtime.mixerStates else { return (nil, false, false) }
         let token = occupancy.enter("mixer.read_mixer_states")
         defer { occupancy.exit(token) }
@@ -383,7 +430,26 @@ actor AccessibilityChannel: Channel {
 
     /// Request-owned, read-only population collection. The bound window and physical rows,
     /// not cache counts or equal display names, bracket each attempt.
-    func readFreshSessionPopulation(
+    nonisolated func readFreshSessionPopulation(
+        request: SessionPopulationObservation.Request,
+        fileReader: LogicProjectFileReader.Runtime,
+        navigationProject: TargetDescriptor? = nil,
+        navigationReferenceIsCurrent: @escaping @Sendable () async -> Bool = { true },
+        associationReadbackBoundary: @escaping @Sendable () async -> StateCache.CaptureBoundary? = { nil },
+        readFocusScope: OwnedTrackStackObservationNavigation.ReadFocusScope? = nil,
+        stoppingBeforeAXRead stopBeforeAXRead: (@Sendable () -> Bool)? = nil,
+        stoppingWhen stop: @escaping @Sendable () -> Bool
+    ) async throws -> SessionPopulationObservation.FreshPopulation {
+        try await admitted {
+            try await $0.readFreshSessionPopulationAdmitted(
+                request: request, fileReader: fileReader, navigationProject: navigationProject,
+                navigationReferenceIsCurrent: navigationReferenceIsCurrent,
+                associationReadbackBoundary: associationReadbackBoundary,
+                readFocusScope: readFocusScope, stoppingBeforeAXRead: stopBeforeAXRead, stoppingWhen: stop)
+        }
+    }
+
+    private func readFreshSessionPopulationAdmitted(
         request: SessionPopulationObservation.Request,
         fileReader: LogicProjectFileReader.Runtime,
         navigationProject: TargetDescriptor? = nil,
@@ -1932,7 +1998,13 @@ actor AccessibilityChannel: Channel {
 
     /// #1079: `readTrackStates` for the background poll, which stops before the next header once
     /// `stop` answers true (`AccessibilityChannel.Runtime.trackStatesStopping`).
-    func readTrackStates(
+    nonisolated func readTrackStates(
+        stoppingWhen stop: @escaping @Sendable () -> Bool
+    ) async -> (states: [TrackState]?, yielded: Bool) {
+        await admitted { $0.readTrackStatesAdmitted(stoppingWhen: stop) }
+    }
+
+    private func readTrackStatesAdmitted(
         stoppingWhen stop: @escaping @Sendable () -> Bool
     ) -> (states: [TrackState]?, yielded: Bool) {
         let token = occupancy.enter("track.read_track_states")
@@ -1979,7 +2051,7 @@ actor AccessibilityChannel: Channel {
         // #1565: a timed read records this request for the actor by identity; the actor-side entry
         // records when that same request got in.
         let waitID = ReadTimeline.current?.beginWait(operation, on: occupancy)
-        return await executeIsolatedTimed(operation: operation, params: params, waitID: waitID)
+        return await admitted { await $0.executeIsolatedTimed(operation: operation, params: params, waitID: waitID) }
     }
 
     /// The actor entry every routed operation takes: records the holding (#1565) around the work.
@@ -2577,7 +2649,7 @@ actor AccessibilityChannel: Channel {
             return nil
         }()
         let channel = self
-        let probe = Self.buildLiveTreeProbe(runtime: runtime)
+        let probe = self.runtime.libraryTreeProbe?(runtime) ?? Self.buildLiveTreeProbe(runtime: runtime)
 
         // 150ms settle is empirically sufficient on Apple Silicon; 500ms was
         // overly conservative and pushed full Library scans past the client
@@ -2669,7 +2741,7 @@ actor AccessibilityChannel: Channel {
         var axNodeCount = 0
         var axAvailable = false
         if LibraryAccessor.isLibraryPanelOpen(runtime: runtime) {
-            let probe = Self.buildLiveTreeProbe(runtime: runtime)
+            let probe = self.runtime.libraryTreeProbe?(runtime) ?? Self.buildLiveTreeProbe(runtime: runtime)
             if let axRoot = await LibraryAccessor.enumerateTree(
                 maxDepth: 12, settleDelayMs: 150, probe: probe
             ) {

@@ -234,5 +234,54 @@ class Exclusivity(unittest.TestCase):
         self.assertNotIn(610, self.found(own=(610,)))
 
 
+def kinds(*procs):
+    """Classify (pid, executable, argv) triples the way the live process table is."""
+    comm = "".join(f"{pid} 1 {exe}\n" for pid, exe, _ in procs)
+    args = "".join(f"{pid} {argv}\n" for pid, _, argv in procs)
+    return {r["pid"]: r["kind"] for r in exclusive.competing(exclusive.parse_process_table(comm, args))}
+
+
+class BuildIsNotRun(unittest.TestCase):
+    """A compile of the test target in another worktree is not a running test bundle (#1816)."""
+
+    TOOLS = "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin"
+    BUILD = "/w/other/.build/arm64-apple-macosx/debug"
+
+    def test_swift_frontend_compiling_the_test_target_is_allowed(self):
+        self.assertEqual(kinds((701, f"{self.TOOLS}/swift-frontend",
+                                f"{self.TOOLS}/swift-frontend -frontend -c -module-name LogicProMCPTests "
+                                f"-o {self.BUILD}/LogicProMCPPackageTests.build/x.o "
+                                f"-emit-module-path {self.BUILD}/Modules/LogicProMCPTests.swiftmodule")), {})
+
+    def test_swift_build_with_tests_is_allowed(self):
+        self.assertEqual(kinds((702, f"{self.TOOLS}/swift-build",
+                                f"{self.TOOLS}/swift-build --build-tests --product LogicProMCPPackageTests"),
+                               (703, "/usr/bin/ld",
+                                f"/usr/bin/ld -o {self.BUILD}/LogicProMCPPackageTests.xctest/Contents/MacOS/"
+                                f"LogicProMCPPackageTests {self.BUILD}/LogicProMCPPackageTests.build/a.o")), {})
+
+    def test_xctest_running_the_bundle_is_refused(self):
+        self.assertEqual(kinds((704, "/Applications/Xcode.app/Contents/Developer/usr/bin/xctest",
+                                f"xctest {self.BUILD}/LogicProMCPPackageTests.xctest")), {704: "test bundle"})
+
+    def test_swiftpm_testing_helper_running_the_bundle_is_refused(self):
+        bundle = f"{self.BUILD}/LogicProMCPPackageTests.xctest/Contents/MacOS/LogicProMCPPackageTests"
+        self.assertEqual(kinds((705, f"{self.TOOLS}/swiftpm-testing-helper",
+                                f"{self.TOOLS}/swiftpm-testing-helper --test-bundle-path {bundle} "
+                                f"{bundle} --testing-library swift-testing")), {705: "test bundle"})
+
+    def test_an_executable_inside_the_bundle_is_refused(self):
+        exe = f"{self.BUILD}/LogicProMCPPackageTests.xctest/Contents/MacOS/LogicProMCPPackageTests"
+        self.assertEqual(kinds((706, exe, exe)), {706: "test bundle"})
+
+    def test_a_server_executable_is_refused(self):
+        self.assertEqual(kinds((707, "/w/.build/release/LogicProMCP", "/w/.build/release/LogicProMCP")),
+                         {707: "LogicProMCP server"})
+
+    def test_the_name_in_an_argument_is_allowed(self):
+        self.assertEqual(kinds((708, "/opt/homebrew/bin/rg", "rg LogicProMCP"),
+                               (709, "/bin/zsh", "zsh -c swift test --filter LogicProMCPPackageTests")), {})
+
+
 if __name__ == "__main__":
     unittest.main()
