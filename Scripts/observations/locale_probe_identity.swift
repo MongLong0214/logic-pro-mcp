@@ -58,11 +58,32 @@ struct LogicProbeIdentity: Equatable {
         return URL(fileURLWithPath: name, isDirectory: true)
     }
 
-    static func children(inventory: Bool, read: (inout CFTypeRef?) -> AXError) -> [AXUIElement]? {
+    static func children(
+        inventory: Bool, retry: ((inout CFArray?) -> AXError)? = nil,
+        read: (inout CFTypeRef?) -> AXError
+    ) -> [AXUIElement]? {
         var raw: CFTypeRef?
         switch read(&raw) {
         case .success: return raw as? [AXUIElement]
         case .attributeUnsupported, .noValue: return inventory ? nil : []
+        case .failure:
+            // Logic can advertise AXChildren yet fail its scalar read. The batch
+            // reply distinguishes a missing value from an unreadable subtree.
+            var values: CFArray?
+            guard raw == nil, let retry, retry(&values) == .success,
+                  let items = values as? [AnyObject], items.count == 1 else { return nil }
+            let value = items[0]
+            if let children = value as? [AnyObject] {
+                guard !inventory || !children.isEmpty,
+                      children.allSatisfy({ CFGetTypeID($0) == AXUIElementGetTypeID() }) else { return nil }
+                return children as? [AXUIElement]
+            }
+            guard !inventory, CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+            let wrapped = value as! AXValue
+            var error = AXError.success
+            guard AXValueGetType(wrapped) == .axError, AXValueGetValue(wrapped, .axError, &error),
+                  error == .noValue else { return nil }
+            return []
         default: return nil
         }
     }

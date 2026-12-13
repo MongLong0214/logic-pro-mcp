@@ -366,11 +366,10 @@ private final class FailOnce: @unchecked Sendable {
         let bad = await EditDispatcher.handle(command: "duplicate", params: ["scope": .string("everything")], router: router, cache: StateCache())
         #expect(isErr(bad))
         #expect(await mock.executedOps.isEmpty)
-        // all_regions is deferred (#1733): refused like any unknown scope.
-        #expect(isErr(await EditDispatcher.handle(command: "duplicate", params: ["scope": .string("all_regions")], router: router, cache: StateCache())))
+        _ = await EditDispatcher.handle(command: "duplicate", params: ["scope": .string("all_regions")], router: router, cache: StateCache())
         _ = await EditDispatcher.handle(command: "duplicate", params: [:], router: router, cache: StateCache())
         let ops = await mock.executedOps
-        #expect(ops.map(\.1) == [["scope": "selection"]])
+        #expect(ops.map(\.1) == [["scope": "all_regions"], ["scope": "selection"]])
     }
 
     @Test func continuousWindingIsAnMCURouteAndTheBarStepIsUnchanged() async {
@@ -976,6 +975,131 @@ extension AccessibilityChannel.DuplicateRegionKey {
         }
         builder.setChildren(content, elements)
         return (builder, app, elements)
+    }
+
+    private enum Change: CaseIterable, Sendable {
+        case none, emptySelection, outerGroup, scrollableTimeline, scrollableTracks, hidden, collapsedStack, otherFocus
+        case selectError, subset, changedAtOnce, hiddenAfter, staleMenu, staysDisabled, lostOnRefresh
+    }
+
+    /// Drive the real selector, menu opening, press boundary and verdict. The same
+    /// two exposed regions are present even when there can be more off screen.
+    @Test func repeatingAllRequiresTheWholeFocusedPageAtEachBoundary() async throws {
+        for change in Change.allCases {
+            let help = "Region starts at 1 bars and ends at 2 bars, MIDI region."
+            let (b, app, _) = arrange([(240, 60, help, change != .emptySelection), (300, 60, help, false)])
+            let window = b.element(5901), rail = b.element(5902), content = b.element(5904)
+            func node(_ id: Int, _ role: String, children: [AXUIElement] = []) -> AXUIElement {
+                let e = b.element(id)
+                b.setAttribute(e, kAXRoleAttribute, role)
+                b.setAttribute(e, kAXWindowAttribute, window)
+                b.setChildren(e, children)
+                return e
+            }
+            b.setAttribute(window, kAXRoleAttribute, kAXWindowRole)
+            b.setAttribute(window, kAXTitleAttribute, "Example")
+            b.setAttribute(app, kAXFocusedWindowAttribute, window)
+            b.setAttribute(app, kAXFrontmostAttribute, true)
+            let focus = change == .otherFocus ? rail : (change == .none ? b.element(5910) : content)
+            b.setAttribute(app, kAXFocusedUIElementAttribute, focus)
+            let h = node(5920, kAXScrollBarRole), v = node(5921, kAXScrollBarRole)
+            for (bar, axis, enabled) in [(h, kAXHorizontalOrientationValue, change == .scrollableTimeline),
+                                          (v, kAXVerticalOrientationValue, change == .scrollableTracks)] {
+                b.setAttribute(bar, kAXOrientationAttribute, axis)
+                b.setAttribute(bar, kAXValueAttribute, 0)
+                b.setAttribute(bar, kAXEnabledAttribute, enabled)
+            }
+            if change == .collapsedStack {
+                let disclosure = node(5939, kAXDisclosureTriangleRole)
+                b.setAttribute(disclosure, kAXValueAttribute, 0)
+                b.setChildren(b.element(5903), [disclosure])
+            }
+            let headerArea = node(5922, kAXScrollAreaRole, children: [rail])
+            let corner = node(5929, kAXGroupRole)
+            b.setAttribute(corner, kAXPositionAttribute, axPoint(1083, 333))
+            b.setAttribute(corner, kAXSizeAttribute, axSize(17, 17))
+            let workspace = node(5923, kAXScrollAreaRole, children: [content, h, v, corner])
+            let split = node(5924, kAXSplitGroupRole, children: [headerArea, workspace])
+            for area in [content, workspace, headerArea] {
+                let isHeader = CFEqual(area, headerArea)
+                b.setAttribute(area, kAXPositionAttribute, axPoint(isHeader ? 0 : 200, 100))
+                let width: CGFloat = isHeader ? 200 : (CFEqual(area, content) ? 883 : 900)
+                b.setAttribute(area, kAXSizeAttribute, axSize(width, 250))
+            }
+            let hidden = node(5925, kAXCheckBoxRole)
+            b.setAttribute(hidden, kAXDescriptionAttribute, AXLocalePolicy.trackHiddenViewControl.canonical)
+            b.setAttribute(hidden, kAXValueAttribute, change == .hidden ? 0 : 1)
+            let controls = node(5926, kAXGroupRole, children: [hidden])
+            let legend = node(5927, kAXSplitGroupRole, children: [controls])
+            let legendSplit = node(5928, kAXSplitGroupRole, children: [split, legend])
+            let tracks = node(5937, kAXGroupRole, children: [legendSplit])
+            let outer = node(5938, kAXGroupRole, children: [tracks])
+            b.setChildren(window, [outer])
+            if change == .outerGroup { b.setAttribute(app, kAXFocusedUIElementAttribute, outer) }
+            if change == .emptySelection { b.setAttribute(app, kAXFocusedUIElementAttribute, tracks) }
+
+            let select = node(5930, kAXMenuItemRole)
+            let once = node(5931, kAXMenuItemRole)
+            let repeatMenu = node(5932, kAXMenuItemRole, children: [node(5933, kAXMenuRole, children: [once])])
+            let edit = node(5934, kAXMenuBarItemRole, children: [node(5935, kAXMenuRole, children: [select, repeatMenu])])
+            b.setAttribute(app, kAXMenuBarAttribute, node(5936, kAXMenuBarRole, children: [edit]))
+            b.setAttribute(edit, kAXTitleAttribute, AXLocalePolicy.editMenuBar.canonical)
+            b.setAttribute(repeatMenu, kAXTitleAttribute, AXLocalePolicy.editRepeatMenuItem.canonical)
+            b.setAttribute(once, kAXTitleAttribute, AXLocalePolicy.editRepeatOnceMenuItem.canonical)
+            for e in [select, once, repeatMenu] {
+                b.setAttribute(e, kAXIdentifierAttribute, CFEqual(e, select) ? "selectAll:" : "localMenuItemAction:")
+                b.setAttribute(e, kAXEnabledAttribute, true)
+            }
+            for i in 0..<2 {
+                let copy = node(5912 + i, kAXLayoutItemRole)
+                b.setAttribute(copy, kAXPositionAttribute, axPoint(360 + CGFloat(i) * 60, 108))
+                b.setAttribute(copy, kAXSizeAttribute, axSize(60, 24))
+                b.setAttribute(copy, kAXHelpAttribute, help)
+                b.setAttribute(copy, kAXSelectedAttribute, true)
+            }
+            let runtime = b.makeLogicRuntime(appElement: app, attributeValueHandler: { item, key in
+                if key == kAXEnabledAttribute, CFEqual(item, b.element(5931)) {
+                    if change == .changedAtOnce { b.setAttribute(b.element(5911), kAXSelectedAttribute, false) }
+                    if change == .staysDisabled { return NSNumber(value: false) }
+                    if (change == .staleMenu || change == .lostOnRefresh), b.attributeValue(item, "refreshed") == nil {
+                        b.setAttribute(item, "stale", true)
+                        return NSNumber(value: false)
+                    }
+                }
+                return nil
+            }, setAttributeHandler: nil, performActionHandler: { item, _ in
+                let presses = b.attributeValue(item, "attempted") as? Int ?? 0
+                b.setAttribute(item, "attempted", presses + 1)
+                if CFEqual(item, b.element(5930)) {
+                    b.setAttribute(b.element(5910), kAXSelectedAttribute, true)
+                    b.setAttribute(b.element(5911), kAXSelectedAttribute, change != .subset)
+                    return change != .selectError
+                }
+                if CFEqual(item, b.element(5931)) {
+                    b.setChildren(b.element(5904), [5913, 5911, 5912, 5910].map(b.element))
+                    if change == .hiddenAfter { b.setAttribute(b.element(5925), kAXValueAttribute, 0) }
+                }
+                return true
+            })
+            let result = await AccessibilityChannel.defaultDuplicateRegions(scope: .allRegions, runtime: runtime) {
+                let leaf = b.element(5931)
+                guard b.attributeValue(leaf, "stale") != nil else { return }
+                b.setAttribute(leaf, "refreshed", true)
+                if change == .lostOnRefresh { b.setAttribute(b.element(5911), kAXSelectedAttribute, false) }
+            }
+            let body = try #require(JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])
+            let shouldSelect = ![Change.scrollableTimeline, .scrollableTracks, .hidden, .collapsedStack, .otherFocus, .outerGroup].contains(change)
+            let shouldRepeat = [Change.none, .emptySelection, .hiddenAfter, .staleMenu].contains(change)
+            let selections = b.attributeValue(select, "attempted") as? Int ?? 0
+            let repeats = b.attributeValue(once, "attempted") as? Int ?? 0
+            #expect(selections == (shouldSelect ? 1 : 0), "\(change) \(result.message)")
+            #expect(repeats == (shouldRepeat ? 1 : 0), "\(change) \(result.message)")
+            let writeAttempted = try #require(body["write_attempted"] as? Bool)
+            let repeatAttempted = try #require(body["repeat_attempted"] as? Bool)
+            if shouldSelect { #expect(writeAttempted) } else { #expect(!writeAttempted) }
+            if shouldRepeat { #expect(repeatAttempted) } else { #expect(!repeatAttempted) }
+            #expect(state(result) == (shouldRepeat && change != .hiddenAfter ? "A" : shouldSelect ? "B" : "C"), "\(change) \(result.message)")
+        }
     }
 
     /// Two Piano regions on one track, both bars 1-1. The second (x 160, width 15) is selected.
