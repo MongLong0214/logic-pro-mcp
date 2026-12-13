@@ -1,7 +1,7 @@
 import ApplicationServices
 import Foundation
 
-/// #1692: `edit.duplicate` on the selected regions, through Edit > Repeat > Once.
+/// #1692: `edit.duplicate` on the selection or the entire arrangement, through Edit > Repeat > Once.
 ///
 /// Repeat > Once is addressed by its measured labels (`editRepeatMenuItem`, `editRepeatOnceMenuItem`):
 /// its identifier is the shared `localMenuItemAction:` and cannot name it. Every read and the press
@@ -15,6 +15,7 @@ import Foundation
 extension AccessibilityChannel {
     enum DuplicateScope: String, CaseIterable, Sendable {
         case selection
+        case allRegions = "all_regions"
     }
 
     /// A region as the duplicate check compares it: its track row, its bar span (whole bars, the
@@ -40,6 +41,9 @@ extension AccessibilityChannel {
         let complete: Bool
         /// The window's visible x range; nil when unread (then nothing counts as wholly in view).
         var visibleX: ClosedRange<Double>? = nil
+        /// Set only by the bound, unscrollable Arrange-page read. A successful walk of
+        /// visible children alone cannot certify regions that AX omitted altogether.
+        var wholePageVerified = false
         var regionCount: Int { regions.count }
         var selectedCount: Int { selected.count }
 
@@ -78,6 +82,21 @@ extension AccessibilityChannel {
             }
             return complete == other.complete && sorted(regions) == sorted(other.regions)
                 && sorted(selected) == sorted(other.selected)
+        }
+
+        /// The requested selection, including multiplicity. This is an expectation, never
+        /// evidence of what Logic selected. Compare it to a fresh read before repeating.
+        var selectingAll: Self {
+            var expected = Self(regions: regions, selected: regions, complete: complete)
+            expected.visibleX = visibleX
+            expected.wholePageVerified = wholePageVerified
+            return expected
+        }
+
+        func matchesAllRegions(of original: Self) -> Bool {
+            complete && wholePageVerified && original.wholePageVerified && original.complete
+                && !regions.isEmpty && visibleX == original.visibleX
+                && sameScene(as: original.selectingAll)
         }
 
         /// Whether `key` lies wholly inside the window's visible x range.
@@ -160,8 +179,19 @@ extension AccessibilityChannel {
             "regions_after": after.regionCount,
             "verify_source": "arrange_region_tracks_and_spans",
             "write_attempted": true,
+            "repeat_attempted": true,
             "press_status": pressStatus,
         ]
+        if scope == .allRegions {
+            guard pressedWith.matchesAllRegions(of: before), after.wholePageVerified,
+                  after.visibleX == before.visibleX else {
+                return .success(HonestContract.encodeStateB(
+                    reason: .readbackUnavailable,
+                    extras: extras.merging(["note": "could not confirm full Arrange coverage and selection"]) { a, _ in a }
+                ))
+            }
+            extras["selected_before"] = before.selectedCount
+        }
         guard before.complete, pressedWith.complete, after.complete else {
             return .success(HonestContract.encodeStateB(
                 reason: .readbackUnavailable,
@@ -227,46 +257,68 @@ extension AccessibilityChannel {
         runtime: AXLogicProElements.Runtime = .production,
         settle: @Sendable () async -> Void = { try? await Task.sleep(nanoseconds: 300_000_000) }
     ) async -> ChannelResult {
+        let all = scope == .allRegions
+        var select = DuplicatePress()
         func refuse(_ error: HonestContract.FailureError, _ hint: String, _ more: [String: Any] = [:]) -> ChannelResult {
-            .error(HonestContract.encodeStateC(
-                error: error,
-                hint: hint,
-                extras: ["operation": "edit.duplicate", "scope": scope.rawValue, "write_attempted": false]
-                    .merging(more) { _, b in b }
-            ))
+            var extras: [String: Any] = ["operation": "edit.duplicate", "scope": scope.rawValue,
+                                         "write_attempted": select.attempted, "repeat_attempted": false]
+            extras.merge(more) { _, b in b }
+            if select.attempted {
+                // Even an AX error can arrive after the selection changed. Do not retry it.
+                extras["select_all_status"] = select.status
+                extras["note"] = hint
+                return .success(HonestContract.encodeStateB(
+                    reason: error == .readbackMismatch ? .readbackMismatch : .readbackUnavailable, extras: extras
+                ))
+            }
+            return .error(HonestContract.encodeStateC(error: error, hint: hint, extras: extras))
         }
 
-        _ = ProcessUtils.Runtime.production.activateLogicPro()
-        // Bind to the focused Arrange window: every read and the press below go to this one.
+        if !all { _ = ProcessUtils.Runtime.production.activateLogicPro() }
         guard let window = AXLogicProElements.mainWindow(runtime: runtime), isFocusedWindow(window, runtime: runtime) else {
             return refuse(.elementNotFound, "edit.duplicate: the Arrange window is not Logic's focused window")
         }
-        // The window title names the project; a different title is a different project.
         let projectTitle = AXHelpers.getTitle(window, runtime: runtime.ax)
+        let document = all ? (try? AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime).get()) : nil
         func stillBound() -> Bool {
-            isFocusedWindow(window, runtime: runtime) && projectTitle != nil
-                && AXHelpers.getTitle(window, runtime: runtime.ax) == projectTitle
+            guard isFocusedWindow(window, runtime: runtime), let projectTitle,
+                  AXHelpers.getTitle(window, runtime: runtime.ax) == projectTitle else { return false }
+            guard all else { return true }
+            guard let app = AXLogicProElements.appRoot(runtime: runtime),
+                  AXHelpers.getAttribute(app, kAXFrontmostAttribute as String, runtime: runtime.ax) as Bool? == true,
+                  case .success(let current) = AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime)
+            else { return false }
+            return current == document
         }
-        // Total and selected come from ONE enumeration, so a count of two selected of two visible
-        // cannot be paired with a different read that saw three.
+        // Total and selected come from ONE enumeration in the same focused project.
         func observe() -> DuplicateObservation? {
-            guard case .success(let result) = enumerateRegionItems(runtime: runtime, requiringCompleteTraversal: true, in: window),
+            guard stillBound(), case .success(let result) = enumerateRegionItems(
+                runtime: runtime, requiringCompleteTraversal: true, requiringWholePage: all, in: window),
                   let selected = DuplicateObservation.selectedIndices(in: result, runtime: runtime.ax) else { return nil }
-            return DuplicateObservation(from: result, selectedIndices: selected, runtime: runtime.ax)
+            var scene = DuplicateObservation(from: result, selectedIndices: selected, runtime: runtime.ax)
+            guard stillBound(), !all || scene.complete else { return nil }
+            scene.wholePageVerified = all
+            return scene
         }
         guard let before = observe() else {
-            return refuse(.readbackUnavailable, "edit.duplicate could not read the arrangement's regions before writing")
+            return refuse(.readbackUnavailable, all
+                ? "Focus the Tracks area, show hidden tracks, expand stacks and fit the entire timeline and all tracks in view"
+                : "edit.duplicate could not read the arrangement's regions before writing")
         }
         guard before.regionCount > 0 else {
             return refuse(.elementNotFound, "edit.duplicate: the arrangement has no regions", ["regions_before": 0])
         }
-        guard before.selectedCount > 0 else {
+        if all {
+            guard let left = before.regions.map(\.x).min(),
+                  let right = before.regions.map({ $0.x + $0.width }).max(),
+                  before.visibleX?.contains(right + (right - left)) == true else {
+                return refuse(.readbackUnavailable, "edit.duplicate needs room in view for every copy")
+            }
+        } else if before.selectedCount == 0 {
             return refuse(.elementNotFound, "edit.duplicate scope selection: no region is selected",
                           ["regions_before": before.regionCount, "selected_before": 0])
         }
 
-        // Opening the menu is the first effect, so it takes the deadline claim: a request that has
-        // already timed out opens nothing and leaves no cleanup to post (#1733 review, DUP-LATE-UI).
         guard !Task.isCancelled,
               OperationTraceContext.claimDeadlineEffect("edit_duplicate_open_menu", rejectTaskCancellationWithoutContext: true) else {
             return refuse(.cancelled, "edit.duplicate was cancelled before Repeat > Once; nothing was opened or repeated")
@@ -274,64 +326,79 @@ extension AccessibilityChannel {
         let stillOwned: @Sendable () -> Bool = {
             !Task.isCancelled && OperationTraceContext.claimDeadlineEffect("edit_duplicate_menu", rejectTaskCancellationWithoutContext: true)
         }
-        // Logic builds a menu's AXMenu child only once the menu has been opened (see
-        // `defaultUndoOrRedo`), so the Edit menu is opened before anything in it is looked up.
         var editItem: AXUIElement?
-        var once: AXUIElement?
-        if let bar = AXLogicProElements.getMenuBar(runtime: runtime),
-           let edit = AXLocalePolicy.findMenuBarItem(in: bar, matching: AXLocalePolicy.editMenuBar, runtime: runtime.ax),
-           await openMenuAndConfirm(edit, runtime: runtime, stillAuthorized: stillOwned) {
+        func openEdit() async -> AXUIElement? {
+            guard stillOwned(), stillBound(), let bar = AXLogicProElements.getMenuBar(runtime: runtime),
+                  let edit = AXLocalePolicy.findMenuBarItem(in: bar, matching: AXLocalePolicy.editMenuBar, runtime: runtime.ax),
+                  await openMenuAndConfirm(edit, runtime: runtime, stillAuthorized: stillOwned) else { return nil }
             editItem = edit
-            if let repeatItem = AXLocalePolicy.findMenuItem(under: edit, matching: AXLocalePolicy.editRepeatMenuItem, maxDepth: 2, runtime: runtime.ax),
-               await openMenuAndConfirm(repeatItem, runtime: runtime, stillAuthorized: stillOwned) {
-                once = AXLocalePolicy.findMenuItem(under: repeatItem, matching: AXLocalePolicy.editRepeatOnceMenuItem, maxDepth: 2, runtime: runtime.ax)
+            return edit
+        }
+        func closeOwnedMenu() {
+            guard let editItem, let pid = runtime.logicProPID() else { return }
+            for _ in 0..<2 {
+                guard stillBound(), ProcessUtils.focusedApplicationPID() == pid,
+                      AXHelpers.getChildren(editItem, runtime: runtime.ax).contains(where: {
+                          AXHelpers.getRole($0, runtime: runtime.ax) == kAXMenuRole as String
+                      }), !Task.isCancelled,
+                      OperationTraceContext.claimDeadlineEffect("edit_duplicate_cleanup", rejectTaskCancellationWithoutContext: true)
+                else { return }
+                AXMouseHelper.pressEscape()
             }
         }
-        // Close only a menu this request opened, and only while Logic holds the keyboard: Escape is
-        // posted system-wide and would otherwise reach another application.
-        func closeOwnedMenu() {
-            // Cleanup is an action too: none once the request's authorization has expired.
-            guard !Task.isCancelled,
-                  OperationTraceContext.claimDeadlineEffect("edit_duplicate_cleanup", rejectTaskCancellationWithoutContext: true),
-                  let editItem, let pid = runtime.logicProPID(), ProcessUtils.focusedApplicationPID() == pid,
-                  AXHelpers.getChildren(editItem, runtime: runtime.ax).contains(where: {
-                      (AXHelpers.getRole($0, runtime: runtime.ax) ?? "") == (kAXMenuRole as String)
-                  }) else { return }
-            AXMouseHelper.pressEscape()
-            AXMouseHelper.pressEscape()
+        if all && before.selectedCount != before.regionCount {
+            guard await openEdit() != nil else {
+                return refuse(.elementNotFound, "edit.duplicate could not open Edit to select regions")
+            }
+            let item = AXLogicProElements.menuItem(identifier: "selectAll:", inMenuBar: AXLocalePolicy.editMenuBar, runtime: runtime)
+            select = pressIfStillAuthorized(item, stage: "edit_duplicate_select_all", runtime: runtime.ax) {
+                guard let now = observe() else { return false }
+                return now.visibleX == before.visibleX && now.sameScene(as: before)
+            }
+            guard select.attempted else {
+                closeOwnedMenu()
+                return refuse(.readbackUnavailable, "edit.duplicate could not select all regions", ["select_all_status": select.status])
+            }
+            guard select.status == "pressed" else {
+                return refuse(.readbackUnavailable, "Select All was attempted without acknowledgement. Repeat was skipped.")
+            }
+            await settle()
+            guard observe()?.matchesAllRegions(of: before) == true else {
+                return refuse(.readbackMismatch, "Select All did not confirm every original region. Repeat was skipped.")
+            }
+        }
+        var once: AXUIElement?
+        if let edit = await openEdit(),
+           let repeatItem = AXLocalePolicy.findMenuItem(under: edit, matching: AXLocalePolicy.editRepeatMenuItem, maxDepth: 2, runtime: runtime.ax),
+           await openMenuAndConfirm(repeatItem, runtime: runtime, stillAuthorized: stillOwned) {
+            once = AXLocalePolicy.findMenuItem(under: repeatItem, matching: AXLocalePolicy.editRepeatOnceMenuItem, maxDepth: 2, runtime: runtime.ax)
         }
         guard let once else {
             closeOwnedMenu()
-            return refuse(.elementNotFound, "edit.duplicate: Edit > Repeat > Once was not found",
-                          ["repeat_once_item": "absent", "selected_when_repeated": before.selectedCount])
+            return refuse(.elementNotFound, "edit.duplicate: Edit > Repeat > Once was not found", ["repeat_once_item": "absent"])
         }
-        // The menu open took time: read the window and the selection again right before the press
-        // (#1733 review, DUP-SCOPE). Any change means the press would act on something unverified.
-        guard let pressedWith = observe(), pressedWith.sameScene(as: before), stillBound() else {
-            closeOwnedMenu()
-            return refuse(.readbackMismatch, "edit.duplicate: the project, the Arrange window or its selection changed before Repeat > Once; nothing was repeated",
-                          ["selected_when_repeated": before.selectedCount])
+        // Keep the exact observation from the press boundary. Opening either menu can
+        // change the selection even after a successful Select All.
+        var verified: DuplicateObservation?
+        let press = pressIfStillAuthorized(once, stage: "edit_duplicate_repeat_once", runtime: runtime.ax) {
+            guard let now = observe(), all ? now.matchesAllRegions(of: before) : now.sameScene(as: before) else { return false }
+            verified = now
+            return true
         }
-        // DUP-SCOPE: the project, focus and selected identities are checked again after the last
-        // read, at the press itself.
-        let press = pressIfStillAuthorized(once, stage: "edit_duplicate_repeat_once", runtime: runtime.ax, boundary: {
-            stillBound() && (observe().map { $0.sameScene(as: before) } ?? false) && stillBound()
-        })
-        guard press.attempted else {
+        guard press.attempted, let pressedWith = verified else {
             if press.status != "deadline_passed" && press.status != "cancelled" { closeOwnedMenu() }
             if press.status == "scope_changed" {
-                return refuse(.readbackMismatch, "edit.duplicate: the project, the Arrange window or its selection changed at Repeat > Once; nothing was repeated",
-                              ["selected_when_repeated": before.selectedCount])
+                return refuse(.readbackMismatch, "edit.duplicate: the project, the Arrange window or its selection changed at Repeat > Once; nothing was repeated")
             }
             return refuse(press.status == "deadline_passed" ? .cancelled : .elementNotFound,
                           "edit.duplicate: Edit > Repeat > Once was not pressed (\(press.status))",
-                          ["repeat_once_item": press.status, "selected_when_repeated": pressedWith.selectedCount])
+                          ["repeat_once_item": press.status])
         }
         await settle()
         guard let after = observe() else {
             return .success(HonestContract.encodeStateB(
                 reason: .readbackUnavailable,
-                extras: ["operation": "edit.duplicate", "scope": scope.rawValue, "write_attempted": true,
+                extras: ["operation": "edit.duplicate", "scope": scope.rawValue, "write_attempted": true, "repeat_attempted": true,
                          "regions_before": before.regionCount, "press_status": press.status]
             ))
         }
@@ -340,7 +407,7 @@ extension AccessibilityChannel {
         guard OperationTraceContext.claimDeadlineEffect("edit_duplicate_verdict", rejectTaskCancellationWithoutContext: true) else {
             return .success(HonestContract.encodeStateB(
                 reason: .readbackUnavailable,
-                extras: ["operation": "edit.duplicate", "scope": scope.rawValue, "write_attempted": true,
+                extras: ["operation": "edit.duplicate", "scope": scope.rawValue, "write_attempted": true, "repeat_attempted": true,
                          "press_status": press.status, "note": "the request's deadline passed before the readback"]
             ))
         }
