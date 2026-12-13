@@ -48,6 +48,16 @@ class Music(unittest.TestCase):
         separate, _ = polyphony.transcribe(chord([57, 61, 64]), "strings", [])
         self.assertEqual(sorted(n.key for n in separate if n.start < 1. < n.stop), [57, 61, 64])
 
+    def test_independent_octave_survives_a_rich_voicing(self):
+        t = np.arange(2 * polyphony.RATE) / polyphony.RATE
+        signal = np.zeros_like(t)
+        for i, key in enumerate((48, 55, 60, 64)):
+            f = 440 * 2 ** ((key - 69) / 12)
+            tone = sum(np.sin(2 * np.pi * h * f * t + i) / h for h in range(1, 11))
+            signal += .07 * tone * (t >= .3) * (t < 1.25 + i * .08)
+        found, _ = polyphony.transcribe(np.column_stack((signal, signal)).astype("f"), "keyboard", [])
+        self.assertTrue({48, 55, 60, 64} <= {n.key for n in found if abs(n.start - .3) <= .05})
+
     def test_prior_cannot_span_a_rest_or_interrupt_an_existing_bass(self):
         from .score_rebuild.notes import Note
         strength = np.zeros((180, 128))

@@ -39,11 +39,15 @@ def harmonic_stream(fund, tuning):
         confidence = (valid.sum(axis=2) >= 5) & (valid[:, :, 2::2].sum(axis=2) >= 2)
         confidence &= (valid[:, :, 1::2].sum(axis=2) >= 2) & valid[:, :, [6, 10, 12]].any(axis=2)
         confidence &= (abs(average) < .3) & valid[:, :, :3].any(axis=2)
+        # Only infer a missing root. A strong root plus separately voiced
+        # octave and fifth can otherwise be mistaken for one complex tone.
+        confidence &= magnitude[:, :, 0] < .18 * magnitude[:, :, 1:].max(axis=2)
         matched = ((valid * magnitude) ** 2).sum(axis=2)
         ratio = matched / np.maximum(1.e-12, (frame ** 2).sum(axis=1, keepdims=True))
         families[at:at + len(frame)] = np.where(confidence, ratio, 0.)
     best = median_filter(families, size=(15, 1))
-    times = np.flatnonzero(best.max(axis=1) > .52)
+    # Do not erase chord tones when a substantial independent pitch remains.
+    times = np.flatnonzero(best.max(axis=1) > .82)
     if not len(times):
         return fund
     cols = best[times].argmax(axis=1)
