@@ -1986,7 +1986,7 @@ func testIssue299SharedCheckboxHasNoExclusiveOwner(_ omitted: Bool) async throws
 
 @Test(arguments: ["shared", "omitted", "distinct"])
 func testIssue299CompressorMixRejectsSharedControls(_ neighbor: String) throws {
-    let fixture = compressorScalarReadFixture(label: "Mix", raw: 58, display: "+2.0 dB", controls: true)
+    let fixture = controlsScalarReadFixture(label: "Mix", raw: 58, display: "+2.0 dB", controls: true)
     let b = fixture.builder
     let other = b.element(299_610)
     b.setRole(other, kAXSliderRole as String)
@@ -2040,7 +2040,7 @@ func testIssue299CompressorMixRejectsSharedControls(_ neighbor: String) throws {
 @Test(arguments: ["shared_row", "shared_slider", "wrapped_row", "deep_control", "deep_table",
                   "wrapped_fallback", "under_label"])
 func testIssue299AttackRefusesUnprovenControlOwnership(_ conflict: String) async throws {
-    let fixture = compressorScalarReadFixture(label: "Attack", raw: 64, display: "250 ms", controls: true)
+    let fixture = controlsScalarReadFixture(label: "Attack", raw: 64, display: "250 ms", controls: true)
     let builder = fixture.builder
     let group = builder.element(299_603)
     let slider = builder.element(299_602)
@@ -5718,13 +5718,15 @@ private func parameterReadParams(_ param: String = "threshold") -> [String: Stri
      "expected_slot_read_status": "ok", "expected_plugin_identity": "logic.stock.effect.compressor"]
 }
 
-private func compressorScalarReadFixture(
+private func controlsScalarReadFixture(
+    plugin: String = "Compressor",
     label: String,
     raw: Double,
     display: String,
     controls: Bool
 ) -> LiveFixture {
     let fixture = LiveFixture(
+        pluginSlotName: plugin,
         controlsViewRowLabel: label,
         controlsViewInitiallySelected: controls,
         viewSettleDelay: 0
@@ -5764,12 +5766,14 @@ private func expectNoScalarActions(_ fixture: LiveFixture) {
     #expect(unexpected.isEmpty)
 }
 
-private func compressorPopupReadFixture(
+private func controlsPopupReadFixture(
+    plugin: String = "Compressor",
     label: String,
     value: Any,
     controls: Bool
 ) -> LiveFixture {
     let fixture = LiveFixture(
+        pluginSlotName: plugin,
         controlsViewRowLabel: label,
         controlsViewInitiallySelected: controls,
         viewSettleDelay: 0
@@ -5791,7 +5795,7 @@ private func compressorCircuitReadFixture(
     value: Any = "Platinum Digital",
     controls: Bool
 ) -> LiveFixture {
-    compressorPopupReadFixture(label: "Circuit Type", value: value, controls: controls)
+    controlsPopupReadFixture(label: "Circuit Type", value: value, controls: controls)
 }
 
 private func compressorDetectionReadFixture(
@@ -5827,7 +5831,7 @@ private func compressorDetectionReadFixture(
 
 @Test(arguments: [false, true])
 func testIssue299CompressorRatioReadsActualDisplayWithoutAuthorizingAWrite(_ controls: Bool) async throws {
-    let fixture = compressorScalarReadFixture(label: "Ratio", raw: 42, display: "2.1:1", controls: controls)
+    let fixture = controlsScalarReadFixture(label: "Ratio", raw: 42, display: "2.1:1", controls: controls)
     let originalView = fixture.currentPluginViewTitle
     let result = await AccessibilityChannel.defaultGetParamVerified(
         params: parameterReadParams("ratio"),
@@ -5846,7 +5850,7 @@ func testIssue299CompressorRatioReadsActualDisplayWithoutAuthorizingAWrite(_ con
 }
 
 @Test func testIssue299CompressorRatioReadMetadataStillRefusesAWrite() async throws {
-    let fixture = compressorScalarReadFixture(label: "Ratio", raw: 42, display: "2.1:1", controls: true)
+    let fixture = controlsScalarReadFixture(label: "Ratio", raw: 42, display: "2.1:1", controls: true)
     var params = parameterReadParams("ratio")
     params.merge([
         "mode": "duplicate_applyback",
@@ -5870,7 +5874,7 @@ func testIssue299CompressorRatioReadsActualDisplayWithoutAuthorizingAWrite(_ con
 
 @Test(arguments: [false, true])
 func testIssue299CompressorAttackReadsActualDisplayWithoutAuthorizingAWrite(_ controls: Bool) async throws {
-    let fixture = compressorScalarReadFixture(label: "Attack", raw: 15, display: "15.0 ms", controls: controls)
+    let fixture = controlsScalarReadFixture(label: "Attack", raw: 15, display: "15.0 ms", controls: controls)
     let originalView = fixture.currentPluginViewTitle
     let result = await AccessibilityChannel.defaultGetParamVerified(
         params: parameterReadParams("attack"),
@@ -5889,7 +5893,7 @@ func testIssue299CompressorAttackReadsActualDisplayWithoutAuthorizingAWrite(_ co
 }
 
 @Test func testIssue299CompressorAttackReadMetadataStillRefusesAWrite() async throws {
-    let fixture = compressorScalarReadFixture(label: "Attack", raw: 15, display: "15.0 ms", controls: true)
+    let fixture = controlsScalarReadFixture(label: "Attack", raw: 15, display: "15.0 ms", controls: true)
     var params = parameterReadParams("attack")
     params.merge([
         "mode": "duplicate_applyback",
@@ -5916,7 +5920,7 @@ func testIssue299CompressorAttackReadsActualDisplayWithoutAuthorizingAWrite(_ co
 
 @Test(arguments: [false, true])
 func testIssue299CompressorKneeReadsVerbatimDisplayWithoutAuthorizingAWrite(_ controls: Bool) async throws {
-    let fixture = compressorScalarReadFixture(label: "Knee", raw: 37, display: "0.7", controls: controls)
+    let fixture = controlsScalarReadFixture(label: "Knee", raw: 37, display: "0.7", controls: controls)
     let originalView = fixture.currentPluginViewTitle
     let read = await AccessibilityChannel.defaultGetParamVerified(
         params: parameterReadParams("knee"),
@@ -5963,7 +5967,7 @@ func testIssue299AdditionalCompressorScalarsPreserveVerbatimDisplayWithoutWrites
     _ controls: Bool
 ) async throws {
     let (param, label, raw, display) = parameter
-    let fixture = compressorScalarReadFixture(label: label, raw: raw, display: display, controls: controls)
+    let fixture = controlsScalarReadFixture(label: label, raw: raw, display: display, controls: controls)
     let originalView = fixture.currentPluginViewTitle
     let read = await AccessibilityChannel.defaultGetParamVerified(
         params: parameterReadParams(param),
@@ -6002,7 +6006,7 @@ func testIssue299AdditionalCompressorScalarsPreserveVerbatimDisplayWithoutWrites
 
 @Test(arguments: ["rowLabelNotFound", "ambiguous_display", "inconsistent_raw_values"])
 func testIssue299CompressorMixRequiresItsOwnUnambiguousRow(_ status: String) async throws {
-    let fixture = compressorScalarReadFixture(
+    let fixture = controlsScalarReadFixture(
         label: status == "rowLabelNotFound" ? "Output Gain" : "Mix",
         raw: 73, display: "73.0 %", controls: false
     )
@@ -6073,7 +6077,7 @@ func testIssue299AdditionalCompressorPopupsReadCurrentValueWithoutOpeningOrWriti
 ) async throws {
     let label = param == "auto_gain" ? "Auto Gain:" : "Distortion:"
     let selected = param == "auto_gain" ? "-12 dB" : "Off"
-    let fixture = compressorPopupReadFixture(label: label, value: selected, controls: controls)
+    let fixture = controlsPopupReadFixture(label: label, value: selected, controls: controls)
     let originalView = fixture.currentPluginViewTitle
     let read = await AccessibilityChannel.defaultGetParamVerified(
         params: parameterReadParams(param),
@@ -6632,6 +6636,44 @@ func testIssue1396NoiseGateReadDoesNotGrantAWriter(_ param: String) async throws
         let verdict = try #require(oracle.evaluate(responseData: JSONSerialization.data(withJSONObject: corrupted), readbackData: Data()))
         #expect(!verdict)
     }
+}
+
+@Test func testIssue1430ChromaVerbDecayPreservesTheDisplayedTime() async throws {
+    let fixture = controlsScalarReadFixture(
+        plugin: "ChromaVerb", label: "Decay Time:", raw: 80, display: "1.10 s", controls: true)
+    var params = parameterReadParams("decay_time")
+    params["plugin"] = "ChromaVerb"
+    params["expected_plugin_identity"] = "logic.stock.effect.chromaverb"
+    let result = await AccessibilityChannel.defaultGetParamVerified(params: params, runtime: parameterReadRuntime(fixture))
+    let object = try #require(sharedJSONObject(result.message))
+    #expect(object["state"] as? String == "A")
+    #expect(object["observed_raw"] as? Double == 80)
+    #expect(object["observed_display"] as? String == "1.10 s")
+    #expect(!(try #require(object["write_attempted"] as? Bool)))
+    #expect(fixture.axActions.value.isEmpty)
+}
+
+@Test(arguments: [false, true])
+func testIssue1430ChromaVerbReadsCurrentRoomWithoutOpeningThePopup(_ readable: Bool) async throws {
+    let fixture = controlsPopupReadFixture(
+        plugin: "ChromaVerb", label: "Room Type:", value: readable ? "Room" : " ", controls: true)
+    var params = parameterReadParams("room_type")
+    params["plugin"] = "ChromaVerb"
+    params["expected_plugin_identity"] = "logic.stock.effect.chromaverb"
+    let result = await AccessibilityChannel.defaultGetParamVerified(params: params, runtime: parameterReadRuntime(fixture))
+    let object = try #require(sharedJSONObject(result.message))
+    if readable {
+        #expect(object["state"] as? String == "A")
+        #expect(object["observed_raw"] as? String == "Room")
+        #expect(object["observed_display"] as? String == "Room")
+        #expect(object["raw_unit"] as? String == "string")
+    } else {
+        #expect(object["state"] as? String == "B")
+        #expect(object["observed_raw"] == nil)
+        #expect(object["observed_display"] == nil)
+    }
+    #expect(!(try #require(object["write_attempted"] as? Bool)))
+    #expect(fixture.axActions.value.isEmpty)
 }
 
 private func sampleDelayReadFixture(_ param: String = "left_delay", samples: Bool = true,

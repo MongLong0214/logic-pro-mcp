@@ -75,6 +75,10 @@ enum VerifiedPluginCatalog {
             "lookahead": "lookahead",
             "sidechain_filter_mode": "sidechain_filter_mode",
         ],
+        "logic.stock.effect.chromaverb": [
+            "room_type": "room_type", "predelay": "predelay", "decay_time": "decay_time", "size": "size",
+            "density": "density", "distance": "distance", "dry": "dry", "wet": "wet",
+        ],
         "logic.stock.effect.tape_delay": [
             "note": "note", "feedback": "feedback", "low_cut": "low_cut", "high_cut": "high_cut",
             "flutter_rate": "flutter_rate", "flutter_intensity": "flutter_intensity",
