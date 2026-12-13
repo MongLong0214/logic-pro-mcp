@@ -1075,6 +1075,40 @@ class FixtureOwnershipTests(unittest.TestCase):
         self.assertIn("logic-busy", second["outcome"][1])
         self.assertEqual(self.calls.count(["fixture-focus"]), 1)
 
+    def test_native_refuses_a_busy_lock_before_preparing_logic(self):
+        with P.driving_logic("another runner"):
+            status, detail = self.native([(0, "")], None)
+        self.assertEqual(status, "failed", detail)
+        self.assertIn("logic-busy", detail)
+        self.assertEqual(self.calls, [])
+
+    def test_native_excludes_qualification_through_the_retry(self):
+        def competing_qualification():
+            mark = len(self.calls)
+            status, detail = self.qualify()
+            self.assertEqual(status, "failed", detail)
+            self.assertIn("logic-busy", detail)
+            self.assertEqual(self.calls[mark:], [])
+
+        answers = [(1, "logic_not_frontmost"), (0, "")]
+        with mock.patch.object(P, "driving_logic", wraps=P.driving_logic) as leases:
+            status, detail = self.native(answers, competing_qualification)
+        self.assertEqual(status, "done", detail)
+        self.assertEqual(answers, [])
+        self.assertEqual(leases.call_count, 2)  # one native lease and one refused qualification
+        with P.driving_logic("after native"):
+            pass
+
+    def test_native_releases_the_lock_after_uncertain_delivery_without_retrying(self):
+        answers = [(79, "HTTP Error 502: Bad Gateway"), (0, "would overwrite")]
+        status, detail = self.native(answers, lambda: None)
+        self.assertEqual(status, "failed", detail)
+        self.assertIn("delivery uncertain", detail)
+        self.assertEqual(answers, [(0, "would overwrite")])
+        self.assertEqual(self.calls.count(["fixture-focus"]), 1)
+        with P.driving_logic("after uncertain delivery"):
+            pass
+
     def test_a_replacement_that_inherits_the_ownership_is_neither_closed_nor_removed(self):
         for still_open in (True, False):
             with self.subTest(still_open=still_open):
