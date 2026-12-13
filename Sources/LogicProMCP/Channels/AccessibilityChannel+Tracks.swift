@@ -4257,15 +4257,21 @@ extension AccessibilityChannel {
                 hint: "track.rename requires 'index' (Int) and 'name' (String)"
             ))
         }
-        let truncatedName = String(name.prefix(255))
-        let baseExtras: [String: Any] = ["track": index, "requested": truncatedName]
+        guard name.utf8.count <= TrackDispatcher.maxTrackNameUTF8Bytes else {
+            return .error(HonestContract.encodeStateC(
+                error: .invalidParams,
+                hint: "Track name exceeds \(TrackDispatcher.maxTrackNameUTF8Bytes) UTF-8 bytes",
+                extras: ["write_attempted": false]
+            ))
+        }
+        let baseExtras: [String: Any] = ["track": index, "requested": name]
 
         func observedTrackName() -> String? {
             AXLogicProElements.trackName(at: index, runtime: runtime)
         }
 
         func verifiedResult(via: String) -> ChannelResult? {
-            guard let observed = observedTrackName(), observed.utf8.elementsEqual(truncatedName.utf8) else { return nil }
+            guard let observed = observedTrackName(), observed.utf8.elementsEqual(name.utf8) else { return nil }
             return .success(HonestContract.encodeStateA(
                 extras: baseExtras.merging([
                     "observed": observed,
@@ -4275,7 +4281,7 @@ extension AccessibilityChannel {
             ))
         }
 
-        if let currentName = observedTrackName(), currentName.utf8.elementsEqual(truncatedName.utf8) {
+        if let currentName = observedTrackName(), currentName.utf8.elementsEqual(name.utf8) {
             return .success(HonestContract.encodeStateA(
                 extras: baseExtras.merging([
                     "observed": currentName,
@@ -4329,7 +4335,7 @@ extension AccessibilityChannel {
 
         if let field = AXLogicProElements.findTrackNameField(trackIndex: index, runtime: runtime) {
             AXHelpers.performAction(field, kAXPressAction, runtime: runtime.ax)
-            AXHelpers.setAttribute(field, kAXValueAttribute, truncatedName as CFTypeRef, runtime: runtime.ax)
+            AXHelpers.setAttribute(field, kAXValueAttribute, name as CFTypeRef, runtime: runtime.ax)
             AXHelpers.performAction(field, kAXConfirmAction, runtime: runtime.ax)
             usleep(50_000)
             if let verified = verifiedResult(via: "ax_set_value") {
@@ -4361,7 +4367,7 @@ extension AccessibilityChannel {
 
         usleep(150_000)
         let typing = typeRenameName(
-            truncatedName,
+            name,
             focus: { readLogicKeyboardFocus(runtime: runtime) },
             mouseRuntime: mouseRuntime
         )
