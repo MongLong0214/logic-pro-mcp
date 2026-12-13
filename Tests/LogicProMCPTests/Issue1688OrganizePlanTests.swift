@@ -335,9 +335,10 @@ struct Issue1688OrganizePlanTests {
             $0["kind"] as? String == "rename" && $0["executable"] as? Bool == true
         }
         #expect(renames.count == eligible.count && !renames.isEmpty)
-        #expect(f.builder.attributeValue(f.app, kAXFocusedUIElementAttribute as String).map {
-            CFEqual($0 as AnyObject, focus == "mixer" ? f.mixer : focus == "rail" ? f.rail : initialSelected)
-        } == true, "the original focus is restored")
+        let finalFocus = try #require(f.builder.attributeValue(f.app, kAXFocusedUIElementAttribute as String))
+        let originalFocus = focus == "mixer" ? f.mixer : focus == "rail" ? f.rail : initialSelected
+        let restored = CFEqual(finalFocus as AnyObject, originalFocus)
+        #expect(restored, "the original focus is restored")
     }
 
     /// REG-01: type evidence needs an owned association, which needs navigation. A
