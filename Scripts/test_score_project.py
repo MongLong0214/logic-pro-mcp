@@ -145,3 +145,252 @@ class Project(unittest.TestCase):
                            ("project","other"),("hidden",["unseen"]),("tracks",["one"])]:
             with self.subTest(field=name),self.assertRaises(Incomplete):
                 verify_reopen(expected,dict(proof,**{name:value}))
+
+    def test_destination_cannot_enter_another_project_even_through_an_alias(self):
+        other = self.root / "Other.LOGICX"
+        (other / self.project).parent.mkdir(parents=True)
+        (other / self.project).write_bytes(b"other")
+        link = self.root / "shortcut"
+        link.symlink_to(other, target_is_directory=True)
+        before = sorted(other.rglob("*"))
+        for target in [other, other / "Media", link / "New", self.root / "New.logicx"]:
+            with self.subTest(destination=target.name):
+                with self.assertRaisesRegex(Incomplete, "unsafe_destination"):
+                    with revision(self.source, target, self.original):
+                        pass
+                self.assertEqual(sorted(other.rglob("*")), before)
+        self.assertFalse((self.root / "New.logicx").exists())
+
+    def test_other_project_cannot_be_selected_even_if_the_selector_would_return_success(self):
+        from unittest.mock import Mock
+        host = Mock()
+        target = dict(project="owned", epoch=4, header="track", region="region", strip="sampler")
+        host.read_focus.return_value = dict(target, project="other", inspector="sampler")
+        path = self.root / "Generated.exs"
+        path.write_bytes(b"fixture instrument")
+        with self.assertRaisesRegex(Incomplete, "focus_changed"):
+            bind(host, target, path, sha256(path.read_bytes()).hexdigest(), stereo=True)
+        host.select.assert_not_called()
+        host.load_sampler.assert_not_called()
+
+    def test_binding_reads_the_last_state_and_treats_target_identity_as_immutable(self):
+        from unittest.mock import Mock
+        for action in ["retarget", "swapped", "insert", "stale", "changed"]:
+            with self.subTest(action=action):
+                target = dict(project="owned", epoch=4, header="track", region="region", strip="sampler")
+                path = self.root / "Generated.exs"
+                path.write_bytes(b"fixture instrument")
+                host = Mock()
+                host.read_focus.side_effect = lambda: dict(target, inspector=target["strip"])
+                host.read_inserts.return_value = dict(instrument="Sampler", active_effects=[])
+                host.choose_instrument.return_value = path
+                host.loaded.return_value = dict(instrument="Sampler", name=path.stem, file=path)
+                if action == "retarget":
+                    host.select.side_effect = lambda _: target.update(strip="other")
+                if action == "stale":
+                    def loaded():
+                        target.update(epoch=5)
+                        return dict(instrument="Sampler", name=path.stem, file=path)
+                    host.loaded.side_effect = loaded
+
+                def render():
+                    if action == "changed":
+                        path.write_bytes(b"replaced")
+                    elif action == "swapped":
+                        host.loaded.return_value["name"] = "Other"
+                    elif action == "insert":
+                        host.read_inserts.return_value["active_effects"] = ["delay"]
+                    return self.signal(), 44100
+
+                host.diagnostic.side_effect = render
+                with self.assertRaises(Incomplete):
+                    bind(host, target, path, sha256(path.read_bytes()).hexdigest(), stereo=True)
+                if action in ["stale", "retarget"]:
+                    host.diagnostic.assert_not_called()
+
+    def test_sustain_requires_continuous_audio_and_opposite_channel_isolation(self):
+        for side in [0, 1]:
+            x = self.signal()
+            part = slice(round(2.15 * 44100), round(3.15 * 44100))
+            x[part, side] = 0 if side == 0 else 0.12
+            with self.subTest(channel=side), self.assertRaises(Incomplete):
+                check_zones(x, 44100, stereo=True)
+
+    def test_empty_reopen_expectations_never_prove_complete_playback(self):
+        full = dict(project="owned", score="notes", controls="controls", clock="transport",
+                    instruments="kit", tracks=["keys"], markers=[])
+        for name in ["project", "score", "controls", "clock", "tracks", "instruments"]:
+            changed = dict(full, **{name: [] if name == "tracks" else ""})
+            mirror = dict(changed, complete=True, staging_available=False, exported_markers=[],
+                          missing_media=[], external_midi=[], audio_regions=[], frozen=[], hidden=[])
+            with self.subTest(field=name), self.assertRaises(Incomplete):
+                verify_reopen(changed, mirror)
+
+    def test_matching_harmonics_do_not_hide_another_voice_or_a_shortened_key(self):
+        for problem in ("extra voice", "detuned", "short key", "broken sustain", "late crosstalk"):
+            audio = self.signal()
+            if problem == "extra voice":
+                audio[:, 0] += .06 * np.sin(2 * np.pi * 550 * np.arange(len(audio)) / 44100)
+            elif problem == "detuned":
+                t = np.arange(22050) * 2 * np.pi * 441 / 44100
+                audio[11025:33075, 0] = .36 * (np.sin(t) + .32 * np.sin(3 * t))
+            elif problem == "short key":
+                audio[round(.60 * 44100):44100, 0] = 0
+            elif problem == "broken sustain":
+                audio[90000:90500, 0] = 0
+            else:
+                audio[round(4.1 * 44100):round(4.2 * 44100), 1] = .2
+            with self.subTest(problem=problem), self.assertRaises(Incomplete):
+                check_zones(audio, 44100, stereo=True)
+
+    def test_marker_time_and_track_identity_do_not_coerce_to_boolean(self):
+        original = dict(project="owned", score="score", controls=[], clock="transport",
+                        instruments="kit", tracks=[1], markers=[("M", 0)])
+        full = dict(original, complete=True, exported_markers=original["markers"], staging_available=False,
+                    audio_regions=[], frozen=[], hidden=[], missing_media=[], external_midi=[])
+        self.assertTrue(verify_reopen(original, full))
+        for key, value in (("tracks", [True]), ("markers", [("M", False)]),
+                           ("exported_markers", [("M", False)])):
+            with self.subTest(key=key), self.assertRaises(Incomplete):
+                verify_reopen(original, dict(full, **{key: value}))
+
+    def test_wrong_inspector_identity_stops_before_inserting_the_sampler(self):
+        from unittest.mock import Mock
+        target = dict(project="owned", epoch=1, header=3, region=8, strip=1)
+        host = Mock()
+        host.read_focus.return_value = dict(target, inspector=True)
+        path = self.root / "Kit.exs"
+        path.write_bytes(b"generated")
+        with self.assertRaisesRegex(Incomplete, "focus_changed"):
+            bind(host, target, path, sha256(b"generated").hexdigest(), stereo=True)
+        host.load_sampler.assert_not_called()
+
+    def test_replacing_the_directory_even_with_identical_contents_breaks_ownership(self):
+        import shutil
+        with self.assertRaisesRegex(Incomplete, "source_changed"):
+            with revision(self.source, self.target, self.original):
+                previous = self.source.rename(self.root / "Other.logicx")
+                shutil.copytree(previous, self.source)
+                self.assertEqual(self.original, fingerprint(self.source))
+
+    def test_unavailable_assets_and_missing_packages_have_an_incomplete_observation(self):
+        from .score_project.package import file_hash
+        with self.assertRaises(Incomplete):
+            file_hash(self.root / "Missing.exs")
+        with self.assertRaises(Incomplete):
+            with revision(self.root / "Unknown.logicx", self.target, self.original):
+                self.fail("missing source entered")
+
+    def test_unlisted_audio_outside_media_cannot_hide_in_an_arbitrary_extension(self):
+        samples = self.source / "Media" / "Samples" / "Test"
+        samples.mkdir(parents=True)
+        sample = b"generated"
+        (samples / "Key.wav").write_bytes(sample)
+        expected = {"Test/Key.wav": sha256(sample).hexdigest()}
+        check_samples(self.source, expected)
+        for header in (b"RF64" + bytes(4) + b"WAVE", bytes(4) + b"ftypM4A ", b"BW64" + bytes(4) + b"WAVE"):
+            (self.source / "Data").write_bytes(header)
+            with self.subTest(header=header), self.assertRaisesRegex(Incomplete, "unexpected_audio"):
+                check_samples(self.source, expected)
+
+    def test_a_matching_placeholder_is_not_a_complete_track_or_instrument(self):
+        expected = dict(project="copy", score="notes", tracks=["a"], clock="tempo",
+                        controls=[], instruments=["piano"], markers=[])
+        for part, empty in [("tracks", [None]), ("instruments", [" "]), ("score", [dict()])]:
+            planned = dict(expected, **{part: empty})
+            state = dict(planned, complete=True, staging_available=False, exported_markers=[],
+                         audio_regions=[], external_midi=[], frozen=[], hidden=[], missing_media=[])
+            with self.subTest(part=part), self.assertRaises(Incomplete):
+                verify_reopen(planned, state)
+
+    def test_nested_observation_gaps_are_incomplete_even_when_they_match(self):
+        expected = dict(project="owned", tracks=[{"id": 2, "label": "Strings"}],
+                        instruments={"voice": ["A"]}, score="events", clock="tempo",
+                        controls=[], markers=[])
+        for part, bad in [
+            ("tracks", [{"id": None}]),
+            ("instruments", {"voice": [{"file": " "}]}),
+            ("clock", {"tempo": [float("inf")]}),
+            ("score", {"track": [[]]}),
+            ("markers", [(" ", 3840)]),
+            ("project", {"": "owned"}),
+        ]:
+            plan = dict(expected, **{part: bad})
+            readback = dict(plan, complete=True, exported_markers=plan["markers"],
+                            staging_available=False, missing_media=[], audio_regions=[],
+                            external_midi=[], frozen=[], hidden=[])
+            with self.subTest(part=part), self.assertRaises(Incomplete):
+                verify_reopen(plan, readback)
+
+    def test_partial_diagnostic_and_wrong_rate_cannot_certify_an_instrument(self):
+        self.assertEqual(len(check_zones(self.signal(), 44100.0, stereo=True)), 3)
+        for audio, rate in [([[], [0]], 44100), (self.signal(), "44100"),
+                            (self.signal(), np.array([44100, 44100]))]:
+            with self.subTest(rate=rate), self.assertRaises(Incomplete):
+                check_zones(audio, rate, stereo=True)
+
+    def test_channel_evidence_covers_mono_and_the_complete_stereo_pulse(self):
+        stereo = self.signal()
+        stereo[round(.26 * 44100):round(.285 * 44100), 1] = .08
+        wrong_pan = self.signal(False)
+        wrong_pan[:, 1] *= .5
+        inverted = self.signal(False)
+        inverted[:, 0] *= -1
+        for samples, split in [(stereo, True), (wrong_pan, False), (inverted, False)]:
+            with self.subTest(split=split), self.assertRaises(Incomplete):
+                check_zones(samples, 44100, stereo=split)
+
+    def test_allowlist_rejects_malformed_and_ambiguous_voice_records(self):
+        sub = self.source / "Media" / "Samples" / "Voice"
+        sub.mkdir(parents=True)
+        (sub / "Zone.wav").write_bytes(b"generated")
+        digest = sha256(b"generated").hexdigest()
+        for invalid in (["Voice/Zone.wav"], {None: digest}, {"Voice/Zone.wav": None},
+                        {"Voice/Zone.wav": digest, "Voice/zone.wav": digest}):
+            with self.subTest(value=invalid), self.assertRaises(Incomplete):
+                check_samples(self.source, invalid)
+
+    def test_non_directory_destination_is_a_named_incomplete_result(self):
+        self.target.write_bytes(b"prior version")
+        with self.assertRaises(Incomplete), revision(self.source, self.target, self.original):
+            self.fail("invalid destination")
+        self.assertEqual(self.target.read_bytes(), b"prior version")
+
+    def test_an_empty_project_data_file_is_not_a_revision(self):
+        (self.source / self.project).write_bytes(b"")
+        with self.assertRaises(Incomplete):
+            fingerprint(self.source)
+
+    def test_distinct_headers_can_share_a_display_name_but_not_an_identifier(self):
+        tracks = [{"id": 2, "label": "Keys"}, {"id": 7, "label": "Keys"}]
+        expected = dict(project="owned", score="notes", tracks=tracks, clock="tempo",
+                        instruments="kit", controls=[], markers=[])
+        proof = dict(expected, complete=True, exported_markers=[], staging_available=False,
+                     missing_media=[], audio_regions=[], external_midi=[], frozen=[], hidden=[])
+        self.assertTrue(verify_reopen(expected, proof))
+        for repeated in ([1, 1], [True, 2], [{"label": "Keys"}], [2, " "],
+                         [tracks[0], {"id": 2, "label": "Bass"}]):
+            with self.subTest(tracks=repeated), self.assertRaises(Incomplete):
+                verify_reopen(dict(expected, tracks=repeated), dict(proof, tracks=repeated))
+
+    def test_an_invalid_probe_cannot_select_or_mutate_the_host(self):
+        from unittest.mock import Mock
+        target = dict(project="owned", epoch=1, header=1, region=2, strip=3)
+        path = self.root / "Kit.exs"
+        for mode, content in ((None, b"fixture"), (1, b"fixture"), (False, b"")):
+            path.write_bytes(content)
+            host = Mock()
+            host.read_focus.return_value = dict(target, inspector=3)
+            with self.subTest(mode=mode), self.assertRaises(Incomplete):
+                bind(host, target, path, sha256(content).hexdigest(), stereo=mode)
+            host.select.assert_not_called()
+            host.load_sampler.assert_not_called()
+
+    def test_unplanned_sound_between_measured_notes_invalidates_the_probe(self):
+        for stereo in (False, True):
+            for at in (.1, .9, 1.6, 5.5):
+                samples = self.signal(stereo)
+                first = round(at * 44100)
+                samples[first:first+64] = .04
+                with self.subTest(at=at, stereo=stereo), self.assertRaises(Incomplete):
+                    check_zones(samples, 44100, stereo=stereo)
