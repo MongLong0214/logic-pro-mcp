@@ -5733,37 +5733,94 @@ private let ignoredVolumeNudgeReadings: [[Double?]] = {
     var delayed: [Double?] = Array(repeating: 112, count: 14)
     delayed.append(102)
     var readings: [[Double?]] = [[102, nil, nil, nil, nil], moving, delayed, [111, 112, 112, 102, 102]]
-    for count in [2, 4, 5, 12, 21] { readings.append(Array(repeating: 102, count: count)) }
+    for count in [2, 4, 5, 12, 21, 30] { readings.append(Array(repeating: 102, count: count)) }
     return readings
 }()
 
-@Test(arguments: ignoredVolumeNudgeReadings)
-func testIssue1606FirstNudgeMustSettleBeforeSkippingCoarseMovement(_ values: [Double?]) async throws {
+@Test(arguments: ignoredVolumeNudgeReadings, [
+    (start: 112.0, responsive: true), (start: 112.0, responsive: false),
+    (start: 84.0, responsive: true), (start: 84.0, responsive: false),
+])
+func testIssue1606FirstNudgeMustSettleBeforeSkippingCoarseMovement(
+    _ values: [Double?], _ scenario: (start: Double, responsive: Bool)
+) async throws {
+    let (start, responsive) = scenario
     let builder = FakeAXRuntimeBuilder()
     let app = builder.element(1_606_510)
     let window = builder.element(1_606_511)
     builder.setAttribute(app, kAXMainWindowAttribute as String, window)
     let controls = attachTrackHeaderRail(
         builder, window: window, siblings: [], baseID: 1_606_520,
-        volume: (value: 112, min: 0, max: 233),
+        volume: (value: start, min: 0, max: 233),
         pan: (value: 64, min: 0, max: 127)
     )
-    let runtime = nudgeResponsiveLogicRuntime(builder, app: app, transient: FirstNudgeReadback(values))
+    // Reflect the same readings around the target to exercise both directions.
+    let readings = start > 98 ? values : values.map { $0.map { 2 * 98 - $0 } }
+    let samples = FirstNudgeReadback(readings)
+    let runtime = nudgeResponsiveLogicRuntime(builder, app: app,
+        valueWrites: responsive ? .oneRawTowardWritten : .ignored, transient: samples)
     let channel = makeAXBackedAccessibilityChannel(builder: builder, app: app, logicRuntime: runtime)
     let result = await channel.execute(
         operation: "mixer.set_volume", params: ["index": "0", "value": "0.5"]
     )
     let receipt = decodeAccessibilityJSON(result.message)
+    let expected = responsive ? 98.0 : (start > 98 ? 102.0 : 94.0)
+    expectVolumeActions(builder, slider: controls.volume, increasing: start < 98, nudges: 2)
+    #expect(headerRaw(builder, controls.volume) == expected)
+    #expect(headerRaw(builder, controls.pan) == 64)
     #expect(receipt["state"] as? String == "A")
-    #expect(try #require(receipt["reached_exact"] as? Bool))
-    #expect(receipt["fine_steps"] as? Int == 4)
-    #expect(headerRaw(builder, controls.volume) == 98)
+    #expect(receipt["observed_raw"] as? Double == expected)
+    let exact = try #require(receipt["reached_exact"] as? Bool)
+    #expect(exact == responsive)
+    #expect(receipt["nudge_steps"] as? Int == 2)
+    #expect(receipt["fine_steps"] as? Int == samples.fineWrites.count)
+    #expect(samples.fineWrites.count == (responsive ? 4 : 2))
+}
+
+@Test(arguments: [101.0, 95.0], [false, true])
+func testIssue1606ReversalRequiresCurrentMotion(_ start: Double, _ landed: Bool) async throws {
+    let direction = start < 98 ? 1.0 : -1.0
+    let crossing = start + direction * 10
+    // A failed confirming read, a late read, a moving value at the settle
+    // limit, and a repeated transient can all report a crossing.
+    var moving: [Double?] = (0..<13).map { start + direction * Double(1 + $0 % 5) }
+    moving.append(crossing)
+    let delayed: [Double?] = Array(repeating: start, count: 14) + [crossing]
+    var readings: [[Double?]] = [[crossing, nil, nil, nil, nil], delayed, moving, [crossing, crossing]]
+    // The display may still show the start even after the long read.
+    if landed { readings.append(Array(repeating: start, count: 15)) }
+    for values in readings {
+        let builder = FakeAXRuntimeBuilder()
+        let app = builder.element(1_606_910), window = builder.element(1_606_911)
+        builder.setAttribute(app, kAXMainWindowAttribute as String, window)
+        let controls = attachTrackHeaderRail(
+            builder, window: window, siblings: [], baseID: 1_606_920,
+            volume: (value: start, min: 0, max: 233),
+            pan: (value: 64, min: 0, max: 127)
+        )
+        let samples = FirstNudgeReadback(values, firstNudgeMoves: landed)
+        let runtime = nudgeResponsiveLogicRuntime(builder, app: app, valueWrites: .ignored, transient: samples)
+        let channel = makeAXBackedAccessibilityChannel(builder: builder, app: app, logicRuntime: runtime)
+        let result = await channel.execute(
+            operation: "mixer.set_volume", params: ["index": "0", "value": "0.5"]
+        )
+        let receipt = decodeAccessibilityJSON(result.message)
+        expectVolumeActions(builder, slider: controls.volume, increasing: start < 98, nudges: 1, reversing: landed)
+        #expect(headerRaw(builder, controls.volume) == start)
+        #expect(headerRaw(builder, controls.pan) == 64)
+        #expect(receipt["state"] as? String == "A")
+        #expect(receipt["observed_raw"] as? Double == start)
+        #expect(receipt["nudge_steps"] as? Int == 1)
+        #expect(receipt["fine_steps"] as? Int == samples.fineWrites.count)
+        #expect(samples.fineWrites.count == (landed ? 1 : 0))
+    }
 }
 
 @Test(arguments: [111.0, 85.0], [
     "stale", "stalePair", "replayed", "replayedResponsive", "missing", "lagging",
     "lateReplay", "lateReplayResponsive", "dropout", "dropoutResponsive",
     "lateDropout", "lateDropoutResponsive", "alternating", "alternatingResponsive",
+    "stillStale", "stillStaleResponsive", "returnsToStart",
 ])
 func testIssue1606StaleSampleCannotChooseTheFartherDetent(_ start: Double, _ sample: String) async throws {
     let builder = FakeAXRuntimeBuilder()
@@ -5786,6 +5843,13 @@ func testIssue1606StaleSampleCannotChooseTheFartherDetent(_ start: Double, _ sam
     case "replayed", "replayedResponsive":
         // A run of the original value can outlast the usual settle pair.
         values = [nearer, nearer] + Array(repeating: start, count: 12)
+    case "returnsToStart":
+        // The landing is visible in both polling windows and the first
+        // confirmation. A late echo of the start cannot erase that movement.
+        values = Array(repeating: nearer, count: 31) + [start, start]
+    case "stillStale", "stillStaleResponsive":
+        // The old value can outlast both fine polling windows.
+        values = [nearer, nearer] + Array(repeating: start, count: 30)
     case "dropout", "dropoutResponsive":
         values = [nearer, nearer, nil, nil, nil, nil]
     case "lateDropout", "lateDropoutResponsive":

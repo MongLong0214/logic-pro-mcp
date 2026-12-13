@@ -680,6 +680,30 @@ extension AccessibilityChannel {
             return nil
         }
 
+        // MixerSettle can return its last sample after a failed confirmation.
+        // Require the final two observations to agree on the original
+        // scale. If still at the old position, wait the whole settle interval.
+        func confirmedPosition(after start: Double) -> Double? {
+            var previous: Double?
+            var repeated = false
+            var changed = false
+            let position = MixerSettle.read(after: start, sleep: sampleWait) {
+                guard case .sample(let sample) = observeSliderOnce(), sameScale(sample.range, range),
+                      (range.min...range.max).contains(sample.raw) else {
+                    repeated = false
+                    return nil
+                }
+                changed = changed || sample.raw != start
+                repeated = sample.raw == previous
+                previous = sample.raw
+                return sample.raw
+            }
+            // Returning to the old reading after seeing movement cannot
+            // establish that the fader stayed there throughout the check.
+            guard repeated, position != start || !changed else { return nil }
+            return position
+        }
+
         let detentRawStep = 10
         // #973: each AXValue write moves the header slider one raw unit toward
         // the requested value. Keep one budget for all such writes, including
@@ -712,41 +736,41 @@ extension AccessibilityChannel {
                 if next == cur { usleep(150_000) }
                 next = previousDetent == nil ? readSlider() : readProgress()
             }
-            guard let next, next != previousDetent else { return nil }
-            if let previousDetent, next == previousDetent + (previousDetent < targetRaw ? 1 : -1) {
-                // A unit step from the old position means the coarse action
-                // did not land. Confirm the new position before another nudge.
-                sampleWait(2_000)
-                guard readSlider() == next else { return nil }
-                lastFineWriteFrom = previousDetent
-                return next
+            guard var position = next else { return nil }
+            if let previousDetent, abs(position - targetRaw) >= abs(cur - targetRaw) {
+                // No progress from the apparent landing. The nudge may have
+                // been ignored. Resume only from a confirmed original position
+                // or one fine step toward the target from there.
+                guard let live = confirmedPosition(after: previousDetent) else { return nil }
+                if live == previousDetent || live == previousDetent + (previousDetent < targetRaw ? 1 : -1) {
+                    lastFineWriteFrom = previousDetent
+                    return live
+                }
+                position = live
             }
-            guard abs(next - targetRaw) < abs(cur - targetRaw) else {
-                fineWriteReadMovingAway = abs(next - targetRaw) > abs(cur - targetRaw)
+            guard abs(position - targetRaw) < abs(cur - targetRaw) else {
+                fineWriteReadMovingAway = abs(position - targetRaw) > abs(cur - targetRaw)
                 return nil
             }
-            return next
+            return position
         }
 
-        // A lost read does not finish the nudge. Resolve its crossing before
-        // entering fine motion. Only two matching observations on the original
-        // scale can establish that it actually moved in the commanded direction.
         func settleNudge(after start: Double) -> Double? {
-            let result = MixerSettle.read(after: start, sleep: sampleWait, read: readSlider)
-            guard headerVolume, result == nil else { return result }
-            var last: Double?
-            var confirmed: Double?
-            _ = MixerSettle.read(after: start, sleep: sampleWait) {
-                guard case .sample(let sample) = observeSliderOnce(), sameScale(sample.range, range),
-                      (range.min...range.max).contains(sample.raw) else { return nil }
-                let advanced = start < targetRaw ? sample.raw > start : sample.raw < start
-                if advanced, sample.raw == last {
-                    confirmed = sample.raw
-                }
-                last = sample.raw
-                return sample.raw
+            var result = MixerSettle.read(after: start, sleep: sampleWait, read: readSlider)
+            if result == start {
+                usleep(150_000)
+                result = readSlider() ?? (headerVolume ? nil : start)
             }
-            return confirmed
+            guard headerVolume else { return result }
+            if let result, result != start, abs(result - targetRaw) <= abs(start - targetRaw) {
+                return result
+            }
+            // A lost read, a stall or an apparent overshoot can provoke a
+            // second nudge in the wrong direction. Recheck before acting.
+            guard let live = confirmedPosition(after: start) else { return nil }
+            if live == start { return result == start ? start : nil }
+            let advanced = start < targetRaw ? live > start : live < start
+            return advanced ? live : nil
         }
 
         var finishWithFineSteps = rawUnitRange
@@ -764,10 +788,6 @@ extension AccessibilityChannel {
             guard var next = settleNudge(after: cur) else {
                 if headerVolume { finishWithFineSteps = false }
                 break
-            }
-            if next == cur {
-                usleep(150_000)
-                next = readSlider() ?? next
             }
             let crossed = (cur < targetRaw && next >= targetRaw) || (cur > targetRaw && next <= targetRaw)
             if crossed {
@@ -787,13 +807,14 @@ extension AccessibilityChannel {
             if headerVolume, next == cur + delta, abs(next - targetRaw) >= 0.5,
                abs(next - targetRaw) < abs(following - targetRaw) {
                 // An absolute write aims at the target from either position.
-                // Only a confirmed step from the farther one needs a nudge.
+                // Resume nudging only at the confirmed farther position or
+                // one fine step from there.
                 guard next.rounded() != targetRaw.rounded() else { break }
                 guard let moved = moveTowardTarget(from: next, previousDetent: cur) else {
                     finishWithFineSteps = false
                     break
                 }
-                guard moved == cur + (goingUp ? 1 : -1) else { break }
+                guard moved == cur || moved == cur + (goingUp ? 1 : -1) else { break }
                 next = moved
             }
             if next == cur { stagnant += 1; if stagnant >= 2 { break } } else { stagnant = 0 }
