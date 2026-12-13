@@ -211,17 +211,13 @@ extension AccessibilityChannel {
               let focus: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String, runtime: ax)
         else { return nil }
         if CFEqual(focus, content) || regions.contains(where: { CFEqual($0.item, focus) }) { return contents }
-        // With no selection, focus can be on the enclosing Tracks group. Bind it
-        // through the same split and legend as the hidden-track control.
-        guard AXHelpers.getRole(focus, runtime: ax) == kAXGroupRole as String,
-              let host = parent(focus), CFEqual(host, window) else { return nil }
-        var ancestor = split
-        for _ in 0..<12 {
-            guard let next = parent(ancestor), !CFEqual(next, window) else { return nil }
-            if CFEqual(next, focus) { return contents }
-            ancestor = next
-        }
-        return nil
+        // Without a selection Logic focuses the innermost Tracks group. Its
+        // outer namesake can contain other panes and cannot authorize a repeat.
+        // hiddenTrackViewRead already verified the split's ancestry to this window.
+        guard let legendSplit = parent(split), let tracks = parent(legendSplit),
+              AXHelpers.getRole(tracks, runtime: ax) == kAXGroupRole as String,
+              CFEqual(tracks, focus) else { return nil }
+        return contents
     }
 
     private static func frame(

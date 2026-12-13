@@ -978,7 +978,7 @@ extension AccessibilityChannel.DuplicateRegionKey {
     }
 
     private enum Change: CaseIterable, Sendable {
-        case none, emptySelection, scrollableTimeline, scrollableTracks, hidden, otherFocus, selectError, subset, changedAtOnce, hiddenAfter
+        case none, emptySelection, outerGroup, scrollableTimeline, scrollableTracks, hidden, otherFocus, selectError, subset, changedAtOnce, hiddenAfter
     }
 
     /// Drive the real selector, menu opening, press boundary and verdict. The same
@@ -1026,9 +1026,10 @@ extension AccessibilityChannel.DuplicateRegionKey {
             let controls = node(5926, kAXGroupRole, children: [hidden])
             let legend = node(5927, kAXSplitGroupRole, children: [controls])
             let legendSplit = node(5928, kAXSplitGroupRole, children: [split, legend])
-            let pane = node(5938, kAXSplitGroupRole, children: [legendSplit])
-            let tracks = node(5937, kAXGroupRole, children: [pane])
-            b.setChildren(window, [tracks])
+            let tracks = node(5937, kAXGroupRole, children: [legendSplit])
+            let outer = node(5938, kAXGroupRole, children: [tracks])
+            b.setChildren(window, [outer])
+            if change == .outerGroup { b.setAttribute(app, kAXFocusedUIElementAttribute, outer) }
             if change == .emptySelection { b.setAttribute(app, kAXFocusedUIElementAttribute, tracks) }
 
             let select = node(5930, kAXMenuItemRole)
@@ -1070,7 +1071,7 @@ extension AccessibilityChannel.DuplicateRegionKey {
             })
             let result = await AccessibilityChannel.defaultDuplicateRegions(scope: .allRegions, runtime: runtime, settle: {})
             let body = try #require(JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])
-            let shouldSelect = ![Change.scrollableTimeline, .scrollableTracks, .hidden, .otherFocus].contains(change)
+            let shouldSelect = ![Change.scrollableTimeline, .scrollableTracks, .hidden, .otherFocus, .outerGroup].contains(change)
             let shouldRepeat = change == .none || change == .emptySelection || change == .hiddenAfter
             let didSelect = b.attributeValue(select, "attempted") != nil
             let didRepeat = b.attributeValue(once, "attempted") != nil
