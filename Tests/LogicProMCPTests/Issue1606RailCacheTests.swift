@@ -89,6 +89,21 @@ struct Issue1606RailCacheTests {
         #expect(other.walks.value > 0)
     }
 
+    @Test("adding or removing the last track invalidates a matching prefix", arguments: [2, 3])
+    func rowCountChanged(initialCount: Int) {
+        let f = Fixture(base: 1_606_850), cache = AXTrackHeaderRailCache()
+        let shorter = Array(f.rows.dropLast())
+        let initial = initialCount == 2 ? shorter : f.rows
+        let updated = initialCount == 2 ? f.rows : shorter
+        f.b.setChildren(f.list, initial)
+        #expect(same(f.rowsRead(cache), initial))
+        let walked = f.walks.value
+        f.b.setChildren(f.list, updated)
+        #expect(same(f.rowsRead(cache), updated))
+        #expect(cache.lastOutcome == .rowsChanged)
+        #expect(f.walks.value > walked)
+    }
+
     @Test("a changed row set falls back to the full walk and answers the new rows")
     func rowsChanged() {
         let f = Fixture(base: 1_606_800), cache = AXTrackHeaderRailCache()
