@@ -75,6 +75,109 @@ class DriverTests(unittest.TestCase):
         fixture.ax = Mock()
         fixture.ax.same.side_effect = lambda a, b: a == b
 
+    def command_fixture(self, name):
+        job = self.job
+        spec = live.COMMANDS[name]
+        bar = list(range(10, 22))
+        selected = bar[spec["bar"]]
+        tree = {1: bar, selected: [22]}
+        attributes = {v: dict(Role="AXMenuBarItem") for v in bar}
+        attributes[selected]["Title"] = spec["path"][0]
+        attributes[22] = dict(Role="AXMenu")
+        parent = 22
+        for title in spec["path"][1:]:
+            leaf = parent + 1
+            tree[parent] = [leaf]
+            attributes[leaf] = dict(Role="AXMenuItem", Title=title)
+            parent = leaf + 1
+            attributes[parent] = dict(Role="AXMenu")
+            tree[leaf] = [parent]
+        tree[leaf] = []
+        attributes[leaf].update(Identifier=spec["identifier"], Enabled=True)
+        job.active, job.current, job.press = Mock(), Mock(), Mock()
+        job.tracks, job.tracks_key = Mock(return_value=50), Mock(return_value=True)
+        job.ax.copy.return_value = (0, 1)
+        job.ax.elements.side_effect = lambda e, key: dict(status=0, elements=tree.get(e, []))
+        job.value = lambda e, k: attributes[e].get(k)
+        return tree, attributes, leaf
+
+    def test_reopened_edit_populates_after_first_read(self):
+        # Logic 13.0/7801 ko-KR census rows 158-159 and the decoy at 181.
+        tree, attrs, leaf = self.command_fixture("select_all")
+        self.assertEqual([attrs[k]["Title"] for k in (13, 23, 25)], ["편집", "선택", "모두"])
+        self.assertEqual(attrs[leaf]["Identifier"], "selectAll:")
+        attrs[31] = dict(Role="AXMenuItem", Title="트랙 선택")
+        attrs[32] = dict(Role="AXMenu")
+        attrs[33] = dict(Role="AXMenuItem", Title="모두", Identifier="localMenuItemAction:", Enabled=True)
+        tree.update({31: [32], 32: [33]})
+        reads = []
+        def children(e, key):
+            if e == 22:
+                reads.append(e)
+                return dict(status=0, elements=[31] if len(reads) == 1 else [31, 23])
+            return dict(status=0, elements=tree.get(e, []))
+
+        self.job.ax.elements.side_effect = children
+        self.job.tracks_key.side_effect = [False, True, True, True]
+        with patch.object(live.time, "sleep"):
+            self.job.menu("select_all", window=50)
+        self.assertEqual(len(reads), 2)
+        self.job.press.assert_called_once_with(leaf)
+
+    def test_command_selectors_and_complete_shared_paths(self):
+        self.assertEqual(len(live.COMMANDS), 10)
+        for name, spec in live.COMMANDS.items():
+            with self.subTest(command=name):
+                tree, attrs, leaf = self.command_fixture(name)
+                if name in ("save_as", "select_all"):
+                    attrs[leaf]["Title"] = "changed"
+                self.job.menu(name, window=50)
+                self.job.press.assert_called_once_with(leaf)
+                self.job.press.reset_mock()
+                tree[leaf - 1].append(leaf)
+                with self.assertRaises(RuntimeError):
+                    self.job.menu(name, window=50)
+                tree[leaf - 1].pop()
+                attrs[leaf]["Identifier"] = "different:"
+                with patch.object(live.time, "monotonic", side_effect=[0, 10]), \
+                        self.assertRaises((RuntimeError, TimeoutError)):
+                    self.job.menu(name, window=50)
+                self.job.press.assert_not_called()
+
+    def test_command_wait_refuses_missing_disabled_and_wrong_scope(self):
+        for name in live.COMMANDS:
+            for reason in ("missing", "disabled"):
+                tree, attrs, leaf = self.command_fixture(name)
+                if reason == "missing":
+                    tree[22] = []
+                else:
+                    attrs[leaf]["Enabled"] = False
+                with self.subTest(name=name, reason=reason), \
+                        patch.object(live.time, "monotonic", side_effect=[0, 11]), \
+                        self.assertRaisesRegex(TimeoutError, "menu not ready"):
+                    self.job.menu(name, window=50)
+                self.job.press.assert_not_called()
+        self.command_fixture("select_all")
+        self.job.tracks_key.side_effect = [True, False]
+        with patch.object(live.time, "monotonic", side_effect=[0, 11]), self.assertRaises(TimeoutError):
+            self.job.menu("select_all", window=50)
+        self.job.press.assert_not_called()
+
+    def test_text_focus_and_non_key_windows_do_not_own_selection(self):
+        job = self.job
+        job.owned, job.document = 50, "fixture"
+        job.current, job.one = Mock(), Mock(return_value=52)
+        attrs = {50: {"Document": "fixture", "Main": 1}, 51: {"Role": "AXTextField"}}
+        job.value = lambda e, k: attrs[e].get(k)
+        job.ax.copy.side_effect = [(0, 48), (0, 50), (0, 51), (0, 50), (0, 51), (0, 52)]
+        self.assertFalse(job.tracks_key(50))
+        self.assertFalse(job.tracks_key(50))
+        attrs[51]["Role"] = "AXLayoutArea"
+        self.assertTrue(job.tracks_key(50))
+        attrs[50]["Document"] = "other"
+        with self.assertRaisesRegex(RuntimeError, "target changed"):
+            job.tracks_key(50)
+
     def new_fixture(self, statuses):
         job = self.job
         job.existing = []
@@ -109,7 +212,7 @@ class DriverTests(unittest.TestCase):
         with patch.object(live.time, "monotonic", side_effect=[0, 12, 24, 25.1]), \
                 patch.object(live.time, "sleep"), self.assertRaisesRegex(TimeoutError, "empty project"):
             job.new_project()
-        job.menu.assert_called_once_with("파일", "신규")
+        job.menu.assert_called_once_with("new")
         job.press.assert_not_called()
         self.assertFalse(job.polling_new)
         with self.assertRaisesRegex(RuntimeError, "Frontmost"):

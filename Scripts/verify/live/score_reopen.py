@@ -32,6 +32,9 @@ def check(ok, label):
         raise RuntimeError(label)
 
 
+COMMANDS = json.loads(Path(__file__).with_name("score_commands.json").read_text(encoding="utf-8"))["commands"]
+
+
 def wait(fn, label, timeout=10):
     until = time.monotonic() + timeout
     while True:
@@ -328,18 +331,110 @@ class Host:
             Quartz.CGEventPostToPid(pid, event)
         time.sleep(0.35)
 
-    def menu(self, *path, window=None):
-        self.active()
-        root = self.ax.copy(self.ax.app, "AXMenuBar")[1]
-        check(root, "application menu")
-        for index, title in enumerate(path):
-            if index:
-                root = self.one(root, "Menu", depth=1)
-            root = self.one(root, "MenuItem" if index else "MenuBarItem", title, depth=1)
-        if window:
-            self.current(window)
-        check(self.value(root, "Enabled"), "disabled menu " + path[-1])
-        self.press(root)
+    def command_item(self, path, selector, position):
+        """Re-read the menu bar each time. Logic can replace it after closing a panel."""
+        status, bar = self.ax.copy(self.ax.app, "AXMenuBar")
+        check(status in (0, cfbridge.AX_NO_VALUE), "unreadable menu bar")
+        if not bar:
+            return None
+        menus = self.find(bar, "MenuBarItem", depth=1)
+        entries = [e for e in menus if self.value(e, "Title") == path[0]]
+        if not entries:
+            return None
+        parent = unique(entries, "menu bar entry")
+        if selector == "globalMenuItemCall:":
+            # This dispatcher is shared. Require the complete measured hierarchy too.
+            check(position < len(menus) and self.ax.same(menus[position], parent), "wrong menu position")
+            for title in path[1:]:
+                menus = self.find(parent, "Menu", depth=1)
+                if not menus:
+                    return None
+                items = self.find(unique(menus, "submenu"), "MenuItem", title, depth=1)
+                if not items:
+                    return None
+                parent = unique(items, "named command")
+            check(self.value(parent, "Identifier") == selector, "wrong command identifier")
+            return parent
+
+        if selector == "saveDocumentAs:":
+            roots = self.find(parent, "Menu", depth=1)
+            if not roots:
+                return None
+            direct = self.find(unique(roots, "File menu"), "MenuItem", ident=selector, depth=1)
+            return unique(direct, selector) if direct else None
+
+        hits = []
+        remaining = 768
+
+        def visit(node, depth):
+            nonlocal remaining
+            listing = self.ax.elements(node, "AXChildren")
+            status = listing["status"]
+            if status in cfbridge.AX_ANSWERS and self.value(node, "Role") == "AXMenuItem":
+                return
+            check(status == 0 and type(listing["elements"]) is list, "unreadable command tree")
+            for child in listing["elements"]:
+                remaining -= 1
+                check(remaining >= 0 and depth < 10, "incomplete command tree")
+                role = self.value(child, "Role")
+                check(role in ("AXMenu", "AXMenuItem"), "unexpected menu child")
+                if role == "AXMenuItem" and self.value(child, "Identifier") == selector:
+                    hits.append(child)
+                visit(child, depth + 1)
+
+        visit(parent, 0)
+        return unique(hits, selector) if hits else None
+
+    def tracks_key(self, w, *, scope=True):
+        """Require the owned Tracks window to have keyboard focus after MIDI export."""
+        self.current(w)
+        check(self.ax.same(w, self.owned) and self.document == self.value(w, "Document"),
+              "selection target changed")
+        status, key = self.ax.copy(self.ax.app, "AXFocusedWindow")
+        check(status in (0, cfbridge.AX_NO_VALUE), "unreadable key window")
+        if not key or not self.ax.same(w, key) or not self.flag(w, "Main"):
+            return False
+        if not scope:
+            return True
+        tracks = self.one(w, "Group", "트랙", depth=1)
+        status, element = self.ax.copy(self.ax.app, "AXFocusedUIElement")
+        for _ in range(16):
+            if not element or status != 0:
+                return False
+            if self.ax.same(element, tracks):
+                return True
+            role = self.value(element, "Role")
+            if not role or role in ("AXTextField", "AXTextArea", "AXComboBox", "AXWindow"):
+                return False
+            status, element = self.ax.copy(element, "AXParent")
+        return False
+
+    def menu(self, name, window=None):
+        spec = COMMANDS[name]
+        path, selector = spec["path"], spec["identifier"]
+        select = selector == "selectAll:"
+        check(not select or window, "selection requires Tracks")
+
+        def ready():
+            self.active()
+            if window:
+                self.current(window)
+            if select and not self.tracks_key(window):
+                return None
+            command = self.command_item(path, selector, spec["bar"])
+            if not command or not self.flag(command, "Enabled"):
+                return None
+            if window:
+                self.current(window)
+            if select:
+                if not self.tracks_key(window):
+                    return None
+                self.tracks()
+            check(self.value(command, "Identifier") == selector, "command changed")
+            return command
+
+        command = wait(ready, "menu not ready or wrong focus: " + selector + " " + path[-1], 8)
+        self.press(command)
 
     def popup(self, w, popup, value, *, bound=False):
         require_target = self.modal_owner if bound else self.current
@@ -446,7 +541,7 @@ class Qualification(Host):
         super().__init__()
 
     def settings(self, restore=False, verify=False):
-        self.menu("Logic Pro", "설정", "일반…")
+        self.menu("settings")
         self.in_settings = True
         w = None
         try:
@@ -507,7 +602,7 @@ class Qualification(Host):
 
     def new_project(self):
         self.creating = True
-        self.menu("파일", "신규")
+        self.menu("new")
         view = wait(self.poll_new_window, "empty project", 25)
         w = view.element
         if self.value(w, "Identifier") == "newProjectDialog":
@@ -538,7 +633,7 @@ class Qualification(Host):
         self.press(self.one(sheet, "Button", "생성"))
         wait(lambda: not self.find(w, "Sheet", "새로운 트랙", depth=1), "instrument created")
         time.sleep(1.2)
-        self.menu("파일", "가져오기", "MIDI 파일…", window=self.tracks())
+        self.menu("import_midi", window=self.tracks())
         self.panel(self.source, "가져오기", opening=True)
         time.sleep(0.6)
         if self.front() and not self.ax.same(w, self.front()):
@@ -550,7 +645,7 @@ class Qualification(Host):
         wait(lambda: self.front() and self.ax.same(w, self.front()), "imported", 20)
         time.sleep(1.8)
         self.lanes()
-        self.menu("파일", "별도 저장…", window=self.tracks())
+        self.menu("save_as", window=self.tracks())
         self.panel(self.project, "저장", package=True)
         self.bind_package(wait(self.package_view, "saved package", 30))
         wait(lambda: self.saved(self.owned), "saved state")
@@ -597,7 +692,7 @@ class Qualification(Host):
             w = self.tracks()
         if clean_only:
             check(self.saved(w), "unexpected edits")
-        self.menu("파일", "프로젝트 닫기", window=w)
+        self.menu("close", window=w)
 
         def absent(views):
             return all(v.path and v.path != self.project and not self.ax.same(w, v.element)
@@ -647,7 +742,7 @@ class Qualification(Host):
 
     def export(self, change):
         path = self.root / (change + ".mid")
-        self.menu("파일", "내보내기", "모든 MIDI 트랙을 MIDI 파일로…", window=self.tracks())
+        self.menu("export_midi", window=self.tracks())
         self.panel(path, "저장")
         time.sleep(0.3)
         notes = self.validate_midi(path, change, exported=True)
@@ -669,6 +764,7 @@ class Qualification(Host):
               and ("음소거" in self.value(region, "Description")) == muted, "mute readback")
 
     def select_all(self):
+        wait(lambda: self.tracks_key(self.owned, scope=False), "reopened Tracks not main/key", 8)
         w = self.tracks()
         row, _ = self.lanes()["lead"]
         self.click(w, self.one(row, "RadioButton", "포커스 있음"))
@@ -677,8 +773,8 @@ class Qualification(Host):
         if self.flag(cycle):
             self.click(w, cycle)
         check(self.value(cycle, "Value") == 0, "cycle off")
-        self.menu("편집", "선택", "모두", window=self.tracks())
-        check(all(self.value(region, "Selected") for _, region in self.lanes().values()), "bounce selection")
+        self.menu("select_all", window=w)
+        check(all(self.flag(region, "Selected") for _, region in self.lanes().values()), "bounce selection")
 
 
     def configure(self, dialog, restore=False, verify=False):
@@ -727,7 +823,7 @@ class Qualification(Host):
 
     def bounce_dialog(self):
         self.select_all()
-        self.menu("파일", "바운스", "프로젝트 또는 섹션…", window=self.tracks())
+        self.menu("bounce", window=self.tracks())
         dialog = self.dialog("_NS:1217")
         time.sleep(0.3)
         self.modal_owner(dialog)
@@ -810,7 +906,7 @@ class Qualification(Host):
         w = self.tracks()
         before = {name: self.value(row, "Description") for name, (row, _) in self.lanes().items()}
         if not self.find(w, "Group", "브라우저", depth=1):
-            self.menu("보기", "브라우저", window=w)
+            self.menu("browser", window=w)
             time.sleep(0.6)
         panel = self.one(w, "Group", "브라우저", depth=1)
         for title in ["선택 부분에 연결", "선택 부분에서 대치"]:
@@ -894,7 +990,7 @@ class Qualification(Host):
 
     def edit(self, change):
         self.select_lead()
-        self.menu("윈도우", "이벤트 목록 열기", window=self.tracks())
+        self.menu("events", window=self.tracks())
         w = self.dialog(title=self.project.stem + " - QA1750Lead - 이벤트 목록")
         time.sleep(0.65)
         try:
