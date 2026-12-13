@@ -162,10 +162,11 @@ def workflow_problems(workflow):
                     'artifact.get("digest")', 'artifact.get("id")'):
         if binding not in native:
             problems.append(f"native job does not bind {binding}")
-    if re.search(r"^    if:.*(docs|full-validation|change-scope)", native, re.M):
-        problems.append("native gate is path-conditional")
-    if re.search(r"^    if:.*full-validation", release, re.M):
-        problems.append("release artifact is skipped for documentation changes")
+    if re.findall(r"^    if: (.*)$", native, re.M) != [
+            "${{ !cancelled() && needs.change-scope.outputs.gate == 'build' }}"]:
+        problems.append("native gate must run on every uncancelled integration")
+    if re.findall(r"^    if: (.*)$", release, re.M) != ["${{ needs.change-scope.outputs.gate == 'build' }}"]:
+        problems.append("only integration candidates should build the release artifact")
     attempt_artifact = "release-runtime-${{ github.run_id }}-${{ github.run_attempt }}"
     if attempt_artifact not in release:
         problems.append("release artifact is not bound to the run attempt")
@@ -178,7 +179,7 @@ def workflow_problems(workflow):
     listing = job_body(workflow, "linux-listing") or ""
     listing_name = "listing-macos-${{ github.run_id }}-${{ github.run_attempt }}"
     if (f"listing-artifact: {listing_name}" not in release or f"name: {listing_name}" not in release
-            or "name: ${{ needs.release-build.outputs.listing-artifact }}" not in listing
+            or "name: ${{ needs.release-build.outputs.listing-artifact || needs.test-build.outputs.listing-artifact }}" not in listing
             or "github.run_attempt" in listing):
         problems.append("Linux must compare the listing uploaded by the actual release attempt")
     for dependency in ("canon-locales", "linux-listing", "native-logic-e2e"):
@@ -206,9 +207,10 @@ def shard_problems(workflow):
     shards = job_body(workflow, "test-shards") or ""
     if count != 4:
         problems.append("the two pairs must cover exactly four serial manifests")
-    expected = ", ".join(str(index) for index in range(count // 2))
-    if re.findall(r"^        shard: \[([^\]]*)\]$", shards, re.M) != [expected]:
-        problems.append(f"test-shards does not run exactly shards {expected}")
+    scope = job_body(workflow, "change-scope") or ""
+    if (re.findall(r"^            shards='(.*)'$", scope, re.M) != ["[0]", "[0,1]"]
+            or re.findall(r"^        shard: (.*)$", shards, re.M) != ["${{ fromJSON(needs.change-scope.outputs.shards) }}"]):
+        problems.append("test-shards must run one source pair or both integration pairs")
     if "include:" in shards:
         problems.append("test-shards matrix carries hand-written include entries")
     if not re.search(rf"^      max-parallel: {count // 2}$", shards, re.M):
@@ -291,17 +293,129 @@ class RequiredVerificationWorkflow(unittest.TestCase):
     def test_real_workflow_is_fail_closed(self):
         self.assertEqual(workflow_problems(read(".github/workflows/ci.yml")), [])
 
-    def test_only_a_regular_roadmap_edit_can_use_the_documentation_shortcut(self):
-        script = step_script(read(".github/workflows/ci.yml"), "change-scope",
-                             "Classify changed paths")
-        mutations = {
+    def test_source_smoke_and_integration_run_different_work(self):
+        workflow = read(".github/workflows/ci.yml")
+        script = step_script(workflow, "change-scope", "Classify candidate")
+        shards = job_body(workflow, "test-shards")
+        product = job_body(workflow, "product-validation")
+        native = job_body(workflow, "native-logic-e2e")
+        verdict = job_body(workflow, "build")
+        jobs = {name: job_body(workflow, name) for name in re.findall(r"^  ([a-zA-Z0-9_-]+):$", workflow, re.M)}
+        mac = {name for name, body in jobs.items() if body and re.search(r"^    runs-on: macos-", body, re.M)}
+        self.assertEqual(mac, {"test-build", "release-build", "test-shards"})
+        self.assertNotRegex(jobs["test-build"], r"(?m)^    if:")
+        self.assertIn("    if: ${{ !cancelled() && needs.test-build.result == 'success' && "
+                      "(needs.change-scope.outputs.gate == 'source-smoke' || needs.release-build.result == 'success') }}\n",
+                      shards)
+        self.assertIn("    if: ${{ needs.change-scope.outputs.gate == 'build' }}\n", jobs["release-build"])
+        for step in ("Check the release executable artifact name", "Download release executable"):
+            self.assertIn(f"      - name: {step}\n"
+                          "        if: ${{ needs.change-scope.outputs.gate == 'build' }}\n", shards)
+        self.assertNotRegex(jobs["test-build"] + shards + verdict, r"(?m)^ +continue-on-error:")
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            def git(*args):
+                return subprocess.check_output(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                                                *args], cwd=root, text=True).strip()
+            git("init", "-q")
+            git("commit", "--allow-empty", "-qm", "base")
+            base = git("rev-parse", "HEAD")
+            (root / "Sources").mkdir()
+            (root / "Sources/test.swift").touch()
+            git("add", ".")
+            git("commit", "-qm", "change source")
+            sha = git("rev-parse", "HEAD")
+            for event, ref, source in (
+                ("pull_request", "feat/source", True), ("pull_request", "not-batch/example", True),
+                ("pull_request", "batch/solo", False), ("pull_request", "batch/multi", False),
+                ("pull_request", "main", False), ("pull_request", "", False),
+                ("push", "", False), ("workflow_dispatch", "feat/source", False)
+            ):
+                with self.subTest(event=event, ref=ref):
+                    output = root / "scope.txt"
+                    output.write_text("")
+                    subprocess.run([BASH32, "-c", script], cwd=root, check=True, env=dict(
+                        os.environ, GITHUB_EVENT_NAME=event, GITHUB_HEAD_REF=ref, GITHUB_SHA=sha,
+                        BASE_SHA=base, GITHUB_OUTPUT=str(output), RUNNER_TEMP=str(root)))
+                    plan = dict(line.split("=", 1) for line in output.read_text().splitlines())
+                    self.assertEqual(plan.get("gate"), "source-smoke" if source else "build")
+                    matrix = json.loads(plan["shards"])
+                    self.assertEqual(matrix, [0] if source else [0, 1])
+                    scheduled = mac if plan["gate"] == "build" else mac - {"release-build"}
+                    jobs_scheduled = sum(len(matrix) if name == "test-shards" else 1 for name in scheduled)
+                    self.assertEqual(jobs_scheduled, 2 if source else 4)
+                    # The legacy driver watches the native-required marker.
+                    # A smoke-only source must not request a native handoff.
+                    self.assertEqual(plan["native-required"], "false" if source else "true")
+        for key in ("shards", "gate", "native-required"):
+            self.assertIn(f"      {key}: ${{{{ steps.scope.outputs.{key} }}}}", job_body(workflow, "change-scope"))
+        self.assertIn("        shard: ${{ fromJSON(needs.change-scope.outputs.shards) }}\n", shards)
+        self.assertIn("    if: ${{ always() && needs.change-scope.outputs.gate == 'build' }}\n", product)
+        self.assertIn("    if: ${{ !cancelled() && needs.change-scope.outputs.gate == 'build' }}\n", native)
+        # Never produce a skipped or green required 'build' under the smaller source test plan.
+        self.assertIn("    name: ${{ needs.change-scope.outputs.gate || 'unclassified' }}\n", verdict)
+        self.assertIn("    if: always()\n", verdict)
+        self.assertIn("        if: ${{ needs.change-scope.outputs.gate == 'source-smoke' }}\n", verdict)
+        self.assertIn("        if: ${{ needs.change-scope.outputs.gate != 'source-smoke' }}\n", verdict)
+        for producer in ("release-build", "test-build", "test-shards", "product-validation", "native-logic-e2e",
+                         "change-scope", "canon-locales", "linux-listing"):
+            self.assertIn(producer, re.search(r"^    needs: (.+)$", verdict, re.M)[1])
+
+    def test_source_partition_does_not_require_the_release_executable(self):
+        step = step_script(read(".github/workflows/ci.yml"), "test-build",
+                           "Build one coverage runtime and exact shard manifests")
+        start = step.index('rm "$artifact/inventory-raw.txt"')
+        partition = step[start:step.index("triple_debug=", start)]
+        release_test = "LogicProMCPTests.QualificationFaultInjectionTests/releaseBinaryIgnoresTimeoutFaultEnv()"
+        debug = {f"LogicProMCPTests.Other/t{i}()" for i in range(8)}
+        for gate in ("source-smoke", "build"):
+            with self.subTest(gate=gate), tempfile.TemporaryDirectory() as directory:
+                root = pathlib.Path(directory)
+                (root / "inventory-raw.txt").touch()
+                (root / "inventory.txt").write_text("\n".join(sorted(debug | {release_test})) + "\n")
+                subprocess.run([BASH32, "-ec", partition], check=True, cwd=REPO, env=dict(
+                    os.environ, GATE=gate, TEST_SHARD_COUNT="4", artifact=directory))
+                actual = {case for path in root.glob("shard-*.txt") for case in path.read_text().splitlines()}
+                self.assertEqual(actual, debug if gate == "source-smoke" else debug | {release_test})
+
+    def test_source_requires_test_build_linux_and_smoke_without_native(self):
+        workflow = read(".github/workflows/ci.yml")
+        verdict = step_script(workflow, "build", "Check source PR")
+        # Use the workflow's actual bindings so that wiring TEST_BUILD to the
+        # successful smoke result cannot hide a failed producer.
+        source = job_body(workflow, "build").split("      - name: Product validation must pass")[0]
+        bindings = re.findall(r"^          (\w+): \$\{\{ needs\.([a-z-]+)\.result \}\}$", source, re.M)
+        passed = {"change-scope", "canon-locales", "linux-listing", "test-build", "test-shards"}
+        good = {name: "success" for name in passed}
+        good.update({"release-build": "skipped", "native-logic-e2e": "skipped", "product-validation": "skipped"})
+
+        def accepts(results):
+            env = {key: results[producer] for key, producer in bindings}
+            return subprocess.run([BASH32, "-c", verdict], env=env).returncode == 0
+
+        self.assertTrue(accepts(good))
+        for producer in sorted(passed):
+            for result in ("skipped", "failure", "cancelled", ""):
+                with self.subTest(producer=producer, result=result):
+                    # Smoke stays green when the test build or either Linux check fails.
+                    self.assertFalse(accepts({**good, producer: result}))
+        for result in ("success", "failure", "cancelled", ""):
+            self.assertFalse(accepts({**good, "release-build": result}))
+        self.assertFalse(accepts({**good, "test-build": "skipped", "test-shards": "skipped"}))
+
+    def test_source_renames_cannot_reduce_validation(self):
+        self.check_path_plans({
+            "source_to_docs": lambda root: (root / "Sources/source.swift").rename(root / "docs/source.md"),
+            "source_to_roadmap": lambda root: (root / "Sources/source.swift").rename(root / "docs/roadmap/README.md"),
+        })
+
+    def test_no_source_path_can_skip_the_build_or_smoke(self):
+        self.check_path_plans({
             "roadmap": lambda root: (root / "docs/roadmap/README.md").write_text("updated\n"),
-            "batch_roadmap": lambda root: (root / "docs/roadmap/README.md").write_text("updated\n"),
-            "batch_script": lambda root: (root / "Scripts/tool.py").write_text("updated\n"),
+            "script": lambda root: (root / "Scripts/tool.py").write_text("updated\n"),
             "consumed_readme": lambda root: (root / "README.md").write_text("updated\n"),
             "canon": lambda root: (root / "docs/canon/MANIFEST.json").write_text("{}\n"),
             "locale": lambda root: (root / "docs/locale/ui-labels.json").write_text("{}\n"),
-            "source_to_docs": lambda root: (root / "Sources/source.swift").rename(root / "docs/source.md"),
             "deleted": lambda root: (root / "docs/roadmap/README.md").unlink(),
             "added_roadmap": lambda root: (root / "docs/roadmap/README.md").write_text("new\n"),
             "executable": lambda root: (root / "docs/roadmap/README.md").chmod(0o755),
@@ -310,13 +424,18 @@ class RequiredVerificationWorkflow(unittest.TestCase):
             "mixed": lambda root: ((root / "docs/roadmap/README.md").write_text("updated\n"),
                                    (root / "README.md").write_text("updated\n")),
             "empty": lambda root: None,
-            "diff_failure": lambda root: None,
-        }
+            "missing_base": lambda root: None,
+        })
+
+    def check_path_plans(self, mutations):
+        script = step_script(read(".github/workflows/ci.yml"), "change-scope", "Classify candidate")
         for case, mutate in mutations.items():
             with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
                 root = pathlib.Path(directory)
-                env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull,
+                # A Swift test launched by a Git hook can inherit the caller's worktree and index.
+                env = dict(HOME=directory, PATH=os.environ.get("PATH", os.defpath), GIT_CONFIG_NOSYSTEM="1",
                            GIT_AUTHOR_NAME="Test", GIT_COMMITTER_NAME="Test",
+                           GITHUB_EVENT_NAME="pull_request",
                            GIT_AUTHOR_EMAIL="test@example.invalid",
                            GIT_COMMITTER_EMAIL="test@example.invalid")
                 def git(*args):
@@ -326,7 +445,7 @@ class RequiredVerificationWorkflow(unittest.TestCase):
                              "docs/canon/MANIFEST.json", "docs/locale/ui-labels.json"):
                     file = root / path
                     file.parent.mkdir(parents=True, exist_ok=True)
-                    if case != "added_roadmap" or path != "docs/roadmap/README.md":
+                    if path != "docs/roadmap/README.md" or case not in ("added_roadmap", "source_to_roadmap"):
                         file.write_text("baseline\n")
                 git("add", ".")
                 git("commit", "-qm", "baseline")
@@ -334,23 +453,30 @@ class RequiredVerificationWorkflow(unittest.TestCase):
                 mutate(root)
                 git("add", "-A")
                 git("commit", "-qm", "candidate", "--allow-empty")
-                output = root / "output"
-                result = subprocess.run(["bash", "-c", script], cwd=root, text=True,
-                    capture_output=True, env=dict(env, BASE_SHA="missing" if case == "diff_failure" else base,
-                        GITHUB_SHA=git("rev-parse", "HEAD").strip(),
-                        GITHUB_HEAD_REF="batch/2026-12-12-1" if case.startswith("batch_") else "feat/source",
-                        GITHUB_OUTPUT=str(output), RUNNER_TEMP=str(root)))
-                if case == "diff_failure":
-                    self.assertNotEqual(result.returncode, 0, result.stderr)
-                    self.assertFalse(output.exists(), "a failed diff must not publish a scope")
-                else:
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    expected = "docs-only" if case == "roadmap" else "full"
-                    self.assertIn(f"mode={expected}\n", output.read_text())
-                    native = "true" if case in ("source_to_docs", "symlink", "empty", "batch_script", "batch_roadmap") else "false"
-                    self.assertIn(f"native-required={native}\n", output.read_text())
+                head = git("rev-parse", "HEAD").strip()
+                if case.startswith("source_to_"):
+                    # A rename-aware, name-only diff can show just the document.
+                    self.assertTrue(git("diff", "-M", "--name-status", base, head).startswith("R100\tSources/"))
+                for ref, gate, shards, native in (
+                    ("feat/source", "source-smoke", [0], "false"),
+                    ("batch/2026-12-12-1", "build", [0, 1], "true"),
+                ):
+                    with self.subTest(ref=ref):
+                        output = root / gate
+                        result = subprocess.run([BASH32, "-c", script], cwd=root, text=True,
+                            capture_output=True, env=dict(env, BASE_SHA="missing" if case == "missing_base" else base,
+                                GITHUB_SHA=head, GITHUB_HEAD_REF=ref, GITHUB_OUTPUT=str(output), RUNNER_TEMP=str(root)))
+                        if case == "missing_base":
+                            self.assertNotEqual(result.returncode, 0, result.stderr)
+                            self.assertFalse(output.exists(), "an absent base must not publish a scope")
+                            continue
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        plan = dict(line.split("=", 1) for line in output.read_text().splitlines())
+                        self.assertEqual(plan["gate"], gate)
+                        self.assertEqual(json.loads(plan["shards"]), shards)
+                        self.assertEqual(plan["native-required"], native)
 
-    def test_real_locale_refusals_reach_the_required_gate_even_for_docs_only(self):
+    def test_real_locale_refusals_reach_the_required_gate(self):
         workflow = read(".github/workflows/ci.yml")
         canon = step_script(workflow, "canon-locales",
                             "Verify pinned Apple corpus, citations and every declared locale")
@@ -380,17 +506,16 @@ class RequiredVerificationWorkflow(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0, f"{case}: {result.stdout} {result.stderr}")
                 self.assertIn("problem(s) with locale detection", result.stderr)
                 result = subprocess.run(["bash", "-c", fan_in], text=True, capture_output=True,
-                    env=dict(os.environ, MODE="docs-only", SCOPE="success", CANON_LOCALES="failure",
-                             LINUX_LISTING="success", NATIVE_LOGIC="success", VALIDATION="success", PRODUCT="skipped",
-                             DOCS_ONLY="success"))
+                    env=dict(os.environ, SCOPE="success", CANON_LOCALES="failure",
+                             LINUX_LISTING="success", NATIVE_LOGIC="success", VALIDATION="success", PRODUCT="success"))
                 self.assertNotEqual(result.returncode, 0, "a failed locale gate reached required success")
 
     def test_required_fan_in_rejects_every_non_success_verification_result(self):
         script = step_script(read(".github/workflows/ci.yml"), "build", "Product validation must pass")
-        healthy = dict(os.environ, MODE="docs-only", SCOPE="success", CANON_LOCALES="success",
-                       LINUX_LISTING="success", NATIVE_LOGIC="success", VALIDATION="success", PRODUCT="skipped", DOCS_ONLY="success")
+        healthy = dict(os.environ, SCOPE="success", CANON_LOCALES="success",
+                       LINUX_LISTING="success", NATIVE_LOGIC="success", VALIDATION="success", PRODUCT="success")
         self.assertEqual(subprocess.run(["bash", "-c", script], env=healthy).returncode, 0)
-        for field in ("CANON_LOCALES", "LINUX_LISTING", "NATIVE_LOGIC"):
+        for field in ("SCOPE", "CANON_LOCALES", "LINUX_LISTING", "VALIDATION", "PRODUCT", "NATIVE_LOGIC"):
             for state in ("failure", "cancelled", "skipped", ""):
                 with self.subTest(field=field, state=state):
                     result = subprocess.run(["bash", "-c", script], env=dict(healthy, **{field: state}))
@@ -420,13 +545,12 @@ class RequiredVerificationWorkflow(unittest.TestCase):
                                  "the required mutation step must invoke the release suite exactly once")
                 self.assertEqual(result.returncode, status, result.stdout + result.stderr)
                 gate = subprocess.run(["bash", "-c", fan_in], text=True, capture_output=True,
-                    env=dict(os.environ, MODE="docs-only", SCOPE="success",
+                    env=dict(os.environ, SCOPE="success",
                              CANON_LOCALES="failure" if result.returncode else "success",
-                             LINUX_LISTING="success", NATIVE_LOGIC="success", VALIDATION="success", PRODUCT="skipped",
-                             DOCS_ONLY="success"))
+                             LINUX_LISTING="success", NATIVE_LOGIC="success", VALIDATION="success", PRODUCT="success"))
                 self.assertEqual(gate.returncode == 0, status == 0, gate.stdout + gate.stderr)
 
-    def test_release_candidate_suite_runs_and_blocks_required_build_even_for_docs_only(self):
+    def test_release_candidate_suite_runs_and_blocks_required_build(self):
         self._assert_release_candidate_suite_blocks(read(".github/workflows/ci.yml"))
 
     def test_release_candidate_suite_cannot_be_dropped_or_its_failure_tolerated(self):
@@ -448,7 +572,7 @@ class RequiredVerificationWorkflow(unittest.TestCase):
             with self.subTest(case=case), self.assertRaises(AssertionError):
                 self._assert_release_candidate_suite_blocks(mutated)
 
-    def test_real_labelset_proofs_reach_required_build_even_for_docs_only(self):
+    def test_real_labelset_proofs_reach_required_build(self):
         workflow = read(".github/workflows/ci.yml")
         canon = step_script(workflow, "canon-locales",
                             "Verify pinned Apple corpus, citations and every declared locale")
@@ -517,10 +641,9 @@ class RequiredVerificationWorkflow(unittest.TestCase):
                 if diagnostic:
                     self.assertIn(diagnostic, result.stderr)
                 gate = subprocess.run(["bash", "-c", fan_in], text=True, capture_output=True,
-                    env=dict(os.environ, MODE="docs-only", SCOPE="success",
+                    env=dict(os.environ, SCOPE="success",
                              CANON_LOCALES="failure" if result.returncode else "success",
-                             LINUX_LISTING="success", NATIVE_LOGIC="success", VALIDATION="success", PRODUCT="skipped",
-                             DOCS_ONLY="success"))
+                             LINUX_LISTING="success", NATIVE_LOGIC="success", VALIDATION="success", PRODUCT="success"))
                 self.assertEqual(gate.returncode, expected, gate.stdout + gate.stderr)
 
     def test_real_policy_coverage_guard_refuses_an_omitted_label_set(self):
@@ -552,8 +675,7 @@ class RequiredVerificationWorkflow(unittest.TestCase):
 
     def test_detaching_native_from_required_build_is_detected(self):
         workflow = read(".github/workflows/ci.yml").replace(
-            "needs: [change-scope, canon-locales, linux-listing, native-logic-e2e, product-validation]",
-            "needs: [change-scope, canon-locales, linux-listing, product-validation]", 1)
+            "linux-listing, native-logic-e2e, product-validation", "linux-listing, product-validation", 1)
         self.assertIn("required build does not depend on native-logic-e2e",
                       workflow_problems(workflow))
 
@@ -628,7 +750,7 @@ class RequiredVerificationWorkflow(unittest.TestCase):
         resolver = wrapper[wrapper.index("lookup_fork_pull_request() {"):
                            wrapper.index('trusted_api GET "repos/$REPO/actions/runs/$RUN_ID" > "$work/run.json"')]
         tail = wrapper[wrapper.index('trusted_api GET "repos/$REPO/actions/runs/$RUN_ID/artifacts?per_page=100" \\\n  > "$work/artifacts-success.json"'):]
-        tail = tail[:tail.index("succeeded=1\n")]
+        tail = tail[:tail.index("trap - EXIT INT TERM")]
         with tempfile.TemporaryDirectory() as tmp:
             repo = pathlib.Path(tmp, "repo")
             repo.mkdir()
@@ -666,7 +788,7 @@ class RequiredVerificationWorkflow(unittest.TestCase):
             (work / "artifact.json").write_text('{"id": 1}\n')
             harness = f"""set -euo pipefail
 SHA={merge} RUN_ID=7 REPO=o/r CANDIDATE_ROOT={repo} work={work}
-run_attempt=2 artifact_attempt=2 receipt=receipt run_ended=0 CANCEL_AT={cancel_at or "none"}
+run_attempt=2 artifact_attempt=2 receipt=receipt target_url=target run_ended=0 reuse_only=0 succeeded=0 CANCEL_AT={cancel_at or "none"}
 trusted_api() {{
   echo "$2" >> "$work/calls"
   case "$2" in
@@ -682,7 +804,9 @@ trusted_api() {{
 fetch_run_jobs() {{ :; }}
 select_artifact_attempt() {{ echo 2; }}
 validate_artifacts() {{ echo '{{"id": 1}}' > "$3"; }}
-post_status() {{ echo "$1" >> "$work/posts"; }}
+post_status() {{ echo "$1" >> "$work/posts"; echo '{{}}' > "$work/status-ack.json"; }}
+proof() {{ return 1; }}
+success_already_published() {{ :; }}
 {function}
 {tail}
 echo REACHED_THE_END_OF_THE_TAIL
@@ -812,7 +936,7 @@ echo REACHED_THE_END_OF_THE_TAIL
         workflow = read(".github/workflows/ci.yml")
         uploads = [block for block in re.split(r"^      - ", workflow, flags=re.M)
                    if "uses: actions/upload-artifact@" in block]
-        for prefix in ("release-runtime-", "listing-macos-", "test-runtime-", "test-shard-"):
+        for prefix in ("release-runtime-", "listing-macos-", "listing-debug-", "test-runtime-", "test-shard-"):
             with self.subTest(input=prefix):
                 transfer, = [block for block in uploads if "          name: " + prefix in block]
                 days = int(re.search(r"^          retention-days: (\d+)$", transfer, re.M).group(1))
@@ -837,14 +961,17 @@ echo REACHED_THE_END_OF_THE_TAIL
                                         env=dict(os.environ, RUNNER_TEMP=directory, PATH=directory + ":" + os.environ["PATH"]))
                 self.assertEqual(result.returncode == 0, content == "snapshot\n", result.stderr)
         check = step_script(workflow, "linux-listing", "Check the macOS listing artifact name")
-        for name in ("listing-macos-123-1", "listing-macos-123-2", "", "listing-macos-124-1",
-                     "listing-macos-123-3", "listing-macos-123-01", "release-runtime-123-1"):
-            result = subprocess.run([BASH32, "-c", check], capture_output=True,
-                                    env=dict(os.environ, GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="2",
-                                             LISTING_ARTIFACT=name))
-            self.assertEqual(result.returncode == 0, name in ("listing-macos-123-1", "listing-macos-123-2"), name)
+        for gate, kind in (("build", "macos"), ("source-smoke", "debug")):
+            for name in ("listing-macos-123-1", "listing-macos-123-2", "", "listing-macos-124-1",
+                         "listing-macos-123-3", "listing-macos-123-01", "release-runtime-123-1",
+                         "listing-debug-123-1", "listing-debug-123-2", "listing-debug-123-3"):
+                result = subprocess.run([BASH32, "-c", check], capture_output=True,
+                                        env=dict(os.environ, GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="2",
+                                                 GATE=gate, LISTING_ARTIFACT=name))
+                self.assertEqual(result.returncode == 0, name in (
+                    f"listing-{kind}-123-1", f"listing-{kind}-123-2"), (gate, name))
         for old, new in (
-            ("name: ${{ needs.release-build.outputs.listing-artifact }}",
+            ("name: ${{ needs.release-build.outputs.listing-artifact || needs.test-build.outputs.listing-artifact }}",
              "name: listing-macos-${{ github.run_id }}-${{ github.run_attempt }}"),
             ("canon-locales, linux-listing, native-logic-e2e", "canon-locales, native-logic-e2e"),
             ('test "$LINUX_LISTING" = success', "true"),
@@ -1130,7 +1257,7 @@ echo REACHED_THE_END_OF_THE_TAIL
         gate = step_script(workflow, "build", "Product validation must pass")
         for native in ("failure", "skipped", "cancelled", "deferred", "success"):
             env = dict(os.environ, SCOPE="success", CANON_LOCALES="success", LINUX_LISTING="success",
-                       NATIVE_LOGIC=native, VALIDATION="success", MODE="full", PRODUCT="success")
+                       NATIVE_LOGIC=native, VALIDATION="success", PRODUCT="success")
             build = subprocess.run(["bash", "-c", gate], env=env)
             self.assertEqual(build.returncode == 0, native == "success")
 
@@ -1282,7 +1409,7 @@ echo REACHED_THE_END_OF_THE_TAIL
 
     def test_native_producer_selects_the_same_attempt_as_the_consumer(self):
         wrapper = read("Scripts/ci-native-qualify.sh")
-        match = re.search(r'select_artifact_attempt\(\) \{\n  python3 - .*?<<\'PY\'\n(.*?)\nPY\n', wrapper, re.S)
+        match = re.search(r'select_artifact_attempt\(\) \{\n  python3 -I - .*?<<\'PY\'\n(.*?)\nPY\n', wrapper, re.S)
         self.assertTrue(match, "producer attempt selector not found")
 
         def select(current, *jobs):
@@ -1424,7 +1551,7 @@ echo REACHED_THE_END_OF_THE_TAIL
             ('          test "$(lipo -archs .build/release/LogicProMCP)" = arm64\n', ""),
             ('          test "$(lipo -archs "$test_binary")" = arm64\n', ""),
             ("      max-parallel: 2\n", ""),
-            ("        shard: [0, 1]\n", "        shard: [0]\n"),
+            ("        shard: ${{ fromJSON(needs.change-scope.outputs.shards) }}\n", "        shard: [0]\n"),
             ("needs: [change-scope, release-build, test-build, test-shards]",
              "needs: [change-scope, release-build, test-build]"),
         ):
@@ -1507,7 +1634,8 @@ index = int(args[args.index("--filter") + 1])
 assert os.environ["TMPDIR"] == str(root / f"tmp-{index}") + "/"
 assert os.environ["LLVM_PROFILE_FILE"] == str(root / f"logicpromcp-profraw-{index}/%m-%p.profraw")
 assert Path.cwd() == Path(os.environ["GITHUB_WORKSPACE"]).resolve() == scratch.resolve().parent
-assert Path(".build/release/LogicProMCP").is_file() and Path(".build/debug/LogicProMCP").is_file()
+assert Path(".build/debug/LogicProMCP").is_file()
+assert Path(".build/release/LogicProMCP").is_file() == (os.environ["GATE"] == "build")
 inventory = Path("Resources/library-inventory.json")
 assert inventory.read_text() == "original"
 inventory.write_text(str(index))
@@ -1527,8 +1655,11 @@ profile.parent.mkdir()
 profile.write_text(str(index))
 sys.exit(17 if str(index) == os.environ["FAIL_SHARD"] else 0)
 '''
-        for pair, failing in ((0, ""), (1, ""), (0, "0"), (1, "3")):
-            with self.subTest(pair=pair, failing=failing), tempfile.TemporaryDirectory() as directory:
+        # Source PRs keep pair 0. Either member must fail the job even when
+        # the other succeeds and both leave valid evidence.
+        for gate, pair, failing in (("build", 0, ""), ("build", 1, ""), ("build", 1, "3"),
+                                    ("source-smoke", 0, ""), ("source-smoke", 0, "0"), ("source-smoke", 0, "2")):
+            with self.subTest(gate=gate, pair=pair, failing=failing), tempfile.TemporaryDirectory() as directory:
                 root = pathlib.Path(directory)
                 workspace = root / "checkout"
                 workspace.mkdir()
@@ -1549,10 +1680,12 @@ sys.exit(17 if str(index) == os.environ["FAIL_SHARD"] else 0)
                 driver.chmod(0o755)
                 runtime = root / "test-runtime"
                 release = root / "release-runtime"
-                for folder in (runtime, release):
-                    folder.mkdir()
-                    (folder / "candidate-sha.txt").write_text(candidate + "\n")
-                (release / "LogicProMCP").touch()
+                runtime.mkdir()
+                (runtime / "candidate-sha.txt").write_text(candidate + "\n")
+                if gate == "build":
+                    release.mkdir()
+                    (release / "candidate-sha.txt").write_text(candidate + "\n")
+                    (release / "LogicProMCP").touch()
                 debug = root / "image/triple/debug"
                 debug.mkdir(parents=True)
                 (root / "image/debug").symlink_to("triple/debug")
@@ -1572,9 +1705,11 @@ sys.exit(17 if str(index) == os.environ["FAIL_SHARD"] else 0)
                                             os.environ, PATH=directory + os.pathsep + os.environ["PATH"],
                                             GITHUB_SHA=candidate, GITHUB_WORKSPACE=str(workspace),
                                             RUNNER_TEMP=directory, TEST_SHARD_COUNT="4",
-                                            PAIR=str(pair), FAIL_SHARD=failing))
+                                            GATE=gate, PAIR=str(pair), FAIL_SHARD=failing))
                 self.assertEqual(result.returncode == 0, not failing, result.stdout + result.stderr)
-                for index in (pair, pair + 2):
+                expected = (pair, pair + 2)
+                self.assertEqual({p.name for p in root.glob("started-*")}, {f"started-{i}" for i in expected})
+                for index in expected:
                     if str(index) == failing:
                         continue
                     out = root / f"test-shard-{pair}/shard-{index}"
@@ -1585,9 +1720,9 @@ sys.exit(17 if str(index) == os.environ["FAIL_SHARD"] else 0)
         workflow = read(".github/workflows/ci.yml")
         for name, needle, replacement in (
             ("count raised without a matrix entry", "TEST_SHARD_COUNT: '4'", "TEST_SHARD_COUNT: '5'"),
-            ("matrix entry dropped", "shard: [0, 1]", "shard: [0]"),
-            ("matrix entry added", "shard: [0, 1]", "shard: [0, 1, 2]"),
-            ("matrix hand-written", "        shard: [0, 1]\n",
+            ("matrix entry dropped", "shards='[0,1]'", "shards='[0]'"),
+            ("matrix entry added", "shards='[0,1]'", "shards='[0,1,2]'"),
+            ("matrix hand-written", "        shard: ${{ fromJSON(needs.change-scope.outputs.shards) }}\n",
              "        include:\n          - shard: 0\n"),
             ("throttled", "max-parallel: 2", "max-parallel: 1"),
             ("duplicated first shard", "PAIR + 2", "PAIR + 0"),
