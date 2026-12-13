@@ -98,10 +98,52 @@ extension AccessibilityChannel {
         private let originalRailFocus: AXUIElement?
         private let originalHeaderFocus: OwnedTrackStackObservationNavigation.ReadFocusScope.PassiveHeaderReadFocus?
         private let retainedTrackBindings: [AXTrackBinding.Binding]?
-        private var lost = false
+        private var lost = false {
+            didSet { if lost, !oldValue { logRefusal("association_custody_lost") } }
+        }
         private var preparedPopulationFocusRestorationPending = false
         private var preparedPopulationFocusIsActive = false
-        private(set) var effects = SessionPopulationObservation.UIEffects()
+        private(set) var effects = SessionPopulationObservation.UIEffects() {
+            didSet {
+                if let reason = effects.reason, oldValue.reason == nil { logRefusal(reason) }
+            }
+        }
+        /// #1688: the association step now running and the rail's selected-header count when it
+        /// began, for the refusal diagnostic below.
+        private var diagnosticStep = "entry"
+        private var diagnosticSelectionBefore: Int?
+
+        private func beginDiagnosticStep(_ step: String) {
+            diagnosticStep = step
+            diagnosticSelectionBefore = Self.selectedHeaderCount(headers, ax: logic.ax)
+        }
+
+        private static func selectedHeaderCount(_ headers: [AXUIElement], ax: AXHelpers.Runtime) -> Int? {
+            let values = headers.map { AXValueExtractors.extractSelectedState($0, runtime: ax) }
+            guard values.allSatisfy({ $0 != nil }) else { return nil }
+            return values.filter { $0 == true }.count
+        }
+
+        /// #1688: one structured line per refusal or failed verification on the association
+        /// path, through the server log (stderr), never stdout. It carries only the reason code,
+        /// the step, the observed selected-header counts and the focused element's AX role
+        /// constant: no Logic UI text and no track names.
+        static func refusalDiagnosticLine(reason: String, step: String, selectionBefore: Int?,
+                                          selectionAfter: Int?, focusRole: String?) -> String {
+            "association_refusal reason=\(reason) step=\(step)"
+                + " selection_before=\(selectionBefore.map(String.init) ?? "unread")"
+                + " selection_after=\(selectionAfter.map(String.init) ?? "unread")"
+                + " focus_role=\(focusRole ?? "unread")"
+        }
+
+        private func logRefusal(_ reason: String) {
+            let focus: AXUIElement? = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String,
+                runtime: logic.ax)
+            Log.info(Self.refusalDiagnosticLine(reason: reason, step: diagnosticStep,
+                selectionBefore: diagnosticSelectionBefore,
+                selectionAfter: Self.selectedHeaderCount(headers, ax: logic.ax),
+                focusRole: focus.flatMap { AXHelpers.getRole($0, runtime: logic.ax) }), subsystem: "ax")
+        }
 
         var hasPreparedPopulationFocusToRestore: Bool {
             preparedPopulationFocusRestorationPending
@@ -225,6 +267,11 @@ extension AccessibilityChannel {
                 checking: { try SessionPopulationObservation.requireOwnedAcquisition() }))?.lookup else { return nil }
             return mixer
         }
+
+        /// #1688: the association's own share of an extended deadline, after the two
+        /// rechecks. It is the short transport tier (25 s): the measured 35-track association
+        /// completed inside it, and the per-challenge collection end still stops early.
+        static let associationAllowance: Duration = .seconds(DeadlineClass.short.seconds)
 
         private static func exclusiveIndex(_ headers: [AXUIElement], ax: AXHelpers.Runtime) -> Int? {
             let values = headers.map { AXValueExtractors.extractSelectedState($0, runtime: ax) }
@@ -2007,6 +2054,7 @@ extension AccessibilityChannel {
                             stoppingWhen stop: @Sendable () -> Bool,
                             requiresNonStackHeader: Bool = false,
                             requestedMixerCandidates: [AXUIElement] = []) async -> Bool {
+            beginDiagnosticStep(index == originalIndex ? "inverse_rail_write" : "rail_write")
             if !railSelectionProvenNoEffect {
                 guard AXHelpers.isAttributeSettable(rail, kAXSelectedChildrenAttribute as String,
                     runtime: logic.ax) == true else { return false }
@@ -2160,6 +2208,7 @@ extension AccessibilityChannel {
                                             referenceIsCurrent: @Sendable () async -> Bool,
                                             stoppingWhen stop: @Sendable () -> Bool,
                                             requestedCandidates: [AXUIElement]) async -> Bool {
+            beginDiagnosticStep(index == originalIndex ? "inverse_mixer_fallback" : "mixer_fallback")
             guard let precedingChild = expectedSelectedChild,
                   AXHelpers.isAttributeSettable(mixer, kAXSelectedChildrenAttribute as String,
                     runtime: logic.ax) == true else { return false }
@@ -2300,6 +2349,7 @@ extension AccessibilityChannel {
         /// A newer viewport, replacement control/path or scope loss ends cleanup authority.
         private func restoreViewport(referenceIsCurrent: @Sendable () async -> Bool,
                                      stoppingWhen stop: @Sendable () -> Bool) async -> Bool {
+            beginDiagnosticStep("viewport_restore")
             guard let current = await selectionEntryViewport(
                 referenceIsCurrent: referenceIsCurrent, stoppingWhen: stop),
                 Self.sameViewport(current, expectedViewport) else { return false }
@@ -2339,6 +2389,7 @@ extension AccessibilityChannel {
         private func restoreOriginalFocus(referenceIsCurrent: @Sendable () async -> Bool,
                                           stoppingWhen stop: @Sendable () -> Bool,
                                           fenceUnobservedPreparation: Bool = false) async -> Bool {
+            beginDiagnosticStep("focus_restore")
             guard expectedIndex == originalIndex,
                   fenceUnobservedPreparation || !CFEqual(expectedFocus, originalFocus),
                   !stop(), await referenceIsCurrent() else { return false }
@@ -2751,14 +2802,27 @@ extension AccessibilityChannel {
             // and final fresh population still need that same deadline. This is
             // not an extension or a guarantee that a busy host will restore.
             let collectionEnd: ContinuousClock.Instant?
-            if allHeldHeaders, let deadline = OperationTraceContext.current?.deadline {
+            if allHeldHeaders, let context = OperationTraceContext.current, var deadline = context.deadline {
                 let start = collectionNow()
-                let remaining = start.duration(to: deadline)
                 // Use the initial fresh population's observed cost, not just a
                 // fraction of the deadline. With insufficient recheck time,
                 // preserve the initial snapshot without starting UI navigation.
                 let reserve = max(.zero, populationReadDuration) * 2
-                guard remaining > reserve else { return [] }
+                // #1688: the work ahead is proportional to the read just measured (T): two
+                // rechecks of T plus the association itself. Ask once for exactly that, i.e.
+                // read start + T x (1 + 2 rechecks) + allowance, since now = read start + T.
+                // The context caps it; past the cap the deadline stays and the guard refuses.
+                if populationReadDuration > .zero {
+                    _ = context.extendDeadlineOnce(to: start.advanced(by: reserve + Self.associationAllowance))
+                    deadline = context.deadline ?? deadline
+                }
+                let remaining = start.duration(to: deadline)
+                guard remaining > reserve else {
+                    diagnosticStep = "deadline_budget"
+                    diagnosticSelectionBefore = Self.selectedHeaderCount(headers, ax: logic.ax)
+                    logRefusal("association_deadline_insufficient")
+                    return []
+                }
                 // An actual measured reserve already bounds the available
                 // work. Keep the conservative fraction only without a sample;
                 // do not truncate otherwise qualified original-header pairs.
