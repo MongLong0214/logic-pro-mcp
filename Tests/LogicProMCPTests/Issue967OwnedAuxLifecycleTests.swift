@@ -1945,6 +1945,72 @@ struct Issue967OwnedAuxLifecycleTests {
         }
     }
 
+    @Test func overlappingCreationCannotPublishAnEarlyInverse() async throws {
+        let f = Fixture()
+        let sample = PausedSample()
+        try await owned(f) {
+            let context = try f.context(waitForNextSample: { await sample.sample() })
+            await sample.arm()
+            let first = Task { await context.create() }
+            await sample.waitUntilPaused()
+            let overlap = await context.create()
+            let reads = await sample.count
+            await sample.resume()
+            let completed = await first.value
+            #expect(overlap.status == .pending)
+            #expect(overlap.inverse == nil)
+            #expect(reads == 1)
+            #expect(completed.status == .created)
+            #expect(await context.create().status == .created)
+            #expect(f.createPresses == 1 && f.deletePresses == 0)
+        }
+    }
+
+    @Test(arguments: ["replaced", "additional", "reordered"])
+    func replayRequiresTheCreatedAuxAndOriginalMixerPeers(change: String) async throws {
+        try await owned {
+            let f = Fixture()
+            let context = try f.context(nativeControls: true)
+            let created = await context.create()
+            #expect(created.status == .created)
+            let other = f.b.element(change == "additional" ? 967_099 : 967_098)
+            f.b.setRole(other, kAXLayoutItemRole as String)
+            f.b.setChildren(other, [])
+            switch change {
+            case "additional": f.additional = true
+            case "replaced": f.replaceOriginal = true
+            default: f.retiredPeerCopies = Array(f.original.reversed())
+            }
+            let replay = await context.create()
+            #expect(replay.status == .residual)
+            #expect(CFEqual(try #require(replay.created), f.created))
+            #expect(replay.inverse == nil)
+            #expect(f.createPresses == 1 && f.deletePresses == 0)
+        }
+    }
+
+    @Test(arguments: ["move_failed", "down_failed", "up_failed"])
+    func incompleteClickCannotAdoptALaterAuxOnRetry(fault: String) async throws {
+        try await owned {
+            let f = Fixture()
+            f.useNativeAncestorPopupParent()
+            f.mouseFault = fault
+            let context = try f.context(nativeControls: true)
+            let first = await context.create()
+            #expect(first.status == .pending)
+            let events = f.mouseEvents
+            // The menu disappeared and a matching strip is now visible. The
+            // incomplete dispatch cannot establish which action created it.
+            f.optionOpen = false
+            f.issued = true
+            let replay = await context.create()
+            #expect(replay.status == .pending)
+            #expect(replay.diagnostic == first.diagnostic)
+            #expect(replay.inverse == nil)
+            #expect(f.mouseEvents == events && f.deletePresses == 0)
+        }
+    }
+
     @Test func replacedOriginalStripRefusesOwnedInverseEvenIfOldCFStillReads() async throws {
         try await owned {
             let f = Fixture(); let context = try f.context(nativeControls: true)

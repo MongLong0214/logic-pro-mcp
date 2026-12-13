@@ -192,6 +192,8 @@ enum OwnedAuxLifecycle {
         private let samples: Int
         private let waitForNextSample: @Sendable () async throws -> Void
         private var issued = false
+        private var creationInProgress = false
+        private var incompleteCreatorClick: String?
         private var deleteIssued = false
         private var before: [[Node]]?
         private var preservationPeers: [AXUIElement]
@@ -1274,11 +1276,24 @@ enum OwnedAuxLifecycle {
         }
 
         func create() async -> Receipt {
+            // The actor can re-enter while a sample or mixer refresh suspends.
+            // Do not publish inverse authority ahead of the original request.
+            guard !creationInProgress else { return receipt(.pending, diagnostic: "creation_in_progress") }
+            creationInProgress = true
+            defer { creationInProgress = false }
+            // A reserved attempt prevents retransmission. Only a complete
+            // dispatch permits delayed observation to establish ownership.
+            if let incompleteCreatorClick { return receipt(.pending, diagnostic: incompleteCreatorClick) }
             if trackAppendIssued { return receipt(.configurationPartial, strip: observedCreated, diagnostic: "owned_arrange_track_configuration_pending") }
             if let held, let proof = held.inverse {
                 if deleteIssued { return await remove(proof) }
-                guard let current = census(), current.contains(where: { CFEqual($0, proof.strip) }),
-                      preserved(), matches(proof.footprint, footprint(proof.strip)) else { return receipt(.residual, strip: proof.strip) }
+                guard let current = census(), current.count == preservationPeers.count + 1,
+                      originalsInOrder(current), current.contains(where: { CFEqual($0, proof.strip) }),
+                      preserved(), defaults(proof.strip) == acceptedDefaults,
+                      matches(proof.footprint, footprint(proof.strip)),
+                      let bookend = census(), same(current, bookend) else {
+                    return receipt(.residual, strip: proof.strip, diagnostic: "created_population_or_state_changed")
+                }
                 return held
             }
             guard permitted() else { return receipt(issued ? .pending : .rejectedBeforeWrite, strip: observedCreated) }
@@ -1338,19 +1353,24 @@ enum OwnedAuxLifecycle {
                 // Native menu tracking needs the observed pointer move before
                 // this one prepared click. No read or await separates its input.
                 guard mouse.postMouseEvent(.mouseMoved, CGPoint(x: frame.midX, y: frame.midY), 0) else {
-                    return receipt(.pending, diagnostic: "creator_pointer_move_unverified")
+                    incompleteCreatorClick = "creator_pointer_move_unverified"
+                    return receipt(.pending, diagnostic: incompleteCreatorClick)
                 }
                 let downPosted = pair.postDown()
                 guard downPosted else {
                     Log.info("Owned Aux prepared click: phase=after,down_returned=false,up_attempted=false", subsystem: "ax")
-                    return receipt(.pending, diagnostic: "creator_click_down_unverified")
+                    incompleteCreatorClick = "creator_click_down_unverified"
+                    return receipt(.pending, diagnostic: incompleteCreatorClick)
                 }
                 // Complete only this prepared click. No AX read, permission
                 // callback or await may strand Down in the host's tracking loop.
                 let upPosted = pair.postUp()
                 // Logging occurs AFTER both calls, never between their halves.
                 Log.info("Owned Aux prepared click: phase=after,down_returned=\(downPosted),up_attempted=true,up_returned=\(upPosted)", subsystem: "ax")
-                guard upPosted else { return receipt(.pending, diagnostic: "creator_click_release_unverified") }
+                guard upPosted else {
+                    incompleteCreatorClick = "creator_click_release_unverified"
+                    return receipt(.pending, diagnostic: incompleteCreatorClick)
+                }
             }
             for _ in 0..<samples {
                 do { try await waitForNextSample() } catch { return receipt(.pending, strip: observedCreated) }
