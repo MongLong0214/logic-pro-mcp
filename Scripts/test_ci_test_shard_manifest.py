@@ -452,6 +452,8 @@ class HostedNotRunRuleTests(XUnitFixture):
                 ("live", "release"),
             "LogicProMCPTests.QualificationRunnerTests/runnerRejectsPartialStateObservedFromRealServer()":
                 ("live", "debug"),
+            "LogicProMCPTests.ScoreReopenTests/compareReopenedRenders()":
+                ("live", "release"),
             "LogicProMCPTests.StockPluginFactoryPresetTests/hostFactorySettingsFoldersAreAccountedFor()":
                 ("logic_host", None),
             "LogicProMCPTests.testProcessUtilsBundleURLResolvesWithoutAppKitRunloop()":
