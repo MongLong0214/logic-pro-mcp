@@ -60,7 +60,9 @@ class Contributions:
             check(self.sum_error <= (1 + len(self.parts) * self.gain) * LSB
                   and max(self.residual.values()) <= (2 + self.gain) * LSB, "nonadditive_output")
         return dict(law=self.law, gain=self.gain, sum_peak=self.sum_error,
-                    removal_peak=self.residual)
+                    removal_peak=self.residual, residual_checked=self.law == "sum",
+                    residual_skipped_reason=None if self.law == "sum" else
+                    "Shared processing can change the mix when a part is removed.")
 
 
 def _read_all(directory, plan, matrix, before):

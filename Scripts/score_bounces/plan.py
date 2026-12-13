@@ -140,7 +140,13 @@ def render(host, plan, directory):
                 raise
             _confirmed(host, target)
             check(inventory(directory, baseline) == captured, "changed_inventory")
-    finally:
+    except BaseException as capture_error:
+        try:
+            restore(host, frozen, directory, expected=baseline, snapshot=state)
+        except BaseException as restore_error:
+            raise restore_error from capture_error
+        raise
+    else:
         restore(host, frozen, directory, expected=baseline, snapshot=state)
     confirm_inputs(host, frozen)
     check(digest(plan) == digest(frozen), "changed_plan")

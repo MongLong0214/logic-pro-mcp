@@ -221,6 +221,62 @@ class Revisions(unittest.TestCase):
             with self.subTest(length=len(raw)), self.assertRaises(RenderError):
                 score_pair(raw, clean, parts)
 
+    def test_same_labels_cannot_hide_different_project_or_midi_bytes(self):
+        for field in self.plan["files"]:
+            class Changed(Host):
+                def read_inputs(self):
+                    state = super().read_inputs()
+                    state["files"][field] += b"changed"
+                    return state
+
+            host = Changed()
+            with self.subTest(field=field), self.assertRaisesRegex(RenderError, "target_changed"):
+                render(host, self.plan, self.root / "target")
+            self.assertEqual(host.count, 0)
+
+    def test_revision_only_switch_before_second_capture(self):
+        class Changed(Host):
+            switched = False
+
+            def snapshot(self):
+                row = super().snapshot()
+                if self.count == 1 and not self.switched and row == self.state:
+                    # Observe must see the genuine target. Only the next ownership read changes.
+                    if getattr(self, "after_readback", False):
+                        self.switched = True
+                        row["revision"] = "other"
+                return row
+
+            def observe(self):
+                row = super().observe()
+                if self.count == 1 and getattr(self, "finished", False):
+                    self.after_readback = True
+                return row
+
+            def bounce(self, path):
+                result = super().bounce(path)
+                self.finished = True
+                return result
+
+        host = Changed()
+        with self.assertRaisesRegex(RenderError, "foreign_project"):
+            render(host, self.plan, self.root / "changed")
+        self.assertEqual(host.count, 1)
+        self.assertEqual(host.state, host.original)
+
+    def test_restore_failure_keeps_original_capture_error(self):
+        class Broken(Host):
+            def bounce(self, path):
+                raise ValueError("capture")
+
+            def restore(self, state):
+                raise OSError("restore")
+
+        with self.assertRaisesRegex(OSError, "restore") as caught:
+            render(Broken(), self.plan, self.root / "both")
+        self.assertIsInstance(caught.exception.__cause__, ValueError)
+        self.assertEqual(str(caught.exception.__cause__), "capture")
+
     def test_sources_are_checked_again_after_restoring_the_copy(self):
         for key in ("primary", "empty", "inputs", "source", "voices"):
             class Changed(Host):
@@ -268,8 +324,10 @@ class Revisions(unittest.TestCase):
         with self.assertRaises(RenderError):
             measure(self.root / "master", dict(target, gain_db=0))
         nonlinear = dict(target, mix_law="shared_processing")
-        self.assertEqual(measure(self.root / "master", nonlinear)["acoustic"]["law"],
-                         "shared_processing")
+        acoustic = measure(self.root / "master", nonlinear)["acoustic"]
+        self.assertEqual(acoustic["law"], "shared_processing")
+        self.assertIs(acoustic["residual_checked"], False)
+        self.assertIn("Shared processing", acoustic["residual_skipped_reason"])
 
     def test_damaged_journal_cannot_change_the_original_settings(self):
         class Interruption(Host):

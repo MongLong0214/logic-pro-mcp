@@ -61,10 +61,21 @@ def score_pair(primary, empty, parts):
                 controls=digest(base), removed=sum(played.values()))
 
 
+def file_digests(files):
+    """Hash fresh project data and every supplied MIDI file, never host hash labels."""
+    check(isinstance(files, dict) and {"project", "source", "inputs", "voices", "revision"} <= files.keys(),
+          "target_changed")
+    check(any(isinstance(k, str) and k.startswith("midi/") and k[5:] for k in files), "target_changed")
+    check(all(isinstance(k, str) and k and isinstance(v, bytes) and v for k, v in files.items()),
+          "target_changed")
+    return {k: sha256(v).hexdigest() for k, v in files.items()}
+
+
 def confirm_inputs(host, plan):
     """The host re-reads the immutable project and input set and exports both scores."""
     state = host.read_inputs()
     check(isinstance(state, dict), "missing_inputs")
+    check(file_digests(state.get("files")) == plan.get("files"), "target_changed")
     for key in ("source", "inputs", "voices"):
         check(state.get(key) == plan[key], "source_changed")
     result = score_pair(state.get("primary"), state.get("empty"), plan["parts"])

@@ -40,12 +40,18 @@ def score_bytes(empty=False, changed=None):
     return data.getvalue()
 
 
+def material():
+    return dict(project=b"project data", source=b"untouched project", inputs=b"manifest",
+                voices=b"bank definition", revision=b"revision manifest",
+                **{"midi/part": score_bytes(), "midi/other": score_bytes(True)})
+
+
 def revision():
     parts = {"bass": dict(tracks=["main", "sub"], spans=[[2205, 19845]]),
              "lead": dict(tracks=["melody"], spans=[[25000, 39000]])}
-    from .score_bounces.revision import score_pair
+    from .score_bounces.revision import file_digests, score_pair
     info = score_pair(score_bytes(), score_bytes(True), parts)
-    return dict(source="source", project="copy", revision="frozen", inputs="audio",
+    return dict(files=file_digests(material()), source="source", project="copy", revision="frozen", inputs="audio",
                 voices="samples", score=info["score"], empty_score=info["empty_score"],
                 controls=info["controls"], bars=[0, 22050, 44100], padding=4410,
                 stage="final", gain_db=0, parts=parts)
@@ -67,7 +73,7 @@ class Host:
         self.count = 0
 
     def read_inputs(self):
-        return dict(source="source", inputs="audio", voices="samples",
+        return dict(files=material(), source="source", inputs="audio", voices="samples",
                     primary=score_bytes(), empty=score_bytes(True))
 
     def snapshot(self):
