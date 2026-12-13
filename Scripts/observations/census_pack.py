@@ -173,18 +173,20 @@ def _prune(repo, dry_run, repoint, _ev, obs_dir, declared):
         census = _ev.load(path)
         if not _on_declared(census, declared):
             continue
+        if "capture" in census and (census["capture"]["date"], census["host"]["locale"], census["kind"]) != (
+                match[1].partition(".")[0], match[2], match[3]):
+            raise ValueError("census path disagrees with the original measurement")
         key = (match.group(2), match.group(3))
         groups.setdefault(key, []).append((match.group(1), path))
     by_evidence = _ev.owners(obs_dir)
-    classify = _load("census_pack_records", "observations/locale_campaign_records.py").classify
+    records = _load("census_pack_records", "observations/locale_campaign_records.py")
     cited = _cited_records(repo)
     retire, redirects, kept = [], {}, []
 
     def verified(path):
         owners = by_evidence.get(os.path.normpath(path), [])
         doc = _ev.load(path)
-        _ev.complete_capture(path, doc, owners, classify)
-        return {r["surface"]: (r, _ev.record_rows(r, doc, classify)[0]) for _, r in owners}
+        return records.complete_capture(path, doc, owners)
 
     def missing(old, newer):
         needed = []

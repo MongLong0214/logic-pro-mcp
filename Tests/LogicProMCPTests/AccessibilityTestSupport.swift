@@ -44,6 +44,8 @@ final class FakeAXRuntimeBuilder: @unchecked Sendable {
     private var settableAttributes: [Int: Set<String>] = [:]
     private var children: [Int: [AXUIElement]] = [:]
     private var actionNames: [Int: [String]] = [:]
+    var controlBatchReadsEnabled = false
+    var beforeBatchRead: (@Sendable (AXUIElement, [String]) -> Void)?
     private(set) var setCalls: [(elementID: Int, attribute: String)] = []
     private(set) var actionCalls: [(elementID: Int, action: String)] = []
 
@@ -123,7 +125,29 @@ final class FakeAXRuntimeBuilder: @unchecked Sendable {
             await AppleScriptChannel.executeAppleScript($0)
         }
     ) -> AXHelpers.Runtime {
-        AXHelpers.Runtime(
+        let batch: (@Sendable (AXUIElement, [String]) -> Result<[AnyObject], AXHelpers.AXStatusError>)?
+        if controlBatchReadsEnabled {
+            batch = { [self] element, names in
+                beforeBatchRead?(element, names)
+                let id = key(for: element)
+                let snapshot = attributesLock.withLock { attributeStorage[id] ?? [:] }
+                var values: [AnyObject] = []
+                for name in names {
+                    // Children live separately from scalar attributes. A name
+                    // census also batches AXRole and AXChildren in this runtime.
+                    if name == kAXChildrenAttribute as String {
+                        switch childrenResultHandler?(element) ?? .success(children[id] ?? []) {
+                        case let .success(items): values.append(items as NSArray)
+                        case let .failure(error): return .failure(error)
+                        }
+                    } else {
+                        values.append(bridge(snapshot[name]) ?? NSNull())
+                    }
+                }
+                return .success(values)
+            }
+        } else { batch = nil }
+        return AXHelpers.Runtime(
             axApp: { [self] pid in
                 appElementProvider?(pid) ?? appElement ?? element(0)
             },
@@ -194,7 +218,8 @@ final class FakeAXRuntimeBuilder: @unchecked Sendable {
                 return .success(bridge(storedAttribute(element, attribute)))
             },
             performActionResult: performActionResultHandler,
-            elementAtPosition: elementAtPosition
+            elementAtPosition: elementAtPosition,
+            attributeValuesResult: batch
         )
     }
 

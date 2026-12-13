@@ -4,7 +4,7 @@
     label-census.py plan   [LOCALE] [--json]          what a census can and cannot reach (offline)
     label-census.py compare LOCALE [--record ID] [--dump]          recheck saved menu and main-window strings
     label-census.py run    LOCALE   [--write]         read the running Logic, file records
-    label-census.py ingest LOCALE CENSUS.json [--write]   the same from a census already taken
+    label-census.py ingest LOCALE CENSUS.json [--write]   re-file a verified capture here
 
 READ-ONLY, and checked as such. The probe it drives (`locale-census.swift`) reads the menu bar, every
 menu under it (AX reads them without opening them) and the main window's tree. It presses nothing,
@@ -16,9 +16,9 @@ not quit or relaunch Logic. Logic must already be running, in LOCALE.
 WHAT IT EMITS. The existing observation records, through `locale_campaign_records.py` -- one per
 surface, each citing the census as its evidence file -- with a `host` block carrying the Logic
 `version` and `build` the probe read from the application's own Info.plist. A census whose host cannot
-name both is refused before anything is filed, and the locale is PROVED rather than assumed: the
-probe names four languages by their Edit menu; for the other six this script scores the menu bar
-against Apple's own corpus for LOCALE and refuses unless LOCALE is the unique best reading.
+name both is refused before filing. The observed menu bar must uniquely identify the requested
+language in the shipped corpus, even when the header already names a language. Refiling also
+requires the original capture retained by the live probes in this worktree.
 
 WHAT IT CANNOT REACH. `plan` classifies every label by what the ledger already knows about where it
 lives, with the reason, so "every label whose surface can be reached read-only" is a list and not a
@@ -194,7 +194,13 @@ def menu_bar_scores(menu_bar, locales, labels_mod):
 
 
 def resolve_locale(census, requested, labels_mod):
-    """Verify navigation-free menu evidence, including when a replay names its locale."""
+    """`(locale, why)`; `locale` is None when the census does not prove the requested one.
+
+    Every menu bar, including one from a named capture,
+    is scored against every supported locale's corpus. The request must be the UNIQUE best,
+    with at least three titles matched. A tie or a weak match is
+    an inconclusive reading and refuses.
+    """
     said = (census.get("host") or {}).get("locale")
     if said and said not in ("unknown", requested):
         return None, f"the running Logic reads as {said}, not {requested}"
@@ -232,27 +238,6 @@ def _run_confirm(records_mod, repo, locale, date, kind="navigation-free"):
     return subprocess.run(command, shell=True).returncode == 0
 
 
-def filed_navigation(census, requested, repo, records_mod):
-    """A panel walk has no menu bar. Accept only an identical, previously filed capture."""
-    host = census.get("host") or {}
-    if host.get("locale") != requested or census.get("menu_bar") or not census.get("census"):
-        return None, "wrong navigation locale or payload"
-    evidence = records_mod._module("census_evidence")
-    obs = os.path.join(repo, "docs", "observations")
-    try:
-        with evidence.capture_lock(obs):
-            for path, owners in evidence.owners(obs).items():
-                if (not path.endswith(tuple(f"-{requested}-navigation{ext}" for ext in evidence.EXTENSIONS))
-                        or not any(record["host"] == host for _, record in owners)):
-                    continue
-                saved = evidence.load(path)
-                if saved == census and evidence.complete_capture(path, saved, owners, records_mod.classify):
-                    return requested, "identical navigation evidence with complete surface records"
-    except (OSError, KeyError, TypeError, ValueError) as exc:
-        return None, f"unreadable navigation evidence: {exc}"
-    return None, "no verified previous navigation capture"
-
-
 def ingest(locale, census, repo, write, date=None, labels_mod=None, records_mod=None, confirm=False,
            require_current=False):
     """File one census as observation records. Returns an exit code (0 filed, 2 refused).
@@ -268,10 +253,15 @@ def ingest(locale, census, repo, write, date=None, labels_mod=None, records_mod=
         print(f"REFUSED: {why}. A record that does not name the Logic it was read on cannot be "
               f"counted by release.")
         return 2
+    evidence = records_mod._module("census_evidence")
+    menu = census
     if census.get("kind") == "navigation":
-        resolved, how = filed_navigation(census, locale, repo, records_mod)
-    else:
-        resolved, how = resolve_locale(census, locale, labels_mod)
+        try:
+            menu, _, _ = evidence.capture_context(repo, census)
+        except (KeyError, OSError, ValueError) as error:
+            print(f"REFUSED: cannot establish the original source menu: {error}")
+            return 2
+    resolved, how = resolve_locale(menu, locale, labels_mod)
     if resolved is None:
         print(f"REFUSED: {how}. Switch Logic to {locale} and relaunch it before the census.")
         return 2
@@ -292,7 +282,7 @@ def ingest(locale, census, repo, write, date=None, labels_mod=None, records_mod=
         with open(path, "w", encoding="utf-8") as handle:
             json.dump(census, handle, ensure_ascii=False)
         rc = records_mod.main(path, repo, write, date)
-        if rc == 2 and confirm and write and _run_confirm(records_mod, repo, resolved, date,
+        if rc == 2 and confirm and write and _run_confirm(records_mod, repo, resolved, census["capture"]["date"],
                                                           census.get("kind") or "navigation-free"):
             print("confirmed the unplaced strings against the installed Logic; filing the census again")
             rc = records_mod.main(path, repo, write, date)
@@ -312,11 +302,17 @@ def check_capture(census, declared):
     host = census["host"]
     if not declared or any(host.get(k) != declared[k] for k in ("version", "build")):
         raise RuntimeError("the running Logic does not match the declared release")
-    if not re.fullmatch("[0-9a-f]{64}", str(host.get("process", ""))):
+    evidence = _records()._module("census_evidence")
+    if not evidence.current_process(host):
         raise RuntimeError("the running Logic process could not be identified")
-    surfaces = {row.get("surface") for row in census["census"]}
-    if not {"arrange.menus", "arrange.window"} <= surfaces:
-        raise RuntimeError("the navigation-free probe must read both menus and the main window")
+    try:
+        evidence.verify_menu_source(census)
+    except (KeyError, ValueError, TypeError) as exc:
+        raise RuntimeError(f"unexpected source rows: {exc}") from exc
+    titles = [row["title"] for row in census["census"] if row["role"] == "AXMenuBarItem"
+              and row.get("title") is not None]
+    if not titles or titles != census.get("menu_bar"):
+        raise RuntimeError("the menu bar does not match the observed menu rows")
 
 
 def capture():
@@ -336,22 +332,21 @@ def capture():
         return json.loads(ran.stdout)
 
 
-def capture_for_comparison(locale, declared, labels_mod):
-    """Acquire the menu paths from this launch, even when rechecking a much older record."""
+def checked_menu(locale, declared, labels_mod):
+    """Bind a new live menu to this installation and the observed language."""
     fresh = capture()
     check_capture(fresh, declared)
     got, why = resolve_locale(fresh, locale, labels_mod)
     if got != locale:
         raise RuntimeError(why)
-    fresh["host"]["locale"] = got
-    return fresh
+    return dict(fresh, host=dict(fresh["host"], locale=got))
 
 
 def compare(locale, declared, labels_mod, dump, record=None):
     try:
         records = _records()
         expected = records.saved_strings(REPO, locale, declared, "navigation-free", record_id=record)
-        fresh = capture_for_comparison(locale, declared, labels_mod)
+        fresh = records._EVIDENCE.publishable(checked_menu(locale, declared, labels_mod))
         if dump:
             with tempfile.NamedTemporaryFile("w", encoding="utf-8", prefix="lpm-locale-census.", delete=False) as output:
                 json.dump(fresh, output, ensure_ascii=False)
@@ -360,6 +355,16 @@ def compare(locale, declared, labels_mod, dump, record=None):
     except (RuntimeError, OSError, ValueError, TypeError, KeyError, IndexError) as error:
         print(f"PRECONDITION: {error}")
         return 2
+
+
+def live_capture(locale, repo, labels_mod, write):
+    """Only a fresh probe may register a launch. Ingest never grants that trust."""
+    declared = labels_mod.declared_logic(os.path.join(
+        repo, "Sources", "LogicProMCP", "Accessibility", "AXLocalePolicy.swift"))
+    census = checked_menu(locale, declared, labels_mod)
+    if write:
+        _records()._module("census_evidence").retain_live_menu(repo, census)
+    return census
 
 
 def main(argv=None):
@@ -409,13 +414,12 @@ def main(argv=None):
             print(f"REFUSED: {release}")
             return 2
         try:
-            declared = labels_mod.declared_logic(os.path.join(
-                REPO, "Sources", "LogicProMCP", "Accessibility", "AXLocalePolicy.swift"))
             if args.cmd == "compare":
+                declared = labels_mod.declared_logic(os.path.join(
+                    REPO, "Sources", "LogicProMCP", "Accessibility", "AXLocalePolicy.swift"))
                 return compare(args.locale, declared, labels_mod, args.dump, args.record)
-            census = capture()
-            check_capture(census, declared)
-        except RuntimeError as exc:
+            census = live_capture(args.locale, REPO, labels_mod, args.write)
+        except (RuntimeError, OSError, KeyError, TypeError, ValueError) as exc:
             print(f"REFUSED: {exc}")
             return 2
         finally:

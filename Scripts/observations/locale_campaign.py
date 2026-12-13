@@ -2,8 +2,10 @@
 """One locale, end to end, unattended: the engine behind `Scripts/observations/locale-campaign.sh`.
 
     locale_campaign.py <locale> [--dry-run] [--no-push] [--branch NAME] [--navigate]
-    locale_campaign.py <locale> --from-evidence CENSUS.json     re-file a census already taken: no Logic is
-                                                                driven, so no lock and no language switch
+    locale_campaign.py <locale> --from-evidence CENSUS.json
+
+Re-filing uses the original worktree's local capture receipt. It neither launches Logic
+nor takes the live lock.
 
 Every step a person used to run by hand, in the order that is safe, and a refusal at every point where
 going on would write something false:
@@ -117,16 +119,32 @@ def summary(locale, labels, ledger, inputs):
             "holds_sha256": locale_holds.decision_digest(section, locale, release, inputs)}
 
 
-def check_pair(readings, locale, logic, plan, labels):
+def verify_roles(before, after):
+    """Automatic learning may narrow the roles a label accepts, never remove or widen a restriction."""
+    for name, entry in before["labels"].items():
+        roles = entry.get("roles")
+        if not roles:
+            continue
+        current = after["labels"].get(name, {}).get("roles")
+        if (not isinstance(current, list) or not current or not isinstance(roles, list)
+                or not set(current).issubset(roles)):
+            raise ValueError(f"widened or removed the role restriction for {name}")
+
+
+def check_pair(repo, readings, locale, logic, plan, labels):
     """A navigation never inherits a different app launch or a different language's menu paths."""
     source = readings["navigation-free"]
     host = source["host"]
-    if (not re.fullmatch("[0-9a-f]{64}", str(host.get("process", "")))
+    census_evidence.verify_menu_source(source)
+    if (not census_evidence.current_process(host)
             or host.get("locale") != locale or any(host.get(k) != v for k, v in logic.items())
             or not {"arrange.menus", "arrange.window"} <= {row["surface"] for row in source["census"]}
             or any(doc["host"] != host or doc["kind"] != kind for kind, doc in readings.items())):
         raise ValueError("mismatched census process, release, locale or surfaces")
-    return census_evidence.navigation_gaps(readings["navigation"], plan, source, labels)
+    menu, projection, fixture = census_evidence.capture_context(repo, readings["navigation"])
+    if menu != source or projection != labels:
+        raise ValueError("different source menu or projection from the live navigation")
+    return census_evidence.navigation_gaps(readings["navigation"], plan, source, labels, fixture=fixture)
 
 
 class Refusal(Exception):
@@ -326,6 +344,13 @@ class Campaign:
             self.repo = tree
             try:
                 self.clean()
+                # The scratch checkout gets its own gitdir. Keep only the
+                # caller's private capture history across isolated retries.
+                history = census_evidence.receipt_root(source)
+                history.mkdir(mode=0o700, exist_ok=True)
+                if history.is_symlink() or not history.is_dir():
+                    raise Refusal("census", "invalid private capture history")
+                census_evidence.receipt_root(tree).symlink_to(history, target_is_directory=True)
                 yield
             except Exception:
                 try:
@@ -447,17 +472,38 @@ class Campaign:
         return any(line[:2].strip() == "M" for line in text.splitlines())
 
     # -- the run ----------------------------------------------------------------------------------
+    def refile(self, command):
+        """Ingest the same immutable snapshot whose unresolved steps we report."""
+        def ingest(path):
+            self.step("census", f"{command} {shlex.quote(path)} --write --confirm --require-current")
+
+        if self.dry_run:
+            ingest(self.evidence)
+            return
+        doc = census_evidence.load(self.evidence)
+        self.replay = locale_holds.fingerprint(doc)
+        if doc.get("kind") == "navigation":
+            with open(os.path.join(self.repo, "Scripts/observations/nav-plan.json"), encoding="utf-8") as handle:
+                plan = json.load(handle)
+            gaps = census_evidence.verify_capture(self.repo, doc, plan)
+            reported = {r["id"] for r in doc["steps"]}
+            self.facts["navigation_gaps"] = [s["id"] for s in plan["steps"]
+                                             if s["id"] not in reported or s["id"] in gaps]
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", encoding="utf-8") as snapshot:
+            json.dump(doc, snapshot)
+            snapshot.flush()
+            ingest(snapshot.name)
+
     def measure(self):
         py = shlex.quote(sys.executable)
         loc = shlex.quote(self.locale)
         if self.evidence:
-            self.step("census", f"{py} Scripts/observations/label-census.py ingest {loc} "
-                                f"{shlex.quote(self.evidence)} --write --confirm --require-current")
+            self.refile(f"{py} Scripts/observations/label-census.py ingest {loc}")
         else:
             self.step("census", f"{py} Scripts/observations/label-census.py run {loc} --write --confirm --require-current")
         # Regeneration may teach the policy a menu title that was missing when
         # the live probe ran. Keep the same inputs for the independent replay.
-        navigation_labels = self.projection() if self.navigate and not self.dry_run else None
+        navigation_labels = self.projection() if not self.dry_run else None
         if self.navigate:
             self.step("navigate", f"{py} Scripts/observations/nav-census.py {loc} --write --confirm", ok=(0, 10))
         self.step("prune", f"{py} Scripts/observations/census_pack.py prune --repoint")
@@ -552,7 +598,7 @@ class Campaign:
                 raise ValueError(f"expected one new {kind} census")
             readings[kind] = census_evidence.load(os.path.join(self.repo, paths[0]))
         with open(os.path.join(self.repo, "Scripts/observations/nav-plan.json"), encoding="utf-8") as plan:
-            return check_pair(readings, self.locale, self.facts["logic"], json.load(plan), labels)
+            return check_pair(self.repo, readings, self.locale, self.facts["logic"], json.load(plan), labels)
 
     def projection(self):
         with open(os.path.join(self.repo, "docs", "locale", "ui-labels.json"), encoding="utf-8") as labels:
@@ -564,8 +610,13 @@ class Campaign:
             return
         try:
             projection = self.projection()
+            if navigation_labels is not None:
+                verify_roles(navigation_labels, projection)
             inputs = observed_inputs(self.repo, self.locale, projection["logic"])
-            if "census" not in self.plan:
+            if self.evidence and "census" not in self.plan:
+                if self.replay not in inputs["evidence"].values():
+                    raise ValueError("regeneration did not use the replayed capture")
+            elif "census" not in self.plan:
                 captured = {name.removeprefix("docs/observations/") for name, status in self.dirty().items()
                             if name.endswith(f"-{self.locale}-navigation-free.census.jsonl") and "D" not in status}
                 if len(captured) != 1 or not captured.issubset(inputs["evidence"]):

@@ -74,7 +74,7 @@ def fixture(fail_at=None, holds=None, dirty=False):
     cells = dict(current=48, superseded=0, unknown_version=0, unverified=0, derived=194, unmeasured=0,
                  retired=1, not_measured_on_current=194)
     (root / "docs/locale/ui-labels.json").write_text(
-        json.dumps({"logic": dict(release, app="Logic Pro"), "canon_logic": release, "currency": {"ko-KR": cells}}),
+        json.dumps({"logic": dict(release, app="Logic Pro"), "canon_logic": release, "currency": {"ko-KR": cells}, "labels": {}}),
         encoding="utf-8")
     subprocess.run(["git", "add", "-A"], cwd=root, check=True)
     subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "x"], cwd=root, check=True)
@@ -94,6 +94,18 @@ def fixture(fail_at=None, holds=None, dirty=False):
     plan["precheck"] = "true"
     (scratch / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
     return root, log, plan
+
+
+def saved_census(root, log):
+    path = log.parent / "saved file.json"
+    host = dict(app="Logic Pro", version="98.7", build="65432", locale="ko-KR", process="vnode-v1:" + "a" * 64)
+    rows = [dict(surface="arrange.menus", role="AXMenuItem", title="A",
+                 path="AXMenuBar/AXMenuBarItem[Fixture]/AXMenu/AXMenuItem[A]"),
+            dict(surface="arrange.window", role="AXWindow", path="AXWindow", identifier="project")]
+    doc = dict(host=host, kind="navigation-free", menu_bar=[], census=rows)
+    engine.census_evidence.retain_live_menu(root, doc)
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    return str(path)
 
 
 def run(module, root, plan, **kwargs):
@@ -210,9 +222,10 @@ def bound_decision():
     raw = folder / "evidence/2026-11-17-ko-KR-navigation-free.census.jsonl"
     raw.write_text(engine.census_evidence.dumps(source), encoding="utf-8")
     filed = folder / "2026-11-17-ko-KR-arrange-menus-census.json"
-    record = dict(id=filed.stem, date="2026-11-17", host=host, surface="arrange.menus", evidence=["evidence/" + raw.name],
-                  observations=[dict(rows=1, distinct_strings=1, distinct_identifiers=0),
-                                dict(strings=["A"]), dict(identifiers=[])])
+    records = load(OBS / "locale_campaign_records.py", "campaign_decision_records")
+    record = dict(id=filed.stem, date="2026-11-17", host=host, schema=3,
+                  surface="arrange.menus", evidence=["evidence/" + raw.name],
+                  observations=records.observations("arrange.menus", source["census"]))
     filed.write_text(json.dumps(record), encoding="utf-8")
     holds = engine.locale_holds
     inputs = holds.input_identity("ko-KR", logic, {"arrange.menus": record}, [(raw, source)])
@@ -645,16 +658,17 @@ for broken in (None, '{"schema":1,"holds":{"ko_KR":{}}}', '{"schema":1,"holds":{
 # Navigated campaigns reread both filed censuses. One unresolved step is a HOLD even without cell gaps.
 for second in ("missing", "learned", "read", "relaunched"):
     root, log, plan = fixture()
-    host = dict(version="98.7", build="65432", locale="ko-KR", process="a" * 64)
+    host = dict(app="Logic Pro", version="98.7", build="65432", locale="ko-KR", process="vnode-v1:" + "a" * 64)
     source = dict(host=host, kind="navigation-free", census=[
-        dict(surface="arrange.menus", role="AXMenuItem", path=key, shortcut=key, modifiers=0)
-        for key in ("A", "B")] + [{"surface": "arrange.window"}])
-    steps = [dict(id="one", surface="s", open=[{"shortcut": {"char": "A", "mods": 0}}]),
+        dict(surface="arrange.menus", role="AXMenuItem", path=f"AXMenuBar/AXMenuBarItem[Fixture]/AXMenu/AXMenuItem[{key}]",
+             identifier=key, shortcut=key, modifiers=0)
+        for key in ("A", "B")] + [dict(surface="arrange.window", role="AXWindow", path="AXWindow", identifier="project")])
+    steps = [dict(id="one", surface="s", open=[{"identifier": "A", "shortcut": {"char": "A", "mods": 0}}]),
              dict(id="two", surface="s", open=[{"identifier": "missing"}] if second == "missing"
-                  else [{"shortcut": {"char": "B", "mods": 0}}])]
+                  else [{"identifier": "B", "shortcut": {"char": "B", "mods": 0}}])]
     if second == "learned":
         steps[1]["open"] = [{"label": "setup"}]
-        source["census"][1]["path"] = "AXMenuBar/AXMenuItem[설정]"
+        source["census"][1]["path"] = "AXMenuBar/AXMenuBarItem[Fixture]/AXMenu/AXMenuItem[설정]"
         projection_path = root / "docs/locale/ui-labels.json"
         projection = json.loads(projection_path.read_text(encoding="utf-8"))
         projection["labels"] = {"setup": {"canonical": "Setup", "variants": []}}
@@ -662,6 +676,10 @@ for second in ("missing", "learned", "read", "relaunched"):
         subprocess.run(["git", "add", "docs"], cwd=root, check=True)
         projection["labels"]["setup"]["variants"].append("설정")
         plan["regenerate"] += f" && printf '%s' '{json.dumps(projection)}' > docs/locale/ui-labels.json"
+    window = dict(role="AXWindow", subrole="AXDialog", title="Test")
+    for step in steps:
+        step["identity"] = dict(role="AXWindow", subrole="AXDialog", identifier=step["id"],
+                                control={"role": "AXButton", "identifier": "CancelButton"})
     nav = dict(host=host, kind="navigation", steps=[], census=[])
     for step in steps:
         target, _ = engine.census_evidence.open_spec(step, source, {})
@@ -669,10 +687,16 @@ for second in ("missing", "learned", "read", "relaunched"):
         if target is None:
             nav["steps"].append(dict(report, rows=0, status="UNRESOLVED"))
         else:
-            nav["steps"].append(dict(report, rows=1, status="OPENED", restored=True, project_untouched=True))
-            nav["census"].append(dict(surface="s", step=step["id"], role="AXButton", path="p"))
+            nav["steps"].append(dict(report, rows=2, status="OPENED", restored=True, project_untouched=True,
+                                     appeared=[window], closed_by=["AXCancelButton(AXWindow)"]))
+            nav["census"].append(dict(window, surface="s", step=step["id"], path="AXWindow[Test]", identifier=step["id"]))
+            nav["census"].append(dict(surface="s", step=step["id"], role="AXButton",
+                                      path="AXWindow[Test]/AXButton", identifier="CancelButton"))
+    engine.census_evidence.retain_live_menu(root, source)
+    captured_labels = json.loads((root / "docs/locale/ui-labels.json").read_text(encoding="utf-8"))
+    engine.census_evidence.retain_live_navigation(root, nav, source, captured_labels)
     if second == "relaunched":
-        nav["host"] = dict(host, process="b" * 64)
+        nav["host"] = dict(host, process="vnode-v1:" + "b" * 64)
     (root / "Scripts/observations").mkdir(parents=True)
     (root / "Scripts/observations/nav-plan.json").write_text(json.dumps(dict(steps=steps)), encoding="utf-8")
     subprocess.run(["git", "add", "Scripts"], cwd=root, check=True)
@@ -684,7 +708,7 @@ for second in ("missing", "learned", "read", "relaunched"):
     if second in ("missing", "learned"):
         plan["navigate"] += " && exit 10"
     previous = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
-    if second in ("read", "learned"):
+    if second in ("read", "missing", "learned"):
         plan["commit"] += " && git add docs && git -c user.name=test -c user.email=t@t commit -qm readings"
     result, facts, _l, _last = run(engine, root, plan, navigate=True, push=False)
     if second == "read":
@@ -698,6 +722,24 @@ for second in ("missing", "learned", "read", "relaunched"):
     case(f"navigation with second step {second} gives an honest verdict",
          {"read": "PASS", "missing": "HOLD", "learned": "HOLD", "relaunched": "FAIL"}[second] == result
          and ("commit" in logged(log)) == (second != "relaunched"), (result, facts))
+
+    if second in ("read", "missing", "learned"):
+        # File the very same bytes after the substituted live run. The campaign
+        # must consult the capture-time projection even if it has since learned a title.
+        saved = root / "docs/observations/evidence/day-ko-KR-navigation.census.jsonl"
+        again = dict(plan, commit="true")
+        replay, details, _, _ = run(engine, root, again, evidence=str(saved), push=False)
+        case(f"refiling {second} has the live verdict and the same gaps",
+             replay == result and details.get("navigation_gaps") == facts["navigation_gaps"], (replay, details))
+        if second == "read":
+            altered = log.parent / "edited.json"
+            nav["census"][0]["title"] = "Different"
+            altered.write_text(json.dumps(nav), encoding="utf-8")
+            before = logged(log)
+            rejected, details, _, _ = run(engine, root, again, evidence=str(altered), push=False)
+            case("an edited replay fails before ingestion even when the plan substitutes the writer",
+                 rejected == "FAIL" and "no trusted live navigation capture" in details["reason"]
+                 and logged(log) == before, details)
 
 # ---- --no-push --------------------------------------------------------------------------------------
 root, log, plan = fixture()
@@ -774,7 +816,7 @@ def isolation_cases():
                               + (" && echo own > docs/observations/own.json" if succeed else " && false"))
             plan["commit"] = ("git add docs && git -c user.name=T -c user.email=t@t commit -qm readings"
                               f" && git rev-parse HEAD > '{receipt}'")
-            result, facts, _, _ = run(engine, root, plan, evidence="read.json" if replay else None)
+            result, facts, _, _ = run(engine, root, plan, evidence=saved_census(root, log) if replay else None)
             case(f"private filing reaches the intended refusal (replay={replay}, filed={succeed})",
                  facts.get("failed_step") == ("clean" if succeed else "census")
                  and receipt.is_file() == succeed
@@ -1031,10 +1073,11 @@ try:
     src = lab.read_text(encoding="utf-8")
     old = 'ok, release = live_lock.take(f"label-census {args.cmd} {args.locale}")'
     compare = "return compare(args.locale, declared, labels_mod, args.dump, args.record)"
-    if any(src.count(line) != 1 for line in (old, compare, "census = capture()")):
+    entry = "def capture():"
+    if any(src.count(line) != 1 for line in (old, compare, entry)):
         raise RuntimeError("cannot safely stub both live label-census entry points")
     mutant = src.replace(old, "ok, release = True, lambda: None")
-    mutant = mutant.replace("census = capture()", "return 99").replace(compare, "return 98")
+    mutant = mutant.replace(entry, entry + "\n    raise SystemExit(99)").replace(compare, "return 98")
     (shadow / "Scripts/observations/label-census.py").write_text(mutant, encoding="utf-8")
     for command, sentinel in (("run", 99), ("compare", 98)):
         rc, out = tool(shadow, sys.executable, at(shadow, "label-census.py"), command, "ja-JP")
@@ -1162,8 +1205,10 @@ for options in (["--from-evidence", ""], ["--from-evidence", "   "], ["--from-ev
     rc, out = wrapper(["ko-KR", *options], {"LPM_CAMPAIGN_PLAN": str(path), "LPM_CAMPAIGN_REPO": str(root)})
     case(f"a bad replay argument cannot select live capture: {options}",
          rc == 1 and out[-1].startswith("RESULT: FAIL {") and not log.exists(), (rc, out[-2:]))
-for spell in (["--from-evidence", "saved file.json"], ["--from-evidence=saved file.json"]):
+for joined in (False, True):
     root, log, plan = fixture()
+    saved = saved_census(root, log)
+    spell = [f"--from-evidence={saved}"] if joined else ["--from-evidence", saved]
     rc, out = wrapper(["ko-KR", "--no-push", *spell],
                       {"LPM_CAMPAIGN_PLAN": str(log.parent / "plan.json"), "LPM_CAMPAIGN_REPO": str(root)})
     case(f"replay never switches or prechecks a live app: {spell}",

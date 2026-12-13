@@ -26,7 +26,6 @@ import argparse
 import datetime
 import importlib.util
 import json
-import time
 import os
 import re
 import subprocess
@@ -75,6 +74,7 @@ def compile_probe(out_dir):
     main = os.path.join(out_dir, "main.swift")
     os.symlink(PROBE, main)
     built = subprocess.run(["swiftc", "-O", main, os.path.join(HERE, "locale_probe_identity.swift"),
+                            os.path.join(HERE, "locale_surface_identity.swift"),
                             "-o", binary], capture_output=True, text=True)
     if built.returncode != 0:
         raise RuntimeError(f"cannot compile the navigation probe: {built.stderr.strip()[:300]}")
@@ -88,12 +88,12 @@ def windows(binary):
     return json.loads(done.stdout)
 
 
-SETTLE_TRIES, SETTLE_SEC, sleep = 10, 0.5, time.sleep
-
-
 def run_step(binary, spec, scratch, fixture=FIXTURE, runner=subprocess.run):
     """One step. Returns the step's result dict; `restored` is only true if windows AND mtime are equal."""
     before_windows, before_mtime = windows(binary), project_mtime(fixture)
+    if (len(before_windows) != 1 or before_windows[0].get("role") != "AXWindow"
+            or before_windows[0].get("subrole") != "AXStandardWindow" or before_mtime <= 0):
+        raise RuntimeError("expected one project window and a readable fixture before navigation")
     path = os.path.join(scratch, "spec.json")
     with open(path, "w", encoding="utf-8") as handle:
         json.dump(spec, handle, ensure_ascii=False)
@@ -105,16 +105,12 @@ def run_step(binary, spec, scratch, fixture=FIXTURE, runner=subprocess.run):
     except ValueError:
         result = {"opened": False, "restored": False, "error": f"the probe printed no result ({done.returncode}): "
                   f"{done.stderr.strip()[:200]}", "census": [], "appeared": [], "closed_by": []}
-    # A sheet's close animation can outlast the probe's own settle when Logic is busy: wait, bounded,
-    # for the window set to come back before calling the step not undone. The comparison is unchanged.
+    # The probe already waited for its own exact handle to disappear.
+    # A second surface here is new evidence, even if it disappears a moment later.
     after_windows = windows(binary)
-    for _ in range(SETTLE_TRIES):
-        if after_windows == before_windows:
-            break
-        sleep(SETTLE_SEC)
-        after_windows = windows(binary)
     after_mtime = project_mtime(fixture)
-    result["restored"] = bool(result.get("restored")) and after_windows == before_windows
+    result["restored"] = (result.get("restored") is True and result.get("before") == before_windows
+                          and result.get("after") == before_windows and after_windows == before_windows)
     result["project_untouched"] = after_mtime == before_mtime
     result["windows_before"], result["windows_after"] = before_windows, after_windows
     return result
@@ -123,36 +119,12 @@ def run_step(binary, spec, scratch, fixture=FIXTURE, runner=subprocess.run):
 # --------------------------------------------------------------------------------------------------
 # THE CENSUS
 # --------------------------------------------------------------------------------------------------
-def newest_census(repo, locale, declared, census_evidence):
-    """The newest navigation-free census of `locale` on the declared release."""
-    obs = os.path.join(repo, "docs", "observations")
-    folder = os.path.join(obs, "evidence")
-    with census_evidence.capture_lock(obs):
-        records = _load("nav_records", os.path.join(HERE, "locale_campaign_records.py"))
-        for name in sorted(os.listdir(folder), reverse=True):
-            match = census_evidence.EVIDENCE_NAME.fullmatch(name)
-            if not match or match.group(2, 3) != (locale, "navigation-free"):
-                continue
-            path = os.path.join(folder, name)
-            doc = census_evidence.load(path)
-            host = doc["host"]
-            if (host["version"], host["build"]) != (declared["version"], declared["build"]):
-                continue
-            owners = census_evidence.owners(obs).get(os.path.normpath(path), [])
-            surfaces = census_evidence.complete_capture(path, doc, owners, records.classify)
-            if "arrange.menus" not in surfaces:
-                raise ValueError("no filed menu reading to navigate from")
-            return doc
-    return None
-
-
 def run(locale, plan, census, labels, binary, scratch, only=None, fixture=FIXTURE, out=print, runner=subprocess.run):
     """Run every step; return `(rows, reports, ok)`. Stops at the first step that was not undone."""
     rows, reports = [], []
+    plan = evidence.selected_plan(plan, only)
     for step in plan["steps"]:
-        if only and step["id"] not in only:
-            continue
-        spec, why = open_spec(step, census, labels)
+        spec, why = open_spec(step, census, labels, plan.get("menu_titles"))
         action = {"id": step["id"], "surface": step["surface"], "plan": step, "target": spec}
         if spec is None:
             reports.append(dict(action, status="UNRESOLVED", rows=0))
@@ -161,9 +133,14 @@ def run(locale, plan, census, labels, binary, scratch, only=None, fixture=FIXTUR
         result = run_step(binary, spec, scratch, fixture, runner)
         opened = result.get("opened") is True and not result.get("error")
         status = "OPENED" if opened else "NOT OPENED"
-        report = {**action, "status": status, "rows": len(result["census"]) if opened else 0,
+        if opened and result["census"] and not evidence.matched_surface(
+                spec, result["census"], result.get("appeared"), result.get("closed_by")):
+            result = dict(result, restored=False, error="Unexpected surface or close action")
+        readings = evidence.publishable_rows(spec, result["census"]) if opened and result["restored"] else []
+        appeared = [{k: readings[0].get(k) or "" for k in ("role", "subrole", "title")}] if readings else []
+        report = {**action, "status": status, "rows": len(readings),
                   "restored": result["restored"], "project_untouched": result["project_untouched"],
-                  "closed_by": result.get("closed_by"), "error": result.get("error")}
+                  "closed_by": result.get("closed_by"), "appeared": appeared, "error": result.get("error")}
         reports.append(report)
         out(f"  {status:10s} {step['id']}: {len(result['census'])} rows, restored={result['restored']}, "
             f"project untouched={result['project_untouched']}" + (f", {result['error']}" if result.get("error") else ""))
@@ -174,7 +151,7 @@ def run(locale, plan, census, labels, binary, scratch, only=None, fixture=FIXTUR
                 f"closed_by={json.dumps(result.get('closed_by'), ensure_ascii=False)}")
             return rows, reports, False
         if opened:
-            rows.extend(dict(row, step=step["id"]) for row in result["census"])
+            rows.extend(dict(row, step=step["id"]) for row in readings)
     return rows, reports, True
 
 
@@ -183,17 +160,26 @@ def main(argv=None):
     parser.add_argument("locale")
     parser.add_argument("--write", action="store_true")
     parser.add_argument("--confirm", action="store_true")
-    parser.add_argument("--steps", default="")
+    parser.add_argument("--steps")
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--compare", action="store_true")
     parser.add_argument("--record", help="compare exactly this saved navigation record ID")
     args = parser.parse_args(argv)
-    if args.record is not None and (not args.compare or args.steps or args.list or args.write or args.confirm):
+    if args.compare and (args.list or args.write or args.confirm):
+        parser.error("--compare cannot be combined with --list, --write or --confirm")
+    if args.record is not None and (not args.compare or args.steps is not None):
         parser.error("--record requires --compare and takes its steps from the saved rows")
     with open(PLAN, encoding="utf-8") as handle:
         plan = json.load(handle)
+    listed = plan
+    if args.steps is not None:
+        try:
+            listed = evidence.selected_plan(plan, set(args.steps.split(",")))
+        except ValueError as error:
+            print(f"REFUSED: {error}")
+            return 2
     if args.list:
-        for step in plan["steps"]:
+        for step in listed["steps"]:
             print(f"{step['id']:24s} {step['surface']:26s} {json.dumps(step['open'], ensure_ascii=False)}")
         return 0
     sys.path.insert(0, HERE)
@@ -211,43 +197,47 @@ def main(argv=None):
 def _drive(args, plan):
     labels_mod = _load("nav_labels", os.path.join(SCRIPTS, "locale_labels.py"))
     declared = labels_mod.declared_logic(os.path.join(REPO, "Sources", "LogicProMCP", "Accessibility", "AXLocalePolicy.swift"))
-    only = {s for s in args.steps.split(",") if s}
-    if args.compare:
-        try:
-            probe = _load("compare_menu", os.path.join(HERE, "label-census.py"))
-            records = probe._records()
+    try:
+        probe = _load("compare_menu", os.path.join(HERE, "label-census.py"))
+        records = probe._records()
+        requested = set(args.steps.split(",")) if args.steps else None
+        chosen = evidence.selected_plan(plan, requested)
+        if args.compare:
             selected = None
-            if only:
-                available = {}
-                for step in plan["steps"]:
-                    available.setdefault(step["surface"], set()).add(step["id"])
-                if only - set().union(*available.values()):
-                    raise ValueError("unknown navigation step")
-                selected = {surface: ids & only for surface, ids in available.items() if ids & only}
+            if requested:
+                selected = {}
+                for step in chosen["steps"]:
+                    selected.setdefault(step["surface"], set()).add(step["id"])
             expected = records.saved_strings(REPO, args.locale, declared, "navigation", selected, args.record,
                                              steps=plan["steps"])
             if args.record is not None:
-                only = {name for _, name in expected}
-            census = probe.capture_for_comparison(args.locale, declared, labels_mod)
-        except (RuntimeError, OSError, ValueError, TypeError, KeyError, IndexError) as error:
-            print(f"PRECONDITION: {error}")
-            return 2
-    else:
-        try:
-            census = newest_census(REPO, args.locale, declared, evidence)
-        except (OSError, ValueError, TypeError, KeyError, IndexError) as error:
-            print(f"PRECONDITION: {error}")
-            return 2
+                chosen = evidence.selected_plan(plan, {name for _, name in expected})
+            # A comparison also needs a fresh, process-bound menu. Retain its
+            # private receipt only. No observation is filed by this path.
+            census = probe.live_capture(args.locale, REPO, labels_mod, True)
+        else:
+            census = evidence.latest_menu(REPO, args.locale, declared, records.complete_capture)
+        plan = chosen
+    except (RuntimeError, OSError, ValueError, TypeError, KeyError, IndexError) as error:
+        print(f"PRECONDITION: {error}")
+        return 2
     if census is None:
         print(f"PRECONDITION: no navigation-free census of {args.locale} on Logic {declared['version']} "
               f"({declared['build']}); `label-census.py run {args.locale} --write` first -- the menu paths come from it")
         return 2
     process = census["host"].get("process", "")
-    if not re.fullmatch("[0-9a-f]{64}", process):
+    if not evidence.current_process(census["host"]):
         print("PRECONDITION: first capture the current Logic process with label-census.py run")
         return 2
     # Every probe, including both window reads around each action, checks this before it can press.
+    try:
+        evidence.retained_menu(REPO, census)
+    except (KeyError, TypeError, OSError, ValueError) as exc:
+        print(f"PRECONDITION: invalid source menu: {exc}")
+        return 2
     os.environ["LPM_CENSUS_PROCESS"] = process
+    os.environ["LPM_CENSUS_VERSION"] = census["host"]["version"]
+    os.environ["LPM_CENSUS_BUILD"] = census["host"]["build"]
     if not os.path.isdir(FIXTURE):
         print(f"PRECONDITION: fixture {FIXTURE} does not exist")
         return 2
@@ -256,27 +246,32 @@ def _drive(args, plan):
         try:
             binary = compile_probe(scratch)
             print(f"navigation census, {args.locale}, {len(plan['steps'])} step(s) planned")
-            rows, reports, ok = run(args.locale, plan, census, labels, binary, scratch, only)
+            rows, reports, ok = run(args.locale, plan, census, labels, binary, scratch)
         except RuntimeError as exc:
             print(f"PRECONDITION: {exc}")
             return 2
     if not ok:
         print("A STEP WAS NOT UNDONE: nothing is filed. Restore Logic by hand before anything else runs.")
         return 3
-    fields = ("id", "surface", "plan", "target", "status", "rows", "restored", "project_untouched")
+    fields = ("id", "surface", "plan", "target", "status", "rows", "restored", "project_untouched",
+              "appeared", "closed_by")
     doc = {"kind": "navigation", "host": dict(census["host"]), "menu_bar": [], "census": rows,
            "steps": [{k: r[k] for k in fields if k in r} for r in reports]}
-    selected = {"steps": [s for s in plan["steps"] if not only or s["id"] in only]}
-    gaps = evidence.navigation_gaps(doc, selected, census, labels)
+    gaps = evidence.navigation_gaps(doc, plan, census, labels)
     if gaps:
         print("HOLD: no reading for " + ", ".join(gaps))
     status = 10 if gaps else 0
     if args.compare:
-        result = records.compare_strings(args.locale, expected, rows, by_step=True)
+        result = records.compare_strings(args.locale, expected, evidence.publishable(doc)["census"], by_step=True)
         return result or (2 if gaps else 0)
     if not args.write:
         print(f"{len(rows)} rows from {sum(1 for r in reports if r['status'] == 'OPENED')} surface(s); not filed (no --write)")
         return status
+    try:
+        evidence.retain_live_navigation(REPO, doc, census, labels)
+    except (OSError, KeyError, ValueError) as error:
+        print(f"REFUSED: cannot retain the navigation context: {error}")
+        return 2
     with tempfile.TemporaryDirectory() as scratch:
         path = os.path.join(scratch, "navigation.census.json")
         with open(path, "w", encoding="utf-8") as handle:

@@ -579,6 +579,17 @@ extension OperationRegistry {
                                   required: [["path"]]),
             "project.save_as": .init(params: ["confirmed": .enforced(.boolean, .bool(false)), "path": .enforced(.scalar, .string("/tmp/lpm-957.logicx"))],
                                      required: [["path"]]),
+            // #1695: ProjectBounce.parse checks every value and refuses before any dialog opens.
+            "project.bounce": .init(params: [
+                "output_dir": .unconstrained("an existing absolute folder, checked by ProjectBounce.parse", sample: .string("/tmp")),
+                "filename": .unconstrained("a plain file name, checked by ProjectBounce.parse", sample: .string("lpm-957-bounce")),
+                "file_type": .unconstrained("wav, aiff or caf, checked by ProjectBounce.parse", sample: .string("wav")),
+                "bit_depth": .unconstrained("16, 24 or 32f, checked by ProjectBounce.parse", sample: .string("24")),
+                "sample_rate": .unconstrained("a rate Logic offers, checked by ProjectBounce.parse", sample: .int(48_000)),
+                "range": .unconstrained("project or cycle, checked by ProjectBounce.parse"),
+                "overwrite": .unconstrained("refuse, replace or unique, checked by ProjectBounce.parse"),
+                "timeout_seconds": .unconstrained("5 to 270 seconds, checked by ProjectBounce.parse"),
+            ], required: [["output_dir"], ["filename"], ["file_type"], ["bit_depth"], ["sample_rate"]]),
             "project.cleanup_apply": .init(params: [
                 "confirmed": .enforced(.boolean, .bool(true)),
                 "step_id": .unconstrained("read as text; one alias that does not read as text is skipped for the other", sample: .string("s1")),

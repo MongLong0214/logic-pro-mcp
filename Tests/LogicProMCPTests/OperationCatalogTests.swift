@@ -215,6 +215,7 @@ struct OperationCatalogTests {
             "artifact", "artifacts", "collision_policy", "confirmed", "kind", "naming_policy",
             "outputRoot", "output_root", "path", "project", "projects",
         ],
+        .projectBounce: ["bit_depth", "file_type", "filename", "output_dir", "overwrite", "range", "sample_rate", "timeout_seconds"],
         .projectCleanupApply: ["confirmed", "name", "names", "new_name", "stepId", "step_id"],
         .projectPlanSessionRepair: ["allow_create_aux", "allow_replace_send", "allow_stack_membership_change", "digest", "names", "on_ambiguity", "plan_id", "policy", "snapshot_id"],
         .projectApplySessionRepair: ["confirmed", "digest", "idempotency_key", "plan_id"],

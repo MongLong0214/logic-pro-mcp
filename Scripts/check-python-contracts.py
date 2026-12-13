@@ -110,6 +110,26 @@ def from_imports(tree, known, selfname):
     return out
 
 
+def load_local(root, path, name):
+    """Import in package context without leaking a consumer's search path."""
+    directory = os.path.dirname(path)
+    parts = os.path.relpath(path[:-3], root).split(os.sep)
+    # Package modules may use relative imports. A same-named script in a
+    # namespace directory must also stay distinct from that namespace.
+    qualified = (all(part.isidentifier() for part in parts)
+                 and (os.path.isfile(os.path.join(directory, "__init__.py"))
+                      or os.path.basename(directory) == name))
+    before = sys.path[:]
+    try:
+        sys.path[:0] = [root, directory]
+        module = importlib.import_module(".".join(parts) if qualified else name)
+        if not os.path.samefile(module.__file__, path):
+            raise ImportError(f"wrong module for {name}")
+        return module
+    finally:
+        sys.path[:] = before
+
+
 def declared_attrs(cls):
     """Attribute names a class assigns to `self`. `hasattr(Cls, "dir")` is False for a name plainly
     set in __init__, so reading them statically is the difference between a real finding and noise —
@@ -195,14 +215,11 @@ def main():
         for mod, _ in pulled:
             consumed.setdefault(mod, set()).add(path)
             if mod not in loaded:
-                sys.path.insert(0, os.path.dirname(known[mod]))
                 try:
-                    loaded[mod] = importlib.import_module(mod)
+                    loaded[mod] = load_local(root, known[mod], mod)
                 except Exception as exc:                       # noqa: BLE001
                     loaded[mod] = None
                     unimportable.append(f"{mod}: {type(exc).__name__}: {exc}")
-                finally:
-                    sys.path.pop(0)
         for mod, name in pulled:
             pulled_names.setdefault(mod, set()).add(name)
         for mod, name in pulled:
@@ -215,14 +232,11 @@ def main():
             consumed.setdefault(mod, set()).add(path)
         for alias, mod in alias_map.items():
             if mod not in loaded:
-                sys.path.insert(0, os.path.dirname(known[mod]))
                 try:
-                    loaded[mod] = importlib.import_module(mod)
+                    loaded[mod] = load_local(root, known[mod], mod)
                 except Exception as exc:                       # noqa: BLE001
                     loaded[mod] = None
                     unimportable.append(f"{mod}: {type(exc).__name__}: {exc}")
-                finally:
-                    sys.path.pop(0)
         ivars = instance_vars(tree, alias_map)
         rel = os.path.relpath(path, root)
 

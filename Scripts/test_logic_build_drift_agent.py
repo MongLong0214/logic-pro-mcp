@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 OBS = HERE / "observations"
@@ -463,7 +464,8 @@ rc = agent.agent(DECLARED, ("13.1", "7900"), out=lambda _l: None, runner=Unpubli
 case("an unpublished run exits non-zero", rc == 1, rc)
 
 # Resume: a real worktree on the planned branch, a real "origin", and logged campaign results.
-with tempfile.TemporaryDirectory() as tmp:
+with tempfile.TemporaryDirectory() as tmp, patch.object(
+        agent.census_evidence, "_capture_time", return_value="2026-11-17T12:00:00.000000+09:00"):
     saved = agent.WORKTREES
     agent.WORKTREES = tmp
     try:
@@ -486,18 +488,31 @@ with tempfile.TemporaryDirectory() as tmp:
     docs = Path(tree, "docs")
     (docs / "locale").mkdir(parents=True)
     (docs / "observations/evidence").mkdir(parents=True)
-    plan = {"steps": [{"id": "setup", "surface": "system.midi", "open": [{"identifier": "openSetup:"}, {"label": "derived-0"}]}]}
+    plan = {"steps": [{"id": "setup", "surface": "system.midi",
+                       "identity": {"role": "AXWindow", "subrole": "AXStandardWindow", "identifier": "setup",
+                                    "control": {"role": "AXButton", "identifier": "choose"}},
+                       "open": [{"identifier": "openSetup:"}, {"label": "derived-0"}]}]}
     policy = Path(tree, "Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift")
     policy.parent.mkdir(parents=True)
     policy.write_text('static let currentLogicVersion = "13.0.1"\nstatic let currentLogicBuild = "7900"\n')
     manifest = docs / "canon/MANIFEST.json"
     manifest.parent.mkdir()
     manifest.write_text(json.dumps({"logic": dict(RELEASE, app="Logic Pro")}), encoding="utf-8")
-    for name in agent.HANDOFF_FILES:
+    # Filing, pruning and relearning labels must all agree on which rows
+    # can be published and which measurements may be superseded.
+    readers = ("census_pack.py", "locale-regenerate.py", "locale-align.py", "locale-propose.py")
+    for name in set(agent.HANDOFF_FILES) | {"observations/" + f for f in readers}:
         target = Path(tree, "Scripts", name)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes((HERE / name).read_bytes())
     (Path(tree) / "Scripts/observations/nav-plan.json").write_text(json.dumps(plan), encoding="utf-8")
+    tested_guard = agent.require_compatible_worker
+    trusted = Path(tmp, "trusted")
+    for name in agent.HANDOFF_FILES:
+        target = trusted / "Scripts" / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes((Path(tree) / "Scripts" / name).read_bytes())
+    agent.require_compatible_worker = lambda t, **kw: tested_guard(t, trusted, **kw)
     proof = {key: {} for key in ("coverage", "coverage_records", "coverage_record_sha256",
                                 "coverage_logic_version", "coverage_logic_build", "coverage_roles",
                                 "coverage_attributes", "coverage_paths")}
@@ -548,29 +563,39 @@ with tempfile.TemporaryDirectory() as tmp:
     for i, gate in enumerate(gates):
         loc = agent.LOCALES[i]
         for surface, kind in (("arrange-menus", "navigation-free"), ("system-midi-navigated", "navigation")):
-            record = dict(host=dict(RELEASE, locale=loc, process=f"{i:064x}"),
-                          evidence=[f"evidence/2026-11-17-{loc}-{kind}.census.jsonl"])
-            raw = docs / "observations" / record["evidence"][0]
+            host = dict(RELEASE, app="Logic Pro", locale=loc, process=f"vnode-v1:{i:064x}")
             if kind == "navigation-free":
                 rows = [dict(surface="arrange.menus", role="AXMenuItem", title=f"Read {n}",
-                             path=f"AXMenuBar/AXMenuItem[Read {n}]") for n in range(8)]
+                             path=f"AXMenuBar/AXMenuBarItem[Fixture]/AXMenu/AXMenuItem[Read {n}]") for n in range(8)]
                 rows[0]["identifier"] = "openSetup:"
-                source = census = dict(host=record["host"], kind=kind,
-                                       census=rows + [dict(surface="arrange.window", role="AXWindow", path="AXWindow[Fixture]")])
+                source = census = dict(host=host, kind=kind,
+                                       census=rows + [{"surface": "arrange.window", "role": "AXWindow", "path": "AXWindow", "identifier": "project"}])
             else:
                 rows = [dict(surface="system.midi", role="AXButton", step="setup", title=f"Read {n}",
                              path=f"AXWindow[Setup]/AXButton[Read {n}]") for n in range(8)]
+                root = dict(role="AXWindow", subrole="AXStandardWindow", title="Setup")
+                rows[0]["identifier"] = "choose"
+                rows.insert(0, dict(root, surface="system.midi", step="setup", path="AXWindow[Setup]", identifier="setup"))
                 action = plan["steps"][0]
                 target, _ = agent.census_evidence.open_spec(action, source, projection)
                 report = dict(id="setup", surface="system.midi", plan=action, target=target,
+                              appeared=[root], closed_by=["AXCloseButton(AXWindow)"],
                               status="OPENED", rows=len(rows), restored=True, project_untouched=True)
-                census = dict(host=record["host"], kind=kind, steps=[report], census=rows)
+                census = dict(host=host, kind=kind, steps=[report], census=rows)
+            if kind == "navigation-free":
+                agent.census_evidence.retain_live_menu(tree, source)
+                menu_date = census["capture"]["date"]
+            else:
+                agent.census_evidence.retain_live_navigation(tree, census, source, projection)
+            date = census["capture"]["date"]
+            rel = f"evidence/{date}-{loc}-{kind}.census.jsonl"
+            raw = docs / "observations" / rel
             raw.write_text(agent.census_evidence.dumps(census), encoding="utf-8")
-            path = docs / "observations" / f"2026-11-17-{loc}-{surface}-census.json"
-            identifiers = ["openSetup:"] if kind == "navigation-free" else []
-            record.update(id=path.stem, date="2026-11-17", surface=rows[0]["surface"], observations=[
-                dict(rows=8, distinct_strings=8, distinct_identifiers=len(identifiers)),
-                dict(strings=[f"Read {n}" for n in range(8)]), dict(identifiers=identifiers)])
+            rid = f"{date}-{loc}-{surface}-census"
+            section = rows[0]["surface"]
+            record = dict(id=rid, schema=3, host=host, date=date, surface=section, evidence=[rel],
+                          observations=agent.records.observations(section, rows))
+            path = docs / "observations" / (rid + ".json")
             path.write_text(json.dumps(record), encoding="utf-8")
         proof["coverage"][loc] = "measured"
         proof["coverage_roles"][loc] = "AXButton"
@@ -599,6 +624,41 @@ with tempfile.TemporaryDirectory() as tmp:
     last, loc = steps[-1], agent.LOCALES[-1]
     last_log, last_exit = Path(last["gate"]["log"]), Path(last["gate"]["exit"])
     good = passed(loc, commit=commits[-1])
+    # Commit each forgery with a fresh digest. The raw probe is always internally
+    # valid, so only binding the record to the measured rows can reject it.
+    for why in ("invented inline button", "wrong surface", "wrong count", "wrong strings", "wrong identifiers",
+                "missing menu record"):
+        g("switch", "-q", "--detach", commits[-1])
+        forged = json.loads(path.read_text())
+        if why == "invented inline button":
+            other = json.loads(json.dumps(census))
+            other["census"][-1].update(title="Other", path="AXWindow[Setup]/AXButton[Other]")
+            agent.census_evidence.retain_live_navigation(tree, other, source, json.loads(g("show", "HEAD^:docs/locale/ui-labels.json")))
+            raw.write_text(agent.census_evidence.dumps(other))
+            forged["observations"] = agent.records.observations(section, other["census"]) + [rows[-1]]
+        elif why == "wrong surface":
+            forged["surface"] = "project.export"
+        elif why == "wrong count":
+            forged["observations"][0]["rows"] += 1
+        elif why == "wrong strings":
+            forged["observations"][1]["strings"].append("Other")
+        elif why == "wrong identifiers":
+            forged["observations"][2]["identifiers"] = []
+        else:
+            (path.parent / f"{menu_date}-{loc}-arrange-menus-census.json").unlink()
+        path.write_text(json.dumps(forged))
+        edited = json.loads(json.dumps(projection))
+        record_digest = agent.locale_labels.record_facts(path.stem, str(path.parent))["sha256"]
+        for entry in edited["labels"].values():
+            if loc in entry.get("coverage_records", {}):
+                entry["coverage_record_sha256"][loc] = record_digest
+        (docs / "locale/ui-labels.json").write_text(json.dumps(edited))
+        g("commit", "--amend", "-qam", why)
+        last_log.write_text(passed(loc, commit=g("rev-parse", "HEAD")))
+        case(f"verified receipts and recomputed hashes cannot hide {why}",
+             all(agent.checked_result(work, last, fresh=now).startswith("RESULT: FAIL") for now in (True, False)))
+        g("switch", "-q", work["branch"])
+    last_log.write_text(passed(loc, commit="0" * 40))
     pushed = agent.resume(work, "pushed")
     results = agent.run_plan(pushed, lambda _l: None)
     case("a rejected saved result also blocks a PR-only retry",
@@ -655,7 +715,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # A classified ninth row still needs a track-header observation of its own.
     g("switch", "-qc", "missing-owner", commits[-2])
     g("cherry-pick", "-n", commits[-1])
-    unfiled = docs / "observations/evidence" / f"2026-11-17-{loc}-navigation-free.census.jsonl"
+    unfiled = docs / "observations/evidence" / f"{menu_date}-{loc}-navigation-free.census.jsonl"
     incoming = agent.census_evidence.load(unfiled)
     incoming["census"][-1] = dict(surface="arrange.window", path="AXWindow/AXButton", role="AXButton", help="Track header")
     unfiled.write_text(agent.census_evidence.dumps(incoming), encoding="utf-8")
@@ -699,13 +759,17 @@ with tempfile.TemporaryDirectory() as tmp:
     old = "2026-11-16"
     folder = docs / "observations"
     rel = f"evidence/{old}-{loc}-navigation-free.census.jsonl"
-    old_rows = [dict(role="AXMenuItem", surface="arrange.menus", path="AXMenuBar/AXMenuItem[File]", title="File"),
+    old_rows = [dict(role="AXMenuItem", surface="arrange.menus", title="File",
+                     path="AXMenuBar/AXMenuBarItem[File]/AXMenu/AXMenuItem[File]"),
                 dict(role="AXButton", surface="arrange.window", path="AXWindow/AXButton", help="Track header")]
-    (folder / rel).write_text(agent.census_evidence.dumps(dict(source, census=old_rows)), encoding="utf-8")
-    for surface, title in (("arrange.menus", "File"), ("arrange.track_headers", "Track header")):
+    prior = dict(source, census=old_rows)
+    with patch.object(agent.census_evidence, "_capture_time", return_value=old + "T12:00:00.000000+09:00"):
+        agent.census_evidence.retain_live_menu(tree, prior)
+    (folder / rel).write_text(agent.census_evidence.dumps(prior), encoding="utf-8")
+    for surface, row in zip(("arrange.menus", "arrange.track_headers"), old_rows):
         rid = f"{old}-{loc}-{surface.replace('.', '-')}-census"
-        predecessor = dict(id=rid, date=old, surface=surface, evidence=[rel], host=source["host"], observations=[
-            dict(rows=1, distinct_strings=1, distinct_identifiers=0), dict(strings=[title]), dict(identifiers=[])])
+        predecessor = dict(id=rid, schema=3, date=old, surface=surface, evidence=[rel], host=source["host"],
+                           observations=agent.records.observations(surface, [row]))
         (folder / (rid + ".json")).write_text(json.dumps(predecessor), encoding="utf-8")
     g("add", "docs")
     g("commit", "-qm", "initial walk includes another surface")
@@ -834,6 +898,10 @@ with tempfile.TemporaryDirectory() as tmp:
          lambda doc: doc["labels"]["0"]["coverage_attributes"].update({loc: "description"})),
         ("a different path with a valid digest", "ui-labels.json",
          lambda doc: doc["labels"]["0"]["coverage_paths"].update({loc: "AXWindow[Other]"})),
+        ("a wider role on an exact label", "ui-labels.json",
+         lambda doc: doc["labels"]["0"]["roles"].append("AXCheckBox")),
+        ("removing the role restriction", "ui-labels.json",
+         lambda doc: doc["labels"]["0"].pop("roles")),
         ("a stale hash with unchanged totals", "ui-labels.json",
          lambda doc: doc["labels"]["0"]["coverage_record_sha256"].update({loc: "0" * 64})),
     ):
@@ -928,6 +996,71 @@ with tempfile.TemporaryDirectory() as tmp:
         live.release()
         old_worker.write_bytes(current_worker)
 
+    # A sweep can fail after its final gate, leaving only a push or a PR to retry.
+    for filename in ("nav-plan.json", *readers):
+        probe = Path(tree, "Scripts/observations", filename)
+        saved = probe.read_bytes()
+        try:
+            probe.write_bytes(saved + b"\n")
+            for state in ("unpushed", "pushed"):
+                try:
+                    agent.resume(work, state)
+                    refused = False
+                except ValueError as error:
+                    refused = "incompatible" in str(error)
+                case(f"an obsolete {filename} cannot resume a completed sweep ({state})", refused)
+            for stage in ("push", "pr"):
+                step = dict(step=stage, cwd=tree)
+                publish_only = dict(work, gates=steps, steps=[step])
+                original_first = agent.first_citation
+                try:
+                    agent.first_citation = lambda _tree: True
+                    refused = agent.run_plan(publish_only, lambda _l: None)
+                finally:
+                    agent.first_citation = original_first
+                case(f"{stage} rechecks {filename} even without a new capture",
+                     publish_only.get("unpublished") and "incompatible" in refused[-1], refused)
+            g("add", "Scripts")
+            g("commit", "-qm", "obsolete probe")
+            obsolete = g("rev-parse", "HEAD")
+            probe.write_bytes(saved)
+            g("add", "Scripts")
+            g("commit", "-qm", "new probe")
+            for boundary in (obsolete, g("rev-parse", "HEAD")):
+                try:
+                    agent.require_compatible_worker(tree, capture=boundary)
+                    refused = False
+                except ValueError as error:
+                    refused = "collect it again" in str(error)
+                case(f"upgrading after capture cannot authorize an older {filename}", refused)
+        finally:
+            probe.write_bytes(saved)
+
+    # Replaying a previous partial run must never dispatch obsolete probe code.
+    sent = []
+    saved_gate = agent.run_gate
+    agent.run_gate = lambda gate: sent.append(gate) or False
+    try:
+        for name in ("locale-switch.sh", "locale-census.swift", "label-census.py", "locale-nav.swift",
+                     "nav-census.py", "locale_probe_identity.swift", "locale_surface_identity.swift",
+                     "nav-plan.json", *readers, "locale_campaign_records.py", "../census_evidence.py"):
+            probe = Path(tree, "Scripts/observations", name)
+            contents = probe.read_bytes()
+            try:
+                for replacement in (None, b"obsolete"):
+                    if replacement is None:
+                        probe.unlink()
+                    else:
+                        probe.write_bytes(replacement)
+                    attempt = dict(work, steps=[last])
+                    failure = agent.run_plan(attempt, lambda _l: None)
+                    case(f"{name} missing or changed stops the retry before the first gate",
+                         not sent and attempt.get("unpublished") and "RESULT: FAIL" in failure[-1], failure)
+            finally:
+                probe.write_bytes(contents)
+    finally:
+        agent.run_gate = saved_gate
+
     def remote_unavailable(argv, **kwargs):
         if "ls-remote" in argv:
             return subprocess.CompletedProcess(argv, 128, "", "network offline")
@@ -1001,14 +1134,14 @@ with tempfile.TemporaryDirectory() as tmp:
     case("a HOLD with matching saved readings remains publishable",
          agent.checked_result(work, last, fresh=True) == agent.checked_result(work, last) == held)
     path.unlink()
-    menu = docs / "observations" / f"2026-11-17-{loc}-arrange-menus-census.json"
+    menu = docs / "observations" / f"{menu_date}-{loc}-arrange-menus-census.json"
     del source["census"][0]["identifier"]
-    menu_raw = docs / "observations" / f"evidence/2026-11-17-{loc}-navigation-free.census.jsonl"
+    agent.census_evidence.retain_live_menu(tree, source)
+    menu_raw = docs / "observations" / f"evidence/{menu_date}-{loc}-navigation-free.census.jsonl"
     menu_raw.write_text(agent.census_evidence.dumps(source), encoding="utf-8")
-    without_opener = json.loads(menu.read_text(encoding="utf-8"))
-    without_opener["observations"][0]["distinct_identifiers"] = 0
-    without_opener["observations"][2]["identifiers"] = []
-    menu.write_text(json.dumps(without_opener), encoding="utf-8")
+    new_record = json.loads(menu.read_text())
+    new_record["observations"] = agent.records.observations("arrange.menus", source["census"][:-1])
+    menu.write_text(json.dumps(new_record))
     proof["coverage_roles"][loc] = "AXMenuItem"
     proof["coverage_paths"][loc] = "AXMenuBar"
     proof["coverage_records"][loc] = menu.stem
@@ -1016,6 +1149,8 @@ with tempfile.TemporaryDirectory() as tmp:
     (docs / "locale/ui-labels.json").write_text(json.dumps(projection), encoding="utf-8")
     census["census"] = []
     census["steps"] = [dict(id="setup", surface="system.midi", plan=action, target=None, status="UNRESOLVED", rows=0)]
+    captured = json.loads(g("show", "HEAD^:docs/locale/ui-labels.json"))
+    agent.census_evidence.retain_live_navigation(tree, census, source, captured)
     raw.write_text(agent.census_evidence.dumps(census), encoding="utf-8")
     g("commit", "--amend", "-qam", "all steps unresolved")
     CAPTURES[loc] = agent.campaign.observed_inputs(tree, loc, RELEASE)
@@ -1046,6 +1181,8 @@ with tempfile.TemporaryDirectory() as tmp:
         agent.first_citation = saved_first
     case("no citable evidence: nothing is pushed and the run is unpublished",
          fresh.get("unpublished") and "nothing was pushed" in out[-1], out)
+
+    agent.require_compatible_worker = tested_guard
 
     # The gate's logs sit outside the checkout, so a campaign's clean check passes on a fresh tree ...
 with tempfile.TemporaryDirectory() as tmp:

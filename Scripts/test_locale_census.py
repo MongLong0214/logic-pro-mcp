@@ -19,6 +19,7 @@ import sys
 import tempfile
 import types
 from pathlib import Path
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 OBS_TOOLS = HERE / "observations"
@@ -63,7 +64,7 @@ DECLARED = {"app": "Logic Pro", "version": "98.7", "build": "65432"}
 
 
 def census_doc(version="98.7", build="65432", locale="ko-KR", menu_bar=None, rows=None):
-    host = {"app": "Logic Pro", "version": version, "build": build, "locale": locale,
+    host = {"app": "Logic Pro", "version": version, "build": build, "locale": locale, "process": "vnode-v1:" + "a" * 64,
             "os": "macOS 26.3 (25D125)"}
     return {"host": host, "menu_bar": menu_bar or ["Apple", "Logic Pro", "파일", "편집", "트랙", "윈도우", "도움말", "보기"],
             "census": rows if rows is not None else [
@@ -73,6 +74,7 @@ def census_doc(version="98.7", build="65432", locale="ko-KR", menu_bar=None, row
 
 def repo_with_swift():
     root = Path(tempfile.mkdtemp())
+    (root / ".git").mkdir()
     swift = root / "Sources/LogicProMCP/Accessibility"
     swift.mkdir(parents=True)
     (swift / "AXLocalePolicy.swift").write_text(
@@ -131,18 +133,20 @@ def refusal_problems(module):
            "description": None, "help": None, "value": None, "identifier": None}
     unplaced = ["편집", "it's  two\tspaced ", "line one\nit's a \\ line two"]
     doc = census_doc(rows=[dict(row, title=t) for t in unplaced])
+    doc["census"].append({"surface": "arrange.window", "role": "AXWindow", "path": "AXWindow", "identifier": "project"})
+    module._module("census_evidence").retain_live_menu(repo, doc)
     path = repo / "census.json"
     path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        rc = module.main(str(path), str(repo), True, date="2026-11-17", canon=UnconfirmedCanon)
+        rc = module.main(str(path), str(repo), True, canon=UnconfirmedCanon)
     text = out.getvalue()
     problems = []
     if rc != 2:
         problems.append(f"exit {rc}, not the refusal's 2: {text}")
     if list((repo / "docs/observations").glob("*.json")):
         problems.append("a refused census filed records")
-    listed = repo / "docs/observations/evidence/2026-11-17-ko-KR-navigation-free.unconfirmed.jsonl"
+    listed = repo / f"docs/observations/evidence/{doc['capture']['date']}-ko-KR-navigation-free.unconfirmed.jsonl"
     if not listed.exists():
         problems.append(f"the refusal wrote no strings file at {listed}")
         return problems
@@ -170,6 +174,67 @@ def refusal_problems(module):
     return problems
 
 
+def observed_menu():
+    source = census_doc()
+    titles = source["menu_bar"]
+    source["kind"] = "navigation-free"
+    source["census"] = [dict(surface="arrange.menus", role="AXMenuBarItem", title=title,
+                              path=f"AXMenuBar/AXMenuBarItem[{title}]") for title in titles]
+    source["census"].insert(0, dict(surface="arrange.menus", role="AXMenuItem", identifier="open:",
+                                    path="AXMenuBar/AXMenuBarItem[파일]/AXMenu/AXMenuItem[Open]", title="Open"))
+    source["census"].append(dict(surface="arrange.window", role="AXWindow", path="AXWindow", identifier="project"))
+    return source
+
+
+def observed_step(name, surface):
+    return dict(id=name, surface=surface, open=[{"identifier": "open:"}],
+                identity=dict(role="AXWindow", subrole="AXDialog", identifier="fixture",
+                              control=dict(role="AXButton", identifier="field")))
+
+
+def panel_rows(step, title):
+    base = dict(step=step["id"], surface=step["surface"])
+    return [dict(base, role="AXWindow", subrole="AXDialog", title="Panel", identifier="fixture", path="AXWindow[Panel]"),
+            dict(base, role="AXButton", identifier="field", title=title, path="AXWindow[Panel]/AXButton")]
+
+
+def file_observed(root, canon, when, source, panels, *, file_menu=True):
+    """Exercise the real receipts and record writer with a small, local step plan."""
+    import io
+    evidence = records_mod._EVIDENCE
+    path = root / "input.json"
+    day = when.split("T")[0]
+    plan = {"steps": [step for step, _ in panels]}
+
+    def plan_or_file(name, *args, **kwargs):
+        if Path(name) == OBS_TOOLS / "nav-plan.json":
+            return io.StringIO(json.dumps(plan))
+        return open(name, *args, **kwargs)
+
+    def file_doc(doc):
+        path.write_text(json.dumps(doc), encoding="utf-8")
+        case("verified comparison input is filed", records_mod.main(path, root, True, day, canon) == 0)
+
+    with patch.object(evidence, "_capture_time", return_value=when), \
+            patch.object(records_mod, "open", plan_or_file, create=True):
+        evidence.retain_live_menu(root, source)
+        if file_menu:
+            file_doc(source)
+        rows, reports = [], []
+        for step, panel in panels:
+            target, error = evidence.open_spec(step, source, {})
+            case("the synthetic opener has exactly one measured target", target is not None, error)
+            rows.extend(panel)
+            reports.append(dict(id=step["id"], surface=step["surface"], plan=step, target=target,
+                                status="OPENED", rows=len(panel), restored=True, project_untouched=True,
+                                appeared=[dict(role="AXWindow", subrole="AXDialog", title="Panel")],
+                                closed_by=["AXCancelButton(AXWindow)"]))
+        doc = dict(host=source["host"], kind="navigation", menu_bar=[], steps=reports, census=rows)
+        evidence.retain_live_navigation(root, doc, source, {})
+        file_doc(doc)
+    return doc
+
+
 def same_day_readings():
     """The same path used to serve different bytes to a still-cited surface."""
     class KnownCanon(UnconfirmedCanon):
@@ -179,22 +244,31 @@ def same_day_readings():
 
     root = repo_with_swift()
     obs = root / "docs/observations"
+    from unittest.mock import patch
     day = "2026-11-17"
     ev = load(HERE / "census_evidence.py", "multiple_readings")
     pack = load(OBS_TOOLS / "census_pack.py", "pack_multiple_readings")
     fixture = root / "input.json"
     labels_path = root / "docs/locale/ui-labels.json"
     labels_path.parent.mkdir(exist_ok=True)
-    first = dict(role="AXMenuItem", path="AXMenuBar/AXMenuItem[first]", title="first", surface="arrange.menus")
+    first = dict(role="AXMenuItem", path="AXMenuBar/AXMenuBarItem[File]/AXMenu/AXMenuItem[first]", title="first", surface="arrange.menus")
     second = dict(role="AXButton", path="AXWindow/AXButton[second]", title="second",
                   help="Track header", surface="arrange.window")
 
-    def file(rows):
-        fixture.write_text(json.dumps(dict(census_doc(rows=rows), kind="navigation-free")), encoding="utf-8")
-        rc = records_mod.main(fixture, root, True, day, KnownCanon)
-        case("same-day capture accepted", rc == 0, rc)
+    window = dict(surface="arrange.window", role="AXWindow", path="AXWindow", identifier="project")
+    serial = iter(range(60))
+    def file(rows, *, link=None):
+        reading = dict(census_doc(rows=rows + [window]), kind="navigation-free")
+        measured = day + f"T10:00:{next(serial):02d}+00:00"
+        with patch.object(ev, "_capture_time", return_value=measured):
+            ev.retain_live_menu(root, reading)
+        fixture.write_text(json.dumps(reading), encoding="utf-8")
+        with patch.object(os, "link", link or os.link):
+            rc = records_mod.main(fixture, root, True, day, KnownCanon)
+        case("interrupted writer refuses" if link else "same-day capture accepted", rc == (1 if link else 0), rc)
+        return reading
 
-    file([first, second])
+    original = file([first, second])
     previous = {p: p.read_bytes() for p in obs.glob("*-census.json")}
     cited = next(p for p in previous if "arrange-track_headers" in p.name)
     bound = obs / json.loads(previous[cited])["evidence"][0]
@@ -205,7 +279,6 @@ def same_day_readings():
                                                             labels.record_facts(cited.stem, str(obs))["sha256"]}}}}),
                            encoding="utf-8")
     # Interrupt each link. Neither a later raw file nor a partial record set may become the latest.
-    from unittest.mock import patch
     real_link = os.link
     for at in (2, 3):
         linked = []
@@ -214,18 +287,13 @@ def same_day_readings():
             if len(linked) == at:
                 raise OSError("interrupted")
             real_link(src, dst)
-        with patch.object(os, "link", interrupted):
-            try:
-                file([dict(first, title="new reading"), second])
-            except OSError as exc:
-                case("interruption reaches the caller", str(exc) == "interrupted", exc)
+        file([dict(first, title="new reading"), second], link=interrupted)
         case("a failed filing leaves the older complete capture selectable",
              len(linked) == at and list((obs / "evidence").glob("*.census.jsonl")) == [bound]
              and set(obs.glob("*-census.json")) == set(previous), linked)
 
-    nav = load(OBS_TOOLS / "nav-census.py", "nav_multiple_readings")
-    newest = lambda: nav.newest_census(root, "ko-KR", DECLARED, ev)
-    case("navigation can read a complete filing", newest()["census"] == [first, second])
+    newest = lambda: ev.latest_menu(root, "ko-KR", DECLARED, records_mod.complete_capture)
+    case("navigation can read a complete filing", newest()["census"] == [first, second, window])
     orphan = bound.with_name(bound.name.replace(day, f"{day}.000001"))
     orphan.write_bytes(raw)
     ledger = labels_path.read_bytes()
@@ -270,12 +338,13 @@ r.main(sys.argv[2], sys.argv[3], True, sys.argv[4], Known)
         case("a killed writer must not block a changed retry", False)
         return
     case("retry removes only the interrupted writer's record",
-         len(list(obs.glob("*-census.json"))) == len(previous) + 1 and len(newest()["census"]) == 1)
+         len(list(obs.glob("*-census.json"))) == len(previous) + 1 and newest()["census"] == [dict(first, title="new reading"), window])
     case("a partial rerun leaves the previous raw capture and records intact",
          bound.read_bytes() == raw and all(p.read_bytes() == b for p, b in previous.items()))
     for p in obs.glob("*-census.json"):
         record = json.loads(p.read_text())
-        _, strings = ev.record_rows(record, ev.load(obs / record["evidence"][0]), records_mod.classify)
+        rows = records_mod.generated_rows(record, obs)
+        strings = records_mod._strings(rows)
         case("each retained record still resolves to its actual surface and strings",
              record["observations"][1]["strings"] == sorted(strings), p)
     deleted, kept = pack.prune(root)
@@ -308,11 +377,7 @@ r.main(sys.argv[2], sys.argv[3], True, sys.argv[4], Known)
                      regen.run(["ko-KR", "--apply"], root) == regen.run(["ko-KR"], root) == 2)
             raise OSError("readback unavailable")
 
-    with patch.object(os, "link", interleave):
-        try:
-            file([dict(first, title="interleaved"), second])
-        except OSError as exc:
-            case("final readback failed", str(exc) == "readback unavailable", exc)
+    file([dict(first, title="interleaved"), second], link=interleave)
     case("no reader or pruner uses an unfinished capture",
          len(blocked) == 2 and bound.is_file() and cited.is_file() and labels_path.read_bytes() == ledger)
     file([dict(first, title="complete replacement"), second])
@@ -354,20 +419,25 @@ r.main(sys.argv[2], sys.argv[3], True, sys.argv[4], Known)
          len(latest) == 1 and ev.load(latest[0])["census"][0]["title"] == "third reading", latest)
 
 
-    save = dict(role="AXRadioButton", title="Package", path="AXWindow/AXRadioButton",
-                step="save_as", surface="project.lifecycle")
-    open_file = dict(role="AXButton", title="Import", path="AXWindow/AXButton",
-                     step="import_midi_file", surface="project.lifecycle")
+    fixture.write_text(json.dumps(original))
+    before = {p: p.read_bytes() for p in obs.rglob("*") if p.is_file()}
+    case("an older reading cannot become latest after its original owner was pruned",
+         records_mod.main(fixture, root, True, day, KnownCanon) != 0 and
+         before == {p: p.read_bytes() for p in obs.rglob("*") if p.is_file()})
 
-    def walked(rows):
-        fixture.write_text(json.dumps(dict(census_doc(rows=rows), kind="navigation", menu_bar=[])))
-        case("file panel reading", records_mod.main(fixture, root, True, day, KnownCanon) == 0)
+    save = observed_step("save_as", "project.lifecycle")
+    open_file = observed_step("import_midi_file", "project.lifecycle")
 
-    walked([save, open_file])
+    def walked(steps):
+        panels = [(step, panel_rows(step, title)) for step, title in steps]
+        file_observed(root, KnownCanon, day + f"T12:00:{next(serial):02d}+00:00", observed_menu(), panels,
+                      file_menu=False)
+
+    walked([(save, "Package"), (open_file, "Import")])
     owner = next(obs.glob("*-project-lifecycle-navigated-census.json"))
     panels = obs / json.loads(owner.read_bytes())["evidence"][0]
     initial_sha = labels.record_facts(owner.stem, str(obs))["sha256"]
-    walked([save])
+    walked([(save, "Package")])
     deleted, kept = pack.prune(root, repoint=True)
     case("two openers sharing one surface cannot cover each other",
          panels.exists() and owner.exists() and kept and not redundant(), (deleted, kept, redundant()))
@@ -376,7 +446,7 @@ r.main(sys.argv[2], sys.argv[3], True, sys.argv[4], Known)
         locale="ko-KR", record=owner.stem, observed="Import", role="AXButton",
         record_sha256=initial_sha)}}
     labels_path.write_text(json.dumps(ledger_doc))
-    walked([save, dict(open_file, title="Import 1747")])
+    walked([(save, "Package"), (open_file, "Import 1747")])
     deleted, kept = pack.prune(root, repoint=True)
     case("a changed quote still needs adjudication even when it contains the variant",
          kept and owner.exists() and panels.exists() and json.loads(labels_path.read_text()) == ledger_doc
@@ -390,27 +460,32 @@ def compare_readings():
             return KnownCanon.SHIPS
     root = repo_with_swift()
     obs = root / "docs/observations"
-    raw = root / "input.json"
     # The old JSON menu format omitted kind. Early JSONL navigations
     # had no step column, even for a surface with a single opener.
     legacy = repo_with_swift()
     folder = legacy / "docs/observations"
-    raw_legacy = legacy / "input.json"
-    menu = census_doc()
-    raw_legacy.write_text(json.dumps(dict(menu, kind="navigation-free")))
-    case("prepare legacy menu", records_mod.main(raw_legacy, legacy, True, "2026-09-05", KnownCanon) == 0)
-    path = next(folder.glob("*-arrange-menus-census.json"))
-    entry = json.loads(path.read_text())
-    entry["schema"] = 2
-    entry["evidence"][0] = entry["evidence"][0].removesuffix("l")
-    path.write_text(json.dumps(entry))
-    (folder / entry["evidence"][0]).write_text(json.dumps(menu))
+    # Historical captures predate live receipts. Recreate that storage
+    # format directly, without granting a replay permission to write it.
+    def archive(doc, day, kind, schema):
+        doc["host"].pop("process")
+        rows = doc["census"]
+        surface = rows[0]["surface"]
+        rid = records_mod.record_id(day, "ko-KR", surface, kind)
+        rel = f"evidence/{day}-ko-KR-{kind}.census.json" + ("l" if schema == 3 else "")
+        path = folder / (rid + ".json")
+        record = dict(id=rid, host=doc["host"], date=day, surface=surface, schema=schema, evidence=[rel],
+                      observations=records_mod.observations(surface, rows))
+        (folder / "evidence").mkdir(exist_ok=True)
+        (folder / rel).write_text(records_mod._EVIDENCE.dumps(doc) if schema == 3 else json.dumps(doc))
+        path.write_text(json.dumps(record))
+        return path
+
+    path = archive(census_doc(), "2026-09-05", "navigation-free", 2)
     case("pinned legacy JSON keeps its menu values", records_mod.saved_strings(
         legacy, "ko-KR", DECLARED, "navigation-free", record_id=path.stem) == {"arrange.menus": {"편집"}})
     legacy_rows = [dict(role="AXWindow", surface="system.midi", title="Panel", path="AXWindow[Panel]")]
-    raw_legacy.write_text(json.dumps(dict(census_doc(rows=legacy_rows), kind="navigation", menu_bar=[])))
-    case("prepare legacy panel", records_mod.main(raw_legacy, legacy, True, "2026-11-18", KnownCanon) == 0)
-    panel = next(folder.glob("*-system-midi-navigated-census.json"))
+    panel = archive(dict(census_doc(rows=legacy_rows), kind="navigation", menu_bar=[]),
+                    "2026-11-18", "navigation", 3)
     setup = dict(id="control_surface_setup", surface="system.midi")
     def read_panel(steps):
         return records_mod.saved_strings(legacy, "ko-KR", DECLARED, "navigation", record_id=panel.stem, steps=steps)
@@ -434,29 +509,25 @@ def compare_readings():
     lookup = nav._load
     nav._load = lambda name, path: (label if str(path).endswith("label-census.py") else label._labels()
                                     if str(path).endswith("locale_labels.py") else lookup(name, path))
-    source = census_doc()
-    source["host"]["process"] = "a" * 64
-    source["kind"] = "navigation-free"
-    source["census"][0]["identifier"] = "open:"
-    source["census"][0]["role"] = "AXMenuItem"
-    source["census"].append(dict(surface="arrange.window", path="AXWindow", role="AXWindow"))
+    source = observed_menu()
     window = dict(role="AXWindow", subrole="AXDialog", title="Panel")
-    rows = [dict(window, identifier="fixture", path="AXWindow[Panel]", surface="system.midi", step="fixture"),
-            dict(role="AXButton", identifier="field", title="first", path="AXWindow[Panel]/AXButton",
-                 surface="system.midi", step="fixture")]
-    for doc in (source, dict(source, census=rows, kind="navigation", menu_bar=[])):
-        raw.write_text(json.dumps(doc), encoding="utf-8")
-        case("file comparison input", records_mod.main(raw, root, True, "2026-11-17", KnownCanon) == 0)
+    action = observed_step("fixture", "system.midi")
+    plan = {"steps": [action]}
+    rows = panel_rows(action, "first")
+    import copy
+    file_observed(root, KnownCanon, "2026-11-17T10:00:00+00:00", copy.deepcopy(source), [(action, rows)])
     replay = label._read_census(next((obs / "evidence").glob("*-navigation.census.jsonl")))
-    case("a navigation replay needs its complete original filing, not a menu bar",
-         label.filed_navigation(replay, "ko-KR", root, records_mod)[0] == "ko-KR")
+    evidence = records_mod._EVIDENCE
+    case("navigation recheck resolves its own retained menu",
+         evidence.capture_context(root, replay)[0]["census"] == evidence.publishable(source)["census"])
     damaged = dict(replay, census=[rows[0], dict(rows[1], title="substituted")])
-    case("a menu-free nav replay with a substituted reading is refused",
-         label.filed_navigation(damaged, "ko-KR", root, records_mod)[0] is None)
+    try:
+        evidence.capture_context(root, damaged)
+        refused = False
+    except ValueError:
+        refused = True
+    case("a navigation replay with a substituted reading is refused", refused)
     stored = {p: p.read_bytes() for p in obs.rglob("*") if p.is_file()}
-    plan = {"steps": [dict(id="fixture", surface="system.midi", open=[{"identifier": "open:"}],
-                            identity=dict(role="AXWindow", subrole="AXDialog", identifier="fixture",
-                                          control=dict(role="AXButton", identifier="field")))]}
     args = types.SimpleNamespace(locale="ko-KR", compare=True, write=False, confirm=False, steps="", record=None)
     nav.compile_probe = lambda _: "fake"
     pressed = []
@@ -466,12 +537,11 @@ def compare_readings():
         return dict(opened=True, census=now, restored=True, project_untouched=True, appeared=[window],
                     closed_by=["AXCancelButton(AXWindow)"])
     nav.run_step = step
-    import copy
-    old = os.environ.get("LPM_CENSUS_PROCESS")
+    old = {k: os.environ.get(k) for k in ("LPM_CENSUS_PROCESS", "LPM_CENSUS_VERSION", "LPM_CENSUS_BUILD")}
     try:
         for fault, expected in (("none", 0), ("changed", 1), ("build", 2), ("version", 2)):
             fresh, now = copy.deepcopy(source), copy.deepcopy(rows)
-            fresh["host"]["process"] = "b" * 64
+            fresh["host"]["process"] = "vnode-v1:" + "b" * 64
             if fault in ("build", "version"):
                 fresh["host"][fault] = "different"
             if fault == "changed":
@@ -479,7 +549,7 @@ def compare_readings():
             pressed.clear()
             status = nav._drive(args, plan)
             case(f"navigation compares to the filed reading without another write ({fault})",
-                 status == expected and pressed == (["b" * 64] if expected != 2 else []), (status, pressed))
+                 status == expected and pressed == (["vnode-v1:" + "b" * 64] if expected != 2 else []), (status, pressed))
             status = label.compare("ko-KR", DECLARED, label._labels(), dump=False)
             case(f"menu and window comparison checks release and strings ({fault})", status == expected, status)
         # Two recordings of the same surface on the same day. A successful
@@ -487,11 +557,9 @@ def compare_readings():
         case("the first comparisons changed no files", stored == {
             p: p.read_bytes() for p in obs.rglob("*") if p.is_file()})
         fresh, now = copy.deepcopy(source), copy.deepcopy(rows)
-        fresh["host"]["process"] = "b" * 64
+        fresh["host"]["process"] = "vnode-v1:" + "b" * 64
         fresh["census"][0]["title"] = now[1]["title"] = "another reading"
-        for doc in (fresh, dict(fresh, census=now, kind="navigation")):
-            raw.write_text(json.dumps(doc), encoding="utf-8")
-            case("file a different same-day record", records_mod.main(raw, root, True, "2026-11-17", KnownCanon) == 0)
+        file_observed(root, KnownCanon, "2026-11-17T11:00:00+00:00", copy.deepcopy(fresh), [(action, now)])
         menus = sorted(obs.glob("*-arrange-menus*-census.json"))
         panels = sorted(obs.glob("*-system-midi*-navigated-census.json"))
         stored = {p: p.read_bytes() for p in obs.rglob("*") if p.is_file()}
@@ -540,10 +608,8 @@ def compare_readings():
         # Both dialogs have the same surface. Swapping their titles preserves the union.
         other = [dict(row, step=sibling["id"]) for row in now]
         other[1]["title"] = "other dialog"
-        reports = [dict(id=s["id"], surface=s["surface"], plan=s, status="OPENED", rows=2)
-                   for s in shared["steps"]]
-        raw.write_text(json.dumps(dict(fresh, kind="navigation", census=now + other, steps=reports)))
-        case("file two dialogs on one surface", records_mod.main(raw, root, True, "2026-11-18", KnownCanon) == 0)
+        file_observed(root, KnownCanon, "2026-11-18T10:00:00+00:00", copy.deepcopy(fresh),
+                      [(action, now), (sibling, other)], file_menu=False)
         args.record = next(obs.glob("2026-11-18-*-system-midi-navigated-census.json")).stem
         stored = {p: p.read_bytes() for p in obs.rglob("*") if p.is_file()}
         changed = copy.deepcopy(shared)
@@ -562,16 +628,80 @@ def compare_readings():
             status = nav._drive(args, shared)
             case("compare strings separately for each saved opener", status == expected, (status, expected))
     finally:
-        if old is None:
-            os.environ.pop("LPM_CENSUS_PROCESS", None)
-        else:
-            os.environ["LPM_CENSUS_PROCESS"] = old
+        for key, value in old.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
     case("neither comparison changes the filed census", stored == {p: p.read_bytes() for p in obs.rglob("*") if p.is_file()})
+
+
+class AbsentCanon(UnconfirmedCanon):
+    """A canon that ships none of the strings, so every one is filed as absent."""
+
+    @staticmethod
+    def presence(_source, _locale, _text):
+        return UnconfirmedCanon.ABSENT
+
+
+#: What a live capture reads off this machine rather than Logic, and must never reach a published file.
+MACHINE_STATE = ("Jane 로그아웃…", "Move to ACME Display 27", "private-song", "SecretApp", "/Users/jane",
+                 "draft-mix")
+
+
+def published_leaks(module):
+    """File a census carrying this machine's state through `module.main`; return what reached the files."""
+    apple, window = "AXMenuBar/AXMenuBarItem[Apple]", "AXMenuBar/AXMenuBarItem[윈도우]/AXMenu/AXMenuItem"
+    recent = "AXMenuBar/AXMenuBarItem[파일]/AXMenu/AXMenuItem[최근 사용]"
+
+    def item(path, title, identifier=None, surface="arrange.menus", role="AXMenuItem", **more):
+        return {"surface": surface, "path": f"{path}[{title}]" if title else path, "role": role,
+                "title": title, "identifier": identifier, **more}
+
+    rows = [item("AXMenuBar/AXMenuBarItem", "Apple", role="AXMenuBarItem"),
+            item(f"{apple}/AXMenu/AXMenuItem", "Jane 로그아웃…", "_logOutRequested:"),
+            item(f"{apple}/AXMenu/AXMenuItem[최근 사용 항목]/AXMenu/AXMenuItem", "Finder에서 ‘SecretApp’ 보기",
+                 "_recentItemRequested:"),
+            item(window, "Move to ACME Display 27", "_moveToDisplay:"),
+            item(window, "draft-mix - 트랙", "makeKeyAndOrderFront:"),
+            item("AXMenuBar/AXMenuBarItem[파일]/AXMenu/AXMenuItem", "최근 사용"),
+            item(f"{recent}/AXMenu/AXMenuItem", "private-song", "_openRecentDocument:"),
+            item(f"{recent}/AXMenu/AXMenuItem", "메뉴 지우기", "clearRecentDocuments:"),
+            item("AXWindow[fixture - 트랙]/AXGroup", None, surface="arrange.window", role="AXGroup",
+                 value="file:///Users/jane/Music/fixture.logicx/")]
+    repo = repo_with_swift()
+    path = repo / "census.json"
+    doc = census_doc(rows=rows)
+    module._EVIDENCE.retain_live_menu(repo, doc)
+    path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    import contextlib
+    import io
+    with contextlib.redirect_stdout(io.StringIO()):
+        rc = module.main(str(path), str(repo), True, canon=AbsentCanon)
+    written = "".join(p.read_text(encoding="utf-8") for p in (repo / "docs/observations").rglob("*.json*"))
+    kept = rc == 0 and "메뉴 지우기" in written and "/Users/user/Music/" in written
+    return [s for s in MACHINE_STATE if s in written] + ([] if kept else [f"exit {rc}, or Logic's own rows were lost"])
 
 
 def main():
     same_day_readings()
     compare_readings()
+    # ---- a published census carries Logic, never this machine ------------------------------------
+    leaks = published_leaks(records_mod)
+    case("the account, a display, an Open Recent entry, an app in Finder, an open window and a home path "
+         "never reach the filed evidence or records", leaks == [], leaks)
+    from unittest.mock import patch
+    with patch.object(records_mod._EVIDENCE, "publishable", side_effect=lambda doc: doc):
+        leaked = published_leaks(records_mod)
+        case("MUTANT: bypassing the publication projection exposes machine state",
+             all(value in leaked for value in MACHINE_STATE), leaked)
+    evidence_mod = load(HERE / "census_evidence.py", "census_evidence_for_census_test")
+    stepped = evidence_mod.publishable({"census": [
+        {"step": "open", "path": "AXWindow/AXMenuItem[a]", "identifier": "_openRecentDocument:"},
+        {"step": "open", "path": "AXWindow/AXMenuItem[b]"}], "steps": [{"id": "open", "rows": 2}]})
+    case("a dropped row leaves its navigation step's count matching the evidence",
+         stepped["steps"] == [{"id": "open", "rows": 1}] and len(stepped["census"]) == 1, stepped)
+
     # ---- the census is READ-ONLY: no path to Logic but the probe, and the probe only reads ---------
     tree = ast.parse(CENSUS_PY.read_text(encoding="utf-8"))
     tree.body = [n for n in tree.body if not (isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant))]
@@ -646,9 +776,24 @@ def main():
 
     # ---- filing: the record carries the Logic version and build, or nothing is filed --------------
     repo = repo_with_swift()
-    rc = census.ingest("ko-KR", census_doc(), str(repo), True, date="2026-11-17", labels_mod=labels,
-                       records_mod=records_mod)
-    filed = sorted((repo / "docs/observations").glob("2026-11-17-ko-KR-*-census.json"))
+    source = census_doc(menu_bar=["Apple", "Logic Pro", "파일", "편집", "트랙", "윈도우", "도움말"])
+    source["census"].append({"surface": "arrange.window", "role": "AXWindow", "path": "AXWindow", "identifier": "project"})
+    case("an unobserved import cannot file a live reading",
+         census.ingest("ko-KR", source, str(repo), True, date="2026-11-17", labels_mod=labels) != 0
+         and not list((repo / "docs/observations").glob("*.json")))
+    source["census"] = [dict(surface="arrange.menus", role="AXMenuBarItem",
+                              path=f"AXMenuBar/AXMenuBarItem[{name}]", title=name)
+                        for name in source["menu_bar"]] + source["census"][-1:]
+    with patch.object(census, "capture", return_value=source):
+        preview = census.live_capture("ko-KR", str(repo), labels, False)
+        case("a read-only preview grants no authority to file",
+             census.ingest("ko-KR", preview, str(repo), False, labels_mod=labels) == 0
+             and not (repo / ".git/locale-census").exists()
+             and not list((repo / "docs/observations").iterdir())
+             and census.ingest("ko-KR", preview, str(repo), True, labels_mod=labels) != 0)
+        verified = census.live_capture("ko-KR", str(repo), labels, True)
+    rc = census.ingest("ko-KR", verified, str(repo), True, labels_mod=labels, records_mod=records_mod)
+    filed = sorted((repo / "docs/observations").glob(f"{verified['capture']['date']}-ko-KR-*-census.json"))
     case("a census on a named release files records", rc == 0 and filed, (rc, filed))
     if filed:
         rec = json.loads(filed[0].read_text(encoding="utf-8"))
@@ -683,16 +828,19 @@ def main():
     nogate_census = mutant(CENSUS_PY, "    why = records_mod.missing_release(host)\n    if why:",
                            "    why = None\n    if why:", "label_census_mut_gate")
     empty = repo_with_swift()
-    rc = nogate_census.ingest("ko-KR", census_doc(version="?", build="?"), str(empty), True,
-                              date="2026-11-17", labels_mod=labels, records_mod=nogate)
+    invalid = dict(source, host=dict(source["host"], version="?", build="?"))
+    nogate._module("census_evidence").retain_live_menu(empty, invalid)
+    rc = nogate_census.ingest("ko-KR", invalid, str(empty), True,
+                              labels_mod=labels, records_mod=nogate)
     case("MUTANT: without the version gate a census of an unknown Logic is filed",
          rc == 0 and list((empty / "docs/observations").glob("*.json")), rc)
 
-    live = census_doc()
-    live["host"]["process"] = "a" * 64
-    live["census"].append({"surface": "arrange.window", "role": "AXWindow", "path": "AXWindow"})
+    live = census_doc(menu_bar=["편집"])
+    live["census"].append({"surface": "arrange.window", "role": "AXWindow", "path": "AXWindow", "identifier": "project"})
     census.check_capture(live, DECLARED)
-    for bad in (dict(live, host=dict(live["host"], version="13.1")),
+    for bad in (dict(live, menu_bar=["File", "Edit", "Track"]), dict(live, host=dict(live["host"], app="Other")),
+                dict(live, host=dict(live["host"], process="a" * 64)),
+                dict(live, host=dict(live["host"], version="13.1")),
                 dict(live, host=dict(live["host"], build="1")),
                 dict(live, host=dict(live["host"], process="")), dict(live, census=live["census"][:1])):
         try:

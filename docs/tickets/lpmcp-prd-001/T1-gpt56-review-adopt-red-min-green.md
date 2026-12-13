@@ -4,7 +4,7 @@
 **Debt**: `LPMCP-PRD-001` / historical PR [#367](https://github.com/MongLong0214/logic-pro-mcp/pull/367) residual
 **Owning issue**: [#284](https://github.com/MongLong0214/logic-pro-mcp/issues/284) (ADR-001); program [#308](https://github.com/MongLong0214/logic-pro-mcp/issues/308)
 **Exact base**: `cc5922e5c5c2786c401713fd80b1bd40d1e15f14`
-**Worktree**: `/Users/isaac/projects/logic-pro-mcp-adr001-remediation`
+**Worktree**: `~/projects/logic-pro-mcp-adr001-remediation`
 **Branch**: `fix/adr001-production-readiness-20260716`
 **Assignee**: **first GPT-5.6 implementation worker only** (not CTO, not Grok implementation agents)
 **Decision status**: **ACTIVE — §15 RE-LOCK** (CTO re-locked residual-RED baseline; worker executes residual RED then min GREEN)
@@ -66,7 +66,7 @@ Also present and binding: `docs/tickets/lpmcp-prd-001/STATUS.md` (pins exact bas
 ### Step A — Preflight
 
 ```bash
-cd /Users/isaac/projects/logic-pro-mcp-adr001-remediation
+cd ~/projects/logic-pro-mcp-adr001-remediation
 git rev-parse HEAD   # must be cc5922e5c5c2786c401713fd80b1bd40d1e15f14 at start
 git status --short   # only expected untracked/docs + later intentional T1 edits
 ```
@@ -129,8 +129,8 @@ Update `STATUS.md` ledger: RED command output summary, GREEN command output summ
 
 1. `docs/tickets/lpmcp-prd-001/STATUS.md`
 2. `docs/adr/README.md` (ADR-001 + execution-order override)
-3. `/Users/isaac/.openclaw/workspace/runbooks/logic-pro-mcp-308-canonical-execution.md`
-4. `/Users/isaac/.openclaw/workspace/reviews/logic-pro-mcp-pr315-363-production-readiness-review-2026-07-13.md` §LPMCP-PRD-001
+3. `~/.openclaw/workspace/runbooks/logic-pro-mcp-308-canonical-execution.md`
+4. `~/.openclaw/workspace/reviews/logic-pro-mcp-pr315-363-production-readiness-review-2026-07-13.md` §LPMCP-PRD-001
 5. Predecessor: `docs/tickets/adr-002a-target-kinds/STATUS.md` (terminal; do not reopen)
 
 ---
@@ -149,7 +149,7 @@ Same as STATUS §10. Additionally stop if:
 Operator/CTO spawns **one** GPT-5.6 worker in this worktree. Do not use Grok implementation agents.
 
 ```bash
-cd /Users/isaac/projects/logic-pro-mcp-adr001-remediation && \
+cd ~/projects/logic-pro-mcp-adr001-remediation && \
 CODEX_HOME="${CODEX_HOME:-$HOME/.codex}" codex exec \
   -m gpt-5.6-sol \
   -c 'model_reasoning_effort="xhigh"' \
@@ -159,7 +159,7 @@ CODEX_HOME="${CODEX_HOME:-$HOME/.codex}" codex exec \
 You are the first GPT-5.6 implementation worker for logic-pro-mcp debt LPMCP-PRD-001 / historical PR #367 residual remediation.
 
 HARD CONSTRAINTS
-- Worktree only: /Users/isaac/projects/logic-pro-mcp-adr001-remediation
+- Worktree only: ~/projects/logic-pro-mcp-adr001-remediation
 - Exact base at start: cc5922e5c5c2786c401713fd80b1bd40d1e15f14 (git rev-parse HEAD must match before edits)
 - Read and follow: docs/tickets/lpmcp-prd-001/STATUS.md and docs/tickets/lpmcp-prd-001/T1-gpt56-review-adopt-red-min-green.md
 - Preserve frozen inherited untracked Swift inputs until review/adopt:
@@ -190,7 +190,7 @@ EOF
 
 | Check | Value |
 |-------|--------|
-| CWD | `/Users/isaac/projects/logic-pro-mcp-adr001-remediation` |
+| CWD | `~/projects/logic-pro-mcp-adr001-remediation` |
 | Model | `gpt-5.6-sol` |
 | Reasoning | `xhigh` (not `max`) |
 | Parallel Swift | none already running |

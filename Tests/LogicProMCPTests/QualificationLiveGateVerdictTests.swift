@@ -184,7 +184,7 @@ struct QualificationLiveGateVerdictTests {
                 spec: Self.spec(id), result: Self.probeOnly(id), fixture: nil)
             #expect(evaluation.verdict == .notQualified(.consentProbeOnly), "\(id.rawValue)")
         }
-        for id in [OperationID.projectBounce, .transportSetCycleRange] {
+        for id in [OperationID.transportSetCycleRange] {
             let evaluation = QualificationLiveGateVerdict.evaluate(
                 spec: Self.spec(id), result: Self.probeOnly(id), fixture: nil)
             #expect(evaluation.verdict == .notQualified(.unsupportedByContract), "\(id.rawValue)")

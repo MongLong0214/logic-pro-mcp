@@ -24,7 +24,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from locale_labels import SUPPORTED_LOCALES  # noqa: E402
 import census_evidence  # noqa: E402
-from observations.locale_campaign_records import classify  # noqa: E402
+from observations.locale_campaign_records import classify, complete_capture  # noqa: E402
 
 KINDS = ("changed", "new_variant", "role_undeclared", "unconfirmed")
 
@@ -160,7 +160,7 @@ def input_identity(locale, release, selected, sources):
                 prior = json.loads(owner.read_text(encoding="utf-8"), object_pairs_hook=unique_keys)
                 if prior.get("evidence") == [rel] and prior.get("surface") in missing:
                     filed.append((owner.name, prior))
-        census_evidence.complete_capture(path, census, filed, classify)
+        complete_capture(path, census, filed)
         evidence[rel] = fingerprint(census)
     if None in evidence.values():
         raise ValueError("a selected record lacks its evidence census")

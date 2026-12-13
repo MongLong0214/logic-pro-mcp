@@ -1,0 +1,450 @@
+// macOS-only. The child is a copy of this fixture. Neither process opens Logic or uses AX.
+import ApplicationServices
+import Darwin
+import Foundation
+
+@main
+struct LocaleProbeTests {
+    static func main() throws {
+        if CommandLine.arguments.dropFirst().first == "--child" {
+            alarm(12)
+            FileHandle.standardOutput.write(Data([1]))
+            _ = FileHandle.standardInput.readData(ofLength: 1)
+            return
+        }
+        actionTests()
+        menuInventoryTests()
+        embeddedMenuContentTests()
+        try surfaceTests()
+        try lookalikes()
+        print("Checked surface identity, close ownership and baseline restoration.")
+        try replacedExecutable()
+        print("The loaded executable survived a path replacement and the probe rejected it.")
+    }
+
+
+    static func menuInventoryTests() {
+        // One role-less entry between two real commands. A blank entry must
+        // have a readable, empty child list. Missing evidence is not enough.
+        func inventory(_ changed: String = "", status: AXError = .success, value: CFTypeRef? = nil) -> [Int]? {
+            var roles = 0
+            return LogicProbeIdentity.menuEntries([1, 2, 3], below: "AXMenu") { item, key, out in
+                if item != 2 {
+                    precondition(key == "AXRole")
+                    out = "AXMenuItem" as NSString
+                    return .success
+                }
+                if key == "AXRole" { roles += 1 }
+                if key == changed || (changed == "late role" && key == "AXRole" && roles == 2) {
+                    out = value
+                    return status
+                }
+                if key == "AXChildren" { out = NSArray(); return .success }
+                return ["AXRole", "AXIdentifier", "AXTitle", "AXDescription", "AXHelp", "AXEnabled"].contains(key)
+                    ? .noValue : .attributeUnsupported
+            }
+        }
+        precondition(inventory() == [1, 3])
+        precondition(inventory("AXRole", value: "AXMenuItem" as NSString) == [1, 2, 3])
+        for field in ["AXTitle", "AXDescription", "AXHelp", "AXValue", "AXIdentifier", "AXSubrole", "AXEnabled",
+                      "AXMenuItemCmdChar", "AXMenuItemCmdModifiers", "AXMenuItemCmdGlyph", "AXMenuItemCmdVirtualKey",
+                      "AXMenuItemMarkChar"] {
+            precondition(inventory(field, value: "present" as NSString) == nil)
+            precondition(inventory(field, status: .cannotComplete) == nil)
+        }
+        for status in [AXError.failure, .cannotComplete, .attributeUnsupported, .success] {
+            precondition(inventory("AXRole", status: status) == nil)
+            precondition(inventory("AXChildren", status: status) == nil)
+        }
+        precondition(inventory("AXChildren", status: .noValue) == nil)
+        precondition(inventory("AXChildren", value: "not an inventory" as NSString) == nil)
+        precondition(inventory("AXRole", status: .noValue, value: "AXMenu" as NSString) == nil)
+        precondition(inventory("late role", value: "AXMenuItem" as NSString) == nil)
+        precondition(inventory("AXMenuItemCmdChar", status: .noValue, value: "N" as NSString) == nil)
+        precondition(LogicProbeIdentity.children(inventory: false) { _ in .failure } == nil)
+    }
+
+    static func embeddedMenuContentTests() {
+        func project(_ leaf: String, fault: String = "", parent: String = "AXMenu") -> [Int]? {
+            var leafReads = 0
+            return LogicProbeIdentity.menuEntries([1, 2, 3], below: parent) { item, key, out in
+                if key == "AXRole" {
+                    let role = item == 2 ? "AXGroup" : (item == 4 ? leaf : "AXMenuItem")
+                    if item == 4 { leafReads += 1 }
+                    out = (item == 4 && leafReads > 1 && fault == "role change" ? "AXMenuItem" : role) as NSString
+                    return .success
+                }
+                // No view title, identifier or value is needed to exclude a custom control.
+                precondition(!["AXTitle", "AXValue", "AXIdentifier", "AXDescription", "AXHelp"].contains(key))
+                if key == "AXChildren" {
+                    if item == 2 || fault == "cycle" { out = NSArray(object: NSNumber(value: 4)) }
+                    else if fault == "children" { return .failure }
+                    else if fault == "unsupported" { return .attributeUnsupported }
+                    else if fault == "empty" { return .noValue }
+                    else if fault == "type" { out = "wrong type" as NSString }
+                    else { out = NSArray() }
+                    return .success
+                }
+                if item == 4 && key == "AXMenuItemCmdChar" {
+                    if fault == "key" { out = "K" as NSString; return .success }
+                    if fault == "key read" { return .cannotComplete }
+                }
+                return .attributeUnsupported
+            }
+        }
+        precondition(project("AXTextField") == [1, 3])
+        precondition(project("AXTextField", parent: "AXMenuItem") == nil)
+        precondition(project("AXTextField", parent: "AXMenuBar") == nil)
+        for role in ["?", "AX", "AXApplication", "AXSystemWide", "AXWindow", "AXSheet", "AXAlert", "AXDialog", "AXPopover",
+                     "AXMenuBar", "AXMenuBarItem", "AXMenu", "AXMenuItem"] {
+            precondition(project(role) == nil)
+        }
+        for fault in ["children", "type", "cycle", "key", "key read", "unsupported", "empty", "role change"] {
+            precondition(project("AXTextField", fault: fault) == nil)
+        }
+    }
+
+    static func actionTests() {
+        let project = URL(fileURLWithPath: "/tmp/Our Fixture.logicx", isDirectory: true)
+        precondition(LogicProbeIdentity.matchesFixture(project.absoluteString, expected: project))
+        precondition(LogicProbeIdentity.matchesFixture(project.path, expected: project))
+        for wrong in [nil, "", "/tmp/Their Fixture.logicx", "file://other/tmp/Our%20Fixture.logicx",
+                      project.path + ".old", project.absoluteString + "?other"] {
+            precondition(!LogicProbeIdentity.matchesFixture(wrong, expected: project))
+        }
+        for error in [AXError.noValue, .attributeUnsupported, .cannotComplete] {
+            precondition(LogicProbeIdentity.children(inventory: true) { _ in error } == nil)
+        }
+        precondition(LogicProbeIdentity.children(inventory: true) { value in
+            value = NSArray()
+            return .success
+        }?.isEmpty == true)
+        precondition(LogicProbeIdentity.children(inventory: false) { _ in .noValue }?.isEmpty == true)
+        let display = "Mix [final]/AXSheet 100%2F"
+        let encoded = "Mix %5Bfinal%5D%2FAXSheet 100%252F"
+        precondition(LogicProbeIdentity.pathTitle(display) == "[\(encoded)]")
+        precondition(LogicProbeIdentity.pathDetail(display, identifier: nil) == "[\(encoded)]")
+        precondition(LogicProbeIdentity.pathDetail(nil, identifier: "field}/AX{") == "{field%7D%2FAX%7B}")
+        precondition(LogicProbeIdentity.pathText("Project/Section…") == "Project/Section…")
+        let chain = resolveMenuPath("AXMenuBar/AXMenuBarItem[File]/AXMenu/AXMenuItem[\(encoded)]",
+                                    bar: 0, children: { [$0 + 1] },
+                                    role: { [1: "AXMenuBarItem", 2: "AXMenu", 3: "AXMenuItem"][$0] ?? "" },
+                                    title: { [1: "File", 3: display][$0] })
+        precondition(chain == [1, 3])
+        let path = "AXMenuBar/AXMenuBarItem[File]/AXMenu/AXMenuItem[Bounce]/AXMenu/AXMenuItem[Project/Section…]"
+        func resolve(_ fault: String) -> [Int]? {
+            resolveMenuPath(path, bar: 0, children: { node in
+                switch node {
+                case 0: return [1, 9]
+                case 1: return [2]
+                case 2: return fault == "duplicate parent" ? [3, 3] : [3, 6, 7, 8, 10]
+                case 3: return [4]
+                case 4: return fault == "duplicate leaf" ? [5, 5] : [5]
+                default: preconditionFailure("visited an unrelated branch")
+                }
+            }, role: { node in
+                if node == 1 || node == 9 { return "AXMenuBarItem" }
+                return node == 2 || node == 4 ? "AXMenu" : "AXMenuItem"
+            }, title: { node in
+                if node == 5 && fault == "unreadable target" { return nil }
+                return [1: "File", 3: "Bounce", 5: "Project/Section…", 9: "Window"][node]
+            })
+        }
+        precondition(resolve("four untitled siblings") == [1, 3, 5])
+        for fault in ["duplicate parent", "duplicate leaf", "unreadable target"] {
+            precondition(resolve(fault) == nil)
+        }
+        for fault in ["none", "changed", "unavailable", "press", "already open", "unreadable",
+                      "no transition", "foreign popup", "stuck pick", "failed cancel", "replaced menu"] {
+            var trace = [String]()
+            var active: Set<Int> = fault == "already open" ? [7] : []
+            let picked = invokeMenu(pick: fault != "press", resolve: {
+                fault == "changed" && !trace.isEmpty ? [1, 5, 3] : [1, 2, 3]
+            }, same: ==, popups: {
+                fault == "unreadable" ? nil : active
+            }, submenu: { n in
+                (fault == "replaced menu" && active.contains(n)) ? 9 : n
+            }, press: { n in
+                trace.append("open \(n)")
+                if fault != "no transition" { active.insert(n) }
+                if fault == "foreign popup" { active.insert(7) }
+                return true
+            }, dismiss: { n in
+                trace.append("dismiss \(n)")
+                if fault != "failed cancel" { active.remove(n) }
+                return true
+            }, choose: { n, pick in
+                guard fault != "unavailable" else { return false }
+                trace.append(pick ? "pick \(n)" : "press \(n)")
+                if fault == "none" { active.removeAll() }
+                return true
+            }, wait: {})
+            switch fault {
+            case "none": precondition(picked == true && trace == ["open 1", "open 2", "pick 3"])
+            case "press": precondition(picked == true && trace == ["press 3"])
+            case "changed": precondition(picked == false && trace == ["open 1", "dismiss 1"])
+            case "unavailable": precondition(picked == false && trace == ["open 1", "open 2", "dismiss 2", "dismiss 1"])
+            case "already open", "unreadable": precondition(picked == nil && trace.isEmpty)
+            case "no transition": precondition(picked == false && trace == ["open 1"])
+            case "foreign popup": precondition(picked == nil && trace == ["open 1"])
+            case "stuck pick": precondition(picked == false && active.isEmpty && trace.suffix(2) == ["dismiss 2", "dismiss 1"])
+            case "failed cancel": precondition(picked == nil && trace.last == "dismiss 2")
+            default: precondition(picked == nil && !trace.contains(where: { $0.hasPrefix("dismiss") }))
+            }
+        }
+        func button(_ id: String?, cancel: Int? = nil, close: Int? = nil, owned: Bool = true,
+                    commit: Int? = nil) -> Int? {
+            dismissal(identifier: id, same: ==, cancel: { cancel }, named: { 2 }, close: { close },
+                      matchesDefault: { $0 == commit }, owned: { _ in owned }, permitted: { _ in true })?.0
+        }
+        precondition(button("other") == nil)
+        precondition(button("open-panel") == 2)
+        precondition(button("save-panel", cancel: 1) == nil)
+        precondition(button("save-panel", cancel: 2) == 2)
+        // Save, MIDI Import and audio Export can all expose a New Folder
+        // button (11) beside Cancel (22) and the default commit button (33).
+        for (panel, action) in [("save-panel", "Save"), ("open-panel", "Import"), ("open-panel", "Export")] {
+            func attempt(_ first: Int?, _ second: Int?, _ named: Int?, succeeds: Bool = false) {
+                var checked = false
+                var presses: [Int] = []
+                func resolve() -> (Int, String)? {
+                    dismissal(identifier: panel, same: ==, cancel: { checked ? second : first },
+                              named: { named }, close: { 11 }, matchesDefault: { $0 == 33 },
+                              owned: { _ in true }, permitted: { _ in true })
+                }
+                let how = pressDismissal(resolve: resolve, stillMatched: {
+                    checked = true
+                    return true
+                }, same: ==, press: { button in
+                    presses.append(button)
+                    return true
+                })
+                precondition((how != nil) == succeeds && presses == (succeeds ? [22] : []), action)
+            }
+            attempt(11, 11, 22)
+            attempt(22, 11, 22)
+            attempt(22, nil, 22)
+            attempt(nil, 11, 22)
+            attempt(11, 11, nil)
+            attempt(22, 22, nil)
+            attempt(22, 22, 22, succeeds: true)
+            attempt(nil, nil, 22, succeeds: true)
+        }
+        precondition(button("other", close: 3) == 3)
+        precondition(button("open-panel", owned: false) == nil)
+        precondition(button("save-panel", commit: 2) == nil)
+        precondition(button(nil, cancel: 1, close: 3, commit: 1) == nil)
+    }
+
+    static func surfaceTests() throws {
+        let json = """
+        {"role":"AXWindow","subrole":"AXDialog","title":"저장","identifier":"save-panel",
+         "control":{"role":"AXTextField","identifier":"saveAsNameTextField"}}
+        """
+        let expected = try JSONDecoder().decode(SurfaceIdentity.self, from: Data(json.utf8))
+        func root(_ handle: Int, _ subrole: String, _ title: String, _ id: String? = nil,
+                  role: String = "AXWindow") -> Surface<Int> {
+            Surface(element: handle, root: Row(surface: "project.lifecycle", path: "\(role)[\(title)]", role: role,
+                subrole: subrole, title: title, description: nil, help: nil, value: nil, identifier: id, enabled: nil))
+        }
+        let main = root(1, "AXStandardWindow", "fixture")
+        let save = root(2, "AXDialog", "저장", "save-panel")
+        let other = root(3, "AXDialog", "저장", "save-panel")
+        let alert = root(4, "AXSystemDialog", "저장", "save-panel")
+        let sheet = root(5, "", "extra", role: "AXSheet")
+        let field = Row(surface: "project.lifecycle", path: "AXWindow[저장]/AXTextField", role: "AXTextField",
+                        subrole: nil, title: nil, description: nil, help: nil, value: nil, identifier: "saveAsNameTextField",
+                        enabled: true)
+        let cancel = Row(surface: "project.lifecycle", path: "AXWindow[저장]/AXButton", role: "AXButton",
+                         subrole: nil, title: nil, description: nil, help: nil, value: nil, identifier: "CancelButton",
+                         enabled: true)
+        func run(_ during: [Surface<Int>], before: [Surface<Int>] = [main], after: [Surface<Int>] = [main],
+                 descendants: [Row] = [field, cancel], recheck: [Surface<Int>]? = nil, last: [Surface<Int>]? = nil,
+                 changeControls: Bool = false, opened: Bool = true, closed: [Int] = [], accepted: Bool = false) {
+            var snapshots = [before, during, recheck ?? during, last ?? during, after]
+            var actions: [Int] = []
+            var presses = 0, reads = 0
+            let result = navigate(expecting: expected, same: ==, surfaces: {
+                snapshots.isEmpty ? after : snapshots.removeFirst()
+            }, open: {
+                presses += 1
+                return true
+            }, read: { target in
+                reads += 1
+                return [target.root] + (changeControls && reads == 3 ? [] : descendants)
+            }, close: { window, valid in
+                guard valid() else { return nil }
+                actions.append(window.element)
+                return "CancelButton(AXWindow)"
+            }, wait: { _ in })
+            precondition(presses == (opened ? 1 : 0))
+            precondition(actions == closed && result.opened == accepted)
+            precondition(result.census == (accepted ? [save.root, field, cancel] : []))
+            precondition(result.restored == accepted)
+        }
+        run([main, alert])
+        run([main, save, sheet])
+        run([main, save], before: [main, alert], opened: false)
+        run([main, save], before: [], opened: false)
+        run([main, save], changeControls: true)
+        run([main, save], descendants: [])
+        run([main, save], descendants: [field])
+        run([main, save], descendants: [field, cancel, cancel])
+        run([main, save], descendants: [field, field, cancel])
+        run([main, save], descendants: [field, sheet.root, cancel])
+        run([main, root(6, "AXDialog", "Save", "save-panel")])
+        run([main, root(7, "AXDialog", "저장", "open-panel")])
+        run([main, save], recheck: [main, other])
+        run([main, save], last: [main, save, sheet])
+        run([main, save], after: [root(8, "AXStandardWindow", "fixture")], closed: [2])
+        run([save, main], closed: [2], accepted: true)
+    }
+
+    static func lookalikes() throws {
+        func row(_ role: String, _ title: String, _ id: String? = nil, value: String? = nil,
+                 document: Bool? = nil, subrole: String = "AXDialog") -> Row {
+            Row(surface: "x", path: role == "AXWindow" ? role : "AXWindow/" + role, role: role,
+                subrole: subrole, title: title, description: nil, help: nil, value: value, identifier: id,
+                enabled: true, fixtureDocument: document)
+        }
+        let main = Surface(element: 1, root: row("AXWindow", "fixture", subrole: "AXStandardWindow"))
+        func check(_ json: String, _ rows: [Row], accepts: Bool = false) throws {
+            let expected = try JSONDecoder().decode(SurfaceIdentity.self, from: Data(json.utf8))
+            let candidate = Surface(element: 2, root: rows[0])
+            var appeared = false, dismissals = 0
+            let result = navigate(expecting: expected, same: ==, surfaces: {
+                appeared && dismissals == 0 ? [main, candidate] : [main]
+            }, open: { appeared = true; return true }, read: { _ in rows }, close: { _, valid in
+                guard valid() else { return nil }
+                dismissals += 1
+                return "AXCancelButton(AXWindow)"
+            }, wait: { _ in })
+            precondition(dismissals == (accepts ? 1 : 0) && result.census == (accepts ? rows : []))
+            precondition(result.opened == accepts && result.restored == accepts)
+        }
+        for (index, action) in ["Create", "Import", "Export"].enumerated() {
+            let identifier = index == 0 ? "_NS:622" : "OKButton"
+            let description = """
+            {"role":"AXWindow","subrole":"AXDialog","title":"Fixture",
+             "control":{"role":"AXButton","title":"\(action)"}}
+            """
+            let identity = try JSONDecoder().decode(SurfaceIdentity.self, from: Data(description.utf8))
+            var gate = DismissalEvidence<Int>(identity)
+            let witness = 100 + index
+            gate.observe(witness, row: row("AXButton", action, identifier))
+            var presses = 0
+            for method in ["cancel", "close", "named"] {
+                let pick = dismissal(identifier: method == "named" ? "open-panel" : "other", same: ==,
+                                     cancel: { method == "cancel" ? witness : nil },
+                                     named: { witness }, close: { witness },
+                                     matchesDefault: { _ in false }, owned: { _ in true },
+                                     permitted: { gate.permits($0, same: ==) })
+                if pick != nil { presses += 1 }
+            }
+            precondition(presses == 0 && gate.permits(42, same: ==))
+        }
+        let pair = """
+        {"role":"AXWindow","subrole":"AXDialog","title":"Fixture",
+         "control":{"role":"AXButton","identifier":"_NS:73"},"cancel":{"role":"AXButton","identifier":"_NS:64"}}
+        """
+        var gate = DismissalEvidence<Int>(try JSONDecoder().decode(SurfaceIdentity.self, from: Data(pair.utf8)))
+        precondition(!gate.permits(1, same: ==))
+        gate.observe(1, row: row("AXButton", "Cancel", "_NS:64"))
+        gate.observe(2, row: row("AXButton", "OK", "_NS:73"))
+        precondition(gate.permits(1, same: ==) && !gate.permits(2, same: ==) && !gate.permits(3, same: ==))
+        gate.observe(3, row: row("AXButton", "Cancel", "_NS:64"))
+        precondition(!gate.permits(1, same: ==) && !gate.permits(3, same: ==))
+        let export = """
+        {"role":"AXWindow","subrole":"AXDialog","identifier":"open-panel","stem_options":true,
+         "control":{"role":"AXButton","identifier":"OKButton","title":"Export"},
+         "witnesses":[{"role":"AXPopUpButton","identifier":"_NS:317"},{"role":"AXPopUpButton","identifier":"where popup"}]}
+        """
+        let shared = [row("AXWindow", "Open", "open-panel"), row("AXButton", "Export", "OKButton"),
+                      row("AXButton", "Cancel", "CancelButton"),
+                      row("AXPopUpButton", "Where", "where popup", value: "One File per Track")]
+        let options = ["_NS:317", "other1", "other2", "other3", "other4"].map { row("AXPopUpButton", "", $0) }
+        try check(export, shared)
+        try check(export, shared + options, accepts: true)
+        try check(export, shared + options.dropFirst() + [row("AXPopUpButton", "", "unknown")])
+        let keyboard = """
+        {"role":"AXWindow","subrole":"AXDialog","title_suffix":"Keyboard","control":{"role":"AXCheckBox","identifier":"toggle"}}
+        """
+        let toggle = row("AXCheckBox", "", "toggle")
+        let project = LogicProbeIdentity.fixture.deletingPathExtension().lastPathComponent
+        try check(keyboard, [row("AXWindow", "Other - Keyboard"), toggle])
+        try check(keyboard, [row("AXWindow", project + " - Keyboard", document: false), toggle])
+        try check(keyboard, [row("AXWindow", project + " - Keyboard", document: true), toggle], accepts: true)
+        let plan = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: "nav-plan.json")))
+        let steps = (plan as! [String: Any])["steps"] as! [[String: Any]]
+        for id in ["go_to_position", "control_surface_setup"] {
+            guard let step = steps.first(where: { $0["id"] as? String == id }),
+                  let signature = step["identity"] as? [String: Any] else { preconditionFailure() }
+            let fixture = row("AXWindow", signature["title"] as! String, signature["identifier"] as? String,
+                              subrole: signature["subrole"] as! String)
+            let json = try JSONSerialization.data(withJSONObject: signature)
+            try check(String(decoding: json, as: UTF8.self), [fixture])
+        }
+    }
+
+    static func replacedExecutable() throws {
+        let files = FileManager.default
+        let scratch = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try files.createDirectory(at: scratch, withIntermediateDirectories: false)
+        defer { try? files.removeItem(at: scratch) }
+        let selfURL = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL
+        let bundle = scratch.appendingPathComponent("Fixture.app")
+        let contents = bundle.appendingPathComponent("Contents")
+        let bin = contents.appendingPathComponent("MacOS")
+        try files.createDirectory(at: bin, withIntermediateDirectories: true)
+        let info = ["CFBundleExecutable": "fixture", "CFBundleIdentifier": "com.apple.logic10",
+                    "CFBundleVersion": "42", "CFBundleShortVersionString": "1"]
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+            .write(to: contents.appendingPathComponent("Info.plist"))
+        let image = bin.appendingPathComponent("fixture")
+        let next = scratch.appendingPathComponent("replacement")
+        try files.copyItem(at: selfURL, to: image)
+        try files.copyItem(at: selfURL, to: next)
+        let stamp = Date(timeIntervalSince1970: 1_700_000_000)
+        for entry in [image, next] {
+            try files.setAttributes([.modificationDate: stamp], ofItemAtPath: entry.path)
+        }
+        let child = Process(), input = Pipe(), output = Pipe()
+        child.executableURL = image
+        child.arguments = ["--child"]
+        child.standardInput = input
+        child.standardOutput = output
+        try child.run()
+        defer {
+            input.fileHandleForWriting.closeFile()
+            child.waitUntilExit()
+            precondition(child.terminationStatus == 0)
+        }
+        precondition(output.fileHandleForReading.readData(ofLength: 1) == Data([1]))
+        let pid = child.processIdentifier
+        func checkBoth(_ expected: Int32) throws {
+            precondition(CommandLine.arguments.count == 3)
+            for program in CommandLine.arguments.dropFirst() {
+                let check = Process(), output = Pipe()
+                check.executableURL = URL(fileURLWithPath: program)
+                check.arguments = [bundle.path, String(pid)]
+                check.standardOutput = output
+                check.standardError = FileHandle.nullDevice
+                try check.run()
+                check.waitUntilExit()
+                precondition(check.terminationStatus == expected)
+                precondition(output.fileHandleForReading.readDataToEndOfFile().isEmpty)
+            }
+        }
+        try checkBoth(0)
+        precondition(LogicProbeIdentity.mappedImage(pid: pid, executable: image) != nil)
+        precondition(LogicProbeIdentity.mappedImage(pid: pid, executable: next) == nil)
+        precondition(rename(next.path, image.path) == 0)
+        let date = try image.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        precondition(date == stamp)
+        for _ in 0..<2 {
+            precondition(child.isRunning)
+            try checkBoth(2)
+            precondition(LogicProbeIdentity.mappedImage(pid: pid, executable: image) == nil)
+        }
+    }
+}

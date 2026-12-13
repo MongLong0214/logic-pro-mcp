@@ -146,6 +146,49 @@ struct Issue1693InputMonitoringSetterTests {
         #expect(f.value(box) == 1)
     }
 
+    @Test("Both audio tracks stay monitored until their individual requests to switch off")
+    func simultaneousMonitoringAndIndependentCleanup() async throws {
+        let names = ["Lead", "Room"]
+        let f = Fixture(Self.rows(names))
+        let first = try #require(f.monitoring[0])
+        let second = try #require(f.monitoring[1])
+        let requests = [(0, true, [1, 0]), (1, true, [1, 1]), (1, false, [1, 0]), (0, false, [0, 0])]
+        for (index, enabled, expected) in requests {
+            let (result, receipt) = await f.set(index, enabled, expecting: names[index])
+            #expect(result.isSuccess)
+            #expect(receipt["state"] as? String == "A")
+            let observed = try #require(receipt["observed"] as? Bool)
+            if enabled { #expect(observed) } else { #expect(!observed) }
+            #expect(receipt["peer_census"] as? String == "complete")
+            let changed = try #require(receipt["other_tracks_changed"] as? [[String: Any]])
+            #expect(changed.isEmpty)
+            let values = try [first, second].map { try #require(f.value($0)) }
+            #expect(values == expected)
+        }
+        #expect(f.presses.elementsEqual([first, second, second, first], by: { CFEqual($0, $1) }))
+    }
+
+    @Test("A folder with disclosure, mute and solo leaves the monitored audio peers alone")
+    func folderHeaderWithoutMonitoringRefusesWithoutPressing() async throws {
+        let f = Fixture([("Lead", 1, true), ("Room", 1, true), ("Folder", nil, false)])
+        let disclosure = f.builder.element(9199)
+        f.builder.setRole(disclosure, kAXDisclosureTriangleRole as String)
+        f.builder.setAttribute(disclosure, kAXValueAttribute as String, 0)
+        let folder = f.headers[2]
+        let controls = Array(f.children(folder).prefix(2))
+        f.builder.setChildren(folder, [disclosure] + controls)
+        let (result, receipt) = await f.set(2, true, expecting: "Folder")
+        #expect(!result.isSuccess)
+        #expect(receipt["state"] as? String == "C")
+        #expect(receipt["error"] as? String == "unsupported_track_type")
+        #expect(receipt["reason"] as? String == "input_monitoring_not_offered")
+        #expect(f.presses.isEmpty)
+        #expect(f.value(f.monitoring[0]) == 1)
+        #expect(f.value(f.monitoring[1]) == 1)
+        #expect(f.value(disclosure) == 0)
+        #expect(controls.compactMap { f.value($0) } == [0, 0])
+    }
+
     @Test("IM-01: another track moved into the row before lookup is refused, nothing pressed")
     func shiftedBeforeLookup() async {
         // A's reference resolved at row 0; B now sits there.

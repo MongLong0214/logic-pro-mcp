@@ -231,6 +231,14 @@ struct RoutingGraph: Codable, Equatable, Sendable {
         case coverage
     }
 
+    // Paths follow node IDs. Splitting a referenced receiver's input and
+    // output across two IDs can conceal a return to the proposed source.
+    fileprivate var supportsPathChecks: Bool {
+        guard complete, isConsistent else { return false }
+        let references = nodes.compactMap(\.targetRef)
+        return Set(references).count == references.count
+    }
+
     var isConsistent: Bool {
         // Completeness is the coverage's to claim, and an edge is published only from a domain
         // that was read.
@@ -243,13 +251,14 @@ struct RoutingGraph: Codable, Equatable, Sendable {
             return partialReason?.isEmpty == false
         }
         guard partialReason == nil, edges.allSatisfy({ $0.observedSendOrdinal == nil }) else { return false }
-        // A complete logical bus must name a destination the routing API can address.
-        // Partial captures may retain an unresolved bus as display evidence only.
-        guard nodes.allSatisfy({ node in
-            guard node.kind == .bus else { return true }
-            guard let number = node.busNumber else { return false }
-            return OutputAssignment.busNumbers.contains(number)
-        }) else { return false }
+        // Reachability follows node IDs. Splitting one logical bus across IDs can
+        // hide its return path, even if a send names a unique destination ref.
+        // Several receivers may still take input from the same bus node.
+        var busNumbers = Set<Int>()
+        for node in nodes where node.kind == .bus {
+            guard let number = node.busNumber, OutputAssignment.busNumbers.contains(number),
+                  busNumbers.insert(number).inserted else { return false }
+        }
 
         let nodeIDs = Set(nodes.map(\.id))
         guard nodeIDs.count == nodes.count,
@@ -275,7 +284,7 @@ struct RoutingGraph: Codable, Equatable, Sendable {
                   routingPhysicalSendSlots.contains(send.physicalSlot),
                   nodes.first(where: { $0.id == edge.source })?.targetRef == send.sourceTrackRef,
                   let destination = nodes.first(where: { $0.id == edge.destination }),
-                  destinationMatches(send, node: destination),
+                  destination.matchesSendDestination(number: send.destinationBusNumber, reference: send.destinationRef),
                   occupiedSlots.insert(
                     SendSlot(source: send.sourceTrackRef, physicalSlot: send.physicalSlot)
                   ).inserted
@@ -292,11 +301,15 @@ private struct SendSlot: Hashable {
     let physicalSlot: Int
 }
 
-private func destinationMatches(_ send: SendEdge, node: RoutingNode) -> Bool {
-    guard send.destinationBusNumber != nil || send.destinationRef != nil else { return false }
-    if let busNumber = send.destinationBusNumber, node.busNumber != busNumber { return false }
-    if let reference = send.destinationRef, node.targetRef != reference { return false }
-    return true
+extension RoutingNode {
+    /// A send enters the logical bus before it reaches any receiver. Starting
+    /// reachability at one aux would skip the other returns on that bus.
+    func matchesSendDestination(number: Int?, reference: TargetReference?) -> Bool {
+        guard kind == .bus, number != nil || reference != nil else { return false }
+        if let number, busNumber != number { return false }
+        if let reference, targetRef != reference { return false }
+        return true
+    }
 }
 
 enum RoutingPathState: String, Sendable {
@@ -310,7 +323,7 @@ enum RoutingPathState: String, Sendable {
 /// bypass and level never delete an observed send connection. Callers bind the graph to their
 /// capture before using this shared #291 predicate. No scanner or planner policy lives here.
 func routingPath(from sourceRef: TargetReference, to sinkNodeID: String, in graph: RoutingGraph) -> RoutingPathState {
-    guard graph.complete, graph.isConsistent else { return .unverified }
+    guard graph.supportsPathChecks else { return .unverified }
     let sources = graph.nodes.filter { $0.targetRef == sourceRef }
     let sinks = graph.nodes.filter { $0.id == sinkNodeID }
     guard sources.count == 1, let source = sources.first,
@@ -339,7 +352,7 @@ func routingPath(from sourceRef: TargetReference, to sinkNodeID: String, in grap
 /// evidence only, not audio safety or permission to repair an intentional existing path.
 /// The caller owns capture binding and execution-time observation; absent evidence stays unknown.
 func routingIntroducesCycle(before: RoutingGraph, after: RoutingGraph) -> Bool? {
-    guard before.complete, after.complete, before.isConsistent, after.isConsistent,
+    guard before.supportsPathChecks, after.supportsPathChecks,
           before.projectReference == after.projectReference,
           before.projectEpoch == after.projectEpoch, before.snapshotId == after.snapshotId else { return nil }
     let previous = Dictionary(grouping: before.edges, by: \.source)
@@ -356,7 +369,7 @@ func routingIntroducesCycle(before: RoutingGraph, after: RoutingGraph) -> Bool? 
 /// execution safety remain the caller's responsibility, as with routingIntroducesCycle.
 func routingConnectionIntroducesCycle(from source: String, to destination: String,
                                       in graph: RoutingGraph) -> Bool? {
-    guard graph.complete, graph.isConsistent,
+    guard graph.supportsPathChecks,
           graph.nodes.filter({ $0.id == source }).count == 1,
           graph.nodes.filter({ $0.id == destination }).count == 1 else { return nil }
     let adjacency = Dictionary(grouping: graph.edges, by: \.source)

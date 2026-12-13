@@ -148,7 +148,7 @@ import Testing
     #expect(wrapper.contains("readonly API_CALL_DEADLINE_SECONDS=600"))
     #expect(!wrapper.contains("API_SOCKET_TIMEOUT_SECONDS:-"))
     #expect(!wrapper.contains("API_CALL_DEADLINE_SECONDS:-"))
-    #expect(wrapper.contains("printf '%s\\n' \"$status_token\" | python3 -c"))
+    #expect(wrapper.contains("printf '%s\\n' \"$status_token\" | python3 -I -c"))
     #expect(!wrapper.contains("GH_TOKEN=\"$status_token\""))
     #expect(!wrapper.contains("trusted_gh"))
     #expect(wrapper.contains("class StripCrossOriginAuthorization"))
@@ -282,9 +282,10 @@ import Testing
 @Test func ci_and_release_use_supported_standard_macos_runners() throws {
     let ci = try scriptContents(".github/workflows/ci.yml")
     let release = try scriptContents(".github/workflows/release.yml")
-    // The four CI jobs that build, run and merge coverage share one arm64 label; the release
-    // candidate is still built and installed on both architectures.
-    #expect(ci.contains("&& 'macos-15' ||"))
+    // CI builds and executes on arm64. Linux only reads the uploaded profiles and test binary.
+    let validation = try #require(ci.range(of: "\n  product-validation:\n"))
+    let job = ci[validation.upperBound...].components(separatedBy: "\n  native-logic-e2e:")[0]
+    #expect(job.contains("runs-on: ubuntu-latest\n"))
     #expect(ci.components(separatedBy: "runs-on: macos-15\n").count - 1 == 3)
     #expect(!ci.contains("runs-on: macos-15-intel"))
     #expect(!ci.contains("'macos-15-intel'"))
@@ -297,12 +298,15 @@ import Testing
 }
 
 @Test func ci_documentationShortcutCannotHideSourceRenames() throws {
+    // Run the workflow's classifier on actual Git renames. The same commit must
+    // retain the smoke plan on a source PR and the full plan on an integration.
+    let suite = "Scripts/test_required_verification_workflow.py"
     let workflow = try scriptContents(".github/workflows/ci.yml")
-    #expect(workflow.contains("git diff --no-renames --raw --no-abbrev"))
-    #expect(workflow.contains("100644 100644"))
-    #expect(workflow.contains("docs/roadmap/README[.]md$"))
-    #expect(!workflow.contains("docs/*|*.md"))
-    #expect(workflow.contains("mode=full"))
-    #expect(workflow.contains("Scripts/test_required_verification_workflow.py"),
-            "CI must execute the Git fixtures that prove consumed documents, renames and failed diffs cannot bypass validation")
+    #expect(workflow.contains(suite), "CI must run the workflow fixtures")
+    let result = try runProcess(
+        executable: "/usr/bin/python3",
+        arguments: ["-IB", suite, "RequiredVerificationWorkflow.test_source_renames_cannot_reduce_validation"],
+        currentDirectoryURL: installScriptContractRepositoryRootURL()
+    )
+    #expect(result.exitCode == 0, "\(result.combinedOutput)")
 }

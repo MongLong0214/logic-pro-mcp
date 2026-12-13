@@ -51,8 +51,8 @@ AXPress slot -> err -25204
   [15] AXMenuItem/ title='시스템 종료' desc='' kids=0
   [16] AXMenuItem/ title='' desc='' kids=0
   [17] AXMenuItem/ title='잠금 화면' desc='' kids=0
-  [18] AXMenuItem/ title='Isaac 로그아웃…' desc='' kids=0
-  [19] AXMenuItem/ title='Isaac 로그아웃' desc='' kids=0
+  [18] AXMenuItem/ title='User 로그아웃…' desc='' kids=0
+  [19] AXMenuItem/ title='User 로그아웃' desc='' kids=0
   [20] AXMenuItem/ title='' desc='' kids=0
 
 ### MENU at /AXApplication[1]/AXMenuBar[1]/AXMenuBarItem[0] :: AXMenu/ title='' desc='' kids=19
@@ -268,8 +268,8 @@ AXPress slot -> err -25204
   [9] AXMenuItem/ title='' desc='' kids=0
   [10] AXMenuItem/ title='Remove Window from Set' desc='' kids=0
   [11] AXMenuItem/ title='' desc='' kids=0
-  [12] AXMenuItem/ title='Move to AH-200HZB' desc='' kids=0
-  [13] AXMenuItem/ title='Move to DELL P2425H' desc='' kids=0
+  [12] AXMenuItem/ title='Move to Display 1' desc='' kids=0
+  [13] AXMenuItem/ title='Move to Display 2' desc='' kids=0
   [14] AXMenuItem/ title='Cycle Through Windows' desc='' kids=0
   [15] AXMenuItem/ title='' desc='' kids=0
   [16] AXMenuItem/ title='Bring All to Front' desc='' kids=0
