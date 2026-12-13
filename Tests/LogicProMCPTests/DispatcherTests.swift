@@ -5564,6 +5564,14 @@ private func windTransportJSON(isPlaying: Bool, isRecording: Bool, bar: Int, bea
     #expect(await wind.isActive())
 }
 
+/// Virtual time for the wind-stillness gap: `sleep` advances it, `now` reads it.
+final class WindTestClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var instant = ContinuousClock.now
+    var now: ContinuousClock.Instant { lock.withLock { instant } }
+    func advance(nanoseconds: UInt64) { lock.withLock { instant = instant.advanced(by: .nanoseconds(Int64(nanoseconds))) } }
+}
+
 /// Equal bar.beat readings over a gap shorter than a beat (10 BPM: 6 s) do not prove the playhead
 /// held: no second press, the wind stays pending, and the next stop writes again instead of
 /// answering "already stopped".
@@ -5578,11 +5586,16 @@ private func windTransportJSON(isPlaying: Bool, isRecording: Bool, bar: Int, bea
     let wind = TransportWindState()
     await wind.started()
 
+    // A virtual clock that advances by exactly what is slept: the 5 s gap (the cap) stays
+    // under the 6 s beat however long the host takes to wake the task.
+    let clock = WindTestClock()
     let first = await TransportDispatcher.handle(command: "stop", params: [:], router: router, cache: StateCache(),
-                                                 sleep: { try? await Task.sleep(nanoseconds: $0) }, windState: wind)
+                                                 sleep: { clock.advance(nanoseconds: $0) }, windState: wind,
+                                                 now: { clock.now })
     let firstJSON = try #require(try sharedParseJSON(dispatcherText(first)) as? [String: Any])
     #expect(firstJSON["state"] as? String == "B")
     #expect(firstJSON["stillness"] as? String == "unproven")
+    #expect(firstJSON["stillness_gap_ms"] as? Int == 5_000)
     #expect(await wind.isActive())
     #expect(await cgEvent.executedOps.isEmpty)
 
