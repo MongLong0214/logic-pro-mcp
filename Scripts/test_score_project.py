@@ -1,11 +1,16 @@
 """Synthetic, private packages and independent binding observations."""
+from contextlib import contextmanager
 from hashlib import sha256
+import os
 from pathlib import Path
+import shutil
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
+from .score_project import package
 from .score_project.package import revision, fingerprint, check_samples, Incomplete
 from .score_project.binding import bind, verify_reopen
 from .score_project.diagnostic import check_zones
@@ -394,3 +399,195 @@ class Project(unittest.TestCase):
                 samples[first:first+64] = .04
                 with self.subTest(at=at, stereo=stereo), self.assertRaises(Incomplete):
                     check_zones(samples, 44100, stereo=stereo)
+
+    def test_hard_links_and_linked_directories_are_not_collected_assets(self):
+        original = self.source / self.project
+        other = self.root / "second-name"
+        os.link(original, other)
+        with self.assertRaisesRegex(Incomplete, "invalid_asset"):
+            fingerprint(self.source)
+        other.unlink()
+        self.assertEqual(fingerprint(self.source), self.original)
+
+        # A directory link would reach valid regular files. A check on the
+        # leaf file alone cannot reject this detour.
+        elsewhere = self.root / "outside"
+        elsewhere.mkdir()
+        (elsewhere / "ordinary").write_bytes(b"fixture")
+        (self.source / "linked").symlink_to(elsewhere, target_is_directory=True)
+        with self.assertRaisesRegex(Incomplete, "invalid_asset"):
+            fingerprint(self.source)
+
+    def test_copy_refuses_source_descendants_and_an_aliased_output_directory(self):
+        outside = self.root / "empty"
+        outside.mkdir()
+        alias = self.root / "output"
+        alias.symlink_to(outside, target_is_directory=True)
+        for destination in (self.source, self.source / "inside", alias):
+            with self.subTest(name=destination.name), self.assertRaisesRegex(Incomplete, "unsafe_destination"):
+                with revision(self.source, destination, self.original):
+                    self.fail("an unsafe destination became editable")
+            self.assertEqual(fingerprint(self.source), self.original)
+            self.assertFalse((self.source / "inside").exists())
+            self.assertEqual(list(outside.iterdir()), [])
+
+    def test_damaged_copy_is_rejected_before_the_first_edit(self):
+        copy = shutil.copytree
+
+        def damage(source, dest, *args, **options):
+            result = copy(source, dest, *args, **options)
+            if Path(dest).suffix == ".logicx":
+                (Path(dest) / self.project).write_bytes(b"incomplete copy")
+            return result
+
+        with patch.object(shutil, "copytree", side_effect=damage):
+            with self.assertRaisesRegex(Incomplete, "copy_changed"):
+                with revision(self.source, self.target, self.original):
+                    self.fail("a damaged copy was offered to the editor")
+        self.assertEqual(fingerprint(self.source), self.original)
+
+    def test_scanned_folder_cannot_be_replaced_by_an_equivalent_tree(self):
+        read = package._read_hash
+        seen = self.source / self.project
+
+        def replace(path, headers):
+            result = read(path, headers)
+            self.assertEqual(path, seen)
+            path.parent.rename(self.root / "moved")
+            path.parent.mkdir()
+            path.write_bytes(b"original")
+            return result
+
+        with patch.object(package, "_read_hash", side_effect=replace):
+            with self.assertRaisesRegex(Incomplete, "package_changed"):
+                fingerprint(self.source)
+        self.assertEqual(fingerprint(self.source), self.original)
+
+    def test_hash_detects_a_change_after_obtaining_the_handle(self):
+        path = self.source / self.project
+        original = os.fdopen
+
+        @contextmanager
+        def modifying_handle(*args, **kwargs):
+            with original(*args, **kwargs) as stream:
+                yield stream
+                with path.open("ab") as writer:
+                    writer.write(b"new data")
+
+        with patch.object(os, "fdopen", modifying_handle):
+            with self.assertRaisesRegex(Incomplete, "asset_changed"):
+                package.file_hash(path)
+        self.assertEqual(path.read_bytes(), b"originalnew data")
+
+    def test_voice_paths_are_unambiguous_before_any_file_lookup(self):
+        digest = sha256(b"sample").hexdigest()
+        for left, right in [("Piano/A.wav", "PIANO/a.wav"),
+                            ("T\u00f6ne/A.wav", "To\u0308ne/A.wav")]:
+            with self.subTest(right=right), self.assertRaisesRegex(Incomplete, "ambiguous_sample"):
+                check_samples(self.source, {left: digest, right: digest})
+        for name in ("/Voice/A.wav", "../A.wav", "A.wav", "Voice/A.aif",
+                     "Voice//A.wav", "Voice/./A.wav", "Voice/folder/A.wav"):
+            with self.subTest(name=name), self.assertRaisesRegex(Incomplete, "invalid_allowlist"):
+                check_samples(self.source, {name: digest})
+
+    def test_opaque_bytes_cannot_bypass_the_audio_path_check(self):
+        sample = self.source / "Media/Samples/Voice/A.wav"
+        sample.parent.mkdir(parents=True)
+        sample.write_bytes(b"accepted sample")
+        expected = {"Voice/A.wav": sha256(sample.read_bytes()).hexdigest()}
+        check_samples(self.source, expected)
+        for name in ("Media/stray.dat", "hidden.WAV", "other.flac", "preview.mp4"):
+            extra = self.source / name
+            extra.write_bytes(b"no recognizable header")
+            with self.subTest(name=name), self.assertRaisesRegex(Incomplete, "unexpected_audio"):
+                check_samples(self.source, expected)
+            extra.unlink()
+
+    def test_focus_rejects_a_numerically_equal_epoch_and_a_loaded_path_mismatch(self):
+        from unittest.mock import Mock
+        target = dict(project="work", epoch=1, header=3, region=4, strip=5)
+        path = self.root / "Patch.exs"
+        other = self.root / "alternative" / path.name
+        other.parent.mkdir()
+        for item in (path, other):
+            item.write_bytes(b"instrument")
+        for problem in ("epoch", "header", "file"):
+            host = Mock()
+            state = dict(target, inspector=target["strip"])
+            host.read_focus.return_value = state
+            host.read_inserts.return_value = dict(instrument="Sampler", active_effects=[])
+            host.choose_instrument.return_value = path
+            host.loaded.return_value = dict(instrument="Sampler", name=path.stem, file=path)
+            host.diagnostic.return_value = self.signal(), 44100
+            if problem == "epoch":
+                state["epoch"] = True
+            if problem == "header":
+                state["header"] += 1
+            if problem == "file":
+                host.loaded.return_value["file"] = other
+            reason = "load_unverified" if problem == "file" else "focus_changed"
+            with self.subTest(problem=problem), self.assertRaisesRegex(Incomplete, reason):
+                bind(host, target, path, sha256(path.read_bytes()).hexdigest(), stereo=True)
+            host.diagnostic.assert_not_called()
+            if problem == "epoch":
+                host.select.assert_not_called()
+            if problem == "header":
+                host.load_sampler.assert_not_called()
+
+    def test_reopened_copy_must_explicitly_report_completion(self):
+        expected = dict(project="work", score="notes", controls=[], clock="tempo",
+                        tracks=["first"], instruments="keys", markers=[])
+        state = dict(expected, exported_markers=[], staging_available=False, missing_media=[],
+                     audio_regions=[], external_midi=[], frozen=[], hidden=[])
+        self.assertTrue(verify_reopen(expected, dict(state, complete=True)))
+        for value in (None, False, 1, "true"):
+            with self.subTest(complete=value), self.assertRaisesRegex(Incomplete, "incomplete_observation"):
+                verify_reopen(expected, dict(state, complete=value))
+        with self.assertRaisesRegex(Incomplete, "incomplete_observation"):
+            verify_reopen(expected, state)
+
+    @staticmethod
+    def first_pulse(samples, channel, hz, ratio):
+        lo, hi = 11025, 33075
+        phase = np.arange(hi-lo) * (2*np.pi*hz/44100)
+        samples[lo:hi, channel] = .12 * (np.sin(phase) + ratio*np.sin(3*phase))
+
+    def test_ratio_and_fundamental_each_have_to_match_on_an_isolated_pulse(self):
+        # All frequencies are exact bins in the 200 ms analysis. No other
+        # partial or sound in the gaps can account for these rejections.
+        for hz, ratio in [(440, .2999), (440, .3401), (435, .32), (445, .32)]:
+            samples = self.signal()
+            self.first_pulse(samples, 0, hz, ratio)
+            with self.subTest(hz=hz, ratio=ratio), self.assertRaisesRegex(Incomplete, "wrong_instrument"):
+                check_zones(samples, 44100, stereo=True)
+        for ratio in (.3001, .3399):
+            samples = self.signal()
+            self.first_pulse(samples, 0, 440, ratio)
+            self.assertAlmostEqual(check_zones(samples, 44100, stereo=True)[0]["ratio"], ratio, places=6)
+
+    def test_both_mono_channels_must_qualify_inside_the_leakage_tolerance(self):
+        samples = self.signal(False)
+        # The two pure harmonic ratios straddle the limit. Their sample
+        # difference is under 5e-8, so a leakage test alone accepts them.
+        self.first_pulse(samples, 0, 440, .3399998)
+        self.first_pulse(samples, 1, 440, .3400002)
+        self.assertLess(np.max(np.abs(samples[:, 0] - samples[:, 1])), 5e-8)
+        valid = np.repeat(samples[:, :1], 2, axis=1)
+        self.assertEqual(len(check_zones(valid, 44100, stereo=False)), 3)
+        for mono in (samples, samples[:, ::-1]):
+            with self.assertRaisesRegex(Incomplete, "wrong_instrument"):
+                check_zones(mono, 44100, stereo=False)
+
+    def test_probe_format_is_checked_independently_of_pitch_and_gap_silence(self):
+        samples = self.signal()
+        end = round(4.25 * 44100)
+        self.assertEqual(len(check_zones(samples[:end], 44100, stereo=True)), 3)
+        for data, rate in [(samples[:end-1], 44100), (samples, 44100.01)]:
+            with self.subTest(rate=rate), self.assertRaisesRegex(Incomplete, "invalid_diagnostic"):
+                check_zones(data, rate, stereo=True)
+        # A release margin is outside all gap and spectrum checks.
+        for value in (-1., 1., np.inf, np.nan):
+            invalid = samples.copy()
+            invalid[round(.76*44100), 0] = value
+            with self.subTest(value=value), self.assertRaisesRegex(Incomplete, "invalid_diagnostic"):
+                check_zones(invalid, 44100, stereo=True)
