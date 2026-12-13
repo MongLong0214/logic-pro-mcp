@@ -41,49 +41,36 @@ jobs:
     outputs:
       gate: ${{ steps.scope.outputs.gate }}
       shards: ${{ steps.scope.outputs.shards }}
-      mode: ${{ steps.scope.outputs.mode }}
-      full-validation: ${{ steps.scope.outputs.full-validation }}
       native-required: ${{ steps.scope.outputs.native-required }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           lfs: true
           fetch-depth: 0
-      - name: Classify changed paths
+      - name: Classify candidate
         id: scope
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          mode=full
-          changes="$RUNNER_TEMP/change-scope.txt"
-          # Canon, locale and other consumed documents are validation inputs. Only an
-          # existing regular roadmap file's content edit can omit the Swift suites.
-          # Capture the diff first so a Git failure cannot publish a successful scope.
-          git diff --no-renames --raw --no-abbrev "$BASE_SHA" "$GITHUB_SHA" > "$changes"
-          # Only a source PR can select a smoke run or omit Swift tests.
-          # Every integration (including a single PR) and main must qualify.
+          # Check both revisions before publishing the plan. The branch determines
+          # the work required, even if the only change is documentation.
+          git cat-file -e "$BASE_SHA^{commit}"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           if [[ "${GITHUB_EVENT_NAME:-}" == pull_request && -n "${GITHUB_HEAD_REF:-}" &&
                 "$GITHUB_HEAD_REF" != batch/* && "$GITHUB_HEAD_REF" != main ]]; then
             gate=source-smoke
             shards='[0]'
             native_required=false
-            if [ "$(wc -l < "$changes")" -eq 1 ] &&
-               LC_ALL=C grep -Eq '^:100644 100644 [0-9a-f]{40} [0-9a-f]{40} M[[:space:]]docs/roadmap/README[.]md$' "$changes"; then
-              mode=docs-only
-            fi
           else
             gate=build
             shards='[0,1]'
             native_required=true
           fi
-          if [ "$mode" = full ]; then full_validation=true; else full_validation=false; fi
           {
             echo "gate=$gate"
             echo "shards=$shards"
-            echo "mode=$mode"
             echo "native-required=$native_required"
-            echo "full-validation=$full_validation"
           } >> "$GITHUB_OUTPUT"
 
       # Publish the synthetic SHA in the run's step list. The PR merge ref can move
@@ -244,14 +231,12 @@ jobs:
       # suppresses this job's own compile. They ran at the head of `test-build` before, adding about
       # 1.1 minutes (guards 0.43, Python tests 0.52) to the critical path.
       - name: Product source guards
-        if: ${{ needs.change-scope.outputs.full-validation == 'true' }}
         run: |
           set -euo pipefail
           bash Scripts/ci-forbid-dead-expect.sh
           bash Scripts/ci-forbid-hardcoded-menu-bar-item.sh
 
       - name: Run Python product tests in parallel
-        if: ${{ needs.change-scope.outputs.full-validation == 'true' }}
         run: |
           set -euo pipefail
           tests=(
@@ -294,7 +279,6 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Check the macOS listing artifact name
-        if: ${{ needs.change-scope.outputs.mode != 'docs-only' }}
         env:
           GATE: ${{ needs.change-scope.outputs.gate }}
           LISTING_ARTIFACT: ${{ needs.release-build.outputs.listing-artifact || needs.test-build.outputs.listing-artifact }}
@@ -308,25 +292,19 @@ jobs:
       - name: Build the listing build
         run: swift build -c release --product LogicProMCPListing
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        if: ${{ needs.change-scope.outputs.mode != 'docs-only' }}
         with:
           name: ${{ needs.release-build.outputs.listing-artifact || needs.test-build.outputs.listing-artifact }}
           path: ${{ runner.temp }}/listing
       - name: Diff the listing against the macOS server's
-        env:
-          MODE: ${{ needs.change-scope.outputs.mode }}
         run: |
           set -euo pipefail
           apt-get update -qq && apt-get install -y -qq python3 > /dev/null
           python3 Scripts/listing_snapshot.py .build/release/LogicProMCPListing > "$RUNNER_TEMP/linux.json"
-          if [ "$MODE" != docs-only ]; then
-            diff -u "$RUNNER_TEMP/listing/macos.json" "$RUNNER_TEMP/linux.json"
-          fi
+          diff -u "$RUNNER_TEMP/listing/macos.json" "$RUNNER_TEMP/linux.json"
 
   test-build:
     name: test-build
     needs: change-scope
-    if: ${{ needs.change-scope.outputs.full-validation == 'true' }}
     runs-on: macos-15
     timeout-minutes: 130
     outputs:
@@ -608,27 +586,8 @@ jobs:
     timeout-minutes: 20
     outputs:
       outcome: ${{ steps.product.outcome }}
-      docs-only: ${{ steps.docs-only.outcome }}
     steps:
-      - name: Validate documentation-only change
-        id: docs-only
-        if: ${{ needs.change-scope.outputs.full-validation != 'true' }}
-        env:
-          SCOPE: ${{ needs.change-scope.result }}
-          MODE: ${{ needs.change-scope.outputs.mode }}
-          RELEASE: ${{ needs.release-build.result }}
-          TEST_BUILD: ${{ needs.test-build.result }}
-          SHARDS: ${{ needs.test-shards.result }}
-        run: |
-          set -euo pipefail
-          test "$SCOPE" = success
-          test "$MODE" = docs-only
-          test "$RELEASE" = success
-          test "$TEST_BUILD" = skipped
-          test "$SHARDS" = skipped
-
       - name: Require complete product producers
-        if: ${{ needs.change-scope.outputs.full-validation == 'true' }}
         env:
           SCOPE: ${{ needs.change-scope.result }}
           RELEASE: ${{ needs.release-build.result }}
@@ -642,13 +601,13 @@ jobs:
           test "$SHARDS" = success
 
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        if: ${{ needs.change-scope.outputs.full-validation == 'true' && needs.release-build.result == 'success' && needs.test-build.result == 'success' && needs.test-shards.result == 'success' }}
+        if: ${{ needs.release-build.result == 'success' && needs.test-build.result == 'success' && needs.test-shards.result == 'success' }}
         with:
           lfs: true
           fetch-depth: 0
 
       - name: Select LLVM for the macOS profiles
-        if: ${{ needs.change-scope.outputs.full-validation == 'true' && needs.release-build.result == 'success' && needs.test-build.result == 'success' && needs.test-shards.result == 'success' }}
+        if: ${{ needs.release-build.result == 'success' && needs.test-build.result == 'success' && needs.test-shards.result == 'success' }}
         run: |
           set -euo pipefail
           if ! command -v llvm-profdata-20 || ! command -v llvm-cov-20; then
@@ -659,14 +618,14 @@ jobs:
           llvm-cov-20 --version
 
       - name: Download test runtime
-        if: ${{ needs.change-scope.outputs.full-validation == 'true' && needs.release-build.result == 'success' && needs.test-build.result == 'success' && needs.test-shards.result == 'success' }}
+        if: ${{ needs.release-build.result == 'success' && needs.test-build.result == 'success' && needs.test-shards.result == 'success' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: test-runtime-${{ github.run_id }}
           path: ${{ runner.temp }}/test-runtime
 
       - name: Download every shard result
-        if: ${{ needs.change-scope.outputs.full-validation == 'true' && needs.release-build.result == 'success' && needs.test-build.result == 'success' && needs.test-shards.result == 'success' }}
+        if: ${{ needs.release-build.result == 'success' && needs.test-build.result == 'success' && needs.test-shards.result == 'success' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: test-shard-*-${{ github.run_id }}
@@ -674,7 +633,7 @@ jobs:
 
       - name: Verify exact union and merge coverage
         id: product
-        if: ${{ needs.change-scope.outputs.full-validation == 'true' && needs.release-build.result == 'success' && needs.test-build.result == 'success' && needs.test-shards.result == 'success' }}
+        if: ${{ needs.release-build.result == 'success' && needs.test-build.result == 'success' && needs.test-shards.result == 'success' }}
         run: |
           set -euo pipefail
           runtime="$RUNNER_TEMP/test-runtime"
@@ -720,7 +679,7 @@ jobs:
           LPM_LLVM_COV=llvm-cov-20 bash Scripts/ci-coverage-gate.sh
 
       - name: Keep combined coverage report
-        if: ${{ always() && needs.change-scope.outputs.full-validation == 'true' }}
+        if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-${{ github.run_id }}
@@ -737,9 +696,8 @@ jobs:
   native-logic-e2e:
     name: native-logic-e2e
     needs: [change-scope, release-build, product-validation]
-    # Not always(): a job that always runs cannot be cancelled, so a superseded run sat in its
-    # native wait for up to 180 minutes and held the concurrency group, leaving the new run
-    # pending. `build` still requires this job's result to be success.
+    # Skip the entire polling job on source PRs. Every integration needs its
+    # own native receipt and must remain cancellable when superseded.
     if: ${{ !cancelled() && needs.change-scope.outputs.gate == 'build' }}
     runs-on: ubuntu-latest
     timeout-minutes: 190
@@ -926,7 +884,6 @@ jobs:
         if: ${{ needs.change-scope.outputs.gate == 'source-smoke' }}
         env:
           SCOPE: ${{ needs.change-scope.result }}
-          MODE: ${{ needs.change-scope.outputs.mode }}
           CANON_LOCALES: ${{ needs.canon-locales.result }}
           LINUX_LISTING: ${{ needs.linux-listing.result }}
           RELEASE: ${{ needs.release-build.result }}
@@ -938,14 +895,8 @@ jobs:
           test "$CANON_LOCALES" = success
           test "$LINUX_LISTING" = success
           test "$RELEASE" = skipped
-          if [ "$MODE" = full ]; then
-            test "$TEST_BUILD" = success
-            test "$SHARDS" = success
-          else
-            test "$MODE" = docs-only
-            test "$TEST_BUILD" = skipped
-            test "$SHARDS" = skipped
-          fi
+          test "$TEST_BUILD" = success
+          test "$SHARDS" = success
 
       - name: Product validation must pass
         if: ${{ needs.change-scope.outputs.gate != 'source-smoke' }}
@@ -953,11 +904,9 @@ jobs:
           SCOPE: ${{ needs.change-scope.result }}
           CANON_LOCALES: ${{ needs.canon-locales.result }}
           LINUX_LISTING: ${{ needs.linux-listing.result }}
-          MODE: ${{ needs.change-scope.outputs.mode }}
           NATIVE_LOGIC: ${{ needs.native-logic-e2e.result }}
           VALIDATION: ${{ needs.product-validation.result }}
           PRODUCT: ${{ needs.product-validation.outputs.outcome }}
-          DOCS_ONLY: ${{ needs.product-validation.outputs.docs-only }}
         run: |
           set -euo pipefail
           test "$SCOPE" = success
@@ -965,9 +914,4 @@ jobs:
           test "$LINUX_LISTING" = success
           test "$NATIVE_LOGIC" = success
           test "$VALIDATION" = success
-          if [ "$MODE" = full ]; then
-            test "$PRODUCT" = success
-          else
-            test "$MODE" = docs-only
-            test "$DOCS_ONLY" = success
-          fi
+          test "$PRODUCT" = success
