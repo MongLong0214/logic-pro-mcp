@@ -94,7 +94,9 @@ enum SessionOrganizePlanner {
         guard !kind.isEmpty, kind.trimmingCharacters(in: .whitespacesAndNewlines).utf8.elementsEqual(kind.utf8)
         else { return nil }
         if AXLocalePolicy.trackTypeAudio.matches(kind) { return .audio }
-        if kind == "Inst" || kind == "Software Instrument" { return .softwareInstrument }
+        if AXLocalePolicy.mixerTypeFilterInstrument.matches(kind) || kind == "Software Instrument" {
+            return .softwareInstrument
+        }
         if AXLocalePolicy.trackTypeDrummer.matches(kind) { return .drummer }
         if AXLocalePolicy.trackTypeAux.matches(kind) { return .aux }
         if AXLocalePolicy.trackTypeBus.matches(kind) { return .bus }

@@ -239,6 +239,43 @@ struct Issue1688OrganizePlanTests {
         return (f, cache, registry, snapshot, rows.compactMap { $0["track_ref"] as? String })
     }
 
+    /// The strip label's AX description and the numbered kinds are localized: each row is one
+    /// locale's values of Apple's MAMixer `label` and Logic `Audio`/`Inst` rows (Logic 13.0 7801).
+    /// An unshipped description yields no type evidence, so its tracks stay unverified.
+    @Test(arguments: [
+        ("en", "label", "Audio", "Inst"), ("ko", "레이블", "오디오", "악기"), ("ja", "ラベル", "オーディオ", "Inst"),
+        ("de", "Etikett", "Audio", "Inst."), ("es", "etiqueta", "Audio", "Inst"),
+        ("fr", "étiquette", "Audio", "Instr"), ("it", "etichetta", "Audio", "Strum."),
+        ("pt", "etiqueta", "Áudio", "Instrumento"), ("zh_CN", "标签", "音频", "乐器"),
+        ("zh_TW", "標籤", "音訊", "樂器"), ("unshipped", "Beschriftung", "Audio", "Inst"),
+    ])
+    func localizedStripLabelsTypeTracksInEveryShippedLocale(
+        locale: String, description: String, audio: String, instrument: String
+    ) async throws {
+        let f = try Issue965HeldSelectionAssociationTests.Fixture()
+        let cache = StateCache(), registry = TargetRegistry()
+        Self.addStripText(f, strip: 0, id: 1_965_980, description: description, value: "\(audio) 1")
+        Self.addStripText(f, strip: 1, id: 1_965_981, description: description, value: "\(instrument) 76")
+        let report = try await Issue965HeldSelectionAssociationTests().inspect(f, cache: cache, registry: registry,
+            domains: ["tracks", "strips", "associations"])
+        let snapshot = try #require(report["snapshot_id"] as? String)
+        let rows = try #require((report["tracks"] as? [String: Any])?["rows"] as? [[String: Any]])
+        let refs = rows.compactMap { $0["track_ref"] as? String }
+        try #require(refs.count == 2)
+        let overrides: [Value] = refs.map { .object(["target_ref": .string($0), "name": .string("Kick")]) }
+        let plan = try await Self.organize(snapshot, overrides: overrides, cache: cache, registry: registry)
+        let tracks = try #require(plan["tracks"] as? [[String: Any]], "\(locale)")
+        let renames = (plan["steps"] as? [[String: Any]] ?? []).filter { $0["kind"] as? String == "rename" }
+        if locale == "unshipped" {
+            #expect(tracks.allSatisfy { $0["excluded"] as? String == "track_type_unverified" })
+            #expect(renames.isEmpty)
+        } else {
+            #expect(tracks.allSatisfy { $0["excluded"] == nil }, "\(locale)")
+            #expect(Set(renames.compactMap { $0["target_ref"] as? String }) == Set(refs), "\(locale)")
+            #expect(renames.allSatisfy { $0["executable"] as? Bool == true }, "\(locale)")
+        }
+    }
+
     /// REG-01: type evidence needs an owned association, which needs navigation. A
     /// navigation-free inspection is refused with that requirement instead of a plan that
     /// can only exclude every track, and the listing states the same requirement.

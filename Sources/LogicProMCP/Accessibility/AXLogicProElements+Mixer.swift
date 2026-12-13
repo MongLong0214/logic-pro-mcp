@@ -135,11 +135,6 @@ struct AXMixerTypeLabelBinding: @unchecked Sendable {
 }
 
 extension AXLogicProElements {
-    /// The AX description of the strip's Type and Number Label, observed on Logic 12.3 (EN).
-    /// Like the pan knob's `knob readout`, it is Logic's own element description, not a
-    /// displayed string. A strip whose label is described otherwise (an unmeasured locale or
-    /// version) yields no type evidence rather than a guess.
-    static let typeNumberLabelDescription = "label"
 
     /// Direct static Type and Number Label observed on Logic 12.3 (EN).
     /// The editable Name field and Inspector slot Help are deliberately unrelated.
@@ -164,8 +159,11 @@ extension AXLogicProElements {
             }
             // #1688: being the only static text is not identity. A readout carrying a
             // type-shaped value would otherwise turn a protected strip into an audio one.
+            // The description is localized (Apple's MAMixer `label` row): an unshipped locale's
+            // description matches no variant and yields no type evidence rather than a guess.
             guard labels.count == 1,
-                  labels[0].description.utf8.elementsEqual(typeNumberLabelDescription.utf8) else { return nil }
+                  AXLocalePolicy.mixerStripTypeNumberLabel.matches(labels[0].description, mode: .exactStrict)
+            else { return nil }
             return labels[0].control
         }
         func parentMatches(_ control: AXUIElement) -> Bool {

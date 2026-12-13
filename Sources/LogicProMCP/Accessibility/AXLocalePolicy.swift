@@ -2625,6 +2625,14 @@ enum AXLocalePolicy {
         rationale: "Mixer-own instrument type-filter checkbox description.",
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Inst#value"
     )
+    /// #1688: the AX description Logic gives a channel strip's Type and Number Label. It is
+    /// localized (ko reads 레이블), so it is Apple's MAMixer `label` row, never an English literal.
+    static let mixerStripTypeNumberLabel = LabelSet(
+        canonical: "label",
+        variants: ["레이블", "ラベル", "Etikett", "etiqueta", "étiquette", "etichetta", "标签", "標籤"],
+        rationale: "Identifies a channel strip's Type and Number Label by its own AX description, read off Apple's MAMixer.framework Localizable.strings `label` row for every locale Logic ships; ko-KR 레이블 matches the live control on Logic 13.0 (7801). Without it no strip yields type evidence. Checked offline by Scripts/check-labelsets-are-derived.py.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/label#value"
+    )
     static let mixerTypeFilterAux = LabelSet(
         canonical: "Aux", variants: ["Aux.", "辅助"],
         rationale: "Mixer-own auxiliary type-filter checkbox description.",
@@ -4046,7 +4054,7 @@ enum AXLocalePolicy {
         mixerNamedElement,
         controlBarMixerToggle, mixerCreateAuxiliaryChannelStrip, mixerAppendTracksForSelectedStrips, mixerChannelModeControl, mixerGainReductionMeterControl,
         mixerPresentationSingle, mixerPresentationTracks, mixerPresentationAll, mixerScrollToMenuItem, mixerScrollToOutputsMenuItem,
-        mixerTypeFilterAudio, mixerTypeFilterInstrument, mixerTypeFilterAux, mixerTypeFilterBus,
+        mixerTypeFilterAudio, mixerTypeFilterInstrument, mixerStripTypeNumberLabel, mixerTypeFilterAux, mixerTypeFilterBus,
         mixerTypeFilterInput, mixerTypeFilterOutput, mixerTypeFilterMasterVCA, mixerTypeFilterMIDI,
         sliderSendHint,
         sliderZoomHint,

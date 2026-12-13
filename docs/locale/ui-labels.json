@@ -9,16 +9,16 @@
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 168, "superseded": 12, "unknown_version": 0, "unverified": 0, "derived": 91, "unmeasured": 1, "retired": 1, "not_measured_on_current": 104},
-  "ko-KR": {"current": 176, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 88, "unmeasured": 1, "retired": 1, "not_measured_on_current": 96},
-  "ja-JP": {"current": 163, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 104, "unmeasured": 3, "retired": 1, "not_measured_on_current": 109},
-  "de-DE": {"current": 157, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 109, "unmeasured": 3, "retired": 1, "not_measured_on_current": 115},
-  "es-ES": {"current": 161, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 105, "unmeasured": 4, "retired": 1, "not_measured_on_current": 111},
-  "fr-FR": {"current": 155, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 112, "unmeasured": 4, "retired": 1, "not_measured_on_current": 117},
-  "it-IT": {"current": 151, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 109, "unmeasured": 11, "retired": 1, "not_measured_on_current": 121},
-  "pt-BR": {"current": 129, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 132, "unmeasured": 11, "retired": 1, "not_measured_on_current": 143},
-  "zh-CN": {"current": 166, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 99, "unmeasured": 5, "retired": 1, "not_measured_on_current": 106},
-  "zh-TW": {"current": 150, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 105, "unmeasured": 15, "retired": 1, "not_measured_on_current": 122}
+  "en-US": {"current": 168, "superseded": 12, "unknown_version": 0, "unverified": 0, "derived": 92, "unmeasured": 1, "retired": 1, "not_measured_on_current": 105},
+  "ko-KR": {"current": 176, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 89, "unmeasured": 1, "retired": 1, "not_measured_on_current": 97},
+  "ja-JP": {"current": 163, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 105, "unmeasured": 3, "retired": 1, "not_measured_on_current": 110},
+  "de-DE": {"current": 157, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 110, "unmeasured": 3, "retired": 1, "not_measured_on_current": 116},
+  "es-ES": {"current": 161, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 106, "unmeasured": 4, "retired": 1, "not_measured_on_current": 112},
+  "fr-FR": {"current": 155, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 113, "unmeasured": 4, "retired": 1, "not_measured_on_current": 118},
+  "it-IT": {"current": 151, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 110, "unmeasured": 11, "retired": 1, "not_measured_on_current": 122},
+  "pt-BR": {"current": 129, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 133, "unmeasured": 11, "retired": 1, "not_measured_on_current": 144},
+  "zh-CN": {"current": 166, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 100, "unmeasured": 5, "retired": 1, "not_measured_on_current": 107},
+  "zh-TW": {"current": 150, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 106, "unmeasured": 15, "retired": 1, "not_measured_on_current": 123}
  },
  "labels": {
   "allMIDITracksAsMIDIFileMenuItem": {
@@ -2328,6 +2328,14 @@
    "coverage": {"en-US": "derived", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "measured", "es-ES": "measured", "fr-FR": "measured", "it-IT": "measured", "pt-BR": "derived", "zh-CN": "measured", "zh-TW": "measured"},
    "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:Name", "pt-BR": "niblabels:pt:ships_up_to_case:Nome"},
    "coverage_currency": {"ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "zh-CN": "current", "zh-TW": "current"}
+  },
+  "mixerStripTypeNumberLabel": {
+   "canonical": "label",
+   "variants": ["레이블", "ラベル", "Etikett", "etiqueta", "étiquette", "etichetta", "标签", "標籤"],
+   "rationale": "Identifies a channel strip's Type and Number Label by its own AX description, read off Apple's MAMixer.framework Localizable.strings `label` row for every locale Logic ships; ko-KR 레이블 matches the live control on Logic 13.0 (7801). Without it no strip yields type evidence. Checked offline by Scripts/check-labelsets-are-derived.py.",
+   "match": "exact_strict",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:label", "ko-KR": "strings:ko:ships_up_to_case:레이블", "ja-JP": "strings:ja:ships_up_to_case:ラベル", "de-DE": "strings:de:ships_up_to_case:Etikett", "es-ES": "quickhelp:es:ships_up_to_case:etiqueta", "fr-FR": "strings:fr:ships_up_to_case:étiquette", "it-IT": "strings:it:ships_up_to_case:etichetta", "pt-BR": "strings:pt:ships_up_to_case:etiqueta", "zh-CN": "strings:zh_CN:ships_up_to_case:标签", "zh-TW": "strings:zh_TW:ships_up_to_case:標籤"}
   },
   "mixerTrackStackSwitch": {
    "canonical": "Track Stack",
