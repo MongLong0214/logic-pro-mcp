@@ -23,7 +23,7 @@ enum RegionTransformPlanWarning: Equatable, Sendable {
 
 struct RegionTransformPlan: Sendable {
     let regionRef: MIDIRegionReference
-    let boundGeneration: UInt64
+    var boundProjectEpoch: UInt64 { beforeSnapshot.projectEpoch }
     // These indices are local to beforeSnapshot and are not persistent Event List row identity.
     let selectedOccurrenceIndices: [Int]
     var selectedCount: Int { selectedOccurrenceIndices.count }
@@ -102,7 +102,6 @@ func planTransform(
     }
     return RegionTransformPlan(
         regionRef: region,
-        boundGeneration: beforeSnapshot.projectEpoch,
         selectedOccurrenceIndices: selectedOccurrenceIndices,
         overlapPolicy: overlapPolicy,
         transform: transform,
@@ -186,29 +185,34 @@ private func samePitchAndChannelOverlapPairs(
 }
 
 enum PlanApplyRejection: Equatable, Sendable {
-    case staleGeneration(bound: UInt64, current: UInt64)
+    case staleProjectEpoch(bound: UInt64, current: UInt64)
     case snapshotIncomplete
     case regionMismatch
+    case snapshotChanged
 }
 
+/// Occurrences refer to the ordered before image. Even within one project epoch a
+/// different order can move the requested occurrence to another note. Passing this
+/// check does not establish an editable AX row or authorize a write.
 func validateApply(
     plan: RegionTransformPlan,
-    currentGeneration: UInt64,
-    currentRegion: MIDIRegionReference
+    currentSnapshot: MIDIRegionNoteSnapshot
 ) -> [PlanApplyRejection] {
     var rejections: [PlanApplyRejection] = []
-    if currentGeneration != plan.boundGeneration {
-        rejections.append(
-            .staleGeneration(bound: plan.boundGeneration, current: currentGeneration)
-        )
+    if currentSnapshot.projectEpoch != plan.boundProjectEpoch {
+        rejections.append(.staleProjectEpoch(
+            bound: plan.boundProjectEpoch, current: currentSnapshot.projectEpoch
+        ))
     }
-    if !plan.beforeSnapshot.complete {
+    if !plan.beforeSnapshot.complete || !currentSnapshot.complete {
         rejections.append(.snapshotIncomplete)
     }
-    if currentRegion != plan.regionRef
-        || plan.beforeSnapshot.regionReference != plan.regionRef
-    {
+    if currentSnapshot.regionReference != plan.regionRef || plan.beforeSnapshot.regionReference != plan.regionRef {
         rejections.append(.regionMismatch)
     }
-    return rejections
+    guard rejections.isEmpty else { return rejections }
+    guard case .complete(let proof) = currentSnapshot.noteCompleteness,
+          proof.contentBinding.utf8.elementsEqual(plan.beforeFingerprint.utf8)
+    else { return [.snapshotChanged] }
+    return []
 }

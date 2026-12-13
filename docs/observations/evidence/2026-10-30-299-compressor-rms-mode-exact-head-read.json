@@ -14,7 +14,7 @@
     "os": "macOS 26.3 (25D125)"
   },
   "fixture": {
-    "project_path": "/Users/isaac/lpm-evidence/965-flat-native-20261013.logicx",
+    "project_path": "/Users/user/lpm-evidence/965-flat-native-20261013.logicx",
     "project_name": "965-flat-native-20261013",
     "track_index": 13,
     "track_name": "Audio 13",
@@ -33,7 +33,7 @@
   ],
   "observations": {
     "project_info": {
-      "file_path": "/Users/isaac/lpm-evidence/965-flat-native-20261013.logicx",
+      "file_path": "/Users/user/lpm-evidence/965-flat-native-20261013.logicx",
       "source": "ax_live",
       "ax_occluded": false
     },

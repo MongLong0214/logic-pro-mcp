@@ -68,6 +68,7 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 | `get_send_bypass_verified` | `ordinal`: integer, `project_ref`, `target_ref`: string | `target_ref`; `ordinal` | closed | read_only | none | accepts_stable_target | readback_required | never_automatic | default_install |
 | `get_send_destination_verified` | `ordinal`: integer, `project_ref`, `target_ref`: string | `target_ref`; `ordinal` | closed | read_only | none | accepts_stable_target | readback_required | never_automatic | default_install |
 | `insert_plugin` | `channel_configuration`, `configuration`, `confirmed`: boolean, `index`: integer, `insert`: integer, `name`, `plugin`, `plugin_name`, `slot`: integer, `track`: integer, `track_index`: integer | `track` or `track_index` or `index`; `plugin_name` or `plugin` or `name` | closed | mutating | l2 | none | readback_required | never_automatic | default_install |
+| `remove_plugin` | `confirmed`: boolean, `plugin_name`: string, `slot`: integer, `track`: integer | `track`; `slot`; `plugin_name` | closed | mutating | l2 | none | readback_required | never_automatic | default_install |
 | `set_input_bus_verified` | `destination`: object, `expected_current`: object, `project_ref`, `replace_existing`: boolean, `target_ref`: string | `target_ref`; `destination`; `expected_current`; `replace_existing` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
 | `set_master_volume` | `value`: number, `volume`: number | `value` or `volume` | closed | mutating | none | none | readback_required | never_automatic | default_install |
 | `set_output_verified` | `destination`: object, `expected_current`: object, `index`: integer, `project_ref`, `target_ref`, `track`: integer | `index` or `track` or `target_ref`; `destination` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
@@ -113,7 +114,7 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 |---|---|---|---|---|---|---|---|---|---|
 | `apply_session_repair` | `confirmed`, `digest`, `idempotency_key`, `plan_id` | `plan_id`; `digest`; `confirmed`; `idempotency_key` | closed | mutating | l1 | none | readback_required | never_automatic | default_install |
 | `audit` | none | none | closed | read_only | none | none | none | never_automatic | default_install |
-| `bounce` | none | none | closed | mutating | none | none | none | never_automatic | unsupported |
+| `bounce` | `bit_depth`, `file_type`, `filename`, `output_dir`, `overwrite`, `range`, `sample_rate`, `timeout_seconds` | `output_dir`; `filename`; `file_type`; `bit_depth`; `sample_rate` | closed | mutating | none | none | readback_required | never_automatic | default_install |
 | `cleanup_apply` | `confirmed`: boolean, `name`, `names`, `new_name`, `stepId`, `step_id` | `step_id` or `stepId`; `confirmed` | closed | mutating | l1 | none | readback_required | never_automatic | default_install |
 | `cleanup_plan` | none | none | closed | read_only | none | none | none | never_automatic | default_install |
 | `close` | `confirmed`: boolean, `saving` | none | closed | mutating | l3 | none | none | never_automatic | default_install |

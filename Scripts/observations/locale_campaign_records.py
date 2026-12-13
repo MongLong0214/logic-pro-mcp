@@ -285,7 +285,8 @@ def write_unconfirmed(repo, date, locale, texts, kind="navigation-free"):
 
 
 def main(census_path, repo, write, date=None, canon=None):
-    census = json.load(open(census_path, encoding="utf-8"))
+    # What is filed is what may be published: the records' strings and the evidence rows alike.
+    census = _module("census_evidence").publishable(json.load(open(census_path, encoding="utf-8")))
     host = census["host"]
     locale = host["locale"]
     if locale == "unknown":

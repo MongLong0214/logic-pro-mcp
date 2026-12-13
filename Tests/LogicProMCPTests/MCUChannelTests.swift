@@ -181,6 +181,7 @@ private func makeBankingChannel(
         ("transport.stop", .stop),
         ("transport.record", .record),
         ("transport.toggle_cycle", .cycle),
+        ("transport.toggle_metronome", .click),
     ]
 
     for (operation, function) in cases {
@@ -462,7 +463,8 @@ private func decodeMCUJSON(_ s: String) -> [String: Any] {
     let channel = MCUChannel(transport: MockMCUTransport(), cache: StateCache())
 
     for op in [
-        "transport.play", "transport.stop", "transport.record", "transport.toggle_cycle"
+        "transport.play", "transport.stop", "transport.record", "transport.toggle_cycle",
+        "transport.toggle_metronome"
     ] {
         let result = await channel.execute(operation: op, params: [:])
         #expect(result.isSuccess, "\(op) should produce State B envelope")

@@ -17,7 +17,8 @@ single row, or the header, changes `record_sha256` and every reading resting on 
 
     load(path)             a census document {"host", "menu_bar", "kind", "census": [rows]} from a `.jsonl`
                            or a legacy `.json` evidence file; ValueError when the file is not one
-    dumps(doc)             the JSONL text of a census document
+    publishable(doc)       the census without the rows that describe this machine instead of Logic
+    dumps(doc)             the JSONL text of the publishable census document
     EXTENSIONS             the suffixes that name census evidence
 """
 import json
@@ -26,9 +27,46 @@ import re
 FORMAT = "census-jsonl/1"
 EXTENSIONS = (".census.jsonl", ".census.json")
 
+# --------------------------------------------------------------------------------------------------
+# PUBLISHING: a census is committed to a public repository, so it carries Logic and not this machine
+# --------------------------------------------------------------------------------------------------
+#: The Apple menu is macOS's, in the system language: the account name, recent applications, documents
+#: and servers, and the App Store's update count. None of it is a Logic label (`locale-align.py`).
+SYSTEM_MENU = "AXMenuBar/AXMenuBarItem[Apple]"
+#: Items AppKit fills from this machine's state: recent documents and items with their Finder entries,
+#: a display's model name, the account name, the Window menu's list of open windows and documents.
+#: Dropped with everything under them.
+MACHINE_STATE_IDENTIFIERS = frozenset({
+    "_openRecentDocument:", "_recentItemRequested:", "_moveToDisplay:", "_logOutRequested:",
+    "_logOutNowRequested:", "makeKeyAndOrderFront:"})
+#: An absolute path under a home directory names the account; the rest of the path is kept.
+HOME = re.compile(r"/Users/[^/\s\"'\[\]]+")
+HOME_PLACEHOLDER = "/Users/user"
+
+
+def publishable(doc):
+    """`doc` without the Apple menu and the machine-state items, home paths neutralised.
+
+    A navigation step's `rows` count drops with its rows, so the report still matches the evidence."""
+    kept, cut, dropped = [], {}, [SYSTEM_MENU]
+    for row in doc["census"]:
+        path = row.get("path") or ""
+        if (path == SYSTEM_MENU or row.get("identifier") in MACHINE_STATE_IDENTIFIERS
+                or any(path.startswith(prefix + "/") for prefix in dropped)):
+            dropped.append(path)
+            if "step" in row:
+                cut[row["step"]] = cut.get(row["step"], 0) + 1
+            continue
+        kept.append({k: HOME.sub(HOME_PLACEHOLDER, v) if isinstance(v, str) else v for k, v in row.items()})
+    out = dict(doc, census=kept)
+    if cut:
+        out["steps"] = [dict(s, rows=s["rows"] - cut[s["id"]]) if s.get("id") in cut else s for s in doc["steps"]]
+    return out
+
 
 def dumps(doc):
-    """The census document as JSONL text: header line, then one line per row, trailing newline."""
+    """The publishable census document as JSONL text: header line, then one line per row, trailing newline."""
+    doc = publishable(doc)
     rows = doc["census"]
     header = {"format": FORMAT, "host": doc["host"], "kind": doc.get("kind") or "navigation-free",
               "menu_bar": doc.get("menu_bar") or [], "rows": len(rows)}
@@ -91,8 +129,40 @@ def menu_rows(census):
     return [r for r in census["census"] if r.get("surface") == "arrange.menus" and r.get("role") == "AXMenuItem"]
 
 
+def measured_menu_path(strategy, census, labels):
+    """A toolbar can name the same action differently. Bind all three titles to
+    the menu readings for this locale before looking for the leaf selector."""
+    locale = census["host"]["locale"]
+
+    def title(key, role):
+        entry = labels.get("labels", {}).get(strategy.get(key), {})
+        values = {value for value, reading in entry.get("provenance", {}).items()
+                  if reading.get("locale") == locale and value in entry.get("variants", [])
+                  and reading.get("role") == role and reading.get("attribute") == "title"}
+        if (entry.get("coverage_records", {}).get(locale) and entry.get("coverage_roles", {}).get(locale) == role
+                and entry.get("coverage_attributes", {}).get(locale) == "title"):
+            values.add(entry.get("canonical"))
+        return values.pop() if len(values) == 1 else None
+
+    bar, parent, leaf = title("bar", "AXMenuBarItem"), title("under", "AXMenuItem"), title("label", "AXMenuItem")
+    if not all((bar, parent, leaf)):
+        return None, "no unique measured menu path for this locale"
+    expected = f"AXMenuBar/AXMenuBarItem[{bar}]/AXMenu/AXMenuItem[{parent}]/AXMenu/AXMenuItem[{leaf}]"
+    matches = [r for r in menu_rows(census) if fold(r["path"]) == fold(expected)]
+    if len(matches) != 1:
+        return None, f"{len(matches)} menu items match {expected}"
+    row = matches[0]
+    titles = _titles(row["path"])
+    if (not strategy.get("identifier") or row.get("identifier") != strategy["identifier"]
+            or row.get("enabled") is not True or len(titles) != 3 or row.get("title") != titles[-1]):
+        return None, "the measured menu command changed or is disabled"
+    return row["path"], ""
+
+
 def resolve(strategy, census, labels):
     """`(path, why)`: the unique menu path a strategy names in this census, else None and the reason."""
+    if strategy.get("bar"):
+        return measured_menu_path(strategy, census, labels)
     rows = menu_rows(census)
     if "identifier" in strategy:
         hits = [r["path"] for r in rows if r.get("identifier") == strategy["identifier"]]
@@ -133,8 +203,11 @@ def open_spec(step, census, labels):
                              "mods": shortcut["mods"]}}, ""
         path, why = resolve(strategy, census, labels)
         if path:
+            command = {"kind": "menu-path", "path": path}
+            if strategy.get("bar"):
+                command["identifier"] = strategy["identifier"]
             return {"surface": step["surface"], "settle": step.get("settle", 1.5), "depth": step.get("depth", 10),
-                    "open": {"kind": "menu-path", "path": path}}, ""
+                    "open": command}, ""
         reasons.append(why)
     return None, "; ".join(reasons)
 

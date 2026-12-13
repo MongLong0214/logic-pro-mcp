@@ -1203,7 +1203,7 @@ final class AXSurface: ProjectStemExportPanelDriver.Surface, @unchecked Sendable
     /// `stem_destination_component_not_confirmed:logic-pro-mcp-stem-test`, where
     /// signal 2 was also silent because the target folder was empty. Signal 1
     /// answers both cases: measured the same day, the list read back
-    /// `AXSelectedChildren = [/Users/isaac/Music/logic-pro-mcp-stem-test]`.
+    /// `AXSelectedChildren = [~/Music/logic-pro-mcp-stem-test]`.
     ///
     /// For a non-empty directory, both signals are required. A genuinely empty
     /// destination has no listable child entry to witness navigation; its
