@@ -256,6 +256,49 @@ enum AXTrackBinding {
             return matches.count == 1 ? matches[0] : nil
         }
 
+        /// Current indexes for many bindings from one validated rail per
+        /// window/document scope: one discovery opens it, each binding's own
+        /// header shape and the shared population are checked against it, and a
+        /// second discovery must return the same rail unchanged. Never one
+        /// whole-window traversal per binding.
+        static func currentIndices(of bindings: [Binding]) -> [Int?] {
+            var result = [Int?](repeating: nil, count: bindings.count)
+            var pending = Array(bindings.indices)
+            while let lead = pending.first {
+                let scope = bindings[lead]
+                let group = pending.filter {
+                    CFEqual(bindings[$0].window, scope.window)
+                        && bindings[$0].document.utf8.elementsEqual(scope.document.utf8)
+                }
+                pending.removeAll { group.contains($0) }
+                guard ExactTrackNameAdapter.operationPermitted(), scope.currentWindowAndDocumentMatch(),
+                      case .read(let headers) = AXLogicProElements.allTrackHeadersVerifiedRead(
+                        in: scope.window, runtime: scope.runtime) else {
+                    for index in group { bindings[index].exposure?.end() }
+                    continue
+                }
+                var found: [(Int, Int)] = []
+                for index in group {
+                    if let current = bindings[index].index(inValidatedRail: headers) { found.append((index, current)) }
+                }
+                guard case .read(let closing) = AXLogicProElements.allTrackHeadersVerifiedRead(
+                        in: scope.window, runtime: scope.runtime),
+                      closing.count == headers.count, zip(closing, headers).allSatisfy({ CFEqual($0, $1) }),
+                      scope.currentWindowAndDocumentMatch() else { continue }
+                for (index, current) in found { result[index] = current }
+            }
+            return result
+        }
+
+        private func index(inValidatedRail headers: [AXUIElement]) -> Int? {
+            guard ExactTrackNameAdapter.operationPermitted(), shape.isCurrent, exposure?.isCurrent ?? true,
+                  projectPath != nil, shape.observePopulation(headers),
+                  shape.observe(AXValueExtractors.extractTrackStackState(from: header, runtime: runtime.ax).isStackHeader)
+            else { exposure?.end(); return nil }
+            let matches = headers.indices.filter { CFEqual(headers[$0], header) }
+            return matches.count == 1 ? matches[0] : nil
+        }
+
         func currentWindowAndDocumentMatch() -> Bool {
             guard ExactTrackNameAdapter.operationPermitted(),
                   case .found(let currentWindow) = AXLogicProElements.arrangeWindowRead(runtime: runtime),

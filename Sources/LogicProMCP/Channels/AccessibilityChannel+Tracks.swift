@@ -1403,7 +1403,7 @@ extension AccessibilityChannel {
     /// was about. Four reads at 75 ms is 300 ms of watching, which covered every landing observed
     /// on an idle machine; the one drive that missed was under a full test suite.
     private static let trackSortSettleAttempts = 4
-    private static let trackSortSettlePollMicroseconds: UInt32 = 75_000
+    private static let trackSortSettlePollMicroseconds: UInt32 = 20_000
 
     /// Whether an observation of the post-sort order may be accepted as settled.
     ///
@@ -1666,7 +1666,9 @@ extension AccessibilityChannel {
                 var previousOrder: [String]?
                 var alwaysUnchanged = true
                 for attempt in 1...trackSortSettleAttempts {
-                    usleep(trackSortSettlePollMicroseconds)
+                    // Each census read already spans real time; wait only between
+                    // reads that have not yet seen the order land.
+                    if attempt > 1 { usleep(trackSortSettlePollMicroseconds) }
                     guard case .read(let read) = strictTrackSortStateRead(runtime: runtime),
                           CFEqual(read.window, beforeRead.window),
                           read.document.utf8.elementsEqual(beforeRead.document.utf8),

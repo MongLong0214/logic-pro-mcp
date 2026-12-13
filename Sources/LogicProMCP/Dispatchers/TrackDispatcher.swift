@@ -1327,14 +1327,23 @@ struct TrackDispatcher: OperationTraceDispatching {
         guard FeatureFlags.adr002TargetRef, let targetRegistry else {
             return .unavailable
         }
-        var tracks: [TrackSortExpectedTrack] = []
+        var resolved: [(raw: String, binding: TargetBinding)] = []
         var missing: [String] = []
         for rawReference in references {
-            let reference = TargetReference(rawValue: rawReference)
-            guard let binding = await targetRegistry.resolve(reference),
+            guard let binding = await targetRegistry.resolve(TargetReference(rawValue: rawReference)),
                   binding.kind == .track,
-                  binding.observedFingerprint == binding.descriptor.fingerprint,
-                  binding.physicalTrack.map({ $0.currentIndex() == binding.descriptor.trackIndex }) ?? true else {
+                  binding.observedFingerprint == binding.descriptor.fingerprint else {
+                missing.append(rawReference)
+                continue
+            }
+            resolved.append((rawReference, binding))
+        }
+        // One validated rail for every physical reference, not one per reference.
+        let physical = resolved.compactMap(\.binding.physicalTrack)
+        var currentIndices = AXTrackBinding.Binding.currentIndices(of: physical).makeIterator()
+        var tracks: [TrackSortExpectedTrack] = []
+        for (rawReference, binding) in resolved {
+            if binding.physicalTrack != nil, currentIndices.next().flatMap({ $0 }) != binding.descriptor.trackIndex {
                 missing.append(rawReference)
                 continue
             }

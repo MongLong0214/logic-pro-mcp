@@ -56,6 +56,9 @@ private final class TrackSortActionProbe: @unchecked Sendable {
     var previousVisible: [Int] = []
     var overlapMutated = false
     var axCalls = 0
+    /// Whole-window rail discoveries: only the descendant census reads the
+    /// workspace scrollbar's own children.
+    var railDiscoveries = 0
     private var enabledReadCallbacks = 0
     private var helpReads = 0
     var viewEvents: [String] = []
@@ -419,6 +422,7 @@ private struct TrackSortAXFixture: @unchecked Sendable {
             },
             childrenResultHandler: { element in
                 probe.axCalls += 1
+                if CFEqual(element, vertical) { probe.railDiscoveries += 1 }
                 if CFEqual(element, headers.last!) { probe.lastShapeRead = true }
                 guard builder.elementID(element) == builder.elementID(rail),
                       probe.pressCount > 0 else {
@@ -1462,6 +1466,42 @@ struct Issue448TrackSortVerifiedTests {
         print("TRACK_SORT_AX_CALLS tracks=\(count) calls=\(f.actionProbe.axCalls) scroll_writes=\(f.actionProbe.scrollWrites)")
         // Two scroll ends per census read, independent of the row count.
         #expect(f.actionProbe.scrollWrites <= 16)
+    }
+
+    /// Rail discovery is a whole-window traversal in Logic; validating references
+    /// and every census read must share discoveries, not repeat one per track.
+    @Test func railDiscoveriesPerSortDoNotGrowWithTracks() async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(true) {
+            var discoveries: [Int: Int] = [:]
+            for count in [40, 100] {
+                let names = (0..<count).map { "Track \($0)" }
+                let f = TrackSortAXFixture(orderAfterPress: [1, 0] + Array(2..<count), names: names, pageSize: 13)
+                let document = "file:///tmp/SortFixture.logicx"
+                f.builder.setAttribute(f.app, kAXWindowsAttribute as String, [f.arrangeWindow])
+                let registry = TargetRegistry(), router = ChannelRouter()
+                await router.register(TrackSortStateBChannel(runtime: f.runtime))
+                var refs: [TargetReference] = []
+                for (index, header) in f.initialHeaders.enumerated() {
+                    let descriptor = TargetDescriptor(trackIndex: index, trackName: names[index])
+                    let binding = AXTrackBinding.Binding(window: f.arrangeWindow, header: header,
+                        document: document, runtime: f.runtime)
+                    refs.append(await registry.bind(kind: .track, descriptor: descriptor,
+                        fingerprint: descriptor.fingerprint, physicalTrack: binding))
+                }
+                let params: [String: Value] = ["criterion": .string("track_name"),
+                    "expected_order": .array(([1, 0] + Array(2..<count)).map { .string(refs[$0].rawValue) }),
+                    "confirmed": .bool(true)]
+                f.actionProbe.railDiscoveries = 0
+                let result = await TrackDispatcher.handle(command: "sort_verified", params: params,
+                    router: router, cache: StateCache(), targetRegistry: registry)
+                let body = try #require(sharedJSONObject(sharedToolText(result)))
+                #expect(body["state"] as? String == "A")
+                discoveries[count] = f.actionProbe.railDiscoveries
+            }
+            print("TRACK_SORT_RAIL_DISCOVERIES \(discoveries.sorted { $0.key < $1.key })")
+            #expect(discoveries[40] == discoveries[100])
+            #expect((discoveries[100] ?? .max) <= 24)
+        }
     }
 
     @Test(arguments: longSessions)
