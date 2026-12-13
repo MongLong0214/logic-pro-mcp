@@ -1403,7 +1403,7 @@ extension AccessibilityChannel {
     /// was about. Four reads at 75 ms is 300 ms of watching, which covered every landing observed
     /// on an idle machine; the one drive that missed was under a full test suite.
     private static let trackSortSettleAttempts = 4
-    private static let trackSortSettlePollMicroseconds: UInt32 = 75_000
+    private static let trackSortSettlePollMicroseconds: UInt32 = 20_000
 
     /// Whether an observation of the post-sort order may be accepted as settled.
     ///
@@ -1453,10 +1453,57 @@ extension AccessibilityChannel {
         }
 
         var beforeTracks: [TrackState]?
-        var afterTracks: [TrackState]?
-        var afterReferences: [String]?
+        var settled: (order: [String], tracks: [TrackState])?
         var actuatedMenuItem: TrackSortVerifier.ActuatedMenuItem?
         var menuPressReportedSuccess: Bool?
+        // Resolve the menu before acquiring the one complete pre-sort census.
+        // The action still verifies the exact leaf and approval at the press.
+        func refuse(_ reason: TrackSortVerifier.Refusal) -> ChannelResult {
+            trackSortRefusal(reason, criterion: criterion, extras: [:])
+        }
+        // Census walks move the rail's scrollbar, and Logic scrolls it itself after a
+        // sort. Restore the user's position once, after the last read of the operation.
+        let savedScroll = trackSortUserScroll(runtime: runtime)
+        defer { if let savedScroll { restoreTrackSortScroll(savedScroll, runtime: runtime) } }
+        let locale: String
+        switch AXLogicProElements.logicUILocaleIdentifierRead(runtime: runtime) {
+        case .locale(let observed):
+            locale = observed
+        case .absent:
+            return refuse(.unmeasuredLocale("unknown"))
+        case .unreadable(let stage, let status):
+            return refuse(.menuReadFailed(stage: stage, status: status))
+        }
+        guard let measuredLabel = criterion.measuredLabel(for: locale) else {
+            return refuse(.unmeasuredLocale(locale))
+        }
+        let item: AXUIElement
+        switch AXLogicProElements.menuItemRead(
+            labelPath: [
+                AXLocalePolicy.sortTracksMenuPath.bar,
+                AXLocalePolicy.sortTracksMenuPath.item,
+                criterion.label,
+            ],
+            runtime: runtime
+        ) {
+        case .found(let found):
+            item = found
+        case .absent:
+            return refuse(.criterionLabelMissing(measuredLabel))
+        case .unreadable(let stage, let status):
+            return refuse(.menuReadFailed(stage: stage, status: status))
+        }
+        switch AXHelpers.getAttributeResult(
+            item, kAXEnabledAttribute as String, runtime: runtime.ax
+        ) as Result<Bool?, AXHelpers.AXStatusError> {
+        case .success(.some(true)): break
+        case .success(.some(false)): return refuse(.disabledMenuItem(measuredLabel))
+        case .failure(let error) where !error.isDefinitiveAbsence:
+            return refuse(.menuReadFailed(stage: "AXMenuItem.AXEnabled", status: error.diagnosticLabel))
+        default: return refuse(.enabledStateUnavailable(measuredLabel))
+        }
+        guard !Task.isCancelled else { return refuse(.cancelled) }
+
         let beforeRead: TrackSortStateRead
         switch strictTrackSortStateRead(runtime: runtime) {
         case .read(let read):
@@ -1483,6 +1530,14 @@ extension AccessibilityChannel {
                 reason: "track_stack_state_unreadable",
                 hint: "sort_verified refused before the menu action because track \(index) ('\(name)') could not prove whether its stack is expanded.",
                 extras: ["unreadable_stack": ["index": index, "name": name]]
+            )
+        case .expandedStack(let index, let name):
+            return trackSortStateC(
+                .invalidParams,
+                criterion: criterion.rawValue,
+                reason: "expanded_track_stack",
+                hint: "sort_verified requires flat tracks. Visible row order cannot verify stack membership.",
+                extras: ["expanded_stack": ["index": index, "name": name]]
             )
         case .collapsedStack(let index, let name):
             return trackSortStateC(
@@ -1527,34 +1582,6 @@ extension AccessibilityChannel {
                 .read(beforeReferences)
             },
             actuate: {
-                let locale: String
-                switch AXLogicProElements.logicUILocaleIdentifierRead(runtime: runtime) {
-                case .locale(let observed):
-                    locale = observed
-                case .absent:
-                    return .unmeasuredLocale("unknown")
-                case .unreadable(let stage, let status):
-                    return .menuReadFailed(stage: stage, status: status)
-                }
-                guard let measuredLabel = criterion.measuredLabel(for: locale) else {
-                    return .unmeasuredLocale(locale)
-                }
-                let item: AXUIElement
-                switch AXLogicProElements.menuItemRead(
-                    labelPath: [
-                        AXLocalePolicy.sortTracksMenuPath.bar,
-                        AXLocalePolicy.sortTracksMenuPath.item,
-                        criterion.label,
-                    ],
-                    runtime: runtime
-                ) {
-                case .found(let found):
-                    item = found
-                case .absent:
-                    return .criterionLabelMissing(measuredLabel)
-                case .unreadable(let stage, let status):
-                    return .menuReadFailed(stage: stage, status: status)
-                }
                 let observedLabel: String
                 switch AXHelpers.getAttributeResult(
                     item, kAXTitleAttribute as String, runtime: runtime.ax
@@ -1596,6 +1623,15 @@ extension AccessibilityChannel {
                     return .menuReadFailed(stage: "AXMenuItem.AXEnabled", status: error.diagnosticLabel)
                 }
                 guard !Task.isCancelled else { return .cancelled }
+                // The census was decided before the menu reads. Renew it at the
+                // press so a structural change during that census cannot pass.
+                guard case .read(let renewed) = strictTrackSortStateRead(runtime: runtime),
+                      trackSortReadsAgree(renewed, beforeRead) else {
+                    return .menuReadFailed(stage: "track_census_renewal", status: "changed")
+                }
+                guard !Task.isCancelled else { return .cancelled }
+                // Approval (scope, transport, recording) is the last read before
+                // the press, for both the forward and the inverse sort.
                 if let approval = ApprovedSessionRepair.current, !approval.permitsSortLeaf() {
                     return .menuReadFailed(stage: "approved_sort_scope", status: "unavailable")
                 }
@@ -1628,33 +1664,32 @@ extension AccessibilityChannel {
                 // answer, and `execute` turns it into a mismatch. Reporting it as unreadable would
                 // claim the arrangement could not be read when it was read four times.
                 var previousOrder: [String]?
-                var settledOrder: [String]?
-                for _ in 0..<trackSortSettleAttempts {
-                    usleep(trackSortSettlePollMicroseconds)
-                    guard case .read(let afterRead) = strictTrackSortStateRead(runtime: runtime) else {
-                        return .unavailable
+                var alwaysUnchanged = true
+                for attempt in 1...trackSortSettleAttempts {
+                    // Each census read already spans real time; wait only between
+                    // reads that have not yet seen the order land.
+                    if attempt > 1 { usleep(trackSortSettlePollMicroseconds) }
+                    guard case .read(let read) = strictTrackSortStateRead(runtime: runtime),
+                          CFEqual(read.window, beforeRead.window),
+                          read.document.utf8.elementsEqual(beforeRead.document.utf8),
+                          let order = trackSortAfterOrder(
+                            afterNames: read.tracks.map(\.name),
+                            beforeNames: beforeRead.tracks.map(\.name),
+                            beforeReferences: beforeReferences
+                          ) else { return .unavailable }
+                    alwaysUnchanged = alwaysUnchanged && order == beforeReferences
+                    if trackSortObservationIsSettled(current: order, previous: previousOrder, before: beforeReferences)
+                        || (attempt == trackSortSettleAttempts && alwaysUnchanged) {
+                        // The deciding read checked each shape before its last
+                        // header. Confirm it with a read that starts after it.
+                        guard case .read(let confirmation) = strictTrackSortStateRead(runtime: runtime),
+                              trackSortReadsAgree(confirmation, read) else { return .unavailable }
+                        settled = (order, read.tracks)
+                        return .read(order)
                     }
-                    afterTracks = afterRead.tracks
-                    guard let resolvedAfterReferences = trackSortAfterOrder(
-                        afterNames: afterRead.tracks.map(\.name),
-                        beforeNames: beforeRead.tracks.map(\.name),
-                        beforeReferences: beforeReferences
-                    ) else {
-                        return .unavailable
-                    }
-                    afterReferences = resolvedAfterReferences
-                    settledOrder = resolvedAfterReferences
-                    if trackSortObservationIsSettled(
-                        current: resolvedAfterReferences,
-                        previous: previousOrder,
-                        before: beforeReferences
-                    ) {
-                        return .read(resolvedAfterReferences)
-                    }
-                    previousOrder = resolvedAfterReferences
+                    previousOrder = order
                 }
-                guard let settledOrder else { return .unavailable }
-                return .read(settledOrder)
+                return .unavailable
             }
         )
 
@@ -1662,9 +1697,9 @@ extension AccessibilityChannel {
             criterion: criterion,
             expectedOrder: expectedOrder.map(\.reference),
             beforeOrder: beforeReferences,
-            afterOrder: afterReferences,
+            afterOrder: settled?.order,
             before: beforeTracks,
-            after: afterTracks,
+            after: settled?.tracks,
             actuatedMenuItem: actuatedMenuItem,
             menuPressReportedSuccess: menuPressReportedSuccess
         )
@@ -1683,7 +1718,8 @@ extension AccessibilityChannel {
     /// unreadable into that same empty value, so it uses the status-preserving
     /// rail reader and requires every row's identity to be readable.
     private struct TrackSortStateRead {
-        let headers: [AXUIElement]
+        let window: AXUIElement
+        let document: String
         let tracks: [TrackState]
     }
 
@@ -1692,6 +1728,7 @@ extension AccessibilityChannel {
         case unavailable
         case unreadable(stage: String, status: String)
         case stackStateUnreadable(index: Int, name: String)
+        case expandedStack(index: Int, name: String)
         case collapsedStack(index: Int, name: String)
     }
 
@@ -1701,9 +1738,7 @@ extension AccessibilityChannel {
         case ambiguous([String])
     }
 
-    private static func strictTrackSortStateRead(
-        runtime: AXLogicProElements.Runtime
-    ) -> StrictTrackSortStateRead {
+    private static func strictTrackSortStateRead(runtime: AXLogicProElements.Runtime) -> StrictTrackSortStateRead {
         let window: AXUIElement
         switch AXLogicProElements.arrangeWindowVerifiedRead(runtime: runtime) {
         case .found(let resolved):
@@ -1713,34 +1748,286 @@ extension AccessibilityChannel {
         case .unreadable(let stage, let status):
             return .unreadable(stage: stage, status: status)
         }
+        guard case .success(.some(let document)) = AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime),
+              !document.isEmpty else { return .unavailable }
         let headers: [AXUIElement]
-        switch AXLogicProElements.allTrackHeadersVerifiedRead(in: window, runtime: runtime) {
-        case .read(let read):
-            headers = read
-        case .unavailable:
-            return .unavailable
-        case .unreadable(let stage, let status):
-            return .unreadable(stage: stage, status: status)
+        switch trackSortRail(in: window, runtime: runtime) {
+        case .success(let read): headers = read
+        case .failure(let failure): return failure.read
         }
-        let tracks = headers.enumerated().map { index, header in
-            AXValueExtractors.extractTrackState(from: header, index: index, runtime: runtime.ax)
-        }
-        for track in tracks {
-            guard track.liveIdentityBacked,
-                  !track.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                return .unreadable(stage: "track_identity", status: "unreadable")
+        let names: [String]
+        if singlePageEnd(headers, in: window, runtime: runtime, checking: {}, permittingRead: { !Task.isCancelled }) != nil {
+            switch trackSortPage(headers, visible: headers, window: window, document: document, runtime: runtime) {
+            case .success(let page): names = page
+            case .failure(let failure): return failure.read
             }
-            guard let isStackHeader = track.isStackHeader else {
-                return .stackStateUnreadable(index: track.id, name: track.name)
-            }
-            guard !isStackHeader || track.stackCollapsed != nil else {
-                return .stackStateUnreadable(index: track.id, name: track.name)
-            }
-            if isStackHeader, track.stackCollapsed == true {
-                return .collapsedStack(index: track.id, name: track.name)
+        } else {
+            switch scrolledTrackSortCensus(headers, window: window, document: document, runtime: runtime) {
+            case .success(let census): names = census
+            case .failure(let failure): return failure.read
             }
         }
-        return .read(TrackSortStateRead(headers: headers, tracks: tracks))
+        guard case .success(.some(let current)) = AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime),
+              current.utf8.elementsEqual(document.utf8) else { return .unavailable }
+        // Type help can move focus in Logic. The receipt only needs identity and shape.
+        let tracks = names.enumerated().map { TrackState(id: $0.offset, name: $0.element, type: .unknown, isStackHeader: false) }
+        return .read(.init(window: window, document: document, tracks: tracks))
+    }
+
+    /// Census steps stay on the calling thread; the failure carries AX handles
+    /// and is never sent, so it is a plain value rather than a Sendable `Error`.
+    private struct TrackSortReadFailure { let read: StrictTrackSortStateRead }
+    private enum TrackSortStep<Value> {
+        case success(Value)
+        case failure(TrackSortReadFailure)
+    }
+
+    private static func trackSortRail(in window: AXUIElement,
+                                      runtime: AXLogicProElements.Runtime) -> TrackSortStep<[AXUIElement]> {
+        // A fresh, unique rail on every read: a competing Track Headers group
+        // makes ownership ambiguous, whichever group was seen first.
+        switch AXLogicProElements.allTrackHeadersVerifiedRead(in: window, runtime: runtime, requiringUniqueRail: true) {
+        case .read(let read) where !read.isEmpty: return .success(read)
+        case .read, .unavailable: return .failure(.init(read: .unavailable))
+        case .unreadable(let stage, let status): return .failure(.init(read: .unreadable(stage: stage, status: status)))
+        }
+    }
+
+    /// Names and flat shapes of the `visible` rows of one fully read rail page,
+    /// with hidden tracks shown.
+    private static func trackSortPage(_ headers: [AXUIElement], visible: [AXUIElement], window: AXUIElement,
+                                      document: String,
+                                      runtime: AXLogicProElements.Runtime) -> TrackSortStep<[String]> {
+        // Read each name once. The page witness compares the raw children to
+        // these handles, so filtered or virtualized rows cannot form a census.
+        var names: [String] = []
+        for header in headers.reversed() {
+            guard isSortHeader(header, runtime: runtime.ax),
+                  case .success(.some(let name)) = AXValueExtractors.extractTrackNameResult(from: header, runtime: runtime.ax),
+                  !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return .failure(.init(read: .unreadable(stage: "track_identity", status: "unreadable")))
+            }
+            names.append(name)
+        }
+        names.reverse()
+        guard AXLogicProElements.hiddenTrackViewRead(headers: headers, in: window, runtime: runtime)?.shown == true else {
+            return .failure(.init(read: .unavailable))
+        }
+        var page: [String] = []
+        for (index, header) in headers.enumerated() where visible.contains(where: { CFEqual($0, header) }) {
+            let name = names[index]
+            let stack = AXValueExtractors.extractTrackStackState(from: header, runtime: runtime.ax)
+            guard let isStack = stack.isStackHeader else {
+                return .failure(.init(read: .stackStateUnreadable(index: index, name: name)))
+            }
+            if isStack {
+                guard let collapsed = stack.collapsed else {
+                    return .failure(.init(read: .stackStateUnreadable(index: index, name: name)))
+                }
+                AXTrackBinding.contradictions?.record(window: window, header: header, document: document)
+                return .failure(.init(read: collapsed ? .collapsedStack(index: index, name: name)
+                    : .expandedStack(index: index, name: name)))
+            }
+            page.append(name)
+        }
+        return .success(page)
+    }
+
+    /// The rail's own vertical scroll: its header viewport and the workspace scrollbar
+    /// that moves it. Located from these rows, never from another window or group.
+    private static func trackSortScroll(_ headers: [AXUIElement], window: AXUIElement,
+                                        runtime: AXLogicProElements.Runtime) -> (viewport: CGRect, scrollbar: AXUIElement)? {
+        let ax = runtime.ax
+        guard let first = headers.first,
+              let rail: AXUIElement = AXHelpers.getAttribute(first, kAXParentAttribute as String, runtime: ax),
+              let headerScroll: AXUIElement = AXHelpers.getAttribute(rail, kAXParentAttribute as String, runtime: ax),
+              AXHelpers.getRole(headerScroll, runtime: ax) == kAXScrollAreaRole as String,
+              let split: AXUIElement = AXHelpers.getAttribute(headerScroll, kAXParentAttribute as String, runtime: ax),
+              case .success(let siblings) = AXHelpers.childrenResult(split, runtime: ax),
+              siblings.filter({ CFEqual($0, headerScroll) }).count == 1,
+              let viewport = trackSortFrame(headerScroll, runtime: runtime) else { return nil }
+        var bars: [AXUIElement] = []
+        for sibling in siblings where !CFEqual(sibling, headerScroll)
+            && AXHelpers.getRole(sibling, runtime: ax) == kAXScrollAreaRole as String {
+            guard case .success(let children) = AXHelpers.childrenResult(sibling, runtime: ax) else { return nil }
+            guard children.contains(where: {
+                AXHelpers.getRole($0, runtime: ax) == kAXGroupRole as String
+                    && AXLocalePolicy.trackContentExplicit.matches(AXHelpers.getDescription($0, runtime: ax))
+            }) else { continue }
+            for child in children where AXHelpers.getRole(child, runtime: ax) == kAXScrollBarRole as String {
+                guard let orientation: String = AXHelpers.getAttribute(child, kAXOrientationAttribute as String, runtime: ax)
+                else { return nil }
+                if orientation == kAXVerticalOrientationValue as String { bars.append(child) }
+            }
+        }
+        guard bars.count == 1, let scrollbar = bars.first,
+              let owner: AXUIElement = AXHelpers.getAttribute(scrollbar, kAXWindowAttribute as String, runtime: ax),
+              CFEqual(owner, window) else { return nil }
+        return (viewport, scrollbar)
+    }
+
+    private static func trackSortFrame(_ element: AXUIElement, runtime: AXLogicProElements.Runtime) -> CGRect? {
+        let geometry = AXHelpers.getNonHelpAttributes(element, [kAXPositionAttribute, kAXSizeAttribute] as [String],
+            runtime: runtime.ax, permittingRead: { !Task.isCancelled })
+        guard case .success(.some(let p)) = geometry[0], case .success(.some(let s)) = geometry[1],
+              let point = AXHelpers.point(fromRawAttribute: p), let size = AXHelpers.size(fromRawAttribute: s),
+              point.x.isFinite, point.y.isFinite, size.width.isFinite, size.height.isFinite,
+              size.width > 0, size.height > 0 else { return nil }
+        return CGRect(origin: point, size: size)
+    }
+
+    private static func trackSortUserScroll(runtime: AXLogicProElements.Runtime) -> (scrollbar: AXUIElement, value: Double)? {
+        guard case .found(let window) = AXLogicProElements.arrangeWindowVerifiedRead(runtime: runtime),
+              case .success(let headers) = trackSortRail(in: window, runtime: runtime),
+              let scroll = trackSortScroll(headers, window: window, runtime: runtime),
+              let value = trackSortScrollValue(scroll.scrollbar, runtime: runtime) else { return nil }
+        return (scroll.scrollbar, value)
+    }
+
+    /// Writes the saved value and polls (no fixed sleep) until it reads back
+    /// exactly; Logic may still be settling its own post-sort scroll.
+    private static func restoreTrackSortScroll(_ saved: (scrollbar: AXUIElement, value: Double),
+                                               runtime: AXLogicProElements.Runtime) {
+        for _ in 0..<20 {
+            if let current = trackSortScrollValue(saved.scrollbar, runtime: runtime), abs(current - saved.value) < 1e-9 { return }
+            AXHelpers.setAttribute(saved.scrollbar, kAXValueAttribute as String, NSNumber(value: saved.value), runtime: runtime.ax)
+            usleep(5_000)
+        }
+    }
+
+    private static func trackSortScrollValue(_ scrollbar: AXUIElement, runtime: AXLogicProElements.Runtime) -> Double? {
+        guard case .success(.some(let value)) = AXHelpers.getAttributeResult(scrollbar, kAXValueAttribute as String,
+                runtime: runtime.ax) as Result<NSNumber?, AXHelpers.AXStatusError>,
+              value.doubleValue.isFinite, (0...1).contains(value.doubleValue) else { return nil }
+        return value.doubleValue
+    }
+
+    /// A rail longer than its viewport is complete only when every row was seen
+    /// fully inside the viewport, from the top end (value 0) to the bottom end
+    /// (value 1), with each page overlapping the rows already seen and agreeing
+    /// with them. Logic may virtualize or recycle rows, so pages join on the
+    /// unique names they show, never on handles. A row that changes while the
+    /// walk passes it breaks that agreement; the next census read catches a
+    /// change behind the walk. The original scroll position is restored.
+    private static func scrolledTrackSortCensus(_ initial: [AXUIElement], window: AXUIElement, document: String,
+                                                runtime: AXLogicProElements.Runtime) -> TrackSortStep<[String]> {
+        let unavailable = TrackSortReadFailure(read: .unavailable)
+        guard let scroll = trackSortScroll(initial, window: window, runtime: runtime),
+              case .success(.some(let enabled)) = AXHelpers.getAttributeResult(scroll.scrollbar,
+                kAXEnabledAttribute as String, runtime: runtime.ax) as Result<NSNumber?, AXHelpers.AXStatusError>,
+              enabled.doubleValue == 1,
+              trackSortScrollValue(scroll.scrollbar, runtime: runtime) != nil else { return .failure(unavailable) }
+        // The caller restores the user's position once, after the whole operation.
+        func move(to position: Double) -> Bool {
+            !Task.isCancelled
+                && AXHelpers.setAttribute(scroll.scrollbar, kAXValueAttribute as String, NSNumber(value: position), runtime: runtime.ax)
+                && trackSortScrollValue(scroll.scrollbar, runtime: runtime).map({ abs($0 - position) < 1e-9 }) == true
+        }
+        // Cheapest complete proof when Logic exposes every row: the same handles,
+        // in the same order, at the top end and at the bottom end, with the first
+        // row fully shown at the top and the last row fully shown at the bottom.
+        // Nothing can sit above the top end or below the bottom end, and an
+        // unchanged contiguous handle list leaves no room for an unexposed row.
+        func rowFrames(_ headers: [AXUIElement]) -> [CGRect]? {
+            var frames: [CGRect] = []
+            for header in headers {
+                guard let frame = trackSortFrame(header, runtime: runtime),
+                      frames.last.map({ $0.maxY <= frame.minY }) ?? true else { return nil }
+                frames.append(frame)
+            }
+            return frames
+        }
+        func sameHandles(_ a: [AXUIElement], _ b: [AXUIElement]) -> Bool {
+            a.count == b.count && zip(a, b).allSatisfy { CFEqual($0, $1) }
+        }
+        // One fresh rail discovery opens the census (the caller's) and one closes
+        // it; in between, the same rail's own children are read directly.
+        func railRows() -> [AXUIElement]? {
+            guard let rail: AXUIElement = AXHelpers.getAttribute(initial[0], kAXParentAttribute as String, runtime: runtime.ax),
+                  case .success(let rows) = AXHelpers.childrenResult(rail, runtime: runtime.ax),
+                  sameHandles(rows, initial) else { return nil }
+            return rows
+        }
+        if move(to: 0), let top = railRows(),
+           let topFrames = rowFrames(top), let first = topFrames.first, scroll.viewport.contains(first),
+           move(to: 1), let bottom = railRows(),
+           sameHandles(top, bottom), let bottomFrames = rowFrames(bottom), let last = bottomFrames.last,
+           scroll.viewport.contains(last),
+           let current = trackSortScroll(bottom, window: window, runtime: runtime),
+           CFEqual(current.scrollbar, scroll.scrollbar), current.viewport == scroll.viewport {
+            let names = trackSortPage(bottom, visible: bottom, window: window, document: document, runtime: runtime)
+            if case .failure = names { return names }
+            guard case .success(let read) = names, Set(read).count == read.count,
+                  case .success(let renewed) = trackSortRail(in: window, runtime: runtime), sameHandles(renewed, bottom)
+            else { return .failure(unavailable) }
+            return .success(read)
+        }
+        // Virtualized or recycled rows: walk every page.
+        func page(at position: Double) -> TrackSortStep<[String]> {
+            guard move(to: position) else { return .failure(unavailable) }
+            let headers: [AXUIElement]
+            switch trackSortRail(in: window, runtime: runtime) {
+            case .success(let read): headers = read
+            case .failure(let failure): return .failure(failure)
+            }
+            guard let current = trackSortScroll(headers, window: window, runtime: runtime),
+                  CFEqual(current.scrollbar, scroll.scrollbar), current.viewport == scroll.viewport else { return .failure(unavailable) }
+            var visible: [AXUIElement] = []
+            var lastY = -CGFloat.infinity
+            for header in headers {
+                guard let frame = trackSortFrame(header, runtime: runtime) else { return .failure(unavailable) }
+                guard frame.minY >= lastY else { return .failure(unavailable) }
+                lastY = frame.maxY
+                if scroll.viewport.contains(frame) { visible.append(header) }
+            }
+            guard !visible.isEmpty else { return .failure(unavailable) }
+            let names = trackSortPage(headers, visible: visible, window: window, document: document, runtime: runtime)
+            if case .failure = names { return names }
+            guard case .success(let read) = names, Set(read).count == read.count,
+                  trackSortScrollValue(scroll.scrollbar, runtime: runtime).map({ abs($0 - position) < 1e-9 }) == true
+            else { return .failure(unavailable) }
+            return .success(read)
+        }
+        var census: [String]
+        switch page(at: 0) {
+        case .success(let first): census = first
+        case .failure(let failure): return .failure(failure)
+        }
+        var position = 0.0, step = 1.0
+        for _ in 0..<4096 where position < 1 {
+            let next = min(1, position + step)
+            let shown: [String]
+            switch page(at: next) {
+            case .success(let read): shown = read
+            case .failure(let failure): return .failure(failure)
+            }
+            guard let start = census.firstIndex(of: shown[0]) else {
+                // The step skipped rows: no overlap joins this page. Narrow it.
+                step /= 2
+                guard step > 1e-6 else { return .failure(unavailable) }
+                continue
+            }
+            let seen = census[start...]
+            guard shown.starts(with: seen) || seen.starts(with: shown) else { return .failure(unavailable) }
+            census.append(contentsOf: shown.dropFirst(seen.count))
+            guard Set(census).count == census.count else { return .failure(unavailable) }
+            position = next
+        }
+        guard position == 1 else { return .failure(unavailable) }
+        return .success(census)
+    }
+
+    private static func trackSortReadsAgree(_ lhs: TrackSortStateRead, _ rhs: TrackSortStateRead) -> Bool {
+        CFEqual(lhs.window, rhs.window) && lhs.document.utf8.elementsEqual(rhs.document.utf8)
+            && lhs.tracks.count == rhs.tracks.count
+            && zip(lhs.tracks, rhs.tracks).allSatisfy { $0.name.utf8.elementsEqual($1.name.utf8) }
+    }
+
+    private static func isSortHeader(_ header: AXUIElement, runtime: AXHelpers.Runtime) -> Bool {
+        guard case .success(.some(let role)) = AXHelpers.getAttributeResult(
+            header, kAXRoleAttribute as String, runtime: runtime
+        ) as Result<String?, AXHelpers.AXStatusError> else { return false }
+        return role == kAXLayoutItemRole as String
     }
 
     private static func decodeTrackSortExpectedOrder(_ raw: String?) -> [TrackSortExpectedTrack]? {
@@ -1839,7 +2126,7 @@ extension AccessibilityChannel {
         var order: [String] = []
         order.reserveCapacity(afterNames.count)
         for name in afterNames {
-            guard let reference = referenceByName[Data(name.utf8)] else {
+            guard let reference = referenceByName.removeValue(forKey: Data(name.utf8)) else {
                 return nil
             }
             order.append(reference)
