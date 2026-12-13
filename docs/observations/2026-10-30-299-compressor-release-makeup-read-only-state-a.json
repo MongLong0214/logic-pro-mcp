@@ -18,7 +18,7 @@
   },
   "reverify": {
     "kind": "script",
-    "command": "python3 Scripts/livekit/probe_299_compressor_release_makeup_reads.py <candidate-binary> <out.json> --project /Users/isaac/lpm-evidence/965-flat-native-20261013.logicx --track 13 --insert 1",
+    "command": "python3 Scripts/livekit/probe_299_compressor_release_makeup_reads.py <candidate-binary> <out.json> --project /Users/user/lpm-evidence/965-flat-native-20261013.logicx --track 13 --insert 1",
     "expected": "exits 0 and writes a receipt whose checks are all true: both State A reads return finite opaque raw values and non-empty verbatim displays with write_attempted false, view restoration and new-editor close are observed for both, before and after inventories identify the same target, and stdin close removes the server process",
     "cost": "about twenty-five seconds on the protected fixture with stopped playback"
   },
@@ -44,7 +44,7 @@
     },
     {
       "what": "protected fixture and issued target",
-      "project_path": "/Users/isaac/lpm-evidence/965-flat-native-20261013.logicx",
+      "project_path": "/Users/user/lpm-evidence/965-flat-native-20261013.logicx",
       "playback_stopped": true,
       "recording_stopped": true,
       "track_index": 13,

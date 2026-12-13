@@ -63,7 +63,7 @@ from live import binary, controls, exclusive, fixture, mcp, obs, probes, screen 
 from live import locale as live_locale  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
-EVIDENCE_ROOT = "/Users/isaac/lpm-evidence/verify-live-selftest"
+EVIDENCE_ROOT = os.path.expanduser("~/lpm-evidence/verify-live-selftest")
 LOCK_WAIT_S = 1800
 MUST_FAIL_TRACK = 0
 

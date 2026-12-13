@@ -316,7 +316,7 @@ extension AccessibilityChannel {
         sliderBatch: (@Sendable (AXUIElement, [String]) -> Result<[AnyObject], AXHelpers.AXStatusError>)? = nil,
         // The waits and the clock of the final verification (retry backoff, the settle loop and its
         // 25 ms bound). Seams so a test can drive them with a virtual clock and no wall time.
-        sleep sleepMicros: (UInt32) -> Void = { usleep($0) },
+        sleep sleepOverride: ((UInt32) -> Void)? = nil,
         uptime: () -> Double = { ProcessInfo.processInfo.systemUptime }
     ) -> ChannelResult {
         // Accept both `value` (legacy) and `volume`/`pan` (dispatcher-side aliases)
@@ -331,6 +331,15 @@ extension AccessibilityChannel {
         }
         let operation = target == .volume ? "mixer.set_volume" : "mixer.set_pan"
         let physical = AXMixerStripBinding.current
+        let headerVolume = physical == nil && target == .volume
+        func sampleWait(_ delay: UInt32) {
+            if headerVolume && delay == 2_000 {
+                MixerSettle.waitForFaderSample(delay)
+            } else {
+                usleep(delay)
+            }
+        }
+        let sleepMicros = sleepOverride ?? sampleWait
         let physicalIndex = physical?.currentIndex(runtime: runtime)
         if physical != nil, physicalIndex == nil {
             return .error(HonestContract.encodeStateC(error: .staleTargetReference,
@@ -670,7 +679,7 @@ extension AccessibilityChannel {
             guard controlIsCurrent() else { break }
             _ = AXHelpers.performAction(slider, goingUp ? kAXIncrementAction : kAXDecrementAction, runtime: runtime.ax)
             steps += 1
-            guard var next = MixerSettle.read(after: cur, read: readSlider) else { break }
+            guard var next = MixerSettle.read(after: cur, sleep: sampleWait, read: readSlider) else { break }
             if next == cur {
                 usleep(150_000)
                 next = readSlider() ?? next
@@ -681,7 +690,7 @@ extension AccessibilityChannel {
                 if abs(cur - targetRaw) < abs(next - targetRaw) {
                     guard controlIsCurrent() else { break }
                     _ = AXHelpers.performAction(slider, goingUp ? kAXDecrementAction : kAXIncrementAction, runtime: runtime.ax)
-                    _ = MixerSettle.read(after: next, read: readSlider)
+                    _ = MixerSettle.read(after: next, sleep: sampleWait, read: readSlider)
                 }
                 break
             }
@@ -705,7 +714,7 @@ extension AccessibilityChannel {
             ) else { break }
             fineSteps += 1
             lastFineWriteFrom = cur
-            var next = MixerSettle.read(after: cur, read: readSlider)
+            var next = MixerSettle.read(after: cur, sleep: sampleWait, read: readSlider)
             if next == cur {
                 usleep(150_000)
                 next = readSlider()

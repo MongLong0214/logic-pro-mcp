@@ -59,6 +59,7 @@ struct EventListMIDINoteReadbackProvider: MIDINoteReadbackProvider {
 /// must not be treated as a recoverable short read.
 enum EventListMIDINoteReadbackProviderError: Error, Equatable, Sendable {
     case mainWindowUnavailable
+    case contextChanged
     case eventTabNotFound
     case eventTabAmbiguous(count: Int)
     case eventTabStateUnavailable
@@ -89,6 +90,8 @@ enum EventListMIDINoteReadbackProviderError: Error, Equatable, Sendable {
         switch collectorError {
         case .mainWindowUnavailable:
             self = .mainWindowUnavailable
+        case .contextChanged:
+            self = .contextChanged
         case .eventTabNotFound:
             self = .eventTabNotFound
         case let .eventTabAmbiguous(count):

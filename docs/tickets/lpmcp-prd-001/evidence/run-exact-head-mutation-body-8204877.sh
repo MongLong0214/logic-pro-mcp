@@ -1,4 +1,4 @@
-cd /Users/isaac/projects/logic-pro-mcp-adr001-remediation
+cd /Users/user/projects/logic-pro-mcp-adr001-remediation
 set -euo pipefail
 BIN="$PWD/LogicProMCP"
 test "$(shasum -a 256 "$BIN" | awk '{print $1}')" = 8c3a525a89a6bbaaff09e362ea35aae8391243d9eff1221c1161aa58257262d6
@@ -11,8 +11,8 @@ python3 - <<'PY'
 import json, subprocess, time, hashlib, os
 from pathlib import Path
 
-BIN = Path("/Users/isaac/projects/logic-pro-mcp-adr001-remediation/LogicProMCP")
-OUT = Path("/Users/isaac/projects/logic-pro-mcp-adr001-remediation/docs/tickets/lpmcp-prd-001/evidence/live/mutation/exact-head-8204877-ko")
+BIN = Path("/Users/user/projects/logic-pro-mcp-adr001-remediation/LogicProMCP")
+OUT = Path("/Users/user/projects/logic-pro-mcp-adr001-remediation/docs/tickets/lpmcp-prd-001/evidence/live/mutation/exact-head-8204877-ko")
 OUT.mkdir(parents=True, exist_ok=True)
 BIN_SHA = "8c3a525a89a6bbaaff09e362ea35aae8391243d9eff1221c1161aa58257262d6"
 

@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-cd /Users/isaac/projects/logic-pro-mcp-adr001-remediation
+cd /Users/user/projects/logic-pro-mcp-adr001-remediation
 EV=docs/tickets/lpmcp-prd-001/evidence
 BIN="$PWD/LogicProMCP"
 HEAD=8204877c2d66d11598ac5e7292d231fa42c8a8b3
