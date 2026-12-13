@@ -367,11 +367,26 @@ extension AccessibilityChannel {
                 return refuse(.readbackMismatch, "Select All did not confirm every original region. Repeat was skipped.")
             }
         }
-        var once: AXUIElement?
-        if let edit = await openEdit(),
-           let repeatItem = AXLocalePolicy.findMenuItem(under: edit, matching: AXLocalePolicy.editRepeatMenuItem, maxDepth: 2, runtime: runtime.ax),
-           await openMenuAndConfirm(repeatItem, runtime: runtime, stillAuthorized: stillOwned) {
-            once = AXLocalePolicy.findMenuItem(under: repeatItem, matching: AXLocalePolicy.editRepeatOnceMenuItem, maxDepth: 2, runtime: runtime.ax)
+        func openOnce() async -> AXUIElement? {
+            guard let edit = await openEdit(),
+                  let repeatItem = AXLocalePolicy.findMenuItem(under: edit, matching: AXLocalePolicy.editRepeatMenuItem,
+                                                               maxDepth: 2, runtime: runtime.ax),
+                  await openMenuAndConfirm(repeatItem, runtime: runtime, stillAuthorized: stillOwned) else { return nil }
+            return AXLocalePolicy.findMenuItem(under: repeatItem, matching: AXLocalePolicy.editRepeatOnceMenuItem,
+                                               maxDepth: 2, runtime: runtime.ax)
+        }
+        var once = await openOnce()
+        // On an initially empty selection the first menu can still show Once disabled
+        // after AX confirms Select All. Refresh the menu once, before issuing any
+        // Repeat action. A lost selection or deadline cannot authorize a new menu.
+        if select.attempted, let leaf = once,
+           AXHelpers.getAttribute(leaf, kAXEnabledAttribute as String, runtime: runtime.ax) as Bool? == false {
+            closeOwnedMenu()
+            await settle()
+            guard stillOwned(), observe()?.matchesAllRegions(of: before) == true else {
+                return refuse(.readbackMismatch, "edit.duplicate lost the verified selection before reopening Repeat")
+            }
+            once = await openOnce()
         }
         guard let once else {
             closeOwnedMenu()

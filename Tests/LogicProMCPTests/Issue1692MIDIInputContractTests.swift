@@ -978,7 +978,8 @@ extension AccessibilityChannel.DuplicateRegionKey {
     }
 
     private enum Change: CaseIterable, Sendable {
-        case none, emptySelection, outerGroup, scrollableTimeline, scrollableTracks, hidden, otherFocus, selectError, subset, changedAtOnce, hiddenAfter
+        case none, emptySelection, outerGroup, scrollableTimeline, scrollableTracks, hidden, otherFocus
+        case selectError, subset, changedAtOnce, hiddenAfter, staleMenu, staysDisabled, lostOnRefresh
     }
 
     /// Drive the real selector, menu opening, press boundary and verdict. The same
@@ -1052,12 +1053,18 @@ extension AccessibilityChannel.DuplicateRegionKey {
                 b.setAttribute(copy, kAXSelectedAttribute, true)
             }
             let runtime = b.makeLogicRuntime(appElement: app, attributeValueHandler: { item, key in
-                if change == .changedAtOnce, key == kAXEnabledAttribute, CFEqual(item, b.element(5931)) {
-                    b.setAttribute(b.element(5911), kAXSelectedAttribute, false)
+                if key == kAXEnabledAttribute, CFEqual(item, b.element(5931)) {
+                    if change == .changedAtOnce { b.setAttribute(b.element(5911), kAXSelectedAttribute, false) }
+                    if change == .staysDisabled { return NSNumber(value: false) }
+                    if (change == .staleMenu || change == .lostOnRefresh), b.attributeValue(item, "refreshed") == nil {
+                        b.setAttribute(item, "stale", true)
+                        return NSNumber(value: false)
+                    }
                 }
                 return nil
             }, setAttributeHandler: nil, performActionHandler: { item, _ in
-                b.setAttribute(item, "attempted", true)
+                let presses = b.attributeValue(item, "attempted") as? Int ?? 0
+                b.setAttribute(item, "attempted", presses + 1)
                 if CFEqual(item, b.element(5930)) {
                     b.setAttribute(b.element(5910), kAXSelectedAttribute, true)
                     b.setAttribute(b.element(5911), kAXSelectedAttribute, change != .subset)
@@ -1069,24 +1076,23 @@ extension AccessibilityChannel.DuplicateRegionKey {
                 }
                 return true
             })
-            let result = await AccessibilityChannel.defaultDuplicateRegions(scope: .allRegions, runtime: runtime, settle: {})
+            let result = await AccessibilityChannel.defaultDuplicateRegions(scope: .allRegions, runtime: runtime) {
+                let leaf = b.element(5931)
+                guard b.attributeValue(leaf, "stale") != nil else { return }
+                b.setAttribute(leaf, "refreshed", true)
+                if change == .lostOnRefresh { b.setAttribute(b.element(5911), kAXSelectedAttribute, false) }
+            }
             let body = try #require(JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])
             let shouldSelect = ![Change.scrollableTimeline, .scrollableTracks, .hidden, .otherFocus, .outerGroup].contains(change)
-            let shouldRepeat = change == .none || change == .emptySelection || change == .hiddenAfter
-            let didSelect = b.attributeValue(select, "attempted") != nil
-            let didRepeat = b.attributeValue(once, "attempted") != nil
+            let shouldRepeat = [Change.none, .emptySelection, .hiddenAfter, .staleMenu].contains(change)
+            let selections = b.attributeValue(select, "attempted") as? Int ?? 0
+            let repeats = b.attributeValue(once, "attempted") as? Int ?? 0
+            #expect(selections == (shouldSelect ? 1 : 0), "\(change) \(result.message)")
+            #expect(repeats == (shouldRepeat ? 1 : 0), "\(change) \(result.message)")
             let writeAttempted = try #require(body["write_attempted"] as? Bool)
             let repeatAttempted = try #require(body["repeat_attempted"] as? Bool)
-            if shouldSelect {
-                #expect(didSelect && writeAttempted, "\(change) \(result.message)")
-            } else {
-                #expect(!didSelect && !writeAttempted, "\(change) \(result.message)")
-            }
-            if shouldRepeat {
-                #expect(didRepeat && repeatAttempted, "\(change) \(result.message)")
-            } else {
-                #expect(!didRepeat && !repeatAttempted, "\(change) \(result.message)")
-            }
+            if shouldSelect { #expect(writeAttempted) } else { #expect(!writeAttempted) }
+            if shouldRepeat { #expect(repeatAttempted) } else { #expect(!repeatAttempted) }
             #expect(state(result) == (shouldRepeat && change != .hiddenAfter ? "A" : shouldSelect ? "B" : "C"), "\(change) \(result.message)")
         }
     }
