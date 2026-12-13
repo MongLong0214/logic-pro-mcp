@@ -46,9 +46,8 @@ enum MIDIKeyCommandBindingObservation: Equatable, Sendable {
 }
 
 /// Resolves one filtered Key Commands result without treating a global Y value as
-/// row identity. Logic exposes this list as flat cells rather than AX rows, so the
-/// assignment must be anchored to the exact Control Surface column and overlap the
-/// exact, unique command cell vertically. Any ambiguity fails closed.
+/// row identity. Both layouts require a unique command, column and matching
+/// vertical band. Outline cells must also belong to the same AX row.
 enum MIDIKeyCommandSurfaceResolver {
     /// Exact labels selected for the Logic UI locale by the caller. The resolver
     /// deliberately has no English fallback: an unsupported locale must refuse
@@ -63,7 +62,17 @@ enum MIDIKeyCommandSurfaceResolver {
             case searchField
             case textField
             case staticText
+            case outlineCommand(Int)
+            case outlineValue(Int)
+            case outlineHeader
             case other
+
+            var isOutline: Bool {
+                switch self {
+                case .outlineCommand, .outlineValue, .outlineHeader: return true
+                default: return false
+                }
+            }
         }
 
         let id: Int
@@ -101,8 +110,11 @@ enum MIDIKeyCommandSurfaceResolver {
             return .commandUnavailable
         }
         let commands = cells.filter { cell in
-            cell.role == .textField
-                && normalizedCommand(cell.text).map(labels.commandNames.contains) == true
+            switch cell.role {
+            case .textField, .outlineCommand:
+                return normalizedCommand(cell.text).map(labels.commandNames.contains) == true
+            default: return false
+            }
         }
         guard !commands.isEmpty else { return .commandUnavailable }
         guard commands.count == 1, let command = commands.first else {
@@ -110,7 +122,7 @@ enum MIDIKeyCommandSurfaceResolver {
         }
 
         let headers = cells.filter { cell in
-            cell.role == .staticText
+            cell.role == (command.role.isOutline ? .outlineHeader : .staticText)
                 && cell.text.map(labels.controlSurfaceColumnTitles.contains) == true
         }
         guard headers.count == 1, let header = headers.first else {
@@ -121,8 +133,15 @@ enum MIDIKeyCommandSurfaceResolver {
             return .geometryUnreadable
         }
 
+        let assignmentRole: Cell.Role
+        if case .outlineCommand(let row) = command.role {
+            guard commandFrame.maxX <= headerFrame.minX else { return .geometryUnreadable }
+            assignmentRole = .outlineValue(row)
+        } else {
+            assignmentRole = .staticText
+        }
         let assignments = cells.filter { cell in
-            guard cell.role == .staticText,
+            guard cell.role == assignmentRole,
                   cell.id != header.id,
                   let frame = validFrame(cell.frame)
             else { return false }
