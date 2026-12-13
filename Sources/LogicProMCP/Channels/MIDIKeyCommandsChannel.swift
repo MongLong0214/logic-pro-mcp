@@ -117,6 +117,20 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
         )
     }
 
+    func sendLearnValue(
+        _ bytes: [UInt8], entry: MIDIKeyCommandBindingCatalog.Entry,
+        authorized: @Sendable () async -> Bool
+    ) async throws {
+        guard MIDIKeyCommandBindingCatalog.entries.contains(entry),
+              Self.mappingTable[entry.operation] == entry.cc,
+              bytes == [0xB0 | Self.midiChannel, entry.cc, 127],
+              !stopping, !Task.isCancelled else { throw CancellationError() }
+        verifiedExecutionsInFlight += 1
+        defer { finishVerifiedExecution() }
+        guard await authorized(), !stopping, !Task.isCancelled else { throw CancellationError() }
+        try await transport.send(bytes)
+    }
+
     func stop() async {
         stopping = true
         verifiedOperations.removeAll()

@@ -28,7 +28,7 @@ enum MIDIKeyCommandSetup {
     }
 
     enum LearnResult: Equatable, Sendable {
-        case learnedAndObserved
+        case learnedAndObserved(MIDIKeyCommandLearnSession.Proof)
         case conflict(cleanupConfirmed: Bool, writeAttempted: Bool)
         case failed(stage: String, cleanupConfirmed: Bool, writeAttempted: Bool)
     }
@@ -117,7 +117,10 @@ enum MIDIKeyCommandSetup {
                 )
             }
             switch await runtime.learn(entry) {
-            case .learnedAndObserved:
+            case .learnedAndObserved(let proof):
+                guard proof.entry == entry else {
+                    return .failed(stage: "learn_wrong_entry", cleanupConfirmed: false, writeAttempted: true)
+                }
                 writeAttempted = true
                 learnedBindingPersisted = true
                 break

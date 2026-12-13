@@ -62,10 +62,15 @@ enum MIDIKeyCommandCheckSession {
         case failed(stage: String)
     }
 
-    static func inspect(
+    private enum Prepared {
+        case ready(AXUIElement, AXUIElement, String)
+        case failed(stage: String, cleanupConfirmed: Bool)
+    }
+
+    private static func prepare(
         entry: MIDIKeyCommandBindingCatalog.Entry,
         runtime: Runtime
-    ) -> Outcome {
+    ) -> Prepared {
         guard runtime.ownsGate(), !runtime.isCancelled() else {
             return .failed(stage: "ownership_lost", cleanupConfirmed: true)
         }
@@ -121,7 +126,7 @@ enum MIDIKeyCommandCheckSession {
             guard runtime.ownsGate() else { return false }
             return close(window: window, runtime: runtime)
         }
-        func fail(_ stage: String) -> Outcome {
+        func fail(_ stage: String) -> Prepared {
             .failed(stage: stage, cleanupConfirmed: cleanup())
         }
 
@@ -145,6 +150,18 @@ enum MIDIKeyCommandCheckSession {
         runtime.sleep(0.4)
         guard runtime.ownsGate(), !runtime.isCancelled() else { return fail("ownership_lost") }
 
+        return .ready(window, search, query)
+    }
+
+    static func inspect(
+        entry: MIDIKeyCommandBindingCatalog.Entry,
+        runtime: Runtime
+    ) -> Outcome {
+        let window: AXUIElement
+        switch prepare(entry: entry, runtime: runtime) {
+        case .ready(let opened, _, _): window = opened
+        case .failed(let stage, let cleanup): return .failed(stage: stage, cleanupConfirmed: cleanup)
+        }
         let labels = MIDIKeyCommandSurfaceResolver.Labels(
             commandNames: Set(AXLocalePolicy.metronomeClickKeyCommandName.labels),
             controlSurfaceColumnTitles: Set(AXLocalePolicy.keyCommandsControlSurfaceColumnTitle.labels)
@@ -157,10 +174,62 @@ enum MIDIKeyCommandCheckSession {
                 runtime: runtime.ax
             )
         )
-        guard cleanup() else {
+        guard runtime.ownsGate(), close(window: window, runtime: runtime) else {
             return .failed(stage: "close_key_commands", cleanupConfirmed: false)
         }
         return .inspected(inspection)
+    }
+
+    static func learn(
+        entry: MIDIKeyCommandBindingCatalog.Entry,
+        runtime: Runtime,
+        send: @escaping @Sendable ([UInt8]) async throws -> Void
+    ) async -> MIDIKeyCommandSetup.LearnResult {
+        guard let locale = runtime.uiLocale(),
+              MIDIKeyCommandBindingCatalog.searchQuery(for: entry, locale: locale) != nil else {
+            return .failed(stage: "command_name_unknown_for_locale", cleanupConfirmed: true, writeAttempted: false)
+        }
+        switch prepare(entry: entry, runtime: runtime) {
+        case .failed(let stage, let cleanup):
+            return .failed(stage: stage, cleanupConfirmed: cleanup, writeAttempted: false)
+        case .ready(let window, let search, let query):
+            func ownedWindow() -> AXUIElement? {
+                guard runtime.ownsGate(), !runtime.isCancelled(), runtime.logicIsFrontmost(),
+                      runtime.uiLocale() == locale,
+                      case .observed(let census) = keyCommandsWindowCensus(runtime: runtime),
+                      census.candidates.count == 1, let current = census.candidates.first,
+                      CFEqual(current, window),
+                      let front = census.allWindows.first, CFEqual(front, window),
+                      let field = searchField(in: window, runtime: runtime), CFEqual(field, search),
+                      AXHelpers.getValue(field, runtime: runtime.ax) as? String == query
+                else { return nil }
+                switch AXHelpers.getAXUIElementArrayRead(window, "AXSheets", runtime: runtime.ax) {
+                case .success(.elements(let sheets)) where sheets.isEmpty: break
+                case .success(.absent): break
+                case .failure(let error) where error.isDefinitiveAbsence: break
+                default: return nil
+                }
+                return window
+            }
+            let outcome = await MIDIKeyCommandLearnSession.run(entry: entry, runtime: .init(
+                ax: runtime.ax,
+                ownedWindow: ownedWindow,
+                locale: runtime.uiLocale,
+                permitsMutation: runtime.ownsGate,
+                send: send,
+                settle: { try? await Task.sleep(for: .milliseconds(100)) }
+            ))
+            // A dialog, changed target or lost gate forbids even a cleanup click.
+            guard ownedWindow() != nil, close(window: window, runtime: runtime) else {
+                let attempted: Bool
+                switch outcome {
+                case .learnedAndObserved: attempted = true
+                case .failed(_, _, let wrote), .conflict(_, let wrote): attempted = wrote
+                }
+                return .failed(stage: "close_key_commands", cleanupConfirmed: false, writeAttempted: attempted)
+            }
+            return outcome
+        }
     }
 
     private static func map(_ outcome: MIDIKeyCommandAXSurface.Outcome) -> MIDIKeyCommandSetup.Inspection {

@@ -127,7 +127,7 @@ Expected health after registration:
 
 ### MIDI Key Commands
 
-Logic 12.2+ does not reliably import the legacy `.plist`. The public check-only command can inspect
+Logic 12.2+ does not reliably import the legacy `.plist`. The check command can inspect
 the first fixed MIDI Key Command catalog row through Logic's Key Commands window:
 
 ```
@@ -139,7 +139,18 @@ and searches Logic's UI. Check mode never presses Learn, sends a controller mess
 configuration. A visible matching assignment remains `source_unverified`: Logic's assignment column
 does not identify which MIDI port supplied it, so the command does not mark the binding or channel
 ready. Missing, conflicting, ambiguous, provisional, and unreadable rows remain separate outcomes.
-Apply/Learn and source-aware functional verification are not part of this check-only slice.
+
+To assign only Toggle Metronome Click, first obtain permission to change Logic’s persistent MIDI configuration.
+Disconnect other MIDI controllers and check that channel 16, controller 98 is free. Keep Logic in front
+and avoid other input during Learn.
+
+```
+logic_system { "command": "setup_midi_key_commands", "params": { "consent": "true", "mode": "apply" } }
+```
+
+The server refuses an occupied row and never approves reassignment. A successful label check remains
+source-unverified and does not enable background execution. If setup stops, check the assignment and
+turn off Learn before retrying. Recording and playback are separate checks.
 
 The following mapped keycmd-only/channel-only paths therefore report `unattended_unavailable`:
 
