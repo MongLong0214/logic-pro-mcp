@@ -482,17 +482,6 @@ extension AccessibilityChannel {
                 ]
             ))
         }
-        guard let range = AXValueExtractors.extractSliderRange(slider, runtime: runtime.ax),
-              range.min.isFinite, range.max.isFinite, (range.max - range.min).isFinite, range.max > range.min else {
-            return .error(HonestContract.encodeStateC(
-                error: .readbackUnavailable,
-                hint: "\(label) slider for \(physical == nil ? "track" : "Mixer strip") \(position) exposes no AX range",
-                extras: [
-                    "operation": operation, positionKey: position, "requested": value,
-                    "target_identity": targetIdentity, "verify_source": "ax_slider",
-                ]
-            ))
-        }
 
         func controlIsCurrent() -> Bool {
             guard let physical else { return true }
@@ -507,7 +496,7 @@ extension AccessibilityChannel {
 
         // #973: retried like `readSlider` below (#685). This read decides State A versus State B
         // too, and one dropped read here reported an exact landing as `readback_unavailable`.
-        func readContract() -> Double? {
+        func readContract(range: AXValueExtractors.SliderRange) -> Double? {
             guard controlIsCurrent() else { return nil }
             var wait: UInt32 = 25_000
             for _ in 0..<4 {
@@ -524,7 +513,6 @@ extension AccessibilityChannel {
             }
             return nil
         }
-        let observedBefore = readContract()
 
         /// The public value of ONE raw reading under the range read in the same sample, by the same
         /// conversion `readContract` applies to a fresh read. The final verdict takes its raw and
@@ -627,6 +615,30 @@ extension AccessibilityChannel {
             return a.min == b.min && a.max == b.max
         }
 
+        // Derive the header fader's target, first direction and before value from
+        // one sample. Separate AX reads can straddle a scale change and send the
+        // first nudge away from the target. Never fill a partial batch with them.
+        let batchOpening = headerVolume && runtime.ax.attributeValuesResult != nil
+        let opening = batchOpening ? observeSlider() : nil
+        let startingRange = batchOpening ? opening?.range
+            : AXValueExtractors.extractSliderRange(slider, runtime: runtime.ax)
+        guard let range = startingRange, usable(range),
+              opening.map({ (range.min...range.max).contains($0.raw) }) ?? true else {
+            var details: [String: Any] = [
+                "operation": operation, positionKey: position, "requested": value,
+                "target_identity": targetIdentity, "verify_source": "ax_slider",
+            ]
+            if batchOpening { details["write_attempted"] = false }
+            return .error(HonestContract.encodeStateC(
+                error: .readbackUnavailable,
+                hint: batchOpening ? "Cannot read a consistent volume and range for track \(position)"
+                    : "\(label) slider for \(physical == nil ? "track" : "Mixer strip") \(position) exposes no AX range",
+                extras: details
+            ))
+        }
+        let observedBefore = opening.map { AXValueExtractors.logicMixerFaderValue(raw: $0.raw, range: range) }
+            ?? readContract(range: range)
+
         // Desired raw AX value for the requested contract value.
         let targetRaw: Double
         switch target {
@@ -717,7 +729,7 @@ extension AccessibilityChannel {
         }
 
         var finishWithFineSteps = rawUnitRange
-        let startRaw = readSlider()
+        let startRaw = opening?.raw ?? readSlider()
         var current = startRaw
         var steps = 0
         var stagnant = 0

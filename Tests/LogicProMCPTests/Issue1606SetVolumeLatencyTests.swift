@@ -129,6 +129,87 @@ struct Issue1606SetVolumeLatencyTests {
         let verified = (body["verified"] as? Bool) ?? false
         #expect(!verified)
     }
+
+    @Test("header volume uses one scale for the starting position, direction and receipt",
+          arguments: [88.0, 108.0], [0, 1, 4])
+    func headerVolumeStartsFromOneObservation(start: Double, incompleteReads: Int) throws {
+        let b = FakeAXRuntimeBuilder()
+        let app = b.element(1_606_300), window = b.element(1_606_301), rail = b.element(1_606_310)
+        let header = b.element(1_606_320), slider = b.element(1_606_321)
+        b.setRole(window, kAXWindowRole as String)
+        b.setAttribute(app, kAXMainWindowAttribute as String, window)
+        b.setRole(rail, kAXListRole as String)
+        b.setAttribute(rail, kAXIdentifierAttribute as String, "Track Headers")
+        b.setRole(header, kAXLayoutItemRole as String)
+        b.setRole(slider, kAXSliderRole as String)
+        b.setAttribute(slider, kAXDescriptionAttribute as String, "Volume")
+        b.setChildren(window, [rail]); b.setChildren(rail, [header]); b.setChildren(header, [slider])
+        let base = b.makeAXRuntime(appElement: app)
+        // At 0.5 the live target is 98. A lagging scalar maximum puts the target
+        // on the other side of the fader in both directions.
+        final class Fader: @unchecked Sendable {
+            var raw: Double
+            var moves: [String] = []
+            var batches = 0
+            var separateOpeningReads: [String] = []
+            init(_ raw: Double) { self.raw = raw }
+        }
+        let fader = Fader(start)
+        let ax = AXHelpers.Runtime(axApp: base.axApp, attributeValue: { element, name in
+            guard CFEqual(element, slider), MixerRangeTestSupport.sliderAttributes.contains(name) else {
+                return base.attributeValue(element, name)
+            }
+            if fader.moves.isEmpty { fader.separateOpeningReads.append(name) }
+            if name == kAXValueAttribute as String { return NSNumber(value: fader.raw) }
+            if name == kAXMinValueAttribute as String { return NSNumber(value: 0) }
+            return NSNumber(value: start < 98 ? 200 : 266)
+        }, setAttributeValue: { _, _, _ in
+            fader.moves.append("set")
+            return false
+        }, children: base.children, performAction: { element, action in
+            guard CFEqual(element, slider) else { return false }
+            fader.moves.append(action)
+            fader.raw += action == kAXIncrementAction as String ? 10 : -10
+            return true
+        }, childCount: base.childCount, childrenResult: base.childrenResult,
+           attributeValueResult: base.attributeValueResult, attributeValuesResult: { element, names in
+            if CFEqual(element, slider), names == MixerRangeTestSupport.sliderAttributes {
+                fader.batches += 1
+                return MixerRangeTestSupport.batchResult(fader.batches <= incompleteReads
+                    ? .missingMaximum(raw: fader.raw, min: 0)
+                    : .snapshot(raw: fader.raw, min: 0, max: 233))
+            }
+            return .success(names.map { name -> AnyObject in
+                if name == kAXChildrenAttribute as String { return base.children(element) as CFArray }
+                if let value = base.attributeValue(element, name) { return value }
+                var error = AXError.noValue
+                return AXValueCreate(.axError, &error)!
+            })
+        })
+        let result = AccessibilityChannel.defaultSetMixerValue(
+            params: ["index": "0", "value": "0.5"], target: .volume,
+            runtime: .init(logicProPID: { 1 }, ax: ax), sleep: { _ in })
+        let body = try #require(try JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])
+        try #require(body["error"] as? String != "element_not_found", "\(body)")
+        // The selector may still read each bound once to identify the control.
+        #expect(!fader.separateOpeningReads.contains(kAXValueAttribute as String))
+        #expect(fader.separateOpeningReads.count <= 2)
+        if incompleteReads == 4 {
+            #expect(fader.moves.isEmpty)
+            #expect(body["state"] as? String == "C")
+            #expect(body["write_attempted"] as? Bool == false)
+            return
+        }
+        let direction = start < 98 ? kAXIncrementAction as String : kAXDecrementAction as String
+        #expect(fader.moves == [direction])
+        #expect(fader.batches == incompleteReads + 3, "opening plus two independent final samples")
+        #expect(fader.raw == 98)
+        #expect(body["state"] as? String == "A")
+        let before = AXValueExtractors.logicMixerFaderValue(raw: start, range: .init(min: 0, max: 233))
+        let reported = try #require(body["observed_before"] as? Double)
+        #expect(abs(reported - before) < 1e-9)
+    }
+
     /// Runs one `set_volume` to 0.5 on a header fader that already sits on the target. The slider
     /// answers `reading(n, target)` to its n-th value read (1-based): reads 1 to 3 belong to the
     /// opening reads (before value, start position, fine-phase guard) and the later ones are the
