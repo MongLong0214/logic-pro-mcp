@@ -631,6 +631,12 @@ for gap in engine.GAPS:
     case(f"one {gap} cell holds coverage even with an empty holds section",
          result == "HOLD" and facts["cells"][gap] == 1 and facts["pushed"], facts)
 
+with tempfile.TemporaryDirectory() as fresh:
+    engine.locale_holds.record(fresh, "ko-KR", {"changed": {"label": "A"}})
+    engine.locale_holds.record(fresh, "ja-JP", {})
+    case("a new locale directory preserves the first decision across a second write",
+         engine.locale_holds.load(fresh)["holds"] == {"ko-KR": {"changed": {"label": "A"}}, "ja-JP": {}})
+
 root, log, plan = fixture()
 ledger_path = root / "docs/locale/holds.json"
 ledger_path.write_text("{", encoding="utf-8")

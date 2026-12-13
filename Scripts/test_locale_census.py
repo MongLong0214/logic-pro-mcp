@@ -294,6 +294,22 @@ def same_day_readings():
 
     newest = lambda: ev.latest_menu(root, "ko-KR", DECLARED, records_mod.complete_capture)
     case("navigation can read a complete filing", newest()["census"] == [first, second, window])
+
+    # Keep the filed records and their evidence identical. Only the requested build advances.
+    def menu_strings(release):
+        return records_mod.saved_strings(root, "ko-KR", release, "navigation-free", selected={"arrange.menus"})
+
+    case("the matching build can replay the menu strings", menu_strings(DECLARED) == {"arrange.menus": {"first"}})
+    upgraded = dict(DECLARED, build="65433")
+    try:
+        menu_strings(upgraded)
+        refused = False
+    except ValueError as exc:
+        refused = "different release" in str(exc)
+    case("saved strings refuse a consistent capture from the previous build", refused)
+    case("navigation excludes a consistent capture from the previous build",
+         ev.latest_menu(root, "ko-KR", upgraded, records_mod.complete_capture) is None)
+
     orphan = bound.with_name(bound.name.replace(day, f"{day}.000001"))
     orphan.write_bytes(raw)
     ledger = labels_path.read_bytes()

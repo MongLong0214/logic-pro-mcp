@@ -103,11 +103,22 @@ def record(repo, locale, sections, declared_roles=None, narrowed_roles=None):
     for kind in sections:
         if kind not in KINDS:
             raise ValueError(f"unknown hold kind {kind!r}; known: {KINDS}")
+    # Only the creator of a new directory may initialize a ledger. If a ledger
+    # disappears from an existing directory, never replace other locales with an empty set.
+    folder = os.path.dirname(path(repo))
+    try:
+        os.makedirs(folder)
+        created = True
+    except FileExistsError:
+        created = False
     # The directory stays the same when a writer atomically replaces holds.json.
-    directory = os.open(os.path.dirname(path(repo)), os.O_RDONLY | os.O_DIRECTORY)
+    directory = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
     try:
         fcntl.flock(directory, fcntl.LOCK_EX)
-        doc = load(repo)
+        if created and not os.path.lexists(path(repo)):
+            doc = {"schema": 1, "holds": {}, "roles": {}}
+        else:
+            doc = load(repo)
         _merge(doc, locale, sections, declared_roles, narrowed_roles)
         save(repo, doc)
         return doc
