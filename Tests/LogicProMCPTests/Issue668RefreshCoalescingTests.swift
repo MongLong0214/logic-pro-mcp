@@ -125,6 +125,52 @@ struct Issue668RefreshCoalescingTests {
                 "the explicit request did not receive exactly one fresh complete cycle")
     }
 
+    @Test("a foreground volume write interrupts only the background Mixer scan")
+    func foregroundVolumeWritePreemptsBackgroundMixerScan() async {
+        let gate = LogicMutationGate(), cache = StateCache()
+        let calls = Counter(), focusDuringWrite = Counter(), sleeping = Flag()
+        let channel = Self.channel(mixerStates: { stop in
+            guard calls.next() == 1 else {
+                #expect(gate.isHeldByEntitledHolder())
+                #expect(!stop())
+                return ([], false)
+            }
+            #expect(!stop())
+            guard let claim = gate.tryAcquire(operation: "mixer.set_volume") else {
+                Issue.record("the Mixer scan started with a write in flight")
+                return (nil, true)
+            }
+            let yielded = stop()
+            gate.release(claim)
+            #expect(yielded, "a write arrived after the background cycle began")
+            #expect(stop(), "the interrupted scan resumed after the write finished")
+            return (yielded ? nil : [], yielded)
+        })
+        var runtime = StatePoller.Runtime(hasVisibleWindow: { true }, sleep: { _ in
+            sleeping.set()
+            try await Task.sleep(for: .seconds(3600))
+        }, keyboardFocus: {
+            if gate.isHeldByEntitledHolder() { focusDuringWrite.bump() }
+            return .notTextEditing
+        })
+        runtime.mutationInFlight = { gate.isHeldByEntitledHolder() }
+        let poller = StatePoller(axChannel: channel, cache: cache, runtime: runtime)
+        let before = await cache.currentVersion(for: .mixer)
+        await poller.start()
+        #expect(await Self.waitUntil { sleeping.isSet() })
+        #expect(calls.value() == 1)
+        #expect(focusDuringWrite.value() == 0)
+        #expect(await cache.currentVersion(for: .mixer) == before)
+
+        if let claim = gate.tryAcquire(operation: "mixer.set_volume") {
+            #expect(await poller.refreshNow())
+            gate.release(claim)
+        }
+        await poller.stop()
+        #expect(calls.value() == 2)
+        #expect(await cache.currentVersion(for: .mixer) != before)
+    }
+
     private static func makePoller(
         cache: StateCache, cycles: Counter, loopSleeping: Flag? = nil,
         postPoll: @escaping @Sendable ([ResourceCacheKey]) async -> Void = { _ in }
