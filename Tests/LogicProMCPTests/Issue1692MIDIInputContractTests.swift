@@ -978,7 +978,7 @@ extension AccessibilityChannel.DuplicateRegionKey {
     }
 
     private enum Change: CaseIterable, Sendable {
-        case none, emptySelection, outerGroup, scrollableTimeline, scrollableTracks, hidden, otherFocus
+        case none, emptySelection, outerGroup, scrollableTimeline, scrollableTracks, hidden, collapsedStack, otherFocus
         case selectError, subset, changedAtOnce, hiddenAfter, staleMenu, staysDisabled, lostOnRefresh
     }
 
@@ -1008,6 +1008,11 @@ extension AccessibilityChannel.DuplicateRegionKey {
                 b.setAttribute(bar, kAXOrientationAttribute, axis)
                 b.setAttribute(bar, kAXValueAttribute, 0)
                 b.setAttribute(bar, kAXEnabledAttribute, enabled)
+            }
+            if change == .collapsedStack {
+                let disclosure = node(5939, kAXDisclosureTriangleRole)
+                b.setAttribute(disclosure, kAXValueAttribute, 0)
+                b.setChildren(b.element(5903), [disclosure])
             }
             let headerArea = node(5922, kAXScrollAreaRole, children: [rail])
             let corner = node(5929, kAXGroupRole)
@@ -1083,7 +1088,7 @@ extension AccessibilityChannel.DuplicateRegionKey {
                 if change == .lostOnRefresh { b.setAttribute(b.element(5911), kAXSelectedAttribute, false) }
             }
             let body = try #require(JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])
-            let shouldSelect = ![Change.scrollableTimeline, .scrollableTracks, .hidden, .otherFocus, .outerGroup].contains(change)
+            let shouldSelect = ![Change.scrollableTimeline, .scrollableTracks, .hidden, .collapsedStack, .otherFocus, .outerGroup].contains(change)
             let shouldRepeat = [Change.none, .emptySelection, .hiddenAfter, .staleMenu].contains(change)
             let selections = b.attributeValue(select, "attempted") as? Int ?? 0
             let repeats = b.attributeValue(once, "attempted") as? Int ?? 0
