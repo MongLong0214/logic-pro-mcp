@@ -42,7 +42,7 @@ def summary(run):
     return [
         {"what": "Chord and single note", "result": "1 and 128 notes per chord, zero-duration note, exact on/off order"},
         *holds,
-        {"what": "Pitch bend", "result": "6 endpoint and center sends matched, 3 invalid requests refused with no packets"},
+        {"what": "MIDI pitch-bend message 0xE0", "result": "6 endpoint and center sends matched, 3 invalid requests refused with no packets"},
         {"what": "Cancelled chord", "result": f"3 note-ons and 3 matching note-offs within {released:.3f} ms"},
     ]
 

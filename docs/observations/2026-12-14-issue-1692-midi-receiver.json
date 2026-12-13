@@ -49,7 +49,7 @@
       "result": "2085.592 ms between on and off"
     },
     {
-      "what": "Pitch bend",
+      "what": "MIDI pitch-bend message 0xE0",
       "result": "6 endpoint and center sends matched, 3 invalid requests refused with no packets"
     },
     {
