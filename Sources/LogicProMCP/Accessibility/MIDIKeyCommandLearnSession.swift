@@ -62,19 +62,18 @@ enum MIDIKeyCommandLearnSession {
             cursor += 1
             let element = node.element
             guard let role = AXHelpers.getRole(element, runtime: ax) else { return nil }
-            switch role {
-            case kAXSheetRole as String: return nil
-            case kAXOutlineRole as String:
+            if role == (kAXSheetRole as String) { return nil }
+            if role == (kAXOutlineRole as String) {
                 node.outline = element
                 node.row = nil
-            case kAXRowRole as String: node.row = element
-            case kAXCheckBoxRole as String:
+            } else if role == (kAXRowRole as String) {
+                node.row = element
+            } else if role == (kAXCheckBoxRole as String) {
                 guard let title = AXHelpers.getTitle(element, runtime: ax) else { return nil }
                 if AXLocalePolicy.learnNewAssignmentControl.labels.contains(title) {
                     guard button == nil else { return nil }
                     button = element
                 }
-            default: break
             }
             if CFEqual(element, command) {
                 guard name == nil else { return nil }
