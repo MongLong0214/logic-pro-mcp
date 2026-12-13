@@ -315,8 +315,8 @@ actor MCUChannel: Channel {
         requireFreshAfter: Date? = nil
     ) async -> Double? {
         let pollIntervalNs: UInt64 = 25_000_000
-        let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1000.0)
-        while Date() < deadline {
+        var settle = SettleBudget(timeoutMs: timeoutMs, intervalMs: 25)
+        while true {
             // v3.4.5-rc5: read volume + timestamp
             // in a single actor turn. Two separate awaits left a TOCTOU
             // window where a concurrent `updateFader` could pair an old
@@ -333,6 +333,7 @@ actor MCUChannel: Channel {
                     return observed
                 }
             }
+            guard settle.another() else { break }
             try? await Task.sleep(nanoseconds: pollIntervalNs)
         }
         // Deadline hit. Re-snapshot atomically before deciding.
@@ -372,8 +373,8 @@ actor MCUChannel: Channel {
         requireFreshAfter: Date? = nil
     ) async -> Double? {
         let pollIntervalNs: UInt64 = 25_000_000
-        let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1000.0)
-        while Date() < deadline {
+        var settle = SettleBudget(timeoutMs: timeoutMs, intervalMs: 25)
+        while true {
             // v3.4.5-rc5: atomic (pan, updatedAt)
             // snapshot — same TOCTOU rationale as pollFaderEcho.
             let snapshot = await cache.getPanEchoSnapshot(strip: strip)
@@ -386,6 +387,7 @@ actor MCUChannel: Channel {
                     return observed
                 }
             }
+            guard settle.another() else { break }
             try? await Task.sleep(nanoseconds: pollIntervalNs)
         }
         // Deadline hit: re-snapshot atomically before deciding.

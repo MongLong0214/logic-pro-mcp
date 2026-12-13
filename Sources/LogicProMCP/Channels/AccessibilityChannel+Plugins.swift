@@ -380,7 +380,7 @@ extension AccessibilityChannel {
             let rollbackPosted = rollback()
             var restored = false
             var snapshotAfterRollback: [InsertSlotSnapshot]?
-            let deadline = Date().addingTimeInterval(Double(readbackTimeoutMs) / 1000.0)
+            var settle = SettleBudget(timeoutMs: readbackTimeoutMs, intervalMs: 100)
             repeat {
                 snapshotAfterRollback = pluginSlotSnapshot(track: track, runtime: runtime)
                 if let snapshotAfterRollback, chainRestored(before: baseline, after: snapshotAfterRollback) {
@@ -388,7 +388,7 @@ extension AccessibilityChannel {
                     break
                 }
                 try? await Task.sleep(for: .milliseconds(100))
-            } while Date() < deadline
+            } while settle.another()
             extras["rollback_action_posted"] = rollbackPosted
             extras["rollback_observed_plugin_name"] = snapshotAfterRollback.flatMap {
                 slotIndex < $0.count ? $0[slotIndex].name : nil
@@ -513,8 +513,8 @@ extension AccessibilityChannel {
         runtime: AXLogicProElements.Runtime,
         timeoutMs: Int
     ) async -> String? {
-        let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1000.0)
-        while Date() < deadline {
+        var settle = SettleBudget(timeoutMs: timeoutMs, intervalMs: 100)
+        repeat {
             if let mixer = AXLogicProElements.getMixerArea(runtime: runtime) {
                 if let strips = AXLogicProElements.mixerChannelStrips(in: mixer, runtime: runtime.ax),
                    track < strips.count,
@@ -526,7 +526,7 @@ extension AccessibilityChannel {
                 }
             }
             try? await Task.sleep(for: .milliseconds(100))
-        }
+        } while settle.another()
         return nil
     }
 

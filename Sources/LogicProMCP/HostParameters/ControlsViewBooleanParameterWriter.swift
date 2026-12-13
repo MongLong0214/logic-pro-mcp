@@ -482,7 +482,7 @@ enum ControlsViewBooleanParameterWriter {
         // structural transition seen before any selection is not ours to wait
         // out (only an owned, post-selection transition is re-observed); both
         // refuse at once, and a view is never guessed.
-        let entryDeadline = Date().addingTimeInterval(max(0, confirmationTimeout))
+        var entrySettle = SettleBudget(seconds: max(0, confirmationTimeout), intervalSeconds: viewConfirmationPollInterval)
         var entryStructureSettling = false
         var entryObservation = observedView(
             in: window,
@@ -492,12 +492,11 @@ enum ControlsViewBooleanParameterWriter {
             runtime: runtime
         )
         while case .success(.none) = entryObservation, entryStructureSettling {
-            let remaining = entryDeadline.timeIntervalSinceNow
-            guard remaining > 0 else { break }
+            guard entrySettle.another() else { break }
             guard allowingChanges() else {
                 return .refused(.contextOwnershipEnded, restoration: nil)
             }
-            Thread.sleep(forTimeInterval: min(viewConfirmationPollInterval, remaining))
+            Thread.sleep(forTimeInterval: viewConfirmationPollInterval)
             entryStructureSettling = false
             entryObservation = observedView(
                 in: window,
@@ -1041,7 +1040,7 @@ enum ControlsViewBooleanParameterWriter {
         timeout: TimeInterval,
         runtime: AXHelpers.Runtime
     ) -> ScopedViewMenuWaitResult {
-        let deadline = Date().addingTimeInterval(max(0, timeout))
+        var settle = SettleBudget(seconds: max(0, timeout), intervalSeconds: viewMenuAppearancePollInterval)
         repeat {
             switch scopedViewMenus(under: switcher, runtime: runtime) {
             case let .success(menus) where !menus.isEmpty:
@@ -1051,10 +1050,8 @@ enum ControlsViewBooleanParameterWriter {
             case let .failure(error):
                 return .readFailed(error)
             }
-            let remaining = deadline.timeIntervalSinceNow
-            guard remaining > 0 else { break }
-            Thread.sleep(forTimeInterval: min(viewMenuAppearancePollInterval, remaining))
-        } while Date() < deadline
+            Thread.sleep(forTimeInterval: viewMenuAppearancePollInterval)
+        } while settle.another()
         return .deadlineExpired
     }
 
@@ -1129,7 +1126,7 @@ enum ControlsViewBooleanParameterWriter {
         runtime: AXHelpers.Runtime
     ) -> ViewWaitResult {
         let started = Date()
-        let deadline = started.addingTimeInterval(max(0, timeout))
+        var settle = SettleBudget(seconds: max(0, timeout), intervalSeconds: viewConfirmationPollInterval)
         repeat {
             var observedWindow: AXUIElement?
             switch observedView(
@@ -1151,10 +1148,8 @@ enum ControlsViewBooleanParameterWriter {
             case .success:
                 break
             }
-            let remaining = deadline.timeIntervalSinceNow
-            guard remaining > 0 else { break }
-            Thread.sleep(forTimeInterval: min(viewConfirmationPollInterval, remaining))
-        } while Date() < deadline
+            Thread.sleep(forTimeInterval: viewConfirmationPollInterval)
+        } while settle.another()
         // Read a fresh structural snapshot *after* the deadline, rather than
         // reporting the previous poll as though it were an end-of-wait fact.
         let deadlineWindow = refreshedWindow(window, windowRefresher: windowRefresher)

@@ -233,13 +233,13 @@ extension AccessibilityChannel {
         let pressSucceeded: Bool
         if case .success = press { pressSucceeded = true } else { pressSucceeded = false }
         extras["popup_press_succeeded"] = pressSucceeded
-        let deadline = Date().addingTimeInterval(Double(timing.popupOpenTimeoutMs) / 1_000)
+        var settle = SettleBudget(timeoutMs: timing.popupOpenTimeoutMs, intervalMs: timing.pollIntervalMs)
         var menus: [AXUIElement]?
         repeat {
             menus = checkedOutputPopupMenus(in: owner.mixer, runtime: runtime.ax)
             if menus == nil || !(menus?.isEmpty ?? true) || !ownerStillCurrent() { break }
             if timing.pollIntervalMs > 0 { try? await Task.sleep(for: .milliseconds(timing.pollIntervalMs)) }
-        } while !Task.isCancelled && Date() < deadline
+        } while !Task.isCancelled && settle.another()
         guard let menus, menus.count == 1, let root = menus.first else {
             extras["popup_menu_state"] = menus?.isEmpty == true ? "not_observed" : "unknown"
             return refusal(.readbackUnavailable, "The original input did not expose one owned popup; no destination was pressed.")
