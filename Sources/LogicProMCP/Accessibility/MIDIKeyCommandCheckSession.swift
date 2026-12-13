@@ -150,8 +150,10 @@ enum MIDIKeyCommandCheckSession {
             guard held(), let typed: String = AXHelpers.getAttribute(search, kAXValueAttribute, runtime: runtime.ax),
                   typed == query else { return fail("search_readback") }
 
+            // The Bounce dialog row includes an ellipsis omitted from the search resource.
+            let names: Set<String> = entry.operation == "edit.bounce_in_place" ? [query, query + "…"] : [query]
             let labels = MIDIKeyCommandSurfaceResolver.Labels(
-                commandNames: [query],
+                commandNames: names,
                 controlSurfaceColumnTitles: Set(AXLocalePolicy.keyCommandsControlSurfaceColumnTitle.labels)
             )
             readings.append(map(MIDIKeyCommandAXSurface.read(

@@ -36,6 +36,7 @@ import Testing
         refreshesBaselineWindowWrapperAfterPost: Bool = false,
         closeLeavesWindowWithDifferentTitle: Bool = false,
         echoQuery: Bool = false,
+        rowSuffix: String = "",
         ignoreSecondClear: Bool = false,
         replaceAfterFirstReading: Bool = false,
         replaceDuringSecondClear: Bool = false,
@@ -172,7 +173,7 @@ import Testing
             },
             typeText: { text in
                 probe.typed.append(text)
-                if echoQuery { builder.setAttribute(command, kAXValueAttribute as String, text) }
+                if echoQuery { builder.setAttribute(command, kAXValueAttribute as String, text + rowSuffix) }
                 builder.setAttribute(search, kAXValueAttribute as String, text)
                 builder.setChildren(window, [search, header, command, assignment])
                 if loseOwnershipAfterTyping { probe.ownsGate = false }
@@ -201,6 +202,16 @@ import Testing
         #expect(fixture.probe.typed == ["Toggle Metronome Click"])
         #expect(fixture.probe.searchWrites == (beforeClear ? 2 : 3))
         #expect(fixture.probe.closePresses == 0)
+    }
+
+    @Test func onlyBounceAcceptsTheDialogEllipsisOnTheExactLocalizedRow() {
+        let fixture = fixture(uiLocale: "ko-KR", echoQuery: true, rowSuffix: "…")
+        let entries = MIDIKeyCommandBindingCatalog.checkEntries
+        let outcome = MIDIKeyCommandCheckSession.inspect(entries: entries, runtime: fixture.runtime)
+        #expect(outcome == .inspected(entries.map {
+            $0.operation == "edit.bounce_in_place" ? .conflicting : .unknownCommand
+        }))
+        #expect(fixture.probe.typed.count == entries.count)
     }
 
     @Test func catalogUsesOneOwnedWindowAndClassifiesEachRowAgainstItsOwnCC() {
