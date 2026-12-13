@@ -138,6 +138,7 @@ jobs:
             Scripts/test_locale_version_axis.py
             Scripts/test_policy_literals_against_canon.py
             Scripts/test_observation_records.py
+            Scripts/observations/test_rename_limits.py
             Scripts/test_observation_ratchets.py
             Scripts/test_build_mcpb.py
             Scripts/test_release_verify_candidate.py

@@ -1,0 +1,136 @@
+{
+  "schema": 3,
+  "id": "2026-12-14-issue-1692-track-name-limits",
+  "date": "2026-12-14",
+  "subject": "Native track name length in ten interface languages",
+  "question": "Which names survive a direct AX edit and live track readback?",
+  "verdict": "works",
+  "issues": [
+    1692
+  ],
+  "surface": "arrange.track_headers",
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "ko-KR",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "reverify": {
+    "kind": "harness",
+    "command": "python3 Scripts/observations/rename_limits.py <binary> out.json <absolute-project-path> <locale>",
+    "expected": "For each locale, open a disposable QualFixtureR11 copy named Rename-<locale>.logicx. Select one track. Compare each observed prefix to the evidence and verify restoration.",
+    "cost": "One copy per language. Discard without saving."
+  },
+  "depends": [
+    "Scripts/observations/rename_limits.py:measure"
+  ],
+  "evidence": [
+    "evidence/2026-12-14-issue-1692-track-name-limits.json"
+  ],
+  "method": "The host block identifies the Korean run. Each capture includes its own host, time, window title and Edit menu. The probe set AXValue on the selected track's native rename editor, then refreshed the live track list after the editor closed. The server provided reads only.",
+  "observations": [
+    {
+      "what": "Native rename readback",
+      "accepted": [
+        "latin255 (255 characters, 255 UTF-8 bytes)",
+        "latin256 (256 characters, 256 UTF-8 bytes)",
+        "latin510 (510 characters, 510 UTF-8 bytes)",
+        "latin511 (511 characters, 511 UTF-8 bytes)",
+        "hangul170 (170 characters, 510 UTF-8 bytes)",
+        "han170 (170 characters, 510 UTF-8 bytes)",
+        "mixed510 (238 characters, 510 UTF-8 bytes)",
+        "mixed511 (239 characters, 511 UTF-8 bytes)"
+      ],
+      "truncated": [
+        "latin512 (512 characters, 512 UTF-8 bytes) → readback (511 characters, 511 UTF-8 bytes)",
+        "latin1024 (1024 characters, 1024 UTF-8 bytes) → readback (511 characters, 511 UTF-8 bytes)",
+        "hangul171 (171 characters, 513 UTF-8 bytes) → readback (170 characters, 510 UTF-8 bytes)",
+        "hangul255 (255 characters, 765 UTF-8 bytes) → readback (170 characters, 510 UTF-8 bytes)",
+        "han171 (171 characters, 513 UTF-8 bytes) → readback (170 characters, 510 UTF-8 bytes)",
+        "han255 (255 characters, 765 UTF-8 bytes) → readback (170 characters, 510 UTF-8 bytes)",
+        "mixed512 (240 characters, 512 UTF-8 bytes) → readback (239 characters, 511 UTF-8 bytes)",
+        "mixed255 (255 characters, 547 UTF-8 bytes) → readback (238 characters, 510 UTF-8 bytes)"
+      ]
+    },
+    {
+      "locale": "en-US",
+      "track_number": 3,
+      "verified_renames": 8,
+      "truncated_renames": 8,
+      "original_restored": true
+    },
+    {
+      "locale": "ko-KR",
+      "track_number": 3,
+      "verified_renames": 8,
+      "truncated_renames": 8,
+      "original_restored": true
+    },
+    {
+      "locale": "ja-JP",
+      "track_number": 3,
+      "verified_renames": 8,
+      "truncated_renames": 8,
+      "original_restored": true
+    },
+    {
+      "locale": "de-DE",
+      "track_number": 3,
+      "verified_renames": 8,
+      "truncated_renames": 8,
+      "original_restored": true
+    },
+    {
+      "locale": "es-ES",
+      "track_number": 3,
+      "verified_renames": 8,
+      "truncated_renames": 8,
+      "original_restored": true
+    },
+    {
+      "locale": "fr-FR",
+      "track_number": 3,
+      "verified_renames": 8,
+      "truncated_renames": 8,
+      "original_restored": true
+    },
+    {
+      "locale": "it-IT",
+      "track_number": 3,
+      "verified_renames": 8,
+      "truncated_renames": 8,
+      "original_restored": true
+    },
+    {
+      "locale": "pt-BR",
+      "track_number": 3,
+      "verified_renames": 8,
+      "truncated_renames": 8,
+      "original_restored": true
+    },
+    {
+      "locale": "zh-CN",
+      "track_number": 3,
+      "verified_renames": 8,
+      "truncated_renames": 8,
+      "original_restored": true
+    },
+    {
+      "locale": "zh-TW",
+      "track_number": 3,
+      "verified_renames": 8,
+      "truncated_renames": 8,
+      "original_restored": true
+    }
+  ],
+  "conclusion": "All tested languages preserved up to 511 UTF-8 bytes. Longer names returned the longest whole-character prefix within that byte budget. For example, 171 Han characters take 513 bytes and read back as 170 characters occupying 510 bytes.",
+  "limits": [
+    "One host and project layout. The readback precedes saving or reopening.",
+    "The direct edit bypassed server validation. This does not change the public API."
+  ],
+  "supersedes": null,
+  "canon_not_applicable": {
+    "reason": "Measures name storage without introducing interface vocabulary."
+  }
+}
