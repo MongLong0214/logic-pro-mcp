@@ -547,25 +547,30 @@ extension AXLogicProElements {
         }
     }
 
+    /// A selection change must still be safe on the actual rail and header about to be written.
+    typealias SelectionWriteGuard = (_ rail: AXUIElement, _ header: AXUIElement) -> Bool
+
     static func selectTrackOutcome(
         at index: Int,
         runtime: Runtime = .production,
         heldHeader: AXUIElement? = nil,
         permittingWrite: (() -> Bool)? = nil,
-        willWrite: (() -> Void)? = nil
+        willWrite: (() -> Void)? = nil,
+        validateSelection: SelectionWriteGuard? = nil
     ) -> TrackSelectionOutcome {
         guard let header = findTrackHeader(at: index, runtime: runtime),
               heldHeader.map({ CFEqual($0, header) }) ?? true else { return .failed }
-        func permitted() -> Bool {
-            guard permittingWrite?() ?? true else { return false }
-            guard let heldHeader else { return true }
-            // A permission that decides a write reads the rail as discovery finds it now.
-            guard TrackRailSession.fresh({ findTrackHeader(at: index, runtime: runtime) })
-                .map({ CFEqual($0, heldHeader) }) ?? false else {
-                return false
+        func permitted(on rail: AXUIElement? = nil) -> Bool {
+            if let heldHeader {
+                guard permittingWrite?() ?? true,
+                      TrackRailSession.fresh({ findTrackHeader(at: index, runtime: runtime) })
+                        .map({ CFEqual($0, heldHeader) }) ?? false else { return false }
             }
-            // The last AX lookup can revoke custody; permission must follow it.
-            return permittingWrite?() ?? true
+            guard permittingWrite?() ?? true else { return false }
+            guard let validateSelection else { return true }
+            guard let current = rail ?? TrackRailSession.fresh({ getTrackHeaders(runtime: runtime) })
+            else { return false }
+            return validateSelection(current, header)
         }
 
         // Step 1 (v3.0.9 primary path) — AXSelectedChildren on parent group.
@@ -589,7 +594,7 @@ extension AXLogicProElements {
                     return permitted() ? .selected : .failed
                 }
                 switch selectViaMixerStrip(header: header, index: index, runtime: runtime,
-                                           permitted: permitted, willWrite: willWrite) {
+                                           permitted: { permitted() }, willWrite: willWrite) {
                 case .selected: return .selected
                 case .custodyLost: return .failed
                 case .unsettled:
@@ -607,11 +612,11 @@ extension AXLogicProElements {
                 }
             }
             let arr = [header] as CFArray
-            guard permitted() else { return .failed }
             // The rail the write goes to is the one discovery finds now, and it holds the retained
             // header: a write to a rail that was retired in the meantime would land nowhere.
             guard let railNow = TrackRailSession.fresh({ getTrackHeaders(runtime: runtime) }),
-                  isElement(header, within: railNow, runtime: runtime) else { return .failed }
+                  isElement(header, within: railNow, runtime: runtime),
+                  permitted(on: railNow) else { return .failed }
             willWrite?()
             if AXHelpers.setAttribute(railNow, kAXSelectedChildrenAttribute, arr, runtime: runtime.ax) {
                 // Measured on Logic 13.0 (7801): this setter returns success and the selection does
@@ -630,7 +635,7 @@ extension AXLogicProElements {
                 // The rail write was acknowledged without effect. The main Mixer's own
                 // AXSelectedChildren is the one setter measured to move the selection.
                 switch selectViaMixerStrip(header: header, index: index, runtime: runtime,
-                                           permitted: permitted, willWrite: willWrite) {
+                                           permitted: { permitted() }, willWrite: willWrite) {
                 case .selected:
                     // The rail write was acknowledged, the selection did not move through the
                     // whole poll, and the Mixer write then moved it.
