@@ -187,6 +187,9 @@ jobs:
           uname -m
           sw_vers
 
+      - name: Verify offline locale probe identity and restoration
+        run: bash Scripts/observations/tests/test-locale-probes.sh
+
       - name: Build release configuration
         run: |
           set -euo pipefail
@@ -235,6 +238,14 @@ jobs:
           set -euo pipefail
           bash Scripts/ci-forbid-dead-expect.sh
           bash Scripts/ci-forbid-hardcoded-menu-bar-item.sh
+
+      - name: Check synthetic Sampler instruments
+        run: |
+          set -euo pipefail
+          voice_dir="$(mktemp -d)"
+          /usr/bin/python3 -m venv "$voice_dir/env"
+          "$voice_dir/env/bin/python" -m pip install --only-binary=:all: -r Scripts/score_voices/requirements.txt
+          "$voice_dir/env/bin/python" -m unittest Scripts.test_score_voices
 
       - name: Run Python product tests in parallel
         run: |

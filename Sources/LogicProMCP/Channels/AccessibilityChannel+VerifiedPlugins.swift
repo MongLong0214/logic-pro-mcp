@@ -1090,10 +1090,15 @@ extension AccessibilityChannel {
             guard toggled || effects.attempted.contains("mixer_visibility") else { effects.reason = "mixer_reveal_refused"; return }
             // An attempted Show obliges restore to hide what it revealed. Neither an
             // unacknowledged press nor an incomplete sample shows there is nothing to
-            // hide, so keep observing, with custody renewed, until the bound.
-            let end = min(OperationTraceContext.current?.deadline ?? ContinuousClock.now, ContinuousClock.now.advanced(by: .milliseconds(mixerRevealPollTimeoutMs)))
+            // hide, so keep observing, with custody renewed, until the bound: the
+            // wall-clock timeout AND a minimum of fresh samples, with the operation
+            // deadline as a hard stop (see SettleBudget). Without an operation
+            // deadline this stays a single look, as before.
+            var settle = SettleBudget(
+                timeoutMs: OperationTraceContext.current?.deadline == nil ? 0 : mixerRevealPollTimeoutMs, intervalMs: 100)
             var unread = false
-            repeat {
+            while true {
+                guard SettleBudget.withinOperationDeadline() else { break }
                 guard await stillOwned(stoppingWhen: stop) else { effects.reason = "navigation_ownership_lost"; return }
                 let lookup = withoutHelp {
                     AXLogicProElements.mixerAreaLookup(in: window, runtime: runtime, requiresCompleteAbsence: true)
@@ -1104,8 +1109,9 @@ extension AccessibilityChannel {
                     return
                 }
                 unread = lookup.childrenUnread
+                guard settle.another() else { break }
                 do { try await Task.sleep(for: .milliseconds(100)) } catch { effects.reason = "navigation_cancelled"; return }
-            } while ContinuousClock.now < end
+            }
             effects.reason = unread ? "mixer_children_unread" : "mixer_reveal_unverified"
         }
 
@@ -1700,12 +1706,11 @@ extension AccessibilityChannel {
                 // Hide can return the original focus before its retained Mixer
                 // leaves the native tree. Observe only that one accepted action;
                 // neither its ACK nor a replacement Mixer proves restoration.
-                let end = min(OperationTraceContext.current?.deadline
-                    ?? ContinuousClock.now.advanced(by: .milliseconds(mixerRevealPollTimeoutMs)),
-                    ContinuousClock.now.advanced(by: .milliseconds(mixerRevealPollTimeoutMs)))
                 var hidden = false
-                repeat {
-                    guard await stillOwned(stoppingWhen: stop), sameFocus(), ContinuousClock.now < end,
+                var settle = SettleBudget(timeoutMs: AccessibilityChannel.mixerRevealPollTimeoutMs, intervalMs: 100)
+                while true {
+                    guard SettleBudget.withinOperationDeadline(),
+                          await stillOwned(stoppingWhen: stop), sameFocus(),
                           let observed = try? withoutHelp({ try AXLogicProElements.mixerPopulationAreaLookup(
                             in: window, runtime: runtime, requiresCompleteAbsence: true,
                             checking: { try SessionPopulationObservation.requireOwnedAcquisition() }) }),
@@ -1721,9 +1726,10 @@ extension AccessibilityChannel {
                               originalNativeScopeIsOwned(stoppingWhen: stop), sameFocus() else { break }
                         hidden = true; break
                     }
-                    guard let pending = observed.lookup.mixer, CFEqual(pending, revealedMixer) else { break }
+                    guard let pending = observed.lookup.mixer, CFEqual(pending, revealedMixer),
+                          settle.another() else { break }
                     do { try await Task.sleep(for: .milliseconds(100)) } catch { break }
-                } while ContinuousClock.now < end
+                }
                 guard hidden else {
                     effects.reason = "mixer_restoration_unverified"; return effects
                 }
@@ -3118,7 +3124,7 @@ extension AccessibilityChannel {
         pluginWindowOpener: PluginWindowOpener?,
         pluginPopupMenuCleaner: PluginPopupMenuCleaner
     ) async -> ChannelResult {
-        let identity = resolvedIdentity(track: track, insert: insert, pluginID: pluginID)
+        let requestedIdentity = resolvedIdentity(track: track, insert: insert, pluginID: pluginID)
         // Read metadata selects its plane without borrowing write qualification.
         let controlsViewCheckbox = access.isRead ? readsControlsCheckbox
             : writeMethod == "ax_controls_view_checkbox_press"
@@ -3161,7 +3167,7 @@ extension AccessibilityChannel {
                     error: .unsupportedParamReadback,
                     extras: [
                         "operation": operation,
-                        "target_identity": identity,
+                        "target_identity": requestedIdentity,
                         "param": paramAlias,
                         "what_was_attempted": "resolve the AX control matcher for \(pluginID).\(paramAlias)",
                         "what_was_observed": "parameter declares no AX description matcher",
@@ -3181,7 +3187,7 @@ extension AccessibilityChannel {
                 error: .unsupportedParamReadback,
                 extras: [
                     "operation": operation,
-                    "target_identity": identity,
+                    "target_identity": requestedIdentity,
                     "param": paramAlias,
                     "what_was_attempted": "resolve the Controls-view AXRow label for \(pluginID).\(paramAlias)",
                     "what_was_observed": "parameter declares no measured Controls-view row label",
@@ -3201,24 +3207,31 @@ extension AccessibilityChannel {
         let mixerLookup = AXLogicProElements.mixerAreaLookup(runtime: runtime)
         guard let mixer = mixerLookup.mixer else {
             return .error(incompleteInventoryStateC(
-                operation, identity,
+                operation, requestedIdentity,
                 mixerLookup.childrenUnread ? "the mixer's children did not read" : "mixer area was not locatable"
             ))
         }
         guard let target = AXPluginTrackBinding.resolve(track: track, mixer: mixer, runtime: runtime) else {
-            return .error(incompleteInventoryStateC(operation, identity,
+            return .error(incompleteInventoryStateC(operation, requestedIdentity,
                 pluginTrackBindingFailureDetail(mixer: mixer, runtime: runtime)))
         }
         if let refusal = pluginReferenceBindingGuard(
-            params: referenceParams, target: target, operation: operation, identity: identity
+            params: referenceParams, target: target, operation: operation, identity: requestedIdentity
         ) { return refusal }
 
         guard !target.ambiguousEditorTitle else {
             return .error(windowIdentityUnresolvedStateC(
-                operation, identity,
+                operation, requestedIdentity,
                 "another track or strip could produce the same normalized editor title"
             ))
         }
+
+        // This index describes the AX join at acquisition. The retained strip
+        // may move during selection, so never use the ordinal to reacquire it.
+        let identity = requestedIdentity.merging([
+            "acquired_mixer_strip_index": target.mixerStripIndex,
+            "strip_binding_source": "ax_unique_track_and_strip_name",
+        ]) { _, observed in observed }
 
         // Step 6 — track verified select. Drive the AX-native selection ladder,
         // then confirm the target header reads back as selected (a write that the
