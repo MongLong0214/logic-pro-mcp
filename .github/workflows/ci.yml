@@ -149,6 +149,7 @@ jobs:
             Scripts/test_release_verify_candidate.py
             Scripts/test_release_pipeline.py
             Scripts/test_required_verification_workflow.py
+            Scripts/test_ci_native_proof.py
           )
           for test_file in "${tests[@]}"; do
             python3 "$test_file"
