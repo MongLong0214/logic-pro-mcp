@@ -2,7 +2,7 @@
  "name": "live_1039_plain_letters_under_2set_korean",
  "head": "0c9f1fa5beb703d5992eb1df76147be6a14b5ee4",
  "artifact": {
-  "path": "/Users/isaac/lpm-evidence/1039/bin-0c9f1fa5/candidate/LogicProMCP",
+  "path": "/Users/user/lpm-evidence/1039/bin-0c9f1fa5/candidate/LogicProMCP",
   "sha256": "9a17d6242359340a09665226b003e2200805ddaf8d188fcb843eb89badf15ef9",
   "built_from": "0c9f1fa5beb703d5992eb1df76147be6a14b5ee4",
   "worktree_clean": true,
@@ -18,9 +18,9 @@
    "kind": "observation",
    "tag": "1039/binaries",
    "payload": {
-    "candidate": "/Users/isaac/lpm-evidence/1039/bin-0c9f1fa5/candidate/LogicProMCP",
+    "candidate": "/Users/user/lpm-evidence/1039/bin-0c9f1fa5/candidate/LogicProMCP",
     "candidate_sha256": "9a17d6242359340a09665226b003e2200805ddaf8d188fcb843eb89badf15ef9",
-    "control": "/Users/isaac/lpm-evidence/1039/bin-0c9f1fa5/control/LogicProMCP",
+    "control": "/Users/user/lpm-evidence/1039/bin-0c9f1fa5/control/LogicProMCP",
     "control_sha256": "9bb9459006eb5ebff0664d8b9b66880a3d415c732ebe54fc29835edbdd5586b9",
     "lprojs": [
      "ko",
@@ -89,7 +89,7 @@
      "y",
      "z"
     ],
-    "source": "/Users/isaac/Library/Preferences/com.apple.logic10.plist"
+    "source": "/Users/user/Library/Preferences/com.apple.logic10.plist"
    }
   },
   {
@@ -803,7 +803,7 @@
   {
    "kind": "capture",
    "tag": "1039/ko/candidate/mixer-before",
-   "file": "/Users/isaac/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_ko_candidate_mixer-before.png",
+   "file": "/Users/user/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_ko_candidate_mixer-before.png",
    "window": {
     "id": 10190,
     "title": "lpm-locale-campaign - \ud2b8\ub799",
@@ -846,7 +846,7 @@
   {
    "kind": "capture",
    "tag": "1039/ko/candidate/mixer-after",
-   "file": "/Users/isaac/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_ko_candidate_mixer-after.png",
+   "file": "/Users/user/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_ko_candidate_mixer-after.png",
    "window": {
     "id": 10190,
     "title": "lpm-locale-campaign - \ud2b8\ub799",
@@ -880,8 +880,8 @@
     30
    ],
    "subject": "the control-bar checkbox described '\ubbf9\uc11c', matched to the canon's mixer label",
-   "before": "/Users/isaac/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_ko_candidate_mixer-before.png",
-   "after": "/Users/isaac/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_ko_candidate_mixer-after.png",
+   "before": "/Users/user/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_ko_candidate_mixer-before.png",
+   "after": "/Users/user/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_ko_candidate_mixer-after.png",
    "expected": "region changes \u2014 X posted under ABC toggles the mixer, and the control bar's mixer checkbox shows the new state",
    "observed": "before 33d24a4e83b61dd8 after c7ac57325cd86239 changed=True",
    "passed": true
@@ -4048,7 +4048,7 @@
      "y",
      "z"
     ],
-    "source": "/Users/isaac/Library/Preferences/com.apple.logic10.plist"
+    "source": "/Users/user/Library/Preferences/com.apple.logic10.plist"
    }
   },
   {
@@ -4762,7 +4762,7 @@
   {
    "kind": "capture",
    "tag": "1039/en/candidate/mixer-before",
-   "file": "/Users/isaac/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_en_candidate_mixer-before.png",
+   "file": "/Users/user/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_en_candidate_mixer-before.png",
    "window": {
     "id": 10218,
     "title": "lpm-locale-campaign - Tracks",
@@ -4805,7 +4805,7 @@
   {
    "kind": "capture",
    "tag": "1039/en/candidate/mixer-after",
-   "file": "/Users/isaac/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_en_candidate_mixer-after.png",
+   "file": "/Users/user/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_en_candidate_mixer-after.png",
    "window": {
     "id": 10218,
     "title": "lpm-locale-campaign - Tracks",
@@ -4839,8 +4839,8 @@
     30
    ],
    "subject": "the control-bar checkbox described 'Mixer', matched to the canon's mixer label",
-   "before": "/Users/isaac/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_en_candidate_mixer-before.png",
-   "after": "/Users/isaac/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_en_candidate_mixer-after.png",
+   "before": "/Users/user/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_en_candidate_mixer-before.png",
+   "after": "/Users/user/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_en_candidate_mixer-after.png",
    "expected": "region changes \u2014 X posted under ABC toggles the mixer, and the control bar's mixer checkbox shows the new state",
    "observed": "before 33d24a4e83b61dd8 after c7ac57325cd86239 changed=True",
    "passed": true
@@ -8007,7 +8007,7 @@
      "y",
      "z"
     ],
-    "source": "/Users/isaac/Library/Preferences/com.apple.logic10.plist"
+    "source": "/Users/user/Library/Preferences/com.apple.logic10.plist"
    }
   },
   {
@@ -8723,7 +8723,7 @@
   {
    "kind": "capture",
    "tag": "1039/ja/candidate/mixer-before",
-   "file": "/Users/isaac/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_ja_candidate_mixer-before.png",
+   "file": "/Users/user/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_ja_candidate_mixer-before.png",
    "window": {
     "id": 10249,
     "title": "lpm-locale-campaign - \u30c8\u30e9\u30c3\u30af",
@@ -8766,7 +8766,7 @@
   {
    "kind": "capture",
    "tag": "1039/ja/candidate/mixer-after",
-   "file": "/Users/isaac/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_ja_candidate_mixer-after.png",
+   "file": "/Users/user/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_ja_candidate_mixer-after.png",
    "window": {
     "id": 10249,
     "title": "lpm-locale-campaign - \u30c8\u30e9\u30c3\u30af",
@@ -8800,8 +8800,8 @@
     30
    ],
    "subject": "the control-bar checkbox described '\u30df\u30ad\u30b5\u30fc', matched to the canon's mixer label",
-   "before": "/Users/isaac/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_ja_candidate_mixer-before.png",
-   "after": "/Users/isaac/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_ja_candidate_mixer-after.png",
+   "before": "/Users/user/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_ja_candidate_mixer-before.png",
+   "after": "/Users/user/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_ja_candidate_mixer-after.png",
    "expected": "region changes \u2014 X posted under ABC toggles the mixer, and the control bar's mixer checkbox shows the new state",
    "observed": "before 33d24a4e83b61dd8 after c7ac57325cd86239 changed=True",
    "passed": true
@@ -11971,7 +11971,7 @@
      "y",
      "z"
     ],
-    "source": "/Users/isaac/Library/Preferences/com.apple.logic10.plist"
+    "source": "/Users/user/Library/Preferences/com.apple.logic10.plist"
    }
   },
   {
@@ -12687,7 +12687,7 @@
   {
    "kind": "capture",
    "tag": "1039/de/candidate/mixer-before",
-   "file": "/Users/isaac/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_de_candidate_mixer-before.png",
+   "file": "/Users/user/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_de_candidate_mixer-before.png",
    "window": {
     "id": 10280,
     "title": "lpm-locale-campaign - Spuren",
@@ -12730,7 +12730,7 @@
   {
    "kind": "capture",
    "tag": "1039/de/candidate/mixer-after",
-   "file": "/Users/isaac/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_de_candidate_mixer-after.png",
+   "file": "/Users/user/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_de_candidate_mixer-after.png",
    "window": {
     "id": 10280,
     "title": "lpm-locale-campaign - Spuren",
@@ -12764,8 +12764,8 @@
     30
    ],
    "subject": "the control-bar checkbox described 'Mixer', matched to the canon's mixer label",
-   "before": "/Users/isaac/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_de_candidate_mixer-before.png",
-   "after": "/Users/isaac/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_de_candidate_mixer-after.png",
+   "before": "/Users/user/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_de_candidate_mixer-before.png",
+   "after": "/Users/user/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_de_candidate_mixer-after.png",
    "expected": "region changes \u2014 X posted under ABC toggles the mixer, and the control bar's mixer checkbox shows the new state",
    "observed": "before 33d24a4e83b61dd8 after c7ac57325cd86239 changed=True",
    "passed": true
@@ -15935,7 +15935,7 @@
      "y",
      "z"
     ],
-    "source": "/Users/isaac/Library/Preferences/com.apple.logic10.plist"
+    "source": "/Users/user/Library/Preferences/com.apple.logic10.plist"
    }
   },
   {
@@ -16651,7 +16651,7 @@
   {
    "kind": "capture",
    "tag": "1039/es/candidate/mixer-before",
-   "file": "/Users/isaac/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_es_candidate_mixer-before.png",
+   "file": "/Users/user/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_es_candidate_mixer-before.png",
    "window": {
     "id": 10311,
     "title": "lpm-locale-campaign - Pistas",
@@ -16694,7 +16694,7 @@
   {
    "kind": "capture",
    "tag": "1039/es/candidate/mixer-after",
-   "file": "/Users/isaac/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_es_candidate_mixer-after.png",
+   "file": "/Users/user/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_es_candidate_mixer-after.png",
    "window": {
     "id": 10311,
     "title": "lpm-locale-campaign - Pistas",
@@ -16728,8 +16728,8 @@
     30
    ],
    "subject": "the control-bar checkbox described 'Mezclador', matched to the canon's mixer label",
-   "before": "/Users/isaac/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_es_candidate_mixer-before.png",
-   "after": "/Users/isaac/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_es_candidate_mixer-after.png",
+   "before": "/Users/user/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_es_candidate_mixer-before.png",
+   "after": "/Users/user/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_es_candidate_mixer-after.png",
    "expected": "region changes \u2014 X posted under ABC toggles the mixer, and the control bar's mixer checkbox shows the new state",
    "observed": "before 33d24a4e83b61dd8 after c7ac57325cd86239 changed=True",
    "passed": true
@@ -19899,7 +19899,7 @@
      "y",
      "z"
     ],
-    "source": "/Users/isaac/Library/Preferences/com.apple.logic10.plist"
+    "source": "/Users/user/Library/Preferences/com.apple.logic10.plist"
    }
   },
   {
@@ -20615,7 +20615,7 @@
   {
    "kind": "capture",
    "tag": "1039/fr/candidate/mixer-before",
-   "file": "/Users/isaac/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_fr_candidate_mixer-before.png",
+   "file": "/Users/user/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_fr_candidate_mixer-before.png",
    "window": {
     "id": 10342,
     "title": "lpm-locale-campaign - Pistes",
@@ -20658,7 +20658,7 @@
   {
    "kind": "capture",
    "tag": "1039/fr/candidate/mixer-after",
-   "file": "/Users/isaac/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_fr_candidate_mixer-after.png",
+   "file": "/Users/user/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_fr_candidate_mixer-after.png",
    "window": {
     "id": 10342,
     "title": "lpm-locale-campaign - Pistes",
@@ -20692,8 +20692,8 @@
     30
    ],
    "subject": "the control-bar checkbox described 'Table de mixage', matched to the canon's mixer label",
-   "before": "/Users/isaac/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_fr_candidate_mixer-before.png",
-   "after": "/Users/isaac/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_fr_candidate_mixer-after.png",
+   "before": "/Users/user/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_fr_candidate_mixer-before.png",
+   "after": "/Users/user/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_fr_candidate_mixer-after.png",
    "expected": "region changes \u2014 X posted under ABC toggles the mixer, and the control bar's mixer checkbox shows the new state",
    "observed": "before 33d24a4e83b61dd8 after c7ac57325cd86239 changed=True",
    "passed": true
@@ -23863,7 +23863,7 @@
      "y",
      "z"
     ],
-    "source": "/Users/isaac/Library/Preferences/com.apple.logic10.plist"
+    "source": "/Users/user/Library/Preferences/com.apple.logic10.plist"
    }
   },
   {
@@ -24579,7 +24579,7 @@
   {
    "kind": "capture",
    "tag": "1039/it/candidate/mixer-before",
-   "file": "/Users/isaac/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_it_candidate_mixer-before.png",
+   "file": "/Users/user/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_it_candidate_mixer-before.png",
    "window": {
     "id": 10373,
     "title": "lpm-locale-campaign - Tracce",
@@ -24622,7 +24622,7 @@
   {
    "kind": "capture",
    "tag": "1039/it/candidate/mixer-after",
-   "file": "/Users/isaac/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_it_candidate_mixer-after.png",
+   "file": "/Users/user/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_it_candidate_mixer-after.png",
    "window": {
     "id": 10373,
     "title": "lpm-locale-campaign - Tracce",
@@ -24656,8 +24656,8 @@
     30
    ],
    "subject": "the control-bar checkbox described 'Mixer', matched to the canon's mixer label",
-   "before": "/Users/isaac/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_it_candidate_mixer-before.png",
-   "after": "/Users/isaac/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_it_candidate_mixer-after.png",
+   "before": "/Users/user/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_it_candidate_mixer-before.png",
+   "after": "/Users/user/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_it_candidate_mixer-after.png",
    "expected": "region changes \u2014 X posted under ABC toggles the mixer, and the control bar's mixer checkbox shows the new state",
    "observed": "before 33d24a4e83b61dd8 after c7ac57325cd86239 changed=True",
    "passed": true
@@ -27827,7 +27827,7 @@
      "y",
      "z"
     ],
-    "source": "/Users/isaac/Library/Preferences/com.apple.logic10.plist"
+    "source": "/Users/user/Library/Preferences/com.apple.logic10.plist"
    }
   },
   {
@@ -28543,7 +28543,7 @@
   {
    "kind": "capture",
    "tag": "1039/pt/candidate/mixer-before",
-   "file": "/Users/isaac/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_pt_candidate_mixer-before.png",
+   "file": "/Users/user/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_pt_candidate_mixer-before.png",
    "window": {
     "id": 10404,
     "title": "lpm-locale-campaign - Pistas",
@@ -28586,7 +28586,7 @@
   {
    "kind": "capture",
    "tag": "1039/pt/candidate/mixer-after",
-   "file": "/Users/isaac/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_pt_candidate_mixer-after.png",
+   "file": "/Users/user/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_pt_candidate_mixer-after.png",
    "window": {
     "id": 10404,
     "title": "lpm-locale-campaign - Pistas",
@@ -28620,8 +28620,8 @@
     30
    ],
    "subject": "the control-bar checkbox described 'Mixer', matched to the canon's mixer label",
-   "before": "/Users/isaac/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_pt_candidate_mixer-before.png",
-   "after": "/Users/isaac/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_pt_candidate_mixer-after.png",
+   "before": "/Users/user/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_pt_candidate_mixer-before.png",
+   "after": "/Users/user/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_pt_candidate_mixer-after.png",
    "expected": "region changes \u2014 X posted under ABC toggles the mixer, and the control bar's mixer checkbox shows the new state",
    "observed": "before 33d24a4e83b61dd8 after c7ac57325cd86239 changed=True",
    "passed": true
@@ -31791,7 +31791,7 @@
      "y",
      "z"
     ],
-    "source": "/Users/isaac/Library/Preferences/com.apple.logic10.plist"
+    "source": "/Users/user/Library/Preferences/com.apple.logic10.plist"
    }
   },
   {
@@ -32505,7 +32505,7 @@
   {
    "kind": "capture",
    "tag": "1039/zh_CN/candidate/mixer-before",
-   "file": "/Users/isaac/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_zh_CN_candidate_mixer-before.png",
+   "file": "/Users/user/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_zh_CN_candidate_mixer-before.png",
    "window": {
     "id": 10435,
     "title": "lpm-locale-campaign - \u8f68\u9053",
@@ -32548,7 +32548,7 @@
   {
    "kind": "capture",
    "tag": "1039/zh_CN/candidate/mixer-after",
-   "file": "/Users/isaac/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_zh_CN_candidate_mixer-after.png",
+   "file": "/Users/user/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_zh_CN_candidate_mixer-after.png",
    "window": {
     "id": 10435,
     "title": "lpm-locale-campaign - \u8f68\u9053",
@@ -32582,8 +32582,8 @@
     30
    ],
    "subject": "the control-bar checkbox described '\u6df7\u97f3\u5668', matched to the canon's mixer label",
-   "before": "/Users/isaac/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_zh_CN_candidate_mixer-before.png",
-   "after": "/Users/isaac/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_zh_CN_candidate_mixer-after.png",
+   "before": "/Users/user/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_zh_CN_candidate_mixer-before.png",
+   "after": "/Users/user/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_zh_CN_candidate_mixer-after.png",
    "expected": "region changes \u2014 X posted under ABC toggles the mixer, and the control bar's mixer checkbox shows the new state",
    "observed": "before 33d24a4e83b61dd8 after c7ac57325cd86239 changed=True",
    "passed": true
@@ -35750,7 +35750,7 @@
      "y",
      "z"
     ],
-    "source": "/Users/isaac/Library/Preferences/com.apple.logic10.plist"
+    "source": "/Users/user/Library/Preferences/com.apple.logic10.plist"
    }
   },
   {
@@ -36464,7 +36464,7 @@
   {
    "kind": "capture",
    "tag": "1039/zh_TW/candidate/mixer-before",
-   "file": "/Users/isaac/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_zh_TW_candidate_mixer-before.png",
+   "file": "/Users/user/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_zh_TW_candidate_mixer-before.png",
    "window": {
     "id": 10466,
     "title": "lpm-locale-campaign - \u97f3\u8ecc",
@@ -36507,7 +36507,7 @@
   {
    "kind": "capture",
    "tag": "1039/zh_TW/candidate/mixer-after",
-   "file": "/Users/isaac/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_zh_TW_candidate_mixer-after.png",
+   "file": "/Users/user/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_zh_TW_candidate_mixer-after.png",
    "window": {
     "id": 10466,
     "title": "lpm-locale-campaign - \u97f3\u8ecc",
@@ -36541,8 +36541,8 @@
     30
    ],
    "subject": "the control-bar checkbox described '\u6df7\u97f3\u5668', matched to the canon's mixer label",
-   "before": "/Users/isaac/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_zh_TW_candidate_mixer-before.png",
-   "after": "/Users/isaac/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_zh_TW_candidate_mixer-after.png",
+   "before": "/Users/user/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_zh_TW_candidate_mixer-before.png",
+   "after": "/Users/user/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__1039_zh_TW_candidate_mixer-after.png",
    "expected": "region changes \u2014 X posted under ABC toggles the mixer, and the control bar's mixer checkbox shows the new state",
    "observed": "before 33d24a4e83b61dd8 after c7ac57325cd86239 changed=True",
    "passed": true
@@ -39683,7 +39683,7 @@
   },
   {
    "kind": "recording",
-   "file": "/Users/isaac/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__run.mov",
+   "file": "/Users/user/lpm-evidence/1039/live-0c9f1fa5-dvorak-us/0c9f1fa5beb703d5992eb1df76147be6a14b5ee4/live_1039_plain_letters_under_2set_korean__run.mov",
    "exists": true,
    "bytes": 137884956
   },

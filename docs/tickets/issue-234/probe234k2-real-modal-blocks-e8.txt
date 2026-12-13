@@ -66,8 +66,8 @@ audio track index: 2
  "success": false,
  "target_identity": {
   "plugin_id_requested": "Gain",
-  "project_path_expected": "/Users/isaac/Music/Logic/issue234-final.logicx",
-  "project_path_observed": "/Users/isaac/Music/Logic/Untitled 54.logicx",
+  "project_path_expected": "/Users/user/Music/Logic/issue234-final.logicx",
+  "project_path_observed": "/Users/user/Music/Logic/Untitled 54.logicx",
   "track_index": 2
  },
  "verified": false,

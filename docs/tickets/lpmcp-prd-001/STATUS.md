@@ -81,7 +81,7 @@ No merge or successor work is allowed until the committed exact-head gate is com
 - F3 confirmed: 106 in-process waivers outside Creator-only LIVE_NA; evaluator closes missingSemantic on waiver presence.
 - Mutation matrix: live restore path = `mixer.set_volume` only (1 op).
 - F2 split: raw evidence = hygiene P1; acceptance needs head rebind not git bulk.
-- F8 public diff: 5831 `/Users/isaac` matches; 0 private keys.
+- F8 public diff: 5831 home-directory path matches; 0 private keys.
 - Verdict remains **FAIL**. Evidence: `evidence/CEO-DEBATE-RESPONSE-PR372-7ac8812.md`.
 - **No merge. No #286.**
 
