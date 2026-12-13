@@ -197,6 +197,8 @@ enum OwnedAuxLifecycle {
     enum DestinationResult: Sendable {
         case refused
         case reused(AuxNamespaceEvidence.Consumer)
+        case creationRefused(Receipt)
+        case reconciliation(Receipt)
         // An owned strip is not yet proof of a configured bus connection.
         case creation(AuxNamespaceEvidence.Allocation, Receipt)
     }
@@ -1327,7 +1329,12 @@ enum OwnedAuxLifecycle {
                       let final = census(), same(current, final), actionContextCurrent() else { return .refused }
                 return .reused(candidate)
             case .create(let allocation):
-                return .creation(allocation, await create())
+                let result = await create()
+                switch result.status {
+                case .created: return .creation(allocation, result)
+                case .rejectedBeforeWrite: return .creationRefused(result)
+                case .pending, .configurationPartial, .residual, .removed: return .reconciliation(result)
+                }
             }
         }
 
@@ -1355,6 +1362,10 @@ enum OwnedAuxLifecycle {
                       matches(proof.footprint, footprint(proof.strip)),
                       let bookend = census(), same(current, bookend) else {
                     return receipt(.residual, strip: proof.strip, diagnostic: "created_population_or_state_changed")
+                }
+                // Strip ownership survives a bus conflict, but the old allocation cannot be replayed.
+                guard allocationCurrent() else {
+                    return receipt(.residual, strip: proof.strip, diagnostic: "created_allocation_changed")
                 }
                 return held
             }

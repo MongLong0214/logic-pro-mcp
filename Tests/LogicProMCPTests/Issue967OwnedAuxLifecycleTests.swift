@@ -1978,7 +1978,7 @@ struct Issue967OwnedAuxLifecycleTests {
                 #expect(fault == "exact")
                 #expect(actual.targetReference == receiver)
             case .refused: #expect(fault != "exact")
-            case .creation: Issue.record("Reuse must never create")
+            case .creation, .creationRefused, .reconciliation: Issue.record("Reuse must never create")
             }
             #expect(await context.create().status == .rejectedBeforeWrite)
             #expect(f.optionPresses == 0 && f.createPresses == 0 && f.deletePresses == 0)
@@ -2001,23 +2001,53 @@ struct Issue967OwnedAuxLifecycleTests {
                 return (document, fault == "stale" ? stale : preview)
             }
             let context = try f.context(nativeControls: true, destination: request)
-            guard case .creation(let selected, let result) = await context.resolveDestination()
-            else { Issue.record("Missing allocation receipt"); return }
-            #expect(selected == allocation)
+            let resolution = await context.resolveDestination()
             if fault == "exact" {
+                guard case .creation(let selected, let result) = resolution
+                else { Issue.record("Missing allocation receipt"); return }
+                #expect(selected == allocation)
                 let inverse = try #require(result.inverse)
                 #expect(result.status == .created)
                 let wrong = await context.initializeInputBus(for: inverse, destination: 4)
                 #expect(wrong.diagnostic == "initialization_destination_conflict")
-                _ = await context.resolveDestination()
+                guard case .creation(let replayed, _) = await context.resolveDestination()
+                else { Issue.record("Unchanged allocation should replay"); return }
+                #expect(replayed == allocation)
                 #expect(f.createPresses == 1)
             } else {
+                guard case .creationRefused(let result) = resolution
+                else { Issue.record("A refusal cannot publish an allocation"); return }
                 #expect(result.status == .rejectedBeforeWrite)
                 #expect(result.inverse == nil)
                 #expect(f.optionPresses == (fault == "late_occupation" ? 1 : 0))
                 #expect(f.mouseEvents.isEmpty && f.createPresses == 0)
             }
             #expect(f.deletePresses == 0)
+        }
+    }
+
+    @Test func occupiedBusCannotReplayTheHeldAllocation() async throws {
+        let preview = namespace([])
+        guard case .allocate(let allocation) = Namespace.decision(for: 3, expected: preview.binding, snapshot: preview)
+        else { Issue.record("Expected allocation"); return }
+        let occupied = namespace(["foreign"])
+        let f = Fixture()
+        try await owned(f) {
+            let document = try #require(try AXLogicProElements.projectPickerDocumentRead(f.window, runtime: f.runtime).get())
+            let request = OwnedAuxLifecycle.Destination(intent: .create(allocation)) {
+                (document, f.createPresses == 0 ? preview : occupied)
+            }
+            let context = try f.context(nativeControls: true, destination: request)
+            guard case .creation(_, let first) = await context.resolveDestination()
+            else { Issue.record("Expected initial creation"); return }
+            #expect(first.inverse != nil)
+            let actions = f.mouseEvents
+            guard case .reconciliation(let replay) = await context.resolveDestination()
+            else { Issue.record("A changed allocation must not replay as created"); return }
+            #expect(replay.status == .residual)
+            #expect(replay.diagnostic == "created_allocation_changed")
+            #expect(replay.inverse == nil)
+            #expect(f.mouseEvents == actions && f.createPresses == 1 && f.deletePresses == 0)
         }
     }
 
