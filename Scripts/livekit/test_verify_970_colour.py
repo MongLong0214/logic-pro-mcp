@@ -2,7 +2,10 @@
 from dataclasses import replace
 import unittest
 
-from verify_970_colour import Binding, Capture, Pair, Reading, verify
+if __package__:
+    from .verify_970_colour import Binding, Capture, Pair, Reading, verify
+else:
+    from verify_970_colour import Binding, Capture, Pair, Reading, verify
 
 
 A = Binding("fixture", "launch", "first", "audio", (-50, 4, 24, 12))
@@ -31,6 +34,14 @@ CHECK = frame(30, GREEN, (43, 171, 65), B.track)
 
 
 class ColourCheck(unittest.TestCase):
+    def test_semantic_colour_must_match_the_header_within_three_levels(self):
+        # Only the initial AX red channel changes. The sampled red level is 206.
+        within = replace(START, target=replace(START.target, rgb=(203, 53, 77)))
+        outside = replace(START, target=replace(START.target, rgb=(202, 53, 77)))
+        self.assertEqual(verify(within, END, CHECK)[0], (206, 53, 77))
+        with self.assertRaisesRegex(ValueError, "semantic and sampled colours disagree"):
+            verify(outside, END, CHECK)
+
     def test_returns_independent_measurements_with_noisy_edges(self):
         noisy = replace(START, target_image=crop(A, 10, (206, 53, 77), 5))
         self.assertEqual(verify(noisy, END, CHECK), ((206, 53, 77), (43, 172, 66)))
