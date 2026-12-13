@@ -2,7 +2,7 @@
  "name": "live_965_audit_reads_the_inspections_observation",
  "head": "995b8babc34ce3e3dc5f1cb45365ca89359887a2",
  "artifact": {
-  "path": "/Users/isaac/lpm-evidence/965/bin-995b8bab/LogicProMCP",
+  "path": "/Users/user/lpm-evidence/965/bin-995b8bab/LogicProMCP",
   "sha256": "04b4b700e8b2ea4276140342bd16615e0a7e3b337203b59e123dcf30732e079c",
   "built_from": "995b8babc34ce3e3dc5f1cb45365ca89359887a2",
   "worktree_clean": true,
@@ -18,7 +18,7 @@
    "kind": "observation",
    "tag": "965/binary",
    "payload": {
-    "binary": "/Users/isaac/lpm-evidence/965/bin-995b8bab/LogicProMCP",
+    "binary": "/Users/user/lpm-evidence/965/bin-995b8bab/LogicProMCP",
     "sha256": "04b4b700e8b2ea4276140342bd16615e0a7e3b337203b59e123dcf30732e079c"
    }
   },
