@@ -371,8 +371,10 @@ struct WorkflowSkillCatalogTests {
         #expect(composition.limitations.contains { $0.contains("reported as unsupported") })
 
         let bounce = try #require(workflows.first { $0.id == "logic.workflow.bounce.readiness" })
-        #expect(bounce.scope.contains("unsupported"))
-        #expect(bounce.scope.contains("terminates before any write"))
+        // #1695: standalone bounce is supported now; this checklist itself stays read-only.
+        #expect(bounce.scope.contains("Read-only checklist"))
+        #expect(bounce.scope.contains("logic_project bounce"))
+        #expect(!bounce.intent.contains("unsupported"))
     }
 
     @Test("default workflows declare required fields that match served top-level resource shapes")

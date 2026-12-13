@@ -43,6 +43,33 @@ import Testing
     }
 }
 
+@Test func testIssue1430TapeDelayAndOverdriveControlsRowsAreReadOnlyReads() {
+    // Rows measured with get_host_parameter_manifest, ko-KR.
+    let expected: [String: [(String, String, ControlsViewParameterReader.Kind)]] = [
+        "logic.stock.effect.tape_delay": [
+            ("note", "Note:", .popupCurrentValue), ("feedback", "Feedback:", .numericDisplay),
+            ("low_cut", "Low Cut:", .numericDisplay), ("high_cut", "High Cut:", .numericDisplay),
+            ("flutter_rate", "Flutter Rate:", .numericDisplay),
+            ("flutter_intensity", "Flutter Intensity:", .numericDisplay),
+            ("dry", "Dry:", .numericDisplay), ("wet", "Wet:", .numericDisplay),
+        ],
+        "logic.stock.effect.overdrive": [
+            ("drive", "Drive:", .numericDisplay), ("tone", "Tone:", .numericDisplay),
+            ("output", "Output:", .numericDisplay),
+        ],
+    ]
+    for (pluginID, rows) in expected {
+        for (param, row, kind) in rows {
+            #expect(VerifiedPluginCatalog.canonicalParamKey(pluginID: pluginID, alias: param) == param)
+            let metadata = StockPluginCatalog.entry(id: pluginID)?.parameters.first { $0.id == param }
+            #expect(metadata?.controlsViewRowLabel == row)
+            #expect(metadata?.writeMethod == nil)
+            #expect(metadata.flatMap(ControlsViewParameterReader.kind(for:)) == kind)
+            #expect(VerifiedPluginCatalog.paramCapability(pluginID: pluginID, paramKey: param) == .unsupported)
+        }
+    }
+}
+
 // MARK: - Parameter key alias resolution (R5: gain → gain_db)
 
 @Test func testCanonicalParamKeyMapsGainAlias() {

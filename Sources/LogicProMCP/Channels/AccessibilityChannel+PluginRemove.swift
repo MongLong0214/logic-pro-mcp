@@ -1,0 +1,220 @@
+import ApplicationServices
+import Foundation
+
+/// plugin.remove (#1618): empties one occupied Audio FX slot through that slot's own plug-in menu,
+/// the inverse of `insert_plugin`. The slot is named by track, slot and the plug-in the caller
+/// expects there; the whole chain is read back afterwards.
+extension AccessibilityChannel {
+    /// How the strip changed between the census before the press and the read after it.
+    enum RemoveChainOutcome: Equatable {
+        /// Exactly the target row changed, and it reads empty now.
+        case removed
+        /// Nothing changed.
+        case unchanged
+        /// Any other change: another row, or the target holding something else.
+        case unexpectedChange
+        /// A snapshot is missing or holds a row that did not read.
+        case unreadable
+    }
+
+    static func classifyRemoveChain(
+        before: [InsertSlotSnapshot], after: [InsertSlotSnapshot]?, slot: Int
+    ) -> RemoveChainOutcome {
+        guard let after, before.allSatisfy(\.proves), after.allSatisfy(\.proves) else { return .unreadable }
+        // A row that does not read back is unknown, not empty: every occupied row of the baseline
+        // and the target itself must be present in the after-read (review 1618-CHAIN).
+        let lastNeeded = max(slot, before.lastIndex(where: { $0.status != .empty }) ?? slot)
+        guard lastNeeded < after.count else { return .unreadable }
+        let empty = InsertSlotSnapshot(status: .empty, name: nil)
+        func row(_ chain: [InsertSlotSnapshot], _ index: Int) -> InsertSlotSnapshot {
+            index < chain.count ? chain[index] : empty
+        }
+        let changed = (0..<max(before.count, after.count, slot + 1)).filter { row(before, $0) != row(after, $0) }
+        if changed.isEmpty { return .unchanged }
+        return changed == [slot] && row(after, slot).status == .empty ? .removed : .unexpectedChange
+    }
+
+    /// Whether a slot reading `observed` holds the plug-in the caller named: the exact slot name,
+    /// or a stock effect whose measured slot names include it (`Pitch Correction` reads `PitchCor`).
+    static func removeTargetMatches(expected: String, observed: String) -> Bool {
+        let trimmed = expected.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty, trimmed == observed.trimmingCharacters(in: .whitespacesAndNewlines) { return true }
+        return pluginInsertSpec(named: trimmed)?.matches(observed) ?? false
+    }
+
+    /// The button of an occupied slot that opens its plug-in menu, told apart by its action names.
+    static func pluginSlotMenuButton(in slot: AXUIElement, runtime: AXHelpers.Runtime) -> AXUIElement? {
+        let menuButtons = AXHelpers.getChildren(slot, runtime: runtime).filter { child in
+            guard (AXHelpers.getRole(child, runtime: runtime) ?? "") == (kAXButtonRole as String),
+                  case let .success(actions) = AXHelpers.getActionNamesResult(child, runtime: runtime) else {
+                return false
+            }
+            return pluginSlotControlOpensMenu(actionNames: actions)
+        }
+        return menuButtons.count == 1 ? menuButtons[0] : nil
+    }
+
+    /// The one `No Plug-in` item of the open plug-in menu, or nil.
+    static func noPluginMenuItem(in menu: AXUIElement, runtime: AXHelpers.Runtime) -> AXUIElement? {
+        let items = AXHelpers.getChildren(menu, runtime: runtime).filter {
+            (AXHelpers.getRole($0, runtime: runtime) ?? "") == (kAXMenuItemRole as String)
+                && AXHelpers.getTitle($0, runtime: runtime).map {
+                    AXLocalePolicy.pluginSlotNoPluginMenuItem.matches($0)
+                } == true
+        }
+        return items.count == 1 ? items[0] : nil
+    }
+
+    static func defaultRemovePlugin(
+        params: [String: String],
+        runtime: AXLogicProElements.Runtime = .production,
+        openMenu: (AXUIElement, AXHelpers.Runtime) -> Bool = openPluginSlotMenu,
+        pressNoPlugin: (AXUIElement, AXHelpers.Runtime) async -> Bool = pressLiveNoPluginItem,
+        readbackTimeoutMs: Int = 2_000
+    ) async -> ChannelResult {
+        guard let track = params["track"].flatMap(Int.init), track >= 0,
+              let slotIndex = params["slot"].flatMap(Int.init), slotIndex >= 0,
+              let expected = params["plugin_name"], !expected.isEmpty else {
+            return .error(HonestContract.encodeStateC(
+                error: .invalidParams,
+                hint: "remove_plugin requires 'track' (Int >= 0), 'slot' (Int >= 0) and the plug-in expected there as 'plugin_name'"
+            ))
+        }
+        var base: [String: Any] = ["track": track, "slot": slotIndex, "plugin_name": expected]
+        func refuse(_ error: HonestContract.FailureError, _ hint: String, _ extras: [String: Any] = [:]) -> ChannelResult {
+            .error(HonestContract.encodeStateC(
+                error: error, hint: "refusing remove_plugin: " + hint,
+                extras: base.merging(extras) { $1 }.merging(["write_attempted": false]) { $1 }
+            ))
+        }
+        // Same exact-ordinal rule as insert_plugin (#290/#982): the strip list must read whole.
+        guard AXLogicProElements.appRoot(runtime: runtime) != nil,
+              let mixer = AXLogicProElements.mixerAreaLookup(runtime: runtime).mixer,
+              let enumeration = AXLogicProElements.stripEnumeration(in: mixer, runtime: runtime.ax),
+              enumeration.unreadableChildren == 0 else {
+            return refuse(.elementNotFound, "the visible Mixer's strips did not all read, so no strip can be addressed")
+        }
+        guard track < enumeration.strips.count else {
+            return refuse(.elementNotFound, "track index out of range for visible mixer",
+                          ["visible_strips": enumeration.strips.count])
+        }
+        let strip = enumeration.strips[track]
+        guard let slots = AXLogicProElements.audioPluginInsertSlots(in: strip, runtime: runtime.ax),
+              !slots.contains(where: { $0.readStatus == .unclassified }) else {
+            return refuse(.elementNotFound, "the strip's insert slots did not read or could not be classified")
+        }
+        let baseline = slots.map(InsertSlotSnapshot.init)
+        guard baseline.allSatisfy(\.proves) else {
+            return refuse(.elementNotFound, "a plug-in on this strip did not read, so the chain after the "
+                + "removal could not be shown unchanged")
+        }
+        base["slots_before"] = slots.map { $0.name.map { $0 as Any } ?? NSNull() }
+        guard slotIndex < slots.count else {
+            return refuse(.elementNotFound, "plugin slot out of range for visible mixer strip",
+                          ["visible_slots": slots.count])
+        }
+        let target = slots[slotIndex]
+        guard target.readStatus == .occupiedReadable, let observedName = target.name else {
+            return refuse(.elementNotFound, target.isEmpty
+                ? "slot_empty: there is no plug-in in this slot to remove"
+                : "the plug-in in this slot did not read, so it cannot be shown to be the one named")
+        }
+        guard removeTargetMatches(expected: expected, observed: observedName) else {
+            return refuse(.staleSnapshot, "slot holds '\(observedName)', not '\(expected)'",
+                          ["observed_plugin_name": observedName])
+        }
+        guard let menuButton = pluginSlotMenuButton(in: target.element, runtime: runtime.ax) else {
+            return refuse(.elementNotFound, "the slot has no single control that opens its plug-in menu")
+        }
+        // A plug-in menu already open belongs to some other control; pressing its No Plug-in would
+        // empty a slot this call never named (review 1618-MENU).
+        if let app = AXLogicProElements.appRoot(runtime: runtime),
+           findAudioPluginRootMenu(in: app, runtime: runtime.ax) != nil {
+            return refuse(.unsupportedState, "a plug-in menu is already open, so the menu this call "
+                + "opens could not be told apart from it")
+        }
+        let stripName = AXHelpers.getDescription(strip, runtime: runtime.ax)
+        let stripNames = enumeration.strips.map { AXHelpers.getDescription($0, runtime: runtime.ax) }
+        // Measured live (Logic 13.0, ko): AXShowMenu on this control reports failure while the menu
+        // it opened stays on screen, so its return value cannot say whether a menu is open. The
+        // menu itself is looked for, and anything left open is cleaned up on refusal.
+        let menuActionReported = openMenu(menuButton, runtime.ax)
+        try? await Task.sleep(for: .milliseconds(250))
+        guard await pressNoPlugin(AXLogicProElements.appRoot(runtime: runtime) ?? mixer, runtime.ax) else {
+            let cleanup = livePluginPopupMenuCleaner(runtime)
+            var extras = pluginPopupMenuStateFields(cleanup)
+            extras["menu_failure"] = "no_plugin_item_not_found"
+            extras["menu_open_action_reported"] = menuActionReported
+            return refuse(.elementNotFound,
+                          "the slot's plug-in menu offered no single 'No Plug-in' item; nothing was pressed in it",
+                          extras)
+        }
+
+        // Independent readback: the chain is read again, row by row, until the target reads empty.
+        var after: [InsertSlotSnapshot]?
+        var outcome = RemoveChainOutcome.unreadable
+        let deadline = Date().addingTimeInterval(Double(readbackTimeoutMs) / 1000.0)
+        repeat {
+            after = pluginSlotSnapshot(track: track, runtime: runtime)
+            outcome = classifyRemoveChain(before: baseline, after: after, slot: slotIndex)
+            if outcome == .removed { break }
+            try? await Task.sleep(for: .milliseconds(100))
+        } while Date() < deadline
+        // The readback is by ordinal; it speaks for the target only while the Mixer strip list reads
+        // as it did at the press (review 1618-TARGET).
+        if outcome == .removed,
+           !stripStillTheTarget(track: track, name: stripName, names: stripNames, runtime: runtime) {
+            outcome = .unreadable
+            base["chain_change_reason"] = "target_not_stable"
+        }
+        var extras = base
+        extras["removed_plugin_name"] = observedName
+        extras["verify_source"] = "ax_plugin_slot"
+        extras["slots_after"] = after.map { $0.map { $0.name.map { $0 as Any } ?? NSNull() } } ?? NSNull()
+        extras["preexisting_slots_unchanged"] = outcome == .removed
+        switch outcome {
+        case .removed:
+            // The inverse is insert_plugin of the same stock effect into the same slot. A plug-in
+            // insert_plugin cannot name (not in the measured canon) has none.
+            if let spec = pluginInsertSpec(named: expected) ?? pluginInsertSpec(named: observedName) {
+                extras["inverse"] = [
+                    "tool": "logic_mixer", "command": "insert_plugin",
+                    "params": ["track": track, "slot": slotIndex, "plugin_name": spec.canonicalName,
+                               "confirmed": true] as [String: Any],
+                    // A slot read shows the plug-in's name only: its channel configuration, settings
+                    // and bypass are not recovered, so replaying this restores identity and slot
+                    // alone (review 1618-RESTORE). A strip offering several configurations may
+                    // refuse it until `configuration` is added.
+                    "restores": ["plugin_identity", "slot"],
+                    "not_restored": ["channel_configuration", "settings", "bypass"],
+                ] as [String: Any]
+            } else {
+                extras["inverse"] = NSNull()
+                extras["inverse_unavailable_reason"] = "plugin_not_in_insert_canon"
+            }
+            return .success(HonestContract.encodeStateA(extras: extras))
+        case .unchanged:
+            return .success(HonestContract.encodeStateB(reason: .readbackMismatch, extras: extras))
+        case .unexpectedChange:
+            extras["chain_change_reason"] = "unexpected_chain_change"
+            return .success(HonestContract.encodeStateB(reason: .readbackMismatch, extras: extras))
+        case .unreadable:
+            return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras))
+        }
+    }
+
+    static func openPluginSlotMenu(_ button: AXUIElement, runtime: AXHelpers.Runtime) -> Bool {
+        if case let .success(actions) = AXHelpers.getActionNamesResult(button, runtime: runtime),
+           actions.contains(kAXShowMenuAction as String) {
+            return AXHelpers.performAction(button, kAXShowMenuAction, runtime: runtime)
+        }
+        return AXHelpers.performAction(button, kAXPressAction, runtime: runtime)
+    }
+
+    /// Finds the open plug-in root menu and presses its one `No Plug-in` item.
+    static func pressLiveNoPluginItem(_ app: AXUIElement, runtime: AXHelpers.Runtime) async -> Bool {
+        guard let menu = findAudioPluginRootMenu(in: app, runtime: runtime),
+              let item = noPluginMenuItem(in: menu, runtime: runtime) else { return false }
+        return AXHelpers.performAction(item, kAXPressAction, runtime: runtime)
+    }
+}

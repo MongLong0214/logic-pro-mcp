@@ -10,6 +10,7 @@ this run did not produce.
 `LPM_COVERAGE_BUILD_DIR` at a tree the case builds. Neither is a convenience: without them a
 coverage gate can only be tested by having bad coverage.
 """
+import json
 import os
 import subprocess
 import sys
@@ -52,7 +53,8 @@ HEADER = ("Filename                    Regions    Missed Regions     Cover   Fun
           "------------------------------------------------------------------------\n")
 
 
-def run(report_text, bins=1, profs=1, sources=1, header=HEADER, **env_overrides):
+def run(report_text, bins=1, profs=1, sources=1, header=HEADER,
+        filenames=(), unmapped=(), extra_map=(), **env_overrides):
     """Run the gate over a fixture tree and a fake `llvm-cov` that prints `report_text`.
 
     `header` defaults to the real one; a case testing the column names passes its own, and one
@@ -64,8 +66,31 @@ def run(report_text, bins=1, profs=1, sources=1, header=HEADER, **env_overrides)
         build = root / "build"
         build.mkdir()
         src = _tree(build, bins=bins, profs=profs, sources=sources)
+        if filenames:
+            for name in filenames:
+                path = src / name
+                path.parent.mkdir(exist_ok=True)
+                path.touch()
+        original = env_overrides.get("LPM_COVERAGE_BUILD_ROOT", "/builder")
+        paths = [str(path.relative_to(src)) for path in src.rglob("*.swift")]
+        files = [{"filename": f"{original}/build/src/{name}"} for name in paths if name not in unmapped]
+        files.extend({"filename": name} for name in extra_map)
+        files.append({"filename": f"{original}/Tests/Spec.swift"})
+        (root / "map.json").write_text(json.dumps({"data": [{"files": files}]}))
         fake = root / "fake-llvm-cov"
-        fake.write_text("#!/usr/bin/env bash\ncat <<'REPORT'\n" + report_text + "REPORT\n")
+        fake.write_text("""#!/usr/bin/env bash
+if [[ $1 == export ]]; then
+    cat map.json
+    exit
+fi
+if [[ -n "$WANT_FILE" ]]; then
+    printf '%s\\n' "$@" | grep -Fx -- "$WANT_FILE" >/dev/null || exit 18
+fi
+if [[ -n "$CHECK_REMAP" ]]; then
+    printf '%s\\n' "$@" | grep -Fxq -- "-path-equivalence=$CHECK_REMAP,$PWD" || exit 17
+fi
+cat <<'REPORT'
+""" + report_text + "REPORT\n")
         fake.chmod(0o755)
         env = dict(os.environ,
                    LPM_COVERAGE_BUILD_DIR=str(build),
@@ -73,6 +98,8 @@ def run(report_text, bins=1, profs=1, sources=1, header=HEADER, **env_overrides)
                    LPM_COVERAGE_REPORT=str(root / "report.txt"),
                    LPM_LLVM_COV=str(fake))
         env.pop("GITHUB_STEP_SUMMARY", None)
+        if "WANT_FILE" in env_overrides:
+            env_overrides["WANT_FILE"] = src / env_overrides["WANT_FILE"]
         env.update({k: str(v) for k, v in env_overrides.items()})
         proc = subprocess.run(["bash", str(GATE)], capture_output=True, text=True, env=env,
                               cwd=tmp)
@@ -90,6 +117,40 @@ def main():
 
     rc, out = run(good)
     check("coverage above both floors passes", rc == 0, f"exit {rc}: {out.strip()[:250]}")
+
+    # LLVM falls back to all files (including the tests) when its source filter matches
+    # nothing. Even an above-floor TOTAL from such a report must never qualify.
+    original = "/Users/builder/checkout with spaces"
+    mapped = original + "/build/src/File0.swift " + total()[6:]
+    rc, out = run(mapped + total(), LPM_COVERAGE_BUILD_ROOT=original, CHECK_REMAP=original)
+    check("single source keeps its producer path", rc == 0, out[:250])
+
+    def row(name):
+        return name + " " + total()[6:]
+
+    two = row("File0.swift") + row("File1.swift")
+    cold = "Low Coverage/Cold.swift"
+    for name, report, ok, inputs in (
+            ("complete instrumented set", two, True, {}),
+            ("missing product row", row("File0.swift"), False, {}),
+            ("duplicate masks absent row", row("File0.swift") * 2, False, {}),
+            ("product row in another checkout", two, False, {"extra_map": ["/other/build/src/Cold.swift"]}),
+            ("file without regions", two, True, {"filenames": [cold], "unmapped": [cold]}),
+            ("partial product set", two, False, {"filenames": [cold]}),
+            ("space in a measured path", two + row(cold), True, {"filenames": [cold], "WANT_FILE": cold}),
+            ("ambiguous basename", two + row("Cold.swift"), False, {"filenames": [cold]})):
+        rc, out = run(report + total(), sources=2, LPM_COVERAGE_BUILD_ROOT=original, **inputs)
+        check(name, rc == (0 if ok else 1), out[:250])
+    for path in ("", "relative", "/bad,root", "/a\n/b"):
+        rc, out = run(mapped + total(), LPM_COVERAGE_BUILD_ROOT=path)
+        check(f"invalid coverage checkout {path!r}", rc == 1, out[:250])
+    for extra in ("", "Tests/Spec.swift ", ".build/checkouts/Dependency.swift "):
+        row = extra + total()[6:] if extra else ""
+        rc, out = run(row + total(), LPM_COVERAGE_BUILD_ROOT=original)
+        check(f"no product rows or unrelated row {extra!r}", rc == 1, out[:250])
+    rc, out = run(mapped + "Tests/Spec.swift " + total()[6:] + total(),
+                  LPM_COVERAGE_BUILD_ROOT=original)
+    check("one valid source cannot mask test coverage", rc == 1, out[:250])
 
     # A05 -- the shape a stale cached profile takes once the fresh one is also there. The gate
     # cannot tell which is this run's, and picking is what it must not do.
@@ -211,7 +272,7 @@ def main():
         for failure in failures:
             print(f"FAIL {failure}")
         return 1
-    print("31 case(s) pass: the coverage gate refuses an ambiguous profile, an unreadable report, "
+    print("40 case(s) pass: the coverage gate refuses an ambiguous profile, an unreadable report, "
           "a shifted column and a missed floor")
     return 0
 

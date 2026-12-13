@@ -226,6 +226,7 @@ func findElement(role want: String, attribute: String, equals: String, scope: St
 struct Open: Decodable {
     let kind: String           // "menu-path" | "menu-shortcut" | "element"
     let path: String?
+    let identifier: String?
     let char: String?
     let mods: Int?
     let role: String?
@@ -377,6 +378,13 @@ case "menu-shortcut":
     }
 case "element": target = findElement(role: spec.open.role ?? "", attribute: spec.open.attribute ?? "", equals: spec.open.equals ?? "", scope: spec.open.scope)
 default: error = "unknown open kind \(spec.open.kind)"
+}
+// A menu may have been rebuilt since the census. Reject a different command
+// even if AX still presents the same title and submenu path.
+if let item = target, let selector = spec.open.identifier,
+   str(item, kAXIdentifierAttribute as String) != selector || attr(item, kAXEnabledAttribute as String) as? Bool != true {
+    target = nil
+    error = "the menu command changed or is disabled"
 }
 if target == nil && error == nil { error = "the element to open was not found (\(spec.open.kind))" }
 if let t = target {

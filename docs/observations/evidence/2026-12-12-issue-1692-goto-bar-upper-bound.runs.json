@@ -1,0 +1,574 @@
+{
+ "runs": [
+  {
+   "build": "this branch release with the bound lifted to 999999 for measurement, sha256 099286a37bd382630ce85adc9c2664215db90bee6776e1d9bf2b80830410d033",
+   "date": "2026-12-12",
+   "locale": "ko-KR",
+   "setup": "120 bpm, regions at bar 20000 and 999999",
+   "harness": "Scripts/observations/goto-bar-upper-bound.py (earlier probe variants for the 120 bpm runs)",
+   "result": {
+    "extend": [
+     {
+      "bar": 20000,
+      "state": null,
+      "reason": null,
+      "raw": "{'bar': 20000, 'created_track': 4, 'display_mode_restored': True, 'display_mode_switched_from': '비트 및 프로젝트', 'end_bar': 20001, 'expected_end_bar': 20001, 'expected_start_bar': 1, 'instrument': 'not-attempted', 'method': 'smf_import', 'note_count': 1, 'raw_help': '리전은 1 마디 에서 시작하여 20001 마디 에서 끝납니다., MIDI 리전. MIDI 노트 및 컨트롤러 이벤트를 포함합니다. 가운데를 드래그하여 이동하고, 하단 가장자리를 드래그하여 크기를 조정하며, 상단 오른쪽 모서리를 드래그하여 루핑합니다. 도구를 사용하여 그 외의 편집을 수행합니다. ', 'recorded_to_track': 4, 'region_kind': 'midi', 'region_name': 'MIDI 리전', 'start_bar': 1, 'success': True, 'target_track_index': 4, 'target_track_name': 'Studio Grand', '"
+     },
+     {
+      "bar": 999999,
+      "state": null,
+      "reason": "timing_mismatch",
+      "raw": "{'method': 'smf_import', 'expected_start_bar': 1, 'display_mode_switched_from': '비트 및 프로젝트', 'instrument': 'not-attempted', 'region_kind': 'midi', 'success': False, 'new_region_count': 1, 'verify_source': 'ax_region_delta', 'expected_end_bar': 1000000, 'target_track_index': 5, 'recorded_to_track': 5, 'hint': 'record_sequence region readback did not match the expected bar envelope', 'region_count': 3, 'target_track_name': 'Studio Grand', 'start_bar': 1, 'display_mode_restored': True, 'end_bar': 2, 'bar': 999999, 'note_count': 1, 'created_track': 5, 'raw_help': '리전은 1 마디 에서 시작하여 2 마디 에서 끝납니다., M"
+     }
+    ],
+    "goto": [
+     {
+      "phase": "before_extend",
+      "bar": 10000,
+      "observed": "129.1",
+      "reason": "readback_mismatch",
+      "state": "B"
+     },
+     {
+      "phase": "before_extend",
+      "bar": 20000,
+      "observed": "129.1",
+      "reason": "readback_mismatch",
+      "state": "B"
+     },
+     {
+      "phase": "before_extend",
+      "bar": 40000,
+      "observed": "129.1",
+      "reason": "readback_mismatch",
+      "state": "B"
+     },
+     {
+      "phase": "before_extend",
+      "bar": 99999,
+      "observed": "129.1",
+      "reason": "readback_mismatch",
+      "state": "B"
+     },
+     {
+      "phase": "after_extend_20000",
+      "bar": 9999,
+      "state": "A",
+      "reason": null,
+      "observed": "9999.1"
+     },
+     {
+      "phase": "after_extend_20000",
+      "bar": 10000,
+      "state": "A",
+      "reason": null,
+      "observed": "10000.1"
+     },
+     {
+      "phase": "after_extend_20000",
+      "bar": 16383,
+      "state": "A",
+      "reason": null,
+      "observed": "16383.1"
+     },
+     {
+      "phase": "after_extend_20000",
+      "bar": 16384,
+      "state": "A",
+      "reason": null,
+      "observed": "16384.1"
+     },
+     {
+      "phase": "after_extend_20000",
+      "bar": 32767,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "20001.1"
+     },
+     {
+      "phase": "after_extend_20000",
+      "bar": 32768,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "20001.1"
+     },
+     {
+      "phase": "after_extend_20000",
+      "bar": 65535,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "20001.1"
+     },
+     {
+      "phase": "after_extend_20000",
+      "bar": 65536,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "20001.1"
+     },
+     {
+      "phase": "after_extend_20000",
+      "bar": 99999,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "20001.1"
+     },
+     {
+      "phase": "after_extend_20000",
+      "bar": 100000,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "20001.1"
+     },
+     {
+      "phase": "after_extend_20000",
+      "bar": 999999,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "20001.1"
+     },
+     {
+      "phase": "after_extend_999999",
+      "bar": 9999,
+      "state": "A",
+      "reason": null,
+      "observed": "9999.1"
+     },
+     {
+      "phase": "after_extend_999999",
+      "bar": 10000,
+      "state": "A",
+      "reason": null,
+      "observed": "10000.1"
+     },
+     {
+      "phase": "after_extend_999999",
+      "bar": 16383,
+      "state": "A",
+      "reason": null,
+      "observed": "16383.1"
+     },
+     {
+      "phase": "after_extend_999999",
+      "bar": 16384,
+      "state": "A",
+      "reason": null,
+      "observed": "16384.1"
+     },
+     {
+      "phase": "after_extend_999999",
+      "bar": 32767,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "20001.1"
+     },
+     {
+      "phase": "after_extend_999999",
+      "bar": 32768,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "20001.1"
+     },
+     {
+      "phase": "after_extend_999999",
+      "bar": 65535,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "20001.1"
+     },
+     {
+      "phase": "after_extend_999999",
+      "bar": 65536,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "20001.1"
+     },
+     {
+      "phase": "after_extend_999999",
+      "bar": 99999,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "20001.1"
+     },
+     {
+      "phase": "after_extend_999999",
+      "bar": 100000,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "20001.1"
+     },
+     {
+      "phase": "after_extend_999999",
+      "bar": 999999,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "20001.1"
+     }
+    ]
+   }
+  },
+  {
+   "build": "this branch release with the bound lifted to 999999 for measurement, sha256 099286a37bd382630ce85adc9c2664215db90bee6776e1d9bf2b80830410d033",
+   "date": "2026-12-12",
+   "locale": "ko-KR",
+   "setup": "120 bpm, regions at bars 32766..100000",
+   "harness": "Scripts/observations/goto-bar-upper-bound.py (earlier probe variants for the 120 bpm runs)",
+   "result": {
+    "extend": [
+     {
+      "bar": 32766,
+      "state": null,
+      "reason": null,
+      "raw": "{'bar': 32766, 'created_track': 4, 'display_mode_restored': True, 'display_mode_switched_from': '비트 및 프로젝트', 'end_bar': 32767, 'expected_end_bar': 32767, 'expected_start_bar': 1, 'instrument': 'not-attempted', 'method': 'smf_import', 'note_count': 1, 'raw_help': '리전은 1 마디 에서 시작하여 32767 마디 에서 끝납니다., MIDI 리전. MIDI 노트 및 컨트롤러 이벤트를 포함합니다. 가운데를 드래그하여 이동하고, 하단 가장자리를 드래그하여 크기를 조정하며, 상단 오른쪽 모서리를 드래그하여 루핑합니다. 도구를 사용하여 그 외의 편집을 수행합니다. ', 'recorded_to_track': 4, 'region_kind': 'midi', 'region_name': 'MIDI 리전', 'start_bar': 1, 'success': True, 'target_track_index': 4, 'target_track_name': 'Studio Grand', '"
+     },
+     {
+      "bar": 32767,
+      "state": null,
+      "reason": null,
+      "raw": "{'bar': 32767, 'created_track': 5, 'display_mode_restored': True, 'display_mode_switched_from': '비트 및 프로젝트', 'end_bar': 32768, 'expected_end_bar': 32768, 'expected_start_bar': 1, 'instrument': 'not-attempted', 'method': 'smf_import', 'note_count': 1, 'raw_help': '리전은 1 마디 에서 시작하여 32768 마디 에서 끝납니다., MIDI 리전. MIDI 노트 및 컨트롤러 이벤트를 포함합니다. 가운데를 드래그하여 이동하고, 하단 가장자리를 드래그하여 크기를 조정하며, 상단 오른쪽 모서리를 드래그하여 루핑합니다. 도구를 사용하여 그 외의 편집을 수행합니다. ', 'recorded_to_track': 5, 'region_kind': 'midi', 'region_name': 'MIDI 리전', 'start_bar': 1, 'success': True, 'target_track_index': 5, 'target_track_name': 'Studio Grand', '"
+     },
+     {
+      "bar": 32768,
+      "state": null,
+      "reason": null,
+      "raw": "{'bar': 32768, 'created_track': 6, 'display_mode_restored': True, 'display_mode_switched_from': '비트 및 프로젝트', 'end_bar': 32769, 'expected_end_bar': 32769, 'expected_start_bar': 1, 'instrument': 'not-attempted', 'method': 'smf_import', 'note_count': 1, 'raw_help': '리전은 1 마디 에서 시작하여 32769 마디 에서 끝납니다., MIDI 리전. MIDI 노트 및 컨트롤러 이벤트를 포함합니다. 가운데를 드래그하여 이동하고, 하단 가장자리를 드래그하여 크기를 조정하며, 상단 오른쪽 모서리를 드래그하여 루핑합니다. 도구를 사용하여 그 외의 편집을 수행합니다. ', 'recorded_to_track': 6, 'region_kind': 'midi', 'region_name': 'MIDI 리전', 'start_bar': 1, 'success': True, 'target_track_index': 6, 'target_track_name': 'Studio Grand', '"
+     },
+     {
+      "bar": 40000,
+      "state": null,
+      "reason": null,
+      "raw": "{'bar': 40000, 'created_track': 7, 'display_mode_restored': True, 'display_mode_switched_from': '비트 및 프로젝트', 'end_bar': 40001, 'expected_end_bar': 40001, 'expected_start_bar': 1, 'instrument': 'not-attempted', 'method': 'smf_import', 'note_count': 1, 'raw_help': '리전은 1 마디 에서 시작하여 40001 마디 에서 끝납니다., MIDI 리전. MIDI 노트 및 컨트롤러 이벤트를 포함합니다. 가운데를 드래그하여 이동하고, 하단 가장자리를 드래그하여 크기를 조정하며, 상단 오른쪽 모서리를 드래그하여 루핑합니다. 도구를 사용하여 그 외의 편집을 수행합니다. ', 'recorded_to_track': 7, 'region_kind': 'midi', 'region_name': 'MIDI 리전', 'start_bar': 1, 'success': True, 'target_track_index': 7, 'target_track_name': 'Studio Grand', '"
+     },
+     {
+      "bar": 65535,
+      "state": null,
+      "reason": null,
+      "raw": "{'bar': 65535, 'created_track': 8, 'display_mode_restored': True, 'display_mode_switched_from': '비트 및 프로젝트', 'end_bar': 65536, 'expected_end_bar': 65536, 'expected_start_bar': 1, 'instrument': 'not-attempted', 'method': 'smf_import', 'note_count': 1, 'raw_help': '리전은 1 마디 에서 시작하여 65536 마디 에서 끝납니다., MIDI 리전. MIDI 노트 및 컨트롤러 이벤트를 포함합니다. 가운데를 드래그하여 이동하고, 하단 가장자리를 드래그하여 크기를 조정하며, 상단 오른쪽 모서리를 드래그하여 루핑합니다. 도구를 사용하여 그 외의 편집을 수행합니다. ', 'recorded_to_track': 8, 'region_kind': 'midi', 'region_name': 'MIDI 리전', 'start_bar': 1, 'success': True, 'target_track_index': 8, 'target_track_name': 'Studio Grand', '"
+     },
+     {
+      "bar": 100000,
+      "state": null,
+      "reason": null,
+      "raw": "{'bar': 100000, 'created_track': 9, 'display_mode_restored': True, 'display_mode_switched_from': '비트 및 프로젝트', 'end_bar': 100001, 'expected_end_bar': 100001, 'expected_start_bar': 1, 'instrument': 'not-attempted', 'method': 'smf_import', 'note_count': 1, 'raw_help': '리전은 1 마디 에서 시작하여 100001 마디 에서 끝납니다., MIDI 리전. MIDI 노트 및 컨트롤러 이벤트를 포함합니다. 가운데를 드래그하여 이동하고, 하단 가장자리를 드래그하여 크기를 조정하며, 상단 오른쪽 모서리를 드래그하여 루핑합니다. 도구를 사용하여 그 외의 편집을 수행합니다. ', 'recorded_to_track': 9, 'region_kind': 'midi', 'region_name': 'MIDI 리전', 'start_bar': 1, 'success': True, 'target_track_index': 9, 'target_track_name': 'Studio Grand"
+     }
+    ],
+    "goto": [
+     {
+      "phase": "after_extend_32766",
+      "bar": 32766,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "21601.1"
+     },
+     {
+      "phase": "after_extend_32766",
+      "bar": 32767,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "21601.1"
+     },
+     {
+      "phase": "after_extend_32766",
+      "bar": 32768,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "21601.1"
+     },
+     {
+      "phase": "after_extend_32766",
+      "bar": 32769,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "21601.1"
+     },
+     {
+      "phase": "after_extend_32766",
+      "bar": 65535,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "21601.1"
+     },
+     {
+      "phase": "after_extend_32766",
+      "bar": 99999,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "21601.1"
+     },
+     {
+      "phase": "after_extend_32767",
+      "bar": 32766,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "21601.1"
+     },
+     {
+      "phase": "after_extend_32767",
+      "bar": 32767,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "21601.1"
+     },
+     {
+      "phase": "after_extend_32767",
+      "bar": 32768,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "21601.1"
+     },
+     {
+      "phase": "after_extend_32767",
+      "bar": 32769,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "21601.1"
+     },
+     {
+      "phase": "after_extend_32767",
+      "bar": 65535,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "21601.1"
+     },
+     {
+      "phase": "after_extend_32767",
+      "bar": 99999,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "21601.1"
+     },
+     {
+      "phase": "after_extend_32768",
+      "bar": 32766,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "21601.1"
+     },
+     {
+      "phase": "after_extend_32768",
+      "bar": 32767,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "21601.1"
+     },
+     {
+      "phase": "after_extend_32768",
+      "bar": 32768,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "21601.1"
+     },
+     {
+      "phase": "after_extend_32768",
+      "bar": 32769,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "21601.1"
+     },
+     {
+      "phase": "after_extend_32768",
+      "bar": 65535,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "21601.1"
+     },
+     {
+      "phase": "after_extend_32768",
+      "bar": 99999,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "21601.1"
+     },
+     {
+      "phase": "after_extend_40000",
+      "bar": 32766,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "21601.1"
+     },
+     {
+      "phase": "after_extend_40000",
+      "bar": 32767,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "21601.1"
+     },
+     {
+      "phase": "after_extend_40000",
+      "bar": 32768,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "21601.1"
+     },
+     {
+      "phase": "after_extend_40000",
+      "bar": 32769,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "21601.1"
+     },
+     {
+      "phase": "after_extend_40000",
+      "bar": 65535,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "21601.1"
+     },
+     {
+      "phase": "after_extend_40000",
+      "bar": 99999,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "21601.1"
+     },
+     {
+      "phase": "after_extend_65535",
+      "bar": 32766,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "21601.1"
+     },
+     {
+      "phase": "after_extend_65535",
+      "bar": 32767,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "21601.1"
+     },
+     {
+      "phase": "after_extend_65535",
+      "bar": 32768,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "21601.1"
+     },
+     {
+      "phase": "after_extend_65535",
+      "bar": 32769,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "21601.1"
+     },
+     {
+      "phase": "after_extend_65535",
+      "bar": 65535,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "21601.1"
+     },
+     {
+      "phase": "after_extend_65535",
+      "bar": 99999,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "21601.1"
+     },
+     {
+      "phase": "after_extend_100000",
+      "bar": 32766,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "21601.1"
+     },
+     {
+      "phase": "after_extend_100000",
+      "bar": 32767,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "21601.1"
+     },
+     {
+      "phase": "after_extend_100000",
+      "bar": 32768,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "21601.1"
+     },
+     {
+      "phase": "after_extend_100000",
+      "bar": 32769,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "21601.1"
+     },
+     {
+      "phase": "after_extend_100000",
+      "bar": 65535,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "21601.1"
+     },
+     {
+      "phase": "after_extend_100000",
+      "bar": 99999,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "21601.1"
+     }
+    ]
+   }
+  },
+  {
+   "build": "this branch release with the bound lifted to 999999 for measurement, sha256 099286a37bd382630ce85adc9c2664215db90bee6776e1d9bf2b80830410d033",
+   "date": "2026-12-12",
+   "locale": "ko-KR",
+   "setup": "240 bpm, region at bar 50000",
+   "harness": "Scripts/observations/goto-bar-upper-bound.py (earlier probe variants for the 120 bpm runs)",
+   "result": {
+    "extend": [
+     {
+      "bar": 50000,
+      "state": null,
+      "reason": null,
+      "raw": "{'bar': 50000, 'created_track': 4, 'display_mode_restored': True, 'display_mode_switched_from': '비트 및 프로젝트', 'end_bar': 50001, 'expected_end_bar': 50001, 'expected_start_bar': 1, 'instrument': 'not-attempted', 'method': 'smf_import', 'note_count': 1, 'raw_help': '리전은 1 마디 에서 시작하여 50001 마디 에서 끝납니다., MIDI 리전. MIDI 노트 및 컨트롤러 이벤트를 포함합니다. 가운데를 드래그하여 이동하고, 하단 가장자리를 드래그하여 크기를 조정하며, 상단 오른쪽 모서리를 드래그하여 루핑합니다. 도구를 사용하여 그 외의 편집을 수행합니다. ', 'recorded_to_track': 4, 'region_kind': 'midi', 'region_name': 'MIDI 리전', 'start_bar': 1, 'success': True, 'target_track_index': 4, 'target_track_name': 'Studio Grand', '"
+     }
+    ],
+    "goto": [
+     {
+      "phase": "after_extend_50000",
+      "bar": 21601,
+      "state": "A",
+      "reason": null,
+      "observed": "21601.1"
+     },
+     {
+      "phase": "after_extend_50000",
+      "bar": 21602,
+      "state": "A",
+      "reason": null,
+      "observed": "21602.1"
+     },
+     {
+      "phase": "after_extend_50000",
+      "bar": 43200,
+      "state": "A",
+      "reason": null,
+      "observed": "43200.1"
+     },
+     {
+      "phase": "after_extend_50000",
+      "bar": 43201,
+      "state": "A",
+      "reason": null,
+      "observed": "43201.1"
+     },
+     {
+      "phase": "after_extend_50000",
+      "bar": 43202,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "43201.1"
+     },
+     {
+      "phase": "after_extend_50000",
+      "bar": 99999,
+      "state": "B",
+      "reason": "readback_mismatch",
+      "observed": "43201.1"
+     }
+    ],
+    "tempo": "{'focus_restored': False, 'observed': 240, 'requested': 240, 'state': 'A', 'success': True, 'trace_id': 'lpmcp_79441607-05B7-45FB-A815-2BA9700F9CE9', 'verified': True, 'via': 'slider'}"
+   }
+  }
+ ]
+}
