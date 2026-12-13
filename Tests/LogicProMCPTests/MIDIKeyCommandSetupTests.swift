@@ -151,6 +151,28 @@ private func midiSetupRuntime(
     #expect(!writeAttempted)
 }
 
+@Test func midiSetupDispatcherRefusesDuplicateOperationsWithoutPublishingPartialResults() async throws {
+    let result = await SystemDispatcher.handle(
+        command: "setup_midi_key_commands",
+        params: ["consent": .string("true"), "mode": .string("check")],
+        router: ChannelRouter(),
+        cache: StateCache(),
+        midiKeyCommandSetup: { _, _ in
+            .checked([
+                .init(operation: "edit.undo", inspection: .matchingLabelUnverifiedSource),
+                .init(operation: "edit.undo", inspection: .conflicting),
+            ])
+        }
+    )
+    let body = try #require(sharedJSONObject(sharedToolText(result)))
+    #expect(body["state"] as? String == "C")
+    #expect(body["stage"] as? String == "duplicate_operation")
+    #expect(body["inspections"] == nil)
+    #expect(body["bound_operations"] == nil)
+    let attempted = try #require(body["write_attempted"] as? Bool)
+    #expect(!attempted)
+}
+
 @Test func midiSetupDispatcherKeepsMatchingLabelSourceUnverified() async throws {
     let result = await SystemDispatcher.handle(
         command: "setup_midi_key_commands",

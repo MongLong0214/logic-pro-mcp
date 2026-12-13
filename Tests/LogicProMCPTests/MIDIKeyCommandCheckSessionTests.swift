@@ -9,6 +9,7 @@ import Testing
         var optionKPosts = 0
         var typed: [String] = []
         var closePresses = 0
+        var searchWrites = 0
         var ownsGate = true
         var frontmost = true
     }
@@ -36,6 +37,8 @@ import Testing
         closeLeavesWindowWithDifferentTitle: Bool = false,
         echoQuery: Bool = false,
         ignoreSecondClear: Bool = false,
+        replaceAfterFirstReading: Bool = false,
+        replaceDuringSecondClear: Bool = false,
         matchingAssignment: String = "CC 98 (127)"
     ) -> Fixture {
         let builder = FakeAXRuntimeBuilder()
@@ -102,15 +105,27 @@ import Testing
                     : [AXUIElement]())
         )
 
+        @Sendable func replaceWindow() {
+            builder.setAttribute(competingWindow, kAXTitleAttribute as String, "Key Command Assignments – U.S.")
+            builder.setAttribute(app, kAXWindowsAttribute as String, [competingWindow])
+        }
+
         let ax = builder.makeAXRuntime(
             appElement: app,
             attributeValueResultHandler: { element, attribute in
+                if replaceAfterFirstReading, CFEqual(element, assignment),
+                   attribute == (kAXValueAttribute as String) { replaceWindow() }
                 guard titleReadFails,
                       CFEqual(element, window),
                       attribute == (kAXTitleAttribute as String) else { return nil }
                 return .failure(.init(raw: AXError.cannotComplete.rawValue))
             },
             setAttributeHandler: { element, attribute, value in
+                if CFEqual(element, search) {
+                    probe.searchWrites += 1
+                    if replaceDuringSecondClear, !probe.typed.isEmpty,
+                       attribute == (kAXValueAttribute as String) { replaceWindow() }
+                }
                 if ignoreSecondClear, !probe.typed.isEmpty, CFEqual(element, search),
                    attribute == (kAXValueAttribute as String) { return true }
                 builder.setAttribute(element, attribute, value)
@@ -171,6 +186,21 @@ import Testing
             elements: elements
         )
         return Fixture(builder: builder, app: app, window: window, probe: probe, runtime: runtime)
+    }
+
+    @Test(arguments: [true, false])
+    func replacementWindowStopsTheNextLookup(beforeClear: Bool) {
+        let fixture = fixture(
+            replaceAfterFirstReading: beforeClear,
+            replaceDuringSecondClear: !beforeClear
+        )
+        let outcome = MIDIKeyCommandCheckSession.inspect(
+            entries: MIDIKeyCommandBindingCatalog.checkEntries, runtime: fixture.runtime
+        )
+        #expect(outcome == .failed(stage: beforeClear ? "search_field" : "search_focus", cleanupConfirmed: true))
+        #expect(fixture.probe.typed == ["Toggle Metronome Click"])
+        #expect(fixture.probe.searchWrites == (beforeClear ? 2 : 3))
+        #expect(fixture.probe.closePresses == 0)
     }
 
     @Test func catalogUsesOneOwnedWindowAndClassifiesEachRowAgainstItsOwnCC() {

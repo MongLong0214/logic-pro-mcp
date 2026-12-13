@@ -841,9 +841,25 @@ struct SystemDispatcher: OperationTraceDispatching {
                 func operations(_ inspection: MIDIKeyCommandSetup.Inspection) -> [String] {
                     readings.filter { $0.inspection == inspection }.map(\.operation)
                 }
-                let byOperation = Dictionary(uniqueKeysWithValues: readings.map {
-                    ($0.operation, $0.inspection.rawValue)
-                })
+                let byOperation = Dictionary(
+                    readings.map { ($0.operation, $0.inspection.rawValue) },
+                    uniquingKeysWith: { first, _ in first }
+                )
+                guard byOperation.count == readings.count else {
+                    setupResult = toolTextResult(HonestContract.encodeStateC(
+                        error: .readbackUnavailable,
+                        hint: "The Key Commands check returned a duplicate operation.",
+                        extras: [
+                            "stage": "duplicate_operation",
+                            "operation": OperationID.systemSetupMIDIKeyCommands.rawValue,
+                            "mode": MIDIKeyCommandSetup.Mode.check.rawValue,
+                            "write_attempted": false,
+                            "configuration_write_attempted": false,
+                            "cleanup_confirmed": true,
+                        ]
+                    ), isError: true)
+                    break
+                }
                 setupResult = toolTextResult(HonestContract.encodeStateB(
                     reason: .readbackUnavailable,
                     extras: [
