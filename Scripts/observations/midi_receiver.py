@@ -4,6 +4,7 @@ Compile midi_receiver.swift with swiftc. Under the live lock, call measure with
 the server and receiver paths and a guard returning the verified project/locale
 identity on every call. Never starts recording or assumes that sound was heard.
 """
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import select
@@ -21,25 +22,56 @@ def cases():
         notes = list(range(size))
         yield "send_chord", dict(notes=notes, velocity=1, duration_ms=0), (
             [[144, n, 1] for n in notes] + [[128, n, 0] for n in notes])
-    yield "send_note", dict(note=60, velocity=64, duration_ms=0), [[144, 60, 64], [128, 60, 0]]
+    for duration in (0, 500, 2000):
+        yield "send_note", dict(note=60, velocity=64, duration_ms=duration), [[144, 60, 64], [128, 60, 0]]
     for key, offset in (("signed_value", 8192), ("value", 0)):
         for value, low, high in ((0, 0, 0), (16383, 127, 127), (8192, 0, 64)):
             yield "send_pitch_bend", {key: value - offset}, [[224, low, high]]
+    for params in (dict(value=16384), dict(signed_value=-8193), dict(value=8192, signed_value=0)):
+        yield "send_pitch_bend", params, []
 
 
-def verify(command, expected, receipt, packets):
-    if not isinstance(receipt, dict) or any((
-        receipt.get("operation") != "midi." + command,
-        receipt.get("success") is not True, receipt.get("verified") is not False,
-        receipt.get("state") != "B", receipt.get("message_count") != len(expected),
-    )):
+TOLERANCE_MS = 100
+CHORD = dict(notes=[60, 64, 67], velocity=1, duration_ms=10000)
+ONS = [[144, n, 1] for n in CHORD["notes"]]
+OFFS = [[128, n, 0] for n in CHORD["notes"]]
+
+
+def messages(packets):
+    result = []
+    for packet in packets:
+        data = packet["bytes"]
+        if (not data or len(data) % 3 or any(type(b) is not int for b in data)
+                or type(packet["timeStamp"]) is not int or packet["timeStamp"] < 0
+                or type(packet["received"]) is not int or packet["received"] <= 0):
+            raise ValueError("invalid MIDI packet")
+        result.extend(data[i:i + 3] for i in range(0, len(data), 3))
+    return result
+
+
+def elapsed(packets, clock):
+    # An immediate MIDI send can have a zero timestamp. Never mix clocks within a pair.
+    field = "timeStamp" if all(p["timeStamp"] for p in packets) else "received"
+    ticks = packets[-1][field] - packets[0][field]
+    if any(type(clock[k]) is not int or clock[k] <= 0 for k in ("numer", "denom")):
+        raise ValueError("invalid Mach timebase")
+    return ticks * clock["numer"] / clock["denom"] / 1_000_000
+
+
+def verify(command, params, expected, receipt, packets, clock):
+    if messages(packets) != expected:
+        raise ValueError(f"{command} incorrect receiver bytes")
+    if not expected:
+        if receipt.get("state") != "C" or receipt.get("error") != "invalid_params" or receipt.get("success") is not False:
+            raise ValueError(f"missing pitch bend refusal: {receipt}")
+        return
+    if (receipt.get("operation") != "midi." + command or receipt.get("state") != "B"
+            or receipt.get("success") is not True or receipt.get("verified") is not False
+            or receipt.get("message_count") != len(expected)):
         raise ValueError(f"{command} missing send receipt: {receipt}")
-    if not packets or any(not p or len(p) % 3 or any(type(b) is not int for b in p) for p in packets):
-        raise ValueError(f"{command} incomplete MIDI packet")
-    messages = [p[i:i + 3] for p in packets for i in range(0, len(p), 3)]
-    if messages != expected:
-        raise ValueError(f"{command} incorrect receiver bytes: {messages}")
-    return len(messages)
+    duration = params.get("duration_ms", 0)
+    if duration and abs(elapsed(packets, clock) - duration) > TOLERANCE_MS:
+        raise ValueError(f"note duration outside tolerance: {elapsed(packets, clock)} ms")
 
 
 def read_line(process):
@@ -51,26 +83,67 @@ def read_line(process):
     return line.strip()
 
 
-def collect(server, sink, guard, identity):
-    if not identity:
-        raise ValueError("missing fixture identity")
+def drain(sink):
+    sink.stdin.write("\n")
+    sink.stdin.flush()
+    return json.loads(read_line(sink))
+
+
+def verify_cancelled(row, clock):
+    before, after = row["before_cancel"], row["after_cancel"]
+    if (row["params"] != CHORD or messages(before) != ONS or messages(after) != OFFS
+            or not 0 <= elapsed(before + after, clock) < CHORD["duration_ms"] / 2):
+        raise ValueError("cancelled chord did not release each started note early")
+
+
+def cancel_chord(server, sink, clock):
+    # A cancelled JSON-RPC request may never reply. Synchronize on actual receiver bytes.
+    rid = "receiver-held-chord"
+    server._write({"jsonrpc": "2.0", "id": rid, "method": "tools/call",
+                   "params": {"name": "logic_midi", "arguments": {
+                       "command": "send_chord", "params": dict(channel=1, **CHORD)}}})
+    before, after = [], []
+    deadline = time.monotonic() + 3
+    try:
+        while time.monotonic() < deadline and len(messages(before)) < len(ONS):
+            time.sleep(0.02)
+            before.extend(drain(sink))
+    finally:
+        server._write({"jsonrpc": "2.0", "method": "notifications/cancelled",
+                       "params": {"requestId": rid, "reason": "receiver cleanup check"}})
+    # Keep the server alive for normal release even if cancellation was ignored.
+    deadline = time.monotonic() + CHORD["duration_ms"] / 1000 + 1
+    while time.monotonic() < deadline and len(messages(after)) < len(OFFS):
+        time.sleep(0.05)
+        after.extend(drain(sink))
+    time.sleep(0.2)
+    after.extend(drain(sink))
+    row = dict(params=CHORD, before_cancel=before, after_cancel=after)
+    verify_cancelled(row, clock)
+    return row
+
+
+def collect(server, sink, guard, identity, clock):
+    captured = datetime.now(timezone.utc).astimezone().isoformat()
     rows = []
     for command, params, expected in cases():
         if guard() != identity:
             raise RuntimeError("fixture changed")
         call = server.tool("logic_midi", command, dict(channel=1, **params), timeout_s=10)
-        # Drain asynchronous callbacks after the send receipt, preserving packet boundaries.
         time.sleep(0.2)
-        sink.stdin.write("\n")
-        sink.stdin.flush()
-        packets = json.loads(read_line(sink))
-        receipt = call["body"]
-        count = verify(command, expected, receipt, packets)
-        rows.append(dict(command=command, params=params, packets=packets, message_count=count,
-                         sent={k: receipt[k] for k in ("operation", "success", "verified", "state", "message_count")}))
+        packets = drain(sink)
+        receipt = call["body"] or {}
+        verify(command, params, expected, receipt, packets, clock)
+        keys = ("operation", "success", "verified", "state", "message_count") if expected else ("state", "error", "success")
+        rows.append(dict(command=command, params=params, packets=packets,
+                         receipt={k: receipt[k] for k in keys}))
     if guard() != identity:
         raise RuntimeError("fixture changed")
-    return dict(host=identity, channel=1, rows=rows, logic_recording="unmeasured", audible="unmeasured")
+    cancelled = cancel_chord(server, sink, clock)
+    if guard() != identity:
+        raise RuntimeError("fixture changed")
+    return dict(host=identity, captured_at=captured, timebase=clock, channel=1, rows=rows, cancelled=cancelled,
+                logic_recording="unmeasured", audible="unmeasured")
 
 
 def measure(binary, receiver, guard):
@@ -84,9 +157,8 @@ def measure(binary, receiver, guard):
         server.tool("logic_midi", "list_ports", timeout_s=15)
         with subprocess.Popen([receiver], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as sink:
             try:
-                if read_line(sink) != "ready":
-                    raise RuntimeError("receiver unavailable")
-                result = collect(server, sink, guard, identity)
+                clock = json.loads(read_line(sink))
+                result = collect(server, sink, guard, identity, clock)
             finally:
                 sink.stdin.close()
                 try:
@@ -97,8 +169,14 @@ def measure(binary, receiver, guard):
             if sink.returncode:
                 raise RuntimeError("receiver failed")
     finally:
-        if not server.stop().get("pid_gone"):
-            raise RuntimeError("server shutdown unconfirmed")
+        original = sys.exc_info()[1]
+        try:
+            if not server.stop().get("pid_gone"):
+                raise RuntimeError("server shutdown unconfirmed")
+        except Exception as cleanup:
+            if original is not None:
+                raise cleanup from original
+            raise
     return result
 
 
