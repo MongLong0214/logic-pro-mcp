@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+- Reusable instrument models generate fresh 24-bit samples and a two-layer Sampler fixture from bounded parameters. The offline verifier checks each sample and zone against a deterministic rebuild (#1753).
 - The offline score tools estimate a conductor map from aligned local audio and an existing Logic MIDI export. They preserve the source note and control streams and report uncertain meter or pitch conflicts (#1752).
 - A local WAV validator checks the full mix and instrument files before score alignment. It reports format and clock mismatches, records vocal exclusions and detects input changes without opening a project (#1751).
 - The Swift library adds [instrumental scoring](docs/score-measure.md) for a fixed mix, stems and bar map (#1750). Existing audio comparison commands are unchanged. Does not drive Logic. Logic 12.4 not run.
