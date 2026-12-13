@@ -1949,3 +1949,83 @@ private final class TempoListFixture: @unchecked Sendable {
         renderCurrentRow()
     }
 }
+
+extension TempoMapAXTests {
+    /// Logic's measured unit slider steps were visible in the first read pair (docs/observations/
+    /// 2026-12-12-tempo-list-control-readback.json); no late render after corroborated unchanged
+    /// reads was ever measured. Such a render reads exactly like a stuck action followed by an
+    /// external one-BPM edit, so an intermediate step that appears late must stop the walk.
+    @Test(
+        "a render that arrives before the old value is corroborated twice keeps the walk going",
+        arguments: [1, 2, 3], [(118.0, 121.0), (60.0, 58.0)]
+    )
+    func earlyRenderConverges(delay: Int, walk: (start: Double, target: Double)) {
+        let fixture = TempoListFixture(tempo: walk.start, postWriteRenderDelayAXRowsReads: delay)
+        let outcome = TempoMapAX.setExistingTempo(
+            at: 0, to: walk.target, in: fixture.window, localeIdentifier: "ko-KR", runtime: fixture.runtime()
+        )
+        let writes = Int(abs(walk.target - walk.start))
+        #expect(outcome == .converged(initial: walk.start, observed: walk.target, writes: writes))
+        #expect(fixture.unitActions.count == writes)
+    }
+
+    @Test(
+        "a late intermediate render reads like a stuck write plus an external edit, so the walk stops without an inverse",
+        arguments: [4, 5, 6, 7, 8], [(118.0, 121.0), (60.0, 58.0)]
+    )
+    func lateIntermediateRenderStopsWithoutInverse(delay: Int, walk: (start: Double, target: Double)) {
+        let fixture = TempoListFixture(tempo: walk.start, postWriteRenderDelayAXRowsReads: delay)
+        let outcome = TempoMapAX.setExistingTempo(
+            at: 0, to: walk.target, in: fixture.window, localeIdentifier: "ko-KR", runtime: fixture.runtime()
+        )
+        let step: Double = walk.target > walk.start ? 1 : -1
+        #expect(outcome == .unresolved(
+            failure: .unattributedChange(previous: walk.start, observed: walk.start + step, target: walk.target),
+            forward: .init(attempts: 1, acceptedWrites: 1, finalObserved: walk.start + step)
+        ))
+        #expect(fixture.unitActions.count == 1)
+        #expect(fixture.currentTempo == walk.start + step)
+    }
+
+    @Test("a late render that completes the walk converges", arguments: 1...8, [(118.0, 119.0), (60.0, 59.0)])
+    func lateFinalRenderConverges(delay: Int, walk: (start: Double, target: Double)) {
+        let fixture = TempoListFixture(tempo: walk.start, postWriteRenderDelayAXRowsReads: delay)
+        let outcome = TempoMapAX.setExistingTempo(
+            at: 0, to: walk.target, in: fixture.window, localeIdentifier: "ko-KR", runtime: fixture.runtime()
+        )
+        #expect(outcome == .converged(initial: walk.start, observed: walk.target, writes: 1))
+        #expect(fixture.unitActions.count == 1)
+    }
+
+    @Test("a late external one-BPM change is never taken as the write and never inverted",
+          arguments: [(60.0, 61.0), (60.0, 62.0), (200.0, 199.0)])
+    func lateExternalChangeIsNotOurs(walk: (start: Double, target: Double)) {
+        let fixture = TempoListFixture(
+            tempo: walk.start, steps: [.stuck, .toward, .toward], targetDriftPhase: .beforeSecondFreshWrite
+        )
+        let outcome = TempoMapAX.setExistingTempo(
+            at: 0, to: walk.target, in: fixture.window, localeIdentifier: "ko-KR", runtime: fixture.runtime()
+        )
+        #expect(fixture.unitActions.count == 1)
+        #expect(fixture.currentTempo == walk.start + 1)
+        if case .converged = outcome { #expect(walk.target == walk.start + 1) }
+        if case .refused = outcome { Issue.record("no inverse may follow an external change: \(outcome)") }
+    }
+
+    @Test("an external edit landing with a late render stops the walk without an inverse",
+          arguments: [4, 6, 8], [(118.0, 121.0), (60.0, 63.0)])
+    func externalEditWithLateRenderStops(delay: Int, walk: (start: Double, target: Double)) {
+        let fixture = TempoListFixture(
+            tempo: walk.start, postWriteRenderDelayAXRowsReads: delay, targetDriftPhase: .beforeSecondFreshWrite
+        )
+        let outcome = TempoMapAX.setExistingTempo(
+            at: 0, to: walk.target, in: fixture.window, localeIdentifier: "ko-KR", runtime: fixture.runtime()
+        )
+        guard case .unresolved = outcome else {
+            Issue.record("expected unresolved, got \(outcome)")
+            return
+        }
+        #expect(fixture.unitActions.count == 1)
+        #expect(fixture.currentTempo == walk.start + 2)
+    }
+}
