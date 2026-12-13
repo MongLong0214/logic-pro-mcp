@@ -58,6 +58,16 @@ class Music(unittest.TestCase):
         found, _ = polyphony.transcribe(np.column_stack((signal, signal)).astype("f"), "keyboard", [])
         self.assertTrue({48, 55, 60, 64} <= {n.key for n in found if abs(n.start - .3) <= .05})
 
+    def test_bass_rest_before_retrigger_and_legato(self):
+        x = chord([36], seconds=2., attack=.20, release=.98)
+        x += chord([36], seconds=2., attack=1.14, release=1.94)
+        found, _ = polyphony.transcribe(x, "bass", [])
+        self.assertEqual([n.key for n in found], [36, 36])
+        self.assertAlmostEqual(found[0].stop, .98, delta=.05)
+        continuous = chord([36], seconds=2., attack=.20, release=1.94)
+        continuous[21000:21400] = 0
+        self.assertEqual(polyphony.release_bass(found, continuous), found)
+
     def test_prior_cannot_span_a_rest_or_interrupt_an_existing_bass(self):
         from .score_rebuild.notes import Note
         strength = np.zeros((180, 128))

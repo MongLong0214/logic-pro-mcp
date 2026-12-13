@@ -265,6 +265,42 @@ def _assist(events, supplied, fund, score, duration, role=None):
     return sorted(before + new), dict(rejected=rejected, corroborated=len(paired), restored=restored)
 
 
+def release_bass(events, x):
+    """A long pitch window can smear a short rest into a repeated bass attack."""
+    from dataclasses import replace
+    if not events or len(x) < STEP:
+        return events
+    count = len(x) // STEP
+    rms = np.sqrt(np.mean(x[:count * STEP].reshape(count, STEP, 2) ** 2, axis=(1, 2)))
+    adjusted = []
+    for n in events:
+        left = round(n.start * 100)
+        right = min(count, round(n.stop * 100))
+        if right - left >= 15:
+            level = rms[left:right]
+            # Only a sustained energy drop near the end is a release. Retain
+            # legato notes and momentary cancellations within a sounding note.
+            peak = np.percentile(level, 80)
+            below = level < .065 * peak
+            changes = np.diff(np.r_[0, below, 0])
+            for a, b in zip(np.flatnonzero(changes > 0), np.flatnonzero(changes < 0)):
+                if b - a < 5 or (left + a) * .01 < n.start + .07:
+                    continue
+                if b >= len(level) - 6:
+                    # Do not discard a short loud ending after a brief drop.
+                    if (level[a:] ** 2).sum() < .005 * (level ** 2).sum():
+                        n = replace(n, stop=(left + int(a)) * .01)
+                    break
+                # A centered pitch window can hide a rest between two strikes
+                # of the same pitch. Require silence and a fresh energy rise.
+                if (np.max(level[a:b]) < .02 * peak and
+                        np.median(level[b:b + 7]) > .30 * peak):
+                    adjusted.append(replace(n, stop=(left + int(a)) * .01))
+                    n = replace(n, start=(left + int(b)) * .01)
+        adjusted.append(n)
+    return adjusted
+
+
 def transcribe(x, role, alternatives):
     """24 kHz stereo to pitched notes. No reference labels or per-take configuration."""
     require(x.ndim == 2 and x.shape[1] == 2 and len(x) and np.isfinite(x).all(), "bad_stem")
@@ -277,5 +313,7 @@ def transcribe(x, role, alternatives):
     supplied, report = candidate(observed, alternatives)
     refined, counts = _assist(observed, supplied, fund, score, duration, role)
     final = refine_gate(refined, role, duration)
+    if role == "bass":
+        final = release_bass(final, x)
     report.update(counts, observed=len(observed), emitted=len(final))
     return final, report
