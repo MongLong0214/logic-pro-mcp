@@ -99,14 +99,14 @@ private func assertRegionDragSpikeBlocked(
 
 @Test func regionDragSpikeBlocksTraversalEscapeOutsideScratchRoot() throws {
     try assertRegionDragSpikeBlocked(
-        exportDir: "/tmp/../Users/isaac/x",
+        exportDir: "/tmp/../Users/user/x",
         noteContains: "controlled_scratch_root"
     )
 }
 
 @Test func regionDragSpikeBlocksLogicProMCPBasenameOutsideScratchRoot() throws {
     try assertRegionDragSpikeBlocked(
-        exportDir: "/Users/isaac/LogicProMCP",
+        exportDir: "/Users/user/LogicProMCP",
         noteContains: "controlled_scratch_root"
     )
 }

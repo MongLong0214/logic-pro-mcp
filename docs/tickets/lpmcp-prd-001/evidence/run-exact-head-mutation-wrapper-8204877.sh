@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-cd /Users/isaac/projects/logic-pro-mcp-adr001-remediation
+cd /Users/user/projects/logic-pro-mcp-adr001-remediation
 EV=docs/tickets/lpmcp-prd-001/evidence
 
 restore_en() {

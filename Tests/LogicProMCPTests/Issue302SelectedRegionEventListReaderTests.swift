@@ -319,7 +319,7 @@ import Testing
             startBar: Self.region.startBar,
             endBar: Self.region.endBar,
             kind: Self.region.kind,
-            rawHelp: "measured fixture"
+            rawHelp: "MIDI region."
         )
         let enumeration = AccessibilityChannel.RegionEnumerationResult(
             regions: [(selectedItem, info)],
@@ -426,5 +426,24 @@ import Testing
         #expect(spec.mutability == .readOnly)
         #expect(spec.verification == .none)
         #expect(spec.allowedParams.isEmpty)
+    }
+
+    @Test func failedLayoutReadsInvalidateSingleSelection() throws {
+        let builder = FakeAXRuntimeBuilder()
+        let item = builder.element(302_002)
+        builder.setAttribute(item, kAXSelectedAttribute as String, true)
+        let region = RegionInfo(name: "A", trackIndex: 0, startBar: 1, endBar: 2, kind: "midi", rawHelp: "A")
+        for walkFailed in [true, false] {
+            let enumeration = AccessibilityChannel.RegionEnumerationResult(
+                regions: [(item, region)], layoutItemCount: 2, nonRegionCount: 0,
+                trackHeaderCount: 1, trackHeadersWithinViewport: 1, regionItemsOutsideViewport: 0,
+                trackHeadersWithStackVisibilityGaps: 0, layoutItemsWithUnreadableHelp: walkFailed ? 0 : 1,
+                layoutTraversalIncomplete: walkFailed
+            )
+            let observed = try #require(AccessibilityChannel.selectedRegionObservation(
+                from: enumeration, runtime: builder.makeAXRuntime()
+            ))
+            #expect(!observed.scopeComplete)
+        }
     }
 }
