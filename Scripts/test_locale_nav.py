@@ -448,6 +448,10 @@ save_title.setdefault("coverage_attributes", {})["en-US"] = "title"
 measured = evidence.surface_identity(by_id["save_as"], english, promoted)
 case("a measured canonical title resolves after promotion", measured and measured.get("title") == "Save", measured)
 # The measured field, its element and the panel all matter, even when the text is identical.
+mismatched = json.loads(json.dumps(promoted))
+mismatched["labels"]["savePanelFolderRadio"]["evidence_scope"]["surfaces"] = ["project.export"]
+case("canonical Folder scoped to export cannot identify Save As",
+     evidence.surface_identity(by_id["save_as"], english, mismatched) is None)
 for field, wrong in (("coverage_roles", "AXMenuItem"), ("coverage_attributes", "help")):
     mismatched = json.loads(json.dumps(promoted))
     mismatched["labels"]["savePanelFolderRadio"][field]["en-US"] = wrong
