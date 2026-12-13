@@ -47,6 +47,7 @@ struct LocaleProbeTests {
         }
         precondition(CFEqual(rows[0], child) && CFEqual(rows[1], other))
         precondition(recover([NSArray()])?.isEmpty == true)
+        precondition(recover([NSArray()], inventory: true) == nil)
 
         for error in [AXError.failure, .cannotComplete, .attributeUnsupported, .invalidUIElement, .success] {
             precondition(recover([wrapped(error)]) == nil)

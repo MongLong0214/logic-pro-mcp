@@ -74,7 +74,8 @@ struct LogicProbeIdentity: Equatable {
                   let items = values as? [AnyObject], items.count == 1 else { return nil }
             let value = items[0]
             if let children = value as? [AnyObject] {
-                guard children.allSatisfy({ CFGetTypeID($0) == AXUIElementGetTypeID() }) else { return nil }
+                guard !inventory || !children.isEmpty,
+                      children.allSatisfy({ CFGetTypeID($0) == AXUIElementGetTypeID() }) else { return nil }
                 return children as? [AXUIElement]
             }
             guard !inventory, CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
