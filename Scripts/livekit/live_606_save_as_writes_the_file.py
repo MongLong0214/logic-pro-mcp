@@ -26,7 +26,7 @@ WHAT THIS RUN IS ABOUT
 
 3. It typed the whole POSIX path into that field. This panel does not navigate on a typed path —
    measured twice, by `AXConfirm` and by a real Return, and both times Logic saved a project
-   literally NAMED `:Users:isaac:Music:Logic:x` into whatever folder the panel had open. It reported
+   literally NAMED `:Users:user:Music:Logic:x` into whatever folder the panel had open. It reported
    success. The old "no file appeared at the requested path" was therefore true and useless: the
    file existed, under a name made out of the path. The panel's own "Go to Folder" sheet is what
    moves it.
@@ -62,7 +62,7 @@ if missing:
     sys.exit(f"cannot run: missing {missing}")
 
 ev = E.Evidence(HEAD, os.environ["LPM_EVIDENCE_ROOT"])
-DIRECTORY = "/Users/isaac/Music/Logic"
+DIRECTORY = os.path.expanduser("~/Music/Logic")
 # Unique per run. The first cut used a fixed name and left Logic open under it, so on the SECOND run
 # the window title already matched before save_as was called and `logic-says-it-is-now-that-project`
 # was satisfied by the previous run rather than by this one. A check a prior run can satisfy is not

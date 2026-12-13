@@ -2,7 +2,7 @@
  "name": "live_1077_write_warning_is_cleared_in_every_locale",
  "head": "2331fd0c30b506748c2ed14c903107d3307a3e62",
  "artifact": {
-  "path": "/Users/isaac/lpm-evidence/1077/bin-2331fd0c/candidate/LogicProMCP",
+  "path": "/Users/user/lpm-evidence/1077/bin-2331fd0c/candidate/LogicProMCP",
   "sha256": "52f799c25109e505a81fa635ccedcae558d8ae569a2c1f1b5fac08e96a81f5cb",
   "built_from": "2331fd0c30b506748c2ed14c903107d3307a3e62",
   "worktree_clean": true,
@@ -18,9 +18,9 @@
    "kind": "observation",
    "tag": "1077/binaries",
    "payload": {
-    "candidate": "/Users/isaac/lpm-evidence/1077/bin-2331fd0c/candidate/LogicProMCP",
+    "candidate": "/Users/user/lpm-evidence/1077/bin-2331fd0c/candidate/LogicProMCP",
     "candidate_sha256": "52f799c25109e505a81fa635ccedcae558d8ae569a2c1f1b5fac08e96a81f5cb",
-    "control": "/Users/isaac/lpm-evidence/1077/bin-control-main-9dc6/LogicProMCP",
+    "control": "/Users/user/lpm-evidence/1077/bin-control-main-9dc6/LogicProMCP",
     "control_sha256": "c8502e006ed8283baf313c05f3ad245c0472fd6ce03a17ba5f3880f7b35f3b32",
     "lprojs": [
      "fr",
@@ -148,7 +148,7 @@
   {
    "kind": "capture",
    "tag": "1077/fr/control-dialog-after-reply",
-   "file": "/Users/isaac/lpm-evidence/1077/full-2331fd0c-r2/2331fd0c30b506748c2ed14c903107d3307a3e62/live_1077_write_warning_is_cleared_in_every_locale__1077_fr_control-dialog-after-reply.png",
+   "file": "/Users/user/lpm-evidence/1077/full-2331fd0c-r2/2331fd0c30b506748c2ed14c903107d3307a3e62/live_1077_write_warning_is_cleared_in_every_locale__1077_fr_control-dialog-after-reply.png",
    "window": {
     "id": 2767,
     "title": "",
@@ -175,7 +175,7 @@
   {
    "kind": "capture",
    "tag": "1077/fr/control-dialog-after-survival",
-   "file": "/Users/isaac/lpm-evidence/1077/full-2331fd0c-r2/2331fd0c30b506748c2ed14c903107d3307a3e62/live_1077_write_warning_is_cleared_in_every_locale__1077_fr_control-dialog-after-survival.png",
+   "file": "/Users/user/lpm-evidence/1077/full-2331fd0c-r2/2331fd0c30b506748c2ed14c903107d3307a3e62/live_1077_write_warning_is_cleared_in_every_locale__1077_fr_control-dialog-after-survival.png",
    "window": {
     "id": 2767,
     "title": "",
@@ -209,8 +209,8 @@
     234
    ],
    "subject": "the inside of the rounded edge of the Logic window below the pop-up menu level that the window server first listed after this control's Write press",
-   "before": "/Users/isaac/lpm-evidence/1077/full-2331fd0c-r2/2331fd0c30b506748c2ed14c903107d3307a3e62/live_1077_write_warning_is_cleared_in_every_locale__1077_fr_control-dialog-after-reply.png",
-   "after": "/Users/isaac/lpm-evidence/1077/full-2331fd0c-r2/2331fd0c30b506748c2ed14c903107d3307a3e62/live_1077_write_warning_is_cleared_in_every_locale__1077_fr_control-dialog-after-survival.png",
+   "before": "/Users/user/lpm-evidence/1077/full-2331fd0c-r2/2331fd0c30b506748c2ed14c903107d3307a3e62/live_1077_write_warning_is_cleared_in_every_locale__1077_fr_control-dialog-after-reply.png",
+   "after": "/Users/user/lpm-evidence/1077/full-2331fd0c-r2/2331fd0c30b506748c2ed14c903107d3307a3e62/live_1077_write_warning_is_cleared_in_every_locale__1077_fr_control-dialog-after-survival.png",
    "expected": "region does not change \u2014 nothing dismissed or changed the window the Write press raised",
    "observed": "before ae7c24bc96c488a6 after ae7c24bc96c488a6 changed=False",
    "passed": true
@@ -850,7 +850,7 @@
   {
    "kind": "capture",
    "tag": "1077/de/control-dialog-after-reply",
-   "file": "/Users/isaac/lpm-evidence/1077/full-2331fd0c-r2/2331fd0c30b506748c2ed14c903107d3307a3e62/live_1077_write_warning_is_cleared_in_every_locale__1077_de_control-dialog-after-reply.png",
+   "file": "/Users/user/lpm-evidence/1077/full-2331fd0c-r2/2331fd0c30b506748c2ed14c903107d3307a3e62/live_1077_write_warning_is_cleared_in_every_locale__1077_de_control-dialog-after-reply.png",
    "window": {
     "id": 2823,
     "title": "",
@@ -877,7 +877,7 @@
   {
    "kind": "capture",
    "tag": "1077/de/control-dialog-after-survival",
-   "file": "/Users/isaac/lpm-evidence/1077/full-2331fd0c-r2/2331fd0c30b506748c2ed14c903107d3307a3e62/live_1077_write_warning_is_cleared_in_every_locale__1077_de_control-dialog-after-survival.png",
+   "file": "/Users/user/lpm-evidence/1077/full-2331fd0c-r2/2331fd0c30b506748c2ed14c903107d3307a3e62/live_1077_write_warning_is_cleared_in_every_locale__1077_de_control-dialog-after-survival.png",
    "window": {
     "id": 2823,
     "title": "",
@@ -911,8 +911,8 @@
     218
    ],
    "subject": "the inside of the rounded edge of the Logic window below the pop-up menu level that the window server first listed after this control's Write press",
-   "before": "/Users/isaac/lpm-evidence/1077/full-2331fd0c-r2/2331fd0c30b506748c2ed14c903107d3307a3e62/live_1077_write_warning_is_cleared_in_every_locale__1077_de_control-dialog-after-reply.png",
-   "after": "/Users/isaac/lpm-evidence/1077/full-2331fd0c-r2/2331fd0c30b506748c2ed14c903107d3307a3e62/live_1077_write_warning_is_cleared_in_every_locale__1077_de_control-dialog-after-survival.png",
+   "before": "/Users/user/lpm-evidence/1077/full-2331fd0c-r2/2331fd0c30b506748c2ed14c903107d3307a3e62/live_1077_write_warning_is_cleared_in_every_locale__1077_de_control-dialog-after-reply.png",
+   "after": "/Users/user/lpm-evidence/1077/full-2331fd0c-r2/2331fd0c30b506748c2ed14c903107d3307a3e62/live_1077_write_warning_is_cleared_in_every_locale__1077_de_control-dialog-after-survival.png",
    "expected": "region does not change \u2014 nothing dismissed or changed the window the Write press raised",
    "observed": "before f67762848fe54804 after f67762848fe54804 changed=False",
    "passed": true
@@ -1552,7 +1552,7 @@
   {
    "kind": "capture",
    "tag": "1077/es/control-dialog-after-reply",
-   "file": "/Users/isaac/lpm-evidence/1077/full-2331fd0c-r2/2331fd0c30b506748c2ed14c903107d3307a3e62/live_1077_write_warning_is_cleared_in_every_locale__1077_es_control-dialog-after-reply.png",
+   "file": "/Users/user/lpm-evidence/1077/full-2331fd0c-r2/2331fd0c30b506748c2ed14c903107d3307a3e62/live_1077_write_warning_is_cleared_in_every_locale__1077_es_control-dialog-after-reply.png",
    "window": {
     "id": 2879,
     "title": "",
@@ -1579,7 +1579,7 @@
   {
    "kind": "capture",
    "tag": "1077/es/control-dialog-after-survival",
-   "file": "/Users/isaac/lpm-evidence/1077/full-2331fd0c-r2/2331fd0c30b506748c2ed14c903107d3307a3e62/live_1077_write_warning_is_cleared_in_every_locale__1077_es_control-dialog-after-survival.png",
+   "file": "/Users/user/lpm-evidence/1077/full-2331fd0c-r2/2331fd0c30b506748c2ed14c903107d3307a3e62/live_1077_write_warning_is_cleared_in_every_locale__1077_es_control-dialog-after-survival.png",
    "window": {
     "id": 2879,
     "title": "",
@@ -1613,8 +1613,8 @@
     218
    ],
    "subject": "the inside of the rounded edge of the Logic window below the pop-up menu level that the window server first listed after this control's Write press",
-   "before": "/Users/isaac/lpm-evidence/1077/full-2331fd0c-r2/2331fd0c30b506748c2ed14c903107d3307a3e62/live_1077_write_warning_is_cleared_in_every_locale__1077_es_control-dialog-after-reply.png",
-   "after": "/Users/isaac/lpm-evidence/1077/full-2331fd0c-r2/2331fd0c30b506748c2ed14c903107d3307a3e62/live_1077_write_warning_is_cleared_in_every_locale__1077_es_control-dialog-after-survival.png",
+   "before": "/Users/user/lpm-evidence/1077/full-2331fd0c-r2/2331fd0c30b506748c2ed14c903107d3307a3e62/live_1077_write_warning_is_cleared_in_every_locale__1077_es_control-dialog-after-reply.png",
+   "after": "/Users/user/lpm-evidence/1077/full-2331fd0c-r2/2331fd0c30b506748c2ed14c903107d3307a3e62/live_1077_write_warning_is_cleared_in_every_locale__1077_es_control-dialog-after-survival.png",
    "expected": "region does not change \u2014 nothing dismissed or changed the window the Write press raised",
    "observed": "before 30b43b8e2378fa1c after 30b43b8e2378fa1c changed=False",
    "passed": true
@@ -2148,7 +2148,7 @@
   },
   {
    "kind": "recording",
-   "file": "/Users/isaac/lpm-evidence/1077/full-2331fd0c-r2/2331fd0c30b506748c2ed14c903107d3307a3e62/live_1077_write_warning_is_cleared_in_every_locale__run.mov",
+   "file": "/Users/user/lpm-evidence/1077/full-2331fd0c-r2/2331fd0c30b506748c2ed14c903107d3307a3e62/live_1077_write_warning_is_cleared_in_every_locale__run.mov",
    "exists": true,
    "bytes": 362811625
   },

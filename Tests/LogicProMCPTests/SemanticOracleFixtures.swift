@@ -782,7 +782,7 @@ enum SemanticOracleFixtures {
                 "event_list_item_count_text":"1 Event","event_list_region_path":"Selected MIDI",\
                 "observed_rows_content_stable":true,\
                 "event_list_owner_proven":false,"canonical_notes_complete":false,\
-                "write_attempted":false}
+                "row_selection_write_attempted":false,"row_selection_restored":true,"write_attempted":false}
                 """
             return SemanticOracleFixture(
                 response: response,
@@ -1525,6 +1525,17 @@ enum SemanticOracleFixtures {
                 "observed_plugin_id":"logic.stock.effect.gain","observed_plugin_name":"Gain",\
                 "observed_slot":1,"select_trace":{"write_source":"ax_exact_slot_popup"},\
                 "write_source":"ax_exact_slot_popup","verify_source":"ax_plugin_inventory"}
+                """,
+            readback: "{}"
+        ),
+        // ProjectBounce.run → State A: the header read from the written file matches the request.
+        .projectBounce: SemanticOracleFixture(
+            response: """
+                {"success":true,"verified":true,"state":"A","operation":"project.bounce",\
+                "path":"/Users/qualification/exports/mix.wav","size_bytes":576044,\
+                "file_type":"wav","bit_depth":"24","sample_rate":48000,"channel_count":2,\
+                "frame_count":96000,"duration_seconds":2.0,"source":"file_header",\
+                "matches_request":true,"replaced_existing":false,"elapsed_seconds":9.4}
                 """,
             readback: "{}"
         ),

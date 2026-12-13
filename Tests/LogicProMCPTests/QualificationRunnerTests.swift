@@ -125,7 +125,7 @@ struct QualificationRunnerTests {
     func playheadStepRefusesAnObservedNonBoundaryPositionBeforeAnyWrite(operation: OperationID) throws {
         // Staging now supports ordinary off-boundary positions, but never invents an adjacent
         // bar outside the existing parser's range (nor clamps a rewind to a special bar).
-        let origin = operation == .transportFastForward ? "9999.3.2.120" : "1.3.2.120"
+        let origin = operation == .transportFastForward ? "43201.3.2.120" : "1.3.2.120"
         let fixture = try SlowHandshakeFixture(playheadStep: operation, playheadOrigin: origin)
         defer { fixture.remove() }
         let spec = try #require(OperationRegistry.specs.first { $0.id == operation })

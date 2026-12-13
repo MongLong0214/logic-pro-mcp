@@ -702,12 +702,43 @@ private final class ReadsAfterValueWrite: @unchecked Sendable {
     }
 }
 
+/// Script the first readbacks. The first nudge can either move the actual
+/// slider or have no effect. Subsequent nudges always move it normally.
+private final class FirstNudgeReadback: @unchecked Sendable {
+    private let lock = NSLock()
+    private var armed = false
+    private var values: [Double?]
+
+    private let firstNudgeMoves: Bool
+
+    init(_ values: [Double?], firstNudgeMoves: Bool = false) {
+        self.values = values
+        self.firstNudgeMoves = firstNudgeMoves
+    }
+
+    func interceptNudge() -> Bool {
+        lock.withLock {
+            guard !armed else { return false }
+            armed = true
+            return !firstNudgeMoves
+        }
+    }
+
+    func read() -> AnyObject?? {
+        lock.withLock {
+            guard armed, !values.isEmpty else { return nil }
+            return .some(values.removeFirst().map { NSNumber(value: $0) })
+        }
+    }
+}
+
 private func nudgeResponsiveLogicRuntime(
     _ builder: FakeAXRuntimeBuilder,
     app: AXUIElement,
     dropEveryNthSliderRead: Int = 0,
     valueWrites: FakeSliderValueWrite = .oneRawTowardWritten,
-    sliderReadsFailAfterValueWrite: Bool = false
+    sliderReadsFailAfterValueWrite: Bool = false,
+    transient: FirstNudgeReadback? = nil
 ) -> AXLogicProElements.Runtime {
     let dropper = ReadDropper(every: dropEveryNthSliderRead)
     let afterWrite = ReadsAfterValueWrite()
@@ -717,11 +748,12 @@ private func nudgeResponsiveLogicRuntime(
                       == (kAXSliderRole as String) else { return AnyObject??.none }
             // `.some(nil)` is "handled, and the answer is nil" — an AX read that failed, not an
             // element without a value.
+            if let scripted = transient?.read() { return .some(scripted) }
             if sliderReadsFailAfterValueWrite, afterWrite.shouldFail() { return .some(nil) }
             return dropper.shouldDrop() ? .some(nil) : AnyObject??.none
     }
     let dropReads: (@Sendable (AXUIElement, String) -> AnyObject??)? =
-        dropEveryNthSliderRead == 0 && !sliderReadsFailAfterValueWrite ? nil : handler
+        dropEveryNthSliderRead == 0 && !sliderReadsFailAfterValueWrite && transient == nil ? nil : handler
     return builder.makeLogicRuntime(
         appElement: app,
         attributeValueHandler: dropReads,
@@ -750,6 +782,7 @@ private func nudgeResponsiveLogicRuntime(
             let delta: Double = (action == (kAXIncrementAction as String)) ? 10
                 : ((action == (kAXDecrementAction as String)) ? -10 : 0)
             guard delta != 0, let cur = number(kAXValueAttribute as String) else { return true }
+            if transient?.interceptNudge() == true { return true }
             let lo = number(kAXMinValueAttribute as String) ?? -1e9
             let hi = number(kAXMaxValueAttribute as String) ?? 1e9
             builder.setAttribute(element, kAXValueAttribute as String, Swift.min(Swift.max(cur + delta, lo), hi))
@@ -5355,61 +5388,147 @@ func testLibraryListIsMutuallyExclusiveWithInventoryScans() async {
 /// `scanInProgress` flag into two independent flags dropped the cross guard;
 /// this pins the original truth table.
 ///
-/// Determinism (NOT timing-based): scan A claims the shared AX inventory owner
-/// BEFORE its first suspension (the `enumerateTree` settle-sleep). `hasVisibleWindow` —
-/// invoked on the actor right after the flag is set and before any `await` —
-/// raises `entered`. Once `entered` is observed, the single-threaded actor can
-/// only service the next `execute` after A suspends, at which point A's `defer`
-/// (which clears the flag) has NOT run. So B provably observes the flag; the
-/// production settle-sleep is merely the suspension window, never a race the
-/// test bets on.
+/// Determinism: scan A runs a fake tree probe (no live focus query, clicks or
+/// sleeps) that parks in its first settle wait until the cross and self calls
+/// have returned. A holds the inventory flag from before that suspension until
+/// it returns, so B always observes it. If A ends before parking, the gate
+/// reports that instead of hanging.
 @Test("library.scan_all and plugin.scan_presets are mutually exclusive (restored cross-flag guard)")
 func testLibraryAndPluginScansAreMutuallyExclusive() async {
-    // `runLiveScan` writes `Resources/library-inventory.json` on completion, a
-    // fixture other suites read (LibraryDiskScannerTests). Snapshot and restore
-    // it so this test leaves the shared file byte-identical (or absent).
+    await withInventorySnapshot {
+        let gate = ScanParkGate()
+        let channel = makeParkedLibraryScanChannel(gate: gate, hasVisibleWindow: true)
+        let scanA = startParkedLibraryScan(channel, gate: gate)
+
+        let parked = await gate.waitUntilParked()
+        #expect(parked, "scan A must reach its first settle wait")
+        if parked {
+            // CROSS (the regression): a plugin scan must be refused while a
+            // library scan is suspended in-flight.
+            let crossResult = await channel.execute(operation: "plugin.scan_presets", params: [:])
+            #expect(!crossResult.isSuccess)
+            #expect(crossResult.message.contains("already in progress"))
+
+            // SELF: a second library scan is refused.
+            let selfResult = await channel.execute(operation: "library.scan_all", params: ["mode": "ax"])
+            #expect(!selfResult.isSuccess)
+            #expect(selfResult.message.contains("already in progress"))
+        }
+
+        // Always release A; it finishes and is not itself the rejected scan.
+        await gate.release()
+        let aResult = await scanA.value
+        #expect(!parked || aResult.isSuccess)
+        #expect(!aResult.message.contains("already in progress"))
+    }
+}
+
+/// The handshake cannot hang: a scan that ends before its first settle (here,
+/// no visible window) resolves the waiter with `false` at once.
+@Test("library scan handshake resolves when the scan ends before parking")
+func testParkedLibraryScanHandshakeResolvesOnEarlyCompletion() async {
+    await withInventorySnapshot {
+        let gate = ScanParkGate()
+        let channel = makeParkedLibraryScanChannel(gate: gate, hasVisibleWindow: false)
+        let scanA = startParkedLibraryScan(channel, gate: gate)
+        let parked = await gate.waitUntilParked()
+        #expect(!parked)
+        await gate.release()
+        #expect(!(await scanA.value).isSuccess)
+    }
+}
+
+/// `runLiveScan` writes `Resources/library-inventory.json`, a fixture other
+/// suites read. Leave it byte-identical (or absent).
+private func withInventorySnapshot(_ body: () async -> Void) async {
     let inventoryURL = URL(
         fileURLWithPath: FileManager.default.currentDirectoryPath + "/Resources/library-inventory.json"
     )
     let originalInventory = try? Data(contentsOf: inventoryURL)
-    defer {
-        if let originalInventory {
-            try? originalInventory.write(to: inventoryURL, options: .atomic)
-        } else {
-            try? FileManager.default.removeItem(at: inventoryURL)
+    await body()
+    if let originalInventory {
+        try? originalInventory.write(to: inventoryURL, options: .atomic)
+    } else {
+        try? FileManager.default.removeItem(at: inventoryURL)
+    }
+}
+
+private func makeParkedLibraryScanChannel(gate: ScanParkGate, hasVisibleWindow: Bool) -> AccessibilityChannel {
+    let probe = TreeProbe(
+        childrenAt: { path in
+            switch path.count {
+            case 0: return ["Bass", "Drums"]
+            case 1: return ["Sub", "Funky"]
+            default: return []
+            }
+        },
+        focusOK: { true },
+        mutationSinceLastCheck: { false },
+        sleep: { _ in await gate.settle() },
+        visitedHash: { $0.joined(separator: "\u{0001}").hashValue }
+    )
+    return AccessibilityChannel(runtime: .axBacked(
+        isTrusted: { true },
+        isLogicProRunning: { true },
+        hasVisibleWindow: { hasVisibleWindow },
+        logicRuntime: makeLibraryPanelLogicRuntime(),
+        libraryTreeProbe: { _ in probe }
+    ))
+}
+
+private func startParkedLibraryScan(_ channel: AccessibilityChannel, gate: ScanParkGate) -> Task<ChannelResult, Never> {
+    Task.detached(priority: .userInitiated) {
+        let result = await channel.execute(operation: "library.scan_all", params: ["mode": "ax"])
+        await gate.scanEnded()
+        return result
+    }
+}
+
+/// Parks the first settle wait until `release()`. Waiters resolve `true` once
+/// the scan parks, `false` if it ends (or the waiting task is cancelled) first.
+private actor ScanParkGate {
+    private var parked = false
+    private var ended = false
+    private var released = false
+    private var held: CheckedContinuation<Void, Never>?
+    private var waiters: [CheckedContinuation<Bool, Never>] = []
+
+    func settle() async {
+        guard !parked else { return }
+        parked = true
+        resolveWaiters(true)
+        if released { return }
+        await withCheckedContinuation { held = $0 }
+    }
+
+    func scanEnded() {
+        ended = true
+        resolveWaiters(parked)
+    }
+
+    func waitUntilParked() async -> Bool {
+        if parked { return true }
+        if ended { return false }
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled { continuation.resume(returning: false) } else { waiters.append(continuation) }
+            }
+        } onCancel: {
+            Task { await self.resolveWaiters(false) }
         }
     }
 
-    let entered = ScanEnteredSignal()
-    let runtime = AccessibilityChannel.Runtime.axBacked(
-        isTrusted: { true },
-        isLogicProRunning: { true },
-        hasVisibleWindow: { entered.fire(); return true },
-        logicRuntime: makeLibraryPanelLogicRuntime()
-    )
-    let channel = AccessibilityChannel(runtime: runtime)
-
-    let scanA = Task.detached(priority: .userInitiated) {
-        await channel.execute(operation: "library.scan_all", params: ["mode": "ax"])
+    func release() {
+        released = true
+        held?.resume()
+        held = nil
     }
-    #expect(entered.waitUntilEntered())
 
-    // CROSS (the regression): a plugin scan must be refused while a library scan
-    // is suspended in-flight. Pre-fix this returned the "no plugin window" error
-    // instead, because list and scan ownership was previously split.
-    let crossResult = await channel.execute(operation: "plugin.scan_presets", params: [:])
-    #expect(!crossResult.isSuccess)
-    #expect(crossResult.message.contains("already in progress"))
-
-    // SELF: a second library scan is refused (held before and after the fix;
-    // pins the rest of the truth table).
-    let selfResult = await channel.execute(operation: "library.scan_all", params: ["mode": "ax"])
-    #expect(!selfResult.isSuccess)
-    #expect(selfResult.message.contains("already in progress"))
-
-    // A finishes on its own and is not itself the rejected scan.
-    let aResult = await scanA.value
-    #expect(!aResult.message.contains("already in progress"))
+    private func resolveWaiters(_ value: Bool) {
+        let pending = waiters
+        waiters.removeAll()
+        pending.forEach { $0.resume(returning: value) }
+    }
 }
 
 private final class AXPressLog: @unchecked Sendable {
@@ -5567,6 +5686,129 @@ func issue604DismissalSummaryReportsTheObservation() {
 private func headerRaw(_ builder: FakeAXRuntimeBuilder, _ element: AXUIElement) -> Double {
     (builder.attributeValue(element, kAXValueAttribute as String) as? NSNumber)?.doubleValue
         ?? (builder.attributeValue(element, kAXValueAttribute as String) as? Double) ?? -1
+}
+
+@Test(arguments: [
+    (start: 173.0, end: 149.0, nudges: 3, fine: 4),
+    (start: 149.0, end: 173.0, nudges: 3, fine: 4),
+    (start: 173.0, end: 147.0, nudges: 3, fine: 4),
+    (start: 149.0, end: 175.0, nudges: 3, fine: 4),
+])
+func testMixerVolumeCrossesToTheNearestDetent(
+    start: Double, end: Double, nudges: Int, fine: Int
+) async throws {
+    let builder = FakeAXRuntimeBuilder()
+    let app = builder.element(1_606_410)
+    let window = builder.element(1_606_411)
+    builder.setAttribute(app, kAXMainWindowAttribute as String, window)
+    let controls = attachTrackHeaderRail(
+        builder, window: window, siblings: [], baseID: 1_606_420,
+        volume: (value: start, min: 0, max: 233),
+        pan: (value: 64, min: 0, max: 127)
+    )
+    let channel = makeAXBackedAccessibilityChannel(
+        builder: builder, app: app, logicRuntime: nudgeResponsiveLogicRuntime(builder, app: app)
+    )
+    let volume = AXValueExtractors.logicMixerFaderPositionToContract(end / 233.0)
+    let result = await channel.execute(
+        operation: "mixer.set_volume", params: ["index": "0", "value": String(volume)]
+    )
+    let receipt = decodeAccessibilityJSON(result.message)
+    #expect(receipt["state"] as? String == "A")
+    #expect(try #require(receipt["verified"] as? Bool))
+    #expect(try #require(receipt["reached_exact"] as? Bool))
+    #expect(headerRaw(builder, controls.volume) == end)
+    #expect(headerRaw(builder, controls.pan) == 64)
+    #expect(receipt["nudge_steps"] as? Int == nudges)
+    #expect(receipt["fine_steps"] as? Int == fine)
+}
+
+@Test(arguments: ["dropped", "moving", "delayed", "contradicted", "returned"])
+func testIssue1606FirstNudgeMustSettleBeforeSkippingCoarseMovement(_ sample: String) async throws {
+    let values: [Double?]
+    switch sample {
+    case "dropped": values = [102, nil, nil, nil, nil]
+    case "moving": values = (103...115).map { Double($0) } + [102]
+    case "delayed": values = Array(repeating: 112, count: 14) + [102]
+    case "returned": values = [111, 112, 112, 102, 102]
+    default: values = [102, 102]
+    }
+    let builder = FakeAXRuntimeBuilder()
+    let app = builder.element(1_606_510)
+    let window = builder.element(1_606_511)
+    builder.setAttribute(app, kAXMainWindowAttribute as String, window)
+    let controls = attachTrackHeaderRail(
+        builder, window: window, siblings: [], baseID: 1_606_520,
+        volume: (value: 112, min: 0, max: 233),
+        pan: (value: 64, min: 0, max: 127)
+    )
+    let runtime = nudgeResponsiveLogicRuntime(builder, app: app, transient: FirstNudgeReadback(values))
+    let channel = makeAXBackedAccessibilityChannel(builder: builder, app: app, logicRuntime: runtime)
+    let result = await channel.execute(
+        operation: "mixer.set_volume", params: ["index": "0", "value": "0.5"]
+    )
+    let receipt = decodeAccessibilityJSON(result.message)
+    #expect(receipt["state"] as? String == "A")
+    #expect(try #require(receipt["reached_exact"] as? Bool))
+    #expect(receipt["fine_steps"] as? Int == 4)
+    #expect(headerRaw(builder, controls.volume) == 98)
+}
+
+@Test(arguments: [111.0, 85.0], [false, true])
+func testIssue1606StaleSampleCannotChooseTheFartherDetent(_ start: Double, _ missing: Bool) async throws {
+    let builder = FakeAXRuntimeBuilder()
+    let app = builder.element(1_606_610)
+    let window = builder.element(1_606_611)
+    builder.setAttribute(app, kAXMainWindowAttribute as String, window)
+    let controls = attachTrackHeaderRail(
+        builder, window: window, siblings: [], baseID: 1_606_620,
+        volume: (value: start, min: 0, max: 233),
+        pan: (value: 64, min: 0, max: 127)
+    )
+    let nearer = start > 98 ? 101.0 : 95.0
+    let samples = FirstNudgeReadback([nearer, nearer, missing ? nil : start], firstNudgeMoves: true)
+    let runtime = nudgeResponsiveLogicRuntime(builder, app: app, valueWrites: .ignored, transient: samples)
+    let channel = makeAXBackedAccessibilityChannel(builder: builder, app: app, logicRuntime: runtime)
+    let result = await channel.execute(
+        operation: "mixer.set_volume", params: ["index": "0", "value": "0.5"]
+    )
+    let receipt = decodeAccessibilityJSON(result.message)
+    #expect(receipt["state"] as? String == "A")
+    #expect(!(try #require(receipt["reached_exact"] as? Bool)))
+    #expect(headerRaw(builder, controls.volume) == nearer)
+    #expect(headerRaw(builder, controls.pan) == 64)
+}
+
+@Test(arguments: ["creation", "interruption", "early", "elapsed"])
+func testIssue1606FaderWaitHonorsTheMonotonicDeadline(_ mode: String) {
+    var now: UInt64 = 13
+    var waits: [UInt32] = []
+    var attempted = false
+    MixerSettle.waitForFaderSample(
+        2_000, now: { now },
+        makeQueue: { mode == "creation" ? -1 : kqueue() },
+        timer: { _, _ in
+            attempted = true
+            now += mode == "elapsed" ? 2_000_000 : 500_001
+            return mode == "early" || mode == "elapsed"
+        },
+        fallback: { requested in
+            waits.append(requested)
+            // First fallback sleep is interrupted after only 250 microseconds.
+            now += waits.count == 1 ? 250_000 : UInt64(requested) * 1_000
+        }
+    )
+    if mode == "creation" {
+        #expect(!attempted)
+    } else {
+        #expect(attempted)
+    }
+    #expect(now >= 2_000_013)
+    switch mode {
+    case "creation": #expect(waits == [2_000, 1_750])
+    case "elapsed": #expect(waits.isEmpty)
+    default: #expect(waits == [1_500, 1_250])
+    }
 }
 
 @Test func testMixerWriteLandsExactlyBetweenDetents() async throws {

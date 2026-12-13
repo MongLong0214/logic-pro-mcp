@@ -138,7 +138,7 @@
    "layer": 25,
    "owner_name": "제어 센터",
    "owner_pid": 661,
-   "name": "Amphetamine",
+   "name": "third-party-status-item",
    "bounds": {
     "X": 1255,
     "Height": 30,
@@ -151,7 +151,7 @@
    "layer": 25,
    "owner_name": "제어 센터",
    "owner_pid": 661,
-   "name": "com.if.Amphetamine",
+   "name": "third-party-status-item",
    "bounds": {
     "X": 2335,
     "Height": 30,
@@ -164,7 +164,7 @@
    "layer": 25,
    "owner_name": "제어 센터",
    "owner_pid": 661,
-   "name": "com.if.Amphetamine",
+   "name": "third-party-status-item",
    "bounds": {
     "X": -665,
     "Height": 30,
@@ -333,7 +333,7 @@
    "layer": 25,
    "owner_name": "제어 센터",
    "owner_pid": 661,
-   "name": "com.openai.codex",
+   "name": "third-party-status-item",
    "bounds": {
     "X": 2366,
     "Height": 30,
@@ -346,7 +346,7 @@
    "layer": 25,
    "owner_name": "제어 센터",
    "owner_pid": 661,
-   "name": "com.roli.hub",
+   "name": "third-party-status-item",
    "bounds": {
     "X": 2404,
     "Height": 30,
@@ -359,7 +359,7 @@
    "layer": 25,
    "owner_name": "제어 센터",
    "owner_pid": 661,
-   "name": "io.tailscale.ipn.macsys",
+   "name": "third-party-status-item",
    "bounds": {
     "X": 2436,
     "Height": 30,
@@ -372,7 +372,7 @@
    "layer": 25,
    "owner_name": "제어 센터",
    "owner_pid": 661,
-   "name": "com.kyome.RunCat",
+   "name": "third-party-status-item",
    "bounds": {
     "X": 2474,
     "Height": 30,
@@ -385,7 +385,7 @@
    "layer": 25,
    "owner_name": "제어 센터",
    "owner_pid": 661,
-   "name": "dev.kdrag0n.MacVirt",
+   "name": "third-party-status-item",
    "bounds": {
     "X": 2544,
     "Height": 30,
@@ -398,7 +398,7 @@
    "layer": 25,
    "owner_name": "제어 센터",
    "owner_pid": 661,
-   "name": "notion.id",
+   "name": "third-party-status-item",
    "bounds": {
     "X": 2582,
     "Height": 30,
@@ -411,7 +411,7 @@
    "layer": 25,
    "owner_name": "제어 센터",
    "owner_pid": 661,
-   "name": "com.tdesktop.Telegram",
+   "name": "third-party-status-item",
    "bounds": {
     "X": 2614,
     "Height": 30,
@@ -489,7 +489,7 @@
    "layer": 25,
    "owner_name": "제어 센터",
    "owner_pid": 661,
-   "name": "com.openai.codex",
+   "name": "third-party-status-item",
    "bounds": {
     "X": -634,
     "Height": 30,
@@ -502,7 +502,7 @@
    "layer": 25,
    "owner_name": "제어 센터",
    "owner_pid": 661,
-   "name": "com.roli.hub",
+   "name": "third-party-status-item",
    "bounds": {
     "X": -596,
     "Height": 30,
@@ -515,7 +515,7 @@
    "layer": 25,
    "owner_name": "제어 센터",
    "owner_pid": 661,
-   "name": "io.tailscale.ipn.macsys",
+   "name": "third-party-status-item",
    "bounds": {
     "X": -564,
     "Height": 30,
@@ -528,7 +528,7 @@
    "layer": 25,
    "owner_name": "제어 센터",
    "owner_pid": 661,
-   "name": "com.kyome.RunCat",
+   "name": "third-party-status-item",
    "bounds": {
     "X": -526,
     "Height": 30,
@@ -541,7 +541,7 @@
    "layer": 25,
    "owner_name": "제어 센터",
    "owner_pid": 661,
-   "name": "dev.kdrag0n.MacVirt",
+   "name": "third-party-status-item",
    "bounds": {
     "X": -456,
     "Height": 30,
@@ -554,7 +554,7 @@
    "layer": 25,
    "owner_name": "제어 센터",
    "owner_pid": 661,
-   "name": "notion.id",
+   "name": "third-party-status-item",
    "bounds": {
     "X": -418,
     "Height": 30,
@@ -567,7 +567,7 @@
    "layer": 25,
    "owner_name": "제어 센터",
    "owner_pid": 661,
-   "name": "com.tdesktop.Telegram",
+   "name": "third-party-status-item",
    "bounds": {
     "X": -386,
     "Height": 30,
@@ -760,9 +760,9 @@
   {
    "number": 1609,
    "layer": 0,
-   "owner_name": "iTerm2",
+   "owner_name": "Other App",
    "owner_pid": 645,
-   "name": "✳ Hermes 상태 점검",
+   "name": "terminal session",
    "bounds": {
     "X": 201,
     "Height": 437,
@@ -773,9 +773,9 @@
   {
    "number": 86,
    "layer": 0,
-   "owner_name": "iTerm2",
+   "owner_name": "Other App",
    "owner_pid": 645,
-   "name": "◑ Agent-control-plane PR 3개, 이슈 7개 완벽 해결",
+   "name": "terminal session",
    "bounds": {
     "X": 970,
     "Height": 437,
@@ -786,9 +786,9 @@
   {
    "number": 293,
    "layer": 0,
-   "owner_name": "Google Chrome",
+   "owner_name": "Other App",
    "owner_pid": 628,
-   "name": "Jev Gate · 실행 관측",
+   "name": "browser window",
    "bounds": {
     "X": 0,
     "Height": 1050,
@@ -799,7 +799,7 @@
   {
    "number": 264,
    "layer": 0,
-   "owner_name": "WebStorm",
+   "owner_name": "Other App",
    "owner_pid": 3284,
    "name": "logic-pro-mcp",
    "bounds": {
@@ -812,9 +812,9 @@
   {
    "number": 99,
    "layer": 0,
-   "owner_name": "Telegram",
+   "owner_name": "Other App",
    "owner_pid": 799,
-   "name": "(1) ‎⁨시종⁩ – (1)",
+   "name": "chat window",
    "bounds": {
     "X": 1920,
     "Height": 1890,

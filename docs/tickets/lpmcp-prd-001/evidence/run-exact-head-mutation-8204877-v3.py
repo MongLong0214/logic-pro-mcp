@@ -3,7 +3,7 @@
 import json, subprocess, time, hashlib, os, sys
 from pathlib import Path
 
-ROOT = Path("/Users/isaac/projects/logic-pro-mcp-adr001-remediation")
+ROOT = Path("/Users/user/projects/logic-pro-mcp-adr001-remediation")
 BIN = ROOT / "LogicProMCP"
 HEAD = "8204877c2d66d11598ac5e7292d231fa42c8a8b3"
 BIN_SHA = "8c3a525a89a6bbaaff09e362ea35aae8391243d9eff1221c1161aa58257262d6"

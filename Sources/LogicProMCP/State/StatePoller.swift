@@ -22,6 +22,12 @@ actor StatePoller {
     private final class BackgroundCycleYieldSignal: @unchecked Sendable {
         private let lock = NSLock()
         private var requested = false
+        /// #1606: a routed operation waiting for the AX actor is also a request to yield.
+        private let operationWaiting: @Sendable () -> Bool
+
+        init(operationWaiting: @escaping @Sendable () -> Bool = { false }) {
+            self.operationWaiting = operationWaiting
+        }
 
         func request() {
             lock.lock()
@@ -31,8 +37,9 @@ actor StatePoller {
 
         var isRequested: Bool {
             lock.lock()
-            defer { lock.unlock() }
-            return requested
+            let explicit = requested
+            lock.unlock()
+            return explicit || operationWaiting()
         }
     }
 
@@ -482,7 +489,8 @@ actor StatePoller {
         cycleInProgress = true
         let mine: RefreshReceipt
         if yieldingToTextEditing {
-            let signal = BackgroundCycleYieldSignal()
+            let channel = axChannel
+            let signal = BackgroundCycleYieldSignal(operationWaiting: { channel.hasWaitingOperation })
             activeBackgroundCycleYieldSignal = signal
             mine = await Self.$backgroundCycleYieldSignal.withValue(signal) {
                 await pollOnce(

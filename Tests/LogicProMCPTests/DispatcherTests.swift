@@ -162,15 +162,19 @@ private actor TrackArmEnvelopeChannel: Channel {
     nonisolated let id: ChannelID
     let unverifiedIndices: Set<Int>
     let failedIndices: Set<Int>
+    let lostSelection: Set<Int>
+    private(set) var attempts: [Int] = []
 
     init(
         id: ChannelID = .accessibility,
         unverifiedIndices: Set<Int> = [],
-        failedIndices: Set<Int> = []
+        failedIndices: Set<Int> = [],
+        lostSelection: Set<Int> = []
     ) {
         self.id = id
         self.unverifiedIndices = unverifiedIndices
         self.failedIndices = failedIndices
+        self.lostSelection = lostSelection
     }
 
     func start() async throws {}
@@ -188,6 +192,12 @@ private actor TrackArmEnvelopeChannel: Channel {
             "function": "recArm",
             "verification_source": "mock_ax_readback",
         ]
+        attempts.append(index)
+        if lostSelection.contains(index) {
+            return .success(HonestContract.encodeStateA(extras: extras.merging([
+                "observed": enabled, "selection_restored": false,
+            ]) { _, new in new }))
+        }
         if failedIndices.contains(index) {
             return .error("Mock failure: track.set_arm \(index)")
         }
@@ -3246,6 +3256,26 @@ private func liveRows(_ rows: [(String?, Bool?)]) -> @Sendable () -> [AXLogicPro
     #expect(object["verification_source"] as? String == "mock_ax_readback")
 }
 
+@Test(arguments: [0, 1])
+func testArmOnlyNeverForwardsSuccessfulChannelAfterLostSelection(_ lost: Int) async throws {
+    let router = ChannelRouter()
+    let channel = TrackArmEnvelopeChannel(id: .mcu, lostSelection: [lost])
+    await router.register(channel)
+    let result = await TrackDispatcher.handle(
+        command: "arm_only", params: ["index": .int(1)], router: router, cache: StateCache(),
+        liveTrackArms: { [.init(name: "Peer", isArmed: true), .init(name: "Target", isArmed: false)] })
+    let body = try #require(parseDispatcherObject(dispatcherText(result)))
+    #expect(await channel.attempts == (lost == 0 ? [0] : [0, 1]))
+    #expect(body["state"] as? String == "C")
+    let failed = try #require(result.isError as Bool?)
+    #expect(failed)
+    let succeeded = try #require(body["success"] as? Bool)
+    #expect(!succeeded)
+    let evidence = try #require(body["channel_result"] as? [String: Any])
+    #expect(evidence["state"] as? String == "A")
+    #expect(evidence["track"] as? Int == lost)
+}
+
 @Test func testArmOnlyTreatsUnverifiedDisarmAsStateB() async throws {
     let router = ChannelRouter()
     let ax = TrackArmEnvelopeChannel(unverifiedIndices: [0])
@@ -3540,7 +3570,7 @@ func testEditDispatcherQuantizeCarriesTheExactValidAlias(_ input: String) async 
     }
 }
 
-@Test func testProjectDispatcherStandaloneBounceTerminatesWithoutConfirmationOrRouting() async throws {
+@Test func testProjectDispatcherStandaloneBounceWithoutTheContractIsRefusedBeforeLogic() async throws {
     let router = ChannelRouter()
     let accessibility = MockChannel(id: .accessibility)
     await router.register(accessibility)
@@ -3551,25 +3581,17 @@ func testEditDispatcherQuantizeCarriesTheExactValidAlias(_ input: String) async 
         router: router,
         cache: StateCache(),
         dialogPresent: {
-            Issue.record("standalone bounce must not inspect or mutate native UI")
+            Issue.record("a refused bounce must not inspect native UI")
             return true
         }
     )
 
     #expect(try #require(result.isError))
     let object = try #require(parseDispatcherObject(dispatcherText(result)))
-    #expect(object["error"] as? String == "unsupported_state")
+    #expect(object["error"] as? String == "invalid_params")
     #expect(object["operation"] as? String == "project.bounce")
-    #expect(object["failure_stage"] as? String == "standalone_bounce_unattended_unavailable")
-    #expect(object["automated_alternative"] as? String == "logic_project.export_run")
-    let verified = try #require(object["verified"] as? Bool)
-    let writeAttempted = try #require(object["write_attempted"] as? Bool)
-    let terminal = try #require(object["terminal"] as? Bool)
-    #expect(!verified)
-    #expect(!writeAttempted)
-    #expect(terminal)
-    #expect(object["human_intervention_requests"] as? Int == 0)
-    #expect(object["human_dependent_transitions"] as? Int == 0)
+    let fired = try #require(object["bounce_fired"] as? Bool)
+    #expect(!fired)
     #expect(await accessibility.executedOps.isEmpty)
 }
 
@@ -4813,7 +4835,7 @@ func testProjectDispatcherLaunchReconcilesTimeoutOnlyWithObservedRunningState(_ 
     )
     let huge = await NavigateDispatcher.handle(
         command: "goto_bar",
-        params: ["bar": .int(10000)],
+        params: ["bar": .int(43202)],
         router: router,
         cache: cache
     )
