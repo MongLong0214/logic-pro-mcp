@@ -1,4 +1,4 @@
-"""Order the outputs of an existing verified PCM host and restore its state."""
+"""Order isolated PCM captures from a frozen revision on an owned copy."""
 from copy import deepcopy
 from hashlib import sha256
 import json
@@ -9,7 +9,7 @@ import re
 
 
 class RenderError(ValueError):
-    pass
+    """The working copy or its output could not be independently verified."""
 
 
 def check(test, code="invalid_revision"):
@@ -18,100 +18,131 @@ def check(test, code="invalid_revision"):
 
 
 def digest(value):
-    return sha256(json.dumps(value,sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest()
+    try:
+        raw = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError):
+        raise RenderError("invalid_value") from None
+    return sha256(raw.encode()).hexdigest()
+
+
+def _text(value):
+    return isinstance(value, str) and value and value.strip() == value and "\0" not in value
+
+
+def _tracks(plan):
+    check(isinstance(plan, dict))
+    for field in ("source", "project", "revision", "score", "empty_score", "inputs", "controls", "voices"):
+        check(_text(plan.get(field)))
+    check(plan["source"] != plan["project"] and plan["score"] != plan["empty_score"])
+    bars, padding = plan.get("bars"), plan.get("padding")
+    check(isinstance(bars, list) and len(bars) >= 2 and bars[0] == 0
+          and all(type(n) is int for n in bars)
+          and all(a < b for a, b in zip(bars, bars[1:]))
+          and type(padding) is int and 0 < padding < bars[-1])
+    gain = plan.get("gain_db")
+    check(plan.get("stage") in ("final", "pre_master") and type(gain) in (float, int)
+          and (type(gain) is int or math.isfinite(gain)))
+    check(plan.get("mix_law", "sum") in ("sum", "shared_processing"))
+    parts, tracks = plan.get("parts"), {}
+    check(isinstance(parts, dict) and parts)
+    paths = {"mix", "muted", "no_notes"}
+    for part, desc in parts.items():
+        check(_text(part) and re.fullmatch("[A-Za-z0-9_][A-Za-z0-9_-]{0,63}", part))
+        key = part.casefold()
+        check(not key.startswith("remove-") and key not in paths)
+        paths.add(key)
+        check(isinstance(desc, dict))
+        for field in ("spans", "tracks"):
+            check(isinstance(desc.get(field), list) and desc[field])
+        for span in desc["spans"]:
+            check(isinstance(span, (list, tuple)) and len(span) == 2)
+            start, end = span
+            check(type(start) is type(end) is int and 0 <= start < end <= bars[-1] - padding)
+        for track in desc["tracks"]:
+            check(_text(track) and track not in tracks)
+            tracks[track] = part
+    return tracks
 
 
 def jobs(plan):
-    check(all(plan.get(key) for key in ("source","project","revision","parts","score","empty_score",
-                                        "controls","inputs","voices","bars")))
-    check(plan["source"] != plan["project"] and plan["score"] != plan["empty_score"])
-    bars, padding = plan["bars"], plan["padding"]
-    check(len(bars) >= 2 and bars[0] == 0 and all(type(n) is int for n in bars)
-          and all(a < b for a,b in zip(bars,bars[1:])) and type(padding) is int and padding > 0)
-    check(plan["stage"] in ("final","pre_master") and math.isfinite(plan["gain_db"]))
-    tracks, parts = {}, plan["parts"]
-    for part, desc in parts.items():
-        check(re.fullmatch("[A-Za-z0-9_][A-Za-z0-9_-]{0,63}",part)
-              and not part.startswith("remove-") and part not in {"mix","muted","no_notes"})
-        check(desc["spans"] and desc["tracks"])
-        for start, end in desc["spans"]:
-            check(type(start) is type(end) is int and 0 <= start < end <= bars[-1]-padding)
-        for track in desc["tracks"]:
-            check(track and track not in tracks)
-            tracks[track] = part
-    matrix = [("mix",set(parts))]
-    matrix.extend((p,{p}) for p in parts)
-    matrix.extend(("remove-"+p,set(parts)-{p}) for p in parts)
-    matrix.extend([("muted",set()), ("no_notes",set(parts))])
+    tracks = _tracks(plan)
+    end = plan["bars"][-1]
+    parts = set(plan["parts"])
+    matrix = [("mix", parts)]
+    matrix.extend((p, {p}) for p in plan["parts"])
+    matrix.extend(("remove-" + p, parts - {p}) for p in plan["parts"])
+    matrix.extend([("muted", set()), ("no_notes", parts)])
     result = {}
     for name, sounding in matrix:
         before_master = name in parts and plan["stage"] == "pre_master"
-        result[name] = dict(project=plan["project"],revision=plan["revision"],voices=plan["voices"],
-                            score=plan["empty_score" if name=="no_notes" else "score"],
-                            controls=plan["controls"], cycle=False, range=[0,bars[-1]],
-                            gain_db=0 if before_master else plan["gain_db"],
-                            stage="pre_master" if before_master else "final",
-                            tracks=[dict(id=t,part=p,mute=p not in sounding) for t,p in tracks.items()],
-                            format=dict(rate=44100,channels=2,bits=24,container="WAVE",interleaved=True,
-                                        offline=True,normalize=False,dither=False,tail=False,second_pass=False,
-                                        import_project=False,import_library=False))
+        result[name] = dict(
+            project=plan["project"], revision=plan["revision"], voices=plan["voices"],
+            source=plan["source"], inputs=plan["inputs"], controls=plan["controls"],
+            score=plan["empty_score" if name == "no_notes" else "score"],
+            range=[0, end], cycle=False, gain_db=0 if before_master else plan["gain_db"],
+            stage="pre_master" if before_master else "final",
+            tracks=[dict(id=t, part=p, mute=p not in sounding) for t, p in tracks.items()],
+            format=dict(rate=44100, channels=2, bits=24, container="WAVE", interleaved=True,
+                        offline=True, normalize=False, dither=False, tail=False, second_pass=False,
+                        import_project=False, import_library=False))
     return result
 
 
 def _confirmed(host, target):
     observed = deepcopy(host.observe())
-    for track in observed.get("tracks",[]):
-        check(track.pop("region",None) is track.get("mute")
-              and track.pop("inspector",None) is track.get("mute"),"mute_unconfirmed")
-    check(digest(target) == digest(observed),"target_changed")
-
-
-def _owned(state, plan):
-    check(state.get("project") == plan["project"] and state.get("revision") == plan["revision"],
-          "foreign_project")
+    check(isinstance(observed, dict) and isinstance(observed.get("tracks"), list), "target_changed")
+    for track in observed["tracks"]:
+        check(isinstance(track, dict) and type(track.get("mute")) is bool
+              and track.pop("region", None) is track["mute"]
+              and track.pop("inspector", None) is track["mute"], "mute_unconfirmed")
+    check(digest(target) == digest(observed), "target_changed")
 
 
 def recover(host, plan, directory):
-    marker = Path(directory)/"restore.json"
-    check(marker.is_file() and not marker.is_symlink(),"missing_journal")
-    record = json.loads(marker.read_bytes())
-    check(record["plan"] == digest(plan) and record["digest"] == digest(record["state"]),"changed_journal")
-    _owned(record["state"],plan)
-    _owned(host.snapshot(),plan)
-    host.restore(deepcopy(record["state"]))
-    check(host.snapshot() == record["state"], "restoration_unverified")
-    marker.unlink()
+    from .recovery import restore
+
+    jobs(plan)
+    restore(host, deepcopy(plan), Path(directory))
 
 
 def render(host, plan, directory):
-    """The host owns UI operations, path selection and verified output from the PCM command."""
+    """The PCM host owns path creation, target-bound UI actions and live readback."""
+    from .pcm import inventory, validated_stamp
+    from .recovery import begin, discard_partial, owned, restore
+    from .revision import confirm_inputs
     from .verify import measure
 
-    matrix = jobs(plan)
+    frozen = deepcopy(plan)
+    matrix = jobs(frozen)
     directory = Path(directory)
-    directory.mkdir(mode=0o700,exist_ok=False)
     state = deepcopy(host.snapshot())
-    _owned(state,plan)
-    marker = directory/"restore.json"
-    with marker.open("x") as stream:
-        json.dump(dict(plan=digest(plan),state=state,digest=digest(state)),stream,allow_nan=False)
-        stream.flush()
-        os.fsync(stream.fileno())
-    fd = os.open(directory,os.O_RDONLY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
+    owned(state, frozen)
+    confirm_inputs(host, frozen)
+    directory.mkdir(mode=0o700, exist_ok=False)
+    baseline = begin(directory, frozen, state)
+    captured = {}
     try:
         for name, target in matrix.items():
-            _owned(host.snapshot(),plan)
-            path = directory/(name+".wav")
-            check(not path.exists() and not path.is_symlink(),"existing_output")
+            owned(host.snapshot(), frozen)
+            path = directory / (name + ".wav")
             host.set_target(deepcopy(target))
-            _confirmed(host,target)
-            actual = host.bounce(path)
-            check(actual == path and path.is_file() and not path.is_symlink(),"filename_changed")
-            _confirmed(host,target)
+            _confirmed(host, target)
+            check(inventory(directory, baseline) == captured, "changed_inventory")
+            check(not os.path.lexists(path), "existing_output")
+            try:
+                actual = host.bounce(path)
+                check(actual == path, "filename_changed")
+                captured[path.name] = validated_stamp(path, frozen["bars"][-1])
+            except BaseException:
+                # Only the new, reserved output may be incomplete. Check its
+                # containing directory and never follow an alias on cleanup.
+                discard_partial(path, baseline)
+                raise
+            _confirmed(host, target)
+            check(inventory(directory, baseline) == captured, "changed_inventory")
     finally:
-        recover(host, plan, directory)
-    return measure(directory,plan)
+        restore(host, frozen, directory, expected=baseline, snapshot=state)
+    confirm_inputs(host, frozen)
+    check(digest(plan) == digest(frozen), "changed_plan")
+    check(inventory(directory) == captured, "changed_inventory")
+    return measure(directory, frozen, captured=captured)

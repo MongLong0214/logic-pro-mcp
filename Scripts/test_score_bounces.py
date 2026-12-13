@@ -1,22 +1,54 @@
 """Generate a full, two-part comparison matrix without controlling an application."""
 from copy import deepcopy
+from io import BytesIO
 from pathlib import Path
 import tempfile
 import unittest
 import wave
 
+import mido
 import numpy as np
 
 from .score_bounces.plan import jobs, render, recover, RenderError
 from .score_bounces.verify import measure, compare_runs
 
 
+def score_bytes(empty=False, changed=None):
+    midi = mido.MidiFile(type=1, ticks_per_beat=480)
+    clock = midi.add_track()
+    clock.append(mido.MetaMessage("set_tempo", tempo=500000))
+    clock.append(mido.MetaMessage("marker", text="A", time=1 if changed == "marker" else 0))
+    clock.append(mido.MetaMessage("end_of_track", time=960 - clock[-1].time))
+    for i, name in enumerate(("main", "sub", "melody")):
+        lane = midi.add_track(name if changed != "name" or i else "sub")
+        lane.append(mido.Message("control_change", channel=i, control=11, value=127))
+        tick = 0
+        if not empty or (changed == "leftover" and i == 1):
+            start, stop = (544, 849) if i == 2 else (48, 432)
+            lane.append(mido.Message("note_on", channel=i, note=40 + i, velocity=83, time=start))
+            if changed != "release":
+                lane.append(mido.Message("note_off", channel=i, note=40 + i, time=stop - start))
+                tick = stop
+            else:
+                tick = start
+        at = 899 if changed == "controller_time" else 900
+        lane.append(mido.Message("control_change", channel=i, control=11,
+                                 value=99 if changed == "controller" else 88, time=at - tick))
+        lane.append(mido.MetaMessage("end_of_track", time=960 - at))
+    data = BytesIO()
+    midi.save(file=data)
+    return data.getvalue()
+
+
 def revision():
+    parts = {"bass": dict(tracks=["main", "sub"], spans=[[2205, 19845]]),
+             "lead": dict(tracks=["melody"], spans=[[25000, 39000]])}
+    from .score_bounces.revision import score_pair
+    info = score_pair(score_bytes(), score_bytes(True), parts)
     return dict(source="source", project="copy", revision="frozen", inputs="audio",
-                score="midi", empty_score="controls-only", voices="samples", controls="cc",
-                bars=[0,22050,44100], padding=4410, stage="final", gain_db=0,
-                parts={"bass":dict(tracks=["main","sub"],spans=[[2205,19845]]),
-                       "lead":dict(tracks=["melody"],spans=[[25000,39000]])})
+                voices="samples", score=info["score"], empty_score=info["empty_score"],
+                controls=info["controls"], bars=[0, 22050, 44100], padding=4410,
+                stage="final", gain_db=0, parts=parts)
 
 
 def wav(path, data, rate=44100):
@@ -31,7 +63,12 @@ class Host:
         self.state = {"project":"copy","revision":"frozen","mutes":[False,False,True],"cycle":True}
         self.original = deepcopy(self.state)
         self.fault = fault
+        self.empty = revision()["empty_score"]
         self.count = 0
+
+    def read_inputs(self):
+        return dict(source="source", inputs="audio", voices="samples",
+                    primary=score_bytes(), empty=score_bytes(True))
 
     def snapshot(self):
         return deepcopy(self.state)
@@ -64,7 +101,7 @@ class Host:
             raise KeyboardInterrupt()
         data = np.zeros((44100,2))
         for track in self.state["tracks"]:
-            if self.state["score"] == "controls-only" or track["mute"]:
+            if self.state["score"] == self.empty or track["mute"]:
                 continue
             if track["part"] == "bass":
                 data[2205:19845] += [.05,-.08]
@@ -144,7 +181,7 @@ class Bounces(unittest.TestCase):
             measure(directory,self.plan,expected=report["digest"])
 
     def test_reject_foreign_project_changed_score_and_ambiguous_ranges(self):
-        for change in (dict(source="copy"), dict(empty_score="midi"), dict(bars=[1,99]),
+        for change in (dict(source="copy"), dict(empty_score=self.plan["score"]), dict(bars=[1,99]),
                        dict(bars=[0,1,1]), dict(padding=0), dict(stage="unobserved")):
             with self.subTest(change=change), self.assertRaises(RenderError):
                 jobs(dict(self.plan,**change))

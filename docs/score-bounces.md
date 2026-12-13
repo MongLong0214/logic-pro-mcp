@@ -1,17 +1,28 @@
 # Checking instrumental bounces
 
-`Scripts.score_bounces.plan.render` takes a host, an owned revision description and a fresh output directory. It requires the exact project, score, control and instrument identities, the bar boundaries in output frames, the final silence length, the intended sounding intervals for each part and every strip belonging to that part.
+Use `Scripts.score_bounces.plan.render(host, plan, directory)` for a new capture in an owned working copy. A validated export is one input to sound comparison. Acoustic acceptance still requires both actual performances on the frozen reference clock.
 
-## What gets rendered
+## Bind the score and the host
 
-For N parts the host produces 2N + 3 stereo files. These are the mix, each part alone, the mix without each part, the muted project and the project with note events removed. The last case keeps the controls. A declared pre-master part export uses unity gain. The complete mix retains the declared master setting.
+The plan records `project` and `revision`, the untouched source digest in `source`, the input manifest digest in `inputs` and the instrument digest in `voices`. Supply a full range from frame zero in `bars`, the silent final length in `padding`, a fixed `stage` and `gain_db`, and one entry per instrument in `parts`. Give each part all its track names and nonempty half-open frame intervals in `spans`. The final boundary includes the padding.
 
-The expected output is interleaved 44.1 kHz stereo PCM24. No normalization, dither, automatic tails, extra pass or automatic import is requested. The host checks independent strip and region mute observations around each bounce. The private restore journal is flushed before changes. A failed restoration keeps the journal for `recover`, which first verifies the project and revision. The restore operation cannot target an unrelated project.
+Use `revision.score_pair(primary, empty, parts)` to obtain `score`, `empty_score` and `controls`. The two inputs are independent Standard MIDI File exports. One has all notes removed. The wire reader checks track identity, conductor data, every remaining event and absolute event time. Notes require paired releases. Layers may include control-only strips. At least one strip must play for each part.
 
-## Measurements
+The adapter supplies these observations and actions.
 
-`verify.measure` reads and hashes complete PCM data in blocks. It checks file inventory, channel count, sample rate, exact range, clipping, silence and padding. Each expected interval needs energy both in isolation and in the difference between the mix and the removal render. Both silent controls must stay below −90 dBFS peak. Retain the returned digest outside the render directory to detect later changes.
+- `snapshot()` reads the current project and revision plus the settings, selection, routing and mute state that `restore(state)` will reinstate. The private journal is flushed before any target changes. A live caller uses its initial in-memory snapshot even when the output directory has moved. If the document changes or restoration cannot be confirmed, a surviving journal remains available to `recover(host, plan, directory)` on the same working copy.
+- `read_inputs()` independently reads the source, input and voice digests and the two exports as `primary` and `empty` bytes. They are checked before the first target and after restoration.
+- `set_target(spec)` configures the owned copy. `observe()` reads the full specification from the host before and after each operation. A strip needs independently observed header `mute`, `region` and `inspector` booleans. The adapter must read the actual range, focus, score, project, controls, routing, gain and file settings.
+- `bounce(path)` uses the verified PCM command on the chosen path. It returns that path after completing the file. The host remains responsible for exclusive creation, timeouts, stale focus checks, and restoration of host-specific settings. Use a fresh private output directory on each repetition.
 
-`compare_runs` compares repeated renders of the same revision. Deterministic output requires identical decoded samples. A varying instrument reports the affected outputs and peak differences. The sound scorer still applies its original absolute limits.
+## Measure the result
 
-Run `python3 -B -m unittest Scripts.test_score_bounces` with NumPy available. The fixtures exercise the PCM parser and restoration behavior through a simulated host. A real host still has to prove focus, routing, project preservation and saved playback after reopening.
+For N parts a pass contains 2N + 3 files. They are the mix, each part alone, the mix without each part, the muted project and the performance with notes removed. All captures use interleaved 44.1 kHz stereo PCM24 with cycle, normalization, dither, automatic tails, extra passes and automatic import off.
+
+`verify.measure` checks that the exact inventory stays stable, decodes the declared frame count and records separate hashes for the whole WAVE file and its PCM payload. Each declared interval requires an audible solo and a measurable contribution to the final mix. The two silence controls and all padding must remain below −90 dBFS peak. The optional `expected` digest rechecks a prior report in its original directory.
+
+The default `mix_law` is `sum`. The mix must agree with the sum of the solos, and each removal difference must agree with its solo. Each independently quantized file contributes at most one 24-bit step to that check. A `pre_master` solo is captured at unity and compared using the declared master gain. A project with shared nonlinear processing must declare `shared_processing` in advance. In that mode the report measures the residuals and requires audible contributions. It makes no claim of linear additivity. Neither mode fits output gain or shifts the audio.
+
+`verify.compare_runs` requires two distinct captures of the same plan. Deterministic playback requires identical decoded samples. For varying playback, supply `directories=(first_folder, second_folder)` to measure the actual sample differences and the mean unbiased variance across the two repetitions. Keep both complete renders for independent fidelity scoring.
+
+Run `python3 -B -m unittest Scripts.test_score_bounces Scripts.test_score_bounce_failures` with the score performance requirements installed. The fixtures use a simulated adapter. Live qualification separately requires an owned project, preserved originals, independent readback, negative cases and the locale checks on the same host build.
