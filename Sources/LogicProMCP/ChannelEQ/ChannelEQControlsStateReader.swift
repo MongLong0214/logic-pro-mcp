@@ -179,6 +179,8 @@ enum ChannelEQControlsStateReader {
     ) -> [String: Sample] {
         var result: [String: Sample] = [:]
         func refused(_ status: String) -> Sample { Sample(field: unavailable(status), controls: []) }
+        guard var ownership = ControlsViewBooleanParameterWriter.ControlOwnership(in: window, runtime: runtime)
+        else { return [:] }
         var cellsByLabel: [String: [AXUIElement]] = [:]
         var globalFailure: String?
         do {
@@ -190,12 +192,10 @@ enum ChannelEQControlsStateReader {
                 throw ObservationFailure(status: census.matches.isEmpty ? "absent" : "ambiguous")
             }
             let rows: [AXUIElement]
-            switch AXHelpers.getAXUIElementArrayRead(table, kAXRowsAttribute as String, runtime: runtime) {
-            case .success(.elements(let observed)): rows = observed
-            case .success(.absent): rows = try children(table, runtime: runtime)
-            case .failure(let error) where error.isDefinitiveAbsence: rows = try children(table, runtime: runtime)
-            case .success(.malformed): throw ObservationFailure(status: "malformed")
-            case .failure: throw ObservationFailure(status: "unreadable")
+            switch ControlsViewBooleanParameterWriter.controlsRows(in: table, runtime: runtime) {
+            case let .success(observed): rows = observed
+            case let .failure(error):
+                throw ObservationFailure(status: error == .malformedAttribute ? "malformed" : "unreadable")
             }
             for row in rows {
                 guard try role(row, runtime: runtime) == (kAXRowRole as String) else { throw ObservationFailure(status: "malformed") }
@@ -208,6 +208,10 @@ enum ChannelEQControlsStateReader {
                     throw ObservationFailure(status: "malformed")
                 }
                 let name = text.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ":")))
+                guard case let .success(controls) = ControlsViewBooleanParameterWriter.candidateControls(
+                    beside: nil, in: cell, runtime: runtime
+                ) else { throw ObservationFailure(status: "unreadable") }
+                for control in controls { ownership.record(control) }
                 cellsByLabel[name, default: []].append(cell)
             }
         } catch let error as ObservationFailure { globalFailure = error.status }
@@ -223,8 +227,10 @@ enum ChannelEQControlsStateReader {
                     result[label] = refused(cellsByLabel[label] == nil ? "absent" : "ambiguous")
                     continue
                 }
-                do { result[label] = try sample(cell: cell, kind: kind, runtime: runtime) }
-                catch let error as ObservationFailure { result[label] = refused(error.status) }
+                do {
+                    let value = try sample(cell: cell, kind: kind, runtime: runtime)
+                    result[label] = value.controls.allSatisfy(ownership.isUnique) ? value : refused("ambiguous")
+                } catch let error as ObservationFailure { result[label] = refused(error.status) }
                 catch { result[label] = refused("unreadable") }
             }
         }
@@ -239,6 +245,7 @@ enum ChannelEQControlsStateReader {
             guard candidates.count == 1, let control = candidates.first else {
                 throw ObservationFailure(status: candidates.isEmpty ? "absent" : "ambiguous")
             }
+            guard ownership.isUnique(control) else { throw ObservationFailure(status: "ambiguous") }
             guard case .success(.some(let enabled)) = AXValueExtractors.extractButtonStateResult(control, runtime: runtime) else {
                 throw ObservationFailure(status: "unreadable")
             }

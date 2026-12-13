@@ -68,6 +68,81 @@ struct Issue971TemporaryMixerRestorationTests {
         #expect(effects.reason == "mixer_restoration_unverified")
     }
 
+    private func revealThenRestore(
+        _ fixture: Issue969MixerVisibilitySetterTests.Fixture
+    ) async throws -> (revealed: AXUIElement?, effects: SessionPopulationObservation.UIEffects) {
+        let context = OperationTraceContext(mutationGateAcquired: true,
+            deadline: ContinuousClock.now.advanced(by: .seconds(10)))
+        return try await OperationTraceContext.$current.withValue(context) {
+            let prepared = AccessibilityChannel.OwnedMixerObservationNavigation(
+                window: fixture.window, runtime: fixture.logicRuntime(), expectedProject: nil,
+                requiresProjectReference: false, referenceIsCurrent: { true })
+            let navigation = try #require(prepared)
+            await navigation.reveal(stoppingWhen: { false })
+            let revealed = navigation.revealedMixer
+            return (revealed, await navigation.restore(stoppingWhen: { false }))
+        }
+    }
+
+    /// The Hide's own deciding Mixer read can outlast custody, like Show's.
+    @Test(arguments: ["document", "focus"])
+    func temporaryHideRenewsCustodyAfterItsDecidingRead(loss: String) async throws {
+        let fixture = Issue969MixerVisibilitySetterTests.Fixture(showing: false)
+        fixture.builder.setAttributeSettable(fixture.rail, kAXFocusedAttribute as String, true)
+        let elsewhere = fixture.builder.element(971_992)
+        fixture.afterDecisiveMixerRead = {
+            if loss == "document" {
+                fixture.builder.setAttribute(fixture.window, kAXDocumentAttribute as String, "file:///tmp/Other.logicx")
+            } else {
+                fixture.builder.setAttribute(fixture.app, kAXFocusedUIElementAttribute as String, elsewhere)
+            }
+        }
+        let (revealed, effects) = try await revealThenRestore(fixture)
+        if let revealed { #expect(CFEqual(revealed, fixture.mixer)) } else { Issue.record("Show must reveal the Mixer") }
+        #expect(fixture.afterDecisiveMixerRead == nil, "Reach the Hide's deciding Mixer read")
+        #expect(fixture.events == ["open_view", "show_mixer", "open_view"], "No Hide after custody is lost")
+        #expect(fixture.showing)
+        #expect(effects.restoration == "not_restored")
+    }
+
+    /// An attempted Show obliges a Hide. A transiently incomplete sample of the
+    /// appearing Mixer is not a reason to stop looking for it.
+    @Test(arguments: ["strip_role", "mixer_children"])
+    func anIncompleteSampleAfterShowCannotLeaveTheMixerVisible(fault: String) async throws {
+        let fixture = Issue969MixerVisibilitySetterTests.Fixture(showing: false)
+        fixture.builder.setAttributeSettable(fixture.rail, kAXFocusedAttribute as String, true)
+        var expected = fixture.mixer
+        if fault == "strip_role" {
+            // The strip's role reads only from its first identifier read onward.
+            let area = fixture.builder.element(971_980), strip = fixture.builder.element(971_981)
+            fixture.builder.setRole(area, "AXLayoutArea")
+            fixture.builder.setAttribute(area, kAXDescriptionAttribute as String, "Mixer")
+            fixture.builder.setChildren(strip, [])
+            fixture.builder.setChildren(area, [strip])
+            fixture.mixerContainer = area
+            fixture.attributeReadObserver = { element, attribute in
+                if CFEqual(element, strip), attribute == kAXIdentifierAttribute as String {
+                    fixture.builder.setRole(strip, kAXLayoutItemRole as String)
+                }
+            }
+            expected = area
+        } else {
+            // The revealed Mixer's children are unreadable for one read after Show.
+            let failures = Settlement()
+            fixture.childrenFault = { element in
+                guard fixture.showing, CFEqual(element, fixture.mixer) else { return false }
+                failures.reads += 1
+                return failures.reads == 1
+            }
+        }
+        let (revealed, effects) = try await revealThenRestore(fixture)
+        if let revealed { #expect(CFEqual(revealed, expected)) }
+        else { Issue.record("Establish the revealed Mixer without a second Show") }
+        #expect(fixture.events == ["open_view", "show_mixer", "open_view", "hide_mixer"])
+        #expect(!fixture.showing)
+        #expect(effects.restoration == "restored")
+    }
+
     @Test(arguments: ["document", "window", "focus", "cancel", "gate", "reference", "replacement", "unreadable", "deadline"])
     func delayedHideCannotOutliveItsOriginalCustody(fault: String) async throws {
         try await restore(fault: fault)

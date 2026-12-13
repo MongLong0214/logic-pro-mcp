@@ -97,7 +97,8 @@ struct CalibrationTriple: Sendable {
 struct ResolvedRegionIdentity: Equatable, Sendable {
     let name: String
     let ordinal: Int
-    let startTick: Int64
+    // A region identity alone supplies no tick-accurate origin.
+    let startTick: Int64?
 }
 
 /// What Logic ACTUALLY reported for the selected region. Proven variant is

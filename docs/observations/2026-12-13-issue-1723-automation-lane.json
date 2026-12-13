@@ -1,0 +1,141 @@
+{
+  "id": "2026-12-13-issue-1723-automation-lane",
+  "schema": 3,
+  "date": "2026-12-13",
+  "issues": [
+    1723,
+    884
+  ],
+  "surface": "arrange.track_headers",
+  "subject": "Comparing volume automation before creation, after creation and after conversion",
+  "question": "Can the selected region and the visible track lane reveal individual points or a reversible relative trim?",
+  "verdict": "partial",
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "ko-KR",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "reverify": {
+    "kind": "script",
+    "command": "python3 Scripts/livekit/probe_1723_automation_lane.py <ko|en> <copy.logicx> <baseline|create|convert> <out.json>",
+    "expected": "In both languages, check the retained MIDI region and enabled Undo entries. Compare the six data fields across both passes. Expect four notes before and after creation and three additional faders after conversion. A failed Lock or Mute read must leave stable absent and exit with an error. Keep both diagnostic snapshots.",
+    "cost": "Mutating. Use a fresh saved disposable copy of the four-track R11 qualification fixture for each scenario with the only MIDI region selected and automation hidden. Discard every copy without saving."
+  },
+  "depends": [
+    "Scripts/livekit/probe_1723_automation_lane.py"
+  ],
+  "evidence": [
+    "evidence/2026-12-13-issue-1723-automation-lane.runs.json"
+  ],
+  "method": "Repeated all six scenarios on 2026-12-13, each on a fresh saved copy. Checked the desktop process, project, selected region, fourth track, visible Volume lane and localized Undo entries. In both creation and conversion trials, recorded all attributes, statuses and children of the bound header and selected region before and after creating points. Each census digest indexes the matching array in readings_by_sha256. Hash the UTF-8 JSON array with sorted keys, unescaped Unicode and default Python separators. Read the separate Event List twice, including Lock and Mute.",
+  "observations": [
+    {
+      "locale": "ko-KR",
+      "region_owner_track_one_based": 4,
+      "original_region_retained_after_showing_automation": true,
+      "parameter": "볼륨",
+      "automation_value_settable": false,
+      "display": "+0.0 dB",
+      "before_and_after_point_creation": {
+        "before": {
+          "nodes": 22,
+          "sha256": "bd23b80f7f960c3cc19833e0e3b8be2114b48121037921b569f2364c27b5ce87"
+        },
+        "after": {
+          "nodes": 22,
+          "sha256": "36ad8f8563f5c3b05bcc2b82f66f6b9729bceba07490bde5b9d58062400798b2"
+        },
+        "identical": false
+      },
+      "event_rows_by_scenario": {
+        "baseline": 4,
+        "create": 4,
+        "convert": 7
+      },
+      "additional_volume_fader_rows": 3,
+      "fader_positions": [
+        "1 1 1 1",
+        "1 4 4 240",
+        "2 1 1 1"
+      ],
+      "fader_values": [
+        "90",
+        "90",
+        "90"
+      ],
+      "six_note_fields_match_across_scenarios": true,
+      "lock_and_mute_observed": false,
+      "only_census_change": "AXHelp on the header button at path [0, 13] changed from a parameter menu hint to a parameter activation hint."
+    },
+    {
+      "locale": "en-US",
+      "region_owner_track_one_based": 4,
+      "original_region_retained_after_showing_automation": true,
+      "parameter": "Volume",
+      "automation_value_settable": false,
+      "display": "+0.0 dB",
+      "before_and_after_point_creation": {
+        "before": {
+          "nodes": 22,
+          "sha256": "d01c48913f05ca0f46607dca511db99f4793690046679a52aad7794a1ff12ca7"
+        },
+        "after": {
+          "nodes": 22,
+          "sha256": "6083739aa56660f5b4109d2433bed706390f763dc19e899e58985c9f852ae470"
+        },
+        "identical": false
+      },
+      "event_rows_by_scenario": {
+        "baseline": 4,
+        "create": 4,
+        "convert": 7
+      },
+      "additional_volume_fader_rows": 3,
+      "fader_positions": [
+        "1 1 1 1",
+        "1 4 4 240",
+        "2 1 1 1"
+      ],
+      "fader_values": [
+        "90",
+        "90",
+        "90"
+      ],
+      "six_note_fields_match_across_scenarios": true,
+      "lock_and_mute_observed": false,
+      "only_census_change": "AXHelp on the header button at path [0, 13] changed from a parameter menu hint to a parameter activation hint."
+    }
+  ],
+  "conclusion": "The Undo entry and one automation button help text changed after creation in both languages. The six readable note fields matched. Conversion exposed three extra Volume fader rows. Every Lock and Mute child read returned AX error -25200, so all six probes refused full row verification.",
+  "limits": [
+    "The two snapshots document six data columns. Lock and Mute are unknown. An unreadable flag cannot establish an empty cell or an unchanged row.",
+    "The census covers the header and selected region. It excludes the lane container and other tracks.",
+    "Each saved data field is AXDescription, or AXValueDescription where the description was empty. The other attribute was not kept, so these runs cannot show a value that changed behind a constant description.",
+    "Conversion changes the copy. The three fader rows do not establish the identity or level of the two original points. No relative trim, plug-in or marker-range operation was tested."
+  ],
+  "supersedes": null,
+  "canon_groups": [
+    {
+      "ref": "logic-canon://niblabels/ko#value",
+      "used_for": "The visible volume automation parameter on the fourth track header.",
+      "binding": {
+        "kind": "record"
+      },
+      "values": [
+        "볼륨"
+      ]
+    },
+    {
+      "ref": "logic-canon://niblabels/en#value",
+      "used_for": "The visible volume automation parameter on the fourth track header.",
+      "binding": {
+        "kind": "record"
+      },
+      "values": [
+        "Volume"
+      ]
+    }
+  ]
+}
