@@ -201,6 +201,7 @@ import Testing
     @Test func collectorFailuresRemainTypedAndDistinct() async throws {
         let collectorErrors: [EventListReadbackCollectorError] = [
             .mainWindowUnavailable,
+            .contextChanged,
             .eventTabNotFound,
             .eventTabAmbiguous(count: 2),
             .eventTabStateUnavailable,
@@ -229,6 +230,7 @@ import Testing
         ]
         let expectedProviderErrors: [EventListMIDINoteReadbackProviderError] = [
             .mainWindowUnavailable,
+            .contextChanged,
             .eventTabNotFound,
             .eventTabAmbiguous(count: 2),
             .eventTabStateUnavailable,

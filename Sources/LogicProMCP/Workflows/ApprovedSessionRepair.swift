@@ -2070,7 +2070,23 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             else { return false }
             return document.utf8.elementsEqual(binding.document.utf8)
         }
+        // Positive contradictions are recorded before refusing, so the dispatcher
+        // retires the affected references even though this reading fails.
+        func recordContradictions(headers: [AXUIElement], rows: [TrackState]?) -> Bool {
+            guard let sink = AXTrackBinding.contradictions else { return true }
+            for original in sort.rows.compactMap(\.physicalBinding)
+            where !headers.contains(where: { CFEqual($0, original.header) }) {
+                sink.record(window: original.window, header: original.header, document: original.document)
+            }
+            for row in rows ?? [] where row.isStackHeader == true {
+                if let physical = row.physicalBinding {
+                    sink.record(window: physical.window, header: physical.header, document: physical.document)
+                }
+            }
+            return true
+        }
         guard scopeHeld(), case .read(let headers) = AXLogicProElements.allTrackHeadersVerifiedRead(in: binding.window, runtime: runtime),
+              recordContradictions(headers: headers, rows: nil),
               headers.count == sort.rows.count,
               sort.rows.allSatisfy({ row in row.physicalBinding.map { original in
                   headers.filter { CFEqual($0, original.header) }.count == 1
@@ -2079,6 +2095,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
               let rawRows = AccessibilityChannel.readTrackStates(from: headers, in: binding.window,
                 runtime: runtime, readingTypeHelp: false,
                 stoppingWhen: { (try? SessionPopulationObservation.requireOwnedAcquisition()) == nil }).states,
+              recordContradictions(headers: headers, rows: rawRows),
               let rows = AccessibilityChannel.soloPresentationSafeTrackStates(rawRows),
               rows.count == sort.rows.count,
               rows.allSatisfy({ $0.isStackHeader == false && $0.physicalBinding != nil }),

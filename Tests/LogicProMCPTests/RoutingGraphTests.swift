@@ -161,6 +161,47 @@ struct RoutingGraphTests {
         #expect(routingPath(from: sourceRef, to: aux.id, in: recorded) == .unverified)
     }
 
+    @Test(arguments: [false, true], [false, true])
+    func intermediateReturnIdentityMustBeUnambiguous(sharedReference: Bool, reverse: Bool) throws {
+        let receiver = TargetReference(rawValue: "mix_receiver")
+        let inlet = RoutingNode(id: "inlet", kind: .aux, displayName: "Return",
+            busNumber: nil, targetRef: receiver)
+        let outlet = RoutingNode(id: "outlet", kind: .aux, displayName: "Return",
+            busNumber: nil, targetRef: sharedReference ? receiver : TargetReference(rawValue: "mix_other"))
+        var nodes = [trackNode, busNode(1), busNode(2), inlet, outlet]
+        if reverse { nodes.reverse() }
+        let edges = [
+            assignment(.inputAssignment, source: "bus-1", destination: inlet.id),
+            assignment(.mainOutput, source: outlet.id, destination: "bus-2"),
+            assignment(.inputAssignment, source: "bus-2", destination: trackNode.id),
+        ]
+        let before = graph(nodes: nodes, edges: edges)
+        let added = sendEdge(send(slot: 0, bus: 1, level: 0.5), destination: "bus-1")
+        let after = graph(nodes: nodes, edges: edges + [added])
+        let decision = evaluate(request(), against: before)
+        let cycle = routingConnectionIntroducesCycle(from: trackNode.id, to: "bus-1", in: before)
+        let delta = routingIntroducesCycle(before: before, after: after)
+        let path = routingPath(from: sourceRef, to: "bus-2", in: after)
+        #expect(!decision.writeAttempted)
+        if sharedReference {
+            #expect(!decision.allowed)
+            #expect(decision.rejections == [.partialGraphUnsafe(reason: "routing cycle evidence unavailable")])
+            #expect(cycle == nil)
+            #expect(delta == nil)
+            let known = graph(nodes: [trackNode, busNode(1)], edges: [])
+            #expect(routingIntroducesCycle(before: known, after: after) == nil)
+            #expect(routingIntroducesCycle(before: before, after: known) == nil)
+            #expect(path == .unverified)
+        } else {
+            #expect(decision.allowed)
+            let wouldCycle = try #require(cycle as Bool?)
+            let introduced = try #require(delta as Bool?)
+            #expect(!wouldCycle)
+            #expect(!introduced)
+            #expect(path == .disconnected)
+        }
+    }
+
     @Test func oneLogicalBusCanStillFeedSeveralReceivers() throws {
         let a = RoutingNode(id: "a", kind: .aux, displayName: "Return", busNumber: 1, targetRef: nil)
         let b = RoutingNode(id: "b", kind: .aux, displayName: "Return", busNumber: 1, targetRef: nil)

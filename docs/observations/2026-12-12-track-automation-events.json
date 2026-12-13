@@ -1,0 +1,83 @@
+{
+  "id": "2026-12-12-track-automation-events",
+  "schema": 3,
+  "date": "2026-12-12",
+  "issues": [
+    884,
+    1723
+  ],
+  "surface": "editor.event_list",
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "ko-KR",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "subject": "Four displayed Volume events in the dedicated Track Automation Event List",
+  "question": "Does the dedicated list on the prepared fourth track show the same four positions and numeric values twice?",
+  "verdict": "partial",
+  "supersedes": null,
+  "depends": [
+    "Scripts/livekit/probe_884_track_automation_events.py"
+  ],
+  "evidence": [
+    "evidence/2026-12-12-track-automation-events.runs.json"
+  ],
+  "reverify": {
+    "kind": "script",
+    "command": "python3 Scripts/livekit/probe_884_track_automation_events.py <copy.logicx>",
+    "expected": "Two matching observations of the fourth track, Volume in Read mode. Expect four fader events in the recorded order at the four positions below, all on channel 1 with number 7 and raw value 90. The updated observer compares Lock and Mute as well.",
+    "cost": "The script is read-only. Prepare a fresh four-track disposable project with one selected MIDI region on track four, its header selected, and Volume visible in Read mode. Create two automation points at region borders and open Track Automation Event List using the active binding. Discard the copy unsaved. The script does not repeat the two independent write trials."
+  },
+  "method": "Selected track four and its MIDI region on a disposable project. Showed Volume automation in Read mode. Created border points, checked the Undo label and opened the dedicated Track Automation Event List using the assigned command. The original observer checked both document URLs, compared the path with the selected header display, and recorded the six data columns twice. It omitted Lock and Mute. The revised observer reads the full name field and privately compares the name and path across both snapshots.",
+  "observations": [
+    {
+      "selected_header": 4,
+      "channel": 1,
+      "number": 7,
+      "visible_fader_positions": [
+        [
+          0,
+          4,
+          4,
+          240
+        ],
+        [
+          1,
+          1,
+          1,
+          1
+        ],
+        [
+          1,
+          4,
+          4,
+          240
+        ],
+        [
+          2,
+          1,
+          1,
+          1
+        ]
+      ],
+      "initial_raw_values": [
+        90,
+        90,
+        90,
+        90
+      ]
+    }
+  ],
+  "conclusion": "The initial snapshots showed four Volume rows with matching positions and numeric values. The passive readings establish no write behavior.",
+  "limits": [
+    "One Korean fixture and one visible Volume lane. The four displayed position fields include a zero bar and are not converted to ticks or seconds.",
+    "The header display at a stationary playhead is not a calibration of arbitrary point levels. The lane remained in Read mode. No playback or recording was used.",
+    "The measurement does not establish a reusable event identity, full traversal, a two-point fade, a relative trim or a single Undo step.",
+    "The evidence also retains two historical slider trials. Their six displayed fields do not establish unchanged Lock or Mute flags. These trials are outside the passive verification and do not qualify an absolute setter, inverse or fade."
+  ],
+  "canon_not_applicable": {
+    "reason": "The positions, list path and displayed numbers depend on the selected project and automation data."
+  }
+}

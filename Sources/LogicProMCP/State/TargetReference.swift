@@ -365,6 +365,16 @@ actor TargetRegistry {
         )
     }
 
+    /// Retires only the track references whose physical carrier was positively
+    /// contradicted. Unrelated references and the project descriptor survive.
+    func retireTracks(contradictedBy observed: AXTrackBinding.StructuralContradictions) {
+        guard !observed.isEmpty else { return }
+        let retired = bindings.values.filter { binding in
+            binding.kind == .track && binding.physicalTrack.map { observed.contradicts($0) } == true
+        }.map(\.reference)
+        for reference in retired { bindings.removeValue(forKey: reference) }
+    }
+
     func bumpProjectEpoch() {
         projectEpoch += 1
         bindings.removeAll(keepingCapacity: true)
