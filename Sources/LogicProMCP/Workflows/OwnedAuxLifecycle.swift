@@ -170,6 +170,37 @@ enum OwnedAuxLifecycle {
         return deactivated == 1
     }
 
+    /// The outer repair executor owns confirmation. A preview alone never
+    /// establishes current namespace availability or selects a receiver by name.
+    struct Destination: Sendable {
+        enum Intent: Sendable {
+            case reuse(AuxNamespaceEvidence.Reuse, receiver: TargetReference)
+            case create(AuxNamespaceEvidence.Allocation)
+        }
+        let intent: Intent
+        let observe: @Sendable () -> (document: String, snapshot: AuxNamespaceEvidence.Snapshot)?
+
+        func current(in document: String) -> Bool {
+            guard let live = observe(), live.document.utf8.elementsEqual(document.utf8) else { return false }
+            switch intent {
+            case .reuse(let preview, let receiver):
+                guard preview.auxCandidates.contains(where: { $0.targetReference == receiver }) else { return false }
+                return AuxNamespaceEvidence.revalidate(.reuse(preview), requestedBus: preview.busNumber,
+                    expected: preview.binding, snapshot: live.snapshot) == .retained(.reuse(preview))
+            case .create(let allocation):
+                return AuxNamespaceEvidence.revalidate(.allocate(allocation), requestedBus: allocation.busNumber,
+                    expected: allocation.binding, snapshot: live.snapshot) == .retained(.allocate(allocation))
+            }
+        }
+    }
+
+    enum DestinationResult: Sendable {
+        case refused
+        case reused(AuxNamespaceEvidence.Consumer)
+        // An owned strip is not yet proof of a configured bus connection.
+        case creation(AuxNamespaceEvidence.Allocation, Receipt)
+    }
+
     /// Operation state only: callers must retain this same context to reconcile an
     /// uncertain receipt. It is not a second lifecycle journal or a serializable token.
     actor Context {
@@ -180,6 +211,7 @@ enum OwnedAuxLifecycle {
             let strips: [[Node]]
             let rail: AXUIElement
         }
+        private let destination: Destination?
         private let owner = UUID()
         private let bindings: [AXMixerStripBinding.Binding]
         private let options: AXUIElement
@@ -216,12 +248,13 @@ enum OwnedAuxLifecycle {
                                 popupParent: AXUIElement, attachmentParent: AXUIElement,
                                 ancestor: Node?, children: [AXUIElement], menu: AXUIElement)?
 
-        fileprivate init(bindings: [AXMixerStripBinding.Binding], options: AXUIElement,
+        fileprivate init(destination: Destination?, bindings: [AXMixerStripBinding.Binding], options: AXUIElement,
                          edit: AXUIElement, acceptedDefaults: [Field: Value],
                          runtime: AXLogicProElements.Runtime, mouse: AXMouseHelper.Runtime,
                          topologyNavigation: AccessibilityChannel.OwnedMixerObservationNavigation?,
                          initialControls: (@Sendable (AXUIElement) -> [Field: AXUIElement]?)?,
                          samples: Int, waitForNextSample: @escaping @Sendable () async throws -> Void) {
+            self.destination = destination
             self.bindings = bindings; self.options = options; self.edit = edit
             preservationPeers = bindings.map(\.strip)
             self.acceptedDefaults = acceptedDefaults; self.runtime = runtime
@@ -1151,6 +1184,11 @@ enum OwnedAuxLifecycle {
             func rejected(_ reason: String) -> InputReceipt {
                 .init(status: .rejectedBeforeWrite, effect: nil, result: nil, diagnostic: reason, uiEffects: uiEffects)
             }
+            if let request = self.destination {
+                guard case .create(let allocation) = request.intent, allocation.busNumber == destination else {
+                    return rejected("initialization_destination_conflict")
+                }
+            }
             guard proof.owner == owner, !deleteIssued, (1...256).contains(destination),
                   let created = held?.created, CFEqual(created, proof.strip), let track = observedTrack else {
                 return rejected("owned_created_track_required")
@@ -1172,6 +1210,7 @@ enum OwnedAuxLifecycle {
                 }
                 return cached
             }
+            guard allocationCurrent() else { return rejected("initialization_allocation_changed") }
             guard await prepareCreatedTrackReadFocus(for: proof).status == .readFocusPrepared else {
                 return rejected("created_track_read_focus_required")
             }
@@ -1211,9 +1250,12 @@ enum OwnedAuxLifecycle {
             let window = bindings[0].window, mixer = bindings[0].mixer
             let controlBar = AXLogicProElements.getControlBar(in: window, runtime: runtime.ax)
             let excluded = [mixer, options, edit]
+            let request = self.destination
+            let document = bindings[0].document
             let authorization = InputInitializationProof(owner: owner, pair: currentPair, before: beforeInput,
                 destination: destination, checked: checked, permitting: { popup in
                     guard (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
+                          request?.current(in: document) ?? true,
                           let census = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer, runtime: runtime.ax)?.strips,
                           census.count == current.count, zip(census, current).allSatisfy({ CFEqual($0, $1) }),
                           let latestOutside = Self.footprint(window, excluding: excluded, runtime: runtime),
@@ -1275,6 +1317,26 @@ enum OwnedAuxLifecycle {
             return receipt
         }
 
+        func resolveDestination() async -> DestinationResult {
+            guard let destination else { return .refused }
+            switch destination.intent {
+            case .reuse(let preview, let receiver):
+                guard let current = census(), same(current, preservationPeers),
+                      destination.current(in: bindings[0].document),
+                      let candidate = preview.auxCandidates.first(where: { $0.targetReference == receiver }),
+                      let final = census(), same(current, final), actionContextCurrent() else { return .refused }
+                return .reused(candidate)
+            case .create(let allocation):
+                return .creation(allocation, await create())
+            }
+        }
+
+        private func allocationCurrent() -> Bool {
+            guard let destination else { return true } // Standalone strip-only lifecycle.
+            guard case .create = destination.intent else { return false }
+            return destination.current(in: bindings[0].document)
+        }
+
         func create() async -> Receipt {
             // The actor can re-enter while a sample or mixer refresh suspends.
             // Do not publish inverse authority ahead of the original request.
@@ -1298,7 +1360,7 @@ enum OwnedAuxLifecycle {
             }
             guard permitted() else { return receipt(issued ? .pending : .rejectedBeforeWrite, strip: observedCreated) }
             if !issued {
-                guard let current = census(), same(current, bindings.map(\.strip)),
+                guard allocationCurrent(), let current = census(), same(current, bindings.map(\.strip)),
                       let outside = footprint(bindings[0].window, excluding: [bindings[0].mixer, options, edit]) else { return receipt(.rejectedBeforeWrite) }
                 let original = bindings.compactMap { footprint($0.strip) }
                 guard original.count == bindings.count,
@@ -1330,7 +1392,7 @@ enum OwnedAuxLifecycle {
                       let pair = mouse.prepareMouseClick(CGPoint(x: frame.midX, y: frame.midY), 1),
                       let hitTest = runtime.ax.elementAtPosition,
                       case .success(.some(let hit)) = hitTest(app, CGPoint(x: frame.midX, y: frame.midY)),
-                      CFEqual(hit, currentCreator), permitted(), preserved(),
+                      CFEqual(hit, currentCreator), permitted(), preserved(), allocationCurrent(),
                       let finalCreator = leaf(options, creator: true), CFEqual(finalCreator, currentCreator),
                       creatorFrame(currentCreator) == frame,
                       case .success(.some(let finalHit)) = hitTest(app, CGPoint(x: frame.midX, y: frame.midY)),
@@ -1478,6 +1540,7 @@ enum OwnedAuxLifecycle {
         options: AXUIElement, edit: AXUIElement, acceptedDefaults: [Field: Value],
         runtime: AXLogicProElements.Runtime, mouse: AXMouseHelper.Runtime = .production,
         initialControls: (@Sendable (AXUIElement) -> [Field: AXUIElement]?)? = nil,
+        destination: Destination? = nil,
         settleSamples: Int = 30,
         waitForNextSample: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: .milliseconds(100)) }
     ) -> Context? {
@@ -1491,7 +1554,7 @@ enum OwnedAuxLifecycle {
                   && $0.document.utf8.elementsEqual(bindings[0].document.utf8)
                   && $0.projectPath?.utf8.elementsEqual(population.project?.filePath?.utf8 ?? "".utf8) == true }),
               acceptedDefaults.count == Field.allCases.count, settleSamples > 0, settleSamples <= 120 else { return nil }
-        return Context(bindings: bindings, options: options, edit: edit, acceptedDefaults: acceptedDefaults,
+        return Context(destination: destination, bindings: bindings, options: options, edit: edit, acceptedDefaults: acceptedDefaults,
             runtime: runtime, mouse: mouse,
             topologyNavigation: population.presentationBinding.flatMap { binding in
                 guard CFEqual(binding.window, bindings[0].window), let mixer = binding.mixer,
