@@ -3,6 +3,7 @@
 
 import argparse
 import hashlib
+import io
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -11,6 +12,7 @@ import stat
 import sys
 import tarfile
 import zipfile
+import zlib
 
 
 WORKFLOW_PATH = ".github/workflows/release.yml"
@@ -30,6 +32,8 @@ INNER_FILES = [
     "LogicProMCP",
     "LogicProMCP.mcpb",
 ]
+MEMBER_LIMIT = 512 * 1024 * 1024
+PACKAGE_LIMIT = 1024 * 1024 * 1024
 SIGNING_MODES = {"adhoc", "self-signed"}
 ARCHIVE_MEMBERS = [
     "LogicProMCP",
@@ -193,16 +197,10 @@ def command_run(args):
     }, sort_keys=True, separators=(",", ":")))
 
 
-def command_tag(args):
-    require(args.object_type == "tag", "release tag must be annotated")
-    require(SHA.fullmatch(args.peeled_sha or "") is not None, "peeled tag target is malformed")
-    try:
-        text = Path(args.message_file).read_text(encoding="utf-8")
-    except (OSError, UnicodeError) as error:
-        raise VerificationError(f"cannot read tag message: {error}") from error
+def parse_tag(text, version, peeled_sha):
     require(text.endswith("\n"), "tag message must end with a newline")
     lines = text.splitlines()
-    require(lines and lines[0] == f"Release {args.version}", "tag release heading mismatch")
+    require(lines and lines[0] == f"Release {version}", "tag release heading mismatch")
     fields = {
         "Native-qualified": SHA,
         "Candidate-run-id": None,
@@ -228,17 +226,27 @@ def command_tag(args):
     run_id = canonical_decimal(values["Candidate-run-id"], "candidate run id")
     attempt = canonical_decimal(values["Candidate-run-attempt"], "candidate run attempt")
     artifact_id = canonical_decimal(values["Candidate-artifact-id"], "candidate artifact id")
-    require(values["Native-qualified"] == args.peeled_sha, "native-qualified SHA is not tag target")
-    require(values["Candidate-source"] == args.peeled_sha, "candidate source is not tag target")
-    result = {
+    require(values["Native-qualified"] == peeled_sha, "native-qualified SHA is not tag target")
+    require(values["Candidate-source"] == peeled_sha, "candidate source is not tag target")
+    return {
         "artifact_digest": values["Candidate-artifact-digest"],
         "artifact_id": artifact_id,
         "manifest_sha256": values["Candidate-manifest-sha256"],
         "run_attempt": attempt,
         "run_id": run_id,
-        "source_sha": args.peeled_sha,
-        "version": args.version,
+        "source_sha": peeled_sha,
+        "version": version,
     }
+
+
+def command_tag(args):
+    require(args.object_type == "tag", "release tag must be annotated")
+    require(SHA.fullmatch(args.peeled_sha or "") is not None, "peeled tag target is malformed")
+    try:
+        text = Path(args.message_file).read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as error:
+        raise VerificationError(f"cannot read tag message: {error}") from error
+    result = parse_tag(text, args.version, args.peeled_sha)
     expected = {
         "artifact_digest": args.expected_artifact_digest,
         "artifact_id": args.expected_artifact_id,
@@ -264,28 +272,59 @@ def command_tag(args):
     print(json.dumps(result, sort_keys=True, separators=(",", ":")))
 
 
-def parse_manifest(path, expected_names):
-    regular_file(path, "manifest")
+def snapshot(path, limit, *, executable=False):
+    """Bind validation to the bytes read from this single regular file."""
     try:
-        lines = Path(path).read_text(encoding="utf-8").splitlines()
-    except (OSError, UnicodeError) as error:
-        raise VerificationError(f"cannot read manifest {path}: {error}") from error
-    require(len(lines) == len(expected_names), f"wrong manifest inventory: {path}")
+        info = os.lstat(path)
+        require(stat.S_ISREG(info.st_mode), f"{path.name} must be a regular file")
+        require(info.st_size <= limit, f"{path.name} exceeds the package size limit")
+        with path.open("rb") as stream:
+            opened = os.fstat(stream.fileno())
+            require(os.path.samestat(info, opened), f"replaced file: {path.name}")
+            if executable:
+                require(opened.st_mode & 0o111 and os.access(path, os.X_OK), "candidate executable is not executable")
+            data = stream.read(info.st_size + 1)
+            require(len(data) == info.st_size, f"size changed while reading {path.name}")
+            return data
+    except OSError as error:
+        raise VerificationError(f"cannot read {path}: {error}") from error
+
+
+def package_snapshot(root, names, *, require_executable=False):
+    # The candidate ZIP verifier enforces these same limits before extraction.
+    remaining = PACKAGE_LIMIT
+    contents = {}
+    for name in names:
+        data = snapshot(root / name, min(remaining, MEMBER_LIMIT),
+                        executable=require_executable and name == "LogicProMCP")
+        contents[name] = data
+        remaining -= len(data)
+    return contents, {name: hashlib.sha256(data).hexdigest() for name, data in contents.items()}
+
+
+def parse_manifest(path, expected_names):
+    """The release pipeline also uses this parser for downloaded checksums."""
+    return manifest_entries(snapshot(Path(path), MEMBER_LIMIT), expected_names)
+
+
+def manifest_entries(raw, expected_names):
+    lines = raw.split(b"\n")
+    require(len(lines) == len(expected_names) + 1 and lines[-1] == b"",
+            "wrong manifest inventory or missing final newline")
     entries = []
-    for line in lines:
-        match = re.fullmatch(r"([0-9a-f]{64})  ([A-Za-z0-9._-]+)", line)
-        require(match is not None, f"malformed manifest line: {line}")
-        entries.append((match.group(2), match.group(1)))
+    for line in lines[:-1]:
+        match = re.fullmatch(rb"([0-9a-f]{64})  ([A-Za-z0-9._-]+)", line)
+        require(match is not None, "malformed manifest line")
+        entries.append((match[2].decode("ascii"), match[1].decode("ascii")))
     names = [name for name, _ in entries]
     require(len(set(names)) == len(names), "manifest contains duplicate filenames")
     require(names == expected_names, "manifest filename inventory or order mismatch")
     return dict(entries)
 
 
-def verify_archive(path, loose_binary):
-    regular_file(path, "release archive")
+def verify_archive(data, loose_binary):
     try:
-        with tarfile.open(path, "r:gz") as archive:
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
             members = archive.getmembers()
             names = [member.name for member in members]
             require(len(names) == len(set(names)), "archive contains duplicate members")
@@ -297,31 +336,108 @@ def verify_archive(path, loose_binary):
                 require(member.isfile(), f"archive member is not a regular file: {member.name}")
             binary = archive.extractfile("LogicProMCP")
             require(binary is not None, "archive has no LogicProMCP payload")
-            require(binary.read() == loose_binary, "archive executable differs from candidate bytes")
-    except (OSError, tarfile.TarError) as error:
-        raise VerificationError(f"invalid release archive {path}: {error}") from error
+            require(binary.read(len(loose_binary) + 1) == loose_binary, "archive executable differs from candidate bytes")
+    except (OSError, EOFError, tarfile.TarError, zlib.error) as error:
+        raise VerificationError(f"invalid release archive: {error}") from error
 
 
-def verify_bundle(path, loose_binary, version):
-    """The Claude Desktop bundle carries the candidate binary and names the candidate version."""
-    regular_file(path, "Claude Desktop bundle")
+def verify_bundle(data, loose_binary, version):
+    """Verify the exact installation paths and launch configuration emitted by build_mcpb."""
     try:
-        with zipfile.ZipFile(path) as bundle:
-            names = bundle.namelist()
-            require(len(names) == len(set(names)), "bundle contains duplicate members")
-            for name in names:
-                pure = PurePosixPath(name)
-                require(not pure.is_absolute() and ".." not in pure.parts, f"unsafe bundle member: {name}")
-            manifest = json.loads(bundle.read("manifest.json"), object_pairs_hook=strict_object)
+        with zipfile.ZipFile(io.BytesIO(data)) as bundle:
+            files = bundle.infolist()
+            names = {item.filename for item in files}
+            require(len(files) == len(names), "bundle contains duplicate members")
+            require(all(item.orig_filename == item.filename and stat.S_ISREG(item.external_attr >> 16)
+                        for item in files), "bundle must contain only regular files with exact names")
+            manifest = json.loads(bundle.read("manifest.json").decode("utf-8"), object_pairs_hook=strict_object)
             require(isinstance(manifest, dict), "bundle manifest must be an object")
+            require(manifest.get("manifest_version") == "0.3" and manifest.get("name") == "logic-pro-mcp",
+                    "bundle manifest identity mismatch")
             require(manifest.get("version") == version.lstrip("v"), "bundle manifest version mismatch")
-            entry = manifest.get("server", {}).get("entry_point")
-            require(entry == "server/LogicProMCP", "bundle entry point mismatch")
-            require(bundle.read(entry) == loose_binary, "bundle executable differs from candidate bytes")
-            mode = (bundle.getinfo(entry).external_attr >> 16) & 0o777
-            require(mode & 0o111 == 0o111, "bundle executable is not executable")
-    except (OSError, KeyError, ValueError, zipfile.BadZipFile) as error:
-        raise VerificationError(f"invalid Claude Desktop bundle {path}: {error}") from error
+            expected = {"manifest.json", *("server/" + name for name in ARCHIVE_MEMBERS)}
+            if "icon" in manifest:
+                require(manifest["icon"] == "icon.png", "bundle icon path mismatch")
+                expected.add("icon.png")
+            require(names == expected, "bundle member inventory mismatch")
+            entry = "server/LogicProMCP"
+            config = {"command": "${__dirname}/" + entry, "args": [], "env": {}}
+            require(manifest.get("server") == {"type": "binary", "entry_point": entry, "mcp_config": config},
+                    "bundle launch configuration mismatch")
+            info = bundle.getinfo(entry)
+            require((info.external_attr >> 16) & 0o111 == 0o111, "bundle executable is not executable")
+            require(info.file_size == len(loose_binary) and bundle.read(info) == loose_binary,
+                    "bundle executable differs from candidate bytes")
+    except (OSError, KeyError, ValueError, RuntimeError, zipfile.BadZipFile, zlib.error) as error:
+        raise VerificationError(f"invalid Claude Desktop bundle: {error}") from error
+
+
+def verify_payloads(files, digests, version, source_sha, *, legacy=False):
+    try:
+        metadata = json.loads(files["RELEASE-METADATA.json"].decode("utf-8"), object_pairs_hook=strict_object)
+    except (UnicodeError, json.JSONDecodeError) as error:
+        raise VerificationError(f"invalid release metadata: {error}") from error
+    require(isinstance(metadata, dict), "release metadata must be an object")
+    require(set(metadata) == {"version", "source_sha", "signing", "architectures"},
+            "release metadata keys mismatch")
+    require(metadata["version"] == version, "release metadata version mismatch")
+    require(metadata["source_sha"] == source_sha, "release metadata source SHA mismatch")
+    modes = {"unsigned"} if legacy else SIGNING_MODES
+    require(isinstance(metadata["signing"], str) and metadata["signing"] in modes,
+            "release metadata signing mode mismatch")
+    architectures = metadata["architectures"]
+    require(isinstance(architectures, list) and len(architectures) == 2 and
+            all(isinstance(arch, str) for arch in architectures) and
+            set(architectures) == {"arm64", "x86_64"}, "release architectures mismatch")
+    inner = manifest_entries(files["SHA256SUMS.txt"], INNER_FILES[:-1] if legacy else INNER_FILES)
+    for name, digest in inner.items():
+        require(digests[name] == digest, f"inner manifest hash mismatch: {name}")
+    loose_binary = files["LogicProMCP"]
+    for name in INNER_FILES[:2]:
+        verify_archive(files[name], loose_binary)
+    if not legacy:
+        verify_bundle(files["LogicProMCP.mcpb"], loose_binary, version)
+
+
+def command_public(args):
+    """The pinned tag commits to the outer manifest, which is not a public asset."""
+    require(SHA.fullmatch(args.tag_object), "expected a full annotated tag object ID")
+    require(VERSION.fullmatch(args.version), "expected version is not strict SemVer")
+    try:
+        raw = snapshot(Path(args.tag_file), MEMBER_LIMIT)
+        # The caller pins an independent Git object ID, including its type and byte length.
+        oid = hashlib.sha1(f"tag {len(raw)}\0".encode() + raw).hexdigest()
+        require(oid == args.tag_object, "annotated tag object ID mismatch")
+        header, separator, message = raw.decode("utf-8").partition("\n\n")
+    except (OSError, UnicodeError) as error:
+        raise VerificationError(f"cannot read annotated tag: {error}") from error
+    match = re.fullmatch(
+        rf"object ([0-9a-f]{{40}})\ntype commit\ntag {re.escape(args.version)}\ntagger [^\r\n]+",
+        header)
+    require(separator and match, "annotated tag target or version mismatch")
+    binding = parse_tag(message, args.version, match.group(1))
+
+    root = Path(args.directory)
+    require(root.is_dir() and not root.is_symlink(), "public download directory is invalid")
+    names = {entry.name for entry in root.iterdir()}
+    # Older releases predate the desktop bundle. Dropping it from a modern release
+    # still changes the reconstructed manifest and cannot satisfy the pinned tag.
+    legacy = "LogicProMCP.mcpb" not in names
+    assets = [name for name in PUBLIC_ASSETS if not (legacy and name == "LogicProMCP.mcpb")]
+    require(names == set(assets), "public download inventory mismatch")
+    files, digests = package_snapshot(root, assets)
+    manifest = "".join(f"{digests[name]}  {name}\n" for name in assets)
+    require(hashlib.sha256(manifest.encode()).hexdigest() == binding["manifest_sha256"],
+            "public downloads differ from the pinned tag manifest")
+    verify_payloads(files, digests, args.version, binding["source_sha"], legacy=legacy)
+    print(json.dumps({
+        "tag_object": oid,
+        "version": args.version,
+        "source_sha": binding["source_sha"],
+        "manifest_sha256": binding["manifest_sha256"],
+        "executable_sha256": digests["LogicProMCP"],
+        "assets": assets,
+    }, sort_keys=True, separators=(",", ":")))
 
 
 def command_package(args):
@@ -329,36 +445,18 @@ def command_package(args):
     require(root.is_dir() and not root.is_symlink(), "candidate package directory is invalid")
     actual_names = sorted(entry.name for entry in root.iterdir())
     require(actual_names == sorted(PACKAGE_FILES), "candidate package outer inventory mismatch")
-    for name in PACKAGE_FILES:
-        regular_file(root / name, name)
-    require(os.access(root / "LogicProMCP", os.X_OK), "candidate executable is not executable")
     require(VERSION.fullmatch(args.version or "") is not None, "expected version is not strict SemVer")
     require(SHA.fullmatch(args.source_sha or "") is not None, "expected source SHA is malformed")
-    metadata = read_json(root / "RELEASE-METADATA.json")
-    require(isinstance(metadata, dict), "release metadata must be an object")
-    require(set(metadata) == {"version", "source_sha", "signing", "architectures"},
-            "release metadata keys mismatch")
-    require(metadata["version"] == args.version, "release metadata version mismatch")
-    require(metadata["source_sha"] == args.source_sha, "release metadata source SHA mismatch")
-    require(metadata["signing"] in SIGNING_MODES, "release metadata signing mode mismatch")
-    architectures = metadata["architectures"]
-    require(isinstance(architectures, list) and len(architectures) == 2 and
-            set(architectures) == {"arm64", "x86_64"}, "release architectures mismatch")
-    inner = parse_manifest(root / "SHA256SUMS.txt", INNER_FILES)
-    outer = parse_manifest(root / "release-artifacts.sha256", PUBLIC_ASSETS)
-    for name, digest in inner.items():
-        require(sha256(root / name) == digest, f"inner manifest hash mismatch: {name}")
+    files, digests = package_snapshot(root, PACKAGE_FILES, require_executable=True)
+    outer = manifest_entries(files["release-artifacts.sha256"], PUBLIC_ASSETS)
     for name, digest in outer.items():
-        require(sha256(root / name) == digest, f"outer manifest hash mismatch: {name}")
-    manifest_digest = sha256(root / "release-artifacts.sha256")
+        require(digests[name] == digest, f"outer manifest hash mismatch: {name}")
+    manifest_digest = digests["release-artifacts.sha256"]
     if args.expected_manifest_sha:
         require(SHA256.fullmatch(args.expected_manifest_sha) is not None,
                 "expected manifest digest is malformed")
         require(manifest_digest == args.expected_manifest_sha, "outer manifest digest mismatch")
-    loose_binary = (root / "LogicProMCP").read_bytes()
-    verify_archive(root / "LogicProMCP-macOS-universal.tar.gz", loose_binary)
-    verify_archive(root / "LogicProMCP-macOS-arm64.tar.gz", loose_binary)
-    verify_bundle(root / "LogicProMCP.mcpb", loose_binary, args.version)
+    verify_payloads(files, digests, args.version, args.source_sha)
     print(json.dumps({
         "manifest_sha256": manifest_digest,
         "source_sha": args.source_sha,
@@ -390,14 +488,14 @@ def command_assets(args):
 def command_extract(args):
     archive_path = Path(args.zip)
     destination = Path(args.directory)
-    regular_file(archive_path, "artifact ZIP")
     require(DIGEST.fullmatch(args.expected_digest or "") is not None,
             "expected artifact digest is malformed")
-    require("sha256:" + sha256(archive_path) == args.expected_digest,
+    data = snapshot(archive_path, PACKAGE_LIMIT)
+    require("sha256:" + hashlib.sha256(data).hexdigest() == args.expected_digest,
             "downloaded artifact ZIP digest mismatch")
     require(not destination.exists(), "artifact extraction destination already exists")
     try:
-        with zipfile.ZipFile(archive_path) as archive:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
             entries = archive.infolist()
             names = [entry.filename for entry in entries]
             require(len(names) == len(set(names)), "artifact ZIP contains duplicate members")
@@ -411,9 +509,9 @@ def command_extract(args):
                 require(not stat.S_ISLNK(unix_mode), f"artifact ZIP member is a link: {entry.filename}")
                 require(not entry.is_dir(), f"artifact ZIP member is not a file: {entry.filename}")
                 total_size += entry.file_size
-                require(entry.file_size <= 512 * 1024 * 1024,
+                require(entry.file_size <= MEMBER_LIMIT,
                         f"artifact ZIP member is unreasonably large: {entry.filename}")
-            require(total_size <= 1024 * 1024 * 1024, "artifact ZIP expands beyond the size limit")
+            require(total_size <= PACKAGE_LIMIT, "artifact ZIP expands beyond the size limit")
             destination.mkdir(mode=0o700, parents=True)
             for entry in entries:
                 target = destination / entry.filename
@@ -423,7 +521,7 @@ def command_extract(args):
                         if not block:
                             break
                         output.write(block)
-    except (OSError, zipfile.BadZipFile) as error:
+    except (OSError, RuntimeError, zipfile.BadZipFile, zlib.error) as error:
         raise VerificationError(f"invalid artifact ZIP: {error}") from error
     print(json.dumps({"files": PACKAGE_FILES}, separators=(",", ":")))
 
@@ -459,6 +557,14 @@ def parser():
     package.add_argument("--source-sha", required=True)
     package.add_argument("--expected-manifest-sha")
     package.set_defaults(handler=command_package)
+    public = commands.add_parser(
+        "public", help="verify downloaded bytes against an independently trusted annotated tag",
+        description="Check release file integrity only. This does not verify a native test run or a signature.")
+    public.add_argument("--directory", required=True, help="directory containing only the downloaded assets")
+    public.add_argument("--version", required=True)
+    public.add_argument("--tag-object", required=True, help="independently pinned Git tag object ID")
+    public.add_argument("--tag-file", required=True, help="raw output of git --no-replace-objects cat-file tag <ID>")
+    public.set_defaults(handler=command_public)
     assets = commands.add_parser("assets")
     assets.add_argument("--expected-directory", required=True)
     assets.add_argument("--actual-directory", required=True)
@@ -479,7 +585,7 @@ def main():
         require(args.command != "run" or args.expected_attempt is None or args.expected_attempt > 0,
                 "expected attempt must be positive")
         args.handler(args)
-    except VerificationError as error:
+    except (OSError, VerificationError) as error:
         print(f"release candidate verification failed: {error}", file=sys.stderr)
         return 1
     return 0

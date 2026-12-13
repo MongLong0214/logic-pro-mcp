@@ -68,6 +68,20 @@ bash <(curl -fsSL https://raw.githubusercontent.com/MongLong0214/logic-pro-mcp/v
 
 By default the installer also registers the server with Claude Code and fails if the `claude` CLI is missing; set `LOGIC_PRO_MCP_REGISTER_CLAUDE=0` to skip that. See [SECURITY.md](SECURITY.md#installer-trust-model) for the trust tiers.
 
+### Verify the downloaded release
+
+Use a trusted checkout that contains the release tag. Set `VERSION` to the release tag (including the `v`) and `TAG_OBJECT` to its full annotated tag object ID from an independent trusted source. The commit ID and an adjacent checksum cannot substitute for this pin.
+
+```bash
+work=$(mktemp -d)
+gh release download "$VERSION" --repo MongLong0214/logic-pro-mcp --dir "$work/assets"
+git --no-replace-objects cat-file tag "$TAG_OBJECT" > "$work/tag"
+python3 Scripts/release-verify-candidate.py public --version "$VERSION" \
+  --tag-object "$TAG_OBJECT" --tag-file "$work/tag" --directory "$work/assets"
+```
+
+The verifier reconstructs the ordered release manifest, checks its digest against the pinned tag and compares the executable inside each package with the standalone download. It runs no downloaded code. This verifies the published bytes. It does not authenticate the tag author or independently prove any live test result.
+
 ### Build from source
 
 ```bash
