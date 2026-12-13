@@ -5771,7 +5771,11 @@ func testIssue1606FirstNudgeMustSettleBeforeSkippingCoarseMovement(
     #expect(receipt["state"] as? String == "A")
     #expect(receipt["observed_raw"] as? Double == expected)
     let exact = try #require(receipt["reached_exact"] as? Bool)
-    #expect(exact == responsive)
+    if responsive {
+        #expect(exact)
+    } else {
+        #expect(!exact)
+    }
     #expect(receipt["nudge_steps"] as? Int == 2)
     #expect(receipt["fine_steps"] as? Int == samples.fineWrites.count)
     #expect(samples.fineWrites.count == (responsive ? 4 : 2))
