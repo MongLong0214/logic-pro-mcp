@@ -2383,7 +2383,7 @@
    "acquired": true,
    "attempts": 1,
    "broke_stale": null,
-   "path": "/private/tmp/claude-501/-Users-isaac-projects-logic-pro-mcp/8632e9eb-402f-4b36-8b81-2d5c946339d3/scratchpad/LIVE.lock"
+   "path": "/private/tmp/claude-501/-Users-user-projects-logic-pro-mcp/8632e9eb-402f-4b36-8b81-2d5c946339d3/scratchpad/LIVE.lock"
   }
  },
  "server_start_pid": 49286,

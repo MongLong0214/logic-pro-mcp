@@ -64,7 +64,7 @@ def strings(rows):
     return {v for r in rows for k in ("title", "description", "help", "value") if (v := r.get(k))}
 
 fresh_by = {}
-for row in fresh["census"]:
+for row in census_evidence.publishable(fresh)["census"]:  # compared as it would be filed
     s = classify(row, want)
     if s:
         fresh_by.setdefault(s, []).append(row)

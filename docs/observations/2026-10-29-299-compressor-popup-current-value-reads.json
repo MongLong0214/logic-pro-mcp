@@ -18,7 +18,7 @@
   },
   "reverify": {
     "kind": "script",
-    "command": "python3 Scripts/livekit/probe_299_compressor_popup_reads.py <candidate-binary> <out.json> --project /Users/isaac/lpm-evidence/965-flat-native-20261013.logicx --track 13 --insert 1",
+    "command": "python3 Scripts/livekit/probe_299_compressor_popup_reads.py <candidate-binary> <out.json> --project /Users/user/lpm-evidence/965-flat-native-20261013.logicx --track 13 --insert 1",
     "expected": "exits 0 and writes a receipt whose checks are all true: both popup values return State A strings with write_attempted false, both view restores and new-editor closes are observed, before and after inventories identify the same target, and stdin close removes the server process",
     "cost": "about thirty seconds on the protected fixture with stopped playback"
   },
@@ -43,7 +43,7 @@
     },
     {
       "what": "protected fixture and issued target",
-      "project_path": "/Users/isaac/lpm-evidence/965-flat-native-20261013.logicx",
+      "project_path": "/Users/user/lpm-evidence/965-flat-native-20261013.logicx",
       "playback_stopped": true,
       "recording_stopped": true,
       "track_index": 13,
