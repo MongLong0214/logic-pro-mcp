@@ -179,7 +179,7 @@ enum TempoMapAX {
             case let .attemptBudgetExhausted(observed, target, budget):
                 return "Tempo write spent its bounded budget of \(budget) step(s) and stopped at \(observed), not \(target)."
             case let .deadlineExceeded(observed, target):
-                return "Tempo write reached its wall-clock deadline at \(observed), not \(target)."
+                return "Tempo write reached its wall-clock deadline before \(target) was confirmed; the last read was \(observed)."
             case .cancelled:
                 return "Tempo write was cancelled."
             }
@@ -234,6 +234,15 @@ enum TempoMapAX {
         /// An action may have had an effect this request cannot attribute to itself, so no
         /// inverse was attempted. `forward.finalObserved` is only the last diagnostic reading.
         case unresolved(failure: WriteFailure, forward: ForwardWriteReceipt)
+    }
+
+    /// Time source for the write deadlines. Production reads the wall clock; a test can count
+    /// time in AX reads so a slow host does not decide which bound a test measures.
+    struct Clock: @unchecked Sendable {
+        let now: () -> Date
+        let sleep: (useconds_t) -> Void
+
+        static let system = Clock(now: { Date() }, sleep: { usleep($0) })
     }
 
     /// The measured writer has only observed whole-BPM steps. Fractional target values therefore
@@ -329,6 +338,7 @@ enum TempoMapAX {
         in window: AXUIElement,
         localeIdentifier: String? = nil,
         convergenceDeadlineOverride: TimeInterval? = nil,
+        clock: Clock = .system,
         runtime: AXLogicProElements.Runtime = .production
     ) -> WriteOutcome {
         do {
@@ -433,9 +443,10 @@ enum TempoMapAX {
             in: window,
             localeIdentifier: localeIdentifier,
             runtime: runtime,
-            deadline: Date().addingTimeInterval(convergenceDeadlineOverride ?? convergenceDeadline),
+            deadline: clock.now().addingTimeInterval(convergenceDeadlineOverride ?? convergenceDeadline),
             postWriteSettleInterval: convergenceDeadlineOverride ?? postWriteSettleDeadline,
-            observesCancellation: true
+            observesCancellation: true,
+            clock: clock
         )
         switch forward {
         case let .success(observed, writes):
@@ -464,6 +475,7 @@ enum TempoMapAX {
                     localeIdentifier: localeIdentifier,
                     runtime: runtime,
                     convergenceDeadlineOverride: convergenceDeadlineOverride,
+                    clock: clock,
                     fallbackObserved: receipt.finalObserved
                 )
             }
@@ -829,7 +841,8 @@ enum TempoMapAX {
         runtime: AXLogicProElements.Runtime,
         deadline: Date,
         postWriteSettleInterval: TimeInterval,
-        observesCancellation: Bool
+        observesCancellation: Bool,
+        clock: Clock
     ) -> Convergence {
         guard let budget = attemptBudget(from: initial.tempo, to: target) else {
             return .failure(
@@ -860,7 +873,7 @@ enum TempoMapAX {
                     receipt: receipt(finalObserved: current.tempo)
                 )
             }
-            guard Date() < deadline else {
+            guard clock.now() < deadline else {
                 return .failure(
                     .deadlineExceeded(observed: current.tempo, target: target),
                     receipt: receipt(finalObserved: current.tempo)
@@ -951,7 +964,7 @@ enum TempoMapAX {
             guard let control = tempoControl(fresh.tempoGroups[index], runtime: runtime.ax) else {
                 return .failure(.tempoControlUnavailable, receipt: receipt(finalObserved: current.tempo))
             }
-            guard Date() < deadline else {
+            guard clock.now() < deadline else {
                 return .failure(
                     .deadlineExceeded(observed: current.tempo, target: target),
                     receipt: receipt(finalObserved: current.tempo)
@@ -984,7 +997,8 @@ enum TempoMapAX {
                 in: window,
                 localeIdentifier: localeIdentifier,
                 runtime: runtime,
-                deadline: min(deadline, Date().addingTimeInterval(postWriteSettleInterval))
+                deadline: min(deadline, clock.now().addingTimeInterval(postWriteSettleInterval)),
+                clock: clock
             ) {
             case let .success(observed, late):
                 if case .failure(let error) = acknowledgement {
@@ -1079,12 +1093,13 @@ enum TempoMapAX {
         in window: AXUIElement,
         localeIdentifier: String?,
         runtime: AXLogicProElements.Runtime,
-        deadline: Date
+        deadline: Date,
+        clock: Clock
     ) -> SettleOutcome {
         var corroborationCandidate: Event?
         var lastObservedTempo = current.tempo
         var late = false
-        while Date() < deadline {
+        while clock.now() < deadline {
             do {
                 let reread = try read(
                     in: window,
@@ -1132,9 +1147,10 @@ enum TempoMapAX {
                     )
                 }
                 // Logic can return several identical pre-action snapshots during a rebuild.
-                // Only a changed value seen twice can complete this step.
+                // Only a changed value seen twice can complete this step. Both reads started before
+                // the deadline, so a corroborated value counts even if the read itself ended after it.
                 if observed.tempo == current.tempo, corroborationCandidate == observed { late = true }
-                if observed.tempo != current.tempo, corroborationCandidate == observed, Date() < deadline {
+                if observed.tempo != current.tempo, corroborationCandidate == observed {
                     return .success(observed, late: late)
                 }
                 corroborationCandidate = observed
@@ -1152,7 +1168,7 @@ enum TempoMapAX {
                     lastObserved: lastObservedTempo
                 )
             }
-            if Date() < deadline { usleep(postWriteSettlePollMicros) }
+            if clock.now() < deadline { clock.sleep(postWriteSettlePollMicros) }
         }
         // An unchanged reading at the deadline can still be a late render, so it never proves no effect.
         return .failure(
@@ -1169,6 +1185,7 @@ enum TempoMapAX {
         localeIdentifier: String?,
         runtime: AXLogicProElements.Runtime,
         convergenceDeadlineOverride: TimeInterval?,
+        clock: Clock,
         fallbackObserved: Double?
     ) -> RollbackOutcome {
         let current: Event
@@ -1254,11 +1271,12 @@ enum TempoMapAX {
             in: window,
             localeIdentifier: localeIdentifier,
             runtime: runtime,
-            deadline: Date().addingTimeInterval(convergenceDeadlineOverride ?? convergenceDeadline),
+            deadline: clock.now().addingTimeInterval(convergenceDeadlineOverride ?? convergenceDeadline),
             postWriteSettleInterval: convergenceDeadlineOverride ?? postWriteSettleDeadline,
             // Forward cancellation has already won. Compensation remains bounded by the same
             // deadline/budget and must observe its real result instead of being skipped.
-            observesCancellation: false
+            observesCancellation: false,
+            clock: clock
         ) {
         case let .success(observed, writes):
             return .restored(writes: writes, finalObserved: observed)

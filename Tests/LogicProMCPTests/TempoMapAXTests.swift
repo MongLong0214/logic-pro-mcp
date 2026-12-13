@@ -1457,6 +1457,11 @@ private final class TempoListFixture: @unchecked Sendable {
     private var targetDriftInjected = false
     private var postWriteAXRowsResultReads = 0
     private var pendingRenderAXRowsReads = 0
+    /// Virtual time for `clock()`: each AXRows read costs `virtualReadCost`, and the post-write
+    /// read numbered `virtualSlowRead.at` costs `virtualSlowRead.cost` instead.
+    private var virtualNow = Date(timeIntervalSinceReferenceDate: 0)
+    var virtualReadCost: TimeInterval = 0.01
+    var virtualSlowRead: (at: Int, cost: TimeInterval)?
     private var renderPending = false
     private(set) var currentTempo: Double
     private(set) var writeElementIDs: [Int] = []
@@ -1547,6 +1552,14 @@ private final class TempoListFixture: @unchecked Sendable {
         renderCurrentRow()
     }
 
+    /// Time counted in AX reads and poll sleeps, independent of the host's speed.
+    func clock() -> TempoMapAX.Clock {
+        TempoMapAX.Clock(
+            now: { [self] in virtualNow },
+            sleep: { [self] micros in virtualNow += TimeInterval(micros) / 1_000_000 }
+        )
+    }
+
     func runtime() -> AXLogicProElements.Runtime {
         builder.makeLogicRuntime(
             appElement: app,
@@ -1562,6 +1575,15 @@ private final class TempoListFixture: @unchecked Sendable {
                 if attribute == "AXRows", CFEqual(element, table) {
                     if !writeElementIDs.isEmpty {
                         postWriteAXRowsReads += 1
+                        if let slow = virtualSlowRead, slow.at == postWriteAXRowsReads {
+                            virtualNow += slow.cost
+                        } else {
+                            virtualNow += virtualReadCost
+                        }
+                    } else {
+                        virtualNow += virtualReadCost
+                    }
+                    if !writeElementIDs.isEmpty {
                         if postWriteAXRowsReads == postWriteAXRowsReadDelayAt,
                            postWriteAXRowsReadDelay > 0 {
                             Thread.sleep(forTimeInterval: postWriteAXRowsReadDelay)
@@ -1962,7 +1984,7 @@ extension TempoMapAXTests {
     func earlyRenderConverges(delay: Int, walk: (start: Double, target: Double)) {
         let fixture = TempoListFixture(tempo: walk.start, postWriteRenderDelayAXRowsReads: delay)
         let outcome = TempoMapAX.setExistingTempo(
-            at: 0, to: walk.target, in: fixture.window, localeIdentifier: "ko-KR", runtime: fixture.runtime()
+            at: 0, to: walk.target, in: fixture.window, localeIdentifier: "ko-KR", clock: fixture.clock(), runtime: fixture.runtime()
         )
         let writes = Int(abs(walk.target - walk.start))
         #expect(outcome == .converged(initial: walk.start, observed: walk.target, writes: writes))
@@ -1976,7 +1998,7 @@ extension TempoMapAXTests {
     func lateIntermediateRenderStopsWithoutInverse(delay: Int, walk: (start: Double, target: Double)) {
         let fixture = TempoListFixture(tempo: walk.start, postWriteRenderDelayAXRowsReads: delay)
         let outcome = TempoMapAX.setExistingTempo(
-            at: 0, to: walk.target, in: fixture.window, localeIdentifier: "ko-KR", runtime: fixture.runtime()
+            at: 0, to: walk.target, in: fixture.window, localeIdentifier: "ko-KR", clock: fixture.clock(), runtime: fixture.runtime()
         )
         let step: Double = walk.target > walk.start ? 1 : -1
         #expect(outcome == .unresolved(
@@ -1991,7 +2013,7 @@ extension TempoMapAXTests {
     func lateFinalRenderConverges(delay: Int, walk: (start: Double, target: Double)) {
         let fixture = TempoListFixture(tempo: walk.start, postWriteRenderDelayAXRowsReads: delay)
         let outcome = TempoMapAX.setExistingTempo(
-            at: 0, to: walk.target, in: fixture.window, localeIdentifier: "ko-KR", runtime: fixture.runtime()
+            at: 0, to: walk.target, in: fixture.window, localeIdentifier: "ko-KR", clock: fixture.clock(), runtime: fixture.runtime()
         )
         #expect(outcome == .converged(initial: walk.start, observed: walk.target, writes: 1))
         #expect(fixture.unitActions.count == 1)
@@ -2004,7 +2026,7 @@ extension TempoMapAXTests {
             tempo: walk.start, steps: [.stuck, .toward, .toward], targetDriftPhase: .beforeSecondFreshWrite
         )
         let outcome = TempoMapAX.setExistingTempo(
-            at: 0, to: walk.target, in: fixture.window, localeIdentifier: "ko-KR", runtime: fixture.runtime()
+            at: 0, to: walk.target, in: fixture.window, localeIdentifier: "ko-KR", clock: fixture.clock(), runtime: fixture.runtime()
         )
         #expect(fixture.unitActions.count == 1)
         #expect(fixture.currentTempo == walk.start + 1)
@@ -2019,7 +2041,7 @@ extension TempoMapAXTests {
             tempo: walk.start, postWriteRenderDelayAXRowsReads: delay, targetDriftPhase: .beforeSecondFreshWrite
         )
         let outcome = TempoMapAX.setExistingTempo(
-            at: 0, to: walk.target, in: fixture.window, localeIdentifier: "ko-KR", runtime: fixture.runtime()
+            at: 0, to: walk.target, in: fixture.window, localeIdentifier: "ko-KR", clock: fixture.clock(), runtime: fixture.runtime()
         )
         guard case .unresolved = outcome else {
             Issue.record("expected unresolved, got \(outcome)")
@@ -2027,5 +2049,34 @@ extension TempoMapAXTests {
         }
         #expect(fixture.unitActions.count == 1)
         #expect(fixture.currentTempo == walk.start + 2)
+    }
+
+    @Test("a corroborating read that starts before the deadline converges even if it ends after it")
+    func corroborationStartedBeforeDeadlineConverges() {
+        let fixture = TempoListFixture(tempo: 118)
+        // Post-write read 4 is the second pass of the corroborating read; it outlasts the bound.
+        fixture.virtualSlowRead = (at: 4, cost: 1.0)
+        let outcome = TempoMapAX.setExistingTempo(
+            at: 0, to: 119, in: fixture.window, localeIdentifier: "ko-KR",
+            convergenceDeadlineOverride: 0.5, clock: fixture.clock(), runtime: fixture.runtime()
+        )
+        #expect(outcome == .converged(initial: 118, observed: 119, writes: 1))
+        #expect(fixture.unitActions.count == 1)
+    }
+
+    @Test("a render that never arrives within the counted deadline is unresolved, not reported as reached")
+    func countedDeadlineExpires() {
+        let fixture = TempoListFixture(tempo: 60, postWriteRenderDelayAXRowsReads: 1000)
+        let outcome = TempoMapAX.setExistingTempo(
+            at: 0, to: 59, in: fixture.window, localeIdentifier: "ko-KR",
+            clock: fixture.clock(), runtime: fixture.runtime()
+        )
+        let failure = TempoMapAX.WriteFailure.deadlineExceeded(observed: 60, target: 59)
+        #expect(outcome == .unresolved(
+            failure: failure,
+            forward: .init(attempts: 1, acceptedWrites: 1, finalObserved: 60)
+        ))
+        #expect(failure.description.contains("before 59.0 was confirmed"))
+        #expect(fixture.unitActions.count == 1)
     }
 }
