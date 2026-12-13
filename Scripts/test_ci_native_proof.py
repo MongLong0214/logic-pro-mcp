@@ -125,6 +125,31 @@ class NativeProof(unittest.TestCase):
             with self.subTest(workflow=workflow), self.assertRaises(ValueError):
                 proof.protected_shards(workflow)
 
+    def test_source_smoke_does_not_reduce_the_protected_job_set(self):
+        workflow = WORKFLOW.read_text()
+        required = proof.protected_shards(workflow)
+        self.assertEqual(required, {"test-shards (0)", "test-shards (1)"})
+        self.check(self.data, expected=required)
+        # Neither a smoke verdict nor a lone shard with an otherwise valid
+        # integration receipt can satisfy the complete previous-attempt proof.
+        for dropped, renamed in ((True, False), (False, True), (True, True)):
+            partial = copy.deepcopy(self.data)
+            page, = partial["jobs"]
+            if dropped:
+                page["jobs"] = [job for job in page["jobs"] if job["name"] != "test-shards (1)"]
+                page["total_count"] = len(page["jobs"])
+            if renamed:
+                next(j for j in page["jobs"] if j["name"] == "build")["name"] = "source-smoke"
+            with self.assertRaisesRegex(ValueError, "incomplete or unexpected test matrix"):
+                self.check(partial, expected=required)
+        for old, new in (("gate=build", "gate=source-smoke"), ("[0,1]", "[0]"),
+                         ("[0,1]", "[1,0]"), ("[0,1]", "[0,1,2]"),
+                         ("steps.scope.outputs.shards", "steps.scope.outputs.other"),
+                         ("needs.change-scope.outputs.shards", "inputs.shards"),
+                         ("      matrix:", "      matrix:\n        shard: [0, 1]")):
+            with self.subTest(change=new), self.assertRaises(ValueError):
+                proof.protected_shards(workflow.replace(old, new))
+
     def test_only_unassigned_shards_or_the_unassigned_aggregate_are_reusable(self):
         self.check(self.data)
         data = fixture(self.sha, "a" * 40, "b" * 40, "0" * 64)
