@@ -88,35 +88,40 @@ enum AXValueExtractors {
         case let .failure(error):
             return .failure(error)
         }
-        guard let value else { return .success(nil) }
+        return .success(buttonState(from: value))
+    }
+
+    /// Single and paired AX reads must agree on mixed and malformed states.
+    static func buttonState(from value: AnyObject?) -> Bool? {
+        guard let value else { return nil }
         // Toggle buttons typically report 0/1 as NSNumber. Do not use
         // `boolValue`: an AX checkbox may report 2 for its mixed state, which
         // is neither a confirmed on nor a confirmed off reading.
         if let number = value as? NSNumber {
             switch number.doubleValue {
             case 0:
-                return .success(false)
+                return false
             case 1:
-                return .success(true)
+                return true
             default:
-                return .success(nil)
+                return nil
             }
         }
         if let bool = value as? Bool {
-            return .success(bool)
+            return bool
         }
         // Some buttons use string "1"/"0". Unknown strings are not false.
         if let str = value as? String {
             switch str.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
             case "1", "true":
-                return .success(true)
+                return true
             case "0", "false":
-                return .success(false)
+                return false
             default:
-                return .success(nil)
+                return nil
             }
         }
-        return .success(nil)
+        return nil
     }
 
     /// Extract the selected state of an element.
