@@ -1,0 +1,76 @@
+"""Build a score without reading the evaluation models, their predictions or a target score."""
+from dataclasses import asdict
+import time
+
+from . import arrange, beat, inventory, meter, performance, polyphony, rhythm
+from .notes import UNPITCHED
+from .storage import key, put_json, read_json, require
+
+
+def _record(source, clock, lanes, details, markers):
+    score = arrange.make(clock, lanes, markers)
+    indices = {line.part for line in score.lines}
+    require(all(i in indices or part.clip.peak == 0 for i, part in enumerate(source.parts)),
+            "untranscribed_instrument")
+    for line in score.lines:
+        require(line.part < len(source.parts) and line.role == source.parts[line.part].role,
+                "incorrect_source")
+    return score, dict(instruments=details, tempo=clock.bpm, meter=clock.meter,
+                       measures=len(clock.tempi), performance=key(asdict(score)))
+
+
+def write(source, folder, fingerprint, emit=lambda *_: None):
+    """One immutable receipt per completed part. A crash leaves the completed parts reusable."""
+    from .notes import Note
+    base = dict(revision=fingerprint, input=source.digest)
+    conductor = folder / "clock.json"
+    if conductor.exists():
+        stored = read_json(conductor)
+        require(stored["source"] == base and stored["check"] == key(stored["clock"]),
+                "clock_receipt_changed")
+        pulse = stored["clock"]
+        clock = beat.Clock.make(pulse["tempi"], pulse["meter"])
+        markers = tuple((t, name) for t, name in pulse["sections"])
+    else:
+        mix = inventory.decode(source.mix, beat.INPUT_RATE)
+        clock = meter.track(inventory.decode(source.mix, meter.RATE), mix)
+        markers = arrange.sections(clock, mix)
+        del mix
+        pulse = dict(tempi=clock.tempi, meter=clock.meter, sections=markers)
+        put_json(conductor, dict(source=base, check=key(pulse), clock=pulse))
+    require(clock.starts[-1] >= source.mix.seconds - 1.e-6, "short_pulse_map")
+    emit("clock", dict(bars=len(clock.tempi), bpm=clock.bpm))
+    details, lanes = [], []
+    for i, part in enumerate(source.parts):
+        item = folder / ("source-%03d.json" % i)
+        expected = dict(**base, index=i, audio=part.clip.sha, midi=[v.sha for v in part.midi])
+        if item.exists():
+            stored = read_json(item)
+            require(stored["source"] == expected and stored["check"] == key(stored["take"]),
+                    "performance_receipt_changed")
+            result = stored["take"]
+        else:
+            start = time.monotonic()
+            engine = rhythm if part.role in UNPITCHED else polyphony
+            alternatives = [inventory.events(m) for m in part.midi]
+            music, decision = engine.transcribe(inventory.decode(part.clip, engine.RATE),
+                                                part.role, alternatives)
+            # Abstain rather than invent a key or a long trigger for a non-tonal source.
+            require(music or part.clip.peak == 0, "no_supported_notes")
+            result = dict(notes=[asdict(n) for n in music], decision=decision,
+                          elapsed=time.monotonic() - start)
+            put_json(item, dict(source=expected, check=key(result), take=result))
+        events = [Note(**v) for v in result["notes"]]
+        decision = result["decision"]
+        require(not events or (events == sorted(events) and
+                max(n.stop for n in events) <= part.clip.seconds + 1 / 8000), "invalid_span")
+        if events:
+            for voice, body in performance.voices(events, part.role):
+                lanes.append((i, part.role, part.name, voice, body))
+        row = dict(part=i, role=part.role, n=len(events), selection=decision, seconds=result["elapsed"])
+        details.append(row)
+        emit("transcription", row)
+    score, measured = _record(source, clock, lanes, details, markers)
+    record = dict(source=base, score=asdict(score), measurements=measured)
+    put_json(folder / "performance.json", record)
+    return score, measured

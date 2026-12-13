@@ -1,0 +1,7 @@
+numpy==2.0.2
+scipy==1.13.1
+soundfile==0.13.1
+onnxruntime==1.19.2
+mido==1.3.3
+pyobjc-framework-Cocoa>=9.2,<12; sys_platform == "darwin"
+pyobjc-framework-Quartz>=9.2,<12; sys_platform == "darwin"

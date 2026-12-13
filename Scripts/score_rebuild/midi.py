@@ -1,0 +1,159 @@
+"""Write and independently recover every note and controller from a reopened host export."""
+from dataclasses import replace
+import io
+
+import mido
+
+from .beat import Clock, PPQ
+from .storage import Refuse, publish, require
+
+
+def _track(events, end):
+    result = mido.MidiTrack()
+    previous = 0
+    for tick, _, e in sorted(events, key=lambda z: z[:2]):
+        require(previous <= tick <= end and tick % 2 == 0, "off_midi_grid")
+        result.append(e.copy(time=tick - previous))
+        previous = tick
+    result.append(mido.MetaMessage("end_of_track", time=end - previous))
+    return result
+
+
+def _tempi(clock):
+    return [(i * clock.bar, tempo) for i, tempo in enumerate(clock.tempi)
+            if not i or tempo != clock.tempi[i - 1]]
+
+
+def smf(score, *, include_markers=True, channels=None):
+    result = mido.MidiFile(type=1, ticks_per_beat=PPQ)
+    clock = score.clock
+    conductor = [(0, 0, mido.MetaMessage("time_signature", numerator=clock.meter, denominator=4))]
+    for tick, tempo in _tempi(clock):
+        conductor.append((tick, 1, mido.MetaMessage("set_tempo", tempo=tempo)))
+    if include_markers:
+        for tick, label in score.markers:
+            conductor.append((tick, 2, mido.MetaMessage("marker", text=label)))
+    result.tracks.append(_track(conductor, clock.end))
+    for i, lane in enumerate(score.lines):
+        ch = lane.channel if channels is None else channels[i]
+        region = [(0, 0, mido.MetaMessage("track_name", name=lane.region))]
+        for tick, c, value in lane.cc:
+            region.append((tick, 1, mido.Message("control_change", control=c, value=value, channel=ch)))
+        for a, b, k, v in lane.rows:
+            region.append((a, 3, mido.Message("note_on", note=k, velocity=v, channel=ch)))
+            region.append((b, 2, mido.Message("note_off", note=k, velocity=64, channel=ch)))
+        result.tracks.append(_track(region, clock.end))
+    out = io.BytesIO()
+    result.save(file=out)
+    return out.getvalue()
+
+
+def _read(content):
+    require(isinstance(content, bytes) and len(content) < 32 << 20, "unreadable_midi")
+    try:
+        f = io.BytesIO(content)
+        data = mido.MidiFile(file=f, clip=False)
+        require(f.tell() == len(content) and data.type == 1
+                and data.ticks_per_beat in (480, PPQ), "unexpected_midi_format")
+    except (OSError, EOFError, ValueError, IndexError, KeyError, TypeError) as exc:
+        if isinstance(exc, Refuse):
+            raise
+        raise Refuse("unreadable_midi") from exc
+    scale = PPQ // data.ticks_per_beat
+    names, tempos, meter, markers = {}, [], [], []
+    for i, track in enumerate(data.tracks):
+        tick = 0
+        down, rows, controls = {}, [], []
+        regions, patches = [], []
+        channels = set()
+        prefix = []
+        ended = False
+        for e in track:
+            require(not ended and e.time >= 0, "invalid_track_time")
+            tick += e.time * scale
+            if e.type == "end_of_track":
+                ended = True
+            elif e.type == "set_tempo":
+                require(i == 0, "tempo_outside_conductor")
+                tempos.append((tick, e.tempo))
+            elif e.type == "time_signature":
+                require(i == 0, "meter_outside_conductor")
+                meter.append((tick, e.numerator, e.denominator))
+            elif e.type == "marker":
+                markers.append((tick, e.text))
+            elif e.type == "track_name":
+                regions.append(e.name)
+            elif e.type == "instrument_name":
+                patches.append(e.name)
+            elif e.type == "channel_prefix":
+                prefix.append(e.channel)
+            elif e.type in ("key_signature", "copyright", "text", "smpte_offset", "midi_port"):
+                continue
+            elif i and e.type == "control_change":
+                require(e.control in (1, 7, 10, 11, 64), "unapproved_controller")
+                channels.add(e.channel)
+                controls.append((tick, e.control, e.value))
+            elif i and e.type in ("note_on", "note_off"):
+                channels.add(e.channel)
+                if e.type == "note_on" and e.velocity:
+                    require(e.note not in down, "overlapping_unison")
+                    down[e.note] = tick, e.velocity
+                else:
+                    require(e.note in down, "orphan_release")
+                    t, velocity = down.pop(e.note)
+                    require(t < tick, "missing_note_body")
+                    rows.append((t, tick, e.note, velocity))
+            else:
+                # Pitch bends are legal in the format, but these scores never
+                # request one. Reject any unexpected event, including a hidden bend.
+                raise Refuse("unexpected_midi_event")
+        require(ended and not down, "truncated_export")
+        if i:
+            require(len(regions) == 1 and regions[0] not in names and len(patches) == 1
+                    and len(channels) == 1 and len(prefix) <= 1 and set(prefix) <= channels
+                    and rows, "invalid_exported_line")
+            names[regions[0]] = (patches[0], tuple(sorted(rows)), tuple(controls), channels.pop())
+    return tempos, meter, tuple(markers), names
+
+
+def verify(expected, content, *, markers_required=False):
+    """Return a score reconstructed from exported events, never the pre-import event array."""
+    tempos, meters, markers, observed = _read(content)
+    clock = expected.clock
+    require(meters == [(0, clock.meter, 4)], "meter_changed")
+    require(not markers and not markers_required or markers == expected.markers, "markers_changed")
+    wanted = _tempi(clock)
+    require(len(tempos) == len(wanted) and all(t == u and abs(a - b) <= 5
+            for (t, a), (u, b) in zip(tempos, wanted)), "tempo_changed")
+    changes = dict(tempos)
+    value = changes[0]
+    actual = []
+    for t in range(0, clock.end, clock.bar):
+        value = changes.get(t, value)
+        actual.append(value)
+    after = Clock.make(actual, clock.meter)
+    require(set(observed) == {line.region for line in expected.lines}, "regions_changed")
+    exported, route = [], []
+    for line in expected.lines:
+        patch, rows, controls, channel = observed[line.region]
+        require(patch == line.name, "instrument_changed")
+        require(rows == line.rows and controls == line.cc, "performance_changed")
+        # Logic can rewrite a track's input channel. Delivery files restore GM routing.
+        route.append(channel)
+        exported.append(replace(line, rows=rows, cc=controls))
+    proof = dict(notes=sum(len(line.rows) for line in exported), regions=len(exported),
+                 exportChannels=route, markersInExport=len(markers),
+                 peakTempoErrorUs=max(abs(i - j) for i, j in zip(clock.tempi, actual)),
+                 peakClockErrorMs=max(abs(a - b) for a, b in zip(after.starts, clock.starts)) * 1000)
+    return replace(expected, clock=after, lines=tuple(exported)), proof
+
+
+def deliver(expected, content, folder):
+    score, _ = verify(expected, content)
+    results = {}
+    for line in score.lines:
+        name = line.region + ".mid"
+        payload = smf(replace(score, lines=(line,)))
+        require(name not in results, "ambiguous_stem")
+        results[name] = publish(folder / name, payload)
+    return results
