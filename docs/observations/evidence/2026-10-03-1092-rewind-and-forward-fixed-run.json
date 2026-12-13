@@ -2,7 +2,7 @@
  "name": "live_1092_rewind_and_forward_step_one_bar",
  "head": "2e1b69ad1c4c1fb5ecd9c8da2215ac6dba2ba89d",
  "artifact": {
-  "path": "/Users/isaac/lpm-evidence/1092/bin-2e1b69ad/LogicProMCP",
+  "path": "/Users/user/lpm-evidence/1092/bin-2e1b69ad/LogicProMCP",
   "sha256": "bbb129c87a626ea34c7dc6c47c5ffb30ad11707d35ba07d5726758f9b3b626ff",
   "built_from": "2e1b69ad1c4c1fb5ecd9c8da2215ac6dba2ba89d",
   "worktree_clean": true,
@@ -18,7 +18,7 @@
    "kind": "observation",
    "tag": "1092/binary",
    "payload": {
-    "binary": "/Users/isaac/lpm-evidence/1092/bin-2e1b69ad/LogicProMCP",
+    "binary": "/Users/user/lpm-evidence/1092/bin-2e1b69ad/LogicProMCP",
     "sha256": "bbb129c87a626ea34c7dc6c47c5ffb30ad11707d35ba07d5726758f9b3b626ff",
     "embedded_commit": "2e1b69ad1c4c1fb5ecd9c8da2215ac6dba2ba89d",
     "embedded_commit_is_head": true

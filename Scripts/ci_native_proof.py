@@ -1,0 +1,246 @@
+"""Check whether the immediately preceding attempt lost only unassigned macOS jobs.
+
+The caller has already checked the active run, its ordered parents and the release artifact.
+This code runs from protected main and reads only data. Any uncertainty requires fresh qualification.
+"""
+import hashlib
+import json
+import plistlib
+import re
+import subprocess
+import sys
+from datetime import datetime
+from pathlib import Path
+
+REPO = "MongLong0214/logic-pro-mcp"
+CONTEXT = "logic-native-e2e"
+APP = Path("/Applications/Logic Pro.app")
+CONSUMERS = {"product-validation": "Require complete product producers",
+             "native-logic-e2e": "Require successful exact-artifact native Logic qualification",
+             "build": "Product validation must pass"}
+PRODUCERS = {"change-scope", "release-build", "test-build", "linux-listing", "canon-locales"}
+
+
+def require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+def timestamp(text):
+    value = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    require(value.tzinfo is not None, "missing time zone")
+    return value
+
+
+def unassigned(job):
+    return (job["conclusion"] == "cancelled" and job["labels"] == ["macos-15"]
+            and type(job["runner_id"]) is int and job["runner_id"] == 0
+            and job["runner_name"] == "" and job["steps"] == [])
+
+
+def protected_shards(workflow):
+    """Recognize the explicit matrix in the protected consumer. Refuse an unfamiliar layout."""
+    parts = workflow.split("\n  test-shards:\n")
+    require(len(parts) == 2, "no unique test-shards job")
+    job = re.split(r"(?m)^  [a-z][a-z0-9-]*:", parts[1], maxsplit=1)[0]
+    matches = re.findall(r"(?m)^        shard: (\[[0-9, ]+\]) *$", job)
+    require(len(matches) == 1 and job.count("      matrix:") == 1
+            and "        include:" not in job and "        exclude:" not in job,
+            "expected one explicit test matrix")
+    shards = json.loads(matches[0])
+    require(shards in ([0, 1], [0, 1, 2, 3]), "unrecognized protected test matrix")
+    return {f"test-shards ({n})" for n in shards}
+
+
+def check_cancellations(pages, run_id, attempt, head, shards):
+    rows = [job for page in pages for job in page["jobs"]]
+    require(all(page["total_count"] == len(rows) for page in pages), "incomplete job history")
+    jobs = {}
+    for job in rows:
+        if job["run_attempt"] != attempt:
+            continue
+        name = job["name"]
+        require(job["run_id"] == run_id and job["head_sha"] == head and job["status"] == "completed"
+                and name not in jobs, "ambiguous job identity")
+        jobs[name] = job
+    require(set(jobs) == PRODUCERS | set(CONSUMERS) | shards, "incomplete or unexpected test matrix")
+    require(all(jobs[name]["conclusion"] == "success" for name in PRODUCERS), "producer did not succeed")
+    require(all(jobs[name]["conclusion"] == "success" or unassigned(jobs[name]) for name in shards),
+            "a shard ran and did not pass")
+    cancelled = any(unassigned(jobs[name]) for name in shards)
+    require(cancelled or unassigned(jobs["product-validation"]), "no unassigned cancellation")
+    # These steps check predecessor results before coverage or native validation can begin.
+    for name, step in CONSUMERS.items():
+        job = jobs[name]
+        if name == "product-validation" and unassigned(job):
+            continue
+        failures = [s["name"] for s in job["steps"] if s["conclusion"] not in ("success", "skipped")]
+        require(job["conclusion"] == "failure" and failures == [step], f"unexpected failure in {name}")
+
+
+def verify_resources(manifest):
+    """Use the protected extractor and only the committed data from the candidate."""
+    import runpy
+    canon = runpy.run_path(str(Path(__file__).resolve().with_name("logic_canon.py")))
+    problems = canon["drift_offline"](manifest)
+    require(not problems, f"unsupported installation manifest: {problems}")
+    problems = canon["drift_host"](manifest, str(APP))
+    require(not problems, f"installed resources have changed: {problems}")
+
+
+def verify_carry(work, run_id, attempt, origin, *, live=False):
+    """An absent release producer alone says nothing while jobs are still appearing."""
+    run = json.loads((work / "run.json").read_text(encoding="utf-8"))
+    current = json.loads((work / "attempt.json").read_text(encoding="utf-8"))
+    require(0 < origin < attempt and current["id"] == run_id and current["run_attempt"] == attempt
+            and current["head_sha"] == run["head_sha"] and current["run_started_at"] == run["run_started_at"],
+            "wrong current attempt")
+    started = timestamp(current["run_started_at"])
+    pages = json.loads((work / "jobs.json").read_text(encoding="utf-8"))
+    rows = [job for page in pages for job in page["jobs"]]
+    require(all(page["total_count"] == len(rows) for page in pages), "incomplete jobs")
+    active = {}
+    releases = []
+    for job in rows:
+        require(job["run_id"] == run_id and job["head_sha"] == run["head_sha"], "different CI run")
+        if job["run_attempt"] == attempt:
+            require(job["name"] not in active, "ambiguous current jobs")
+            active[job["name"]] = job
+        if job["name"] == "release-build" and job["run_attempt"] == origin:
+            releases.append(job)
+    source, = releases
+    require(source["status"] == "completed" and source["conclusion"] == "success"
+            and timestamp(source["started_at"]) <= timestamp(source["completed_at"]) < started,
+            "missing successful release before the retry")
+    if "release-build" in active:
+        carried = active["release-build"]
+        require(all(carried[k] == source[k] for k in ("started_at", "completed_at", "status", "conclusion")),
+                "the current release is not a carried success")
+        return
+    # A new change-scope means that a full rerun could still produce a new
+    # release. A rebuilt test binary is independent of the release binary.
+    for name in ("change-scope", "test-build"):
+        if name in active:
+            job = active[name]
+            require(job["status"] == "completed" and job["conclusion"] == "success"
+                    and (live and name == "test-build" or timestamp(job["completed_at"]) < started),
+                    "producer cannot be carried on this attempt")
+    # A retry of just native and build has no new shard. Its running native
+    # consumer and a successful prior aggregate can authorize a fresh live run.
+    # They cannot authorize reuse of the previous native result.
+    consumer = active.get("native-logic-e2e", {})
+    if (live and consumer.get("status") == "in_progress" and consumer.get("runner_id")
+            and timestamp(consumer["started_at"]) >= started
+            and any(s.get("name") == CONSUMERS["native-logic-e2e"] and s.get("status") == "in_progress"
+                    for s in consumer.get("steps", []))):
+        previous = [j for j in rows if j["name"] == "product-validation" and j["run_attempt"] == attempt - 1]
+        if (len(previous) == 1 and previous[0]["conclusion"] == "success"
+                and timestamp(previous[0]["completed_at"]) < started):
+            return
+    # Shards require a successful release. An aggregate can also run on
+    # failure, so only a completed successful aggregate proves that edge.
+    require(any((re.fullmatch(r"test-shards \([0-9]+\)", name)
+                 and (job["status"] == "in_progress"
+                      or job["status"] == "completed" and job["conclusion"] == "success")
+                 or name == "product-validation" and job["status"] == "completed" and job["conclusion"] == "success")
+                and job["runner_id"] and timestamp(job["started_at"]) >= started for name, job in active.items()),
+            "no current dependent of the carried release has run")
+
+
+def installation():
+    """Identify the installed bundle, including executable replacement with preserved mtimes."""
+    contents = APP / "Contents"
+    raw = (contents / "Info.plist").read_bytes()
+    info = plistlib.loads(raw)
+    executable = contents / "MacOS" / info["CFBundleExecutable"]
+    stat = executable.stat()
+    identity = (info["CFBundleIdentifier"], info["CFBundleShortVersionString"], str(info["CFBundleVersion"]))
+    image = [*identity, hashlib.sha256(raw).hexdigest(), stat.st_dev, stat.st_ino, stat.st_ctime_ns]
+    return executable, image
+
+
+def observed_image():
+    """Only a single running process mapping this executable can seed a reuse proof."""
+    executable, image = installation()
+    pids = subprocess.check_output(["/usr/bin/pgrep", "-x", "Logic Pro"], text=True, timeout=5).splitlines()
+    require(len(pids) == 1 and pids[0].isdigit(), "expected one running app")
+    mapped = subprocess.check_output(["/usr/sbin/lsof", "-nP", "-a", "-p", pids[0], "-d", "txt",
+                                      "-Ffin", "--", str(executable)], text=True, timeout=10).splitlines()
+    require(f"i{image[-2]}" in mapped and "n" + str(executable) in mapped
+            and installation() == (executable, image), "running app does not match installed image")
+    return [pids[0], image]
+
+
+def binding(sha, target, receipt, image):
+    """The pending status commits to the installation and the exact success it precedes."""
+    data = [sha, target, receipt, image]
+    return hashlib.sha256(json.dumps(data, separators=(",", ":")).encode()).hexdigest()
+
+
+def trusted(row, target, state, description):
+    return (row.get("context") == CONTEXT and row.get("target_url") == target
+            and row.get("state") == state and row.get("description") == description
+            and type(row.get("id")) is int and row["id"] > 0
+            and row.get("creator", {}).get("id") == 97578200
+            and row["creator"].get("login") == "MongLong0214")
+
+
+def check(work, sha, run_id, attempt, image, shards):
+    def read(name):
+        return json.loads((work / (name + ".json")).read_text(encoding="utf-8"))
+
+    prior = attempt - 1
+    run, previous, combined, artifact = (read(name) for name in ("run", "previous", "combined", "artifact"))
+    require(prior >= 1 and previous["id"] == run_id == run["id"] and previous["run_attempt"] == prior
+            and run["run_attempt"] == attempt and previous["event"] == "pull_request"
+            and previous["repository"]["full_name"] == REPO and previous["path"] == ".github/workflows/ci.yml"
+            and previous["head_sha"] == run["head_sha"] and previous["status"] == "completed"
+            and previous["conclusion"] == "failure", "unrelated prior attempt")
+    require(combined["sha"] == sha and combined["repository"]["full_name"] == REPO,
+            "combined status does not identify this merge")
+    statuses = [row for row in combined["statuses"] if row["context"].casefold() == CONTEXT]
+    require(len(statuses) == 1, "missing or ambiguous latest native status")
+    # The combined response carries the commit SHA, while the full status carries
+    # the creator. Bind both reads to the same latest status, including its numeric ID.
+    history = [s for s in read("statuses") if s["context"].casefold() == CONTEXT]
+    require(len(history) >= 2, "no trusted start for this success")
+    row, start = history[:2]
+    require(row and type(row["id"]) is int and row["id"] > 0
+            and all(row[k] == statuses[0][k] for k in ("id", "state", "description", "target_url", "created_at")),
+            "native status changed or is missing from the full history")
+    digest = artifact["digest"].split(":", 1)[1]
+    target = f"https://github.com/{REPO}/actions/runs/{run_id}/attempts/{prior}"
+    receipt = f"Native PASS a={prior} id={artifact['id']} d={digest}"
+    require(trusted(row, target, "success", receipt), "prior native success does not bind this release artifact")
+    pending = f"Native RUN a={prior} id={artifact['id']} i={binding(sha, target, receipt, image)}"
+    require(trusted(start, target, "pending", pending) and start["id"] < row["id"],
+            "no prior qualification on this installation")
+    require(timestamp(previous["run_started_at"]) <= timestamp(start["created_at"])
+            <= timestamp(row["created_at"]) < timestamp(previous["updated_at"])
+            <= timestamp(run["run_started_at"]), "native evidence was outside the prior attempt")
+    check_cancellations(read("jobs"), run_id, prior, run["head_sha"], shards)
+    logic = read("manifest")["logic"]
+    require(image[:3] == ["com.apple.logic10", logic["version"], logic["build"]],
+            "installed app differs from the qualified Logic release")
+
+
+if __name__ == "__main__":
+    try:
+        if sys.argv[1] == "observe":
+            pid, image = observed_image()
+            print(pid + " " + binding(*sys.argv[2:5], image))
+        elif sys.argv[1] == "ack":
+            require(trusted(json.load(sys.stdin), sys.argv[2], "success", sys.argv[3]),
+                    "unexpected status acknowledgement")
+        elif sys.argv[1] == "carry":
+            verify_carry(Path(sys.argv[2]), *map(int, sys.argv[3:6]), live=sys.argv[6:] == ["0"])
+        elif sys.argv[1] == "check":
+            workflow = Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml"
+            check(Path(sys.argv[2]), sys.argv[3], int(sys.argv[4]), int(sys.argv[5]), installation()[1],
+                  protected_shards(workflow.read_text(encoding="utf-8")))
+            verify_resources(json.loads((Path(sys.argv[2]) / "manifest.json").read_text(encoding="utf-8")))
+        else:
+            sys.exit("Unknown proof operation")
+    except (AttributeError, IndexError, KeyError, OSError, TypeError, ValueError, subprocess.SubprocessError,
+            plistlib.InvalidFileException) as error:
+        sys.exit(f"Native build proof unavailable: {error}")

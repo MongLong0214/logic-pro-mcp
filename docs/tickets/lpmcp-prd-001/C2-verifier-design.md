@@ -17,15 +17,15 @@
 
 Release workflow는 candidate SHA를 계산한 뒤 바로 candidate를 실행합니다.
 
-- candidate 실행: [release.yml:172](/Users/isaac/projects/logic-pro-mcp-adr001-remediation/.github/workflows/release.yml:172)
-- 실제 self-verification: [release.yml:188](/Users/isaac/projects/logic-pro-mcp-adr001-remediation/.github/workflows/release.yml:188)
-- 뒤의 `trusted-provenance-verify`는 파일·환경변수 존재만 확인: [release.yml:196](/Users/isaac/projects/logic-pro-mcp-adr001-remediation/.github/workflows/release.yml:196)
+- candidate 실행: [release.yml:172](~/projects/logic-pro-mcp-adr001-remediation/.github/workflows/release.yml:172)
+- 실제 self-verification: [release.yml:188](~/projects/logic-pro-mcp-adr001-remediation/.github/workflows/release.yml:188)
+- 뒤의 `trusted-provenance-verify`는 파일·환경변수 존재만 확인: [release.yml:196](~/projects/logic-pro-mcp-adr001-remediation/.github/workflows/release.yml:196)
 
 `--verify-promotion`의 exit code를 결정하는 로직도 전부 candidate 안에 있습니다.
 
-- CLI dispatch: [QualificationRunner.swift:178](/Users/isaac/projects/logic-pro-mcp-adr001-remediation/Sources/LogicProMCP/Qualification/QualificationRunner.swift:178)
-- attestation decode, `PromotionGate`, evidence binding, provenance 검증, 자기 실행파일 SHA 확인: [QualificationRunner.swift:829](/Users/isaac/projects/logic-pro-mcp-adr001-remediation/Sources/LogicProMCP/Qualification/QualificationRunner.swift:829)
-- 정책 판단 본체: [PromotionGate.swift:28](/Users/isaac/projects/logic-pro-mcp-adr001-remediation/Sources/LogicProMCP/Qualification/PromotionGate.swift:28)
+- CLI dispatch: [QualificationRunner.swift:178](~/projects/logic-pro-mcp-adr001-remediation/Sources/LogicProMCP/Qualification/QualificationRunner.swift:178)
+- attestation decode, `PromotionGate`, evidence binding, provenance 검증, 자기 실행파일 SHA 확인: [QualificationRunner.swift:829](~/projects/logic-pro-mcp-adr001-remediation/Sources/LogicProMCP/Qualification/QualificationRunner.swift:829)
+- 정책 판단 본체: [PromotionGate.swift:28](~/projects/logic-pro-mcp-adr001-remediation/Sources/LogicProMCP/Qualification/PromotionGate.swift:28)
 
 따라서 candidate가 `--verify-promotion`에서 항상 0을 반환하면 release workflow는 이를 구별할 독립 관찰자가 없습니다.
 
@@ -33,24 +33,24 @@ Release workflow는 candidate SHA를 계산한 뒤 바로 candidate를 실행합
 
 Release job에는 public key만 전달되는 것은 맞습니다. 하지만 qualification 과정에서는 candidate 프로세스가 private key를 직접 읽습니다.
 
-- candidate가 환경에서 signing key를 로드: [QualificationRunner.swift:228](/Users/isaac/projects/logic-pro-mcp-adr001-remediation/Sources/LogicProMCP/Qualification/QualificationRunner.swift:228)
-- private key 파싱: [QualificationRunner.swift:1723](/Users/isaac/projects/logic-pro-mcp-adr001-remediation/Sources/LogicProMCP/Qualification/QualificationRunner.swift:1723)
-- candidate가 provenance에 직접 서명: [QualificationRunner.swift:1745](/Users/isaac/projects/logic-pro-mcp-adr001-remediation/Sources/LogicProMCP/Qualification/QualificationRunner.swift:1745)
+- candidate가 환경에서 signing key를 로드: [QualificationRunner.swift:228](~/projects/logic-pro-mcp-adr001-remediation/Sources/LogicProMCP/Qualification/QualificationRunner.swift:228)
+- private key 파싱: [QualificationRunner.swift:1723](~/projects/logic-pro-mcp-adr001-remediation/Sources/LogicProMCP/Qualification/QualificationRunner.swift:1723)
+- candidate가 provenance에 직접 서명: [QualificationRunner.swift:1745](~/projects/logic-pro-mcp-adr001-remediation/Sources/LogicProMCP/Qualification/QualificationRunner.swift:1745)
 
-키를 제거하는 것은 candidate가 구동하는 하위 MCP subprocess 환경뿐입니다. qualification runner 자체에는 이미 키가 들어왔습니다. 테스트도 이 좁은 성질만 검증합니다: [QualificationRunnerTests.swift:346](/Users/isaac/projects/logic-pro-mcp-adr001-remediation/Tests/LogicProMCPTests/QualificationRunnerTests.swift:346).
+키를 제거하는 것은 candidate가 구동하는 하위 MCP subprocess 환경뿐입니다. qualification runner 자체에는 이미 키가 들어왔습니다. 테스트도 이 좁은 성질만 검증합니다: [QualificationRunnerTests.swift:346](~/projects/logic-pro-mcp-adr001-remediation/Tests/LogicProMCPTests/QualificationRunnerTests.swift:346).
 
-저장소에서 production key 생성·회전·provisioning 구현은 발견되지 않았습니다. 테스트만 고정 32-byte raw key를 생성합니다: [QualificationRunnerTests.swift:2236](/Users/isaac/projects/logic-pro-mcp-adr001-remediation/Tests/LogicProMCPTests/QualificationRunnerTests.swift:2236).
+저장소에서 production key 생성·회전·provisioning 구현은 발견되지 않았습니다. 테스트만 고정 32-byte raw key를 생성합니다: [QualificationRunnerTests.swift:2236](~/projects/logic-pro-mcp-adr001-remediation/Tests/LogicProMCPTests/QualificationRunnerTests.swift:2236).
 
 ### 3. 독립 서명 검증만 추가해도 전체 gate는 독립화되지 않는다
 
-서명 대상은 `QualificationProvenanceRecord`입니다: [ReleaseQualificationAttestation.swift:453](/Users/isaac/projects/logic-pro-mcp-adr001-remediation/Sources/LogicProMCP/Qualification/ReleaseQualificationAttestation.swift:453).
+서명 대상은 `QualificationProvenanceRecord`입니다: [ReleaseQualificationAttestation.swift:453](~/projects/logic-pro-mcp-adr001-remediation/Sources/LogicProMCP/Qualification/ReleaseQualificationAttestation.swift:453).
 
-Cases와 waivers는 서명 입력에 직접 포함되지 않습니다. Manifest digest를 통해 간접 연결되지만, 그 연결을 실제로 확인하는 로직도 candidate가 실행합니다: [QualificationRunner.swift:1165](/Users/isaac/projects/logic-pro-mcp-adr001-remediation/Sources/LogicProMCP/Qualification/QualificationRunner.swift:1165).
+Cases와 waivers는 서명 입력에 직접 포함되지 않습니다. Manifest digest를 통해 간접 연결되지만, 그 연결을 실제로 확인하는 로직도 candidate가 실행합니다: [QualificationRunner.swift:1165](~/projects/logic-pro-mcp-adr001-remediation/Sources/LogicProMCP/Qualification/QualificationRunner.swift:1165).
 
 또한 `qualify`는 실패 case가 존재하더라도 provenance를 서명하며, 예외만 없으면 CLI exit 0을 반환합니다.
 
-- 무조건 서명·attestation 작성: [QualificationRunner.swift:766](/Users/isaac/projects/logic-pro-mcp-adr001-remediation/Sources/LogicProMCP/Qualification/QualificationRunner.swift:766)
-- `qualify` 완료 시 무조건 exit 0: [QualificationRunner.swift:181](/Users/isaac/projects/logic-pro-mcp-adr001-remediation/Sources/LogicProMCP/Qualification/QualificationRunner.swift:181)
+- 무조건 서명·attestation 작성: [QualificationRunner.swift:766](~/projects/logic-pro-mcp-adr001-remediation/Sources/LogicProMCP/Qualification/QualificationRunner.swift:766)
+- `qualify` 완료 시 무조건 exit 0: [QualificationRunner.swift:181](~/projects/logic-pro-mcp-adr001-remediation/Sources/LogicProMCP/Qualification/QualificationRunner.swift:181)
 
 따라서 signature-valid는 “promotion-valid”가 아닙니다.
 

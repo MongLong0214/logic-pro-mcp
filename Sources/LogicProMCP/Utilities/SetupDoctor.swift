@@ -328,6 +328,18 @@ enum SetupDoctor {
             AXLogicProElements.blockingDialogInfo()
         }
         var fileExistsAtPath: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+        // The production runtime is initialized lazily on first use. Keep that file's
+        // identity across reports, even if the path is replaced or a link is retargeted.
+        var runningExecutableIdentity: String?
+        var executableIdentity: (String) -> String? = Runtime.resolvedPath
+        static func fileIdentity(_ path: String) -> String? {
+            var info = stat()
+            guard stat(path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return nil }
+            return "\(info.st_dev):\(info.st_ino)"
+        }
+        static func resolvedPath(_ path: String) -> String {
+            URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path
+        }
         var isRegularFile: (String) -> Bool = { path in
             var isDirectory: ObjCBool = false
             guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) else { return false }
@@ -365,7 +377,9 @@ enum SetupDoctor {
             readClaudeRegistration: {
                 SetupDoctor.readProductionClaudeRegistration()
             },
-            logicLiveness: { LogicLivenessProbe.live() }
+            logicLiveness: { LogicLivenessProbe.live() },
+            runningExecutableIdentity: TCCResponsibility.executablePath(of: getpid()).flatMap(Runtime.fileIdentity),
+            executableIdentity: Runtime.fileIdentity
         )
     }
 
@@ -413,9 +427,11 @@ enum SetupDoctor {
         var staticVersionCache: [String: StaticVersionResult] = [:]
 
         func staticVersionForPath(_ path: String) -> StaticVersionResult {
-            let key = standardized(path)
+            guard let key = runtime.executableIdentity(path) else { return .indeterminate([]) }
             if let cached = staticVersionCache[key] { return cached }
             let strings = runtime.runCommand("/usr/bin/strings", ["-a", path]).output?.stdout ?? ""
+            // Never cache a scan under an identity that no longer owns the path.
+            guard runtime.executableIdentity(path) == key else { return .indeterminate([]) }
             let result = Self.staticVersion(fromStringsOutput: strings)
             staticVersionCache[key] = result
             return result

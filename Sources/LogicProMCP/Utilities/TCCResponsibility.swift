@@ -14,33 +14,52 @@ enum TCCResponsibility {
     /// The responsible process, identified only by a label that is safe to show to anyone.
     /// The executable's directory is never part of it: it can hold a client or project name,
     /// and every public surface (MCP result, CLI, doctor, support bundle) prints this value.
-        struct Principal: Equatable, Sendable {
+    struct Principal: Equatable, Sendable {
         let pid: pid_t
         /// Public-safe identifier built from fixed strings only (see `publicLabel`). nil when the
         /// path could not be read.
         let label: String?
         /// True when this process is its own responsible process.
         let isSelf: Bool
+        var installKind: InstallKind? = nil
 
         var displayName: String { label ?? "unidentified process" }
 
         /// One line naming the principal, without a setup instruction: the permission report
         /// states what was measured and does not ask for a manual continuation.
         var summaryLine: String {
-            isSelf
-                ? "TCC principal: this LogicProMCP binary itself (\(displayName)); grants held by the app that launched it do not apply"
-                : "TCC principal: \(displayName) (the responsible process that launched this server)"
+            guard isSelf else {
+                return "TCC principal: \(displayName) (the responsible process that launched this server)"
+            }
+            let scope = "TCC principal: this LogicProMCP binary itself (\(displayName)). "
+                + "Grants held by the app that launched it do not apply."
+            guard installKind == .homebrew else { return scope }
+            return scope + " A Homebrew upgrade can change the executable path. "
+                + "These checks describe only the running binary."
         }
     }
 
     /// Fixed install-kind vocabulary. Anything unrecognised is "other install", never the path.
-    static func installKind(of path: String) -> String {
-        if path.contains("/Cellar/") || path.hasPrefix("/opt/homebrew/") || path.hasPrefix("/usr/local/") {
-            return "homebrew"
+    enum InstallKind: String, Sendable {
+        case homebrew
+        case sourceBuild = "source build"
+        case appBundle = "app bundle"
+        case other = "other install"
+    }
+
+    /// A Homebrew prefix can also contain the standalone release. Only a resolved keg
+    /// for this formula identifies a Homebrew installation.
+    static func installKind(of path: String) -> InstallKind {
+        let parts = (path as NSString).pathComponents
+        if parts.count == 8,
+           (parts.starts(with: ["/", "opt", "homebrew"]) || parts.starts(with: ["/", "usr", "local"])),
+           parts[3] == "Cellar", parts[4] == "logic-pro-mcp",
+           parts[6] == "bin", parts[7] == productExecutableName {
+            return .homebrew
         }
-        if path.contains("/.build/") { return "source build" }
-        if path.contains(".app/Contents/") { return "app bundle" }
-        return "other install"
+        if parts.contains(".build") { return .sourceBuild }
+        if path.contains(".app/Contents/") { return .appBundle }
+        return .other
     }
 
     /// The executable name this product ships under. Only this exact basename is ever named.
@@ -66,7 +85,7 @@ enum TCCResponsibility {
     static func publicLabel(forExecutablePath path: String, bundleIdentifier: (String) -> String? = TCCResponsibility.bundleIdentifier(forExecutablePath:)) -> String {
         let bundle = bundleIdentifier(path)
         if (path as NSString).lastPathComponent == productExecutableName {
-            var detail = installKind(of: path)
+            var detail = installKind(of: path).rawValue
             if let bundle, knownBundleIdentifiers.contains(bundle) { detail += ", \(bundle)" }
             return "\(productExecutableName) (\(detail))"
         }
@@ -168,7 +187,11 @@ enum TCCResponsibility {
         principal(
             selfPID: getpid(),
             responsiblePID: responsiblePID(for:),
-            pathForPID: executablePath(of:),
+            pathForPID: { pid in
+                executablePath(of: pid).map {
+                    URL(fileURLWithPath: $0).resolvingSymlinksInPath().path
+                }
+            },
             labelForPath: { publicLabel(forExecutablePath: $0) }
         )
     }
@@ -182,10 +205,12 @@ enum TCCResponsibility {
         labelForPath: (String) -> String = { publicLabel(forExecutablePath: $0, bundleIdentifier: { _ in nil }) }
     ) -> Principal? {
         guard let responsible = responsiblePID(selfPID) else { return nil }
+        let path = pathForPID(responsible)
         return Principal(
             pid: responsible,
-            label: pathForPID(responsible).map(labelForPath),
-            isSelf: responsible == selfPID
+            label: path.map(labelForPath),
+            isSelf: responsible == selfPID,
+            installKind: path.map(installKind(of:))
         )
     }
 }
