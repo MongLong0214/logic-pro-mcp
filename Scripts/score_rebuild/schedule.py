@@ -192,8 +192,7 @@ def run(rows, out, offline=False, emit=lambda *_: None):
         except Exception as exc:
             reason = str(exc) if isinstance(exc, Refuse) else type(exc).__name__
             result = dict(status="failed", reason=reason)
-        result.update(index=index, elapsedSeconds=time.monotonic() - started,
-                      sunoCredits=0)
+        result.update(index=index, elapsedSeconds=time.monotonic() - started)
         put_json(book / ("%04d.json" % index), result)
         emit("result", result)
         records.append(result)

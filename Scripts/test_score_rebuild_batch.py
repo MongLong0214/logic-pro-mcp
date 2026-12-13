@@ -34,11 +34,18 @@ class BatchTests(unittest.TestCase):
         from types import SimpleNamespace as Obj
         from .score_rebuild import runner, storage
         song = Obj(parts=[Obj(clip=Obj(sha="pcm"))])
-        score = Obj(lines=[Obj(part=0)], clock=Obj())
+        from .score_rebuild.arrange import Line, Score, Clock
+        line = Line(0, "bass", "bass", "Bass", "Verse", "Rhythm", 0, ((0, 240, 40, 80),), ())
+        score = Score(Clock.make([800000]), (line,), ())
+        bank = {"root": 40}
+        changes = {line.name: dict(bank=storage.key(bank), velocities=[80])}
         storage.put_json(self.root / "Draft/velocity-000.json",
-                         dict(source="other", changes={}, checksum=storage.key({})))
-        with patch.object(runner, "asdict", return_value={}), self.assertRaisesRegex(storage.Refuse, "bad_dynamics"):
-            runner.dynamics(song, score, self.root, None)
+                         dict(source="other", changes=changes, checksum=storage.key(changes)))
+        with patch.object(runner.instruments, "load", return_value=([], bank)) as load, \
+             patch.object(runner, "layout", return_value=({(40, 80): 0},)):
+            with self.assertRaisesRegex(storage.Refuse, "^bad_dynamics$"):
+                runner.dynamics(song, score, self.root, lambda *_: None)
+            load.assert_not_called()
 
     def test_all_created_levels_private(self):
         import os
@@ -99,12 +106,27 @@ class BatchTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "ABC input"):
                 logic.UI.key(ui, object(), True)
             run.assert_not_called()
-        for error in (subprocess.TimeoutExpired("osascript", 8), subprocess.CalledProcessError(1, "osascript")):
+        for error in (subprocess.TimeoutExpired("osascript", 8),
+                      subprocess.CalledProcessError(1, "osascript", stderr=b"(-1743)"),
+                      subprocess.CalledProcessError(1, "osascript", stderr=b"Not authorized to send Apple events")):
             with patch.object(logic, "keyboard_id", return_value="com.apple.keylayout.ABC"), \
                  patch.object(logic.subprocess, "run", side_effect=error) as run, \
                  self.assertRaisesRegex(storage.Refuse, "system_events_unavailable"):
                 logic.preflight(1)
             self.assertEqual(run.call_args.kwargs["timeout"], 8)
+
+    def test_automation_failures_keep_their_reason(self):
+        import subprocess
+        from .score_rebuild import logic, storage
+        for reason in ("process lost", "panel lost", "focus lost"):
+            error = subprocess.CalledProcessError(1, "osascript", stderr=reason.encode())
+            with self.subTest(reason=reason), patch.object(logic.subprocess, "run", side_effect=error):
+                with self.assertRaisesRegex(storage.Refuse, "^" + reason + "$"):
+                    logic.automate("")
+        for error in (OSError(), subprocess.CalledProcessError(1, "osascript", stderr=b"(-17430)")):
+            with patch.object(logic.subprocess, "run", side_effect=error), self.assertRaises(type(error)) as raised:
+                logic.automate("")
+            self.assertIs(raised.exception, error)
 
     def test_retry_preserves_first_attempt_and_reuses_receipt(self):
         kind = "arrangement"
@@ -150,4 +172,3 @@ class BatchTests(unittest.TestCase):
         for row in records:
             self.assertEqual(row["status"], "failed")
             self.assertGreater(row["processHighWaterBytes"], 0)
-            self.assertEqual(row["sunoCredits"], 0)

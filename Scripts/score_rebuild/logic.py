@@ -150,8 +150,16 @@ def automate(script):
     try:
         subprocess.run(["/usr/bin/osascript", "-e", script], check=True, timeout=8,
                        stdin=subprocess.DEVNULL, capture_output=True)
-    except (OSError, subprocess.SubprocessError) as exc:
+    except subprocess.TimeoutExpired as exc:
         raise Refuse("system_events_unavailable") from exc
+    except subprocess.CalledProcessError as exc:
+        message = (exc.stderr or b"").lower()
+        if re.search(rb"(?<!\d)-1743(?!\d)|\bnot authorized\b", message):
+            raise Refuse("system_events_unavailable") from exc
+        for reason in ("panel lost", "process lost", "focus lost"):
+            if reason.encode() in message:
+                raise Refuse(reason) from exc
+        raise
 
 
 def preflight(pid):
