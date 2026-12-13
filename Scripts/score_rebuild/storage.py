@@ -87,7 +87,9 @@ def check_dir(folder):
 def private_dir(folder):
     p = Path(folder).absolute()
     require(p.resolve() == p and ".." not in p.parts, "unsafe_directory")
-    p.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if not p.parent.exists():
+        private_dir(p.parent)
+    p.mkdir(mode=0o700, exist_ok=True)
     info = check_dir(p).stat()
     require(info.st_uid == os.getuid() and info.st_mode & 0o077 == 0, "workspace_not_private")
     return p
@@ -131,6 +133,39 @@ def publish(path, content):
 
 def put_json(path, value):
     return publish(path, encode(value) + b"\n")
+
+
+class Preferences:
+    """One recovery file per global preference, shared by runs under an output root."""
+
+    def __init__(self, root):
+        self.root = private_dir(root / "Preferences")
+
+    def _path(self, name):
+        require(name in ("policy", "collection", "output"), "unknown_setting")
+        return self.root / (name + ".json")
+
+    def remember(self, name, current, requested):
+        path = self._path(name)
+        if not os.path.lexists(path):
+            put_json(path, {"value": current, "requested": requested})
+        record = read_json(path)
+        previous = record["value"]
+        require(key(record["requested"]) == key(requested), "settings_version_changed")
+        if isinstance(requested, dict):
+            require(isinstance(previous, dict) and previous.keys() == current.keys() == requested.keys()
+                    and all(isinstance(previous[k], str) and previous[k] and
+                            current[k] in (previous[k], requested[k]) for k in current),
+                    "settings_changed_externally")
+        else:
+            require(type(previous) is type(requested) and current in (previous, requested),
+                    "settings_changed_externally")
+        return previous
+
+    def clear(self, name, previous):
+        path = self._path(name)
+        require(key(read_json(path)["value"]) == key(previous), "settings_journal_changed")
+        path.unlink()
 
 
 def display(title, limit=64):

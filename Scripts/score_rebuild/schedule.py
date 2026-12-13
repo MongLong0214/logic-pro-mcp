@@ -107,8 +107,6 @@ def native(song, folder, score, refs):
                   externalSampleReferences=0, silence=silence.peak, editBounce=trial.sha,
                   editMidi=digest(edits / "reopened.mid"))
     report["failures"].extend("edit_" + item for row in checks for item in row["failures"])
-    require(result["evidence"] == unattended.outputs(full, score, "arrangement")
-            and receipt["evidence"] == unattended.outputs(edits, study, "edits"), "evidence_changed")
     if report["reopen"]["markersInExport"] != len(score.markers):
         report["failures"].append("missing_arrangement_markers")
     report["routing"] = dict(arrangement=routing(score, result), edits=routing(study, receipt))

@@ -13,6 +13,99 @@ class BatchTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
 
+    def test_resume_rejects_foreign_clock_and_part_even_with_valid_checksums(self):
+        from types import SimpleNamespace as Obj
+        from .score_rebuild import transcribe, storage
+        for label in ("clock", "part"):
+            root = self.root / label
+            source = Obj(digest="song", mix=Obj(seconds=1),
+                         parts=[Obj(clip=Obj(sha="pcm", seconds=1), midi=[], role="bass")])
+            base = dict(revision="v", input="song")
+            pulse = dict(tempi=[800000], meter=4, sections=[])
+            storage.put_json(root / "clock.json", dict(source=base if label == "part" else {},
+                                                       clock=pulse, check=storage.key(pulse)))
+            take = dict(notes=[], decision={}, elapsed=0)
+            storage.put_json(root / "source-000.json", dict(source={}, take=take, check=storage.key(take)))
+            reason = "clock_receipt_changed" if label == "clock" else "performance_receipt_changed"
+            with self.subTest(label=label), self.assertRaisesRegex(storage.Refuse, reason):
+                transcribe.write(source, root, "v")
+
+    def test_foreign_velocity_receipt_with_valid_checksum(self):
+        from types import SimpleNamespace as Obj
+        from .score_rebuild import runner, storage
+        song = Obj(parts=[Obj(clip=Obj(sha="pcm"))])
+        score = Obj(lines=[Obj(part=0)], clock=Obj())
+        storage.put_json(self.root / "Draft/velocity-000.json",
+                         dict(source="other", changes={}, checksum=storage.key({})))
+        with patch.object(runner, "asdict", return_value={}), self.assertRaisesRegex(storage.Refuse, "bad_dynamics"):
+            runner.dynamics(song, score, self.root, None)
+
+    def test_all_created_levels_private(self):
+        import os
+        from .score_rebuild import storage
+        before = os.umask(0o022)
+        try:
+            p = storage.private_dir(self.root / "run" / "song" / "attempt")
+        finally:
+            os.umask(before)
+        for folder in (p, p.parent, p.parent.parent):
+            self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
+
+    def test_setting_recovery_keeps_original_after_interrupted_write(self):
+        from .score_rebuild import storage
+        for name, old, selected in (("policy", "ask", "keep"), ("collection", 0, 1),
+                                     ("output", {"format": "A", "rate": "B"}, {"format": "X", "rate": "Y"})):
+            self.assertEqual(storage.Preferences(self.root).remember(name, old, selected), old)
+            recovered = storage.Preferences(self.root)
+            current = {"format": "X", "rate": "B"} if name == "output" else selected
+            self.assertEqual(recovered.remember(name, current, selected), old)
+            with self.assertRaises(storage.Refuse):
+                recovered.clear(name, selected)
+            recovered.clear(name, old)
+            self.assertFalse((self.root / "Preferences" / (name + ".json")).exists())
+
+    def test_recovery_refuses_a_third_party_setting(self):
+        from .score_rebuild import storage
+        journal = storage.Preferences(self.root)
+        journal.remember("policy", "first", "second")
+        with self.assertRaisesRegex(storage.Refuse, "settings_changed_externally"):
+            storage.Preferences(self.root).remember("policy", "third", "second")
+
+    def test_nonempty_inventory_is_refused_on_either_read(self):
+        from unittest.mock import MagicMock
+        from .score_rebuild import logic
+        for sequence in (([1], []), ([], [1])):
+            ax = MagicMock()
+            ax.elements.side_effect = [dict(status=0, elements=row) for row in sequence]
+            with self.assertRaisesRegex(RuntimeError, "pre-existing window"):
+                logic.clear_host(ax)
+
+    def test_window_arriving_after_preflight_prevents_activation(self):
+        from unittest.mock import MagicMock
+        from .score_rebuild import logic
+        with patch.object(logic.UI, "windows", return_value=[object()]), \
+             patch.object(logic.UI, "activate") as activate, \
+             self.assertRaisesRegex(RuntimeError, "new window before activation"):
+            logic.UI(MagicMock(), MagicMock())
+        activate.assert_not_called()
+
+    def test_input_method_and_automation_refusal(self):
+        from unittest.mock import MagicMock
+        from .score_rebuild import logic, storage
+        import subprocess
+        ui = MagicMock()
+        ui.v.return_value = "open-panel"
+        with patch.object(logic, "keyboard_id", return_value="Hangul"), patch.object(logic, "automate") as run:
+            with self.assertRaisesRegex(RuntimeError, "ABC input"):
+                logic.UI.key(ui, object(), True)
+            run.assert_not_called()
+        for error in (subprocess.TimeoutExpired("osascript", 8), subprocess.CalledProcessError(1, "osascript")):
+            with patch.object(logic, "keyboard_id", return_value="com.apple.keylayout.ABC"), \
+                 patch.object(logic.subprocess, "run", side_effect=error) as run, \
+                 self.assertRaisesRegex(storage.Refuse, "system_events_unavailable"):
+                logic.preflight(1)
+            self.assertEqual(run.call_args.kwargs["timeout"], 8)
+
     def test_retry_preserves_first_attempt_and_reuses_receipt(self):
         kind = "arrangement"
         old = batch.private_dir(self.root / "Host" / kind / "1")

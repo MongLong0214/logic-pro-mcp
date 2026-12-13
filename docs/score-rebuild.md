@@ -49,6 +49,21 @@ MIDI editor. Predictions do not measure Sampler playback.
 The native pass needs an isolated macOS desktop, Korean Logic Pro running
 without documents, Accessibility access for the runner and a shared Logic
 coordinator. Use the same lock paths as every other Logic task on the host.
+Select the ABC keyboard input source before starting. The worker checks
+the live input source before every panel shortcut and never changes it.
+Grant the runner Automation access to System Events once in System Settings
+under Privacy & Security → Automation. A first launch can prompt for this
+grant. An eight-second preflight checks the Logic process without sending
+keys. A denial or timeout aborts the attempt before editing preferences.
+After granting access, repeat the same command.
+
+The worker records the previous opening policy, Sampler collection option
+and bounce settings under `Preferences` in the private output directory
+before making changes. After an interruption, use the same output root
+for the next native attempt. Each setting is recovered when its panel
+is reached and the journal is removed after verified restoration. A
+different value set by another user blocks automatic recovery. Do not
+delete the journal or change preferences during a run.
 The worker verifies the coordinator's PID, label and priority in
 `$LOGIC_LOCK.owner` and acquires the live verifier's separate lease.
 The coordinator must accept `score-rebuild normal -- command args...`, keep
@@ -60,6 +75,13 @@ export LOGIC_LOCK="$HOME/locks/logic.lock"
 export LPM_LIVE_LOCK="$HOME/locks/lpm-live.lock"
 python3 -B -m Scripts.score_rebuild --batch batch.json --output Work
 ```
+
+The rebuild command keeps its input decoder and package verifier. The
+decoder reads source WAVs with varying rates and encodings. The package
+verifier checks embedded Sampler assets and project identity. The
+score_bounces reader is for the fixed PCM24 capture matrix, including
+note removal and isolation passes. It remains authoritative for that
+matrix. A package audit cannot substitute for a matrix check.
 
 The manifest is a JSON array. Relative paths are resolved against its parent.
 

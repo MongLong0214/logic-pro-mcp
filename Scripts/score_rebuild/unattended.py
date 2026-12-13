@@ -18,6 +18,7 @@ def launch(folder, kind, attempt):
             and os.access(command, os.X_OK), "shared_coordinator_required")
     proc = subprocess.run([command, "score-rebuild", "normal", "--", sys.executable, "-B", "-m",
                            "Scripts.score_rebuild.unattended", str(folder), kind, attempt], check=False)
+    require(proc.returncode != 77, "system_events_unavailable")
     require(proc.returncode == 0, "native_session_incomplete")
 
 
@@ -209,6 +210,7 @@ def one_session(folder, kind, attempt, *, monitor=None):
         try:
             require(ax.ax.AXIsProcessTrusted(), "accessibility_required")
             logic.clear_host(ax)
+            logic.preflight(app.processIdentifier())
             require(attempt.isascii() and attempt.isdecimal(), "unsafe_attempt")
             root = private_dir(check_dir(folder / "Host" / kind / attempt))
             require(not any(root.iterdir()), "host_attempt_exists")
@@ -219,7 +221,9 @@ def one_session(folder, kind, attempt, *, monitor=None):
                     if budget is not None:
                         budget.check()
                 logic.owner = check
+                from .storage import Preferences
                 session = logic.Session(app, ax)
+                session.preferences = Preferences(base.parents[1])
                 _work(session, folder, kind, score, root / (title + ".logicx"), hashes)
         finally:
             logic.base = logic.owner = None
@@ -227,4 +231,10 @@ def one_session(folder, kind, attempt, *, monitor=None):
 
 
 if __name__ == "__main__":
-    one_session(Path(sys.argv[1]), sys.argv[2], sys.argv[3])
+    from .storage import Refuse
+    try:
+        one_session(Path(sys.argv[1]), sys.argv[2], sys.argv[3])
+    except Refuse as exc:
+        if str(exc) == "system_events_unavailable":
+            raise SystemExit(77) from None
+        raise

@@ -121,6 +121,45 @@ def available():
     return allowed(NSWorkspace.sharedWorkspace().frontmostApplication())
 
 
+def keyboard_id():
+    """Read the live input source. A configured layout need not be the active one."""
+    carbon = ctypes.CDLL("/System/Library/Frameworks/Carbon.framework/Carbon")
+    cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+    ptr = ctypes.c_void_p
+    carbon.TISCopyCurrentKeyboardInputSource.restype = ptr
+    carbon.TISGetInputSourceProperty.argtypes = [ptr, ptr]
+    carbon.TISGetInputSourceProperty.restype = ptr
+    cf.CFStringGetCString.argtypes = [ptr, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32]
+    cf.CFStringGetCString.restype = ctypes.c_bool
+    cf.CFRelease.argtypes = [ptr]
+    cf.CFRelease.restype = None
+    source = carbon.TISCopyCurrentKeyboardInputSource()
+    ensure(source, "missing input source")
+    try:
+        key = ptr.in_dll(carbon, "kTISPropertyInputSourceID")
+        value = carbon.TISGetInputSourceProperty(source, key)
+        buf = ctypes.create_string_buffer(512)
+        ensure(value and cf.CFStringGetCString(value, buf, len(buf), 0x08000100), "unreadable input source")
+        return buf.value.decode("utf-8")
+    finally:
+        cf.CFRelease(source)
+
+
+def automate(script):
+    from .storage import Refuse
+    try:
+        subprocess.run(["/usr/bin/osascript", "-e", script], check=True, timeout=8,
+                       stdin=subprocess.DEVNULL, capture_output=True)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise Refuse("system_events_unavailable") from exc
+
+
+def preflight(pid):
+    ensure(keyboard_id() == "com.apple.keylayout.ABC", "ABC input source required")
+    automate('tell application "System Events" to tell process "Logic Pro"\n'
+             f'if unix id is not {int(pid)} then error "process lost"\nend tell')
+
+
 def clear_host(ax):
     for _ in range(2):
         obs = ax.elements(ax.app, "AXWindows")
@@ -336,46 +375,6 @@ class UI:
                 ]
                 ensure(not any(self.v(v, "Main") for v in others), "changed document owner")
                 ensure(not others or self.v(self.own, "Main") == 1, "ambiguous document owner")
-                if hasattr(self, "root") and not getattr(self, "reading_diagnostics", False):
-                    self.reading_diagnostics = True
-                    try:
-                        role = self.v(w, "Identifier")
-                        if role in ("open-panel", "save-panel", "_NS:1217") or self.v(w, "Modal") == 1:
-                            measurement = dict(
-                                dialog=role if role in ("open-panel", "save-panel", "_NS:1217") else "other",
-                                ownerMain=self.v(self.own, "Main"),
-                                ownerPath=bool(self.path),
-                                windowCount=len(views),
-                                otherRoles=[
-                                    self.v(v, "Role") for v in views[1:] if not self.same(v, self.own)
-                                ],
-                                others=len(others),
-                                modal=self.v(w, "Modal"),
-                            )
-                            document = self.v(self.own, "Document")
-                            measurement.update(
-                                underlying=self.same(standards[0], self.own),
-                                standardCount=len(standards),
-                                subroles=[self.v(x, "Subrole") for x in views],
-                                documentKind=(
-                                    "url"
-                                    if isinstance(document, str) and document.startswith("file:")
-                                    else "path"
-                                    if isinstance(document, str) and document.startswith("/")
-                                    else "other"
-                                    if document
-                                    else "missing"
-                                ),
-                                unsaved=bool(
-                                    re.fullmatch(r"무제(?: \d+)? - 트랙", self.v(self.own, "Title") or "")
-                                ),
-                                privatePackage=bool(self.path and base in self.path.parents),
-                            )
-                            if measurement != getattr(self, "last_modal_diagnostic", None):
-                                self.log("modal ownership diagnostic", measurement)
-                                self.last_modal_diagnostic = measurement
-                    finally:
-                        self.reading_diagnostics = False
 
     def doc(self, w):
         p = unquote(urlsplit(self.v(w, "Document") or "").path) if w else ""
@@ -548,7 +547,8 @@ class UI:
             f' if (value of attribute "AXIdentifier" of window 1) is not "{ident}" then error "panel lost"\n'
             " key code " + ("5 using {command down, shift down}" if go else "36") + "\nend tell"
         )
-        subprocess.run(["osascript", "-e", script], check=True, timeout=8)
+        ensure(keyboard_id() == "com.apple.keylayout.ABC", "ABC input source required")
+        automate(script)
 
     def panel(self, path, caption, opening=False, package=False, collect=False):
         path = private(path)
@@ -601,6 +601,7 @@ class UI:
                         self.press(self.get(w, "Button", "취소"), w)
                         wait(self.in_project, "verify saved collection")
                         self.log("collection restored", state)
+                        self.preferences.clear("collection", self.collection)
                         self.collection = None
                         return
                     if collect == "restore":
@@ -612,7 +613,7 @@ class UI:
                     else:
                         ensure(collect is True, "unexpected sampler policy")
                         if self.collection is None:
-                            self.collection = state
+                            self.collection = self.preferences.remember("collection", state, 1)
                             self.log("collection before", state)
                             note("collection before", state)
                         want = 1
@@ -685,14 +686,6 @@ class UI:
         w = self.dialog(title="설정")
         keep = "현재 프로젝트를 계속 열어두기"
         try:
-            self.log(
-                "settings owner diagnostic",
-                dict(
-                    subrole=self.v(w, "Subrole"),
-                    document=bool(self.v(w, "Document")),
-                    modal=self.v(w, "Modal"),
-                ),
-            )
             time.sleep(0.42)
             if not self.find(w, "PopUpButton", ident="_NS:844"):
                 self.press(self.get(w, "RadioButton", "프로젝트 제반"), w)
@@ -701,7 +694,7 @@ class UI:
             ensure(isinstance(v, str) and v, "opening preference")
             if mode == "set":
                 ensure(self.policy is None, "already opened settings")
-                self.policy = v
+                self.policy = self.preferences.remember("policy", v, keep)
                 self.log("policy", dict(value=v))
                 self.popup(w, e, keep)
             elif mode == "restore":
@@ -717,6 +710,7 @@ class UI:
             if self.policy != "현재 프로젝트를 계속 열어두기":
                 self.settings("restore")
                 self.settings("verify")
+            self.preferences.clear("policy", self.policy)
             self.policy = None
             note("opening preference restored")
 
@@ -770,14 +764,6 @@ class UI:
 
         w = wait(fresh, "empty project", 32)
         if self.v(w, "Identifier") == "newProjectDialog":
-            self.log(
-                "chooser owner diagnostic",
-                dict(
-                    subrole=self.v(w, "Subrole"),
-                    document=bool(self.v(w, "Document")),
-                    modal=self.v(w, "Modal"),
-                ),
-            )
             ensure(
                 any(
                     self.v(e, "Value") == "비어 있는 프로젝트 생성"
@@ -1105,7 +1091,7 @@ class Session(UI):
                 mode == "render" and all(isinstance(z, str) and z for z in actual.values()),
                 "output not readable",
             )
-            self.output = actual
+            self.output = self.preferences.remember("output", actual, required)
             self.log("bounce before", actual)
         want = required if mode == "render" else self.output
         for k, val in want.items():
@@ -1214,6 +1200,7 @@ class Session(UI):
             finally:
                 self.press(self.get(w, "Button", "취소"), w)
                 wait(self.in_project, "restore dialog closed")
+            self.preferences.clear("output", self.output)
             self.output = None
             self.output_committed = False
             self.log("output restored", True)
