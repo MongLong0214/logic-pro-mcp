@@ -5688,7 +5688,13 @@ func testIssue1606FirstNudgeDropoutStillResolvesTravel(_ start: Double, _ delaye
     #expect(receipt["state"] as? String == "A")
     #expect(receipt["observed_raw"] as? Double == expected)
     let exact = try #require(receipt["reached_exact"] as? Bool)
-    #expect(exact != near)
+    if near {
+        #expect(!exact)
+    } else {
+        #expect(exact)
+    }
+    #expect(receipt["nudge_steps"] as? Int == (near ? 1 : 3))
+    #expect(receipt["fine_steps"] as? Int == samples.fineWrites.count)
     #expect(samples.fineWrites.count == (near ? 1 : 0))
     expectVolumeActions(builder, slider: controls.volume, increasing: start < 98,
                         nudges: near ? 1 : 3, reversing: near)
