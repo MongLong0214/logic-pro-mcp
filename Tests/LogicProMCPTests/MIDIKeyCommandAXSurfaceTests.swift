@@ -15,7 +15,8 @@ import Testing
     private func fixture(
         failWindowChildren: Bool = false,
         failSearchSubrole: Bool = false,
-        outline: Bool = false
+        outline: Bool = false,
+        failHeaderSubrole: Bool = false
     ) -> Fixture {
         let builder = FakeAXRuntimeBuilder()
         let window = builder.element(1)
@@ -41,10 +42,10 @@ import Testing
         builder.setRole(assignment, kAXStaticTextRole as String)
         builder.setAttribute(assignment, kAXValueAttribute as String, "CC 98 (127)")
         builder.setFrame(assignment, x: 500, y: 220, width: 180, height: 18)
+        let column = builder.element(8)
         if outline {
             let list = builder.element(6)
             let group = builder.element(7)
-            let column = builder.element(8)
             let row = builder.element(9)
             let nameCell = builder.element(10)
             let valueCell = builder.element(11)
@@ -72,9 +73,9 @@ import Testing
 
         let runtime = builder.makeAXRuntime(
             attributeValueResultHandler: { element, attribute in
-                guard failSearchSubrole,
-                      CFEqual(element, search),
-                      attribute == (kAXSubroleAttribute as String) else { return nil }
+                guard attribute == (kAXSubroleAttribute as String),
+                      (failSearchSubrole && CFEqual(element, search)) ||
+                      (failHeaderSubrole && CFEqual(element, column)) else { return nil }
                 return .failure(.init(raw: AXError.cannotComplete.rawValue))
             },
             childrenResultHandler: { element in
@@ -116,6 +117,20 @@ import Testing
         #expect(CFEqual(command, fixture.command))
         #expect(CFEqual(assignment, fixture.assignment))
         #expect(observation == .matchingLabelUnverifiedSource(.init(cc: 98, value: 127)))
+        #expect(fixture.builder.setCalls.isEmpty)
+        #expect(fixture.builder.actionCalls.isEmpty)
+    }
+
+    @Test func unreadableOutlineHeaderSubroleRefusesEvenWithMatchingTitleAndGeometry() throws {
+        let fixture = fixture(outline: true, failHeaderSubrole: true)
+        let entry = try #require(MIDIKeyCommandBindingCatalog.entries.first)
+        let outcome = MIDIKeyCommandAXSurface.read(
+            in: fixture.window,
+            entry: entry,
+            labels: fixture.labels,
+            runtime: fixture.runtime
+        )
+        #expect(outcome.isUnreadableSurface)
         #expect(fixture.builder.setCalls.isEmpty)
         #expect(fixture.builder.actionCalls.isEmpty)
     }
