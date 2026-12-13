@@ -189,8 +189,7 @@ run(engine, root, plan)
 case("a failed LFS upload stops before the push (a pointer without its object is a broken checkout)",
      "push" not in logged(log), logged(log))
 
-m = mutated("        if code not in ok:\n            raise Refusal(name, f\"`{name}` exited {code}\")\n",
-            "        pass\n", "mut_no_stop")
+m = mutated("        if code not in ok:\n", "        if False:\n", "mut_no_stop")
 root, log, plan = fixture(fail_at="checks")
 result, _f, _l, _last = run(m, root, plan)
 case("MUTANT: ignoring a step's exit status commits after a failed check",
@@ -753,6 +752,33 @@ rc, out = wrapper(["ko-KR", "--no-push"],
                    "LPM_LIVE_LOCK": str(Path(tempfile.mkdtemp()) / "lock")})
 case("the script's last line is the PASS line and it exits 0", rc == 0 and out[-1].startswith("RESULT: PASS {")
      and json.loads(out[-1].split(" ", 2)[2])["pushed"] is False, (rc, out[-2:]))
+
+# The final line is the unattended caller's only diagnostic. Never pass through arbitrary probe output.
+probe = "REFUSED: census failed (2) -- is Logic Pro running? "
+children = "Cannot read the accessibility children"
+for step, code, message, expected in (
+        ("census", 2, probe + children, children),
+        ("census", 2, probe + "Cannot establish the menu inventory", "Cannot establish the menu inventory"),
+        ("census", 2, probe + children + " PrivateProject", None),
+        ("census", 2, probe + children + "\nPrivateProject", None),
+        ("census", 2, "REFUSED: PrivateProject", None),
+        ("census", 1, probe + children, None),
+        ("switch", 2, probe + children, None)):
+    root, log, plan = fixture()
+    plan["navigate"] = f"echo navigate >> {log}"
+    plan[step] += f" && echo '{message}' >&2 && exit {code}"
+    path = log.parent / "plan.json"
+    path.write_text(json.dumps(plan), encoding="utf-8")
+    rc, out = wrapper(["ko-KR", "--navigate", "--no-push"],
+                      {"LPM_CAMPAIGN_PLAN": str(path), "LPM_CAMPAIGN_REPO": str(root),
+                       "LPM_LIVE_LOCK": str(log.parent / "lock")})
+    facts = json.loads(out[-1].split(" ", 2)[2])
+    reason = f"`{step}` exited {code}" + (f" ({expected})" if expected else "")
+    case(f"the final {step} refusal ({code}) includes only a known probe reason for {message!r}",
+         rc == 1 and out[-1].startswith("RESULT: FAIL {") and facts.get("failed_step") == step
+         and facts.get("reason") == reason and "PrivateProject" not in out[-1]
+         and logged(log) == list(STEPS[:STEPS.index(step) + 1]) and facts.get("pushed") is False, out[-1])
+
 rc, out = wrapper(["ko-KR"], {"LPM_CAMPAIGN_PLAN": str(root / "does-not-exist.json"), "LPM_CAMPAIGN_REPO": str(root)})
 case("an engine that crashes still ends on a FAIL line", rc == 1 and out[-1].startswith("RESULT: FAIL {")
      and json.loads(out[-1].split(" ", 2)[2])["result"] == "FAIL", (rc, out[-3:]))
