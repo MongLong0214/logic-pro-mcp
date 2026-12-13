@@ -184,7 +184,8 @@ struct Issue965RenameByteProofTests {
         let result = f.rename(["index": "0", "name": name])
         let body = try #require(sharedJSONObject(result.message))
         #expect(body["error"] as? String == "invalid_params")
-        #expect(body["write_attempted"] as? Bool == false)
+        let attempted = try #require(body["write_attempted"] as? Bool)
+        #expect(!attempted)
         #expect(f.events.isEmpty)
         f.expectNoFallbackInput()
     }
