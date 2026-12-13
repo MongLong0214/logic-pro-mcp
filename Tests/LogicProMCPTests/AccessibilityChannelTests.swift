@@ -5661,16 +5661,20 @@ func testMixerVolumeCrossesToTheNearestDetent(
                         nudges: nudges, reversing: reversing)
 }
 
-@Test(arguments: ["dropped", "moving", "delayed", "contradicted", "returned"])
-func testIssue1606FirstNudgeMustSettleBeforeSkippingCoarseMovement(_ sample: String) async throws {
-    let values: [Double?]
-    switch sample {
-    case "dropped": values = [102, nil, nil, nil, nil]
-    case "moving": values = (103...115).map { Double($0) } + [102]
-    case "delayed": values = Array(repeating: 112, count: 14) + [102]
-    case "returned": values = [111, 112, 112, 102, 102]
-    default: values = [102, 102]
-    }
+// The first decrement is ignored. A transient 102 can persist across the
+// first fine write or even outlast the entire initial polling interval.
+private let ignoredVolumeNudgeReadings: [[Double?]] = {
+    var moving: [Double?] = (103...115).map { Double($0) }
+    moving.append(102)
+    var delayed: [Double?] = Array(repeating: 112, count: 14)
+    delayed.append(102)
+    var readings: [[Double?]] = [[102, nil, nil, nil, nil], moving, delayed, [111, 112, 112, 102, 102]]
+    for count in [2, 4, 5, 12, 21] { readings.append(Array(repeating: 102, count: count)) }
+    return readings
+}()
+
+@Test(arguments: ignoredVolumeNudgeReadings)
+func testIssue1606FirstNudgeMustSettleBeforeSkippingCoarseMovement(_ values: [Double?]) async throws {
     let builder = FakeAXRuntimeBuilder()
     let app = builder.element(1_606_510)
     let window = builder.element(1_606_511)
@@ -5693,7 +5697,9 @@ func testIssue1606FirstNudgeMustSettleBeforeSkippingCoarseMovement(_ sample: Str
 }
 
 @Test(arguments: [111.0, 85.0], [
-    "stale", "stalePair", "replayed", "replayedResponsive", "missing", "dropout", "lagging",
+    "stale", "stalePair", "replayed", "replayedResponsive", "missing", "lagging",
+    "lateReplay", "lateReplayResponsive", "dropout", "dropoutResponsive",
+    "lateDropout", "lateDropoutResponsive", "alternating", "alternatingResponsive",
 ])
 func testIssue1606StaleSampleCannotChooseTheFartherDetent(_ start: Double, _ sample: String) async throws {
     let builder = FakeAXRuntimeBuilder()
@@ -5711,11 +5717,17 @@ func testIssue1606StaleSampleCannotChooseTheFartherDetent(_ start: Double, _ sam
     switch sample {
     case "stalePair":
         values = [nearer, nearer, start, start]
+    case "lateReplay", "lateReplayResponsive":
+        values = Array(repeating: nearer, count: 4) + Array(repeating: start, count: 4)
     case "replayed", "replayedResponsive":
         // A run of the original value can outlast the usual settle pair.
         values = [nearer, nearer] + Array(repeating: start, count: 12)
-    case "dropout":
+    case "dropout", "dropoutResponsive":
         values = [nearer, nearer, nil, nil, nil, nil]
+    case "lateDropout", "lateDropoutResponsive":
+        values = Array(repeating: nearer, count: 8) + [nil, nil, nil, nil]
+    case "alternating", "alternatingResponsive":
+        values = [nearer, nearer] + Array(repeating: [nearer, start], count: 11).flatMap { $0 }
     case "lagging":
         // The display lags one fine movement behind the physical control.
         let second = nearer + direction, third = second + direction
@@ -5724,7 +5736,7 @@ func testIssue1606StaleSampleCannotChooseTheFartherDetent(_ start: Double, _ sam
         values = [nearer, nearer, sample == "missing" ? nil : start]
     }
     let samples = FirstNudgeReadback(values, firstNudgeMoves: true)
-    let responsive = sample == "lagging" || sample == "replayedResponsive"
+    let responsive = sample == "lagging" || sample.hasSuffix("Responsive")
     let runtime = nudgeResponsiveLogicRuntime(builder, app: app,
         valueWrites: responsive ? .oneRawTowardWritten : .ignored, transient: samples)
     let channel = makeAXBackedAccessibilityChannel(builder: builder, app: app, logicRuntime: runtime)

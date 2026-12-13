@@ -677,7 +677,7 @@ extension AccessibilityChannel {
         var lastFineWriteFrom: Double?
         var fineWriteReadMovingAway = false
         let maxFineSteps = detentRawStep
-        func moveTowardTarget(from cur: Double) -> Double? {
+        func moveTowardTarget(from cur: Double, previousDetent: Double? = nil) -> Double? {
             guard rawUnitRange, fineSteps < maxFineSteps else { return nil }
             guard controlIsCurrent() else { return nil }
             guard AXHelpers.setAttribute(
@@ -685,12 +685,30 @@ extension AccessibilityChannel {
             ) else { return nil }
             fineSteps += 1
             lastFineWriteFrom = cur
-            var next = MixerSettle.read(after: cur, sleep: sampleWait, read: readSlider)
-            if next == cur {
-                usleep(150_000)
-                next = readSlider()
+            // Until the first absolute write settles, both pre-write positions
+            // count as unchanged. A replay of either must keep polling.
+            func readProgress() -> Double? {
+                MixerSettle.read(after: cur, sleep: sampleWait) {
+                    guard let value = readSlider() else { return nil }
+                    return value == previousDetent ? cur : value
+                }
             }
-            guard let next else { return nil }
+            var next = readProgress()
+            if next == cur || (next == nil && previousDetent != nil) {
+                // A missing read already spent the readSlider backoff. After
+                // either delay, settle the disputed step without reissuing it.
+                if next == cur { usleep(150_000) }
+                next = previousDetent == nil ? readSlider() : readProgress()
+            }
+            guard let next, next != previousDetent else { return nil }
+            if let previousDetent, next == previousDetent + (previousDetent < targetRaw ? 1 : -1) {
+                // A unit step from the old position means the coarse action
+                // did not land. Confirm the new position before another nudge.
+                sampleWait(2_000)
+                guard readSlider() == next else { return nil }
+                lastFineWriteFrom = previousDetent
+                return next
+            }
             guard abs(next - targetRaw) < abs(cur - targetRaw) else {
                 fineWriteReadMovingAway = abs(next - targetRaw) > abs(cur - targetRaw)
                 return nil
@@ -732,18 +750,14 @@ extension AccessibilityChannel {
             let following = min(range.max, max(range.min, next + delta))
             if headerVolume, next == cur + delta, abs(next - targetRaw) >= 0.5,
                abs(next - targetRaw) < abs(following - targetRaw) {
-                // The old position can replay after genuine movement. An
-                // absolute write aims at the target from either position.
-                // Seeing either position again proves no new progress.
-                guard MixerSettle.read(after: nil, sleep: sampleWait, read: readSlider) == cur,
-                      readSlider() == cur else { break }
-                finishWithFineSteps = false
-                let unit = goingUp ? 1.0 : -1.0
-                guard let moved = moveTowardTarget(from: cur),
-                      moved == cur + unit || moved == next + unit,
-                      readSlider() == moved else { break }
-                finishWithFineSteps = true
-                guard abs(moved - targetRaw) >= Double(detentRawStep) else { break }
+                // An absolute write aims at the target from either position.
+                // Only a confirmed step from the farther one needs a nudge.
+                guard next.rounded() != targetRaw.rounded() else { break }
+                guard let moved = moveTowardTarget(from: next, previousDetent: cur) else {
+                    finishWithFineSteps = false
+                    break
+                }
+                guard moved == cur + (goingUp ? 1 : -1) else { break }
                 next = moved
             }
             if next == cur { stagnant += 1; if stagnant >= 2 { break } } else { stagnant = 0 }
