@@ -89,8 +89,16 @@ private final class PluginBindingReadCounter: @unchecked Sendable {
     }
 }
 
-@Test(arguments: ["name", "children"])
-func pluginTrackBindingWaitRecoversOnlyTheSameElementsAfterTransientReads(_ stage: String) async throws {
+/// `worstCaseLoad` runs the wait as if its wall-clock timeout had already
+/// passed, so only `SettleBudget.defaultMinSamples` keeps it observing.
+@Test(arguments: ["name", "children"], [false, true])
+func pluginTrackBindingWaitRecoversOnlyTheSameElementsAfterTransientReads(_ stage: String, worstCaseLoad: Bool) async throws {
+    try await SettleBudget.$assumeTimeoutElapsed.withValue(worstCaseLoad) {
+        try await pluginTrackBindingRecovers(stage)
+    }
+}
+
+private func pluginTrackBindingRecovers(_ stage: String) async throws {
     let f = PluginBindingFixture()
     let binding = try #require(f.resolve())
     let counter = PluginBindingReadCounter()
