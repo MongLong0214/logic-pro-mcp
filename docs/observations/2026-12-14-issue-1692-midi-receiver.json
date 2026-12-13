@@ -1,0 +1,71 @@
+{
+  "schema": 3,
+  "id": "2026-12-14-issue-1692-midi-receiver",
+  "date": "2026-12-14",
+  "subject": "Chord, note duration and pitch-bend bytes at a CoreMIDI receiver",
+  "question": "Which MIDI messages reach an input port subscribed to the server source, and how long do the notes last on the wire?",
+  "verdict": "partial",
+  "issues": [
+    1692
+  ],
+  "surface": "system.midi",
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "ko-KR",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "reverify": {
+    "kind": "harness",
+    "command": "python3 Scripts/observations/midi_receiver.py <server> <compiled-receiver> <absolute-disposable-project> <locale>",
+    "expected": "Ordered note and bend bytes, nonzero durations within tolerance, silent refusals and early note-offs for all cancelled chord notes."
+  },
+  "depends": [
+    "Sources/LogicProMCP/Channels/CoreMIDIChannel.swift",
+    "Sources/LogicProMCP/MIDI/MIDIEngine.swift",
+    "Sources/LogicProMCP/Dispatchers/MIDIDispatcher.swift"
+  ],
+  "evidence": [
+    "evidence/2026-12-14-issue-1692-midi-receiver.json"
+  ],
+  "evidence_sha256": "7a484fb72a1ef315b891ae1ae4ee265ae3232689fa030cfb2e2c8e28184ba0d4",
+  "method": "Compile Scripts/observations/midi_receiver.swift with swiftc. Under the live lock, open one disposable QualFixtureR11 copy named Receiver-<locale>.logicx. Check the project path, focus, Tracks window title and Edit menu. Start the server, request list_ports and connect an input port to the unique LogicProMCP-MIDI-Internal source. Compare complete messages per request. Convert MIDIPacket timestamps using the recorded Mach timebase. When either timestamp is zero, use both receiver callback times. Allow 100 ms either side of each requested nonzero duration. For each refused bend drain the receiver after 200 ms. Cancel a held chord by request ID once its note-ons arrive, then require matching releases in less than half the requested hold.",
+  "observations": [
+    {
+      "what": "Earlier 2000 ms trial",
+      "result": "ValueError: note duration outside tolerance: 2131.623958333333 ms"
+    },
+    {
+      "what": "Chord and single note",
+      "result": "1 and 128 notes per chord, zero-duration note, exact on/off order"
+    },
+    {
+      "what": "500 ms note",
+      "result": "531.051 ms between on and off"
+    },
+    {
+      "what": "2000 ms note",
+      "result": "2085.592 ms between on and off"
+    },
+    {
+      "what": "MIDI pitch-bend message 0xE0",
+      "result": "6 endpoint and center sends matched, 3 invalid requests refused with no packets"
+    },
+    {
+      "what": "Cancelled chord",
+      "result": "3 note-ons and 3 matching note-offs within 19.825 ms"
+    }
+  ],
+  "conclusion": "The server emitted the expected note and bend bytes, released held notes early on cancellation and produced no observed packets for rejected pitch bends.",
+  "limits": [
+    "The earlier 2000 ms trial stopped at 2131.624 ms. Only its diagnostic survived. The complete capture passed the same tolerance. These observations do not establish a timing guarantee.",
+    "The locale identifies the running Logic interface only. MIDI bytes are locale-independent. Logic recording and sound remain unmeasured.",
+    "A zero-duration note checks message order only. Callback timing includes scheduling latency. Silence is bounded by the capture interval.",
+    "The server was built from 652f1c3e6. Its MIDI dispatcher, channel and engine matched the base of this observation."
+  ],
+  "supersedes": null,
+  "canon_not_applicable": {
+    "reason": "The measurement concerns MIDI messages. The locale probes use the existing label catalog."
+  }
+}
