@@ -43,6 +43,20 @@ import Testing
     }
 }
 
+@Test func testIssue1430ShortenedSlotNamesIdentifyOnlyTheMeasuredEffect() throws {
+    for (displayName, slot, pluginID) in [
+        ("Space Designer", "Space D", "logic.stock.effect.space_designer"),
+        ("Stereo Delay", "St-Delay", "logic.stock.effect.stereo_delay"),
+    ] {
+        let spec = try #require(AccessibilityChannel.pluginInsertSpec(named: displayName))
+        #expect(spec.matches(displayName))
+        #expect(spec.matches(slot))
+        #expect(!spec.matches(slot + " II"))
+        #expect(VerifiedPluginCatalog.pluginID(forObservedName: slot) == pluginID)
+        #expect(VerifiedPluginCatalog.pluginID(forObservedName: slot + " II") == nil)
+    }
+}
+
 @Test func testIssue1430TapeDelayAndOverdriveControlsRowsAreReadOnlyReads() {
     // Rows measured with get_host_parameter_manifest, ko-KR.
     let expected: [String: [(String, String, ControlsViewParameterReader.Kind)]] = [
