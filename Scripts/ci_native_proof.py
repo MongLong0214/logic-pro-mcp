@@ -39,15 +39,26 @@ def unassigned(job):
 
 
 def protected_shards(workflow):
-    """Recognize the explicit matrix in the protected consumer. Refuse an unfamiliar layout."""
+    """Only a complete integration can supply a prior native result."""
     parts = workflow.split("\n  test-shards:\n")
     require(len(parts) == 2, "no unique test-shards job")
     job = re.split(r"(?m)^  [a-z][a-z0-9-]*:", parts[1], maxsplit=1)[0]
-    matches = re.findall(r"(?m)^        shard: (\[[0-9, ]+\]) *$", job)
-    require(len(matches) == 1 and job.count("      matrix:") == 1
+    matrices = re.findall(r"(?m)^        shard: (.*)$", job)
+    require(len(matrices) == 1 and job.count("      matrix:") == 1
             and "        include:" not in job and "        exclude:" not in job,
             "expected one explicit test matrix")
-    shards = json.loads(matches[0])
+    matrix = matrices[0].strip()
+    if matrix == "${{ fromJSON(needs.change-scope.outputs.shards) }}":
+        # Read the protected build declaration, never a size from the previous
+        # run. The smoke job is insufficient even on a single-member batch.
+        scopes = re.findall(r"(?ms)^  change-scope:\n(.*?)(?=^  [a-z][a-z0-9-]*:|\Z)", workflow)
+        require(len(scopes) == 1 and "      shards: ${{ steps.scope.outputs.shards }}\n" in scopes[0],
+                "unrecognized matrix producer")
+        pairs = re.findall(r"(?m)^            gate=(.+)\n            shards='(.+)'$", scopes[0])
+        require(pairs == [("source-smoke", "[0]"), ("build", "[0,1]")], "unexpected integration matrix")
+        matrix = pairs[1][1]
+    require(re.fullmatch(r"\[[0-9, ]+\]", matrix), "expected a literal test matrix")
+    shards = json.loads(matrix)
     require(shards in ([0, 1], [0, 1, 2, 3]), "unrecognized protected test matrix")
     return {f"test-shards ({n})" for n in shards}
 
