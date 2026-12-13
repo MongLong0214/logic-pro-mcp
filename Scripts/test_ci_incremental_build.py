@@ -28,9 +28,8 @@ def job_body(workflow, name):
 
 
 def command_of(workflow):
-    found = re.findall(r"^      TEST_BUILD_COMMAND: (.+)$", workflow, re.M)
-    assert len(found) == 1, found
-    return found[0]
+    command, = re.findall(r"^      TEST_BUILD_COMMAND: (.+)$", workflow, re.M)
+    return command
 
 
 class Tree:
@@ -261,8 +260,13 @@ class WorkflowWiring(unittest.TestCase):
         self.test_build = job_body(self.ci, "test-build")
 
     def test_the_seed_builds_the_same_command_as_test_build(self):
-        self.assertEqual(command_of(self.ci), command_of(self.seed))
-        self.assertIn("--build-tests --enable-code-coverage", command_of(self.ci))
+        # Check the whole invocation so conflicting debug flags cannot slip past a substring check.
+        command = command_of(self.test_build)
+        self.assertEqual(command, command_of(job_body(self.seed, "seed")))
+        self.assertEqual(command.split(), [
+            "swift", "build", "--build-tests", "--enable-code-coverage", "-Xswiftc", "-suppress-warnings",
+            "--disable-index-store", "-Xswiftc", "-gline-tables-only",
+        ])
         for text in (self.test_build, self.seed):
             self.assertIn("bash Scripts/ci-incremental-build.sh build $TEST_BUILD_COMMAND", text)
             self.assertIn("bash Scripts/ci-incremental-build.sh key $TEST_BUILD_COMMAND", text)
