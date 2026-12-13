@@ -66,7 +66,7 @@ DECLARED = {"app": "Logic Pro", "version": "98.7", "build": "65432"}
 def census_doc(version="98.7", build="65432", locale="ko-KR", menu_bar=None, rows=None):
     host = {"app": "Logic Pro", "version": version, "build": build, "locale": locale, "process": "vnode-v1:" + "a" * 64,
             "os": "macOS 26.3 (25D125)"}
-    return {"host": host, "menu_bar": menu_bar or ["Apple", "Logic Pro", "파일", "편집"],
+    return {"host": host, "menu_bar": menu_bar or ["Apple", "Logic Pro", "파일", "편집", "트랙", "윈도우", "도움말", "보기"],
             "census": rows if rows is not None else [
                 {"surface": "arrange.menus", "path": "AXMenuBar/AXMenuBarItem[편집]", "role": "AXMenuBarItem",
                  "title": "편집", "description": None, "help": None, "value": None, "identifier": None}]}
@@ -174,6 +174,484 @@ def refusal_problems(module):
     return problems
 
 
+def observed_menu():
+    source = census_doc()
+    titles = source["menu_bar"]
+    source["kind"] = "navigation-free"
+    source["census"] = [dict(surface="arrange.menus", role="AXMenuBarItem", title=title,
+                              path=f"AXMenuBar/AXMenuBarItem[{title}]") for title in titles]
+    source["census"].insert(0, dict(surface="arrange.menus", role="AXMenuItem", identifier="open:",
+                                    path="AXMenuBar/AXMenuBarItem[파일]/AXMenu/AXMenuItem[Open]", title="Open"))
+    source["census"].append(dict(surface="arrange.window", role="AXWindow", path="AXWindow", identifier="project"))
+    return source
+
+
+def observed_step(name, surface):
+    return dict(id=name, surface=surface, open=[{"identifier": "open:"}],
+                identity=dict(role="AXWindow", subrole="AXDialog", identifier="fixture",
+                              control=dict(role="AXButton", identifier="field")))
+
+
+def panel_rows(step, title):
+    base = dict(step=step["id"], surface=step["surface"])
+    return [dict(base, role="AXWindow", subrole="AXDialog", title="Panel", identifier="fixture", path="AXWindow[Panel]"),
+            dict(base, role="AXButton", identifier="field", title=title, path="AXWindow[Panel]/AXButton")]
+
+
+def file_observed(root, canon, when, source, panels, *, file_menu=True):
+    """Exercise the real receipts and record writer with a small, local step plan."""
+    import io
+    evidence = records_mod._EVIDENCE
+    path = root / "input.json"
+    day = when.split("T")[0]
+    plan = {"steps": [step for step, _ in panels]}
+
+    def plan_or_file(name, *args, **kwargs):
+        if Path(name) == OBS_TOOLS / "nav-plan.json":
+            return io.StringIO(json.dumps(plan))
+        return open(name, *args, **kwargs)
+
+    def file_doc(doc):
+        path.write_text(json.dumps(doc), encoding="utf-8")
+        case("verified comparison input is filed", records_mod.main(path, root, True, day, canon) == 0)
+
+    with patch.object(evidence, "_capture_time", return_value=when), \
+            patch.object(records_mod, "open", plan_or_file, create=True):
+        evidence.retain_live_menu(root, source)
+        if file_menu:
+            file_doc(source)
+        rows, reports = [], []
+        for step, panel in panels:
+            target, error = evidence.open_spec(step, source, {})
+            case("the synthetic opener has exactly one measured target", target is not None, error)
+            rows.extend(panel)
+            reports.append(dict(id=step["id"], surface=step["surface"], plan=step, target=target,
+                                status="OPENED", rows=len(panel), restored=True, project_untouched=True,
+                                appeared=[dict(role="AXWindow", subrole="AXDialog", title="Panel")],
+                                closed_by=["AXCancelButton(AXWindow)"]))
+        doc = dict(host=source["host"], kind="navigation", menu_bar=[], steps=reports, census=rows)
+        evidence.retain_live_navigation(root, doc, source, {})
+        file_doc(doc)
+    return doc
+
+
+def same_day_readings():
+    """The same path used to serve different bytes to a still-cited surface."""
+    class KnownCanon(UnconfirmedCanon):
+        @staticmethod
+        def presence(_source, _locale, _text):
+            return KnownCanon.SHIPS
+
+    root = repo_with_swift()
+    obs = root / "docs/observations"
+    from unittest.mock import patch
+    day = "2026-11-17"
+    ev = load(HERE / "census_evidence.py", "multiple_readings")
+    pack = load(OBS_TOOLS / "census_pack.py", "pack_multiple_readings")
+    fixture = root / "input.json"
+    labels_path = root / "docs/locale/ui-labels.json"
+    labels_path.parent.mkdir(exist_ok=True)
+    first = dict(role="AXMenuItem", path="AXMenuBar/AXMenuBarItem[File]/AXMenu/AXMenuItem[first]", title="first", surface="arrange.menus")
+    second = dict(role="AXButton", path="AXWindow/AXButton[second]", title="second",
+                  help="Track header", surface="arrange.window")
+
+    window = dict(surface="arrange.window", role="AXWindow", path="AXWindow", identifier="project")
+    serial = iter(range(60))
+    def file(rows, *, link=None):
+        reading = dict(census_doc(rows=rows + [window]), kind="navigation-free")
+        measured = day + f"T10:00:{next(serial):02d}+00:00"
+        with patch.object(ev, "_capture_time", return_value=measured):
+            ev.retain_live_menu(root, reading)
+        fixture.write_text(json.dumps(reading), encoding="utf-8")
+        with patch.object(os, "link", link or os.link):
+            rc = records_mod.main(fixture, root, True, day, KnownCanon)
+        case("interrupted writer refuses" if link else "same-day capture accepted", rc == (1 if link else 0), rc)
+        return reading
+
+    original = file([first, second])
+    previous = {p: p.read_bytes() for p in obs.glob("*-census.json")}
+    cited = next(p for p in previous if "arrange-track_headers" in p.name)
+    bound = obs / json.loads(previous[cited])["evidence"][0]
+    raw = bound.read_bytes()
+    labels_path.write_text(json.dumps({"labels": {"a": {"coverage": {"ko-KR": "measured"},
+                                                        "coverage_records": {"ko-KR": cited.stem},
+                                                        "coverage_record_sha256": {"ko-KR":
+                                                            labels.record_facts(cited.stem, str(obs))["sha256"]}}}}),
+                           encoding="utf-8")
+    # Interrupt each link. Neither a later raw file nor a partial record set may become the latest.
+    real_link = os.link
+    for at in (2, 3):
+        linked = []
+        def interrupted(src, dst):
+            linked.append(dst)
+            if len(linked) == at:
+                raise OSError("interrupted")
+            real_link(src, dst)
+        file([dict(first, title="new reading"), second], link=interrupted)
+        case("a failed filing leaves the older complete capture selectable",
+             len(linked) == at and list((obs / "evidence").glob("*.census.jsonl")) == [bound]
+             and set(obs.glob("*-census.json")) == set(previous), linked)
+
+    newest = lambda: ev.latest_menu(root, "ko-KR", DECLARED, records_mod.complete_capture)
+    case("navigation can read a complete filing", newest()["census"] == [first, second, window])
+
+    # Keep the filed records and their evidence identical. Only the requested build advances.
+    def menu_strings(release):
+        return records_mod.saved_strings(root, "ko-KR", release, "navigation-free", selected={"arrange.menus"})
+
+    case("the matching build can replay the menu strings", menu_strings(DECLARED) == {"arrange.menus": {"first"}})
+    upgraded = dict(DECLARED, build="65433")
+    try:
+        menu_strings(upgraded)
+        refused = False
+    except ValueError as exc:
+        refused = "different release" in str(exc)
+    case("saved strings refuse a consistent capture from the previous build", refused)
+    case("navigation excludes a consistent capture from the previous build",
+         ev.latest_menu(root, "ko-KR", upgraded, records_mod.complete_capture) is None)
+
+    orphan = bound.with_name(bound.name.replace(day, f"{day}.000001"))
+    orphan.write_bytes(raw)
+    ledger = labels_path.read_bytes()
+    try:
+        pack.prune(root, repoint=True)
+        refused = False
+    except ValueError:
+        refused = True
+    case("an interrupted prior writer cannot authorize pruning or release a cited cell",
+         refused and bound.exists() and cited.exists() and labels_path.read_bytes() == ledger)
+    try:
+        newest()
+        refused = False
+    except ValueError:
+        refused = True
+    case("navigation refuses raw evidence missing its records", refused)
+    orphan.unlink()
+
+    # Stop the writer without unwinding its stack after it links a record.
+    import subprocess
+    child = """
+import os, sys
+sys.path.insert(0,sys.argv[1])
+import locale_campaign_records as r
+class Known:
+    SHIPS, ABSENT, UNCONFIRMED = 'ships', 'absent', 'unconfirmed'
+    load_manifest = staticmethod(lambda: {'sources': {'strings': {'locales': ['ko']}}})
+    presence = staticmethod(lambda *a: 'ships')
+link = os.link
+def stopped(src, dst):
+    link(src, dst)
+    os._exit(69)
+os.link = stopped
+r.main(sys.argv[2], sys.argv[3], True, sys.argv[4], Known)
+"""
+    stopped = subprocess.run([sys.executable, "-B", "-c", child, OBS_TOOLS, fixture, root, day])
+    case("a hard stop left just the first new record linked",
+         stopped.returncode == 69 and len(list(obs.glob("*-census.json"))) == len(previous) + 1)
+    try:
+        file([dict(first, title="new reading")])
+    except FileExistsError:
+        case("a killed writer must not block a changed retry", False)
+        return
+    case("retry removes only the interrupted writer's record",
+         len(list(obs.glob("*-census.json"))) == len(previous) + 1 and newest()["census"] == [dict(first, title="new reading"), window])
+    case("a partial rerun leaves the previous raw capture and records intact",
+         bound.read_bytes() == raw and all(p.read_bytes() == b for p, b in previous.items()))
+    for p in obs.glob("*-census.json"):
+        record = json.loads(p.read_text())
+        rows = records_mod.generated_rows(record, obs)
+        strings = records_mod._strings(rows)
+        case("each retained record still resolves to its actual surface and strings",
+             record["observations"][1]["strings"] == sorted(strings), p)
+    deleted, kept = pack.prune(root)
+    case("pruning respects an earlier reading until its binding is released", kept and not deleted and bound.exists())
+    deleted, kept = pack.prune(root, repoint=True)
+    case("a menu-only capture cannot release a cited track header, even with --repoint",
+         kept and not deleted and bound.read_bytes() == raw and cited.is_file()
+         and labels_path.read_bytes() == ledger)
+
+    def redundant():
+        size = load(HERE / "check-observation-size.py", "size_after_capture")
+        with patch.object(size, "_attribute_problems", return_value=[]):
+            return [message for message in size.problems(str(root), base=None)[0] if message.startswith("R2 ")]
+
+    case("size guard accepts a predecessor needed by a missing surface", not redundant(), redundant())
+
+    # Race prune and selection precisely between the raw link and its readback.
+    blocked = []
+    def interleave(src, dst):
+        real_link(src, dst)
+        if str(dst).endswith(".census.jsonl"):
+            for action in (lambda: pack.prune(root, repoint=True), newest):
+                try:
+                    action()
+                except (ValueError, OSError):
+                    blocked.append(True)
+            regen = load(REGEN_PY, "regeneration_during_filing")
+            with patch.object(regen, "regenerate", side_effect=AssertionError("regenerated an uncommitted reading")):
+                case("regeneration and preview both reject a capture before successful filing readback",
+                     regen.run(["ko-KR", "--apply"], root) == regen.run(["ko-KR"], root) == 2)
+            raise OSError("readback unavailable")
+
+    file([dict(first, title="interleaved"), second], link=interleave)
+    case("no reader or pruner uses an unfinished capture",
+         len(blocked) == 2 and bound.is_file() and cited.is_file() and labels_path.read_bytes() == ledger)
+    file([dict(first, title="complete replacement"), second])
+    real_open = open
+    def unavailable(path, *args, **kwargs):
+        if Path(path) == cited:
+            raise OSError("cannot read owner")
+        return real_open(path, *args, **kwargs)
+    with patch("builtins.open", unavailable):
+        try:
+            pack.prune(root, repoint=True)
+            refused = False
+        except OSError:
+            refused = True
+    case("an unreadable owner stops retirement before any deletion",
+         refused and bound.is_file() and cited.is_file() and labels_path.read_bytes() == ledger)
+    case("size guard still refuses a verifiably superseded capture", redundant())
+    stale = json.loads(ledger)
+    stale["labels"]["a"]["coverage_record_sha256"]["ko-KR"] = "0" * 64
+    labels_path.write_text(json.dumps(stale))
+    try:
+        pack.prune(root, repoint=True)
+        refused = False
+    except ValueError:
+        refused = True
+    case("a damaged citation cannot be rebound even to identical rows", refused and cited.exists() and bound.exists())
+    labels_path.write_bytes(ledger)
+    deleted, kept = pack.prune(root, repoint=True)
+    entry = json.loads(labels_path.read_text())["labels"]["a"]
+    new_id = entry.get("coverage_records", {}).get("ko-KR")
+    case("an identical reading keeps its coverage, repointed to the verified replacement",
+         deleted and not kept and not bound.exists() and not cited.exists()
+         and entry["coverage"]["ko-KR"] == "measured" and new_id and new_id != cited.stem
+         and entry["coverage_record_sha256"]["ko-KR"] == labels.record_facts(new_id, str(obs))["sha256"])
+    file([dict(first, title="third reading"), second])
+    pack.prune(root, repoint=True)
+    latest = list((obs / "evidence").glob("*.census.jsonl"))
+    case("a third capture after pruning still sorts after the second",
+         len(latest) == 1 and ev.load(latest[0])["census"][0]["title"] == "third reading", latest)
+
+
+    fixture.write_text(json.dumps(original))
+    before = {p: p.read_bytes() for p in obs.rglob("*") if p.is_file()}
+    case("an older reading cannot become latest after its original owner was pruned",
+         records_mod.main(fixture, root, True, day, KnownCanon) != 0 and
+         before == {p: p.read_bytes() for p in obs.rglob("*") if p.is_file()})
+
+    save = observed_step("save_as", "project.lifecycle")
+    open_file = observed_step("import_midi_file", "project.lifecycle")
+
+    def walked(steps):
+        panels = [(step, panel_rows(step, title)) for step, title in steps]
+        file_observed(root, KnownCanon, day + f"T12:00:{next(serial):02d}+00:00", observed_menu(), panels,
+                      file_menu=False)
+
+    walked([(save, "Package"), (open_file, "Import")])
+    owner = next(obs.glob("*-project-lifecycle-navigated-census.json"))
+    panels = obs / json.loads(owner.read_bytes())["evidence"][0]
+    initial_sha = labels.record_facts(owner.stem, str(obs))["sha256"]
+    walked([(save, "Package")])
+    deleted, kept = pack.prune(root, repoint=True)
+    case("two openers sharing one surface cannot cover each other",
+         panels.exists() and owner.exists() and kept and not redundant(), (deleted, kept, redundant()))
+    ledger_doc = json.loads(labels_path.read_text())
+    ledger_doc["labels"]["b"] = {"provenance": {"Import": dict(
+        locale="ko-KR", record=owner.stem, observed="Import", role="AXButton",
+        record_sha256=initial_sha)}}
+    labels_path.write_text(json.dumps(ledger_doc))
+    walked([(save, "Package"), (open_file, "Import 1747")])
+    deleted, kept = pack.prune(root, repoint=True)
+    case("a changed quote still needs adjudication even when it contains the variant",
+         kept and owner.exists() and panels.exists() and json.loads(labels_path.read_text()) == ledger_doc
+         and not redundant(), (deleted, kept, redundant()))
+
+
+def compare_readings():
+    class KnownCanon(UnconfirmedCanon):
+        @staticmethod
+        def presence(_source, _locale, _text):
+            return KnownCanon.SHIPS
+    root = repo_with_swift()
+    obs = root / "docs/observations"
+    # The old JSON menu format omitted kind. Early JSONL navigations
+    # had no step column, even for a surface with a single opener.
+    legacy = repo_with_swift()
+    folder = legacy / "docs/observations"
+    # Historical captures predate live receipts. Recreate that storage
+    # format directly, without granting a replay permission to write it.
+    def archive(doc, day, kind, schema):
+        doc["host"].pop("process")
+        rows = doc["census"]
+        surface = rows[0]["surface"]
+        rid = records_mod.record_id(day, "ko-KR", surface, kind)
+        rel = f"evidence/{day}-ko-KR-{kind}.census.json" + ("l" if schema == 3 else "")
+        path = folder / (rid + ".json")
+        record = dict(id=rid, host=doc["host"], date=day, surface=surface, schema=schema, evidence=[rel],
+                      observations=records_mod.observations(surface, rows))
+        (folder / "evidence").mkdir(exist_ok=True)
+        (folder / rel).write_text(records_mod._EVIDENCE.dumps(doc) if schema == 3 else json.dumps(doc))
+        path.write_text(json.dumps(record))
+        return path
+
+    path = archive(census_doc(), "2026-09-05", "navigation-free", 2)
+    case("pinned legacy JSON keeps its menu values", records_mod.saved_strings(
+        legacy, "ko-KR", DECLARED, "navigation-free", record_id=path.stem) == {"arrange.menus": {"편집"}})
+    legacy_rows = [dict(role="AXWindow", surface="system.midi", title="Panel", path="AXWindow[Panel]")]
+    panel = archive(dict(census_doc(rows=legacy_rows), kind="navigation", menu_bar=[]),
+                    "2026-11-18", "navigation", 3)
+    setup = dict(id="control_surface_setup", surface="system.midi")
+    def read_panel(steps):
+        return records_mod.saved_strings(legacy, "ko-KR", DECLARED, "navigation", record_id=panel.stem, steps=steps)
+    case("a legacy single opener has one comparison target",
+         read_panel([setup]) == {("system.midi", "control_surface_setup"): {"Panel"}})
+    for steps in ([dict(setup, id="other")], [setup, dict(setup, id="other")]):
+        try:
+            read_panel(steps)
+        except ValueError:
+            continue
+        case("historical steps must remain unambiguous", False, steps)
+
+    label = load(CENSUS_PY, "compare_probe")
+    nav = load(OBS_TOOLS / "nav-census.py", "compare_nav")
+    nav.REPO, nav.FIXTURE = str(root), str(root)
+    label.REPO = str(root)
+    fixture_labels = census._labels()
+    fixture_labels.declared_logic = lambda _path: DECLARED
+    fixture_labels.load_json = lambda: {}
+    label._labels = lambda: fixture_labels
+    lookup = nav._load
+    nav._load = lambda name, path: (label if str(path).endswith("label-census.py") else label._labels()
+                                    if str(path).endswith("locale_labels.py") else lookup(name, path))
+    source = observed_menu()
+    window = dict(role="AXWindow", subrole="AXDialog", title="Panel")
+    action = observed_step("fixture", "system.midi")
+    plan = {"steps": [action]}
+    rows = panel_rows(action, "first")
+    import copy
+    file_observed(root, KnownCanon, "2026-11-17T10:00:00+00:00", copy.deepcopy(source), [(action, rows)])
+    replay = label._read_census(next((obs / "evidence").glob("*-navigation.census.jsonl")))
+    evidence = records_mod._EVIDENCE
+    case("navigation recheck resolves its own retained menu",
+         evidence.capture_context(root, replay)[0]["census"] == evidence.publishable(source)["census"])
+    damaged = dict(replay, census=[rows[0], dict(rows[1], title="substituted")])
+    try:
+        evidence.capture_context(root, damaged)
+        refused = False
+    except ValueError:
+        refused = True
+    case("a navigation replay with a substituted reading is refused", refused)
+    stored = {p: p.read_bytes() for p in obs.rglob("*") if p.is_file()}
+    args = types.SimpleNamespace(locale="ko-KR", compare=True, write=False, confirm=False, steps="", record=None)
+    nav.compile_probe = lambda _: "fake"
+    pressed = []
+    label.capture = lambda: fresh
+    def step(*_args, **_kwargs):
+        pressed.append(os.environ.get("LPM_CENSUS_PROCESS"))
+        return dict(opened=True, census=now, restored=True, project_untouched=True, appeared=[window],
+                    closed_by=["AXCancelButton(AXWindow)"])
+    nav.run_step = step
+    old = {k: os.environ.get(k) for k in ("LPM_CENSUS_PROCESS", "LPM_CENSUS_VERSION", "LPM_CENSUS_BUILD")}
+    try:
+        for fault, expected in (("none", 0), ("changed", 1), ("build", 2), ("version", 2)):
+            fresh, now = copy.deepcopy(source), copy.deepcopy(rows)
+            fresh["host"]["process"] = "vnode-v1:" + "b" * 64
+            if fault in ("build", "version"):
+                fresh["host"][fault] = "different"
+            if fault == "changed":
+                fresh["census"][0]["title"] = now[1]["title"] = "different"
+            pressed.clear()
+            status = nav._drive(args, plan)
+            case(f"navigation compares to the filed reading without another write ({fault})",
+                 status == expected and pressed == (["vnode-v1:" + "b" * 64] if expected != 2 else []), (status, pressed))
+            status = label.compare("ko-KR", DECLARED, label._labels(), dump=False)
+            case(f"menu and window comparison checks release and strings ({fault})", status == expected, status)
+        # Two recordings of the same surface on the same day. A successful
+        # comparison against the second one must not certify the first.
+        case("the first comparisons changed no files", stored == {
+            p: p.read_bytes() for p in obs.rglob("*") if p.is_file()})
+        fresh, now = copy.deepcopy(source), copy.deepcopy(rows)
+        fresh["host"]["process"] = "vnode-v1:" + "b" * 64
+        fresh["census"][0]["title"] = now[1]["title"] = "another reading"
+        file_observed(root, KnownCanon, "2026-11-17T11:00:00+00:00", copy.deepcopy(fresh), [(action, now)])
+        menus = sorted(obs.glob("*-arrange-menus*-census.json"))
+        panels = sorted(obs.glob("*-system-midi*-navigated-census.json"))
+        stored = {p: p.read_bytes() for p in obs.rglob("*") if p.is_file()}
+        for path in menus + panels:
+            command = json.loads(stored[path])["reverify"]["command"]
+            case("the command names the exact saved record", command.endswith(" --record " + path.stem), command)
+        pressed.clear()
+        case("a legacy navigation command cannot silently select a later capture",
+             nav._drive(args, plan) == 2 and not pressed)
+        case("a legacy menu command refuses an ambiguous recheck",
+             label.compare("ko-KR", DECLARED, label._labels(), dump=False) == 2)
+        for index, status in enumerate((1, 0)):
+            args.record = panels[index].stem
+            case("the selected panel record decides the result", nav._drive(args, plan) == status, args.record)
+            case("the selected menu record decides the result", label.compare(
+                "ko-KR", DECLARED, label._labels(), dump=False, record=menus[index].stem) == status)
+        for invalid in ("", "../" + menus[0].stem, "no-such-reading", panels[0].stem):
+            case("one menu command cannot borrow another kind of reading", label.compare(
+                "ko-KR", DECLARED, label._labels(), dump=False, record=invalid) == 2, invalid)
+        for path in (panels[0], menus[0]):
+            first = json.loads(stored[path])
+            first["host"]["build"] = "other"
+            path.write_text(json.dumps(first), encoding="utf-8")
+            pressed.clear()
+            if path in panels:
+                args.record = path.stem
+                status = nav._drive(args, plan)
+            else:
+                status = label.compare("ko-KR", DECLARED, label._labels(), dump=False, record=path.stem)
+            case("a later matching build cannot stand in for this record", status == 2 and not pressed)
+            path.write_bytes(stored[path])
+        args.record = panels[1].stem
+        plan["steps"].append(dict(plan["steps"][0], id="different", surface="system.other", open=[]))
+        pressed.clear()
+        case("no unrelated opener is needed to recheck a single panel",
+             nav._drive(args, plan) == 0 and len(pressed) == 1)
+        sibling = dict(plan["steps"][0], id="second-dialog")
+        shared = {"steps": [plan["steps"][0], sibling]}
+        pressed.clear()
+        case("a different action sharing a surface is not part of the selected reading",
+             nav._drive(args, shared) == 0 and len(pressed) == 1, pressed)
+        pressed.clear()
+        case("a removed opener cannot be replaced by a sibling",
+             nav._drive(args, {"steps": [sibling]}) == 2 and not pressed, pressed)
+
+        # Both dialogs have the same surface. Swapping their titles preserves the union.
+        other = [dict(row, step=sibling["id"]) for row in now]
+        other[1]["title"] = "other dialog"
+        file_observed(root, KnownCanon, "2026-11-18T10:00:00+00:00", copy.deepcopy(fresh),
+                      [(action, now), (sibling, other)], file_menu=False)
+        args.record = next(obs.glob("2026-11-18-*-system-midi-navigated-census.json")).stem
+        stored = {p: p.read_bytes() for p in obs.rglob("*") if p.is_file()}
+        changed = copy.deepcopy(shared)
+        changed["steps"][1]["open"] = []
+        pressed.clear()
+        case("a changed action is refused before any dialog opens",
+             nav._drive(args, changed) == 2 and not pressed, pressed)
+        original = now
+        for readings, expected in (([original, other], 0), ([other, original], 1)):
+            order = iter(readings)
+            def dialog(*a, **kw):
+                nonlocal now
+                now = next(order)
+                return step(*a, **kw)
+            nav.run_step = dialog
+            status = nav._drive(args, shared)
+            case("compare strings separately for each saved opener", status == expected, (status, expected))
+    finally:
+        for key, value in old.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+    case("neither comparison changes the filed census", stored == {p: p.read_bytes() for p in obs.rglob("*") if p.is_file()})
+
+
 class AbsentCanon(UnconfirmedCanon):
     """A canon that ships none of the strings, so every one is filed as absent."""
 
@@ -222,6 +700,8 @@ def published_leaks(module):
 
 
 def main():
+    same_day_readings()
+    compare_readings()
     # ---- a published census carries Logic, never this machine ------------------------------------
     leaks = published_leaks(records_mod)
     case("the account, a display, an Open Recent entry, an app in Finder, an open window and a home path "
@@ -346,6 +826,13 @@ def main():
              problems)
         case("and its evidence is the census it was filed from",
              rec["evidence"] and (repo / "docs/observations" / rec["evidence"][0]).exists(), rec["evidence"])
+    for version, build in (("98.6", "65432"), ("98.7", "65431")):
+        wrong = repo_with_swift()
+        old = census_doc(version=version, build=build)
+        rc = census.ingest("ko-KR", old, str(wrong), True, labels_mod=labels, records_mod=records_mod,
+                           require_current=True)
+        case(f"the campaign cannot re-file a different release ({version}, {build})",
+             rc == 2 and not list((wrong / "docs/observations").glob("*.json")), rc)
     for version, build in (("?", "65432"), ("98.7", "?"), ("", "65432"), (None, None)):
         empty = repo_with_swift()
         rc = census.ingest("ko-KR", census_doc(version=version, build=build), str(empty), True,
@@ -387,9 +874,15 @@ def main():
     case("a Spanish menu bar proves es-ES when the probe cannot name it", ok == "es-ES", why)
     refused, why = census.resolve_locale(unknown, "pt-BR", labels)
     case("and does not prove pt-BR, whose corpus shares only some titles", refused is None, why)
-    named = census_doc(locale="pt-BR", menu_bar=bar["es-ES"])
-    case("a Portuguese header cannot certify an observed Spanish menu",
-         census.resolve_locale(named, "pt-BR", labels)[0] is None)
+    claimed = census_doc(locale="pt-BR", menu_bar=bar["es-ES"])
+    case("replay cannot relabel a Spanish bar as Portuguese",
+         census.resolve_locale(claimed, "pt-BR", labels)[0] is None)
+    case("one title repeated three times is not three locale witnesses",
+         census.resolve_locale(census_doc(locale="es-ES", menu_bar=["Edición"] * 3), "es-ES", labels)[0] is None)
+    untouched = repo_with_swift()
+    rc = census.ingest("pt-BR", claimed, str(untouched), True, labels_mod=labels, records_mod=records_mod)
+    case("contradictory replay is refused before filing", rc == 2 and not list(
+        (untouched / "docs/observations").glob("*-census.json")), rc)
     weak, why = census.resolve_locale(census_doc(locale="unknown", menu_bar=["Edit"]), "en-US", labels)
     case("a bar that matches too few titles proves nothing", weak is None, why)
     wrong, why = census.resolve_locale(census_doc(locale="ja-JP"), "ko-KR", labels)

@@ -140,12 +140,17 @@ Track objects do **not** carry a sample rate. Sample rate is a project/transport
 | `stop` | none | text / contract envelope | CGEvent -> Accessibility -> MCU -> CoreMIDI -> AppleScript |
 | `pause`, `rewind`, `fast_forward` | none | text / contract envelope | CGEvent alone. `rewind` and `fast_forward` move the playhead one bar and stop (Apple's Rewind and Forward keys); the MCU buttons and MMC wind on after the reply, so they are not routed (#1092) |
 | `rewind_continuous`, `fast_forward_continuous` | none | text / contract envelope | MCU Rewind / Forward buttons (MMC winding was measured to do nothing). Logic keeps winding after the reply until `stop`, which presses MCU Stop and verifies the playhead holds still (#1692). Send-only State B |
-| `toggle_cycle` | — | text | Accessibility → MIDIKeyCommands → CGEvent → MCU |
+| `toggle_cycle` | — | text | Accessibility → MIDIKeyCommands → MCU → CGEvent |
 | `toggle_count_in` | — | text / contract envelope | routed transport fallback chain |
 | `toggle_autopunch` | — | State A/B/C contract envelope | Accessibility |
 | `set_cycle_range` | `{ start, end }` | fails closed: current Logic builds expose no verifiable numeric cycle-locator automation path, so it returns State C (`not_implemented` / `readback_unavailable`) rather than claim an unverified success | Accessibility (attempted) |
 | `set_tempo` | `{ tempo: number }` (5–999, matches Logic's actual accepted range) | text | Accessibility |
 | `goto_position` | `{ bar: number }` or `{ position: string }` | text / contract envelope | Accessibility -> MIDIKeyCommands -> MMC |
+
+For `toggle_cycle`, the MCU fallback sends the Cycle button without activating Logic.
+It reports a verified toggle only when the Cycle checkbox changes between two live reads.
+If either observation is missing or the value stays the same, the result remains unverified.
+Once the MCU press goes out, the router skips the keyboard shortcut to avoid toggling twice.
 
 Read current state from `logic://transport/state` after any transport mutation.
 

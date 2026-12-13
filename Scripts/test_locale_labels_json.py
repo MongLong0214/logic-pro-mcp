@@ -967,6 +967,15 @@ def main():
     case("`identifier` coverage is held to the label's scope",
          any("evidence_scope" in x for x in cp(ident)), cp(ident))
 
+    for base, name in ((absent, "measured absence"), (ident, "identifier")):
+        constrained = dict(base, coverage_paths={"en-US": "AXWindow[Marker List]"})
+        constrained.pop("evidence_scope")
+        case(f"{name} must satisfy this locale's own coverage path", bool(cp(constrained)), cp(constrained))
+        constrained["coverage_paths"] = {"en-US": ["AXMenuBarItem[Edit]", "AXMenuItem[Paste]"]}
+        case(f"{name} accepts the same row on its recorded path", not cp(constrained), cp(constrained))
+        constrained["coverage_paths"]["en-US"].append("AXWindow[Marker List]")
+        case(f"{name} needs every fragment on one row", bool(cp(constrained)), cp(constrained))
+
     #      An explicit `null` is not an absent key: it reads as a declared constraint and is one
     #      until it is read, when it becomes nothing.
     case("a path_contains written as null is refused, not treated as absent",

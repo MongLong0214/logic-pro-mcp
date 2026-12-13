@@ -2,6 +2,7 @@
 """A census of the Logic that is running, for ONE locale, filed as observation records.
 
     label-census.py plan   [LOCALE] [--json]          what a census can and cannot reach (offline)
+    label-census.py compare LOCALE [--record ID] [--dump]          recheck saved menu and main-window strings
     label-census.py run    LOCALE   [--write]         read the running Logic, file records
     label-census.py ingest LOCALE CENSUS.json [--write]   re-file a verified capture here
 
@@ -181,7 +182,7 @@ def menu_bar_scores(menu_bar, locales, labels_mod):
     if canon is None:
         return {}
     manifest = labels_mod._CANON_CACHE.get("manifest") or {}
-    titles = [t for t in menu_bar if t]
+    titles = list({t.casefold(): t for t in menu_bar if t.strip()}.values())
     scores = {}
     for locale in locales:
         code = labels_mod._locale_code(locale)
@@ -203,7 +204,10 @@ def resolve_locale(census, requested, labels_mod):
     said = (census.get("host") or {}).get("locale")
     if said and said not in ("unknown", requested):
         return None, f"the running Logic reads as {said}, not {requested}"
-    scores = menu_bar_scores(census.get("menu_bar") or [], labels_mod.SUPPORTED_LOCALES, labels_mod)
+    menu = census.get("menu_bar")
+    if not isinstance(menu, list) or not all(isinstance(t, str) for t in menu):
+        return None, "missing menu-bar evidence"
+    scores = menu_bar_scores(menu, labels_mod.SUPPORTED_LOCALES, labels_mod)
     if not scores:
         return None, "the probe could not name the locale and no canon is available to prove it"
     best = max(scores.values())
@@ -234,7 +238,8 @@ def _run_confirm(records_mod, repo, locale, date, kind="navigation-free"):
     return subprocess.run(command, shell=True).returncode == 0
 
 
-def ingest(locale, census, repo, write, date=None, labels_mod=None, records_mod=None, confirm=False):
+def ingest(locale, census, repo, write, date=None, labels_mod=None, records_mod=None, confirm=False,
+           require_current=False):
     """File one census as observation records. Returns an exit code (0 filed, 2 refused).
 
     With `confirm`, a census refused for strings the canon cannot place is confirmed against the
@@ -264,6 +269,9 @@ def ingest(locale, census, repo, write, date=None, labels_mod=None, records_mod=
     census = dict(census, host=host)
     declared = labels_mod.declared_logic(os.path.join(repo, "Sources", "LogicProMCP", "Accessibility",
                                                       "AXLocalePolicy.swift"))
+    if require_current and (not declared or any(host.get(k) != declared.get(k) for k in ("version", "build"))):
+        print("REFUSED: a campaign must file the declared release, including its build.")
+        return 2
     if declared and (host["version"], host["build"]) != (declared["version"], declared["build"]):
         print(f"NOTE: this Logic is {host['version']} ({host['build']}) and the declared current "
               f"release is {declared['version']} ({declared['build']}); the records are filed truthfully "
@@ -324,15 +332,36 @@ def capture():
         return json.loads(ran.stdout)
 
 
+def checked_menu(locale, declared, labels_mod):
+    """Bind a new live menu to this installation and the observed language."""
+    fresh = capture()
+    check_capture(fresh, declared)
+    got, why = resolve_locale(fresh, locale, labels_mod)
+    if got != locale:
+        raise RuntimeError(why)
+    return dict(fresh, host=dict(fresh["host"], locale=got))
+
+
+def compare(locale, declared, labels_mod, dump, record=None):
+    try:
+        records = _records()
+        expected = records.saved_strings(REPO, locale, declared, "navigation-free", record_id=record)
+        fresh = records._EVIDENCE.publishable(checked_menu(locale, declared, labels_mod))
+        if dump:
+            with tempfile.NamedTemporaryFile("w", encoding="utf-8", prefix="lpm-locale-census.", delete=False) as output:
+                json.dump(fresh, output, ensure_ascii=False)
+            print(f"fresh census: {output.name}")
+        return records.compare_strings(locale, expected, fresh["census"], single_record=record is not None)
+    except (RuntimeError, OSError, ValueError, TypeError, KeyError, IndexError) as error:
+        print(f"PRECONDITION: {error}")
+        return 2
+
+
 def live_capture(locale, repo, labels_mod, write):
     """Only a fresh probe may register a launch. Ingest never grants that trust."""
-    census = capture()
-    check_capture(census, labels_mod.declared_logic(os.path.join(
-        repo, "Sources", "LogicProMCP", "Accessibility", "AXLocalePolicy.swift")))
-    resolved, why = resolve_locale(census, locale, labels_mod)
-    if resolved is None:
-        raise RuntimeError(why)
-    census = dict(census, host=dict(census["host"], locale=resolved))
+    declared = labels_mod.declared_logic(os.path.join(
+        repo, "Sources", "LogicProMCP", "Accessibility", "AXLocalePolicy.swift"))
+    census = checked_menu(locale, declared, labels_mod)
     if write:
         _records()._module("census_evidence").retain_live_menu(repo, census)
     return census
@@ -344,6 +373,10 @@ def main(argv=None):
     p_plan = sub.add_parser("plan")
     p_plan.add_argument("locale", nargs="?")
     p_plan.add_argument("--json", action="store_true")
+    p_compare = sub.add_parser("compare")
+    p_compare.add_argument("locale")
+    p_compare.add_argument("--dump", action="store_true")
+    p_compare.add_argument("--record", help="compare exactly this saved census record ID")
     p_run = sub.add_parser("run")
     p_run.add_argument("locale")
     p_run.add_argument("--write", action="store_true")
@@ -354,6 +387,9 @@ def main(argv=None):
     p_ing.add_argument("--confirm", action="store_true",
                        help="confirm strings the canon cannot place against the installed Logic, then file")
     p_run.add_argument("--confirm", action="store_true")
+    for command in (p_run, p_ing):
+        command.add_argument("--require-current", action="store_true",
+                             help="refuse before filing if the declared version or build differs")
     args = parser.parse_args(argv)
     labels_mod = _labels()
 
@@ -370,14 +406,18 @@ def main(argv=None):
             print(f"  needs_navigation  {item['label']}: {item['reason']}")
         return 0
 
-    if args.cmd == "run":
+    if args.cmd in ("run", "compare"):
         sys.path.insert(0, HERE)
         import live_lock
-        ok, release = live_lock.take(f"label-census run {args.locale}")
+        ok, release = live_lock.take(f"label-census {args.cmd} {args.locale}")
         if not ok:
             print(f"REFUSED: {release}")
             return 2
         try:
+            if args.cmd == "compare":
+                declared = labels_mod.declared_logic(os.path.join(
+                    REPO, "Sources", "LogicProMCP", "Accessibility", "AXLocalePolicy.swift"))
+                return compare(args.locale, declared, labels_mod, args.dump, args.record)
             census = live_capture(args.locale, REPO, labels_mod, args.write)
         except (RuntimeError, OSError, KeyError, TypeError, ValueError) as exc:
             print(f"REFUSED: {exc}")
@@ -386,7 +426,8 @@ def main(argv=None):
             release()
     else:
         census = _read_census(args.census)
-    return ingest(args.locale, census, REPO, args.write, labels_mod=labels_mod, confirm=args.confirm)
+    return ingest(args.locale, census, REPO, args.write, labels_mod=labels_mod, confirm=args.confirm,
+                  require_current=args.require_current)
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ Nothing here touches launchd, Logic, remote services or Buzz: the agent takes it
 arguments, and `install(load=False)` only writes a file. Each guard is shown with a MUTANT: the source with the
 line that enforces it neutralised, run through the same scenario, which must then go wrong.
 """
+import hashlib
 import importlib.util
 import json
 import os
@@ -13,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 OBS = HERE / "observations"
@@ -54,9 +56,18 @@ CELLS = dict(current=8, superseded=0, unknown_version=0, unverified=0, derived=2
              retired=0, not_measured_on_current=2)
 
 
+CAPTURES = {}
+
+
+def digest(locale, holds):
+    inputs = CAPTURES.get(locale, {"records": {}, "evidence": {}})
+    return agent.campaign.locale_holds.decision_digest(holds, locale, RELEASE, inputs)
+
+
 def passed(locale, **changes):
     data = dict(locale=locale, commit="a" * 40, logic=RELEASE, mode="live-navigation", cells=CELLS,
-                holds={}, navigation_gaps=[], pushed=False, result="PASS")
+                holds={}, holds_sha256=digest(locale, {}),
+                navigation_gaps=[], pushed=False, result="PASS")
     return "RESULT: PASS " + json.dumps(dict(data, **changes))
 
 
@@ -97,7 +108,7 @@ rc = agent.agent(DECLARED, agent.parse_fake("13.1:7900"), dry_run=True, out=line
                  poster=spy.poster)
 text = "\n".join(lines)
 case("a faked drift is detected and the dry run executes nothing", rc == 0 and spy.ran == [] and spy.posted == [], text)
-case("it names a NEW branch, in its own worktree", "drift/logic-13.1-7900" in text and "worktree add -B" in text
+case("it names a NEW branch, in its own worktree", "drift/logic-13.1-7900" in text and "worktree add -b" in text and "worktree add -B" not in text
      and "origin/main" in text, text)
 case("it bumps the declaration, then re-ingests the canon, in that order",
      text.index("--bump 13.1 7900") < text.index("logic_canon.py build") < text.index("campaign:en-US"), text)
@@ -291,8 +302,27 @@ class FakeRun:
         if argv[0] == "git":
             if self.git_failure in argv:
                 return done(128, err="cannot observe " + self.git_failure)
+            if "ls-tree" in argv or "cat-file" in argv or "--refetch" in argv:
+                raw = b"front panel\n"
+                digest = hashlib.sha256(raw).hexdigest()
+                pointer = f"version https://git-lfs.github.com/spec/v1\noid sha256:{digest}\nsize {len(raw)}\n"
+                if "ls-tree" in argv:
+                    return done(out=f"100644 blob {'c'*40} {len(pointer)}\tdocs/observations/evidence/test.census.jsonl\0")
+                if "cat-file" in argv:
+                    return done(out=pointer)
+                folder = Path(argv[2])
+                if folder.name != "verify.git":
+                    return done(1)
+                obj = folder / "lfs/objects" / digest[:2] / digest[2:4] / digest
+                obj.parent.mkdir(parents=True)
+                obj.write_bytes(raw)
+                return done()
+            if "clone" in argv or "config" in argv or "set-url" in argv:
+                return done()
+            if "get-url" in argv:
+                return done(out="local-test-origin")
             if "merge-base" in argv:
-                return done(out="base")
+                return done(out="1" * 40)
             if "status" in argv:
                 return done()
             if "--abbrev-ref" in argv:
@@ -341,7 +371,7 @@ case("the generated body passes the real citation checker and the pull request i
 fake = FakeRun(preflight=1)
 work, results = publish(fake)
 case("even a PR retry reruns the public preflight on the exact publication head",
-     work.get("unpublished") and any(c[-2:] == ["base", "a" * 40] for c in fake.calls)
+     work.get("unpublished") and any(c[-2:] == ["1" * 40, "a" * 40] for c in fake.calls)
      and not any(c[0] == "gh" for c in fake.calls), fake.calls)
 fake = FakeRun(checker=1)
 work, results = publish(fake)
@@ -375,6 +405,24 @@ work, results = publish(FakeRun(confirm=False))
 case("a successful create without a matching PR readback is not publication",
      work.get("unpublished") and "confirm" in results[-1], results)
 
+
+def test_pr_retry_bytes():
+    def missing_bytes(tree, commit):
+        raise ValueError("missing remote census bytes")
+
+    original = agent.campaign.verify_remote_evidence
+    try:
+        agent.campaign.verify_remote_evidence = missing_bytes
+        fake = FakeRun()
+        work, results = publish(fake)
+        case("a PR-only retry must check remote LFS before touching the PR",
+             work.get("unpublished") and "missing remote census bytes" in results[-1]
+             and not any(call[0] == "gh" for call in fake.calls), results)
+    finally:
+        agent.campaign.verify_remote_evidence = original
+
+
+test_pr_retry_bytes()
 
 for stage in ("lfs", "push", "readback"):
     spy = Spy()
@@ -416,7 +464,8 @@ rc = agent.agent(DECLARED, ("13.1", "7900"), out=lambda _l: None, runner=Unpubli
 case("an unpublished run exits non-zero", rc == 1, rc)
 
 # Resume: a real worktree on the planned branch, a real "origin", and logged campaign results.
-with tempfile.TemporaryDirectory() as tmp:
+with tempfile.TemporaryDirectory() as tmp, patch.object(
+        agent.census_evidence, "_capture_time", return_value="2026-11-17T12:00:00.000000+09:00"):
     saved = agent.WORKTREES
     agent.WORKTREES = tmp
     try:
@@ -429,7 +478,10 @@ with tempfile.TemporaryDirectory() as tmp:
     real_run(["git", "init", "-q", "--bare", origin], check=True)
     real_run(["git", "init", "-q", "-b", work["branch"], tree], check=True)
     g("remote", "add", "origin", origin)
-    g("commit", "-q", "--allow-empty", "-m", "declare")
+    g("lfs", "install", "--local", "--skip-repo")
+    Path(tree, ".gitattributes").write_text("*.census.jsonl filter=lfs diff=lfs merge=lfs -text\n")
+    g("add", ".gitattributes")
+    g("commit", "-qm", "declare")
     steps = [s for s in work["steps"] if "gate" in s]
     gates = [s["gate"] for s in steps]
     os.makedirs(os.path.dirname(gates[0]["log"]))
@@ -461,7 +513,6 @@ with tempfile.TemporaryDirectory() as tmp:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes((Path(tree) / "Scripts" / name).read_bytes())
     agent.require_compatible_worker = lambda t, **kw: tested_guard(t, trusted, **kw)
-    Path(tree + ".logs/declared").write_text(g("rev-parse", "HEAD"), encoding="utf-8")
     proof = {key: {} for key in ("coverage", "coverage_records", "coverage_record_sha256",
                                 "coverage_logic_version", "coverage_logic_build", "coverage_roles",
                                 "coverage_attributes", "coverage_paths")}
@@ -472,9 +523,42 @@ with tempfile.TemporaryDirectory() as tmp:
                                  for n in range(2)})
     projection["labels"]["derived-0"]["canonical"] = "Setup"
     (docs / "locale/ui-labels.json").write_text(json.dumps(projection), encoding="utf-8")
-    g("add", "docs/locale/ui-labels.json", "Scripts")
+    g("add", "docs", "Sources", "Scripts")
+    # Put the original policy and manifest in the fetched tree.
     g("commit", "-qm", "capture-time projection")
-    (docs / "locale/holds.json").write_text('{"schema":1,"holds":{}}', encoding="utf-8")
+    parent = g("rev-parse", "HEAD")
+    for rel in ("docs/qualification/not-qualified-logic13.json", "docs/qualification/NOT_QUALIFIED_ON_LOGIC13.md"):
+        target = Path(tree, rel)
+        target.parent.mkdir(exist_ok=True)
+        target.write_text("release fixture\n", encoding="utf-8")
+    manifest.write_text(json.dumps({"logic": dict(RELEASE, app="Logic Pro"), "artifacts": {}}), encoding="utf-8")
+    unrelated = docs / "observations/evidence/other.txt"
+    for staged in (False, True):
+        unrelated.write_text("another writer", encoding="utf-8")
+        if staged:
+            g("add", "--", str(unrelated))
+        try:
+            agent.declaration_tree(tree, parent)
+            refused = False
+        except agent.GitError:
+            refused = True
+        case(f"declaration refuses an unrelated edit (staged={staged})",
+             refused and unrelated.read_text() == "another writer" and g("rev-parse", "HEAD") == parent)
+        g("reset", "-q", "HEAD", "--", str(unrelated))
+        unrelated.unlink()
+    checked = agent.declaration_tree(tree, parent)
+    g("commit", "-qm", "release declaration")
+    declared = g("rev-parse", "HEAD")
+    agent.verify_declaration(tree, declared, parent, checked)
+    for wrong_parent, wrong_tree in ((declared, checked), (parent, g("rev-parse", parent + "^{tree}"))):
+        try:
+            agent.verify_declaration(tree, declared, wrong_parent, wrong_tree)
+        except agent.GitError:
+            continue
+        case("declaration must bind the fetched parent and exact staged files", False)
+    Path(tree + ".logs/declared").write_text(f"{declared} {parent} {checked}", encoding="utf-8")
+    decisions = {locale: {} for locale in agent.LOCALES}
+    (docs / "locale/holds.json").write_text(json.dumps({"schema": 1, "holds": decisions}), encoding="utf-8")
     commits = []
     for i, gate in enumerate(gates):
         loc = agent.LOCALES[i]
@@ -527,6 +611,7 @@ with tempfile.TemporaryDirectory() as tmp:
         g("commit", "-q", "-m", loc)
         commits.append(g("rev-parse", "HEAD"))
         Path(gate["exit"]).write_text("0\n", encoding="utf-8")
+        CAPTURES[loc] = agent.campaign.observed_inputs(tree, loc, RELEASE)
         Path(gate["log"]).write_text("noise\n" + passed(loc, commit=commits[-1] if i < 9 else "0" * 40) + "\n",
                                      encoding="utf-8")
     case("every campaign logged, the push not landed: the next run resumes the push", agent.pending(work) == "unpushed")
@@ -563,10 +648,10 @@ with tempfile.TemporaryDirectory() as tmp:
             (path.parent / f"{menu_date}-{loc}-arrange-menus-census.json").unlink()
         path.write_text(json.dumps(forged))
         edited = json.loads(json.dumps(projection))
-        digest = agent.locale_labels.record_facts(path.stem, str(path.parent))["sha256"]
+        record_digest = agent.locale_labels.record_facts(path.stem, str(path.parent))["sha256"]
         for entry in edited["labels"].values():
             if loc in entry.get("coverage_records", {}):
-                entry["coverage_record_sha256"][loc] = digest
+                entry["coverage_record_sha256"][loc] = record_digest
         (docs / "locale/ui-labels.json").write_text(json.dumps(edited))
         g("commit", "--amend", "-qam", why)
         last_log.write_text(passed(loc, commit=g("rev-parse", "HEAD")))
@@ -606,7 +691,195 @@ with tempfile.TemporaryDirectory() as tmp:
     earlier.write_text(original_line, encoding="utf-8")
     case("the last campaign proves a live pass on its own commit",
          agent.checked_result(work, last, fresh=True) == good)
-    hold = passed(loc, commit=commits[-1], result="HOLD", holds={"changed": 1}).replace("RESULT: PASS", "RESULT: HOLD")
+    for stale, digest_value in (
+        ("release", agent.campaign.locale_holds.decision_digest({}, loc, dict(RELEASE, build="7999"), CAPTURES[loc])),
+        ("locale", digest(agent.LOCALES[0], {})),
+        ("capture", agent.campaign.locale_holds.decision_digest({}, loc, RELEASE, CAPTURES[agent.LOCALES[0]])),
+    ):
+        last_log.write_text(passed(loc, commit=commits[-1], holds_sha256=digest_value), encoding="utf-8")
+        case(f"a receipt borrowed from another {stale} cannot authorize this publication",
+             agent.checked_result(work, last).startswith("RESULT: FAIL"))
+    last_log.write_text(good, encoding="utf-8")
+    # Publication must cover the whole chain. A direct parent check on each
+    # individual gate misses foreign commits before, after or between them.
+    lines = [passed(l, commit=h) for l, h in zip(agent.LOCALES, commits)]
+    def owns(tip, reported):
+        try:
+            agent.check_publication(work, tip, reported)
+            return True
+        except agent.GitError:
+            return False
+
+    case("the ten verified commits account for a clean publication", owns(commits[-1], lines))
+    # Give the saved result a matching digest, even for the new raw bytes.
+    # A classified ninth row still needs a track-header observation of its own.
+    g("switch", "-qc", "missing-owner", commits[-2])
+    g("cherry-pick", "-n", commits[-1])
+    unfiled = docs / "observations/evidence" / f"{menu_date}-{loc}-navigation-free.census.jsonl"
+    incoming = agent.census_evidence.load(unfiled)
+    incoming["census"][-1] = dict(surface="arrange.window", path="AXWindow/AXButton", role="AXButton", help="Track header")
+    unfiled.write_text(agent.census_evidence.dumps(incoming), encoding="utf-8")
+    g("commit", "-qam", "omit a new uncited track header surface")
+    original = CAPTURES[loc]["evidence"].copy()
+    CAPTURES[loc]["evidence"]["evidence/" + unfiled.name] = agent.campaign.locale_holds.fingerprint(incoming)
+    receipt = agent.payload(passed(loc, commit=g("rev-parse", "HEAD")), work["logic"])
+    try:
+        agent.committed_readings(tree, receipt, fresh=True)
+        refused = False
+    except ValueError as error:
+        refused = "incomplete capture" in str(error)
+    case("the publication must account for every surface even when all eight citations match", refused)
+    CAPTURES[loc]["evidence"] = original
+    g("switch", "-q", work["branch"])
+    g("switch", "-qc", "unowned")
+    g("commit", "--allow-empty", "-qm", "empty commit after ten gates")
+    copy = agent.resume(work, "pushed")
+    refused = agent.run_plan(copy, lambda _: None)
+    case("publication stops before preflight when the tip is not a gate",
+         copy.get("unpublished") and "unowned" in refused[-1], refused[-1:])
+    # Add a record under a locale outside the sweep. Re-apply the final
+    # capture to show that a fresh, otherwise valid last gate is insufficient.
+    g("switch", "-qc", "between", commits[-2])
+    extra = docs / "observations/2099-01-01-xx-XX-unclaimed.json"
+    extra.write_text("{}\n", encoding="utf-8")
+    g("add", "docs")
+    g("commit", "-qm", "foreign reading between verified commits")
+    middle = g("rev-parse", "HEAD")
+    g("cherry-pick", commits[-1])
+    tip = g("rev-parse", "HEAD")
+    replay = lines[:-1] + [passed(loc, commit=tip)]
+    case("a foreign intermediate commit is not part of the campaign", not owns(tip, replay))
+    # Even a saved, previously verified edge may not leave an extra reading
+    # that none of the final gates actually checked.
+    agent.remember_gate(tree, commits[-2], passed(loc, commit=middle), work["logic"])
+    case("superseded receipts cannot introduce extra readings", not owns(tip, replay))
+    # The earlier walk also filed an uncited header. An eight-menu-only
+    # replacement cannot remove the header or split the original capture.
+    g("switch", "-qc", "partial-retry", commits[-2])
+    old = "2026-11-16"
+    folder = docs / "observations"
+    rel = f"evidence/{old}-{loc}-navigation-free.census.jsonl"
+    old_rows = [dict(role="AXMenuItem", surface="arrange.menus", title="File",
+                     path="AXMenuBar/AXMenuBarItem[File]/AXMenu/AXMenuItem[File]"),
+                dict(role="AXButton", surface="arrange.window", path="AXWindow/AXButton", help="Track header")]
+    prior = dict(source, census=old_rows)
+    with patch.object(agent.census_evidence, "_capture_time", return_value=old + "T12:00:00.000000+09:00"):
+        agent.census_evidence.retain_live_menu(tree, prior)
+    (folder / rel).write_text(agent.census_evidence.dumps(prior), encoding="utf-8")
+    for surface, row in zip(("arrange.menus", "arrange.track_headers"), old_rows):
+        rid = f"{old}-{loc}-{surface.replace('.', '-')}-census"
+        predecessor = dict(id=rid, schema=3, date=old, surface=surface, evidence=[rel], host=source["host"],
+                           observations=agent.records.observations(surface, [row]))
+        (folder / (rid + ".json")).write_text(json.dumps(predecessor), encoding="utf-8")
+    g("add", "docs")
+    g("commit", "-qm", "initial walk includes another surface")
+    first = g("rev-parse", "HEAD")
+    g("cherry-pick", commits[-1])
+    tip = g("rev-parse", "HEAD")
+    retried = lines[:-1] + [passed(loc, commit=tip)]
+    case("a retained reading still needs its own original receipt", not owns(tip, retried))
+    agent.remember_gate(tree, commits[-2], passed(agent.LOCALES[0], commit=first), work["logic"])
+    case("another language cannot vouch for a partial predecessor", not owns(tip, retried))
+    agent.remember_gate(tree, commits[-2], passed(loc, commit=first), work["logic"])
+    case("the exact verified partial walk and its complete owner set can stay", owns(tip, retried))
+    g("switch", "-qc", "retry-history", commits[-1])
+    # Give the retried gate a different serialization of the same two
+    # captures and their records. No path left by the first run is omitted.
+    for reading in (docs / "observations").rglob(f"*-{loc}-*"):
+        if reading.is_file():
+            reading.write_bytes(reading.read_bytes() + b"\n")
+    g("commit", "-qam", "retry measured all final readings")
+    tip = g("rev-parse", "HEAD")
+    retried = lines[:-1] + [passed(loc, commit=tip)]
+    case("a missing retry receipt leaves a gap in ownership", not owns(tip, retried))
+    agent.remember_gate(tree, commits[-2], lines[-1], work["logic"])
+    case("a recorded retry replacing all earlier readings can publish", owns(tip, retried))
+    g("switch", "-q", work["branch"])
+    # A pointer is valid in Git, but an unreadable or unhydrated local
+    # copy proves nothing about the product. Never schedule Logic to fix LFS.
+    saved_raw = raw.read_bytes()
+    for unavailable in ("pointer", "absent", "unreadable", "truncated", "malformed"):
+        if unavailable == "truncated":
+            raw.write_bytes(saved_raw.splitlines()[0] + b"\n")
+        elif unavailable == "malformed":
+            raw.write_bytes(saved_raw + b"{wrong_json}\n")
+        elif unavailable == "pointer":
+            raw.write_text(g("show", "HEAD:" + raw.relative_to(tree).as_posix()) + "\n")
+        elif unavailable == "absent":
+            raw.unlink()
+        else:
+            raw.unlink()
+            raw.mkdir()
+        try:
+            agent.resume(work, "unpushed")
+            refused = False
+        except agent.GitError:
+            refused = True
+        finally:
+            if raw.is_dir():
+                raw.rmdir()
+            raw.write_bytes(saved_raw)
+        case(f"an unavailable saved capture ({unavailable}) stops before rescheduling Logic", refused)
+    # Partial re-filings retain historical surfaces. A gate can be fully
+    # hydrated while an older input of the same regeneration is missing.
+    partial = docs / "observations" / f"older-{loc}-retained-census.json"
+    retained = docs / "observations/evidence" / f"older-{loc}-navigation.census.jsonl"
+    partial.write_text(json.dumps(dict(record, id=partial.stem, surface="retained",
+                                       evidence=["evidence/" + retained.name])), encoding="utf-8")
+    for unavailable in ("absent", "pointer"):
+        if unavailable == "pointer":
+            retained.write_text(g("show", "HEAD:" + raw.relative_to(tree).as_posix()) + "\n", encoding="utf-8")
+        try:
+            agent.checked_result(work, last)
+            refused = False
+        except agent.GitError:
+            refused = True
+        case(f"unavailable retained input ({unavailable}) cannot request another live run", refused)
+    partial.unlink()
+    retained.unlink()
+    g("switch", "-qc", "uncited")
+    bogus = path.with_name(f"day-{loc}-editor-step-navigated-census.json")
+    bogus.write_text(json.dumps(dict(record, id=bogus.stem, surface="editor.step")), encoding="utf-8")
+    g("add", "docs")
+    g("commit", "-qm", "uncited extra surface after all ten gates")
+    case("an added surface in a later clean commit cannot inherit an older result",
+         agent.checked_result(work, last).startswith("RESULT: FAIL"))
+    publication = agent.resume(work, "pushed")
+    failure = agent.run_plan(publication, lambda _l: None)
+    case("the later commit is never selected for publication",
+         publication.get("unpublished") and any("campaign readings" in line or "unowned" in line for line in failure),
+         failure[-1:])
+    g("switch", "-qc", "amended-uncited", commits[-1])
+    g("checkout", "uncited", "--", str(bogus))
+    g("commit", "-q", "--amend", "--no-edit")
+    last_log.write_text(passed(loc, commit=g("rev-parse", "HEAD")), encoding="utf-8")
+    case("an uncited surface must still resolve to its claimed rows in the capture",
+         agent.checked_result(work, last, fresh=True).startswith("RESULT: FAIL"))
+    g("switch", "-q", work["branch"])
+    last_log.write_text(good, encoding="utf-8")
+    for command in ("merge-base", "diff", "cat-file", "invalid text"):
+        def failed_read(argv, **kwargs):
+            if command == "invalid text" and "merge-base" in argv:
+                raise UnicodeDecodeError("utf8", b"\xff", 0, 1, "bad diagnostic")
+            if argv[0] == "git" and command in argv and (command != "cat-file" or kwargs.get("input", "").find(":") >= 0
+                                                         or "-e" in argv):
+                return subprocess.CompletedProcess(argv, 128, "", "read failed")
+            return real_run(argv, **kwargs)
+
+        try:
+            agent.subprocess.run = failed_read
+            try:
+                agent.resume(work, "incomplete")
+                refused = False
+            except agent.GitError:
+                refused = True
+        finally:
+            agent.subprocess.run = real_run
+        case(f"a failed git {command} observation cannot send a healthy gate back into Logic", refused)
+
+    held_section = {"changed": {"x": {}}}
+    hold = passed(loc, commit=commits[-1], result="HOLD", holds={"changed": 1},
+                  holds_sha256=digest(loc, held_section)).replace("RESULT: PASS", "RESULT: HOLD")
     for invalid, code in ((hold, "0"), (hold.replace(loc, agent.LOCALES[0]), "10"), (hold, "10")):
         last_log.write_text(invalid, encoding="utf-8")
         last_exit.write_text(code, encoding="utf-8")
@@ -615,6 +888,7 @@ with tempfile.TemporaryDirectory() as tmp:
     last_log.write_text(good, encoding="utf-8")
     last_exit.write_text("0", encoding="utf-8")
     for name, filename, change in (
+        ("a lost hold decision", "holds.json", lambda doc: doc["holds"].pop(loc)),
         ("a later hold", "holds.json", lambda doc: doc["holds"].update({loc: {"changed": {"x": {}}}})),
         ("a lost binding with unchanged totals", "ui-labels.json",
          lambda doc: doc["labels"]["0"]["coverage"].update({loc: "unmeasured"})),
@@ -650,7 +924,7 @@ with tempfile.TemporaryDirectory() as tmp:
         file.write_text(original, encoding="utf-8")
         g("commit", "-qam", "restore")
     original = raw.read_text(encoding="utf-8")
-    for broken in (original.splitlines()[0], original.replace(loc, agent.LOCALES[0]), original.replace("7900", "7999"),
+    for broken in (original.replace(loc, agent.LOCALES[0]), original.replace("7900", "7999"),
                    original.replace("AXButton", "AXWindow")):
         raw.write_text(broken, encoding="utf-8")
         case("a changed or truncated census invalidates a saved PASS",
@@ -833,8 +1107,9 @@ with tempfile.TemporaryDirectory() as tmp:
     def advance_on_upload(argv, **kwargs):
         if argv[:5] == ["git", "-C", tree, "lfs", "push"]:
             uploaded.append(argv[-1])
+            result = real_run(argv, **kwargs)
             g("commit", "-q", "--allow-empty", "-m", "not checked")
-            return subprocess.CompletedProcess(argv, 0, "", "")
+            return result
         return real_run(argv, **kwargs)
     race = dict(work, steps=[s for s in work["steps"] if s["step"] in ("push", "pr")])
     agent.first_citation, agent.campaign.PREFLIGHT = lambda _tree: cited, "true"
@@ -851,7 +1126,7 @@ with tempfile.TemporaryDirectory() as tmp:
     g("checkout", "-q", "-b", "held", commits[-2])
     g("checkout", commits[-1], "--", "docs")
     (docs / "locale/holds.json").write_text(json.dumps({
-        "schema": 1, "holds": {loc: {"changed": {"x": {}}}}}), encoding="utf-8")
+        "schema": 1, "holds": {loc: held_section}}), encoding="utf-8")
     g("commit", "-qam", "held reading")
     held = hold.replace(commits[-1], g("rev-parse", "HEAD"))
     last_log.write_text(held, encoding="utf-8")
@@ -878,7 +1153,9 @@ with tempfile.TemporaryDirectory() as tmp:
     agent.census_evidence.retain_live_navigation(tree, census, source, captured)
     raw.write_text(agent.census_evidence.dumps(census), encoding="utf-8")
     g("commit", "--amend", "-qam", "all steps unresolved")
+    CAPTURES[loc] = agent.campaign.observed_inputs(tree, loc, RELEASE)
     no_rows = agent.campaign.result_line("HOLD", dict(json.loads(hold.split(" ", 2)[2]),
+                                                      holds_sha256=digest(loc, held_section),
                                                       commit=g("rev-parse", "HEAD"), navigation_gaps=["setup"]))
     last_log.write_text(no_rows, encoding="utf-8")
     case("no resolved step still preserves an honest HOLD without a surface record",
