@@ -476,7 +476,8 @@ extension OperationTraceTests {
             // #965/#866: `project.inspect_session` reads the project file for an
             // expected track count; the inert reader keeps this census off
             // AppleScript.
-            projectFileReader: .unavailable
+            projectFileReader: .unavailable,
+            verifiedGate: VerifiedOpGate()
         )
 
         let readOnlySpecs = OperationRegistry.specs.filter { $0.mutability == .readOnly }

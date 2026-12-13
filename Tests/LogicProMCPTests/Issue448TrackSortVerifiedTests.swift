@@ -683,7 +683,7 @@ struct Issue448TrackSortVerifiedTests {
                     let dependencies = HandlerDependencies(router: router, cache: cache, targetRegistry: registry,
                         poller: StatePoller(axChannel: AccessibilityChannel(), cache: cache, runtime: .init(hasVisibleWindow: { false })),
                         dialogPresent: { false }, supportBundleExporter: nil, sagaJournal: journal, mutationGate: LogicMutationGate(),
-                        projectFileReader: .unavailable)
+                        projectFileReader: .unavailable, verifiedGate: VerifiedOpGate())
                     if succeeds, composedMode == nil {
                         f.builder.setAttribute(f.initialHeaders[2], kAXTitleAttribute as String, "Later human edit")
                     }
@@ -738,7 +738,7 @@ struct Issue448TrackSortVerifiedTests {
                 let dependencies = HandlerDependencies(router: router, cache: cache, targetRegistry: registry,
                     poller: StatePoller(axChannel: AccessibilityChannel(), cache: cache, runtime: .init(hasVisibleWindow: { false })),
                     dialogPresent: { false }, supportBundleExporter: nil, sagaJournal: journal, mutationGate: LogicMutationGate(),
-                    projectFileReader: .unavailable)
+                    projectFileReader: .unavailable, verifiedGate: VerifiedOpGate())
                 let replay = await ApprovedSessionRepair.apply(request: try #require(.parse(params)), dependencies: dependencies)
                 let duplicate = try #require(sharedJSONObject(sharedToolText(replay))?["duplicate"] as? Bool)
                 #expect(duplicate)

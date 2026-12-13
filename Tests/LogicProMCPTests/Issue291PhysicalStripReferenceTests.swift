@@ -545,7 +545,7 @@ struct Issue291PhysicalStripReferenceTests {
             let gate = LogicMutationGate()
             let deps = HandlerDependencies(router: router, cache: cache, targetRegistry: registry, poller: poller,
                 dialogPresent: { false }, supportBundleExporter: nil, mutationGate: gate,
-                liveTrackNames: { [0: "A", 1: "B"] }, projectFileReader: .unavailable)
+                liveTrackNames: { [0: "A", 1: "B"] }, projectFileReader: .unavailable, verifiedGate: VerifiedOpGate())
             let handler = try #require(OperationHandlerRegistry.handler(tool: "logic_project", command: "inspect_session"))
             let params: [String: Value] = ["domains": .array([.string("tracks"), .string("strips")]), "allow_ui_navigation": .bool(false)]
             let result = await LogicProServer.runWithDeadline(tool: "logic_project", command: "inspect_session",
@@ -591,7 +591,7 @@ struct Issue291PhysicalStripReferenceTests {
         let gate = LogicMutationGate()
         let dependencies = HandlerDependencies(router: router, cache: cache, targetRegistry: registry, poller: poller,
             dialogPresent: { false }, supportBundleExporter: nil, mutationGate: gate,
-            liveTrackNames: { [0: "A", 1: "B"] }, projectFileReader: .unavailable)
+            liveTrackNames: { [0: "A", 1: "B"] }, projectFileReader: .unavailable, verifiedGate: VerifiedOpGate())
         let handler = try #require(OperationHandlerRegistry.handler(tool: "logic_project", command: "inspect_session"))
         let params: [String: Value] = ["domains": .array([.string("strips"), .string("routing")]),
             "allow_ui_navigation": .bool(false)]
@@ -753,7 +753,7 @@ struct Issue291PhysicalStripReferenceTests {
             let gate = LogicMutationGate()
             let deps = HandlerDependencies(router: router, cache: cache, targetRegistry: registry, poller: poller,
                 dialogPresent: { false }, supportBundleExporter: nil, mutationGate: gate,
-                liveTrackNames: { [0: "A", 1: "B"] }, projectFileReader: .unavailable)
+                liveTrackNames: { [0: "A", 1: "B"] }, projectFileReader: .unavailable, verifiedGate: VerifiedOpGate())
             let handler = try #require(OperationHandlerRegistry.handler(tool: "logic_project", command: "inspect_session"))
             let params: [String: Value] = ["domains": .array([.string("tracks"), .string("strips"), .string("routing")]), "allow_ui_navigation": .bool(false)]
             let result = await LogicProServer.runWithDeadline(tool: "logic_project", command: "inspect_session",
@@ -818,7 +818,7 @@ struct Issue291PhysicalStripReferenceTests {
             let gate = LogicMutationGate()
             let deps = HandlerDependencies(router: router, cache: cache, targetRegistry: registry, poller: poller,
                 dialogPresent: { false }, supportBundleExporter: nil, mutationGate: gate,
-                liveTrackNames: { [:] }, projectFileReader: .unavailable)
+                liveTrackNames: { [:] }, projectFileReader: .unavailable, verifiedGate: VerifiedOpGate())
             let handler = try #require(OperationHandlerRegistry.handler(tool: "logic_project", command: "inspect_session"))
             let params: [String: Value] = ["domains": .array([.string("strips"), .string("routing")]),
                                          "allow_ui_navigation": .bool(false)]
@@ -896,7 +896,7 @@ struct Issue291PhysicalStripReferenceTests {
             let gate = LogicMutationGate()
             let deps = HandlerDependencies(router: router, cache: cache, targetRegistry: registry, poller: poller,
                 dialogPresent: { false }, supportBundleExporter: nil, mutationGate: gate,
-                liveTrackNames: { [0: "Same", 1: "Same"] }, projectFileReader: fileReader)
+                liveTrackNames: { [0: "Same", 1: "Same"] }, projectFileReader: fileReader, verifiedGate: VerifiedOpGate())
             let handler = try #require(OperationHandlerRegistry.handler(tool: "logic_project", command: "inspect_session"))
             let params: [String: Value] = ["domains": .array([.string("tracks"), .string("strips"), .string("routing")]),
                                          "allow_ui_navigation": .bool(false)]
@@ -1000,7 +1000,7 @@ struct Issue291PhysicalStripReferenceTests {
             let gate = LogicMutationGate()
             let deps = HandlerDependencies(router: router, cache: cache, targetRegistry: registry, poller: poller,
                 dialogPresent: { false }, supportBundleExporter: nil, mutationGate: gate,
-                liveTrackNames: { [:] }, projectFileReader: fileReader)
+                liveTrackNames: { [:] }, projectFileReader: fileReader, verifiedGate: VerifiedOpGate())
             let handler = try #require(OperationHandlerRegistry.handler(tool: "logic_project", command: "inspect_session"))
             let params: [String: Value] = ["domains": .array([.string("strips"), .string("routing")]),
                                          "allow_ui_navigation": .bool(false)]

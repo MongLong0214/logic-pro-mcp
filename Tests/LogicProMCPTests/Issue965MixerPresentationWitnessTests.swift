@@ -520,7 +520,8 @@ struct Issue965MixerPresentationWitnessTests {
                                runtime: .init(hasVisibleWindow: { true }, projectFileReader: .unavailable,
                                               keyboardFocus: keyboardFocus)),
             dialogPresent: { false }, supportBundleExporter: nil, mutationGate: gate,
-            liveTrackNames: { [:] }, projectFileReader: .unavailable
+            liveTrackNames: { [:] }, projectFileReader: .unavailable,
+            verifiedGate: VerifiedOpGate()
         )
         let handler = try #require(OperationHandlerRegistry.handler(tool: "logic_project", command: "inspect_session"))
         let params: [String: Value] = ["domains": .array([.string("strips")])]
