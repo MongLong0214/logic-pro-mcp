@@ -1,0 +1,205 @@
+"""SMF, host round-trip and evidence checks use only generated notes and audio."""
+import io
+from pathlib import Path
+import tempfile
+import unittest
+
+import mido
+import numpy as np
+
+from Scripts.score_rebuild import arrange, beat, midi, notes
+from Scripts.score_rebuild.storage import Refuse
+
+
+class TestRoundTrip(unittest.TestCase):
+    def setUp(self):
+        self.clock = beat.Clock.make([800000, 805000, 805000])
+        self.keys = [notes.Note(.25, 1.04, i, 70 + i % 12) for i in (48, 52, 55)]
+        self.drums = [notes.Note(.30, .38, i, 102) for i in (36, 42)]
+        self.score = arrange.make(self.clock, [
+            (0, "keyboard", "keyboard", "", self.keys),
+            (1, "drums", "Drums", "", self.drums)
+        ], ((0, "Intro"), (7680, "Ending")))
+
+    def test_marker_layout_is_disposable_and_cannot_pass_as_delivery(self):
+        payload = midi.marker_import(self.score)
+        doc = mido.MidiFile(file=io.BytesIO(payload))
+        self.assertFalse(any(e.type == "marker" for e in doc.tracks[0]))
+        self.assertEqual(len(doc.tracks), 1 + len(self.score.lines) + len(self.score.markers))
+        for track, (start, label) in zip(doc.tracks[1 + len(self.score.lines):], self.score.markers):
+            self.assertEqual(track.name, label)
+            self.assertEqual([e.type for e in track if not e.is_meta], ["control_change"] * 2)
+            self.assertEqual([e.control for e in track if not e.is_meta], [11, 11])
+            self.assertEqual(track[1].time, start)
+        with self.assertRaises(Refuse):
+            midi.verify(self.score, payload)
+        normal = mido.MidiFile(file=io.BytesIO(midi.smf(self.score)))
+        self.assertEqual(len(normal.tracks), 1 + len(self.score.lines))
+
+    def test_stack_headers_and_split_bounces_are_independent(self):
+        from Scripts.score_rebuild import locales, unattended, schedule
+        score = arrange.make(self.clock, [
+            (0, "keyboard", "keys", "", self.keys),
+            (1, "drums", "kit", "", self.drums),
+            (2, "synth", "synth", "Pad", self.keys),
+            (2, "synth", "synth", "Lead", self.keys[:1]),
+        ], ())
+        groups = locales.sections(score)
+        self.assertEqual(groups, {"Keys and Synths": ["Keyboard Part", "Pad Harmony", "Lead Melody"]})
+        self.assertEqual(locales.header_order(score), [("Drums (Kit)", False), ("Keys and Synths", True),
+                                                       ("Keys", False), ("Synth Pad", False), ("Synth Lead", False)])
+        self.assertEqual(unattended.stem_passes(score), {"Synth Ensemble 3": ["Pad Harmony", "Lead Melody"]})
+
+        headers = [list(pair) for pair in locales.header_order(score)]
+        groups = locales.sections(score)
+        self.assertTrue(groups)
+        evidence = dict(headers=headers, groups=groups)
+        self.assertEqual(schedule.routing(score, evidence), evidence)
+        for change in (dict(headers=headers[::-1]), dict(groups={}),
+                       dict(headers=[[name, int(stack)] for name, stack in headers])):
+            with self.assertRaises(Refuse):
+                schedule.routing(score, {**evidence, **change})
+
+    def test_host_evidence_binds_midi_and_every_render(self):
+        from Scripts.score_rebuild.unattended import outputs
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            for label in ["saved.mid", "reopened.mid", "Mix.wav", "Silence.wav"]:
+                (root / label).write_bytes(b"fixture")
+            self.assertEqual(len(outputs(root, self.score, "edits")), 3)
+            with self.assertRaises(FileNotFoundError):
+                outputs(root, self.score, "arrangement")
+            for line in self.score.lines:
+                (root / (line.name + ".wav")).write_bytes(line.name.encode())
+            before = outputs(root, self.score, "arrangement")
+            self.assertEqual(len(before), 6)
+            (root / "Mix.wav").write_bytes(b"replaced")
+            self.assertNotEqual(before, outputs(root, self.score, "arrangement"))
+
+    def roundtrip(self, transform=None):
+        smf = mido.MidiFile(file=io.BytesIO(midi.smf(self.score)))
+        smf.ticks_per_beat //= 2
+        for t in smf.tracks:
+            for e in t:
+                e.time //= 2
+        for t, lane in zip(smf.tracks[1:], self.score.lines):
+            t.insert(0, mido.MetaMessage("instrument_name", name=lane.name))
+        if transform:
+            transform(smf)
+        file = io.BytesIO()
+        smf.save(file=file)
+        return file.getvalue()
+
+    def test_sounding_chords_and_gm_notes_survive_480_ppq(self):
+        data = self.roundtrip()
+        result, proof = midi.verify(self.score, data)
+        self.assertEqual(proof["notes"], 5)
+        self.assertEqual(result, self.score)
+        for line in result.lines:
+            self.assertLessEqual(len(line.cc), 2)
+            self.assertEqual({c for _, c, _ in line.cc}, {11})
+            self.assertEqual(line.channel == 9, line.role == "drums")
+            self.assertIn(line.name, {"Keys", "Drums (Kit)"})
+            self.assertIn(line.stack, {"Keys and Synths", "Rhythm"})
+            self.assertNotEqual(line.name, line.region)
+        with tempfile.TemporaryDirectory() as d:
+            result = midi.deliver(self.score, data, Path(d).resolve() / "MIDI")
+            self.assertEqual(len(result), 2)
+            for name, digest in result.items():
+                self.assertTrue(name.endswith(".mid"))
+                self.assertEqual(len(digest), 64)
+                part = mido.MidiFile(str(Path(d) / "MIDI" / name))
+                self.assertEqual(len(part.tracks), 2)
+                self.assertEqual(part.tracks[1].name + ".mid", name)
+                self.assertEqual(sum(e.type == "marker" for e in part.tracks[0]), 2)
+
+    def test_rejects_selection_signals_wrong_patch_and_extra_conductor_notes(self):
+        for extra in (
+            mido.Message("control_change", control=20, value=3),
+            mido.Message("control_change", control=11, value=30),
+            mido.Message("aftertouch", value=33),
+            mido.Message("note_on", note=117, velocity=49),
+            mido.Message("program_change", program=5),
+            mido.Message("sysex", data=[8, 2]),
+        ):
+            for track in (0, 1):
+                with self.subTest(extra=extra, track=track), self.assertRaises(Refuse):
+                    midi.verify(self.score, self.roundtrip(lambda m: m.tracks[track].insert(0, extra)))
+        with self.assertRaises(Refuse):
+            midi.verify(self.score, self.roundtrip(lambda m: setattr(m.tracks[1][0], "name", "Other")))
+
+    def test_bad_tempo_pitch_duration_and_velocity_are_not_a_round_trip(self):
+        for kind, field, difference in [
+            ("set_tempo", "tempo", 100), ("note_on", "velocity", 1),
+            ("note_off", "time", 1), ("note_on", "note", 1)
+        ]:
+            def change(m):
+                target = next(e for t in m.tracks for e in t if e.type == kind)
+                setattr(target, field, getattr(target, field) + difference)
+            with self.subTest(kind=kind, field=field), self.assertRaises(Refuse):
+                midi.verify(self.score, self.roundtrip(change))
+
+    def test_ambiguous_or_internal_labels_never_leak_from_input(self):
+        lead = [(i, "synth", label, "Lead", self.keys[:1]) for i, label in
+                enumerate(("Synth", "Synth", "XYZ88937", "악기", "Tape Delay"))]
+        score = arrange.make(self.clock, lead, ())
+        self.assertEqual(len({v.name for v in score.lines}), len(lead))
+        self.assertTrue(all("Lead" in v.name and "XYZ" not in v.name for v in score.lines))
+
+    def test_gm_and_melodic_ranges_are_enforced(self):
+        for role, pitch in [("drums", 82), ("percussion", 29), ("guitar", 120), ("bass", 98)]:
+            with self.subTest(role=role, pitch=pitch), self.assertRaises(Refuse):
+                arrange.make(self.clock, [(0, role, "", "", [notes.Note(.1, .2, pitch, 80)])], ())
+
+    def test_control_and_note_bounds(self):
+        with self.assertRaises(Refuse):
+            arrange.make(self.clock, [(0, "bass", "Bass", "", self.keys)], ())
+        with self.assertRaises(Refuse):
+            arrange.make(self.clock, [(0, "keyboard", "Keys", "", self.keys * 2)], ())
+        with self.assertRaises(Refuse):
+            arrange.make(self.clock, [(0, "drums", "", "", [])], ())
+
+    def test_strict_stereo_peak_at_the_timestamp_inside_a_note(self):
+        from Scripts.score_rebuild import qualification
+        line = next(line for line in self.score.lines if line.role == "drums")
+        rate = 44100
+        x = np.zeros((10 * rate, 2))
+        a, b, *_ = line.rows[0]
+        onset = int(np.ceil(self.clock.seconds(a) * rate - 1.e-7))
+        release = int(np.ceil(self.clock.seconds(b) * rate - 1.e-7))
+        x[onset - 1] = x[release] = 1
+        x[onset, 1] = .001
+        self.assertEqual(qualification.audibility(self.clock, line, x, rate)["silent"], 2)
+        x[release - 1, 1] = -.001001
+        self.assertEqual(qualification.audibility(self.clock, line, x, rate)["silent"], 0)
+        with self.assertRaisesRegex(Refuse, "short_track"):
+            qualification.audibility(self.clock, line, x[:release - 1], rate)
+
+    def test_polyphony_and_denominators_are_from_host_export(self):
+        from Scripts.score_rebuild import qualification
+        result, proof = midi.verify(self.score, self.roundtrip())
+        counts, errors = qualification.vocabulary(result)
+        self.assertEqual(errors, [])
+        kit, keys = counts
+        self.assertEqual(kit["gm"], 2)
+        self.assertEqual(kit["gmRate"], 1)
+        self.assertEqual(kit["kickWithHat"], 1)
+        self.assertEqual(keys["largestChord"], 3)
+        self.assertAlmostEqual(keys["soundingMean"], 3.)
+        self.assertEqual(keys["triads"], 1)
+        self.assertEqual(keys["controlsPerBar"], 2 / len(self.clock.tempi))
+        self.assertIsNone(keys["gmRate"])
+
+    def test_section_markers_order_and_collisions(self):
+        clip = np.zeros((beat.INPUT_RATE * 32, 2), "float32")
+        clip[beat.INPUT_RATE * 12:] = .1
+        grid = beat.Clock.make([500000] * 16)
+        tags = arrange.sections(grid, clip)
+        self.assertEqual(tags[0][0], 0)
+        self.assertGreaterEqual(len(tags), 2)
+        self.assertEqual(len(tags), len({name for tick, name in tags}))
+        self.assertTrue(all(b[0] - a[0] >= 2 * grid.bar for a, b in zip(tags, tags[1:])))
+
+
+if __name__ == "__main__":
+    unittest.main()

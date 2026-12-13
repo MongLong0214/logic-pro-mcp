@@ -1,0 +1,240 @@
+"""Run a single owned project, under the shared coordinator and live test lock."""
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+from contextlib import contextmanager
+
+from . import midi, probe, proof
+from .storage import (check_dir, data, digest, key, private_dir, put_json, read_json, require)
+
+
+def launch(folder, kind, attempt):
+    """The parent waits for the coordinator, without holding the inner lease."""
+    require(kind in ("arrangement", "edits"), "bad_session")
+    command = os.environ.get("LPM_LOGIC_RUN")
+    require(sys.platform == "darwin" and command and os.path.isabs(command)
+            and os.access(command, os.X_OK), "shared_coordinator_required")
+    proc = subprocess.run([command, "score-rebuild", "normal", "--", sys.executable, "-B", "-m",
+                           "Scripts.score_rebuild.unattended", str(folder), kind, attempt], check=False)
+    require(proc.returncode != 77, "system_events_unavailable")
+    require(proc.returncode == 0, "native_session_incomplete")
+
+
+def check_owner():
+    from Scripts.verify.live import exclusive
+    lock = os.environ.get("LOGIC_LOCK")
+    require(lock and os.path.isabs(lock), "shared_lock_required")
+    fields = data(Path(lock + ".owner"), 4096).decode("utf-8").split()
+    require(fields[:3] == [str(os.getppid()), "score-rebuild", "normal"], "coordinator_changed")
+    require(read_json(Path(exclusive.lock_path()))["pid"] == os.getpid(), "live_lock_lost")
+
+
+@contextmanager
+def detached(folder):
+    """Only sequester the worker's own generated bank and draft directories."""
+    fds = []
+    try:
+        for name in ("Instruments", "Draft"):
+            root = check_dir(folder / name)
+            fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            info = os.fstat(fd)
+            if not (os.path.samestat(info, root.lstat()) and info.st_uid == os.getuid()
+                    and stat.S_IMODE(info.st_mode) == 0o700):
+                os.close(fd)
+                raise RuntimeError("unsafe_bank_identity")
+            fds.append(fd)
+            os.fchmod(fd, 0)
+            require(not os.access(root, os.R_OK), "cannot_isolate_generated_bank")
+        yield
+    finally:
+        for fd in reversed(fds):
+            try:
+                os.fchmod(fd, 0o700)
+            finally:
+                os.close(fd)
+
+
+def read_score(folder):
+    from .beat import Clock
+    from .arrange import Line, Score
+    record = read_json(folder / "Score" / "performance.json")
+    value = record["score"]
+    require(key(value) == record["measurements"]["performance"], "score_changed")
+    clock = Clock.make(value["clock"]["tempi"], value["clock"]["meter"])
+    lines = tuple(Line(**dict(v, rows=tuple(map(tuple, v["rows"])), cc=tuple(map(tuple, v["cc"]))))
+                  for v in value["lines"])
+    score = Score(clock, lines, tuple(map(tuple, value["markers"])))
+    from dataclasses import asdict
+    require(key(asdict(score)) == key(value), "invalid_clock")
+    return score
+
+
+def stem_passes(score):
+    """Bounce split parts through the real output strip as a group as well."""
+    groups = {}
+    for line in score.lines:
+        groups.setdefault(line.part, []).append(line)
+    result = {}
+    for i, members in groups.items():
+        if len(members) > 1:
+            label = members[0].role.title() + " Ensemble " + str(i + 1)
+            result[label] = [q.region for q in members]
+    return result
+
+
+def outputs(root, score, kind):
+    names = ["saved.mid", "reopened.mid", "Mix.wav"]
+    if kind == "arrangement":
+        names += ["Silence.wav"] + [line.name + ".wav" for line in score.lines]
+        names.extend(label + ".wav" for label in stem_passes(score))
+    require(len(names) == len({name.casefold() for name in names}), "conflicting_output_names")
+    return {name: digest(root / name) for name in names}
+
+
+def _work(s, folder, kind, score, path, hashes):
+    from . import exchange, logic, locales
+    from .storage import publish
+    s.root = path.parent
+    s.package = path
+    s.created = False
+    s.instruments = folder / "Instruments"
+    s.titles = {line.region: line.name for line in score.lines}
+    s.score = score
+    s.src = folder / ("Arrangement.mid" if kind == "arrangement" else "Edit Study.mid")
+    require(data(s.src) == midi.smf(score), "input_midi_changed")
+    s.hashes = hashes
+    lanes = dict(s.titles)
+    if score.markers:
+        s.src = s.root / "Section Layout.mid"
+        publish(s.src, midi.marker_import(score))
+        lanes.update({label: None for _, label in score.markers})
+    s.meta = dict(lanes=lanes, digest=digest(s.src),
+                  clock=dict(tempi=score.clock.tempi, bars=len(score.clock.tempi),
+                             endtick=score.clock.end, end=score.clock.starts[-1]))
+    s.log("initial", dict(kind=kind, pid=s.pid, midi=s.meta["digest"]))
+    try:
+        s.settings()
+        s.create(s.src)
+        if score.markers:
+            locales.markers(s)
+        locales.remove_empty(s)
+        exchange.install(s)
+        layout = locales.assemble(s)
+        s.save_as(path, True)
+        require(s.path == path and s.doc(s.project()) == path, "saved_path_changed")
+        before = s.export("saved")
+        s.restore_collection()
+        s.close()
+        initial = proof.package(path, score, hashes)
+        put_json(s.root / "package.json", initial)
+        s.created = False
+        with detached(folder):
+            s.settings()
+            s.reopen(path)
+            require(s.doc(s.project()) == path and not any(s.mute_state().values()), "unexpected_project")
+            require(locales.verify_headers(s) == layout, "reopen_layout_changed")
+            membership = locales.verify_members(s)
+            for lane, title in s.titles.items():
+                exchange.browser(s, False)
+                s.focus(lane)
+                exchange.verify_strip(s, lane, title)
+            after = s.export("reopened")
+            require(before == after, "midi_changed")
+            s.bounce("Mix")
+            if kind == "arrangement":
+                for lane, title in s.titles.items():
+                    s.set_mutes({name: name != lane for name in s.titles})
+                    s.bounce(title)
+                for label, regions in stem_passes(score).items():
+                    s.set_mutes({name: name not in regions for name in s.titles})
+                    s.bounce(label)
+                s.set_mutes({name: True for name in s.titles})
+                s.bounce("Silence")
+                s.set_mutes({name: False for name in s.titles})
+            s.restore_output()
+            s.close()
+        final = proof.package(path, score, hashes)
+        require(final["mediaDigest"] == initial["mediaDigest"] and
+                final["projectData"] == initial["projectData"], "saved_data_changed")
+        logic.clear_host(s.ax)
+        evidence = outputs(s.root, score, kind)
+        put_json(s.root / "host.json", dict(completed=True, initial=initial, final=final,
+                                           export=after, evidence=evidence, headers=layout, groups=membership,
+                                           reopenedWithBankDetached=True))
+    finally:
+        # Never issue a general close, a blanket discard, or a click on an
+        # unknown window. The AX owner and the saved path must both match.
+        if not getattr(s, "lost_front", False):
+            if s.own and s.created and s.path != path and not s.package.exists() and s.in_project():
+                # Preserve a failed import under its own name before relinquishing
+                # the desktop. Never discard an untitled document by title alone.
+                locales.draft(s)
+                s.save_as(s.root / "Unfinished Arrangement.logicx")
+                s.restore_collection()
+                s.close()
+            if s.own and s.path == path and s.in_project() and s.doc(s.own) == path:
+                s.restore_output()
+                s.restore_collection()
+                s.close()
+            if not s.own and not s.windows():
+                s.revert_policy()
+
+
+def one_session(folder, kind, attempt, *, monitor=None):
+    from Scripts.verify.live import exclusive, cfbridge
+    from AppKit import NSRunningApplication
+    from . import logic
+    from .runner import revision
+    require(kind in ("arrangement", "edits"), "bad_session")
+    base = private_dir(check_dir(folder))
+    require(read_json(folder / "settings.json") == revision(), "settings_changed")
+    score = read_score(folder)
+    title = read_json(folder / "request.json")["project"]
+    from .storage import display
+    require(display(title, 110) == title and title.endswith(" - Instrumental Rebuild v01"), "invalid_name")
+    if kind == "edits":
+        score, _ = probe.design(score)
+        title = "Instrument Editing Study"
+    hashes = proof.expected(folder, score)
+    env = {}
+    with exclusive.claim("instrumental score reconstruction", 45, env) as held:
+        require(held, "live_lane_busy")
+        check_owner()
+        require(logic.available() and logic.idle() >= 120, "host_busy")
+        app = logic.one(NSRunningApplication.runningApplicationsWithBundleIdentifier_("com.apple.logic10"),
+                        "running Logic")
+        ax = cfbridge.AX(app.processIdentifier(), messaging_timeout_s=1.8)
+        logic.base, logic.owner = base, check_owner
+        try:
+            require(ax.ax.AXIsProcessTrusted(), "accessibility_required")
+            logic.clear_host(ax)
+            logic.preflight(app.processIdentifier())
+            require(attempt.isascii() and attempt.isdecimal(), "unsafe_attempt")
+            root = private_dir(check_dir(folder / "Host" / kind / attempt))
+            require(not any(root.iterdir()), "host_attempt_exists")
+            from contextlib import nullcontext
+            with monitor(app.processIdentifier(), kind) if monitor else nullcontext() as budget:
+                def check():
+                    check_owner()
+                    if budget is not None:
+                        budget.check()
+                logic.owner = check
+                from .storage import Preferences
+                session = logic.Session(app, ax)
+                session.preferences = Preferences(base.parents[1])
+                _work(session, folder, kind, score, root / (title + ".logicx"), hashes)
+        finally:
+            logic.base = logic.owner = None
+            ax.close()
+
+
+if __name__ == "__main__":
+    from .storage import Refuse
+    try:
+        one_session(Path(sys.argv[1]), sys.argv[2], sys.argv[3])
+    except Refuse as exc:
+        if str(exc) == "system_events_unavailable":
+            raise SystemExit(77) from None
+        raise
