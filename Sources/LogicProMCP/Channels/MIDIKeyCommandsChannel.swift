@@ -20,6 +20,8 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
     let transport: any KeyCmdTransportProtocol
     let approvalStore: any ManualValidationStoring
     private let history: MIDIKeyCommandBindingHistory?
+    private var recordedIdentity: MIDIKeyCommandBindingHistory.Identity?
+    private var recordedOperations: Set<String> = []
     private var verifiedOperations: Set<String> = []
     private var stopping = false
     private var verifiedExecutionsInFlight = 0
@@ -123,6 +125,8 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
     func stop() async {
         stopping = true
         verifiedOperations.removeAll()
+        recordedIdentity = nil
+        recordedOperations.removeAll()
         if verifiedExecutionsInFlight > 0 {
             await withCheckedContinuation { continuation in
                 stopWaiters.append(continuation)
@@ -140,8 +144,14 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
         }
         verifiedOperations.insert(operation)
         // Losing diagnostic history must not turn a completed verification into a retry.
+        guard let history, let current = history.identity() else { return }
+        if recordedIdentity != current {
+            recordedOperations.removeAll()
+            recordedIdentity = current
+        }
+        recordedOperations.insert(operation)
         do {
-            try history?.save(verifiedOperations)
+            try history.save(recordedOperations, for: current)
         } catch {
             Log.warn("Could not save MIDI binding history", subsystem: "keycmd")
         }

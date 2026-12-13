@@ -191,7 +191,9 @@ actor MockKeyCmdTransport: KeyCmdTransportProtocol {
 @Test func bindingHistoryIsDiagnosticOnlyAndFilteredByIdentity() async throws {
     let url = manualValidationStoreURL(prefix: "binding-history")
     defer { try? FileManager.default.removeItem(at: url) }
-    let store = MIDIKeyCommandBindingHistory(url: url)
+    let store = MIDIKeyCommandBindingHistory(url: url) {
+        .init(bundleID: "fixture", logicVersion: "fixture-version", presetSHA256: "fixture-preset")
+    }
     let operation = "transport.toggle_metronome"
     let channel = MIDIKeyCommandsChannel(transport: MockKeyCmdTransport(), history: store)
     try await channel.start()
@@ -208,9 +210,27 @@ actor MockKeyCmdTransport: KeyCmdTransportProtocol {
     let health = await fresh.healthCheck()
     #expect(health.detail.contains("Recorded bindings: 1"))
     #expect(!health.ready)
-    let check = SetupDoctor.keycmdReferenceCheck(runtime: .production, profile: .keycmd, history: store)
+    var runtime = SetupDoctor.Runtime.production
+    runtime.bindingHistory = store
+    runtime.keyCommandsPresetStaged = { true }
+    let check = SetupDoctor.keycmdReferenceCheck(runtime: runtime, profile: .keycmd)
     #expect(check.evidence["recorded_binding_count"] == "1")
     #expect(check.evidence["unattended_qualification"] == "unaffected")
+
+    for (version, preset) in [("other", "fixture-preset"), ("fixture-version", "other")] {
+        let changed = MIDIKeyCommandBindingHistory(url: url) {
+            .init(bundleID: "fixture", logicVersion: version, presetSHA256: preset)
+        }
+        runtime.bindingHistory = changed
+        let stale = SetupDoctor.keycmdReferenceCheck(runtime: runtime, profile: .keycmd)
+        #expect(stale.evidence["recorded_binding_count"] == "0")
+        let other = MIDIKeyCommandsChannel(transport: MockKeyCmdTransport(), history: changed)
+        try await other.start()
+        let otherHealth = await other.healthCheck()
+        #expect(otherHealth.detail.contains("Recorded bindings: 0"))
+    }
+    let unknown = MIDIKeyCommandBindingHistory(url: url) { nil }
+    #expect(unknown.operations.isEmpty)
 
     let data = try Data(contentsOf: url)
     let record = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])

@@ -1,4 +1,5 @@
 import CoreGraphics
+import CryptoKit
 import Foundation
 
 /// The exact assignment label Logic displays after a MIDI Key Command binding settles.
@@ -258,30 +259,51 @@ struct MIDIKeyCommandBindingCatalog {
 /// The last verified set is diagnostic history. No routing decision reads this file.
 struct MIDIKeyCommandBindingHistory: Sendable {
     static let port = "LogicProMCP-KeyCmd-Internal"
+    struct Identity: Codable, Equatable, Sendable {
+        let bundleID: String
+        let logicVersion: String
+        let presetSHA256: String
+    }
+
     static let standard = Self(url: FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Application Support/LogicProMCP/midi-key-commands.json"))
+        .appendingPathComponent("Library/Application Support/LogicProMCP/midi-key-commands.json")) {
+        // Fingerprint the effective saved command table, never the staged reference file.
+        guard let app = LogicProTarget.runningApplication(),
+              let id = app.bundleIdentifier, let url = app.bundleURL,
+              let version = Bundle(url: url)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+              !version.isEmpty,
+              let commands = CFPreferencesCopyAppValue("KeyCommands" as CFString, id as CFString) as? [String: Any],
+              !commands.isEmpty,
+              let data = try? PropertyListSerialization.data(fromPropertyList: commands, format: .xml, options: 0)
+        else { return nil }
+        let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        return Identity(bundleID: id, logicVersion: version, presetSHA256: digest)
+    }
 
     let url: URL
+    let identity: @Sendable () -> Identity?
     private struct Record: Codable {
+        let identity: Identity
         let port: String
         let bindings: [MIDIKeyCommandBindingCatalog.Entry]
     }
 
     var operations: Set<String> {
-        guard let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+        guard let current = identity(),
+              let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
               info.isRegularFile == true, info.isSymbolicLink != true,
               let size = info.fileSize, size <= 64 * 1024,
               let data = try? Data(contentsOf: url),
               let record = try? JSONDecoder().decode(Record.self, from: data),
-              record.port == Self.port else { return [] }
+              record.identity == current, record.port == Self.port else { return [] }
         return Set(MIDIKeyCommandBindingCatalog.entries.compactMap { entry in
             record.bindings.contains(entry) ? entry.operation : nil
         })
     }
 
-    func save(_ verified: Set<String>) throws {
+    func save(_ verified: Set<String>, for current: Identity) throws {
         let bindings = MIDIKeyCommandBindingCatalog.entries.filter { verified.contains($0.operation) }
-        let data = try JSONEncoder().encode(Record(port: Self.port, bindings: bindings))
+        let data = try JSONEncoder().encode(Record(identity: current, port: Self.port, bindings: bindings))
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: url, options: .atomic)
     }

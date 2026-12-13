@@ -146,7 +146,9 @@ The Key Commands channel in health and the keycmd/full doctor check
 bindings from `~/Library/Application Support/LogicProMCP/midi-key-commands.json`.
 Only the internal functional verification path records bindings. Public check mode leaves
 the file untouched. A different port, command, channel, CC or value invalidates the match.
-A missing or unreadable record counts as zero. A saved record never enables routing.
+History is scoped to the running Logic application, its version and a SHA-256 digest of its
+saved KeyCommands table. A changed preset, unavailable identity or missing record counts as zero.
+Only the digest is stored for the preset. A saved record never enables routing.
 
 The following mapped keycmd-only/channel-only paths therefore report `unattended_unavailable`:
 
