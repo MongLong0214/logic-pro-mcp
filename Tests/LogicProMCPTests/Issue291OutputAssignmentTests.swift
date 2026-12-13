@@ -1410,7 +1410,8 @@ private func dispatch(
         params: params,
         router: router,
         cache: StateCache(),
-        targetRegistry: targetRegistry
+        targetRegistry: targetRegistry,
+        verifiedGate: VerifiedOpGate()
     )
     let data = try #require(sharedToolText(result).data(using: .utf8))
     return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])

@@ -1371,7 +1371,7 @@ struct Issue291PhysicalStripReferenceTests {
             let requested = command == "set_pan" ? 1.0 : AXValueExtractors.logicMixerFaderPositionToContract(110.0 / 233.0)
             let result = await MixerDispatcher.handle(command: command,
                 params: ["target_ref": .string(reference), "value": .double(requested)], router: router, cache: cache,
-                targetRegistry: registry, liveTrackName: { [0: "A", 1: "B"][$0] }, liveTrackNames: { [0: "A", 1: "B"] })
+                targetRegistry: registry, liveTrackName: { [0: "A", 1: "B"][$0] }, liveTrackNames: { [0: "A", 1: "B"] }, verifiedGate: VerifiedOpGate())
             let body = try #require(sharedJSONObject(sharedToolText(result)))
             #expect(body["state"] as? String == "A")
             #expect(body["target_ref"] as? String == reference)
@@ -1798,7 +1798,7 @@ struct Issue291PhysicalStripReferenceTests {
             let result = await MixerDispatcher.handle(command: "set_output_verified",
                 params: ["target_ref": .string(reference), "destination": .object(["kind": .string("physical"),
                          "ports": .array([.int(3), .int(4)])])], router: router, cache: cache,
-                targetRegistry: registry, liveTrackName: { [0: "A", 1: "B"][$0] }, liveTrackNames: { [0: "A", 1: "B"] })
+                targetRegistry: registry, liveTrackName: { [0: "A", 1: "B"][$0] }, liveTrackNames: { [0: "A", 1: "B"] }, verifiedGate: VerifiedOpGate())
             let body = try #require(sharedJSONObject(sharedToolText(result)))
             #expect(body["state"] as? String == "A")
             #expect(body["target_ref"] as? String == reference)
@@ -1820,7 +1820,7 @@ struct Issue291PhysicalStripReferenceTests {
             let result = await MixerDispatcher.handle(command: "set_output_verified",
                 params: ["target_ref": .string(reference), "destination": .object(["kind": .string("physical"),
                          "ports": .array([.int(3), .int(4)])])], router: router, cache: cache,
-                targetRegistry: registry, liveTrackName: { [0: "A", 1: "B"][$0] }, liveTrackNames: { [0: "A", 1: "B"] })
+                targetRegistry: registry, liveTrackName: { [0: "A", 1: "B"][$0] }, liveTrackNames: { [0: "A", 1: "B"] }, verifiedGate: VerifiedOpGate())
             let body = try #require(sharedJSONObject(sharedToolText(result)))
             #expect(body["state"] as? String == "C")
             #expect(body["error"] as? String == "transport_state_unknown")
@@ -1850,7 +1850,7 @@ struct Issue291PhysicalStripReferenceTests {
             #expect(Set(rows.compactMap { $0["mixer_strip_ref"] as? String }).count == 3)
             let result = await MixerDispatcher.handle(command: "set_volume",
                 params: ["target_ref": .string(reference), "value": .double(AXValueExtractors.logicMixerFaderPositionToContract(110.0 / 233.0))], router: router, cache: cache,
-                targetRegistry: registry, liveTrackName: { [0: "A", 1: "B"][$0] }, liveTrackNames: { [0: "A", 1: "B"] })
+                targetRegistry: registry, liveTrackName: { [0: "A", 1: "B"][$0] }, liveTrackNames: { [0: "A", 1: "B"] }, verifiedGate: VerifiedOpGate())
             #expect(sharedJSONObject(sharedToolText(result))?["state"] as? String == "A")
             #expect(fixture.value(fixture.volumes[2]) == 110)
             #expect(!fixture.mutations.isEmpty && fixture.mutations.allSatisfy { CFEqual($0.0, fixture.volumes[2]) })
@@ -1885,7 +1885,7 @@ struct Issue291PhysicalStripReferenceTests {
             #expect((sharedJSONObject(sharedResourceText(individual))?["strip"] as? [String: Any])?["mixer_strip_ref"] as? String == references[1])
             let result = await MixerDispatcher.handle(command: "set_pan", params: ["target_ref": .string(references[1]), "value": .double(-1)],
                 router: router, cache: cache, targetRegistry: registry, liveTrackName: { [0: "Same", 1: "Same"][$0] },
-                liveTrackNames: { [0: "Same", 1: "Same"] })
+                liveTrackNames: { [0: "Same", 1: "Same"] }, verifiedGate: VerifiedOpGate())
             #expect(sharedJSONObject(sharedToolText(result))?["state"] as? String == "A")
             #expect(fixture.value(fixture.pans[1]) == -64)
             #expect(fixture.mutations.allSatisfy { CFEqual($0.0, fixture.pans[1]) })
@@ -1907,7 +1907,7 @@ struct Issue291PhysicalStripReferenceTests {
             #expect(after[2]["mixer_strip_ref"] as? String == bReference)
             let result = await MixerDispatcher.handle(command: "set_volume",
                 params: ["target_ref": .string(auxReference), "value": .double(AXValueExtractors.logicMixerFaderPositionToContract(110.0 / 233.0))],
-                router: router, cache: cache, targetRegistry: registry, liveTrackName: { [0: "A", 1: "B"][$0] }, liveTrackNames: { [0: "A", 1: "B"] })
+                router: router, cache: cache, targetRegistry: registry, liveTrackName: { [0: "A", 1: "B"][$0] }, liveTrackNames: { [0: "A", 1: "B"] }, verifiedGate: VerifiedOpGate())
             #expect(sharedJSONObject(sharedToolText(result))?["state"] as? String == "A")
             #expect(fixture.value(fixture.volumes[2]) == 110)
             #expect(fixture.mutations.allSatisfy { CFEqual($0.0, fixture.volumes[2]) })
@@ -1932,7 +1932,7 @@ struct Issue291PhysicalStripReferenceTests {
             default: await registry.bumpTopologyGeneration()
             }
             let result = await MixerDispatcher.handle(command: "set_volume", params: ["target_ref": .string(reference), "value": .double(0.6)],
-                router: router, cache: cache, targetRegistry: registry, liveTrackName: { [0: "A", 1: "B"][$0] }, liveTrackNames: { [0: "A", 1: "B"] })
+                router: router, cache: cache, targetRegistry: registry, liveTrackName: { [0: "A", 1: "B"][$0] }, liveTrackNames: { [0: "A", 1: "B"] }, verifiedGate: VerifiedOpGate())
             #expect(sharedJSONObject(sharedToolText(result))?["error"] as? String == "stale_target_reference")
             #expect(fixture.mutations.isEmpty)
         }
@@ -1950,7 +1950,7 @@ struct Issue291PhysicalStripReferenceTests {
             var params: [String: Value] = ["value": .double(AXValueExtractors.logicMixerFaderPositionToContract(110.0 / 233.0))]
             if useReference { params["target_ref"] = .string(reference) } else { params["track"] = .int(0) }
             let result = await MixerDispatcher.handle(command: "set_volume", params: params, router: router, cache: cache,
-                targetRegistry: registry, liveTrackName: { [0: "A", 1: "B"][$0] }, liveTrackNames: { [0: "A", 1: "B"] })
+                targetRegistry: registry, liveTrackName: { [0: "A", 1: "B"][$0] }, liveTrackNames: { [0: "A", 1: "B"] }, verifiedGate: VerifiedOpGate())
             #expect(sharedJSONObject(sharedToolText(result))?["state"] as? String == "A")
             #expect(fixture.value(fixture.headerVolumes[0]) == 110)
             #expect(fixture.mutations.allSatisfy { CFEqual($0.0, fixture.headerVolumes[0]) })
@@ -1995,7 +1995,7 @@ struct Issue291PhysicalStripReferenceTests {
             let again = try await resourceRows(cache, registry, router)
             #expect(again[index]["mixer_strip_ref"] as? String == reference)
             let result = await MixerDispatcher.handle(command: "set_pan", params: ["target_ref": .string(reference), "value": .double(1)],
-                router: router, cache: cache, targetRegistry: registry, liveTrackName: { [0: "A", 1: "B"][$0] }, liveTrackNames: { [0: "A", 1: "B"] })
+                router: router, cache: cache, targetRegistry: registry, liveTrackName: { [0: "A", 1: "B"][$0] }, liveTrackNames: { [0: "A", 1: "B"] }, verifiedGate: VerifiedOpGate())
             #expect(sharedJSONObject(sharedToolText(result))?["state"] as? String == "A")
             #expect(fixture.value(fixture.pans[index]) == 63)
             #expect(fixture.mutations.allSatisfy { CFEqual($0.0, fixture.pans[index]) })
@@ -2019,7 +2019,7 @@ struct Issue291PhysicalStripReferenceTests {
                 #expect(await registry.currentProjectIdentity?.projectFilePath == changedPath)
             }
             let result = await MixerDispatcher.handle(command: "set_volume", params: ["target_ref": .string(reference), "value": .double(0.6)],
-                router: router, cache: cache, targetRegistry: registry, liveTrackName: { [0: "A", 1: "B"][$0] }, liveTrackNames: { [0: "A", 1: "B"] })
+                router: router, cache: cache, targetRegistry: registry, liveTrackName: { [0: "A", 1: "B"][$0] }, liveTrackNames: { [0: "A", 1: "B"] }, verifiedGate: VerifiedOpGate())
             #expect(sharedJSONObject(sharedToolText(result))?["error"] as? String == "stale_target_reference")
             #expect(fixture.mutations.isEmpty)
         }
@@ -2044,7 +2044,7 @@ struct Issue291PhysicalStripReferenceTests {
             }
             defer { fixture.onAttributeRead = nil }
             let result = await MixerDispatcher.handle(command: "set_volume", params: ["target_ref": .string(reference), "value": .double(0.6)],
-                router: router, cache: cache, targetRegistry: registry, liveTrackName: { [0: "A", 1: "B"][$0] }, liveTrackNames: { [0: "A", 1: "B"] })
+                router: router, cache: cache, targetRegistry: registry, liveTrackName: { [0: "A", 1: "B"][$0] }, liveTrackNames: { [0: "A", 1: "B"] }, verifiedGate: VerifiedOpGate())
             #expect(sharedJSONObject(sharedToolText(result))?["error"] as? String == "stale_target_reference")
             #expect(fixture.mutations.isEmpty)
             #expect(fixture.value(replacement) == 100)
@@ -2074,7 +2074,7 @@ struct Issue291PhysicalStripReferenceTests {
             let (cache, registry, router, rows) = try await publish(fixture)
             let reference = try #require(rows[0]["mixer_strip_ref"] as? String)
             let result = await MixerDispatcher.handle(command: "set_pan", params: ["target_ref": .string(reference), "value": .double(1)],
-                router: router, cache: cache, targetRegistry: registry, liveTrackName: { [0: "A", 1: "B"][$0] }, liveTrackNames: { [0: "A", 1: "B"] })
+                router: router, cache: cache, targetRegistry: registry, liveTrackName: { [0: "A", 1: "B"][$0] }, liveTrackNames: { [0: "A", 1: "B"] }, verifiedGate: VerifiedOpGate())
             if duplicate {
                 #expect(sharedJSONObject(sharedToolText(result))?["state"] as? String == "C")
                 #expect(fixture.mutations.isEmpty)
@@ -2146,7 +2146,7 @@ struct Issue291PhysicalStripReferenceTests {
                 fixture.childrenReadResult = { CFEqual($0, late) ? .failure(.init(raw: AXError.cannotComplete.rawValue)) : nil }
             }
             let result = await MixerDispatcher.handle(command: "set_pan", params: ["target_ref": .string(reference), "value": .double(1)],
-                router: router, cache: cache, targetRegistry: registry, liveTrackName: { [0: "A", 1: "B"][$0] }, liveTrackNames: { [0: "A", 1: "B"] })
+                router: router, cache: cache, targetRegistry: registry, liveTrackName: { [0: "A", 1: "B"][$0] }, liveTrackNames: { [0: "A", 1: "B"] }, verifiedGate: VerifiedOpGate())
             #expect(sharedJSONObject(sharedToolText(result))?["state"] as? String == "C")
             #expect(fixture.mutations.isEmpty)
             #expect(fixture.value(fixture.pans[0]) == 0)
@@ -2169,7 +2169,7 @@ struct Issue291PhysicalStripReferenceTests {
                 fixture.b.setChildren(fixture.window, fixture.b.makeAXRuntime().children(fixture.window).filter { !CFEqual($0, fixture.mixer) })
             }
             let result = await MixerDispatcher.handle(command: "set_pan", params: ["target_ref": .string(reference), "value": .double(1)],
-                router: router, cache: cache, targetRegistry: registry, liveTrackName: { [0: "A", 1: "B"][$0] }, liveTrackNames: { [0: "A", 1: "B"] })
+                router: router, cache: cache, targetRegistry: registry, liveTrackName: { [0: "A", 1: "B"][$0] }, liveTrackNames: { [0: "A", 1: "B"] }, verifiedGate: VerifiedOpGate())
             #expect(sharedJSONObject(sharedToolText(result))?["error"] as? String == "stale_target_reference")
             #expect(fixture.mutations.isEmpty)
         }
@@ -2185,12 +2185,12 @@ struct Issue291PhysicalStripReferenceTests {
             let rows = try await resourceRows(cache, registry, router)
             #expect(rows.allSatisfy { $0["mixer_strip_ref"] == nil })
             let refused = await MixerDispatcher.handle(command: "set_volume", params: ["target_ref": .string(reference), "value": .double(0.6)],
-                router: router, cache: cache, targetRegistry: registry, liveTrackName: { [0: "A", 1: "B"][$0] }, liveTrackNames: { [0: "A", 1: "B"] })
+                router: router, cache: cache, targetRegistry: registry, liveTrackName: { [0: "A", 1: "B"][$0] }, liveTrackNames: { [0: "A", 1: "B"] }, verifiedGate: VerifiedOpGate())
             #expect(sharedJSONObject(sharedToolText(refused))?["state"] as? String == "C")
             #expect(fixture.mutations.isEmpty)
             let legacy = await MixerDispatcher.handle(command: "set_volume",
                 params: ["track": .int(0), "value": .double(AXValueExtractors.logicMixerFaderPositionToContract(110.0 / 233.0))],
-                router: router, cache: cache, targetRegistry: registry, liveTrackName: { [0: "A", 1: "B"][$0] }, liveTrackNames: { [0: "A", 1: "B"] })
+                router: router, cache: cache, targetRegistry: registry, liveTrackName: { [0: "A", 1: "B"][$0] }, liveTrackNames: { [0: "A", 1: "B"] }, verifiedGate: VerifiedOpGate())
             #expect(sharedJSONObject(sharedToolText(legacy))?["state"] as? String == "A")
             #expect(fixture.value(fixture.headerVolumes[0]) == 110)
             #expect(fixture.volumes.allSatisfy { fixture.value($0) == 100 })
@@ -2218,7 +2218,7 @@ struct Issue291PhysicalStripReferenceTests {
             let reference = try #require(rows[2]["mixer_strip_ref"] as? String)
             #expect(Set(rows.compactMap { $0["mixer_strip_ref"] as? String }).count == 3)
             let result = await MixerDispatcher.handle(command: "set_pan", params: ["target_ref": .string(reference), "value": .double(1)],
-                router: router, cache: cache, targetRegistry: registry, liveTrackName: { _ in nil }, liveTrackNames: { [:] })
+                router: router, cache: cache, targetRegistry: registry, liveTrackName: { _ in nil }, liveTrackNames: { [:] }, verifiedGate: VerifiedOpGate())
             #expect(sharedJSONObject(sharedToolText(result))?["state"] as? String == "A")
             #expect(fixture.value(fixture.pans[2]) == 63)
             #expect(fixture.mutations.allSatisfy { CFEqual($0.0, fixture.pans[2]) })
@@ -2263,7 +2263,7 @@ struct Issue291PhysicalStripReferenceTests {
                 ? ["target_ref": .string(reference), "destination": .object(["kind": .string("physical"), "ports": .array([.int(3), .int(4)])])]
                 : ["target_ref": .string(reference), "value": .double(command == "set_pan" ? 1 : AXValueExtractors.logicMixerFaderPositionToContract(110.0 / 233.0))]
             let result = await MixerDispatcher.handle(command: command, params: params,
-                router: router, cache: cache, targetRegistry: registry, liveTrackName: { [0: "A", 1: "B"][$0] }, liveTrackNames: { [0: "A", 1: "B"] })
+                router: router, cache: cache, targetRegistry: registry, liveTrackName: { [0: "A", 1: "B"][$0] }, liveTrackNames: { [0: "A", 1: "B"] }, verifiedGate: VerifiedOpGate())
             let receipt = try #require(sharedJSONObject(sharedToolText(result)))
             #expect(receipt["state"] as? String == "A")
             #expect(receipt["track"] == nil)
@@ -2322,7 +2322,7 @@ struct Issue291PhysicalStripReferenceTests {
             #expect(observed[0].volume == 0, "a failed unique fader selection must not supply a typed value")
             let result = await MixerDispatcher.handle(command: "set_volume",
                 params: ["target_ref": .string(reference), "value": .double(AXValueExtractors.logicMixerFaderPositionToContract(110.0 / 233.0))],
-                router: router, cache: cache, targetRegistry: registry, liveTrackName: { [0: "A", 1: "B"][$0] }, liveTrackNames: { [0: "A", 1: "B"] })
+                router: router, cache: cache, targetRegistry: registry, liveTrackName: { [0: "A", 1: "B"][$0] }, liveTrackNames: { [0: "A", 1: "B"] }, verifiedGate: VerifiedOpGate())
             #expect(sharedJSONObject(sharedToolText(result))?["state"] as? String == "C")
             #expect(fixture.mutations.isEmpty)
             #expect(fixture.value(fixture.volumes[0]) == 100)
@@ -2341,7 +2341,7 @@ struct Issue291PhysicalStripReferenceTests {
             fixture.b.setAttribute(fixture.pans[0], kAXHelpAttribute as String, identity == "send"
                 ? "Send Level knob. Set the level of the signal sent to the aux channel strip." : "Zoom slider")
             let result = await MixerDispatcher.handle(command: "set_pan", params: ["target_ref": .string(reference), "value": .double(1)],
-                router: router, cache: cache, targetRegistry: registry, liveTrackName: { [0: "A", 1: "B"][$0] }, liveTrackNames: { [0: "A", 1: "B"] })
+                router: router, cache: cache, targetRegistry: registry, liveTrackName: { [0: "A", 1: "B"][$0] }, liveTrackNames: { [0: "A", 1: "B"] }, verifiedGate: VerifiedOpGate())
             #expect(sharedJSONObject(sharedToolText(result))?["state"] as? String == "C")
             #expect(fixture.mutations.isEmpty)
             #expect(fixture.value(fixture.pans[0]) == 0)
@@ -2368,7 +2368,7 @@ struct Issue291PhysicalStripReferenceTests {
             defer { fixture.onChildrenResultRead = nil }
             let result = await MixerDispatcher.handle(command: "set_output_verified",
                 params: ["target_ref": .string(reference), "destination": .object(["kind": .string("physical"), "ports": .array([.int(3), .int(4)])])],
-                router: router, cache: cache, targetRegistry: registry, liveTrackName: { [0: "A", 1: "B"][$0] }, liveTrackNames: { [0: "A", 1: "B"] })
+                router: router, cache: cache, targetRegistry: registry, liveTrackName: { [0: "A", 1: "B"][$0] }, liveTrackNames: { [0: "A", 1: "B"] }, verifiedGate: VerifiedOpGate())
             let receipt = try #require(sharedJSONObject(sharedToolText(result)))
             #expect(receipt["state"] as? String == "A")
             let changed: Bool = try #require(receipt["changed"] as? Bool)

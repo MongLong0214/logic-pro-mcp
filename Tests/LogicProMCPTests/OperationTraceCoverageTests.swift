@@ -866,7 +866,7 @@ private func dispatchOperationTraceCoverageSpec(
                 request["target_ref"] = .string(context.reference)
                 return await FeatureFlags.withAdr002TargetRefForTests(true) {
                     await MixerDispatcher.handle(command: spec.command, params: request,
-                        router: router, cache: context.cache, targetRegistry: context.registry)
+                        router: router, cache: context.cache, targetRegistry: context.registry, verifiedGate: VerifiedOpGate())
                 }
             } catch {
                 Issue.record("Retained Send mode trace fixture failed: \(error)")
@@ -899,7 +899,7 @@ private func dispatchOperationTraceCoverageSpec(
                 physicalParams["target_ref"] = .string(try #require(physicalReference))
                 return await FeatureFlags.withAdr002TargetRefForTests(true) {
                     await MixerDispatcher.handle(command: spec.command, params: physicalParams,
-                        router: router, cache: physicalCache, targetRegistry: physicalRegistry)
+                        router: router, cache: physicalCache, targetRegistry: physicalRegistry, verifiedGate: VerifiedOpGate())
                 }
             } catch {
                 Issue.record("Physical input trace fixture failed: \(error)")
@@ -910,7 +910,8 @@ private func dispatchOperationTraceCoverageSpec(
             command: spec.command,
             params: params,
             router: router,
-            cache: cache
+            cache: cache,
+            verifiedGate: VerifiedOpGate()
         )
     case .logicNavigate:
         return await NavigateDispatcher.handle(

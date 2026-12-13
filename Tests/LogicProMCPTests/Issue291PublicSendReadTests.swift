@@ -36,14 +36,14 @@ struct Issue291PublicSendReadTests {
     @Test("Malformed ordinals never reach a channel", arguments:[Value.int(-1),.double(1.5),.string("1.5"),.bool(true),.null])
     func invalidOrdinalHasNoAction(_ ordinal: Value) async throws {
         let result = await MixerDispatcher.handle(command:"get_send_destination_verified",
-            params:["target_ref":.string("mix_unknown"),"ordinal":ordinal],router:ChannelRouter(),cache:StateCache())
+            params:["target_ref":.string("mix_unknown"),"ordinal":ordinal],router:ChannelRouter(),cache:StateCache(), verifiedGate: VerifiedOpGate())
         let body = try #require(sharedJSONObject(sharedToolText(result)))
         #expect(body["error"] as? String == "invalid_params")
     }
     @Test("Legacy indices and write parameters cannot enter the send reader", arguments:["track","index","value","destination","slot"])
     func extraInputsRefused(_ key: String) async throws {
         let result = await MixerDispatcher.handle(command:"get_send_destination_verified",
-            params:["target_ref":.string("mix_unknown"),"ordinal":.int(1),key:.int(1)],router:ChannelRouter(),cache:StateCache())
+            params:["target_ref":.string("mix_unknown"),"ordinal":.int(1),key:.int(1)],router:ChannelRouter(),cache:StateCache(), verifiedGate: VerifiedOpGate())
         let body = try #require(sharedJSONObject(sharedToolText(result)))
         #expect(body["error"] as? String == "invalid_params")
     }

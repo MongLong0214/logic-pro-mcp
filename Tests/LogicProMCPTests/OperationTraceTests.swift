@@ -641,7 +641,8 @@ extension OperationTraceTests {
                 ? ["track": .int(2), "value": .double(0.5)]
                 : ["track": .int(2), "value": .double(-0.25)],
             router: router,
-            cache: StateCache()
+            cache: StateCache(),
+            verifiedGate: VerifiedOpGate()
         )
 
         let operationID = command == "set_volume"
@@ -672,7 +673,8 @@ extension OperationTraceTests {
                 ? ["track": .int(2), "value": .double(0.5)]
                 : ["track": .int(2), "value": .double(-0.25)],
             router: router,
-            cache: StateCache()
+            cache: StateCache(),
+            verifiedGate: VerifiedOpGate()
         )
 
         let operationID = command == "set_volume"
@@ -719,7 +721,8 @@ extension OperationTraceTests {
                 command: "set_volume",
                 params: ["track": .int(2), "value": .double(0.5)],
                 router: ChannelRouter(),
-                cache: StateCache()
+                cache: StateCache(),
+                verifiedGate: VerifiedOpGate()
             )
         }
         let deadTraceID = try #require(deadContext.traceID)
@@ -741,7 +744,8 @@ extension OperationTraceTests {
                 command: "set_volume",
                 params: ["track": .int(2), "value": .double(0.5)],
                 router: router,
-                cache: StateCache()
+                cache: StateCache(),
+                verifiedGate: VerifiedOpGate()
             )
         }
         let traceID = try #require(context.traceID)
@@ -769,7 +773,8 @@ extension OperationTraceTests {
             command: command,
             params: ["value": .double(0.5)],
             router: router,
-            cache: StateCache()
+            cache: StateCache(),
+            verifiedGate: VerifiedOpGate()
         )
 
         let resultIsError = result.isError ?? false
