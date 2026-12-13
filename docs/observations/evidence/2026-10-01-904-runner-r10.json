@@ -2,7 +2,7 @@
  "name": "live_904_labelsets_in_every_locale",
  "head": "16eaf99e22687ca598b6309b7f8c9f302e59374b",
  "artifact": {
-  "path": "/Users/isaac/lpm-evidence/904/bin-16eaf99e-r10/LogicProMCP",
+  "path": "/Users/user/lpm-evidence/904/bin-16eaf99e-r10/LogicProMCP",
   "sha256": "2648838ad40cf977c16c53400d2cc3568cc775c28b257798c7ebacfa72b23208",
   "built_from": "16eaf99e22687ca598b6309b7f8c9f302e59374b",
   "worktree_clean": true,
@@ -72,7 +72,7 @@
   {
    "kind": "capture",
    "tag": "904/korean-fixture-before",
-   "file": "/Users/isaac/lpm-evidence/904/live-16eaf99e-r10/16eaf99e22687ca598b6309b7f8c9f302e59374b/live_904_labelsets_in_every_locale__904_korean-fixture-before.png",
+   "file": "/Users/user/lpm-evidence/904/live-16eaf99e-r10/16eaf99e22687ca598b6309b7f8c9f302e59374b/live_904_labelsets_in_every_locale__904_korean-fixture-before.png",
    "window": {
     "id": 1094,
     "title": "lpm-locale-campaign - \ud2b8\ub799",
@@ -304,7 +304,7 @@
     "insert": 0,
     "plugin": "Compressor",
     "mode": "duplicate_applyback",
-    "project_expected_path": "/Users/isaac/lpm-evidence/fixtures/lpm-locale-campaign.logicx",
+    "project_expected_path": "/Users/user/lpm-evidence/fixtures/lpm-locale-campaign.logicx",
     "expected_name": "Audio 2"
    },
    "response": {
@@ -344,7 +344,7 @@
     "value": "1",
     "unit": "boolean",
     "mode": "duplicate_applyback",
-    "project_expected_path": "/Users/isaac/lpm-evidence/fixtures/lpm-locale-campaign.logicx"
+    "project_expected_path": "/Users/user/lpm-evidence/fixtures/lpm-locale-campaign.logicx"
    },
    "response": {
     "state": "A",
@@ -789,7 +789,7 @@
     "insert": 0,
     "plugin": "Compressor",
     "mode": "duplicate_applyback",
-    "project_expected_path": "/Users/isaac/lpm-evidence/fixtures/lpm-locale-campaign.logicx",
+    "project_expected_path": "/Users/user/lpm-evidence/fixtures/lpm-locale-campaign.logicx",
     "expected_name": "Audio 2"
    },
    "response": {
@@ -829,7 +829,7 @@
     "value": "1",
     "unit": "boolean",
     "mode": "duplicate_applyback",
-    "project_expected_path": "/Users/isaac/lpm-evidence/fixtures/lpm-locale-campaign.logicx"
+    "project_expected_path": "/Users/user/lpm-evidence/fixtures/lpm-locale-campaign.logicx"
    },
    "response": {
     "state": "A",
@@ -1274,7 +1274,7 @@
     "insert": 0,
     "plugin": "Compressor",
     "mode": "duplicate_applyback",
-    "project_expected_path": "/Users/isaac/lpm-evidence/fixtures/lpm-locale-campaign.logicx",
+    "project_expected_path": "/Users/user/lpm-evidence/fixtures/lpm-locale-campaign.logicx",
     "expected_name": "Audio 2"
    },
    "response": {
@@ -1314,7 +1314,7 @@
     "value": "1",
     "unit": "boolean",
     "mode": "duplicate_applyback",
-    "project_expected_path": "/Users/isaac/lpm-evidence/fixtures/lpm-locale-campaign.logicx"
+    "project_expected_path": "/Users/user/lpm-evidence/fixtures/lpm-locale-campaign.logicx"
    },
    "response": {
     "state": "A",
@@ -1759,7 +1759,7 @@
     "insert": 0,
     "plugin": "Compressor",
     "mode": "duplicate_applyback",
-    "project_expected_path": "/Users/isaac/lpm-evidence/fixtures/lpm-locale-campaign.logicx",
+    "project_expected_path": "/Users/user/lpm-evidence/fixtures/lpm-locale-campaign.logicx",
     "expected_name": "Audio 2"
    },
    "response": {
@@ -1799,7 +1799,7 @@
     "value": "1",
     "unit": "boolean",
     "mode": "duplicate_applyback",
-    "project_expected_path": "/Users/isaac/lpm-evidence/fixtures/lpm-locale-campaign.logicx"
+    "project_expected_path": "/Users/user/lpm-evidence/fixtures/lpm-locale-campaign.logicx"
    },
    "response": {
     "state": "A",
@@ -2244,7 +2244,7 @@
     "insert": 0,
     "plugin": "Compressor",
     "mode": "duplicate_applyback",
-    "project_expected_path": "/Users/isaac/lpm-evidence/fixtures/lpm-locale-campaign.logicx",
+    "project_expected_path": "/Users/user/lpm-evidence/fixtures/lpm-locale-campaign.logicx",
     "expected_name": "Audio 2"
    },
    "response": {
@@ -2284,7 +2284,7 @@
     "value": "1",
     "unit": "boolean",
     "mode": "duplicate_applyback",
-    "project_expected_path": "/Users/isaac/lpm-evidence/fixtures/lpm-locale-campaign.logicx"
+    "project_expected_path": "/Users/user/lpm-evidence/fixtures/lpm-locale-campaign.logicx"
    },
    "response": {
     "state": "A",
@@ -2729,7 +2729,7 @@
     "insert": 0,
     "plugin": "Compressor",
     "mode": "duplicate_applyback",
-    "project_expected_path": "/Users/isaac/lpm-evidence/fixtures/lpm-locale-campaign.logicx",
+    "project_expected_path": "/Users/user/lpm-evidence/fixtures/lpm-locale-campaign.logicx",
     "expected_name": "\u30aa\u30fc\u30c7\u30a3\u30aa 2"
    },
    "response": {
@@ -2769,7 +2769,7 @@
     "value": "1",
     "unit": "boolean",
     "mode": "duplicate_applyback",
-    "project_expected_path": "/Users/isaac/lpm-evidence/fixtures/lpm-locale-campaign.logicx"
+    "project_expected_path": "/Users/user/lpm-evidence/fixtures/lpm-locale-campaign.logicx"
    },
    "response": {
     "state": "A",
@@ -3214,7 +3214,7 @@
     "insert": 0,
     "plugin": "Compressor",
     "mode": "duplicate_applyback",
-    "project_expected_path": "/Users/isaac/lpm-evidence/fixtures/lpm-locale-campaign.logicx",
+    "project_expected_path": "/Users/user/lpm-evidence/fixtures/lpm-locale-campaign.logicx",
     "expected_name": "\uc624\ub514\uc624 2"
    },
    "response": {
@@ -3254,7 +3254,7 @@
     "value": "1",
     "unit": "boolean",
     "mode": "duplicate_applyback",
-    "project_expected_path": "/Users/isaac/lpm-evidence/fixtures/lpm-locale-campaign.logicx"
+    "project_expected_path": "/Users/user/lpm-evidence/fixtures/lpm-locale-campaign.logicx"
    },
    "response": {
     "state": "A",
@@ -3699,7 +3699,7 @@
     "insert": 0,
     "plugin": "Compressor",
     "mode": "duplicate_applyback",
-    "project_expected_path": "/Users/isaac/lpm-evidence/fixtures/lpm-locale-campaign.logicx",
+    "project_expected_path": "/Users/user/lpm-evidence/fixtures/lpm-locale-campaign.logicx",
     "expected_name": "\u00c1udio 2"
    },
    "response": {
@@ -3739,7 +3739,7 @@
     "value": "1",
     "unit": "boolean",
     "mode": "duplicate_applyback",
-    "project_expected_path": "/Users/isaac/lpm-evidence/fixtures/lpm-locale-campaign.logicx"
+    "project_expected_path": "/Users/user/lpm-evidence/fixtures/lpm-locale-campaign.logicx"
    },
    "response": {
     "state": "A",
@@ -4184,7 +4184,7 @@
     "insert": 0,
     "plugin": "Compressor",
     "mode": "duplicate_applyback",
-    "project_expected_path": "/Users/isaac/lpm-evidence/fixtures/lpm-locale-campaign.logicx",
+    "project_expected_path": "/Users/user/lpm-evidence/fixtures/lpm-locale-campaign.logicx",
     "expected_name": "\u97f3\u9891 2"
    },
    "response": {
@@ -4224,7 +4224,7 @@
     "value": "1",
     "unit": "boolean",
     "mode": "duplicate_applyback",
-    "project_expected_path": "/Users/isaac/lpm-evidence/fixtures/lpm-locale-campaign.logicx"
+    "project_expected_path": "/Users/user/lpm-evidence/fixtures/lpm-locale-campaign.logicx"
    },
    "response": {
     "state": "C",
@@ -4669,7 +4669,7 @@
     "insert": 0,
     "plugin": "Compressor",
     "mode": "duplicate_applyback",
-    "project_expected_path": "/Users/isaac/lpm-evidence/fixtures/lpm-locale-campaign.logicx",
+    "project_expected_path": "/Users/user/lpm-evidence/fixtures/lpm-locale-campaign.logicx",
     "expected_name": "\u97f3\u8a0a 2"
    },
    "response": {
@@ -4709,7 +4709,7 @@
     "value": "1",
     "unit": "boolean",
     "mode": "duplicate_applyback",
-    "project_expected_path": "/Users/isaac/lpm-evidence/fixtures/lpm-locale-campaign.logicx"
+    "project_expected_path": "/Users/user/lpm-evidence/fixtures/lpm-locale-campaign.logicx"
    },
    "response": {
     "state": "C",
@@ -4975,7 +4975,7 @@
   {
    "kind": "capture",
    "tag": "904/korean-fixture-after",
-   "file": "/Users/isaac/lpm-evidence/904/live-16eaf99e-r10/16eaf99e22687ca598b6309b7f8c9f302e59374b/live_904_labelsets_in_every_locale__904_korean-fixture-after.png",
+   "file": "/Users/user/lpm-evidence/904/live-16eaf99e-r10/16eaf99e22687ca598b6309b7f8c9f302e59374b/live_904_labelsets_in_every_locale__904_korean-fixture-after.png",
    "window": {
     "id": 1432,
     "title": "lpm-locale-campaign - \ud2b8\ub799",
@@ -5009,8 +5009,8 @@
     918
    ],
    "subject": "\ud2b8\ub799 \ud5e4\ub354",
-   "before": "/Users/isaac/lpm-evidence/904/live-16eaf99e-r10/16eaf99e22687ca598b6309b7f8c9f302e59374b/live_904_labelsets_in_every_locale__904_korean-fixture-before.png",
-   "after": "/Users/isaac/lpm-evidence/904/live-16eaf99e-r10/16eaf99e22687ca598b6309b7f8c9f302e59374b/live_904_labelsets_in_every_locale__904_korean-fixture-after.png",
+   "before": "/Users/user/lpm-evidence/904/live-16eaf99e-r10/16eaf99e22687ca598b6309b7f8c9f302e59374b/live_904_labelsets_in_every_locale__904_korean-fixture-before.png",
+   "after": "/Users/user/lpm-evidence/904/live-16eaf99e-r10/16eaf99e22687ca598b6309b7f8c9f302e59374b/live_904_labelsets_in_every_locale__904_korean-fixture-after.png",
    "expected": "region does not change \u2014 every language reopened the fixture through a quit that discards, so the tracks each one created and deleted were never saved",
    "observed": "before 456c5be204340975 after 456c5be204340975 changed=False",
    "passed": true,
@@ -5023,7 +5023,7 @@
   },
   {
    "kind": "recording",
-   "file": "/Users/isaac/lpm-evidence/904/live-16eaf99e-r10/16eaf99e22687ca598b6309b7f8c9f302e59374b/live_904_labelsets_in_every_locale__run.mov",
+   "file": "/Users/user/lpm-evidence/904/live-16eaf99e-r10/16eaf99e22687ca598b6309b7f8c9f302e59374b/live_904_labelsets_in_every_locale__run.mov",
    "exists": true,
    "bytes": 704288431
   },

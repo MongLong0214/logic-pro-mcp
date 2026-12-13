@@ -1356,7 +1356,7 @@
   }
  },
  "converted_from": {
-  "path": "/Users/isaac/lpm-evidence/live-1020/ev1020-4b036d93/ko.evidence.json",
+  "path": "/Users/user/lpm-evidence/live-1020/ev1020-4b036d93/ko.evidence.json",
   "sha256": "a3d9d776de00ebe9d5b9fd5db479d16b66209b71fafb7c024f3042acc2dec6c2",
   "harness": "live_1020_mcu_set_arm_is_a_set",
   "head": "4b036d9340b424759b5dc0caa7c85e87cdb7f7eb",

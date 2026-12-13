@@ -12,7 +12,7 @@ recorded here; nothing in this module decides a pass.
                     track and nothing else set, then every track at 0 again.
   routing_slots_ax  The known input label of the fixture's `input_strip` (Apple's `Input` row + " 1":
                     #291 read 입력 1 / Eingang 1 / Input 1 / 入力 1 on strip 1 in ko/de/en/ja,
-                    /Users/isaac/lpm-evidence/291-ten/<lproj>/*/live_291_*.evidence.json), and a send:
+                    ~/lpm-evidence/291-ten/<lproj>/*/live_291_*.evidence.json), and a send:
                     the strip's first send slot is pressed by AX, and the highest-numbered bus in its
                     menu is chosen (Apple's `Bus` row + a number; #291 chose 버스 256 / Bus 256 the
                     same way, record 291e/<lproj>/send/menu). The probe must see that strip, and only
