@@ -121,12 +121,68 @@ struct SMFWriter {
         return midi.sorted()
     }
 
-    private static func header(ticksPerQuarter: Int) -> Data {
+    /// The first track owns the conductor. Each subsequent track is one
+    /// independently editable strip. Validate the exact emitted byte stream
+    /// through the same parser as readback, including running status.
+    static func generatePerformance(_ score: SMFReader.Performance) throws -> Data {
+        guard score.format == 1, (1...0x7fff).contains(score.ticksPerQuarter),
+              (2...0xffff).contains(score.tracks.count) else { throw SMFReaderError.malformedHeader }
+        for type: UInt8 in [0x51, 0x58] {
+            let ticks = score.tracks[0].filter { $0.bytes.starts(with: [0xff, type]) }.map(\.tick)
+            guard SMFReader.validPositions(ticks) else { throw SMFReaderError.malformedEvent }
+        }
+        var result = header(ticksPerQuarter: score.ticksPerQuarter, trackCount: score.tracks.count)
+        var names: Set<String> = []
+        for (index, track) in score.tracks.enumerated() {
+            var chunk = Data()
+            var previous = 0
+            var hasName = false
+            for event in track {
+                guard event.tick >= previous, event.tick - previous <= 0x0fff_ffff,
+                      let status = event.bytes.first else { throw SMFReaderError.malformedEvent }
+                if status == 0xff {
+                    guard event.bytes.count >= 3 else { throw SMFReaderError.malformedEvent }
+                    let type = event.bytes[1]
+                    if type == 0x51 || type == 0x58 {
+                        guard index == 0 else { throw SMFReaderError.malformedEvent }
+                    }
+                    if type == 0x03 {
+                        let nameBytes = event.bytes.dropFirst(3)
+                        guard event.tick == 0, !hasName, (1...127).contains(nameBytes.count),
+                              Int(event.bytes[2]) == nameBytes.count,
+                              nameBytes.allSatisfy({ (32...126).contains($0) }),
+                              let name = String(bytes: nameBytes, encoding: .ascii),
+                              name.trimmingCharacters(in: .whitespaces) == name,
+                              names.insert(name.lowercased()).inserted else {
+                            throw SMFReaderError.malformedEvent
+                        }
+                        hasName = true
+                    }
+                } else {
+                    // The host binds each voice explicitly. A program change
+                    // or opaque SysEx must never select a patch on import.
+                    guard index > 0, hasName, status < 0xf0, status & 0xf0 != 0xc0 else {
+                        throw SMFReaderError.malformedEvent
+                    }
+                }
+                chunk.append(contentsOf: encodeVLQ(event.tick - previous))
+                chunk.append(contentsOf: event.bytes)
+                previous = event.tick
+            }
+            guard index == 0 || hasName,
+                  chunk.count <= Int(UInt32.max) else { throw SMFReaderError.malformedEvent }
+            result.append(trackChunk(chunk))
+        }
+        guard try SMFReader.parsePerformance(result) == score else { throw SMFReaderError.malformedEvent }
+        return result
+    }
+
+    private static func header(ticksPerQuarter: Int, trackCount: Int = 1) -> Data {
         var d = Data()
         d.append(contentsOf: [0x4D, 0x54, 0x68, 0x64]) // MThd
         d.append(contentsOf: uint32BE(6))                 // length
-        d.append(contentsOf: uint16BE(0))                 // format 0
-        d.append(contentsOf: uint16BE(1))                 // 1 track
+        d.append(contentsOf: uint16BE(trackCount == 1 ? 0 : 1))
+        d.append(contentsOf: uint16BE(trackCount))
         d.append(contentsOf: uint16BE(ticksPerQuarter))   // division
         return d
     }

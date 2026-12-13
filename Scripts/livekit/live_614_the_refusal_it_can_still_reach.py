@@ -64,7 +64,7 @@ CHOOSER_TITLES = ("Choose a Project", "프로젝트 선택")
 # WORK, so driving it at a writable path now succeeds and there is no refusal to read: run against
 # that target, this harness failed 2 of 9 with `hint=''` and a project sitting at the path it asserts
 # was never written.
-MISSING_DIR = "/Users/isaac/Music/Logic/lpm-614-no-such-dir"
+MISSING_DIR = os.path.expanduser("~/Music/Logic/lpm-614-no-such-dir")
 TARGET = f"{MISSING_DIR}/refusal-proof.logicx"
 
 

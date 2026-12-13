@@ -782,7 +782,7 @@ enum SemanticOracleFixtures {
                 "event_list_item_count_text":"1 Event","event_list_region_path":"Selected MIDI",\
                 "observed_rows_content_stable":true,\
                 "event_list_owner_proven":false,"canonical_notes_complete":false,\
-                "write_attempted":false}
+                "row_selection_write_attempted":false,"row_selection_restored":true,"write_attempted":false}
                 """
             return SemanticOracleFixture(
                 response: response,

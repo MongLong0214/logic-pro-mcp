@@ -19,7 +19,7 @@
   },
   "reverify": {
     "kind": "script",
-    "command": "/usr/bin/python3 Scripts/verify/live/selftest_live.py --locales ko de (holds LIVE.lock through exclusive.py); then read steps[*].observation...quit.documents in /Users/isaac/lpm-evidence/verify-live-selftest/<head>/selftest.json",
+    "command": "/usr/bin/python3 Scripts/verify/live/selftest_live.py --locales ko de (holds LIVE.lock through exclusive.py); then read steps[*].observation...quit.documents in /Users/user/lpm-evidence/verify-live-selftest/<head>/selftest.json",
     "expected": "every quit record's documents reading is readable, its header count equals its row count, every row's outcome is document with the fixture's file URL, and the quit proceeds",
     "cost": "needs Logic and the lpm-locale-campaign fixture; about 20 min including a release build"
   },
@@ -31,25 +31,25 @@
   "evidence": [
     "evidence/2026-09-27-verifier-quit-axdocument-readings-1033.json"
   ],
-  "method": "Read back from the live self-test at 73b5921c (/Users/isaac/lpm-evidence/verify-live-selftest/73b5921c516c08dd3396951ea88118f9366c8295/selftest.json), which quit Logic six times through locale.quit_logic. Each quit first ran locale.DOCUMENTS_SCRIPT, which prints a window count, one line per window (its AXSubrole and its AXDocument outcome) and an end marker. The readings below are that stdout and the parsed rows, copied verbatim. What was NOT done: no window with an unreadable AXDocument, no untitled project and no second project was open during these readings, so the refusal paths were exercised offline only (Scripts/verify/live/tests/test_locale_quit.py). Window titles and the save-prompt button title are left out because they are strings Logic ships.",
+  "method": "Read back from the live self-test at 73b5921c (/Users/user/lpm-evidence/verify-live-selftest/73b5921c516c08dd3396951ea88118f9366c8295/selftest.json), which quit Logic six times through locale.quit_logic. Each quit first ran locale.DOCUMENTS_SCRIPT, which prints a window count, one line per window (its AXSubrole and its AXDocument outcome) and an end marker. The readings below are that stdout and the parsed rows, copied verbatim. What was NOT done: no window with an unreadable AXDocument, no untitled project and no second project was open during these readings, so the refusal paths were exercised offline only (Scripts/verify/live/tests/test_locale_quit.py). Window titles and the save-prompt button title are left out because they are strings Logic ships.",
   "observations": [
     {
       "selftest_step": "fixture_reset[ko]",
       "logic_language_when_read": "ko",
-      "documents_stdout": "lpm:windows 2\ndoc\tAXStandardWindow\tfile:///Users/isaac/Music/Logic/lpm-locale-campaign.logicx/\ndoc\tAXStandardWindow\tfile:///Users/isaac/Music/Logic/lpm-locale-campaign.logicx/\nlpm:end-of-documents\n",
+      "documents_stdout": "lpm:windows 2\ndoc\tAXStandardWindow\tfile:///Users/user/Music/Logic/lpm-locale-campaign.logicx/\ndoc\tAXStandardWindow\tfile:///Users/user/Music/Logic/lpm-locale-campaign.logicx/\nlpm:end-of-documents\n",
       "documents_readable": true,
       "windows": [
         {
           "index": 0,
           "subrole": "AXStandardWindow",
           "outcome": "document",
-          "raw": "file:///Users/isaac/Music/Logic/lpm-locale-campaign.logicx/"
+          "raw": "file:///Users/user/Music/Logic/lpm-locale-campaign.logicx/"
         },
         {
           "index": 1,
           "subrole": "AXStandardWindow",
           "outcome": "document",
-          "raw": "file:///Users/isaac/Music/Logic/lpm-locale-campaign.logicx/"
+          "raw": "file:///Users/user/Music/Logic/lpm-locale-campaign.logicx/"
         }
       ],
       "quit_sent_timed_out": false,
@@ -59,20 +59,20 @@
     {
       "selftest_step": "positive_control/routing_slots_ax[ko]",
       "logic_language_when_read": "ko",
-      "documents_stdout": "lpm:windows 2\ndoc\tAXStandardWindow\tfile:///Users/isaac/Music/Logic/lpm-locale-campaign.logicx/\ndoc\tAXStandardWindow\tfile:///Users/isaac/Music/Logic/lpm-locale-campaign.logicx/\nlpm:end-of-documents\n",
+      "documents_stdout": "lpm:windows 2\ndoc\tAXStandardWindow\tfile:///Users/user/Music/Logic/lpm-locale-campaign.logicx/\ndoc\tAXStandardWindow\tfile:///Users/user/Music/Logic/lpm-locale-campaign.logicx/\nlpm:end-of-documents\n",
       "documents_readable": true,
       "windows": [
         {
           "index": 0,
           "subrole": "AXStandardWindow",
           "outcome": "document",
-          "raw": "file:///Users/isaac/Music/Logic/lpm-locale-campaign.logicx/"
+          "raw": "file:///Users/user/Music/Logic/lpm-locale-campaign.logicx/"
         },
         {
           "index": 1,
           "subrole": "AXStandardWindow",
           "outcome": "document",
-          "raw": "file:///Users/isaac/Music/Logic/lpm-locale-campaign.logicx/"
+          "raw": "file:///Users/user/Music/Logic/lpm-locale-campaign.logicx/"
         }
       ],
       "quit_sent_timed_out": true,
@@ -82,20 +82,20 @@
     {
       "selftest_step": "switch[de]",
       "logic_language_when_read": "ko",
-      "documents_stdout": "lpm:windows 2\ndoc\tAXStandardWindow\tfile:///Users/isaac/Music/Logic/lpm-locale-campaign.logicx/\ndoc\tAXStandardWindow\tfile:///Users/isaac/Music/Logic/lpm-locale-campaign.logicx/\nlpm:end-of-documents\n",
+      "documents_stdout": "lpm:windows 2\ndoc\tAXStandardWindow\tfile:///Users/user/Music/Logic/lpm-locale-campaign.logicx/\ndoc\tAXStandardWindow\tfile:///Users/user/Music/Logic/lpm-locale-campaign.logicx/\nlpm:end-of-documents\n",
       "documents_readable": true,
       "windows": [
         {
           "index": 0,
           "subrole": "AXStandardWindow",
           "outcome": "document",
-          "raw": "file:///Users/isaac/Music/Logic/lpm-locale-campaign.logicx/"
+          "raw": "file:///Users/user/Music/Logic/lpm-locale-campaign.logicx/"
         },
         {
           "index": 1,
           "subrole": "AXStandardWindow",
           "outcome": "document",
-          "raw": "file:///Users/isaac/Music/Logic/lpm-locale-campaign.logicx/"
+          "raw": "file:///Users/user/Music/Logic/lpm-locale-campaign.logicx/"
         }
       ],
       "quit_sent_timed_out": false,
@@ -105,20 +105,20 @@
     {
       "selftest_step": "fixture_reset[de]",
       "logic_language_when_read": "de",
-      "documents_stdout": "lpm:windows 2\ndoc\tAXStandardWindow\tfile:///Users/isaac/Music/Logic/lpm-locale-campaign.logicx/\ndoc\tAXStandardWindow\tfile:///Users/isaac/Music/Logic/lpm-locale-campaign.logicx/\nlpm:end-of-documents\n",
+      "documents_stdout": "lpm:windows 2\ndoc\tAXStandardWindow\tfile:///Users/user/Music/Logic/lpm-locale-campaign.logicx/\ndoc\tAXStandardWindow\tfile:///Users/user/Music/Logic/lpm-locale-campaign.logicx/\nlpm:end-of-documents\n",
       "documents_readable": true,
       "windows": [
         {
           "index": 0,
           "subrole": "AXStandardWindow",
           "outcome": "document",
-          "raw": "file:///Users/isaac/Music/Logic/lpm-locale-campaign.logicx/"
+          "raw": "file:///Users/user/Music/Logic/lpm-locale-campaign.logicx/"
         },
         {
           "index": 1,
           "subrole": "AXStandardWindow",
           "outcome": "document",
-          "raw": "file:///Users/isaac/Music/Logic/lpm-locale-campaign.logicx/"
+          "raw": "file:///Users/user/Music/Logic/lpm-locale-campaign.logicx/"
         }
       ],
       "quit_sent_timed_out": false,
@@ -128,20 +128,20 @@
     {
       "selftest_step": "positive_control/routing_slots_ax[de]",
       "logic_language_when_read": "de",
-      "documents_stdout": "lpm:windows 2\ndoc\tAXStandardWindow\tfile:///Users/isaac/Music/Logic/lpm-locale-campaign.logicx/\ndoc\tAXStandardWindow\tfile:///Users/isaac/Music/Logic/lpm-locale-campaign.logicx/\nlpm:end-of-documents\n",
+      "documents_stdout": "lpm:windows 2\ndoc\tAXStandardWindow\tfile:///Users/user/Music/Logic/lpm-locale-campaign.logicx/\ndoc\tAXStandardWindow\tfile:///Users/user/Music/Logic/lpm-locale-campaign.logicx/\nlpm:end-of-documents\n",
       "documents_readable": true,
       "windows": [
         {
           "index": 0,
           "subrole": "AXStandardWindow",
           "outcome": "document",
-          "raw": "file:///Users/isaac/Music/Logic/lpm-locale-campaign.logicx/"
+          "raw": "file:///Users/user/Music/Logic/lpm-locale-campaign.logicx/"
         },
         {
           "index": 1,
           "subrole": "AXStandardWindow",
           "outcome": "document",
-          "raw": "file:///Users/isaac/Music/Logic/lpm-locale-campaign.logicx/"
+          "raw": "file:///Users/user/Music/Logic/lpm-locale-campaign.logicx/"
         }
       ],
       "quit_sent_timed_out": true,
@@ -151,20 +151,20 @@
     {
       "selftest_step": "restore[ko]",
       "logic_language_when_read": "de",
-      "documents_stdout": "lpm:windows 2\ndoc\tAXStandardWindow\tfile:///Users/isaac/Music/Logic/lpm-locale-campaign.logicx/\ndoc\tAXStandardWindow\tfile:///Users/isaac/Music/Logic/lpm-locale-campaign.logicx/\nlpm:end-of-documents\n",
+      "documents_stdout": "lpm:windows 2\ndoc\tAXStandardWindow\tfile:///Users/user/Music/Logic/lpm-locale-campaign.logicx/\ndoc\tAXStandardWindow\tfile:///Users/user/Music/Logic/lpm-locale-campaign.logicx/\nlpm:end-of-documents\n",
       "documents_readable": true,
       "windows": [
         {
           "index": 0,
           "subrole": "AXStandardWindow",
           "outcome": "document",
-          "raw": "file:///Users/isaac/Music/Logic/lpm-locale-campaign.logicx/"
+          "raw": "file:///Users/user/Music/Logic/lpm-locale-campaign.logicx/"
         },
         {
           "index": 1,
           "subrole": "AXStandardWindow",
           "outcome": "document",
-          "raw": "file:///Users/isaac/Music/Logic/lpm-locale-campaign.logicx/"
+          "raw": "file:///Users/user/Music/Logic/lpm-locale-campaign.logicx/"
         }
       ],
       "quit_sent_timed_out": false,
