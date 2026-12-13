@@ -8109,13 +8109,16 @@ func testIssue306PassiveManifestRequiresBoundControls(_ scenario: String) async 
 }
 
 @Test(arguments: ["closed", "duplicate", "editor", "controls", "truncated", "truncatedRefOnly",
-                  "duplicatePrefix", "prefixAndFull", "competingPrefix", "latePeer", "wrongHeader"])
+                  "duplicatePrefix", "prefixAndFull", "competingPrefix", "latePeer", "wrongHeader",
+                  "settledPrefix", "shorterPeer", "longerPeer"])
 func testIssue306PublicManifestBindsUncataloguedThirdPartyDisplayIdentity(_ entry: String) async throws {
     try await FeatureFlags.withAdr002TargetRefForTests(true) {
         let vendor = !["closed", "duplicate", "editor", "controls"].contains(entry)
-        let slot = vendor ? "Supercharge" : "Raum"
+        let settled = entry == "settledPrefix" || entry == "longerPeer"
+        let slot = vendor ? (settled ? "Supercharg" : "Supercharge") : "Raum"
         let fullName = vendor ? "Supercharger" : "Raum"
         let peer = ["duplicate": "Raum", "duplicatePrefix": slot,
+                    "shorterPeer": "Supercharg", "longerPeer": "Supercharge",
                     "prefixAndFull": fullName, "competingPrefix": "Supercharge XL"][entry]
         let fixture = LiveFixture(
             pluginSlotName: slot,
@@ -8192,7 +8195,7 @@ func testIssue306PublicManifestBindsUncataloguedThirdPartyDisplayIdentity(_ entr
             #expect(!(try #require(object["opener_action_attempted"] as? Bool)))
         }
         #expect(!(try #require(object["write_attempted"] as? Bool)))
-        if !["controls", "truncated", "truncatedRefOnly"].contains(entry) {
+        if !["controls", "truncated", "truncatedRefOnly", "settledPrefix"].contains(entry) {
             #expect(object["state"] as? String == "C")
             let expected = switch entry {
             case "editor": "plugin_view_not_confirmed"

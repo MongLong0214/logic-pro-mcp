@@ -3104,13 +3104,15 @@ extension AccessibilityChannel {
         ]
     }
 
-    // Only the measured vendor label can expand. Keep this out of the stock
-    // catalog and the insert reference, which must retain the literal slot text.
-    private static let vendorDisplayName = "Supercharger"
-    private static let vendorSlotPrefix = String(vendorDisplayName.prefix(11))
+    // The same insert can display 11 characters on insertion and 10 once
+    // settled. Only expand measured names, never a caller-supplied completion.
+    // Keep the literal label in the insert reference and out of stock aliases.
+    private static let measuredVendorNames = ["Supercharger"]
 
     static func passiveManifestDisplayName(for slot: String) -> String {
-        slot == vendorSlotPrefix ? vendorDisplayName : slot
+        guard slot.count >= 10 else { return slot }
+        let candidates = measuredVendorNames.filter { $0.hasPrefix(slot) }
+        return candidates.count == 1 ? candidates[0] : slot
     }
 
     /// A display name alone grants no authority to open, select, switch or close an editor.
@@ -3142,7 +3144,9 @@ extension AccessibilityChannel {
         func unique(_ inventory: [AXLogicProElements.PluginInsertSlot]) -> Bool {
             inventory.filter { slot in
                 guard let name = slot.name?.trimmingCharacters(in: .whitespacesAndNewlines) else { return false }
-                return pluginID == vendorDisplayName ? name.hasPrefix(vendorSlotPrefix) : name == slotName
+                guard measuredVendorNames.contains(pluginID) else { return name == slotName }
+                // A peer may expose more or fewer characters than the target.
+                return !name.isEmpty && (name.hasPrefix(slotName) || pluginID.hasPrefix(name))
             }.count == 1
         }
         func bound() -> Bool {
