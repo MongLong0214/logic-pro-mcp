@@ -9,16 +9,16 @@
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 168, "superseded": 12, "unknown_version": 0, "unverified": 0, "derived": 91, "unmeasured": 1, "retired": 1, "not_measured_on_current": 104},
-  "ko-KR": {"current": 176, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 88, "unmeasured": 1, "retired": 1, "not_measured_on_current": 96},
-  "ja-JP": {"current": 163, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 104, "unmeasured": 3, "retired": 1, "not_measured_on_current": 109},
-  "de-DE": {"current": 157, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 109, "unmeasured": 3, "retired": 1, "not_measured_on_current": 115},
-  "es-ES": {"current": 161, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 105, "unmeasured": 4, "retired": 1, "not_measured_on_current": 111},
-  "fr-FR": {"current": 155, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 112, "unmeasured": 4, "retired": 1, "not_measured_on_current": 117},
-  "it-IT": {"current": 151, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 109, "unmeasured": 11, "retired": 1, "not_measured_on_current": 121},
-  "pt-BR": {"current": 129, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 132, "unmeasured": 11, "retired": 1, "not_measured_on_current": 143},
-  "zh-CN": {"current": 166, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 99, "unmeasured": 5, "retired": 1, "not_measured_on_current": 106},
-  "zh-TW": {"current": 150, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 105, "unmeasured": 15, "retired": 1, "not_measured_on_current": 122}
+  "en-US": {"current": 168, "superseded": 12, "unknown_version": 0, "unverified": 0, "derived": 91, "unmeasured": 12, "retired": 1, "not_measured_on_current": 115},
+  "ko-KR": {"current": 176, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 88, "unmeasured": 12, "retired": 1, "not_measured_on_current": 107},
+  "ja-JP": {"current": 163, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 104, "unmeasured": 14, "retired": 1, "not_measured_on_current": 120},
+  "de-DE": {"current": 157, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 110, "unmeasured": 13, "retired": 1, "not_measured_on_current": 126},
+  "es-ES": {"current": 161, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 105, "unmeasured": 15, "retired": 1, "not_measured_on_current": 122},
+  "fr-FR": {"current": 155, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 113, "unmeasured": 14, "retired": 1, "not_measured_on_current": 128},
+  "it-IT": {"current": 151, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 110, "unmeasured": 21, "retired": 1, "not_measured_on_current": 132},
+  "pt-BR": {"current": 129, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 132, "unmeasured": 22, "retired": 1, "not_measured_on_current": 154},
+  "zh-CN": {"current": 166, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 99, "unmeasured": 16, "retired": 1, "not_measured_on_current": 117},
+  "zh-TW": {"current": 150, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 105, "unmeasured": 26, "retired": 1, "not_measured_on_current": 133}
  },
  "labels": {
   "allMIDITracksAsMIDIFileMenuItem": {
@@ -1937,6 +1937,85 @@
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
    "coverage_derived": {"en-US": "niblabels:en:composed_value:Toggle Metronome Click", "ko-KR": "niblabels:ko:composed_value:Toggle Metronome Click", "ja-JP": "niblabels:ja:composed_value:Toggle Metronome Click", "de-DE": "niblabels:de:composed_value:Toggle Metronome Click", "es-ES": "niblabels:es:composed_value:Toggle Metronome Click", "fr-FR": "niblabels:fr:composed_value:Toggle Metronome Click", "it-IT": "niblabels:it:composed_value:Toggle Metronome Click", "pt-BR": "niblabels:pt:composed_value:Toggle Metronome Click", "zh-CN": "niblabels:zh_CN:composed_value:Toggle Metronome Click", "zh-TW": "niblabels:zh_TW:composed_value:Toggle Metronome Click"}
+  },
+  "midiCommandBounceInPlace": {
+   "canonical": "Bounce Regions/Cells in Place",
+   "variants": ["리전/셀 바운스 후 대치", "リージョン/セルを所定の場所にバウンス", "Regionen/Zellen an gleicher Stelle bouncen", "Bounce de pasajes/celdas in situ", "Bounce des régions/cellules à leur place", "Esegui il bounce delle regioni/celle in posizione", "Renderiza as regiões/células in loco", "原位并轨片段/单元格", "在原處與區段/輸入格併軌"],
+   "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+  },
+  "midiCommandCopy": {
+   "canonical": "Copy",
+   "variants": ["복사", "コピー", "Kopieren", "Copiar", "Copier", "Copia", "拷贝", "拷貝"],
+   "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+  },
+  "midiCommandCut": {
+   "canonical": "Cut",
+   "variants": ["오려두기", "カット", "Schneiden", "Cortar", "Couper", "Taglia", "剪切", "剪下"],
+   "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+  },
+  "midiCommandCycleMode": {
+   "canonical": "Cycle Mode",
+   "variants": ["사이클 모드", "サイクルモード", "Cycle-Modus", "Modo ciclo", "Mode Cycle", "Modalità ciclo", "Modo de Repetição", "循环模式", "循環模式"],
+   "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+  },
+  "midiCommandJoin": {
+   "canonical": "Join Regions/Notes",
+   "variants": ["리전/노트 결합", "リージョン/ノートを結合", "Regionen/Noten verbinden", "Unir pasajes/notas", "Joindre les régions/notes", "Unisci regioni/note", "Unir Regiões/Notas", "接合片段/音符", "結合區段/音符"],
+   "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+  },
+  "midiCommandPaste": {
+   "canonical": "Paste",
+   "variants": ["붙여넣기", "ペースト", "Einsetzen", "Pegar", "Coller", "Incolla", "Colar", "粘贴", "貼上"],
+   "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+  },
+  "midiCommandRedo": {
+   "canonical": "Redo",
+   "variants": ["실행 복귀", "やり直す", "Wiederholen", "Rehacer", "Rétablir", "Ripristina", "Refazer", "重做"],
+   "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "derived", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"},
+   "coverage_derived": {"de-DE": "niblabels:de:ships_up_to_case:Wiederholen"}
+  },
+  "midiCommandSelectAll": {
+   "canonical": "Select All",
+   "variants": ["전체 선택", "すべてを選択", "Alle auswählen", "Seleccionar todo", "Tout sélec.", "Seleziona tutto", "Selecionar Tudo", "全选", "全選"],
+   "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+  },
+  "midiCommandSplit": {
+   "canonical": "Split Regions/Events at Playhead Position",
+   "variants": ["재생헤드 위치에 있는 리전/이벤트 분할", "リージョン/イベントを再生ヘッド位置で分割", "Regionen/Events an Abspielposition teilen", "Dividir pasajes/eventos en la posición del cursor de reproducción", "Scinder les régions/évènements à la tête de lecture", "Suddividi regioni/eventi nella posizione della testina di riproduzione", "Dividir Regiões/Eventos na Posição do Cursor de Reprodução", "在播放头位置拆分片段/事件", "在播放磁頭位置分割區段/事件"],
+   "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+  },
+  "midiCommandToggleFormat": {
+   "canonical": "Toggle %@",
+   "variants": ["토글 %@", "%@を切り替え", "%@ ein/aus", "Activar/desactivar %@", "Activer/Désactiver %@", "Attiva/disattiva %@", "Alternar %@", "开关%@", "切換 %@"],
+   "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+  },
+  "midiCommandUndo": {
+   "canonical": "Undo",
+   "variants": ["실행 취소", "取り消す", "Widerrufen", "Deshacer", "Annuler", "Annulla", "Desfazer", "撤销", "還原"],
+   "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"},
+   "coverage_derived": {"fr-FR": "niblabels:fr:ships_up_to_case:Annuler", "it-IT": "niblabels:it:ships_up_to_case:Annulla"}
   },
   "midiEffectSlotHelpKeyword": {
    "canonical": "midi effect slot",

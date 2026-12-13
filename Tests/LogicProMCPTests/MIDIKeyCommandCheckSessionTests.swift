@@ -34,6 +34,8 @@ import Testing
         reusesBaselineWindowAfterPost: Bool = false,
         refreshesBaselineWindowWrapperAfterPost: Bool = false,
         closeLeavesWindowWithDifferentTitle: Bool = false,
+        echoQuery: Bool = false,
+        ignoreSecondClear: Bool = false,
         matchingAssignment: String = "CC 98 (127)"
     ) -> Fixture {
         let builder = FakeAXRuntimeBuilder()
@@ -109,6 +111,8 @@ import Testing
                 return .failure(.init(raw: AXError.cannotComplete.rawValue))
             },
             setAttributeHandler: { element, attribute, value in
+                if ignoreSecondClear, !probe.typed.isEmpty, CFEqual(element, search),
+                   attribute == (kAXValueAttribute as String) { return true }
                 builder.setAttribute(element, attribute, value)
                 return true
             },
@@ -153,6 +157,7 @@ import Testing
             },
             typeText: { text in
                 probe.typed.append(text)
+                if echoQuery { builder.setAttribute(command, kAXValueAttribute as String, text) }
                 builder.setAttribute(search, kAXValueAttribute as String, text)
                 builder.setChildren(window, [search, header, command, assignment])
                 if loseOwnershipAfterTyping { probe.ownsGate = false }
@@ -168,13 +173,43 @@ import Testing
         return Fixture(builder: builder, app: app, window: window, probe: probe, runtime: runtime)
     }
 
+    @Test func catalogUsesOneOwnedWindowAndClassifiesEachRowAgainstItsOwnCC() {
+        let fixture = fixture(uiLocale: "ko-KR", echoQuery: true)
+        let entries = MIDIKeyCommandBindingCatalog.checkEntries
+        let outcome = MIDIKeyCommandCheckSession.inspect(entries: entries, runtime: fixture.runtime)
+        #expect(outcome == .inspected(entries.map { $0.cc == 98 ? .matchingLabelUnverifiedSource : .conflicting }))
+        #expect(fixture.probe.typed == entries.compactMap {
+            MIDIKeyCommandBindingCatalog.searchQuery(for: $0, locale: "ko-KR")
+        })
+        #expect(fixture.probe.optionKPosts == 1)
+        #expect(fixture.probe.closePresses == 1)
+    }
+
+    @Test func ignoredClearStopsBeforeTypingTheNextQuery() {
+        let fixture = fixture(ignoreSecondClear: true)
+        let outcome = MIDIKeyCommandCheckSession.inspect(
+            entries: MIDIKeyCommandBindingCatalog.checkEntries, runtime: fixture.runtime
+        )
+        #expect(outcome == .failed(stage: "search_focus", cleanupConfirmed: true))
+        #expect(fixture.probe.typed.count == 1)
+        #expect(fixture.probe.closePresses == 1)
+    }
+
+    @Test func staleMetronomeRowCannotAnswerACycleQuery() {
+        let fixture = fixture()
+        let outcome = MIDIKeyCommandCheckSession.inspect(
+            entries: Array(MIDIKeyCommandBindingCatalog.checkEntries.prefix(2)), runtime: fixture.runtime
+        )
+        #expect(outcome == .inspected([.matchingLabelUnverifiedSource, .unknownCommand]))
+    }
+
     @Test func checkOpensFreshWindowTypesLocaleQueryReadsExactAssignmentAndCloses() throws {
         let fixture = fixture()
         let entry = try #require(MIDIKeyCommandBindingCatalog.entries.first)
 
-        let outcome = MIDIKeyCommandCheckSession.inspect(entry: entry, runtime: fixture.runtime)
+        let outcome = MIDIKeyCommandCheckSession.inspect(entries: [entry], runtime: fixture.runtime)
 
-        #expect(outcome == .inspected(.matchingLabelUnverifiedSource))
+        #expect(outcome == .inspected([.matchingLabelUnverifiedSource]))
         #expect(fixture.probe.activated == 1)
         #expect(fixture.probe.optionKPosts == 1)
         #expect(fixture.probe.typed == ["Toggle Metronome Click"])
@@ -185,7 +220,7 @@ import Testing
         let fixture = fixture(windowInitiallyOpen: true)
         let entry = try #require(MIDIKeyCommandBindingCatalog.entries.first)
 
-        let outcome = MIDIKeyCommandCheckSession.inspect(entry: entry, runtime: fixture.runtime)
+        let outcome = MIDIKeyCommandCheckSession.inspect(entries: [entry], runtime: fixture.runtime)
 
         #expect(outcome == .failed(stage: "key_commands_in_use", cleanupConfirmed: true))
         #expect(fixture.probe.activated == 0)
@@ -198,7 +233,7 @@ import Testing
         let fixture = fixture(uiLocale: "nl-NL")
         let entry = try #require(MIDIKeyCommandBindingCatalog.entries.first)
 
-        let outcome = MIDIKeyCommandCheckSession.inspect(entry: entry, runtime: fixture.runtime)
+        let outcome = MIDIKeyCommandCheckSession.inspect(entries: [entry], runtime: fixture.runtime)
 
         #expect(outcome == .failed(stage: "command_name_unknown_for_locale", cleanupConfirmed: true))
         #expect(fixture.probe.activated == 0)
@@ -210,7 +245,7 @@ import Testing
         let fixture = fixture(windowInitiallyOpen: true, titleReadFails: true)
         let entry = try #require(MIDIKeyCommandBindingCatalog.entries.first)
 
-        let outcome = MIDIKeyCommandCheckSession.inspect(entry: entry, runtime: fixture.runtime)
+        let outcome = MIDIKeyCommandCheckSession.inspect(entries: [entry], runtime: fixture.runtime)
 
         #expect(outcome == .failed(stage: "key_commands_window_unreadable", cleanupConfirmed: true))
         #expect(fixture.probe.activated == 0)
@@ -223,7 +258,7 @@ import Testing
         let fixture = fixture(windowInitiallyOpen: true, titleIsMalformed: true)
         let entry = try #require(MIDIKeyCommandBindingCatalog.entries.first)
 
-        let outcome = MIDIKeyCommandCheckSession.inspect(entry: entry, runtime: fixture.runtime)
+        let outcome = MIDIKeyCommandCheckSession.inspect(entries: [entry], runtime: fixture.runtime)
 
         #expect(outcome == .failed(stage: "key_commands_window_unreadable", cleanupConfirmed: true))
         #expect(fixture.probe.activated == 0)
@@ -236,7 +271,7 @@ import Testing
         let fixture = fixture(windowAppearsDuringActivation: true)
         let entry = try #require(MIDIKeyCommandBindingCatalog.entries.first)
 
-        let outcome = MIDIKeyCommandCheckSession.inspect(entry: entry, runtime: fixture.runtime)
+        let outcome = MIDIKeyCommandCheckSession.inspect(entries: [entry], runtime: fixture.runtime)
 
         #expect(outcome == .failed(stage: "key_commands_in_use", cleanupConfirmed: true))
         #expect(fixture.probe.activated == 1)
@@ -249,7 +284,7 @@ import Testing
         let fixture = fixture(ambiguousWindowsAfterPost: true)
         let entry = try #require(MIDIKeyCommandBindingCatalog.entries.first)
 
-        let outcome = MIDIKeyCommandCheckSession.inspect(entry: entry, runtime: fixture.runtime)
+        let outcome = MIDIKeyCommandCheckSession.inspect(entries: [entry], runtime: fixture.runtime)
 
         #expect(outcome == .failed(stage: "key_commands_window_ambiguous", cleanupConfirmed: false))
         #expect(fixture.probe.optionKPosts == 1)
@@ -261,7 +296,7 @@ import Testing
         let fixture = fixture(reusesBaselineWindowAfterPost: true)
         let entry = try #require(MIDIKeyCommandBindingCatalog.entries.first)
 
-        let outcome = MIDIKeyCommandCheckSession.inspect(entry: entry, runtime: fixture.runtime)
+        let outcome = MIDIKeyCommandCheckSession.inspect(entries: [entry], runtime: fixture.runtime)
 
         #expect(outcome == .failed(
             stage: "key_commands_window_identity_mismatch",
@@ -276,7 +311,7 @@ import Testing
         let fixture = fixture(refreshesBaselineWindowWrapperAfterPost: true)
         let entry = try #require(MIDIKeyCommandBindingCatalog.entries.first)
 
-        let outcome = MIDIKeyCommandCheckSession.inspect(entry: entry, runtime: fixture.runtime)
+        let outcome = MIDIKeyCommandCheckSession.inspect(entries: [entry], runtime: fixture.runtime)
 
         #expect(outcome == .failed(
             stage: "key_commands_window_identity_mismatch",
@@ -291,7 +326,7 @@ import Testing
         let fixture = fixture(frontmost: false)
         let entry = try #require(MIDIKeyCommandBindingCatalog.entries.first)
 
-        let outcome = MIDIKeyCommandCheckSession.inspect(entry: entry, runtime: fixture.runtime)
+        let outcome = MIDIKeyCommandCheckSession.inspect(entries: [entry], runtime: fixture.runtime)
 
         #expect(outcome == .failed(stage: "search_focus", cleanupConfirmed: true))
         #expect(fixture.probe.typed.isEmpty)
@@ -302,7 +337,7 @@ import Testing
         let fixture = fixture(closeSucceeds: false)
         let entry = try #require(MIDIKeyCommandBindingCatalog.entries.first)
 
-        let outcome = MIDIKeyCommandCheckSession.inspect(entry: entry, runtime: fixture.runtime)
+        let outcome = MIDIKeyCommandCheckSession.inspect(entries: [entry], runtime: fixture.runtime)
 
         #expect(outcome == .failed(stage: "close_key_commands", cleanupConfirmed: false))
         #expect(fixture.probe.typed == ["Toggle Metronome Click"])
@@ -313,7 +348,7 @@ import Testing
         let fixture = fixture(closeLeavesWindowWithDifferentTitle: true)
         let entry = try #require(MIDIKeyCommandBindingCatalog.entries.first)
 
-        let outcome = MIDIKeyCommandCheckSession.inspect(entry: entry, runtime: fixture.runtime)
+        let outcome = MIDIKeyCommandCheckSession.inspect(entries: [entry], runtime: fixture.runtime)
 
         #expect(outcome == .failed(stage: "close_key_commands", cleanupConfirmed: false))
         #expect(fixture.probe.typed == ["Toggle Metronome Click"])
@@ -324,16 +359,16 @@ import Testing
         let fixture = fixture(matchingAssignment: "CC 98 (127)")
         let entry = try #require(MIDIKeyCommandBindingCatalog.entries.first)
 
-        let outcome = MIDIKeyCommandCheckSession.inspect(entry: entry, runtime: fixture.runtime)
+        let outcome = MIDIKeyCommandCheckSession.inspect(entries: [entry], runtime: fixture.runtime)
 
-        #expect(outcome == .inspected(.matchingLabelUnverifiedSource))
+        #expect(outcome == .inspected([.matchingLabelUnverifiedSource]))
     }
 
     @Test func ownershipLossAfterTypingDoesNotPerformAnUnauthorizedClose() throws {
         let fixture = fixture(loseOwnershipAfterTyping: true)
         let entry = try #require(MIDIKeyCommandBindingCatalog.entries.first)
 
-        let outcome = MIDIKeyCommandCheckSession.inspect(entry: entry, runtime: fixture.runtime)
+        let outcome = MIDIKeyCommandCheckSession.inspect(entries: [entry], runtime: fixture.runtime)
 
         #expect(outcome == .failed(stage: "ownership_lost", cleanupConfirmed: false))
         #expect(fixture.probe.typed == ["Toggle Metronome Click"])
@@ -352,8 +387,8 @@ import Testing
         let fixture = fixture(matchingAssignment: raw)
         let entry = try #require(MIDIKeyCommandBindingCatalog.entries.first)
 
-        let outcome = MIDIKeyCommandCheckSession.inspect(entry: entry, runtime: fixture.runtime)
+        let outcome = MIDIKeyCommandCheckSession.inspect(entries: [entry], runtime: fixture.runtime)
 
-        #expect(outcome == .inspected(expected))
+        #expect(outcome == .inspected([expected]))
     }
 }

@@ -128,7 +128,7 @@ Expected health after registration:
 ### MIDI Key Commands
 
 Logic 12.2+ does not reliably import the legacy `.plist`. The public check-only command can inspect
-the first fixed MIDI Key Command catalog row through Logic's Key Commands window:
+the fixed transport and editing catalog through Logic's Key Commands window:
 
 ```
 logic_system { "command": "setup_midi_key_commands", "params": { "consent": "true", "mode": "check" } }
@@ -139,7 +139,9 @@ and searches Logic's UI. Check mode never presses Learn, sends a controller mess
 configuration. A visible matching assignment remains `source_unverified`: Logic's assignment column
 does not identify which MIDI port supplied it, so the command does not mark the binding or channel
 ready. Missing, conflicting, ambiguous, provisional, and unreadable rows remain separate outcomes.
-Apply/Learn and source-aware functional verification are not part of this check-only slice.
+Close any existing Key Commands window before starting. The check opens its own window,
+searches each command in the current interface language and closes the window. Use
+`inspections` for the per-operation results. The command supports check mode only.
 
 The following mapped keycmd-only/channel-only paths therefore report `unattended_unavailable`:
 

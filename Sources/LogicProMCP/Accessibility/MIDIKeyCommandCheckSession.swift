@@ -2,7 +2,7 @@
 import CoreGraphics
 import Foundation
 
-/// Drives the consented, read-only part of MIDI Key Command setup for one entry.
+/// Drives the consented, read-only part of MIDI Key Command setup in one owned window.
 ///
 /// The session owns only a Key Commands window it opened itself. It refuses a
 /// pre-existing window rather than overwriting the operator's filter state, types
@@ -10,10 +10,7 @@ import Foundation
 /// status-preserving AX surface reader, and publishes an inspection only after the
 /// owned window is observed closed.
 enum MIDIKeyCommandCheckSession {
-    enum Outcome: Equatable {
-        case inspected(MIDIKeyCommandSetup.Inspection)
-        case failed(stage: String, cleanupConfirmed: Bool)
-    }
+    typealias Outcome = MIDIKeyCommandSetup.CheckResult
 
     struct Runtime {
         var activateLogic: @Sendable () -> Void
@@ -63,16 +60,15 @@ enum MIDIKeyCommandCheckSession {
     }
 
     static func inspect(
-        entry: MIDIKeyCommandBindingCatalog.Entry,
+        entries: [MIDIKeyCommandBindingCatalog.Entry],
         runtime: Runtime
     ) -> Outcome {
         guard runtime.ownsGate(), !runtime.isCancelled() else {
             return .failed(stage: "ownership_lost", cleanupConfirmed: true)
         }
-        guard let query = MIDIKeyCommandBindingCatalog.searchQuery(
-            for: entry,
-            locale: runtime.uiLocale()
-        ) else {
+        let locale = runtime.uiLocale()
+        let queries = entries.compactMap { MIDIKeyCommandBindingCatalog.searchQuery(for: $0, locale: locale) }
+        guard !entries.isEmpty, queries.count == entries.count, Set(queries).count == entries.count else {
             return .failed(stage: "command_name_unknown_for_locale", cleanupConfirmed: true)
         }
 
@@ -125,42 +121,47 @@ enum MIDIKeyCommandCheckSession {
             .failed(stage: stage, cleanupConfirmed: cleanup())
         }
 
-        guard runtime.ownsGate(), !runtime.isCancelled() else { return fail("ownership_lost") }
-        guard let search = searchField(in: window, runtime: runtime) else {
-            return fail("search_field")
-        }
-        _ = AXHelpers.setAttribute(search, kAXValueAttribute, "" as CFTypeRef, runtime: runtime.ax)
-        _ = AXHelpers.setAttribute(
-            search,
-            kAXFocusedAttribute,
-            kCFBooleanTrue,
-            runtime: runtime.ax
-        )
-        runtime.sleep(0.3)
-        guard runtime.logicIsFrontmost(), focused(search, runtime: runtime) == true else {
-            return fail("search_focus")
-        }
-        guard runtime.ownsGate(), !runtime.isCancelled() else { return fail("ownership_lost") }
-        guard runtime.typeText(query) else { return fail("search_type") }
-        runtime.sleep(0.4)
-        guard runtime.ownsGate(), !runtime.isCancelled() else { return fail("ownership_lost") }
+        var readings: [MIDIKeyCommandSetup.Inspection] = []
+        for (entry, query) in zip(entries, queries) {
+            guard runtime.ownsGate(), !runtime.isCancelled() else { return fail("ownership_lost") }
+            guard case .observed(let current) = keyCommandsWindowCensus(runtime: runtime),
+                  current.candidates.count == 1, CFEqual(current.candidates[0], window),
+                  let search = searchField(in: window, runtime: runtime) else { return fail("search_field") }
+            func held() -> Bool {
+                guard runtime.logicIsFrontmost(), runtime.uiLocale() == locale,
+                      case .observed(let census) = keyCommandsWindowCensus(runtime: runtime),
+                      census.candidates.count == 1, CFEqual(census.candidates[0], window),
+                      let live = searchField(in: window, runtime: runtime), CFEqual(live, search)
+                else { return false }
+                return runtime.ownsGate() && !runtime.isCancelled()
+            }
+            guard held() else { return fail("search_focus") }
+            _ = AXHelpers.setAttribute(search, kAXValueAttribute, "" as CFTypeRef, runtime: runtime.ax)
+            guard held() else { return fail("search_focus") }
+            _ = AXHelpers.setAttribute(search, kAXFocusedAttribute, kCFBooleanTrue, runtime: runtime.ax)
+            runtime.sleep(0.3)
+            guard held(), focused(search, runtime: runtime) == true,
+                  let cleared: String = AXHelpers.getAttribute(search, kAXValueAttribute, runtime: runtime.ax),
+                  cleared.isEmpty else { return fail("search_focus") }
+            guard runtime.ownsGate(), !runtime.isCancelled() else { return fail("ownership_lost") }
+            guard runtime.typeText(query) else { return fail("search_type") }
+            runtime.sleep(0.4)
+            guard runtime.ownsGate(), !runtime.isCancelled() else { return fail("ownership_lost") }
+            guard held(), let typed: String = AXHelpers.getAttribute(search, kAXValueAttribute, runtime: runtime.ax),
+                  typed == query else { return fail("search_readback") }
 
-        let labels = MIDIKeyCommandSurfaceResolver.Labels(
-            commandNames: Set(AXLocalePolicy.metronomeClickKeyCommandName.labels),
-            controlSurfaceColumnTitles: Set(AXLocalePolicy.keyCommandsControlSurfaceColumnTitle.labels)
-        )
-        let inspection = map(
-            MIDIKeyCommandAXSurface.read(
-                in: window,
-                entry: entry,
-                labels: labels,
-                runtime: runtime.ax
+            let labels = MIDIKeyCommandSurfaceResolver.Labels(
+                commandNames: [query],
+                controlSurfaceColumnTitles: Set(AXLocalePolicy.keyCommandsControlSurfaceColumnTitle.labels)
             )
-        )
+            readings.append(map(MIDIKeyCommandAXSurface.read(
+                in: window, entry: entry, labels: labels, runtime: runtime.ax
+            )))
+        }
         guard cleanup() else {
             return .failed(stage: "close_key_commands", cleanupConfirmed: false)
         }
-        return .inspected(inspection)
+        return .inspected(readings)
     }
 
     private static func map(_ outcome: MIDIKeyCommandAXSurface.Outcome) -> MIDIKeyCommandSetup.Inspection {

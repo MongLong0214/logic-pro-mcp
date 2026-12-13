@@ -1557,6 +1557,83 @@ enum AXLocalePolicy {
         alsoDerivedFrom: ["logic-canon://quickhelp/QuickHelp/en/KCE_390_ToggTrackRec#Title"]
     )
 
+    static let midiCommandUndo = LabelSet(
+        canonical: "Undo",
+        variants: ["실행 취소", "取り消す", "Widerrufen", "Deshacer", "Annuler", "Annulla", "Desfazer", "撤销", "還原"],
+        rationale: "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Undo#value"
+    )
+
+    static let midiCommandRedo = LabelSet(
+        canonical: "Redo",
+        variants: ["실행 복귀", "やり直す", "Wiederholen", "Rehacer", "Rétablir", "Ripristina", "Refazer", "重做"],
+        rationale: "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Redo#value"
+    )
+
+    static let midiCommandCut = LabelSet(
+        canonical: "Cut",
+        variants: ["오려두기", "カット", "Schneiden", "Cortar", "Couper", "Taglia", "剪切", "剪下"],
+        rationale: "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Cut#value"
+    )
+
+    static let midiCommandCopy = LabelSet(
+        canonical: "Copy",
+        variants: ["복사", "コピー", "Kopieren", "Copiar", "Copier", "Copia", "拷贝", "拷貝"],
+        rationale: "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Copy#value"
+    )
+
+    static let midiCommandPaste = LabelSet(
+        canonical: "Paste",
+        variants: ["붙여넣기", "ペースト", "Einsetzen", "Pegar", "Coller", "Incolla", "Colar", "粘贴", "貼上"],
+        rationale: "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Paste#value"
+    )
+
+    static let midiCommandSelectAll = LabelSet(
+        canonical: "Select All",
+        variants: ["전체 선택", "すべてを選択", "Alle auswählen", "Seleccionar todo", "Tout sélec.", "Seleziona tutto", "Selecionar Tudo", "全选", "全選"],
+        rationale: "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Select%20All#value"
+    )
+
+    static let midiCommandSplit = LabelSet(
+        canonical: "Split Regions/Events at Playhead Position",
+        variants: ["재생헤드 위치에 있는 리전/이벤트 분할", "リージョン/イベントを再生ヘッド位置で分割", "Regionen/Events an Abspielposition teilen", "Dividir pasajes/eventos en la posición del cursor de reproducción", "Scinder les régions/évènements à la tête de lecture", "Suddividi regioni/eventi nella posizione della testina di riproduzione", "Dividir Regiões/Eventos na Posição do Cursor de Reprodução", "在播放头位置拆分片段/事件", "在播放磁頭位置分割區段/事件"],
+        rationale: "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Split%20Regions%2FEvents%20at%20Playhead%20Position#value"
+    )
+
+    static let midiCommandJoin = LabelSet(
+        canonical: "Join Regions/Notes",
+        variants: ["리전/노트 결합", "リージョン/ノートを結合", "Regionen/Noten verbinden", "Unir pasajes/notas", "Joindre les régions/notes", "Unisci regioni/note", "Unir Regiões/Notas", "接合片段/音符", "結合區段/音符"],
+        rationale: "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Join%20Regions%2FNotes#value"
+    )
+
+    static let midiCommandBounceInPlace = LabelSet(
+        canonical: "Bounce Regions/Cells in Place",
+        variants: ["리전/셀 바운스 후 대치", "リージョン/セルを所定の場所にバウンス", "Regionen/Zellen an gleicher Stelle bouncen", "Bounce de pasajes/celdas in situ", "Bounce des régions/cellules à leur place", "Esegui il bounce delle regioni/celle in posizione", "Renderiza as regiões/células in loco", "原位并轨片段/单元格", "在原處與區段/輸入格併軌"],
+        rationale: "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/StrToolbTooltip%7C%7C%7CBounce%20Regions%2FCells%20in%20Place#value"
+    )
+
+    static let midiCommandCycleMode = LabelSet(
+        canonical: "Cycle Mode",
+        variants: ["사이클 모드", "サイクルモード", "Cycle-Modus", "Modo ciclo", "Mode Cycle", "Modalità ciclo", "Modo de Repetição", "循环模式", "循環模式"],
+        rationale: "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Cycle%20Mode#value"
+    )
+
+    static let midiCommandToggleFormat = LabelSet(
+        canonical: "Toggle %@",
+        variants: ["토글 %@", "%@を切り替え", "%@ ein/aus", "Activar/desactivar %@", "Activer/Désactiver %@", "Attiva/disattiva %@", "Alternar %@", "开关%@", "切換 %@"],
+        rationale: "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Toggle%20%25%40#value"
+    )
+
     /// The catalog's existing English Key Commands name is reproduced by substituting the localized
     /// `Metronome Click` noun into Logic's localized `Toggle %@` template. The composed title is not
     /// a standalone row in the shipped tables, so it deliberately has no `derivedFrom` citation.
@@ -3875,6 +3952,17 @@ enum AXLocalePolicy {
     static let allLabelSets: [LabelSet] = [
         keyCommandsWindowTitle,
         recordArmKeyCommandName,
+        midiCommandUndo,
+        midiCommandRedo,
+        midiCommandCut,
+        midiCommandCopy,
+        midiCommandPaste,
+        midiCommandSelectAll,
+        midiCommandSplit,
+        midiCommandJoin,
+        midiCommandBounceInPlace,
+        midiCommandCycleMode,
+        midiCommandToggleFormat,
         metronomeClickKeyCommandName,
         keyCommandsControlSurfaceColumnTitle,
         learnByKeyLabelCheckbox,

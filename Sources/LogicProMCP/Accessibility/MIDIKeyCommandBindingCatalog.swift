@@ -193,13 +193,47 @@ struct MIDIKeyCommandBindingCatalog {
         ),
     ]
 
-    /// Exact text to type into Logic's live Key Commands filter for the first
-    /// bounded catalog entry. A filtered query is an input action, so an observed
-    /// but unsupported UI locale must refuse instead of guessing English.
+    // Inspection is broader than the list eligible for functional verification.
+    // Adding a query must never grant a command a route through the MIDI channel.
+    private struct Query: Sendable {
+        let operation: String
+        let cc: UInt8
+        let names: [String: String]
+    }
+
+    private static let queries: [Query] = [
+        Query(operation: "transport.toggle_cycle", cc: 72, names: cycleNames),
+        Query(operation: "edit.undo", cc: 30, names: AXLocaleValues.midiCommandUndo),
+        Query(operation: "edit.redo", cc: 31, names: AXLocaleValues.midiCommandRedo),
+        Query(operation: "edit.cut", cc: 32, names: AXLocaleValues.midiCommandCut),
+        Query(operation: "edit.copy", cc: 33, names: AXLocaleValues.midiCommandCopy),
+        Query(operation: "edit.paste", cc: 34, names: AXLocaleValues.midiCommandPaste),
+        Query(operation: "edit.select_all", cc: 35, names: AXLocaleValues.midiCommandSelectAll),
+        Query(operation: "edit.split", cc: 95, names: AXLocaleValues.midiCommandSplit),
+        Query(operation: "edit.join", cc: 43, names: AXLocaleValues.midiCommandJoin),
+        Query(operation: "edit.bounce_in_place", cc: 37, names: AXLocaleValues.midiCommandBounceInPlace),
+    ]
+
+    private static let cycleNames: [String: String] = {
+        var names: [String: String] = [:]
+        for (locale, format) in AXLocaleValues.midiCommandToggleFormat {
+            guard let noun = AXLocaleValues.midiCommandCycleMode[locale],
+                  format.components(separatedBy: "%@").count == 2 else { continue }
+            names[locale] = format.replacingOccurrences(of: "%@", with: noun)
+        }
+        return names
+    }()
+
+    static let checkEntries = entries + queries.map {
+        Entry(operation: $0.operation, commandName: $0.names["en-US"] ?? "",
+              cc: $0.cc, channel: 16, value: 127)
+    }
+
     static func searchQuery(for entry: Entry, locale: String?) -> String? {
-        guard entry.operation == "transport.toggle_metronome" else { return nil }
-        guard let locale else { return entry.commandName }
-        return metronomeSearchNames[locale]
+        guard checkEntries.contains(entry), !entry.commandName.isEmpty else { return nil }
+        let language = locale ?? "en-US"
+        if entries.contains(entry) { return metronomeSearchNames[language] }
+        return queries.first { $0.operation == entry.operation }?.names[language]
     }
 
     private static let metronomeSearchNames: [String: String] = [
@@ -224,7 +258,7 @@ struct MIDIKeyCommandBindingCatalog {
     ]
 
     static func disagreements(with mapping: [String: UInt8]) -> [String] {
-        entries.compactMap { entry in
+        checkEntries.compactMap { entry in
             guard mapping[entry.operation] != entry.cc else { return nil }
             let actual = mapping[entry.operation].map(String.init) ?? "missing"
             return "\(entry.operation): catalog=\(entry.cc), mapping=\(actual)"

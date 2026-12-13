@@ -112,6 +112,17 @@ SWIFT_PATH = os.path.join(REPO, "Sources", "LogicProMCP", "Accessibility", "AXLo
 #: same reason `SHIPPED_LABELS` is: a label appears here only because some call site must PICK a
 #: single spelling, and every entry is a call site somebody has to point at.
 LOCALE_KEYED = {
+    "midiCommandUndo": "MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.",
+    "midiCommandRedo": "MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.",
+    "midiCommandCut": "MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.",
+    "midiCommandCopy": "MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.",
+    "midiCommandPaste": "MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.",
+    "midiCommandSelectAll": "MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.",
+    "midiCommandSplit": "MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.",
+    "midiCommandJoin": "MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.",
+    "midiCommandBounceInPlace": "MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.",
+    "midiCommandCycleMode": "MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.",
+    "midiCommandToggleFormat": "MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.",
     "recordArmKeyCommandName":
         "ArmKeyCommandSetup.searchQuery types this into the Key Commands filter, and the filter is "
         "a live search -- the wrong language collapses the list to nothing and the setup then "
