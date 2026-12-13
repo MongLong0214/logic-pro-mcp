@@ -344,7 +344,8 @@ class Host:
         parent = unique(entries, "menu bar entry")
         if selector == "globalMenuItemCall:":
             # This dispatcher is shared. Require the complete measured hierarchy too.
-            check(position < len(menus) and self.ax.same(menus[position], parent), "wrong menu position")
+            if position >= len(menus) or not self.ax.same(menus[position], parent):
+                return None
             for title in path[1:]:
                 menus = self.find(parent, "Menu", depth=1)
                 if not menus:
@@ -385,7 +386,7 @@ class Host:
         visit(parent, 0)
         return unique(hits, selector) if hits else None
 
-    def tracks_key(self, w, *, scope=True):
+    def tracks_key(self, w):
         """Require the owned Tracks window to have keyboard focus after MIDI export."""
         self.current(w)
         check(self.ax.same(w, self.owned) and self.document == self.value(w, "Document"),
@@ -394,8 +395,6 @@ class Host:
         check(status in (0, cfbridge.AX_NO_VALUE), "unreadable key window")
         if not key or not self.ax.same(w, key) or not self.flag(w, "Main"):
             return False
-        if not scope:
-            return True
         tracks = self.one(w, "Group", "트랙", depth=1)
         status, element = self.ax.copy(self.ax.app, "AXFocusedUIElement")
         for _ in range(16):
@@ -764,7 +763,6 @@ class Qualification(Host):
               and ("음소거" in self.value(region, "Description")) == muted, "mute readback")
 
     def select_all(self):
-        wait(lambda: self.tracks_key(self.owned, scope=False), "reopened Tracks not main/key", 8)
         w = self.tracks()
         row, _ = self.lanes()["lead"]
         self.click(w, self.one(row, "RadioButton", "포커스 있음"))

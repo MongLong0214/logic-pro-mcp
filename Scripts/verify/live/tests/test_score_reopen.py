@@ -124,6 +124,22 @@ class DriverTests(unittest.TestCase):
         self.assertEqual(len(reads), 2)
         self.job.press.assert_called_once_with(leaf)
 
+    def test_shared_command_waits_for_complete_bar_and_rejects_permanent_shift(self):
+        tree, _, leaf = self.command_fixture("new")
+        full = tree[1]
+        tree[1] = full[1:]
+        with patch.object(live.time, "sleep", side_effect=lambda _: tree.update({1: full})) as pause:
+            self.job.menu("new", window=50)
+        pause.assert_called_once()
+        self.job.press.assert_called_once_with(leaf)
+        self.job.press.reset_mock()
+        for bar in (full[1:], [full[2]]):
+            tree[1] = bar
+            with self.subTest(bar=bar), patch.object(live.time, "monotonic", side_effect=[0, 10]), \
+                    self.assertRaisesRegex(TimeoutError, "menu not ready"):
+                self.job.menu("new", window=50)
+            self.job.press.assert_not_called()
+
     def test_command_selectors_and_complete_shared_paths(self):
         self.assertEqual(len(live.COMMANDS), 10)
         for name, spec in live.COMMANDS.items():
