@@ -57,9 +57,19 @@ import Testing
     }
 }
 
-@Test func testIssue1430TapeDelayAndOverdriveControlsRowsAreReadOnlyReads() {
-    // Rows measured with get_host_parameter_manifest, ko-KR.
+@Test func testIssue1430ControlsRowsAreReadOnlyReads() {
+    // Rows observed in Controls view under the Korean UI.
     let expected: [String: [(String, String, ControlsViewParameterReader.Kind)]] = [
+        "logic.stock.effect.chromaverb": [
+            ("room_type", "Room Type:", .popupCurrentValue),
+            ("predelay", "Predelay:", .numericDisplay),
+            ("decay_time", "Decay Time:", .numericDisplay),
+            ("size", "Size:", .numericDisplay),
+            ("density", "Density:", .numericDisplay),
+            ("distance", "Distance:", .numericDisplay),
+            ("dry", "Dry:", .numericDisplay),
+            ("wet", "Wet:", .numericDisplay),
+        ],
         "logic.stock.effect.tape_delay": [
             ("note", "Note:", .popupCurrentValue), ("feedback", "Feedback:", .numericDisplay),
             ("low_cut", "Low Cut:", .numericDisplay), ("high_cut", "High Cut:", .numericDisplay),

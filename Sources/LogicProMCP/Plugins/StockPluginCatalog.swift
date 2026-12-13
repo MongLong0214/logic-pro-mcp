@@ -1258,10 +1258,10 @@ enum StockPluginCatalog {
                     "read-only metadata; no parameter write qualification"]))
     ]
 
-    /// #1430: read-only Controls-view rows measured on the current Logic, ko-KR and en, with
-    /// `get_host_parameter_manifest`. The row labels are the plug-in's own and were English
-    /// under the Korean UI. Values come back as the raw AXValue plus the verbatim display.
+    /// #1430: Controls rows observed under the Korean UI retain their English labels.
+    /// Sliders expose both the raw AXValue and the verbatim display.
     private static func controlsViewReads(_ rows: [(String, String, String, String)],
+                                          observedAt: String = "2026-12-12",
                                           evidence: String) -> [StockPluginParameterMetadata] {
         rows.map { id, name, row, role in
             StockPluginParameterMetadata(id: id, displayName: name,
@@ -1272,7 +1272,7 @@ enum StockPluginCatalog {
                 controlsViewRowLabel: row, controlsViewControlRole: role,
                 availabilityState: .observed,
                 provenance: .observed(method: "controls_view_read_only_observation",
-                    observedAt: "2026-12-12",
+                    observedAt: observedAt,
                     logicVersion: "\(AXLocalePolicy.currentLogicVersion) (\(AXLocalePolicy.currentLogicBuild))", locale: "ko-KR",
                     evidence: [evidence, "read-only metadata; no parameter write qualification"]))
         }
@@ -1321,6 +1321,33 @@ enum StockPluginCatalog {
         ("tone", "Tone", "Tone:", "AXSlider"),
         ("output", "Output", "Output:", "AXSlider"),
     ], evidence: "Overdrive Controls view: Drive, Tone, Output slider rows")
+
+    // logic-canon://madsp/ChromaVerb/-/3#name
+    //   value: Room Type
+    // logic-canon://madsp/ChromaVerb/-/4#name
+    //   value: Predelay
+    // logic-canon://madsp/ChromaVerb/-/6#name
+    //   value: Decay Time
+    // logic-canon://madsp/ChromaVerb/-/9#name
+    //   value: Size
+    // logic-canon://madsp/ChromaVerb/-/10#name
+    //   value: Density
+    // logic-canon://madsp/ChromaVerb/-/11#name
+    //   value: Distance
+    // logic-canon://madsp/ChromaVerb/-/1#name
+    //   value: Dry
+    // logic-canon://madsp/ChromaVerb/-/2#name
+    //   value: Wet
+    private static let chromaVerbParameters = controlsViewReads([
+        ("room_type", "Room Type", "Room Type:", "AXPopUpButton"),
+        ("predelay", "Predelay", "Predelay:", "AXSlider"),
+        ("decay_time", "Decay Time", "Decay Time:", "AXSlider"),
+        ("size", "Size", "Size:", "AXSlider"),
+        ("density", "Density", "Density:", "AXSlider"),
+        ("distance", "Distance", "Distance:", "AXSlider"),
+        ("dry", "Dry", "Dry:", "AXSlider"),
+        ("wet", "Wet", "Wet:", "AXSlider"),
+    ], observedAt: "2026-12-13", evidence: "ChromaVerb Controls view, mono to stereo. Room Type popup reads Room. Predelay reads 8 ms and Decay Time reads 1.10 s.")
 
     private static let gainParameters = [
         StockPluginParameterMetadata(
@@ -1912,7 +1939,7 @@ enum StockPluginCatalog {
         fx("multipressor", "Multipressor", "Dynamics"),
         fx("noise_gate", "Noise Gate", "Dynamics", parameters: noiseGateParameters),
         // Reverb
-        fx("chromaverb", "ChromaVerb", "Reverb"),
+        fx("chromaverb", "ChromaVerb", "Reverb", parameters: chromaVerbParameters),
         fx("quantec_room_simulator", "Quantec Room Simulator", "Reverb", notes: ["introduced in Logic Pro 11.1; absent on older installs"]),
         fx("silververb", "SilverVerb", "Reverb", notes: ["legacy plugin; may sit in a Legacy submenu depending on Logic version"]),
         fx("space_designer", "Space Designer", "Reverb"),
