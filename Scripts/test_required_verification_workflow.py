@@ -296,6 +296,8 @@ class RequiredVerificationWorkflow(unittest.TestCase):
                              "Classify changed paths")
         mutations = {
             "roadmap": lambda root: (root / "docs/roadmap/README.md").write_text("updated\n"),
+            "batch_roadmap": lambda root: (root / "docs/roadmap/README.md").write_text("updated\n"),
+            "batch_script": lambda root: (root / "Scripts/tool.py").write_text("updated\n"),
             "consumed_readme": lambda root: (root / "README.md").write_text("updated\n"),
             "canon": lambda root: (root / "docs/canon/MANIFEST.json").write_text("{}\n"),
             "locale": lambda root: (root / "docs/locale/ui-labels.json").write_text("{}\n"),
@@ -320,7 +322,7 @@ class RequiredVerificationWorkflow(unittest.TestCase):
                 def git(*args):
                     return subprocess.check_output(["git", *args], cwd=root, env=env, text=True)
                 git("init", "-q")
-                for path in ("docs/roadmap/README.md", "README.md", "Sources/source.swift",
+                for path in ("docs/roadmap/README.md", "README.md", "Sources/source.swift", "Scripts/tool.py",
                              "docs/canon/MANIFEST.json", "docs/locale/ui-labels.json"):
                     file = root / path
                     file.parent.mkdir(parents=True, exist_ok=True)
@@ -336,6 +338,7 @@ class RequiredVerificationWorkflow(unittest.TestCase):
                 result = subprocess.run(["bash", "-c", script], cwd=root, text=True,
                     capture_output=True, env=dict(env, BASE_SHA="missing" if case == "diff_failure" else base,
                         GITHUB_SHA=git("rev-parse", "HEAD").strip(),
+                        GITHUB_HEAD_REF="batch/2026-12-12-1" if case.startswith("batch_") else "feat/source",
                         GITHUB_OUTPUT=str(output), RUNNER_TEMP=str(root)))
                 if case == "diff_failure":
                     self.assertNotEqual(result.returncode, 0, result.stderr)
@@ -344,7 +347,7 @@ class RequiredVerificationWorkflow(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stderr)
                     expected = "docs-only" if case == "roadmap" else "full"
                     self.assertIn(f"mode={expected}\n", output.read_text())
-                    native = "true" if case in ("source_to_docs", "symlink", "empty") else "false"
+                    native = "true" if case in ("source_to_docs", "symlink", "empty", "batch_script", "batch_roadmap") else "false"
                     self.assertIn(f"native-required={native}\n", output.read_text())
 
     def test_real_locale_refusals_reach_the_required_gate_even_for_docs_only(self):
@@ -969,6 +972,198 @@ echo REACHED_THE_END_OF_THE_TAIL
                  write_attempt(directory, attempt)],
                 input=native_consumer_script(read(".github/workflows/ci.yml")),
                 text=True, capture_output=True, check=False)
+
+    def test_native_deferral_cannot_suppress_qualification_failure(self):
+        def check(workflow):
+            scope = job_body(workflow, "change-scope")
+            self.assertIn("      - name: Native candidate ${{ github.sha }}\n"
+                          "        if: ${{ steps.scope.outputs.native-required == 'true' && github.event.pull_request.head.repo.full_name == 'MongLong0214/logic-pro-mcp' && github.head_ref != '' && !startsWith(github.head_ref, 'batch/') }}", scope)
+            native = job_body(workflow, "native-logic-e2e")
+            self.assertNotRegex(native, r"(?m)^\s+continue-on-error:")
+            self.assertIn("""      - name: Require successful exact-artifact native Logic qualification
+        id: qualify
+        if: ${{ needs.change-scope.outputs.native-required != 'false' }}""", native)
+            self.assertIn("""      - name: 'Record native #${{ github.event.pull_request.number }} ${{ steps.qualify.outputs.deferred }}'
+        if: ${{ failure() && steps.qualify.outputs.deferred != '' }}""", native)
+
+        workflow = read(".github/workflows/ci.yml")
+        check(workflow)
+        for before, after in (
+                ("        id: qualify", "        id: qualify\n        continue-on-error: true"),
+                ("        if: ${{ needs.change-scope.outputs.native-required != 'false' }}", "        if: false"),
+                ("      - name: 'Record native ", "      - name: 'Omitted "),
+                (" && !startsWith(github.head_ref, 'batch/')", ""),
+                (" && github.event.pull_request.head.repo.full_name == 'MongLong0214/logic-pro-mcp'", "")):
+            with self.subTest(mutation=after + before):
+                with self.assertRaises(AssertionError):
+                    check(workflow.replace(before, after))
+
+    def test_driver_admits_and_withdraws_the_exact_source_without_granting_a_pass(self):
+        from native_deferral import NativeDeferral
+        handoff = NativeDeferral(41, "a" * 40, 123, 2, 65, "c" * 40)
+        actor = {"login": "MongLong0214", "id": 97578200}
+        rows = [{**handoff.status(False), "state": "failure", "target_url": handoff.target[:-1] + "1"}]
+        def current(source):
+            self.assertEqual(source, handoff.source)
+            return handoff.run, handoff.attempt
+        def history(sha):
+            self.assertEqual(sha, "a" * 40)
+            return rows
+        def publish(sha, status):
+            self.assertEqual(sha, "a" * 40)
+            self.assertIn(status["state"], ("pending", "error"))
+            rows.insert(0, dict(status, creator=actor))
+
+        self.assertFalse(handoff.update(history, publish, withdraw=True, current_attempt=current))
+        self.assertTrue(handoff.update(history, publish))
+        self.assertTrue(handoff.update(history, publish))
+        self.assertEqual(len(rows), 2)
+        result, output = self.native_wait(marker=rows[0]["description"], state=rows[0]["state"])
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertEqual(output, "deferred=" + handoff.outcome + "\n")
+        for state in ("success", "failure"):
+            newer = dict(rows[0], state=state, target_url=handoff.target[:-1] + "3")
+            rows.insert(0, newer)
+            self.assertFalse(handoff.update(history, publish, withdraw=True, current_attempt=current))
+            self.assertIs(rows.pop(0), newer)
+        self.assertFalse(handoff.update(history, publish, withdraw=True, current_attempt=lambda n: (123, 3)))
+        self.assertFalse(handoff.update(history, publish, withdraw=True, current_attempt=lambda n: (124, 2)))
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(handoff.update(history, publish, withdraw=True, current_attempt=current))
+        self.assertTrue(handoff.update(history, publish, withdraw=True, current_attempt=current))
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(self.native_wait(newer=rows[0])[0].returncode, 98)
+        for state in ("success", "pending", "failure", "error"):
+            rows[0].update(state=state, description="Native qualification")
+            self.assertFalse(handoff.update(history, publish))
+            self.assertFalse(handoff.update(history, publish, withdraw=True, current_attempt=current))
+        rows[0] = dict(handoff.status(False), creator={**actor, "id": 7})
+        self.assertFalse(handoff.update(history, publish, withdraw=True, current_attempt=current))
+        self.assertEqual(len(rows), 3)
+        with self.assertRaises(RuntimeError):
+            handoff.update(lambda sha: [], lambda sha, status: None)
+
+    def test_drop_can_only_retry_a_confirmed_deferred_source(self):
+        from native_deferral import NativeDeferral, source_candidate
+        handoff = NativeDeferral(41, "a" * 40, 123, 2, 65, "c" * 40)
+        def step(name, conclusion="success"):
+            return dict(name=name, conclusion=conclusion)
+        jobs = {name: step(name) for name in ("canon-locales", "linux-listing", "release-build", "product-validation")}
+        jobs["change-scope"] = dict(conclusion="success", steps=[step("Native candidate " + handoff.candidate)])
+        jobs["native-logic-e2e"] = dict(conclusion="failure", steps=[
+            step("Require successful exact-artifact native Logic qualification", "failure"),
+            step("Record native #41 " + handoff.outcome)])
+        jobs["build"] = dict(conclusion="failure", steps=[step("Product validation must pass", "failure")])
+        for job in jobs.values():
+            job.update(run_id=123, run_attempt=2)
+        self.assertTrue(handoff.only_deferred(jobs))
+        for other in ((41, 123, 3), (41, 124, 2), (42, 123, 2)):
+            source, run, attempt = other
+            with self.subTest(other=other):
+                stale = NativeDeferral(source, handoff.candidate, run, attempt, 65, handoff.merge)
+                self.assertFalse(stale.only_deferred(jobs))
+        for job in ("native-logic-e2e", "build"):
+            for key in ("run_id", "run_attempt"):
+                mixed = {**jobs, job: {**jobs[job], key: 1}}
+                self.assertFalse(handoff.only_deferred(mixed))
+        for name in jobs:
+            self.assertFalse(handoff.only_deferred({k: v for k, v in jobs.items() if k != name}))
+        self.assertFalse(handoff.only_deferred({**jobs, "other": step("other", "failure")}))
+        jobs["native-logic-e2e"]["steps"][-1]["conclusion"] = "skipped"
+        self.assertFalse(handoff.only_deferred(jobs))
+        jobs["change-scope"]["steps"][0]["conclusion"] = "skipped"
+        self.assertIsNone(source_candidate(jobs))
+        for n, sha in ((41, "c" * 40), (65, "a" * 40), (0, "c" * 40), (65, "c" * 39)):
+            with self.assertRaises(ValueError):
+                NativeDeferral(41, handoff.candidate, 123, 2, n, sha)
+
+    def native_wait(self, *, number="41", ref="feat/source", repo="MongLong0214/logic-pro-mcp",
+                    marker=None, actor=97578200, state="error", attempt="2", newer=None, status_sha=None, missing=False):
+        """Run the workflow's actual poll loop; neither the network nor a real sleep is allowed."""
+        sha, run_id = "a" * 40, "123"
+        target = f"https://github.com/MongLong0214/logic-pro-mcp/actions/runs/{run_id}/attempts/2"
+        row = {"context": "logic-native-e2e", "creator": {"login": "MongLong0214", "id": actor},
+               "target_url": target.replace("attempts/2", "attempts/" + attempt), "state": state,
+               "description": marker or "Native #41 deferred to integration #65 at " + "c" * 40}
+        rows = [row] if newer is None else [{**row, **newer}, row]
+        runtime = {"name": "release-runtime-123-1", "expired": False, "id": 41, "digest": "sha256:" + "d" * 64}
+        workflow = read(".github/workflows/ci.yml")
+        command = step_script(workflow, "native-logic-e2e", "Require successful exact-artifact native Logic qualification")
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            write_attempt(directory, 2)
+            for name, body in (("combined", {"sha": status_sha or sha}), ("statuses", [[]] if missing else [rows]), ("artifacts", {"artifacts": [runtime]}),
+                               ("jobs", release_jobs_pages((1, 1, "success"), (2, 1, "success")))):
+                (root / name).write_text(json.dumps(body))
+            fake = r"""
+                gh() {
+                  case "$*" in
+                    */status\?*) cat combined ;;
+                    */statuses\?*) cat statuses ;;
+                    */artifacts\?*) cat artifacts ;;
+                    */jobs\?*) cat jobs ;;
+                    */attempts/2) cat attempt.json ;;
+                    *) exit 97 ;;
+                  esac
+                }
+                sleep() { exit 98; }
+            """
+            output = root / "output"
+            output.touch()
+            env = dict(os.environ, GITHUB_REPOSITORY="MongLong0214/logic-pro-mcp",
+                       SOURCE_PR=number, SOURCE_REPO=repo, GITHUB_HEAD_REF=ref,
+                       RUNNER_TEMP=directory, GITHUB_OUTPUT=str(output), NATIVE_WAIT_MINUTES="180",
+                       RELEASE_BUILD="success", PRODUCT_VALIDATION="success", EXPECTED_SHA=sha,
+                       EXPECTED_ATTEMPT="2", EXPECTED_TARGET=target, RUN_ID=run_id)
+            result = subprocess.run(["bash", "-c", fake + command], env=env, cwd=directory,
+                                    timeout=10, capture_output=True, text=True)
+            return result, output.read_text()
+
+    def test_deferred_source_stops_without_passing_native_or_build(self):
+        result, output = self.native_wait()
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertIn("::notice", result.stdout)
+        message = "deferred to integration #65 at " + "c" * 40
+        self.assertIn(message, result.stdout)
+        self.assertEqual(output, "deferred=" + message + "\n")
+        workflow = read(".github/workflows/ci.yml")
+        gate = step_script(workflow, "build", "Product validation must pass")
+        for native in ("failure", "skipped", "cancelled", "deferred", "success"):
+            env = dict(os.environ, SCOPE="success", CANON_LOCALES="success", LINUX_LISTING="success",
+                       NATIVE_LOGIC=native, VALIDATION="success", MODE="full", PRODUCT="success")
+            build = subprocess.run(["bash", "-c", gate], env=env)
+            self.assertEqual(build.returncode == 0, native == "success")
+
+    def test_deferral_is_limited_to_this_owner_source_and_attempt(self):
+        for change in (dict(number="65"), dict(number="40"), dict(actor=123),
+                       dict(ref="batch/2026-12-12-1"), dict(repo="fork/logic-pro-mcp"),
+                       dict(state="success"), dict(state="failure"),
+                       dict(marker="Native #41 deferred to integration #41 at " + "c" * 40),
+                       dict(marker="Native #41 deferred to integration #65 at " + "a" * 40),
+                       dict(marker="Native #41 deferred to integration #65 at " + "c" * 39),
+                       dict(marker="Native #41 deferred to integration #65 at " + "c" * 40 + "\nextra")):
+            with self.subTest(change=change):
+                result, output = self.native_wait(**change)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertFalse(output)
+        for change in (dict(attempt="1"), dict(newer={"state": "pending", "description": "Individual native required"})):
+            result, output = self.native_wait(**change)
+            self.assertEqual(result.returncode, 98, result.stderr)
+            self.assertFalse(output)
+        result, output = self.native_wait(newer={
+            "state": "success", "description": "Native PASS a=2 id=41 d=" + "d" * 64})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(output)
+
+    def test_integration_requires_its_own_native_receipt(self):
+        batch = dict(ref="batch/2026-12-12-1", number="65", state="success",
+                     marker="Native PASS a=2 id=41 d=" + "d" * 64)
+        for change, expected in (({}, 0), (dict(missing=True), 98), (dict(status_sha="b" * 40), 1),
+                                 (dict(actor=123), 1), (dict(attempt="1"), 98)):
+            with self.subTest(change=change):
+                result, output = self.native_wait(**batch, **change)
+                self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertFalse(output)
 
     def test_native_consumer_waits_on_pending_for_this_attempt(self):
         result = self.run_native_consumer([(None, "pending")])

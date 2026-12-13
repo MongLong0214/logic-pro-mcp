@@ -1440,9 +1440,9 @@ extension AccessibilityChannel {
         // Step 3a: put the panel in the target DIRECTORY (#606).
         //
         // This panel does not navigate on a POSIX path typed into its filename field. Measured twice:
-        // set the field to "/Users/isaac/Music/Logic/x.logicx" and confirm — by `AXConfirm` and by a
+        // set the field to "~/Music/Logic/x.logicx" and confirm — by `AXConfirm` and by a
         // real Return — and both times Logic saved a project literally NAMED
-        // ":Users:isaac:Music:Logic:x" into whatever folder the panel already had open. It reported
+        // ":Users:user:Music:Logic:x" into whatever folder the panel already had open. It reported
         // success, so the old code's "no file appeared at the requested path" was true and told you
         // nothing: the file existed, under a name made from the path.
         //

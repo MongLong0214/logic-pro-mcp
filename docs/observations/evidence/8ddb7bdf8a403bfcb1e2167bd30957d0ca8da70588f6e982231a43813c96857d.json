@@ -630,11 +630,11 @@
  },
  "spec_sha256": "a564203355c384cedbbdb9c1c60c67b165dfc3abf17d1fb9de265f47e980cc9f",
  "binary": {
-  "binary_path": "/Users/isaac/worktrees/logic-pro-mcp/.verify-build/bin/LogicProMCP-7b28730df6e291b653c80728897f96160a252da7-41622dbb17f412b8-16797-1790573978842113000",
+  "binary_path": "/Users/user/worktrees/logic-pro-mcp/.verify-build/bin/LogicProMCP-7b28730df6e291b653c80728897f96160a252da7-41622dbb17f412b8-16797-1790573978842113000",
   "binary_sha256": "41622dbb17f412b8820d52564da550cad05013fdf64d3cc28fa9e9deb70534b6",
   "head": "7b28730df6e291b653c80728897f96160a252da7",
   "binding": "built-by-verifier",
-  "note": "built by verify.py run from a clean detached checkout of 7b28730df6e291b653c80728897f96160a252da7, copied to a new path and hashed there; build log /Users/isaac/worktrees/logic-pro-mcp/.verify-build/bin/7b28730df6e291b653c80728897f96160a252da7-16797-1790573978842113000.build.log"
+  "note": "built by verify.py run from a clean detached checkout of 7b28730df6e291b653c80728897f96160a252da7, copied to a new path and hashed there; build log /Users/user/worktrees/logic-pro-mcp/.verify-build/bin/7b28730df6e291b653c80728897f96160a252da7-16797-1790573978842113000.build.log"
  },
  "runs": {
   "de": {

@@ -4,7 +4,7 @@
 **Ticket**: [T1-gpt56-review-adopt-red-min-green.md](./T1-gpt56-review-adopt-red-min-green.md)  
 **Board**: [STATUS.md](./STATUS.md)  
 **Exact base (binding)**: `cc5922e5c5c2786c401713fd80b1bd40d1e15f14`  
-**Worktree**: `/Users/isaac/projects/logic-pro-mcp-adr001-remediation`  
+**Worktree**: `~/projects/logic-pro-mcp-adr001-remediation`\
 **Checklist generated**: 2026-07-16 (while GPT-5.6 worker executes)  
 **Authority**: STATUS > `docs/adr/README.md` > openclaw canonical review §LPMCP-PRD-001 > historical #367 merge claims
 
@@ -82,7 +82,7 @@ Review **one exact candidate head** (after worker stops). Every row must be chec
 ### 1.5 Verification commands (T1)
 
 ```bash
-cd /Users/isaac/projects/logic-pro-mcp-adr001-remediation
+cd ~/projects/logic-pro-mcp-adr001-remediation
 git rev-parse HEAD
 git status --short
 shasum -a 256 \

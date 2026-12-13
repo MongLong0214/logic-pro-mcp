@@ -2,7 +2,7 @@
   "name": "live_291_mixer_graph_does_not_depend_on_read_order",
   "head": "3147d410740b16573f0690379c4053af3e9ede95",
   "artifact": {
-    "path": "/private/tmp/claude-501/-Users-isaac-projects-logic-pro-mcp/8632e9eb-402f-4b36-8b81-2d5c946339d3/scratchpad/bin291/LogicProMCP-3147d410740b16573f0690379c4053af3e9ede95",
+    "path": "/private/tmp/claude-501/-Users-user-projects-logic-pro-mcp/8632e9eb-402f-4b36-8b81-2d5c946339d3/scratchpad/bin291/LogicProMCP-3147d410740b16573f0690379c4053af3e9ede95",
     "sha256": "f12a5b6594ba925ae987d25920516c92182631579d99f2c4e21ec719bc797181",
     "built_from": "b434364ad0d1e9f8a6e30eeba64d0507e6bccd3d",
     "worktree_clean": true,

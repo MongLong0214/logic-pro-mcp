@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import probe_970_same_coloured as probe
+from logic_live_ax import label
 
 from probe_970_same_coloured import ProbeError, measure
 
@@ -85,6 +86,12 @@ class ProbeTests(unittest.TestCase):
 
 
 class AdapterTests(unittest.TestCase):
+    modal_results = {
+        "sheet": {"state": "detected", "kind": "sheet", "signal": "ax_sheet", "host_title": "", "pid": 42},
+        "incomplete": {"state": "cannot_tell", "kind": "cannot_tell",
+                       "signal": "accessibility", "reason": "unreadable child list"},
+    }
+
     def setUp(self):
         fx = self.fx = object.__new__(probe.Fixture)
         fx.running = Mock()
@@ -102,25 +109,106 @@ class AdapterTests(unittest.TestCase):
         fx.ax.value.side_effect = lambda e, name: self.values.get((e, name))
         fx.ax.f = {"AXUIElementCopyAttributeValue": lambda *args: (-25205, None)}
 
+        fx.running.isActive.return_value = True
+        fx.rail = "rail"
+        self.values.update({
+            ("mixer", "AXParent"): "owner", ("controls", "AXRole"): "AXGroup",
+            ("mode", "AXRole"): "AXRadioGroup", ("filters", "AXRole"): "AXGroup",
+            ("app", "AXMenuBar"): "bar", ("edit", "AXTitle"): "Edit",
+            ("tracks", "AXTitle"): "Select Tracks", ("same", "AXTitle"): "Same-Colored",
+            ("same", "AXEnabled"): True,
+        })
+        modes = ("mixerPresentationSingle", "mixerPresentationTracks", "mixerPresentationAll")
+        children = {
+            "owner": ["mixer", "controls"], "controls": ["mode", "filters"],
+            "mode": modes, "filters": range(40, 48), "rail": fx.rows, "mixer": fx.strips,
+            "bar": ["edit"], "edit": ["edit-menu"], "edit-menu": ["tracks"],
+            "tracks": ["tracks-menu"], "tracks-menu": ["same"],
+        }
+        for mode in modes:
+            self.values[mode, "AXRole"] = "AXRadioButton"
+            self.values[mode, "AXDescription"] = label(mode)[1][0]
+            self.values[mode, "AXValue"] = int(mode == modes[1])
+        for check in children["filters"]:
+            self.values[check, "AXRole"] = "AXCheckBox"
+            self.values[check, "AXValue"] = 1
+        for row in fx.rows + fx.strips:
+            self.values[row, "AXRole"] = "AXLayoutItem"
+            children[row] = [row + 20]
+            self.values[row + 20, "AXRole"] = "AXTextField"
+        for row, name in enumerate(fx.names):
+            self.values[row + 20, "AXDescription"] = self.values[row + 30, "AXValue"] = name
+        fx.ax.children.side_effect = lambda element: children.get(element, [])
+        fx.ax.set.side_effect = lambda mixer, name, strips: self.select_rows(fx.strips.index(strips[0]))
+        fx.ax.perform.side_effect = lambda *args: self.select_rows(*((0, 1) if self.seed < 2 else (2, 3)))
+        self.select_rows(2)
+
+    def select_rows(self, *rows):
+        self.seed = rows[0]
+        for row in self.fx.rows:
+            self.values[row, "AXSelected"] = row in rows
+        self.values["mixer", "AXSelectedChildren"] = [self.fx.strips[i] for i in rows]
+        return 0
+
+    def test_writable_control_selects_presses_and_restores(self):
+        with patch.object(probe, "blocking_modal", return_value=None), patch.object(probe.time, "sleep"):
+            self.assertEqual(measure(self.fx), [(0, 1), (2, 3)])
+            self.assertEqual(self.fx.selection(), (2,))
+        self.assertEqual(self.fx.ax.perform.call_count, 8)
+        self.assertEqual(self.fx.ax.set.call_count, 9)
+        self.fx.ax.set.assert_called_with("mixer", "AXSelectedChildren", [12])
+
+    def test_lost_custody_after_menu_press_blocks_restoration(self):
+        for change in (*self.modal_results, "focus"):
+            message = "editing focus" if change == "focus" else "incomplete sheet search"
+            with self.subTest(change=change), patch.object(probe, "blocking_modal", return_value=None) as modal, \
+                    patch.object(probe.time, "sleep"):
+                self.values["focus", "AXRole"] = "AXGroup"
+                self.select_rows(2)
+                self.fx.ax.reset_mock()
+
+                def lose_custody(*args):
+                    if change in self.modal_results:
+                        modal.return_value = self.modal_results[change]
+                    else:
+                        self.values["focus", "AXRole"] = "AXTextField"
+                    return 0
+
+                self.fx.ax.perform.side_effect = lose_custody
+                with self.assertRaisesRegex(ProbeError, message):
+                    measure(self.fx)
+                self.fx.ax.perform.assert_called_once_with("same", "AXPress")
+                self.fx.ax.set.assert_called_once_with("mixer", "AXSelectedChildren", [10])
+
     def assert_no_write(self):
         with self.assertRaises(ProbeError):
             self.fx.select(2)
         self.fx.ax.set.assert_not_called()
         self.fx.ax.perform.assert_not_called()
 
+    def assert_selection_and_press_refused(self, message):
+        with self.assertRaisesRegex(ProbeError, message):
+            self.fx.select(0)
+        with self.assertRaisesRegex(ProbeError, message):
+            self.fx.same_coloured(2)
+        self.fx.ax.set.assert_not_called()
+        self.fx.ax.perform.assert_not_called()
+
     def test_blocking_sheet_or_incomplete_scan_prevents_writes(self):
-        for result in ({"sheet": True}, {"cannot_tell": True}):
-            with patch.object(probe, "blocking_modal", return_value=result):
-                self.assert_no_write()
+        for name, result in self.modal_results.items():
+            with self.subTest(change=name), patch.object(probe, "blocking_modal", return_value=result):
+                self.select_rows(2)
+                self.fx.ax.reset_mock()
+                self.assert_selection_and_press_refused("incomplete sheet search")
 
     def test_unreadable_or_editing_focus_prevents_writes(self):
         with patch.object(probe, "blocking_modal", return_value=None):
             for role in (None, "AXTextField", "AXTextArea", "AXComboBox"):
                 self.values["focus", "AXRole"] = role
-                self.assert_no_write()
+                self.assert_selection_and_press_refused("editing focus")
             self.values["focus", "AXRole"] = "AXGroup"
             self.fx.ax.f["AXUIElementCopyAttributeValue"] = lambda *args: (-25204, None)
-            self.assert_no_write()
+            self.assert_selection_and_press_refused("unreadable insertion point")
 
     def test_mixer_selection_must_independently_confirm_header(self):
         fx = self.fx

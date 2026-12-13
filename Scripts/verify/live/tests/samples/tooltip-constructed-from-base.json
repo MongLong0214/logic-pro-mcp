@@ -16,10 +16,10 @@
    "kSCSecuritySessionID": 100022,
    "kCGSSessionSystemSafeBoot": false,
    "kCGSessionLoginDoneKey": true,
-   "kCGSSessionUserNameKey": "isaac",
+   "kCGSSessionUserNameKey": "user",
    "kCGSSessionGroupIDKey": 20,
    "CGSSessionUniqueSessionUUID": "79C4D747-D051-4700-9E57-78DB093EFFC3",
-   "kCGSessionLongUserNameKey": "Isaac",
+   "kCGSessionLongUserNameKey": "User",
    "kCGSSessionAuditIDKey": 100022,
    "kCGSSessionLoginwindowSafeLogin": false,
    "kCGSSessionUserIDKey": 501
