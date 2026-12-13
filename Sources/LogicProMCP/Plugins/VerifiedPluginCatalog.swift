@@ -81,6 +81,21 @@ enum VerifiedPluginCatalog {
             "room_type": "room_type", "predelay": "predelay", "decay_time": "decay_time", "size": "size",
             "density": "density", "distance": "distance", "dry": "dry", "wet": "wet",
         ],
+        "logic.stock.effect.space_designer": [
+            "load_ir": "load_ir", "predelay": "predelay",
+            "length": "length", "dry_output": "dry_output",
+            "wet_output": "wet_output",
+        ],
+        "logic.stock.effect.stereo_delay": [
+            "delay_time_left": "delay_time_left", "delay_time_right": "delay_time_right",
+            "note_left": "note_left", "note_right": "note_right",
+            "feedback_left": "feedback_left", "feedback_right": "feedback_right",
+            "crossfeed_left_to_right": "crossfeed_left_to_right", "crossfeed_right_to_left": "crossfeed_right_to_left",
+            "low_cut_left": "low_cut_left", "low_cut_right": "low_cut_right",
+            "high_cut_left": "high_cut_left", "high_cut_right": "high_cut_right",
+            "mix_left": "mix_left", "mix_right": "mix_right",
+            "beat_sync": "beat_sync",
+        ],
         "logic.stock.effect.tape_delay": [
             "note": "note", "feedback": "feedback", "low_cut": "low_cut", "high_cut": "high_cut",
             "flutter_rate": "flutter_rate", "flutter_intensity": "flutter_intensity",

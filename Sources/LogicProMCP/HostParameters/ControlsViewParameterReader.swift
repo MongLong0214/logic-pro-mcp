@@ -6,6 +6,7 @@ import Foundation
 enum ControlsViewParameterReader {
     enum Kind: Equatable {
         case numericDisplay
+        case singleSliderDisplay
         case sampleCount
         case radioPair(off: String, on: String)
         case popupSelection(choices: [String])
@@ -21,6 +22,8 @@ enum ControlsViewParameterReader {
         guard let label = metadata.controlsViewRowLabel, !label.isEmpty else { return nil }
         if metadata.readbackMethod == "ax_controls_view_slider_display",
            metadata.controlsViewControlRole == "AXSlider" { return .numericDisplay }
+        if metadata.readbackMethod == "ax_controls_view_single_slider_display",
+           metadata.controlsViewControlRole == "AXSlider" { return .singleSliderDisplay }
         if metadata.readbackMethod == "ax_controls_view_sample_count",
            metadata.controlsViewControlRole == "AXSlider" { return .sampleCount }
         if metadata.readbackMethod == "ax_controls_view_radio_pair",
@@ -118,13 +121,18 @@ enum ControlsViewParameterReader {
         }
         let roles = try controls.map { try text($0, kAXRoleAttribute as String, runtime: runtime) }
         switch kind {
-        case .numericDisplay, .sampleCount:
-            // Exact measured Controls shape: a display-bearing slider, a raw-only
-            // slider and its value indicator. Every raw read must corroborate;
-            // an unreadable sibling cannot be filtered away to fake uniqueness.
-            guard controls.count == 3, roles.filter({ $0 == "AXSlider" }).count == 2,
-                  roles.filter({ $0 == "AXValueIndicator" }).count == 1 else {
-                throw ReadFailure(status: "control_shape_unconfirmed")
+        case .numericDisplay, .singleSliderDisplay, .sampleCount:
+            // Stereo Delay time has one display-bearing slider. Other numeric
+            // rows still require the raw slider and indicator to corroborate it.
+            if kind == .singleSliderDisplay {
+                guard roles == ["AXSlider"] else {
+                    throw ReadFailure(status: "control_shape_unconfirmed")
+                }
+            } else {
+                guard controls.count == 3, roles.filter({ $0 == "AXSlider" }).count == 2,
+                      roles.filter({ $0 == "AXValueIndicator" }).count == 1 else {
+                    throw ReadFailure(status: "control_shape_unconfirmed")
+                }
             }
             // Sample Delay changes its AXValue representation with the Unit
             // selector. Reading ms raw zero as zero samples loses a real delay.

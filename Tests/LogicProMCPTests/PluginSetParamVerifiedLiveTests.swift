@@ -5720,6 +5720,7 @@ private func parameterReadParams(_ param: String = "threshold") -> [String: Stri
 
 private func controlsScalarReadFixture(
     plugin: String = "Compressor",
+    header: String? = nil,
     label: String,
     raw: Double,
     display: String,
@@ -5727,6 +5728,7 @@ private func controlsScalarReadFixture(
 ) -> LiveFixture {
     let fixture = LiveFixture(
         pluginSlotName: plugin,
+        pluginWindowStaticTextValues: header.map { ["보기:", $0, trackName] },
         controlsViewRowLabel: label,
         controlsViewInitiallySelected: controls,
         viewSettleDelay: 0
@@ -6636,6 +6638,76 @@ func testIssue1396NoiseGateReadDoesNotGrantAWriter(_ param: String) async throws
         let verdict = try #require(oracle.evaluate(responseData: JSONSerialization.data(withJSONObject: corrupted), readbackData: Data()))
         #expect(!verdict)
     }
+}
+
+@Test(arguments: ["left", "right", "blank", "extra", "changed"])
+func testIssue1430DelayTimeRequiresOneStableDisplaySlider(_ scenario: String) async throws {
+    let right = scenario == "right"
+    let fixture = controlsScalarReadFixture(
+        plugin: "St-Delay", header: "Stereo Delay", label: right ? "Right Delay Time:" : "Left Delay Time:",
+        raw: right ? 245 : 370, display: right ? "250 ms" : "500 ms", controls: true)
+    let b = fixture.builder
+    let slider = b.element(299_601)
+    if scenario != "extra" {
+        b.setChildren(b.element(100_905), [b.element(100_907), slider])
+    }
+    if scenario == "blank" {
+        b.setAttribute(slider, kAXValueDescriptionAttribute as String, " ")
+    }
+    let samples = MutableBox(0)
+    let runtime = parameterReadRuntime(fixture, attributeRead: { element, key in
+        if scenario == "changed", CFEqual(element, slider), key == kAXValueDescriptionAttribute as String {
+            samples.value += 1
+            return .success((samples.value == 1 ? "500 ms" : "600 ms") as NSString)
+        }
+        return nil
+    })
+    var params = parameterReadParams(right ? "delay_time_right" : "delay_time_left")
+    params["plugin"] = "Stereo Delay"
+    params["expected_plugin_identity"] = "logic.stock.effect.stereo_delay"
+    let result = await AccessibilityChannel.defaultGetParamVerified(params: params, runtime: runtime)
+    let body = try #require(sharedJSONObject(result.message))
+    if scenario == "left" || right {
+        #expect(body["state"] as? String == "A")
+        #expect(body["observed_raw"] as? Double == (right ? 245 : 370))
+        #expect(body["observed_display"] as? String == (right ? "250 ms" : "500 ms"))
+    } else {
+        #expect(body["state"] as? String == "B")
+        #expect(body["observed_raw"] == nil)
+        #expect(body["observed_display"] == nil)
+    }
+    #expect(!(try #require(body["write_attempted"] as? Bool)))
+    #expect(fixture.axActions.value.isEmpty)
+}
+
+@Test func testIssue1430SpaceDesignerReadsFromShortSlot() async throws {
+    let fixture = controlsScalarReadFixture(
+        plugin: "Space D", header: "Space Designer", label: "Predelay:", raw: 8.0, display: "8 ms", controls: true)
+    var params = parameterReadParams("predelay")
+    params["plugin"] = "Space Designer"
+    params["expected_plugin_identity"] = "logic.stock.effect.space_designer"
+    let result = await AccessibilityChannel.defaultGetParamVerified(params: params, runtime: parameterReadRuntime(fixture))
+    let body = try #require(sharedJSONObject(result.message))
+    #expect(body["state"] as? String == "A")
+    #expect(body["observed_raw"] as? Double == 8.0)
+    #expect(body["observed_display"] as? String == "8 ms")
+    #expect(!(try #require(body["write_attempted"] as? Bool)))
+    #expect(fixture.axActions.value.isEmpty)
+}
+
+@Test func testIssue1430StereoDelayReadsFromShortSlot() async throws {
+    let fixture = controlsScalarReadFixture(
+        plugin: "St-Delay", header: "Stereo Delay", label: "Left Feedback:", raw: 35.0, display: "35 %", controls: true)
+    var params = parameterReadParams("feedback_left")
+    params["plugin"] = "Stereo Delay"
+    params["expected_plugin_identity"] = "logic.stock.effect.stereo_delay"
+    let result = await AccessibilityChannel.defaultGetParamVerified(params: params, runtime: parameterReadRuntime(fixture))
+    let body = try #require(sharedJSONObject(result.message))
+    #expect(body["state"] as? String == "A")
+    #expect(body["observed_raw"] as? Double == 35.0)
+    #expect(body["observed_display"] as? String == "35 %")
+    #expect(!(try #require(body["write_attempted"] as? Bool)))
+    #expect(fixture.axActions.value.isEmpty)
 }
 
 @Test func testIssue1430ChromaVerbDecayPreservesTheDisplayedTime() async throws {
