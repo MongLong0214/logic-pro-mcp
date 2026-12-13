@@ -8075,13 +8075,13 @@ func testIssue306PassiveManifestRequiresBoundControls(_ scenario: String) async 
     })
     let object = try #require(sharedJSONObject(result.message))
     #expect(fixture.axActions.value.isEmpty)
-    #expect(object["write_attempted"] as? Bool == false)
+    #expect(!(try #require(object["write_attempted"] as? Bool)))
     if scenario == "settles" {
         #expect(reads.value > 1)
         #expect(object["state"] as? String == "A")
         #expect(object["parameter_count"] as? Int == 1)
         #expect(object["row_observation_count"] as? Int == 2)
-        #expect(object["write_qualified"] as? Bool == false)
+        #expect(!(try #require(object["write_qualified"] as? Bool)))
         return
     }
     #expect(object["state"] as? String == "C")
