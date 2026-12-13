@@ -1090,10 +1090,15 @@ extension AccessibilityChannel {
             guard toggled || effects.attempted.contains("mixer_visibility") else { effects.reason = "mixer_reveal_refused"; return }
             // An attempted Show obliges restore to hide what it revealed. Neither an
             // unacknowledged press nor an incomplete sample shows there is nothing to
-            // hide, so keep observing, with custody renewed, until the bound.
-            let end = min(OperationTraceContext.current?.deadline ?? ContinuousClock.now, ContinuousClock.now.advanced(by: .milliseconds(mixerRevealPollTimeoutMs)))
+            // hide, so keep observing, with custody renewed, until the bound: the
+            // wall-clock timeout AND a minimum of fresh samples, with the operation
+            // deadline as a hard stop (see SettleBudget). Without an operation
+            // deadline this stays a single look, as before.
+            var settle = SettleBudget(
+                timeoutMs: OperationTraceContext.current?.deadline == nil ? 0 : mixerRevealPollTimeoutMs, intervalMs: 100)
             var unread = false
-            repeat {
+            while true {
+                guard SettleBudget.withinOperationDeadline() else { break }
                 guard await stillOwned(stoppingWhen: stop) else { effects.reason = "navigation_ownership_lost"; return }
                 let lookup = withoutHelp {
                     AXLogicProElements.mixerAreaLookup(in: window, runtime: runtime, requiresCompleteAbsence: true)
@@ -1104,8 +1109,9 @@ extension AccessibilityChannel {
                     return
                 }
                 unread = lookup.childrenUnread
+                guard settle.another() else { break }
                 do { try await Task.sleep(for: .milliseconds(100)) } catch { effects.reason = "navigation_cancelled"; return }
-            } while ContinuousClock.now < end
+            }
             effects.reason = unread ? "mixer_children_unread" : "mixer_reveal_unverified"
         }
 
@@ -1700,12 +1706,11 @@ extension AccessibilityChannel {
                 // Hide can return the original focus before its retained Mixer
                 // leaves the native tree. Observe only that one accepted action;
                 // neither its ACK nor a replacement Mixer proves restoration.
-                let end = min(OperationTraceContext.current?.deadline
-                    ?? ContinuousClock.now.advanced(by: .milliseconds(mixerRevealPollTimeoutMs)),
-                    ContinuousClock.now.advanced(by: .milliseconds(mixerRevealPollTimeoutMs)))
                 var hidden = false
-                repeat {
-                    guard await stillOwned(stoppingWhen: stop), sameFocus(), ContinuousClock.now < end,
+                var settle = SettleBudget(timeoutMs: AccessibilityChannel.mixerRevealPollTimeoutMs, intervalMs: 100)
+                while true {
+                    guard SettleBudget.withinOperationDeadline(),
+                          await stillOwned(stoppingWhen: stop), sameFocus(),
                           let observed = try? withoutHelp({ try AXLogicProElements.mixerPopulationAreaLookup(
                             in: window, runtime: runtime, requiresCompleteAbsence: true,
                             checking: { try SessionPopulationObservation.requireOwnedAcquisition() }) }),
@@ -1721,9 +1726,10 @@ extension AccessibilityChannel {
                               originalNativeScopeIsOwned(stoppingWhen: stop), sameFocus() else { break }
                         hidden = true; break
                     }
-                    guard let pending = observed.lookup.mixer, CFEqual(pending, revealedMixer) else { break }
+                    guard let pending = observed.lookup.mixer, CFEqual(pending, revealedMixer),
+                          settle.another() else { break }
                     do { try await Task.sleep(for: .milliseconds(100)) } catch { break }
-                } while ContinuousClock.now < end
+                }
                 guard hidden else {
                     effects.reason = "mixer_restoration_unverified"; return effects
                 }

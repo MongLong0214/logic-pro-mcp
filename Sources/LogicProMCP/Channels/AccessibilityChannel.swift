@@ -118,6 +118,9 @@ actor AccessibilityChannel: Channel {
         let confirmNewTrackDialog: @Sendable () -> Void
         let canPostEvents: @Sendable () -> Bool
         let scanLibraryDisk: @Sendable () throws -> LibraryRoot
+        /// Replaces the live Library tree probe (AX reads, focus, clicks, settle
+        /// waits) for `library.scan_all {mode:ax}`; nil = production probe.
+        let libraryTreeProbe: (@Sendable (AXLogicProElements.Runtime) -> TreeProbe)?
         // v3.1.5 AppleScript-primary helpers (markersAppleScript /
         // projectInfoAppleScript / tracksAppleScript) removed in v3.1.8 —
         // see Issue #7. The dictionary terms they relied on (tracks /
@@ -164,6 +167,7 @@ actor AccessibilityChannel: Channel {
             scanLibraryDisk: @escaping @Sendable () throws -> LibraryRoot = {
                 try LibraryDiskScanner.scan()
             },
+            libraryTreeProbe: (@Sendable (AXLogicProElements.Runtime) -> TreeProbe)? = nil,
             logicRuntime: AXLogicProElements.Runtime = .production,
             observationMouseRuntime: AXMouseHelper.Runtime? = nil
         ) {
@@ -198,6 +202,7 @@ actor AccessibilityChannel: Channel {
             self.confirmNewTrackDialog = confirmNewTrackDialog
             self.canPostEvents = canPostEvents
             self.scanLibraryDisk = scanLibraryDisk
+            self.libraryTreeProbe = libraryTreeProbe
             self.logicRuntime = logicRuntime
             self.observationMouseRuntime = observationMouseRuntime
         }
@@ -221,6 +226,7 @@ actor AccessibilityChannel: Channel {
             scanLibraryDisk: @escaping @Sendable () throws -> LibraryRoot = {
                 try LibraryDiskScanner.scan()
             },
+            libraryTreeProbe: (@Sendable (AXLogicProElements.Runtime) -> TreeProbe)? = nil,
             runTempoFallback: @escaping @Sendable (String) -> Bool = { tempo in
                 AccessibilityChannel.runTempoFallbackScript(tempo: tempo)
             }
@@ -313,6 +319,7 @@ actor AccessibilityChannel: Channel {
                 confirmNewTrackDialog: confirmNewTrackDialog,
                 canPostEvents: canPostEvents,
                 scanLibraryDisk: scanLibraryDisk,
+                libraryTreeProbe: libraryTreeProbe,
                 logicRuntime: logicRuntime,
                 observationMouseRuntime: observationMouseRuntime
             )
@@ -2577,7 +2584,7 @@ actor AccessibilityChannel: Channel {
             return nil
         }()
         let channel = self
-        let probe = Self.buildLiveTreeProbe(runtime: runtime)
+        let probe = self.runtime.libraryTreeProbe?(runtime) ?? Self.buildLiveTreeProbe(runtime: runtime)
 
         // 150ms settle is empirically sufficient on Apple Silicon; 500ms was
         // overly conservative and pushed full Library scans past the client
@@ -2669,7 +2676,7 @@ actor AccessibilityChannel: Channel {
         var axNodeCount = 0
         var axAvailable = false
         if LibraryAccessor.isLibraryPanelOpen(runtime: runtime) {
-            let probe = Self.buildLiveTreeProbe(runtime: runtime)
+            let probe = self.runtime.libraryTreeProbe?(runtime) ?? Self.buildLiveTreeProbe(runtime: runtime)
             if let axRoot = await LibraryAccessor.enumerateTree(
                 maxDepth: 12, settleDelayMs: 150, probe: probe
             ) {
