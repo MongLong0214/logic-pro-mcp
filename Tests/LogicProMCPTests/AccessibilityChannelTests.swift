@@ -5793,6 +5793,8 @@ func testIssue1606ReversalRequiresCurrentMotion(_ start: Double, _ landed: Bool)
     var readings: [[Double?]] = [[crossing, nil, nil, nil, nil], delayed, moving, [crossing, crossing]]
     // The display may still show the start even after the long read.
     if landed { readings.append(Array(repeating: start, count: 15)) }
+    // The fader can also appear to stop on the target while crossing it.
+    readings.append([98, 98])
     for values in readings {
         let builder = FakeAXRuntimeBuilder()
         let app = builder.element(1_606_910), window = builder.element(1_606_911)
@@ -5825,6 +5827,8 @@ func testIssue1606ReversalRequiresCurrentMotion(_ start: Double, _ landed: Bool)
     "lateReplay", "lateReplayResponsive", "dropout", "dropoutResponsive",
     "lateDropout", "lateDropoutResponsive", "alternating", "alternatingResponsive",
     "stillStale", "stillStaleResponsive", "returnsToStart",
+    "partial", "partialResponsive", "partialPair", "partialPairResponsive",
+    "partialLate", "partialLateResponsive", "partialRun", "partialRunResponsive",
 ])
 func testIssue1606StaleSampleCannotChooseTheFartherDetent(_ start: Double, _ sample: String) async throws {
     let builder = FakeAXRuntimeBuilder()
@@ -5840,6 +5844,15 @@ func testIssue1606StaleSampleCannotChooseTheFartherDetent(_ start: Double, _ sam
     let direction = start > 98 ? -1.0 : 1.0
     let values: [Double?]
     switch sample {
+    case "partial", "partialResponsive":
+        // An intermediate value can outlive a dropped confirmation.
+        values = [start + 5 * direction, nil, nil, nil, nil]
+    case "partialPair", "partialPairResponsive":
+        values = Array(repeating: start + 5 * direction, count: 2)
+    case "partialRun", "partialRunResponsive":
+        values = Array(repeating: start + 5 * direction, count: 12)
+    case "partialLate", "partialLateResponsive":
+        values = Array(repeating: start, count: 14) + [start + 5 * direction]
     case "stalePair":
         values = [nearer, nearer, start, start]
     case "lateReplay", "lateReplayResponsive":

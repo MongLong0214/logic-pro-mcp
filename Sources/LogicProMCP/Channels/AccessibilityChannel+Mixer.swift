@@ -762,12 +762,18 @@ extension AccessibilityChannel {
                 result = readSlider() ?? (headerVolume ? nil : start)
             }
             guard headerVolume else { return result }
-            if let result, result != start, abs(result - targetRaw) <= abs(start - targetRaw) {
+            // An intermediate reading can look closer, yet acting from it
+            // can skip the nearer detent. Only a full or rail-clipped step
+            // toward the target can proceed without a fresh confirmation.
+            let delta = start < targetRaw ? Double(detentRawStep) : -Double(detentRawStep)
+            let expected = min(range.max, max(range.min, start + delta))
+            if let result, result != start, result == expected,
+               abs(result - targetRaw) <= abs(start - targetRaw) {
                 return result
             }
-            // A lost read, a stall or an apparent overshoot can provoke a
-            // second nudge in the wrong direction. Recheck before acting.
-            guard let live = confirmedPosition(after: start) else { return nil }
+            // Keep polling while the same partial step is on display.
+            let pending = result == expected ? start : (result ?? start)
+            guard let live = confirmedPosition(after: pending) else { return nil }
             if live == start { return result == start ? start : nil }
             let advanced = start < targetRaw ? live > start : live < start
             return advanced ? live : nil
