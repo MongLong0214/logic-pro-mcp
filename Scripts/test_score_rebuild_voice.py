@@ -37,6 +37,12 @@ def chord():
 
 
 class Voices(unittest.TestCase):
+    def test_typical_decay_beats_loud_choked_outlier(self):
+        hits = [voices.Strike(70, 84, 0, n, n, tone(70, n, gain))
+                for n, gain in [(900, .5), (9000, .1), (9400, .11), (8800, .095)]]
+        for order in (hits, hits[::-1]):
+            self.assertGreater(dynamics._representative_hits(order, 84)[0].stop, 8000)
+
     def test_local_register_consensus_does_not_flatten_a_velocity_layer(self):
         def zone(k, soft, hard, harmonic):
             return dynamics.Zone(k, k, k, soft, hard, 0, None,
@@ -78,6 +84,20 @@ class Voices(unittest.TestCase):
                 self.assertGreater(sine_response(y[F:2 * F], k), .005)
                 self.assertLess(sine_response(y[:F], k - 2), .0025)
             self.assertGreater(voices.rms(high), 2 * voices.rms(low))
+
+    def test_expression_cannot_swap_samples_or_move_a_note(self):
+        clock = beat.Clock.make([500000, 500000])
+        hits = [notes.Note(.2, .7, 60, 62), notes.Note(1.2, 1.7, 60, 67)]
+        line, = arrange.make(clock, [(0, "keyboard", "Keys", "", hits)], ()).lines
+        bank = [dynamics.Zone(60, 0, 127, a, b, 0, None, tone(60))
+                for a, b in [(0, 64), (65, 127)]]
+        target = render.play(clock, line, bank)[0]
+        target[:F] *= 3.
+        target[F:] *= .1
+        (updated, same), = render.expression(clock, target, [(line, bank)])
+        self.assertIs(same, bank)
+        self.assertEqual([v for a, b, k, v in updated.rows], [64, 65])
+        self.assertEqual([row[:3] for row in updated.rows], [row[:3] for row in line.rows])
 
     def test_loud_bleed_does_not_replace_an_absent_low_note(self):
         x, score = chord()

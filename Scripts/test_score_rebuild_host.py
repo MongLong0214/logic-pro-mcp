@@ -21,6 +21,45 @@ class TestRoundTrip(unittest.TestCase):
             (1, "drums", "Drums", "", self.drums)
         ], ((0, "Intro"), (7680, "Ending")))
 
+    def test_marker_layout_is_disposable_and_cannot_pass_as_delivery(self):
+        payload = midi.marker_import(self.score)
+        doc = mido.MidiFile(file=io.BytesIO(payload))
+        self.assertFalse(any(e.type == "marker" for e in doc.tracks[0]))
+        self.assertEqual(len(doc.tracks), 1 + len(self.score.lines) + len(self.score.markers))
+        for track, (start, label) in zip(doc.tracks[1 + len(self.score.lines):], self.score.markers):
+            self.assertEqual(track.name, label)
+            self.assertEqual([e.type for e in track if not e.is_meta], ["control_change"] * 2)
+            self.assertEqual([e.control for e in track if not e.is_meta], [11, 11])
+            self.assertEqual(track[1].time, start)
+        with self.assertRaises(Refuse):
+            midi.verify(self.score, payload)
+        normal = mido.MidiFile(file=io.BytesIO(midi.smf(self.score)))
+        self.assertEqual(len(normal.tracks), 1 + len(self.score.lines))
+
+    def test_stack_headers_and_split_bounces_are_independent(self):
+        from Scripts.score_rebuild import locales, unattended, schedule
+        score = arrange.make(self.clock, [
+            (0, "keyboard", "keys", "", self.keys),
+            (1, "drums", "kit", "", self.drums),
+            (2, "synth", "synth", "Pad", self.keys),
+            (2, "synth", "synth", "Lead", self.keys[:1]),
+        ], ())
+        groups = locales.sections(score)
+        self.assertEqual(groups, {"Keys and Synths": ["Keyboard Part", "Pad Harmony", "Lead Melody"]})
+        self.assertEqual(locales.header_order(score), [("Drums (Kit)", False), ("Keys and Synths", True),
+                                                       ("Keys", False), ("Synth Pad", False), ("Synth Lead", False)])
+        self.assertEqual(unattended.stem_passes(score), {"Synth Ensemble 3": ["Pad Harmony", "Lead Melody"]})
+
+        headers = [list(pair) for pair in locales.header_order(score)]
+        groups = locales.sections(score)
+        self.assertTrue(groups)
+        evidence = dict(headers=headers, groups=groups)
+        self.assertEqual(schedule.routing(score, evidence), evidence)
+        for change in (dict(headers=headers[::-1]), dict(groups={}),
+                       dict(headers=[[name, int(stack)] for name, stack in headers])):
+            with self.assertRaises(Refuse):
+                schedule.routing(score, {**evidence, **change})
+
     def test_host_evidence_binds_midi_and_every_render(self):
         from Scripts.score_rebuild.unattended import outputs
         with tempfile.TemporaryDirectory() as d:

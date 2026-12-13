@@ -138,6 +138,22 @@ def _tone(x, root):
     return float(energy[a:b].sum() / max(1.e-12, energy.sum())), cents
 
 
+def _representative_hits(takes, center):
+    """Prefer the typical attack and decay over a loud, prematurely choked hit."""
+    if len(takes) < 3:
+        return sorted(takes, key=lambda s: _rank(s, center, True), reverse=True)
+    profiles = []
+    edges = [int(RATE * t) for t in (0., .02, .06, .12, .24, .48, .96)]
+    for s in takes:
+        energy = np.cumsum(np.sum(s.audio[:edges[-1]] ** 2, axis=1), dtype=float)
+        bins = np.diff(np.r_[0., energy[np.minimum(edges[1:], len(energy)) - 1]])
+        profiles.append(np.log10(.001 + bins / max(energy[-1], 1.e-12)))
+    typical = np.median(profiles, axis=0)
+    distances = np.mean(np.abs(profiles - typical), axis=1)
+    scores = [_rank(s, center, True) - d for s, d in zip(takes, distances)]
+    return [takes[i] for i in sorted(range(len(scores)), key=scores.__getitem__, reverse=True)]
+
+
 def _rank(s, center, kit):
     if len(s.audio) < 132:
         return -math.inf
@@ -269,7 +285,8 @@ def multisample(role, strikes, cycles=1):
         for soft, hard in ranges:
             preferred = [s for s in takes if soft <= s.intensity <= hard] or takes
             center = float(np.median([s.intensity for s in preferred])) if preferred else 89.
-            candidates = sorted(preferred, key=lambda q: _rank(q, center, kit), reverse=True)
+            candidates = (_representative_hits(preferred, center) if kit else
+                          sorted(preferred, key=lambda q: _rank(q, center, False), reverse=True))
             if candidates:
                 levels = [rms(s.audio[:8192]) / VELOCITY[s.intensity] for s in preferred]
                 target = float(np.median(levels))

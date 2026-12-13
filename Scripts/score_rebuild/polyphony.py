@@ -14,6 +14,55 @@ RATE = 24000
 STEP = 240
 
 
+def harmonic_stream(fund, tuning):
+    """Recover notes with a weak or missing fundamental from in-tune partials.
+
+    Perfect fifths and octaves in chords also fit a short harmonic series.
+    Require sustained agreement on odd and even harmonics, including one
+    outside the equal-tempered major triad, before grouping any peaks.
+    """
+    from scipy.ndimage import median_filter
+    factors = np.arange(1, 14)
+    offsets = 12 * np.log2(factors)
+    keys = np.arange(24, 82)
+    index = keys[:, None] + np.rint(offsets).astype(int)
+    err = (offsets - np.rint(offsets)).astype("f")
+    families = np.zeros((len(fund), len(keys)), dtype="f")
+    for at in range(0, len(fund), 128):
+        frame = fund[at:at + 128]
+        pitches = tuning[at:at + 128, index] - err
+        magnitude = frame[:, index]
+        audible = magnitude > np.maximum(.00009, .055 * frame.max(axis=1)[:, None, None])
+        weights = magnitude * audible
+        average = (pitches * weights).sum(axis=2) / np.maximum(weights.sum(axis=2), 1.e-8)
+        valid = audible & (abs(pitches - average[:, :, None]) < .16)
+        confidence = (valid.sum(axis=2) >= 5) & (valid[:, :, 2::2].sum(axis=2) >= 2)
+        confidence &= (valid[:, :, 1::2].sum(axis=2) >= 2) & valid[:, :, [6, 10, 12]].any(axis=2)
+        confidence &= (abs(average) < .3) & valid[:, :, :3].any(axis=2)
+        matched = ((valid * magnitude) ** 2).sum(axis=2)
+        ratio = matched / np.maximum(1.e-12, (frame ** 2).sum(axis=1, keepdims=True))
+        families[at:at + len(frame)] = np.where(confidence, ratio, 0.)
+    best = median_filter(families, size=(15, 1))
+    times = np.flatnonzero(best.max(axis=1) > .52)
+    if not len(times):
+        return fund
+    cols = best[times].argmax(axis=1)
+    k = index[cols]
+    deviation = tuning[times[:, None], k] - err
+    original = fund[times[:, None], k]
+    weights = original / np.maximum(original.sum(axis=1, keepdims=True), 1.e-8)
+    center = np.sum(weights * deviation, axis=1)
+    matched = abs(deviation - center[:, None]) < .18
+    # A locally re-attacked partial is evidence of an independent note.
+    past = fund[np.maximum(0, times - 9)[:, None], k]
+    rise = (original > past * 2.8) & (past.max(axis=1)[:, None] > original.max(axis=1)[:, None] * .4)
+    matched &= ~rise
+    result = fund.copy()
+    result[times[:, None], k] = np.where(matched, .045 * original, original)
+    result[times, keys[cols]] = np.maximum(original[:, 0], np.sqrt(((original * matched) ** 2).sum(axis=1)))
+    return result
+
+
 def _partials(x, bass):
     """Estimate continuous peak frequency, grouping evidence by the nearest semitone."""
     fft = 16384 if bass else 8192
@@ -26,6 +75,7 @@ def _partials(x, bass):
     w = np.hanning(n).astype("float32")
     fund = np.zeros((len(frames), 128), "f")
     spec = np.zeros_like(fund)
+    tuning = np.zeros_like(fund)
     for a in range(0, len(frames), 96):
         # Independent channel energies retain notes in strongly anti-phase recordings.
         ft = rfft(frames[a:a + 96] * w, n=fft, axis=2)[:, :, :maxi]
@@ -48,8 +98,14 @@ def _partials(x, bass):
             value = (amp * confidence)[valid].astype("f")
             if h == 1:
                 np.maximum.at(fund, ix, value)
+                if not bass:
+                    strongest = value == fund[ix]
+                    location = (ix[0][strongest], ix[1][strongest])
+                    tuning[location] = (proposed - k)[valid][strongest]
             else:
                 np.add.at(spec, ix, value / h)
+    if not bass:
+        fund = harmonic_stream(fund, tuning)
     score = fund + np.minimum(1.10 * fund, .86 * spec)
     # Penalize peaks consistent with a lower pitched note. A strong independent
     # octave remains eligible, as do two strings sustaining the same chord.
@@ -140,7 +196,7 @@ def _spans(fund, score, role):
     return velocities(observations)
 
 
-def _assist(events, supplied, fund, score, duration):
+def _assist(events, supplied, fund, score, duration, role=None):
     """Keep supplied phrasing only where the key is supported by the corresponding WAV."""
     if not supplied:
         return events, dict(rejected=0, corroborated=0, restored=0)
@@ -151,6 +207,7 @@ def _assist(events, supplied, fund, score, duration):
     paired, restored, rejected = set(), 0, 0
     new = []
     energy = score.max(axis=1)
+    floor = float(np.percentile(energy, 95)) * .018
     for n in supplied:
         start = round(n.start * 100)
         end = min(round(n.stop * 100), len(fund))
@@ -172,12 +229,31 @@ def _assist(events, supplied, fund, score, duration):
         # Test a missed member of a voicing against the local spectrum.
         lim = min(start + 42, end)
         active = (score[start:lim, n.key] > np.maximum(.00015, .062 * energy[start:lim]))
-        if (lim - start >= 7 and active.sum() >= 6 and np.mean(active) > .52
-                and not any(before[j].start < n.stop and before[j].stop > n.start for j in keys[n.key])):
-            support = score[start:end, n.key] > np.maximum(.000085, .04 * energy[start:end])
-            audible = np.flatnonzero(support)
-            stop = min(duration, n.stop, (start + int(audible[-1]) + 2) / 100)
-            if stop > n.start + .05:
+        if not (lim - start >= 7 and active.sum() >= 6 and np.mean(active) > .52):
+            rejected += 1
+            continue
+        # A supplied MIDI note is a hypothesis. Test its attack, then walk
+        # forward to the first sustained loss of energy. Never connect two
+        # islands of sound just because the supplied note spans both.
+        voice = score[:, n.key]
+        attack = float(voice[start:lim].max())
+        previous = voice[max(0, start - 12):max(0, start - 3)]
+        if previous.size and np.median(previous) > .82 * attack:
+            rejected += 1
+            continue
+        rel = .29 if role == "bass" else .085
+        support = voice[start:end] > np.maximum(max(.00011, .12 * attack, floor), rel * energy[start:end])
+        if support[:8].sum() < 4:
+            rejected += 1
+            continue
+        absent = np.convolve((~support).astype(int), np.ones(7, dtype=int), "valid")
+        gaps = np.flatnonzero(absent == 7)
+        audible = np.flatnonzero(support[:int(gaps[0]) if len(gaps) else len(support)])
+        if audible.size and audible[0] < 6:
+            stop = min(duration, n.stop, (start + int(audible[-1]) + 1) / 100)
+            pool = before if role == "bass" else [before[j] for j in keys[n.key]]
+            if stop > n.start + .05 and not any(e.start < stop and e.stop > n.start
+                                               for e in pool + new if role == "bass" or e.key == n.key):
                 new.append(Note(n.start, stop, n.key, max(24, min(117, n.velocity))))
                 restored += 1
                 continue
@@ -195,7 +271,7 @@ def transcribe(x, role, alternatives):
     from .piano import refine_gate
     observed = refine_gate(_spans(fund, score, role), role, duration)
     supplied, report = candidate(observed, alternatives)
-    refined, counts = _assist(observed, supplied, fund, score, duration)
+    refined, counts = _assist(observed, supplied, fund, score, duration, role)
     final = refine_gate(refined, role, duration)
     report.update(counts, observed=len(observed), emitted=len(final))
     return final, report

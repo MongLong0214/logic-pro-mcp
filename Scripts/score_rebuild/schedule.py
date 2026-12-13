@@ -67,6 +67,17 @@ def _host(folder, kind):
     return path, result
 
 
+def routing(score, receipt):
+    """Recheck cached readback against the score, including stack order and membership."""
+    from .locales import header_order, sections
+    headers = receipt.get("headers")
+    expected = [list(pair) for pair in header_order(score)]
+    require(headers == expected and all(type(row[1]) is bool for row in headers),
+            "unverified_track_order")
+    require(receipt.get("groups") == sections(score), "unverified_stack_membership")
+    return dict(headers=headers, groups=receipt["groups"])
+
+
 def native(song, folder, score, refs):
     full, result = _host(folder, "arrangement")
     title = read_json(folder / "request.json")["project"]
@@ -100,6 +111,7 @@ def native(song, folder, score, refs):
             and receipt["evidence"] == unattended.outputs(edits, study, "edits"), "evidence_changed")
     if report["reopen"]["markersInExport"] != len(score.markers):
         report["failures"].append("missing_arrangement_markers")
+    report["routing"] = dict(arrangement=routing(score, result), edits=routing(study, receipt))
     report["host"] = dict(arrangement=str(full.relative_to(folder)), edits=str(edits.relative_to(folder)))
     put_json(folder / "audit.json", report)
     return "needs_review" if not report["failures"] else "failed_checks"
@@ -119,6 +131,7 @@ def process(pair, out, freeze, offline, emit):
         score, preview = runner.prepare(song, folder, freeze, emit)
         status = "pending_host" if offline else native(song, folder, score, base / "References")
         inventory.verify(song)
+        require(runner.revision() == freeze, "release_changed")
         return dict(status=status, song=song.digest, location=str(folder.relative_to(base)),
                     clips=len(song.parts), programs=len(score.lines), predictedPeak=preview["forecastPeak"])
 

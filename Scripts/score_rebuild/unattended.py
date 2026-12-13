@@ -93,7 +93,8 @@ def outputs(root, score, kind):
 
 
 def _work(s, folder, kind, score, path, hashes):
-    from . import exchange, logic
+    from . import exchange, logic, locales
+    from .storage import publish
     s.root = path.parent
     s.package = path
     s.created = False
@@ -103,15 +104,23 @@ def _work(s, folder, kind, score, path, hashes):
     s.src = folder / ("Arrangement.mid" if kind == "arrangement" else "Edit Study.mid")
     require(data(s.src) == midi.smf(score), "input_midi_changed")
     s.hashes = hashes
-    s.meta = dict(lanes=s.titles, digest=digest(s.src),
+    lanes = dict(s.titles)
+    if score.markers:
+        s.src = s.root / "Section Layout.mid"
+        publish(s.src, midi.marker_import(score))
+        lanes.update({label: None for _, label in score.markers})
+    s.meta = dict(lanes=lanes, digest=digest(s.src),
                   clock=dict(tempi=score.clock.tempi, bars=len(score.clock.tempi),
                              endtick=score.clock.end, end=score.clock.starts[-1]))
     s.log("initial", dict(kind=kind, pid=s.pid, midi=s.meta["digest"]))
     try:
         s.settings()
         s.create(s.src)
+        if score.markers:
+            locales.markers(s)
+        locales.remove_empty(s)
         exchange.install(s)
-        s.mapping()
+        layout = locales.assemble(s)
         s.save_as(path, True)
         require(s.path == path and s.doc(s.project()) == path, "saved_path_changed")
         before = s.export("saved")
@@ -124,6 +133,8 @@ def _work(s, folder, kind, score, path, hashes):
             s.settings()
             s.reopen(path)
             require(s.doc(s.project()) == path and not any(s.mute_state().values()), "unexpected_project")
+            require(locales.verify_headers(s) == layout, "reopen_layout_changed")
+            membership = locales.verify_members(s)
             for lane, title in s.titles.items():
                 exchange.browser(s, False)
                 s.focus(lane)
@@ -149,11 +160,19 @@ def _work(s, folder, kind, score, path, hashes):
         logic.clear_host(s.ax)
         evidence = outputs(s.root, score, kind)
         put_json(s.root / "host.json", dict(completed=True, initial=initial, final=final,
-                                           export=after, evidence=evidence, reopenedWithBankDetached=True))
+                                           export=after, evidence=evidence, headers=layout, groups=membership,
+                                           reopenedWithBankDetached=True))
     finally:
         # Never issue a general close, a blanket discard, or a click on an
         # unknown window. The AX owner and the saved path must both match.
         if not getattr(s, "lost_front", False):
+            if s.own and s.created and s.path != path and not s.package.exists() and s.in_project():
+                # Preserve a failed import under its own name before relinquishing
+                # the desktop. Never discard an untitled document by title alone.
+                locales.draft(s)
+                s.save_as(s.root / "Unfinished Arrangement.logicx")
+                s.restore_collection()
+                s.close()
             if s.own and s.path == path and s.in_project() and s.doc(s.own) == path:
                 s.restore_output()
                 s.restore_collection()
@@ -162,7 +181,7 @@ def _work(s, folder, kind, score, path, hashes):
                 s.revert_policy()
 
 
-def one_session(folder, kind, attempt):
+def one_session(folder, kind, attempt, *, monitor=None):
     from Scripts.verify.live import exclusive, cfbridge
     from AppKit import NSRunningApplication
     from . import logic
@@ -193,8 +212,15 @@ def one_session(folder, kind, attempt):
             require(attempt.isascii() and attempt.isdecimal(), "unsafe_attempt")
             root = private_dir(check_dir(folder / "Host" / kind / attempt))
             require(not any(root.iterdir()), "host_attempt_exists")
-            session = logic.Session(app, ax)
-            _work(session, folder, kind, score, root / (title + ".logicx"), hashes)
+            from contextlib import nullcontext
+            with monitor(app.processIdentifier(), kind) if monitor else nullcontext() as budget:
+                def check():
+                    check_owner()
+                    if budget is not None:
+                        budget.check()
+                logic.owner = check
+                session = logic.Session(app, ax)
+                _work(session, folder, kind, score, root / (title + ".logicx"), hashes)
         finally:
             logic.base = logic.owner = None
             ax.close()

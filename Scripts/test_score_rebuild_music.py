@@ -37,6 +37,32 @@ def groove(rate=44100):
 
 
 class Music(unittest.TestCase):
+    def test_missing_fundamental_is_one_voice_and_an_independent_chord_remains_a_chord(self):
+        t = np.arange(polyphony.RATE * 2) / polyphony.RATE
+        f = 440. * 2 ** ((50 - 69) / 12)
+        signal = sum(.10 * np.sin(t * 2 * np.pi * f * h) for h in (2, 3, 4, 5, 7, 9))
+        signal *= (t > .25) & (t < 1.75)
+        found, _ = polyphony.transcribe(np.column_stack((signal, signal)).astype("f"), "strings", [])
+        held = [n.key for n in found if n.start < 1. and n.stop > 1.]
+        self.assertEqual(held, [50])
+        separate, _ = polyphony.transcribe(chord([57, 61, 64]), "strings", [])
+        self.assertEqual(sorted(n.key for n in separate if n.start < 1. < n.stop), [57, 61, 64])
+
+    def test_prior_cannot_span_a_rest_or_interrupt_an_existing_bass(self):
+        from .score_rebuild.notes import Note
+        strength = np.zeros((180, 128))
+        strength[10:45, 43] = .7
+        strength[102:149, 43] = .9
+        prior = [Note(.1, 1.5, 43, 80)]
+        short, _ = polyphony._assist([], prior, strength, strength, 1.8, "bass")
+        self.assertEqual(short, [Note(.1, .45, 43, 80)])
+        actual = [Note(.11, .55, 31, 88)]
+        result, audit = polyphony._assist(actual, prior, strength, strength, 1.8, "bass")
+        self.assertEqual(result, actual)
+        self.assertEqual(audit["restored"], 0)
+        harmony, _ = polyphony._assist(actual, prior, strength, strength, 1.8, "keyboard")
+        self.assertEqual(len(harmony), 2)
+
     def test_chords_are_pitched_and_their_releases_remain_independent(self):
         keys = [48, 55, 64]
         x = chord(keys, side=True)

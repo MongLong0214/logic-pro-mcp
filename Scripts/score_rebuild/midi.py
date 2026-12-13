@@ -48,6 +48,28 @@ def smf(score, *, include_markers=True, channels=None):
     return out.getvalue()
 
 
+def marker_import(score):
+    """Disposable import for hosts that omit SMF conductor markers on import.
+
+    Each cue occupies its own controller-only region. The host must convert
+    them to global markers and discard the regions before installing banks.
+    """
+    require(score.markers and len({name for _, name in score.markers}) == len(score.markers),
+            "ambiguous_section_names")
+    raw = mido.MidiFile(file=io.BytesIO(smf(score, include_markers=False)))
+    stops = [t for t, _ in score.markers[1:]] + [score.clock.end]
+    for (start, label), stop in zip(score.markers, stops):
+        require(0 <= start < stop - 2 and label not in {line.region for line in score.lines},
+                "ambiguous_marker")
+        events = [(0, 0, mido.MetaMessage("track_name", name=label))]
+        for tick in (start, stop - 2):
+            events.append((tick, 1, mido.Message("control_change", control=11, value=127, channel=0)))
+        raw.tracks.append(_track(events, stop))
+    out = io.BytesIO()
+    raw.save(file=out)
+    return out.getvalue()
+
+
 def _read(content):
     require(isinstance(content, bytes) and len(content) < 32 << 20, "unreadable_midi")
     try:

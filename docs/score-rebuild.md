@@ -73,12 +73,32 @@ The manifest is a JSON array. Relative paths are resolved against its parent.
 Reissue the same command to resume. The release and input digests select a
 workspace. Changed inputs or code start a new workspace. Each host attempt
 gets a fresh directory. Interrupted sessions remain available for inspection.
-The worker rechecks completed packages before reusing them.
+The worker rechecks completed packages, track order and stack membership
+before reusing them. The release digest includes the live lock and
+Accessibility helpers. Keep the same checkout throughout a batch.
+
+## Review the arrangement
+
+Open the project listed in the arrangement receipt. Each instrument uses
+playable key zones and velocity layers. The loudness fit stays inside each
+note's original layer and preserves pitch, onset and duration. Drum samples
+are selected by attack and decay within a layer. Compare exposed hits and
+long sustains against the stem when assessing the sound.
+
+For section markers the importer uses a temporary MIDI file with one
+controller-only region per section. It checks the selected regions before
+deletion and requires all instrument regions to remain. Use the files in
+`MIDI` for editing. The host worker checks the saved stack layout again
+after reopening by collapsing and expanding each stack. Compare the
+`routing` entries in the audit with the visible track headers and mixer
+destinations. A header check alone cannot prove the signal path.
 
 ## Interpret results
 
 Each invocation records settings and per-song receipts in `Attempts`.
-Elapsed time includes queue waits. Memory is the maximum reported process
+Elapsed time starts when each row is dispatched and includes waits inside
+the command. It excludes time waiting for an outer scheduler to start the
+command. Memory is the maximum reported process
 high-water mark for the song worker or a child. It excludes the pre-existing
 Logic process and does not sum overlapping workers. A rejected song has a
 reason and later rows are still attempted.
