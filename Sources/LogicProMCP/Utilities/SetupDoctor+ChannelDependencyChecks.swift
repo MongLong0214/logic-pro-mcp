@@ -57,7 +57,9 @@ extension SetupDoctor {
     }
 
 
-    static func keycmdReferenceCheck(runtime: Runtime, profile: DoctorProfile) -> Check {
+    static func keycmdReferenceCheck(
+        runtime: Runtime, profile: DoctorProfile, history: MIDIKeyCommandBindingHistory = .standard
+    ) -> Check {
         guard isProfileRequired("channels.keycmd_reference", profile: profile) else {
             return check(
                 id: "channels.keycmd_reference",
@@ -80,6 +82,7 @@ extension SetupDoctor {
                 : "Key Commands mapping reference is absent; staging cannot qualify mapped Logic execution.",
             evidence: [
                 "preset_staged": String(staged),
+                "recorded_binding_count": String(history.operations.count),
                 "unattended_qualification": "unaffected",
                 "human_intervention_required": "false",
                 "human_intervention_requests": "0",

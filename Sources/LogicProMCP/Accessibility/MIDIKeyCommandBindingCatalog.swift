@@ -175,7 +175,7 @@ enum MIDIKeyCommandSurfaceResolver {
 /// A matching label remains source-unverified and therefore cannot make the MIDI Key
 /// Commands channel ready. Source/port verification belongs to the later setup slice.
 struct MIDIKeyCommandBindingCatalog {
-    struct Entry: Equatable, Sendable {
+    struct Entry: Codable, Equatable, Sendable {
         let operation: String
         let commandName: String
         let cc: UInt8
@@ -252,5 +252,37 @@ struct MIDIKeyCommandBindingCatalog {
 
     private static func isProvisional(_ raw: String) -> Bool {
         raw == "1"
+    }
+}
+
+/// The last verified set is diagnostic history. No routing decision reads this file.
+struct MIDIKeyCommandBindingHistory: Sendable {
+    static let port = "LogicProMCP-KeyCmd-Internal"
+    static let standard = Self(url: FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/LogicProMCP/midi-key-commands.json"))
+
+    let url: URL
+    private struct Record: Codable {
+        let port: String
+        let bindings: [MIDIKeyCommandBindingCatalog.Entry]
+    }
+
+    var operations: Set<String> {
+        guard let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+              info.isRegularFile == true, info.isSymbolicLink != true,
+              let size = info.fileSize, size <= 64 * 1024,
+              let data = try? Data(contentsOf: url),
+              let record = try? JSONDecoder().decode(Record.self, from: data),
+              record.port == Self.port else { return [] }
+        return Set(MIDIKeyCommandBindingCatalog.entries.compactMap { entry in
+            record.bindings.contains(entry) ? entry.operation : nil
+        })
+    }
+
+    func save(_ verified: Set<String>) throws {
+        let bindings = MIDIKeyCommandBindingCatalog.entries.filter { verified.contains($0.operation) }
+        let data = try JSONEncoder().encode(Record(port: Self.port, bindings: bindings))
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: url, options: .atomic)
     }
 }

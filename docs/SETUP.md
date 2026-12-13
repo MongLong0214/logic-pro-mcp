@@ -141,6 +141,13 @@ does not identify which MIDI port supplied it, so the command does not mark the 
 ready. Missing, conflicting, ambiguous, provisional, and unreadable rows remain separate outcomes.
 Apply/Learn and source-aware functional verification are not part of this check-only slice.
 
+The Key Commands channel in health and the keycmd/full doctor check
+(`channels.keycmd_reference.recorded_binding_count` in the check evidence) count historical
+bindings from `~/Library/Application Support/LogicProMCP/midi-key-commands.json`.
+Only the internal functional verification path records bindings. Public check mode leaves
+the file untouched. A different port, command, channel, CC or value invalidates the match.
+A missing or unreadable record counts as zero. A saved record never enables routing.
+
 The following mapped keycmd-only/channel-only paths therefore report `unattended_unavailable`:
 
 - `edit.delete`

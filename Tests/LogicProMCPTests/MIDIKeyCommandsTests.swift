@@ -187,3 +187,45 @@ actor MockKeyCmdTransport: KeyCmdTransportProtocol {
         return KeyCmdTransportReadiness(available: false, detail: "Mock KeyCmd transport not prepared")
     }
 }
+
+@Test func bindingHistoryIsDiagnosticOnlyAndFilteredByIdentity() async throws {
+    let url = manualValidationStoreURL(prefix: "binding-history")
+    defer { try? FileManager.default.removeItem(at: url) }
+    let store = MIDIKeyCommandBindingHistory(url: url)
+    let operation = "transport.toggle_metronome"
+    let channel = MIDIKeyCommandsChannel(transport: MockKeyCmdTransport(), history: store)
+    try await channel.start()
+    await channel.recordVerifiedBinding(operation: "edit.delete")
+    #expect(!FileManager.default.fileExists(atPath: url.path))
+    await channel.recordVerifiedBinding(operation: operation)
+    #expect(store.operations == [operation])
+    await channel.stop()
+
+    let fresh = MIDIKeyCommandsChannel(transport: MockKeyCmdTransport(), history: store)
+    try await fresh.start()
+    let ready = await fresh.isReady(operation: operation)
+    #expect(!ready)
+    let health = await fresh.healthCheck()
+    #expect(health.detail.contains("Recorded bindings: 1"))
+    #expect(!health.ready)
+    let check = SetupDoctor.keycmdReferenceCheck(runtime: .production, profile: .keycmd, history: store)
+    #expect(check.evidence["recorded_binding_count"] == "1")
+    #expect(check.evidence["unattended_qualification"] == "unaffected")
+
+    let data = try Data(contentsOf: url)
+    let record = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    for (key, value) in ["channel": 15, "cc": 97, "value": 0] {
+        var invalid = record
+        var rows = try #require(record["bindings"] as? [[String: Any]])
+        rows[0][key] = value
+        invalid["bindings"] = rows
+        try JSONSerialization.data(withJSONObject: invalid).write(to: url)
+        #expect(store.operations.isEmpty)
+    }
+    var foreign = record
+    foreign["port"] = "another-source"
+    try JSONSerialization.data(withJSONObject: foreign).write(to: url)
+    #expect(store.operations.isEmpty)
+    try Data("broken".utf8).write(to: url)
+    #expect(store.operations.isEmpty)
+}
