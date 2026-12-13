@@ -41,7 +41,7 @@ jobs:
     env:
       DEVELOPER_DIR: /Library/Developer/CommandLineTools
       # Must stay equal to TEST_BUILD_COMMAND in ci.yml; a contract test compares them.
-      TEST_BUILD_COMMAND: swift build --build-tests --enable-code-coverage -Xswiftc -suppress-warnings
+      TEST_BUILD_COMMAND: swift build --build-tests --enable-code-coverage -Xswiftc -suppress-warnings --disable-index-store -Xswiftc -gline-tables-only
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
