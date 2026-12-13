@@ -357,17 +357,31 @@ struct LocaleProbeTests {
         let ids = [2: "_NS:472", 3: "_NS:315", 9: "_NS:894", 10: "_NS:731"]
         let titles = [3: "Annulla", 5: "Parent", 10: "Aggiungi al progetto", 20: "Sibling"]
 
+        enum ReadFailure: Equatable { case role(Int), children(Int) }
         func run(_ expected: SurfaceIdentity, unreadable: Int, from first: Int = 1,
-                 brokenChildren: Bool = false, accepted: Bool) {
+                 failure: ReadFailure? = nil, accepted: Bool) {
             var evidence = DismissalEvidence<Int>(expected)
             var visible = false, reads = 0
             var pressed = [Int]()
+            var failedRead: ReadFailure?
+            func role(_ node: Int) -> String {
+                if failure == .role(node) {
+                    failedRead = .role(node)
+                    return "?"
+                }
+                return roles[node]
+            }
             func subtree(_ node: Int) -> [Int]? {
+                precondition(failedRead == nil, "traversed past a failed read")
                 precondition(node != 2, "never descend into a table")
-                if brokenChildren && node == unreadable { return nil }
+                if failure == .children(node) {
+                    failedRead = .children(node)
+                    return nil
+                }
                 return children[node] ?? []
             }
             func identifier(_ node: Int) -> TraversalIdentifier? {
+                precondition(failedRead == nil, "looked for an identifier after a failed read")
                 guard node == unreadable && reads >= first else { return .readable(ids[node]) }
                 return TraversalIdentifier.read(scalar: { _ in .failure }, batch: { values in
                     var code = AXError.failure
@@ -383,8 +397,13 @@ struct LocaleProbeTests {
             }
             func read(_ surface: Surface<Int>) -> [Row]? {
                 reads += 1
-                return readSurface(surface, depth: 6, role: { roles[$0] }, children: subtree,
-                                   identifier: identifier, attr: attr, actions: &evidence)
+                let rows = readSurface(surface, depth: 6, role: role, children: subtree,
+                                       identifier: identifier, attr: attr, actions: &evidence)
+                if let failure {
+                    precondition(failedRead == failure, "missed the injected failure")
+                    precondition(rows == nil, "the walker returned a partial census after a failed \(failure) read")
+                }
+                return rows
             }
             func resolve() -> (Int, String)? {
                 dismissal(identifier: dialog.root.identifier, same: ==, cancel: { 3 }, named: { nil },
@@ -414,7 +433,12 @@ struct LocaleProbeTests {
         }
         run(identity, unreadable: 20, accepted: true)
         run(identity, unreadable: 5, accepted: true)
-        run(identity, unreadable: 5, brokenChildren: true, accepted: false)
+        run(identity, unreadable: 5, failure: .children(5), accepted: false)
+        // Fail on a sibling after all the witnesses. Dropping that subtree would
+        // still satisfy the dialog identity, so the walker itself must refuse.
+        run(identity, unreadable: 20, failure: .role(20), accepted: false)
+        run(identity, unreadable: 20, failure: .children(20), accepted: false)
+        run(identity, unreadable: 5, failure: .children(20), accepted: false)
         for target in [2, 3, 9, 10] { run(identity, unreadable: target, accepted: false) }
         run(identity, unreadable: 10, from: 3, accepted: false)
 
