@@ -28,6 +28,13 @@ def sha256(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def load_verifier():
+    spec = importlib.util.spec_from_file_location("release_verifier", VERIFIER)
+    verifier = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(verifier)
+    return verifier
+
+
 class CandidateVerifierTests(unittest.TestCase):
     def setUp(self):
         self.temp = Path(tempfile.mkdtemp())
@@ -315,10 +322,72 @@ class CandidateVerifierTests(unittest.TestCase):
                 self.refresh(root)
                 self.assert_both_reject(root, "bundle")
 
+    def test_same_size_replacement_between_lstat_and_open_is_rejected(self):
+        verifier = load_verifier()
+        path = self.temp / "asset"
+        other = self.temp / "other"
+        path.write_bytes(b"original")
+        other.write_bytes(b"switched")
+        open_file = Path.open
+
+        def switch_before_open(file, *args, **kwargs):
+            if file == path:
+                other.replace(path)
+            return open_file(file, *args, **kwargs)
+
+        with mock.patch.object(Path, "open", switch_before_open):
+            with self.assertRaisesRegex(verifier.VerificationError, "replaced file: asset"):
+                verifier.snapshot(path, 8)
+        self.assertEqual(path.read_bytes(), b"switched")
+
+    def test_size_change_on_the_same_open_file_is_rejected(self):
+        verifier = load_verifier()
+        path = self.temp / "asset"
+        open_file = Path.open
+
+        for size in (7, 9):
+            with self.subTest(size=size):
+                path.write_bytes(b"original")
+
+                def resize_after_open(file, *args, **kwargs):
+                    handle = open_file(file, *args, **kwargs)
+                    if file == path:
+                        with open_file(path, "r+b") as writer:
+                            writer.truncate(size)
+                    return handle
+
+                with mock.patch.object(Path, "open", resize_after_open):
+                    with self.assertRaisesRegex(verifier.VerificationError, "size changed while reading asset"):
+                        verifier.snapshot(path, 8)
+                self.assertEqual(path.stat().st_size, size)
+
+    def test_archive_comparison_uses_the_executable_that_was_hashed(self):
+        verifier = load_verifier()
+        snapshot = verifier.package_snapshot
+        for public in (False, True):
+            with self.subTest(public=public):
+                root = self.make_package()
+                executable = root / "LogicProMCP"
+                original = executable.read_bytes()
+                # Pin a loose executable that differs from both archived copies.
+                executable.write_bytes(b"different-binary")
+                self.refresh(root)
+                outer = root / "release-artifacts.sha256"
+                args = self.public_args(root) if public else self.package_args(root, sha256(outer))
+                parsed = verifier.parser().parse_args(list(map(str, args)))
+
+                def restore_after_hash(*args, **kwargs):
+                    result = snapshot(*args, **kwargs)
+                    executable.write_bytes(original)
+                    return result
+
+                with mock.patch.object(verifier, "package_snapshot", side_effect=restore_after_hash):
+                    with self.assertRaisesRegex(verifier.VerificationError, "archive executable differs"):
+                        parsed.handler(parsed)
+                self.assertEqual(executable.read_bytes(), original)
+
     def test_metadata_validated_is_the_metadata_that_was_hashed(self):
-        spec = importlib.util.spec_from_file_location("release_verifier", VERIFIER)
-        verifier = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(verifier)
+        verifier = load_verifier()
         for public in (False, True):
             with self.subTest(public=public):
                 root = self.make_package()
@@ -341,9 +410,7 @@ class CandidateVerifierTests(unittest.TestCase):
                     replaced.assert_called_once()
 
     def test_candidate_outer_manifest_cannot_change_between_parse_and_digest(self):
-        spec = importlib.util.spec_from_file_location("release_verifier", VERIFIER)
-        verifier = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(verifier)
+        verifier = load_verifier()
         root = self.make_package()
         path = root / "release-artifacts.sha256"
         replacement = self.temp / "other"
