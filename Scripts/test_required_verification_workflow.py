@@ -403,17 +403,19 @@ class RequiredVerificationWorkflow(unittest.TestCase):
             self.assertFalse(accepts({**good, "release-build": result}))
         self.assertFalse(accepts({**good, "test-build": "skipped", "test-shards": "skipped"}))
 
+    def test_source_renames_cannot_reduce_validation(self):
+        self.check_path_plans({
+            "source_to_docs": lambda root: (root / "Sources/source.swift").rename(root / "docs/source.md"),
+            "source_to_roadmap": lambda root: (root / "Sources/source.swift").rename(root / "docs/roadmap/README.md"),
+        })
+
     def test_no_source_path_can_skip_the_build_or_smoke(self):
-        script = step_script(read(".github/workflows/ci.yml"), "change-scope",
-                             "Classify candidate")
-        mutations = {
+        self.check_path_plans({
             "roadmap": lambda root: (root / "docs/roadmap/README.md").write_text("updated\n"),
-            "batch_roadmap": lambda root: (root / "docs/roadmap/README.md").write_text("updated\n"),
-            "batch_script": lambda root: (root / "Scripts/tool.py").write_text("updated\n"),
+            "script": lambda root: (root / "Scripts/tool.py").write_text("updated\n"),
             "consumed_readme": lambda root: (root / "README.md").write_text("updated\n"),
             "canon": lambda root: (root / "docs/canon/MANIFEST.json").write_text("{}\n"),
             "locale": lambda root: (root / "docs/locale/ui-labels.json").write_text("{}\n"),
-            "source_to_docs": lambda root: (root / "Sources/source.swift").rename(root / "docs/source.md"),
             "deleted": lambda root: (root / "docs/roadmap/README.md").unlink(),
             "added_roadmap": lambda root: (root / "docs/roadmap/README.md").write_text("new\n"),
             "executable": lambda root: (root / "docs/roadmap/README.md").chmod(0o755),
@@ -422,14 +424,18 @@ class RequiredVerificationWorkflow(unittest.TestCase):
             "mixed": lambda root: ((root / "docs/roadmap/README.md").write_text("updated\n"),
                                    (root / "README.md").write_text("updated\n")),
             "empty": lambda root: None,
-            "diff_failure": lambda root: None,
-        }
+            "missing_base": lambda root: None,
+        })
+
+    def check_path_plans(self, mutations):
+        script = step_script(read(".github/workflows/ci.yml"), "change-scope", "Classify candidate")
         for case, mutate in mutations.items():
             with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
                 root = pathlib.Path(directory)
-                env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull,
+                # A Swift test launched by a Git hook can inherit the caller's worktree and index.
+                env = dict(HOME=directory, PATH=os.environ.get("PATH", os.defpath), GIT_CONFIG_NOSYSTEM="1",
                            GIT_AUTHOR_NAME="Test", GIT_COMMITTER_NAME="Test",
-                           GITHUB_EVENT_NAME="pull_request", GITHUB_HEAD_REF="feat/roadmap",
+                           GITHUB_EVENT_NAME="pull_request",
                            GIT_AUTHOR_EMAIL="test@example.invalid",
                            GIT_COMMITTER_EMAIL="test@example.invalid")
                 def git(*args):
@@ -439,7 +445,7 @@ class RequiredVerificationWorkflow(unittest.TestCase):
                              "docs/canon/MANIFEST.json", "docs/locale/ui-labels.json"):
                     file = root / path
                     file.parent.mkdir(parents=True, exist_ok=True)
-                    if case != "added_roadmap" or path != "docs/roadmap/README.md":
+                    if path != "docs/roadmap/README.md" or case not in ("added_roadmap", "source_to_roadmap"):
                         file.write_text("baseline\n")
                 git("add", ".")
                 git("commit", "-qm", "baseline")
@@ -447,22 +453,28 @@ class RequiredVerificationWorkflow(unittest.TestCase):
                 mutate(root)
                 git("add", "-A")
                 git("commit", "-qm", "candidate", "--allow-empty")
-                output = root / "output"
-                result = subprocess.run(["bash", "-c", script], cwd=root, text=True,
-                    capture_output=True, env=dict(env, BASE_SHA="missing" if case == "diff_failure" else base,
-                        GITHUB_SHA=git("rev-parse", "HEAD").strip(),
-                        GITHUB_HEAD_REF="batch/2026-12-12-1" if case.startswith("batch_") else "feat/source",
-                        GITHUB_OUTPUT=str(output), RUNNER_TEMP=str(root)))
-                if case == "diff_failure":
-                    self.assertNotEqual(result.returncode, 0, result.stderr)
-                    self.assertFalse(output.exists(), "a failed diff must not publish a scope")
-                else:
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    plan = dict(line.split("=", 1) for line in output.read_text().splitlines())
-                    batch = case.startswith("batch_")
-                    self.assertEqual(plan["gate"], "build" if batch else "source-smoke")
-                    self.assertEqual(json.loads(plan["shards"]), [0, 1] if batch else [0])
-                    self.assertEqual(plan["native-required"], "true" if batch else "false")
+                head = git("rev-parse", "HEAD").strip()
+                if case.startswith("source_to_"):
+                    # A rename-aware, name-only diff can show just the document.
+                    self.assertTrue(git("diff", "-M", "--name-status", base, head).startswith("R100\tSources/"))
+                for ref, gate, shards, native in (
+                    ("feat/source", "source-smoke", [0], "false"),
+                    ("batch/2026-12-12-1", "build", [0, 1], "true"),
+                ):
+                    with self.subTest(ref=ref):
+                        output = root / gate
+                        result = subprocess.run([BASH32, "-c", script], cwd=root, text=True,
+                            capture_output=True, env=dict(env, BASE_SHA="missing" if case == "missing_base" else base,
+                                GITHUB_SHA=head, GITHUB_HEAD_REF=ref, GITHUB_OUTPUT=str(output), RUNNER_TEMP=str(root)))
+                        if case == "missing_base":
+                            self.assertNotEqual(result.returncode, 0, result.stderr)
+                            self.assertFalse(output.exists(), "an absent base must not publish a scope")
+                            continue
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        plan = dict(line.split("=", 1) for line in output.read_text().splitlines())
+                        self.assertEqual(plan["gate"], gate)
+                        self.assertEqual(json.loads(plan["shards"]), shards)
+                        self.assertEqual(plan["native-required"], native)
 
     def test_real_locale_refusals_reach_the_required_gate(self):
         workflow = read(".github/workflows/ci.yml")
