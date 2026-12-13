@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 # A shell startup file or inherited function could override the UI stubs below.
 for key, value in list(os.environ.items()):
@@ -85,13 +86,26 @@ def fixture(fail_at=None, holds=None, dirty=False):
     plan = {}
     for step in STEPS:
         plan[step] = f"echo {step} >> {log}" + (" && false" if step == fail_at else "")
-    plan["regenerate"] += " && echo 'wrote 0 provenance block(s) and 0 coverage citation(s)'"
+    digest = engine.locale_holds.decision_digest(holds or {}, "ko-KR", release, {"records": {}, "evidence": {}})
+    plan["regenerate"] += f" && echo 'wrote 0 provenance block(s) and 0 coverage citation(s)' && echo HOLDS_SHA256={digest}"
     # The real precheck shells out to macOS's pgrep; procps pgrep on Linux prints an error for a name over
     # 15 characters, which the precheck reads as a live dialog source. The fixture must not depend on the
     # host OS, so it stubs the step (the dedicated pre-check cases below put it back, behind a fake pgrep).
     plan["precheck"] = "true"
     (scratch / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
     return root, log, plan
+
+
+def saved_census(root, log):
+    path = log.parent / "saved file.json"
+    host = dict(app="Logic Pro", version="98.7", build="65432", locale="ko-KR", process="vnode-v1:" + "a" * 64)
+    rows = [dict(surface="arrange.menus", role="AXMenuItem", title="A",
+                 path="AXMenuBar/AXMenuBarItem[Fixture]/AXMenu/AXMenuItem[A]"),
+            dict(surface="arrange.window", role="AXWindow", path="AXWindow", identifier="project")]
+    doc = dict(host=host, kind="navigation-free", menu_bar=[], census=rows)
+    engine.census_evidence.retain_live_menu(root, doc)
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    return str(path)
 
 
 def run(module, root, plan, **kwargs):
@@ -110,6 +124,267 @@ def env_lock():
     live = load(OBS / "live_lock.py", "campaign_live_lock")
     return live
 
+
+# A precheck or lock can take time. Another writer can still be using the checkout.
+for stage, status, refusal in (("precheck", "false", "precheck"), ("precheck", "true", "clean"),
+                               ("lock", "false", "lock"), ("lock", "true", "clean"),
+                               ("switch", "false", "switch"), ("switch", "true", "clean")):
+    root, log, plan = fixture()
+    plan["lock"] = "true"
+    plan[stage] = ("echo concurrent >> docs/locale/ui-labels.json && echo other > docs/new.txt && " + status)
+    result, facts, _lines, _last = run(engine, root, plan)
+    owned = root / "docs/new.txt"
+    case(f"preserve concurrent tracked and untracked edits at {stage} ({status})",
+         result == "FAIL" and facts.get("failed_step") == refusal and "census" not in logged(log)
+         and (root / "docs/locale/ui-labels.json").read_text().endswith("concurrent\n")
+         and owned.is_file() and owned.read_text() == "other\n" and "restored" not in facts, facts)
+
+# Interleave two real read/modify/write operations at the first writer's snapshot.
+# The child announces when it either sees the writer lock or completes its update.
+def concurrent_ledger_writers():
+    root, _log, _plan = fixture()
+    ledger = load(OBS / "locale_holds.py", "concurrent_ledger")
+    read = ledger.load
+    processes = []
+    child = """
+import fcntl, sys
+sys.path.insert(0, sys.argv[1])
+import locale_holds
+probe = fcntl.flock
+def observe(fd, operation):
+    if operation == fcntl.LOCK_EX:
+        try:
+            return probe(fd, operation | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("waiting", flush=True)
+    return probe(fd, operation)
+fcntl.flock = observe
+locale_holds.record(sys.argv[2], 'ja-JP', {'changed': {'label': 'B'}}, {'second': {}})
+print('saved', flush=True)
+"""
+
+    def overlap(repo):
+        snapshot = read(repo)
+        ledger.load = read
+        proc = subprocess.Popen([sys.executable, "-B", "-I", "-c", child, str(OBS), str(root)],
+                                stdout=subprocess.PIPE, text=True)
+        processes.append(proc)
+        import select
+        if not select.select([proc.stdout], [], [], 10)[0] or proc.stdout.readline().strip() not in ("waiting", "saved"):
+            raise RuntimeError("second writer did not reach the ledger")
+        return snapshot
+
+    ledger.load = overlap
+    try:
+        ledger.record(root, "de-DE", {"changed": {"label": "A"}}, {"first": {}})
+    finally:
+        for proc in processes:
+            proc.communicate(timeout=10)
+            if proc.returncode:
+                raise RuntimeError("second ledger writer failed")
+    result = read(root)
+    case("overlapping locale writes preserve both holds and role decisions",
+         result["holds"].get("de-DE") == {"changed": {"label": "A"}}
+         and result["holds"].get("ja-JP") == {"changed": {"label": "B"}}
+         and set(result["roles"]) == {"first", "second"}, result)
+    ledger.record(root, "de-DE", {})
+    case("an explicit empty decision is distinct from an absent locale",
+         read(root)["holds"].get("de-DE") == {} and "ja-JP" in read(root)["holds"])
+
+
+concurrent_ledger_writers()
+root, log, plan = fixture()
+plan["checks"] += """ && echo '{"schema":1,"holds":{"ja-JP":{}}}' > docs/locale/holds.json"""
+plan["lock"] = "true"
+result, facts, _, _ = run(engine, root, plan)
+case("a missing decision cannot authorize a commit or push",
+     result == "FAIL" and facts.get("failed_step") == "report" and "commit" not in logged(log), facts)
+
+for after in ({}, {"changed": {"b": {}}}, {"changed": {"a": {"reason": "other"}}}):
+    root, log, plan = fixture(holds={"changed": {"a": {}}})
+    plan["lock"] = "true"
+    rewritten = json.dumps({"schema": 1, "holds": {"ko-KR": after}})
+    plan["checks"] += f" && printf '%s' '{rewritten}' > docs/locale/holds.json"
+    result, facts, _, _ = run(engine, root, plan)
+    case("a changed hold decision cannot authorize a commit even with the same count",
+         result == "FAIL" and facts.get("failed_step") == "report" and "commit" not in logged(log), facts)
+
+
+def bound_decision():
+    root, _, plan = fixture()
+    job = engine.Campaign("ko-KR", repo=str(root), plan=plan)
+    logic = {"version": "98.7", "build": "65432"}
+    host = dict(logic, locale="ko-KR", process="a" * 64)
+    folder = root / "docs/observations"
+    (folder / "evidence").mkdir(parents=True)
+    source = dict(kind="navigation-free", host=host, menu_bar=[], census=[{"surface": "arrange.menus", "path": "AXMenuBar/AXMenuItem[A]",
+                                                                             "role": "AXMenuItem", "title": "A"}])
+    raw = folder / "evidence/2026-11-17-ko-KR-navigation-free.census.jsonl"
+    raw.write_text(engine.census_evidence.dumps(source), encoding="utf-8")
+    filed = folder / "2026-11-17-ko-KR-arrange-menus-census.json"
+    records = load(OBS / "locale_campaign_records.py", "campaign_decision_records")
+    record = dict(id=filed.stem, date="2026-11-17", host=host, schema=3,
+                  surface="arrange.menus", evidence=["evidence/" + raw.name],
+                  observations=records.observations("arrange.menus", source["census"]))
+    filed.write_text(json.dumps(record), encoding="utf-8")
+    holds = engine.locale_holds
+    inputs = holds.input_identity("ko-KR", logic, {"arrange.menus": record}, [(raw, source)])
+
+    for mismatched in (dict(source, host=dict(host, process="b" * 64)),
+                       dict(source, census=[dict(source["census"][0], title="B")]),
+                       dict(source, census=source["census"] + [dict(surface="arrange.window", role="AXButton",
+                                                                     path="AXWindow/AXButton", help="Track header")])):
+        try:
+            holds.input_identity("ko-KR", logic, {"arrange.menus": record}, [(raw, mismatched)])
+            refused = False
+        except ValueError:
+            refused = True
+        case("a wholly new decision cannot sign mismatched record and capture", refused, mismatched)
+
+    def accepted(locale="ko-KR", release=logic, expected=inputs):
+        line = "HOLDS_SHA256=" + holds.decision_digest({}, locale, release, expected)
+        try:
+            job.gather(None, line)
+            return True
+        except engine.Refusal:
+            return False
+
+    case("an exact receipt survives an independent reread", accepted())
+    case("an empty ledger cannot reuse a decision from another locale", not accepted(locale="ja-JP"))
+    for key in ("version", "build"):
+        case(f"an empty decision cannot cross the {key} boundary", not accepted(release={**logic, key: "99"}))
+    raw.write_text(engine.census_evidence.dumps(dict(source, host=dict(host, process="b" * 64))), encoding="utf-8")
+    case("identical rows from a different launch do not match the receipt", not accepted())
+    source["census"][0]["title"] = "B"
+    raw.write_text(engine.census_evidence.dumps(source), encoding="utf-8")
+    case("even an uncited row changed within the same launch invalidates the receipt", not accepted())
+    source["census"][0]["title"] = "A"
+    raw.write_text(engine.census_evidence.dumps(source), encoding="utf-8")
+    filed.write_text(json.dumps(dict(record, method="changed")), encoding="utf-8")
+    case("an altered record for the same capture invalidates the receipt", not accepted())
+
+
+bound_decision()
+
+
+def publication_readback():
+    # All pushes are to disposable local bare repositories. The LFS sender is a fake.
+    for fault in ("none", "advanced", "no_ref", "wrong_ref", "unreadable"):
+        root, log, plan = fixture()
+        plan["lock"] = "true"
+        plan["commit"] = "git -c user.name=Test -c user.email=test@example.invalid commit -qm checked --allow-empty"
+        del plan["lfs"], plan["push"]
+        subprocess.run(["git", "branch", "-m", "measurement/strings"], cwd=root, check=True)
+        origin = log.parent / "origin.git"
+        subprocess.run(["git", "init", "--bare", "-q", str(origin)], check=True)
+        subprocess.run(["git", "remote", "add", "origin", str(origin)], cwd=root, check=True)
+        # Use a real, locally served LFS pointer, even when the transport
+        # command itself is replaced to exercise a post-check race.
+        raw = root / "docs/observations/evidence/reading.census.jsonl"
+        raw.parent.mkdir(parents=True)
+        raw.write_bytes(b"observed\n")
+        (root / ".gitattributes").write_text("*.census.jsonl filter=lfs diff=lfs merge=lfs -text\n")
+        for args in (["lfs", "install", "--local", "--skip-repo"], ["add", "-A"],
+                     ["-c", "user.name=Test", "-c", "user.email=t@example.invalid", "commit", "-qm", "seed"],
+                     ["lfs", "push", "origin", "HEAD"]):
+            subprocess.run(["git", *args], cwd=root, capture_output=True, check=True)
+        public = load(ENGINE, "local_publication")
+        shell = public.sh
+        uploads = []
+
+        def transport(command, repo, *args, **kwargs):
+            if command.startswith("git lfs push"):
+                uploads.append(command)
+                if fault == "advanced":
+                    subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                                    "commit", "--allow-empty", "-qm", "not checked"], cwd=root, check=True)
+                return 0, ""
+            if command.startswith("git push") and fault == "no_ref":
+                return 0, ""
+            if command.startswith("git ls-remote"):
+                if fault == "unreadable":
+                    return 128, ""
+                if fault == "wrong_ref":
+                    return 0, "0" * 40 + "\t" + command.split()[-1] + "\n"
+            return shell(command, repo, *args, **kwargs)
+
+        public.sh = transport
+        status, facts, _, _ = run(public, root, plan)
+        remote = subprocess.check_output(["git", "--git-dir", str(origin), "for-each-ref",
+                                          "--format=%(objectname)", "refs/heads"], text=True).strip()
+        case(f"the verified commit alone may be published ({fault})",
+             uploads == ["git lfs push origin " + facts["commit"]]
+             and remote == ("" if fault in ("advanced", "no_ref") else facts["commit"])
+             and (status, facts["pushed"]) == (("PASS", True) if fault == "none" else ("FAIL", False)),
+             (facts, remote, uploads))
+
+
+publication_readback()
+
+
+def remote_census_bytes():
+    """The remote ref and local LFS cache are both correct, even for a broken transfer."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "source"
+        origin = Path(tmp) / "remote.git"
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
+        subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
+
+        def git(*args):
+            return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
+
+        git("lfs", "install", "--local", "--skip-repo")
+        git("remote", "add", "origin", "../remote.git")
+        raw = root / "docs/observations/evidence/reading.census.jsonl"
+        raw.parent.mkdir(parents=True)
+        raw.write_bytes(b"a reading\n")
+        (root / ".gitattributes").write_text("*.census.jsonl filter=lfs diff=lfs merge=lfs -text\n")
+        git("add", "-A")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "reading")
+        commit, ref = git("rev-parse", "HEAD"), git("symbolic-ref", "HEAD")
+        oid = git("show", "HEAD:docs/observations/evidence/reading.census.jsonl").split("sha256:")[1].split()[0]
+        git("-C", str(origin), "fetch", "-q", str(root), commit + ":" + ref)
+        # The reference exists and the publisher's local object is good.
+        # A partial ls-files inventory cannot prove origin has the bytes.
+        run_git = engine.subprocess.run
+        for listing in (None, [], [dict(oid="a"*64, name="ignored", size=1, oid_type="sha256")]):
+            def drop_pointer(argv, *args, **kwargs):
+                if "ls-files" in argv and "lfs" in argv:
+                    return subprocess.CompletedProcess(argv, 0, json.dumps({"files": listing}), "")
+                return run_git(argv, *args, **kwargs)
+
+            engine.subprocess.run = drop_pointer
+            try:
+                engine.verify_remote_evidence(root, commit)
+                refused = False
+            except ValueError:
+                refused = True
+            finally:
+                engine.subprocess.run = run_git
+            case("empty or substituted LFS inventory cannot hide an absent remote object", refused, listing)
+        for fault in ("missing", "good", "changed", "truncated"):
+            if fault == "good":
+                git("lfs", "push", "--object-id", "origin", oid)
+            if fault in ("changed", "truncated"):
+                obj = origin / "lfs/objects" / oid[:2] / oid[2:4] / oid
+                alternate = obj.with_suffix(".bad")
+                alternate.write_bytes(b"a mistake\n" if fault == "changed" else b"a\n")
+                alternate.replace(obj)
+            # Pretend LFS reported a successful upload. No missing-byte case
+            # may use the complete object already present in the source cache.
+            writer = engine.Campaign("ko-KR", repo=str(root), plan={"lfs": None}, out=lambda _: None)
+            try:
+                writer.publish(commit, ref)
+                accepted = writer.facts["pushed"]
+            except engine.Refusal as exc:
+                accepted = False
+                case("remote object failure is reported at the LFS step", exc.step == "lfs", exc.step)
+            case(f"remote census bytes are independently readable ({fault})",
+                 accepted == (fault == "good") and git("ls-remote", "origin", ref).split()[0] == commit
+                 and raw.read_bytes() == b"a reading\n", (fault, accepted))
+
+
+remote_census_bytes()
 
 # ---- the happy path ---------------------------------------------------------------------------------
 root, log, plan = fixture()
@@ -149,7 +424,7 @@ for label, corrupt in (
          result == "FAIL" and facts.get("failed_step") == "report" and "commit" not in logged(log), facts)
 
 root, log, plan = fixture()
-plan["checks"] += """ && sed 's/"current": 48/"current": 0/' docs/locale/ui-labels.json > projected && mv projected docs/locale/ui-labels.json"""
+plan["ratchet"] += """ && sed 's/"current": 48/"current": 0/' docs/locale/ui-labels.json > projected && mv projected docs/locale/ui-labels.json"""
 result, facts, _l, _last = run(engine, root, plan)
 case("a valid census without a current policy cell preserves its evidence as HOLD",
      result == "HOLD" and facts["cells"]["current"] == 0 and facts["pushed"], facts)
@@ -351,10 +626,16 @@ for gap in engine.GAPS:
     ledger = json.loads(path.read_text(encoding="utf-8"))
     cells = ledger["currency"]["ko-KR"]
     cells.update({gap: 1, "derived": 193})
-    plan["checks"] += f" && echo '{json.dumps(ledger)}' > docs/locale/ui-labels.json"
+    plan["ratchet"] += f" && echo '{json.dumps(ledger)}' > docs/locale/ui-labels.json"
     result, facts, _l, _last = run(engine, root, plan)
     case(f"one {gap} cell holds coverage even with an empty holds section",
          result == "HOLD" and facts["cells"][gap] == 1 and facts["pushed"], facts)
+
+with tempfile.TemporaryDirectory() as fresh:
+    engine.locale_holds.record(fresh, "ko-KR", {"changed": {"label": "A"}})
+    engine.locale_holds.record(fresh, "ja-JP", {})
+    case("a new locale directory preserves the first decision across a second write",
+         engine.locale_holds.load(fresh)["holds"] == {"ko-KR": {"changed": {"label": "A"}}, "ja-JP": {}})
 
 root, log, plan = fixture()
 ledger_path = root / "docs/locale/holds.json"
@@ -456,6 +737,15 @@ for second in ("missing", "learned", "read", "relaunched"):
         replay, details, _, _ = run(engine, root, again, evidence=str(saved), push=False)
         case(f"refiling {second} has the live verdict and the same gaps",
              replay == result and details.get("navigation_gaps") == facts["navigation_gaps"], (replay, details))
+        if second == "read":
+            altered = log.parent / "edited.json"
+            nav["census"][0]["title"] = "Different"
+            altered.write_text(json.dumps(nav), encoding="utf-8")
+            before = logged(log)
+            rejected, details, _, _ = run(engine, root, again, evidence=str(altered), push=False)
+            case("an edited replay fails before ingestion even when the plan substitutes the writer",
+                 rejected == "FAIL" and "no trusted live navigation capture" in details["reason"]
+                 and logged(log) == before, details)
 
 # ---- --no-push --------------------------------------------------------------------------------------
 root, log, plan = fixture()
@@ -517,29 +807,190 @@ def porcelain(root):
     return subprocess.run(["git", "status", "--porcelain", "-uall"], cwd=root, capture_output=True, text=True).stdout.splitlines()
 
 
+def isolation_cases():
+    def g(root, *args):
+        return subprocess.check_output(["git", "-c", "user.name=Test", "-c", "user.email=t@example.invalid",
+                                        *args], cwd=root, text=True).strip()
+
+    for replay in (False, True):
+        for succeed in (False, True):
+            root, log, plan = writing_fixture(fail_at=None)
+            receipt = log.parent / "private-commit"
+            initial = g(root, "rev-parse", "HEAD")
+            observation = root / "docs/observations"
+            plan["census"] = (f"echo outside > '{observation}/seed.json' && echo filed > '{observation}/other.json'"
+                              + (" && echo own > docs/observations/own.json" if succeed else " && false"))
+            plan["commit"] = ("git add docs && git -c user.name=T -c user.email=t@t commit -qm readings"
+                              f" && git rev-parse HEAD > '{receipt}'")
+            result, facts, _, _ = run(engine, root, plan, evidence=saved_census(root, log) if replay else None)
+            case(f"private filing reaches the intended refusal (replay={replay}, filed={succeed})",
+                 facts.get("failed_step") == ("clean" if succeed else "census")
+                 and receipt.is_file() == succeed
+                 and (not succeed or g(root, "show", receipt.read_text().strip()
+                                       + ":docs/observations/own.json") == "own"), facts)
+            case(f"never recover or adopt another writer's observation (replay={replay}, filed={succeed})",
+                 result == "FAIL" and g(root, "rev-parse", "HEAD") == initial
+                 and (observation / "seed.json").read_text() == "outside\n"
+                 and (observation / "other.json").is_file()
+                 and (observation / "other.json").read_text() == "filed\n"
+                 and not (observation / "own.json").exists() and "push" not in logged(log), facts)
+            case("no failed campaign worktree is left", g(root, "worktree", "list", "--porcelain").count("worktree ") == 1)
+
+    # A branch can change after the last unlocked check, even when the
+    # original and replacement both point at the same commit.
+    for fault in ("after_check", "while_prepared", "detached", "dirty", "abort", "abort_dirty", "lost_ack"):
+        root, log, plan = fixture()
+        start = g(root, "rev-parse", "HEAD")
+        original_ref = g(root, "symbolic-ref", "HEAD")
+        g(root, "branch", "other", start)
+        g(root, "checkout", "-q", "--detach", start)
+        changed = root / "docs/locale/holds.json"
+        previous = changed.read_text()
+        changed.write_text("checked")
+        g(root, "commit", "-qam", "verified")
+        commit = g(root, "rev-parse", "HEAD")
+        if fault == "detached":
+            g(root, "checkout", "-q", "--detach", start)
+        else:
+            g(root, "checkout", "-q", original_ref.removeprefix("refs/heads/"))
+        writer = engine.Campaign("ko-KR", repo=str(root), out=lambda _: None)
+        writer.start_commit, writer.start_ref = start, writer.current_ref()
+        original_check = writer.check_origin
+        events = []
+
+        def switch_after_check():
+            original_check()
+            events.append("checked")
+            if len(events) == 1 and fault == "after_check":
+                g(root, "checkout", "-q", "other")
+            if len(events) == 1 and fault == "dirty":
+                changed.write_text("external")
+            if len(events) == 2 and fault == "while_prepared":
+                switched = subprocess.run(["git", "symbolic-ref", "HEAD", "refs/heads/other"],
+                                          cwd=root, capture_output=True)
+                events.append("blocked" if switched.returncode else "moved")
+
+        original_communicate = subprocess.Popen.communicate
+
+        def interrupt(tx, *args, **kwargs):
+            if (tx.args[:2] != ["git", "update-ref"] or args != ("commit\n",)
+                    or fault not in ("abort", "abort_dirty", "lost_ack")):
+                return original_communicate(tx, *args, **kwargs)
+            if fault == "lost_ack":
+                original_communicate(tx, "commit\n")
+                return "", None
+            if fault == "abort_dirty":
+                changed.write_text("external")
+            return original_communicate(tx, "abort\n")
+
+        writer.check_origin = switch_after_check
+        with patch.object(subprocess.Popen, "communicate", interrupt):
+            try:
+                writer.adopt(commit)
+                ok = True
+            except engine.Refusal:
+                ok = False
+        updated = fault in ("detached", "while_prepared", "lost_ack")
+        case(f"adoption protects the original branch and files ({fault})",
+             ok == updated and g(root, "rev-parse", "other") == start
+             and g(root, "rev-parse", original_ref) == (commit if fault in ("while_prepared", "lost_ack") else start)
+             and g(root, "rev-parse", "HEAD") == (commit if updated else start)
+             and (fault != "while_prepared" or "blocked" in events)
+             and g(root, "write-tree") == g(root, "rev-parse", "HEAD^{tree}")
+             and changed.read_text() == ("checked" if updated else "external" if fault in ("dirty", "abort_dirty") else previous),
+             (ok, events))
+
+    for fault in ("switch", "new_head", "extra_commit", "rewrite_checked", "existing", "missing_base", "bad_base"):
+        root, log, plan = fixture()
+        initial = g(root, "rev-parse", "HEAD")
+        original_ref = g(root, "symbolic-ref", "HEAD")
+        branch = None
+        runner = load(ENGINE, "isolation_" + fault)
+        commit = "git -c user.name=T -c user.email=t@t commit -qm readings"
+        plan["census"] += " && echo own > docs/reading"
+        plan["commit"] = "git add docs && " + commit
+        if fault == "switch":
+            plan["checks"] += f" && git -C '{root}' checkout -qb switched"
+        if fault == "new_head":
+            plan["checks"] += f" && git -C '{root}' -c user.name=T -c user.email=t@t commit --allow-empty -qm later"
+        if fault == "extra_commit":
+            plan["commit"] += " && " + commit + " --allow-empty"
+        if fault == "rewrite_checked":
+            plan["commit"] = "echo altered > docs/reading && " + plan["commit"]
+        if fault == "existing":
+            branch = "other"
+            g(root, "checkout", "-qb", branch)
+            g(root, "commit", "--allow-empty", "-qm", "preserve")
+            unrelated = g(root, "rev-parse", branch)
+            g(root, "checkout", "-q", original_ref.removeprefix("refs/heads/"))
+        if fault in ("missing_base", "bad_base"):
+            del plan["preflight"]
+            runner.PREFLIGHT = "true"
+            if fault == "bad_base":
+                g(root, "branch", "origin/main", initial)
+                original = runner.sh
+
+                def bad_base(command, *args, **kw):
+                    if command.startswith("git merge-base"):
+                        return 128, initial
+                    return original(command, *args, **kw)
+
+                runner.sh = bad_base
+        result, facts, _, _ = run(runner, root, plan, branch=branch)
+        case(f"nothing goes to an unverified target ({fault})",
+             result == "FAIL" and "lfs" not in logged(log) and "push" not in logged(log), facts)
+        if fault == "existing":
+            case("never rewind an existing campaign branch", g(root, "rev-parse", branch) == unrelated)
+        if fault == "switch":
+            case("the other branch and original branch are unchanged",
+                 g(root, "rev-parse", "switched") == initial == g(root, "rev-parse", original_ref))
+
+    root, log, plan = fixture()
+    previous = g(root, "rev-parse", "HEAD")
+    plan["census"] += " && echo measured > docs/new.txt"
+    plan["commit"] = "git add docs && git -c user.name=T -c user.email=t@t commit -qm measured"
+    # The same branch must remain usable when preflight fails after the
+    # private commit. Preserve the evidence for diagnosis in the test log.
+    inspected = log.parent / "preflighted"
+    failed = dict(plan, preflight=f"git rev-parse HEAD > '{inspected}' && false")
+    result, facts, _, _ = run(engine, root, failed, branch="measured", push=False)
+    candidate = inspected.read_text().strip()
+    case("drift preflight failure never leaves a parent without a verified gate",
+         result == "FAIL" and facts.get("failed_step") == "preflight"
+         and candidate != previous and g(root, "rev-parse", candidate + "^") == previous
+         and g(root, "show", candidate + ":docs/new.txt") == "measured"
+         and g(root, "rev-parse", "HEAD") == previous and not porcelain(root)
+         and not (root / "docs/new.txt").exists(), facts)
+    result, facts, _, _ = run(engine, root, plan, branch="measured", push=False)
+    case("a checked campaign fast-forwards exactly its own branch",
+         result == "PASS" and g(root, "branch", "--show-current") == "measured"
+         and g(root, "rev-parse", "HEAD") == facts.get("commit")
+         and g(root, "rev-parse", "HEAD^") == previous and not porcelain(root)
+         and (root / "docs/new.txt").read_text() == "measured\n", facts)
+
+
+isolation_cases()
+
 root, log, plan = writing_fixture()
 result, facts, _l, last = run(engine, root, plan)
 case("a FAIL restores tracked files, removes untracked ones it wrote and prints RESULT: FAIL",
-     result == "FAIL" and last.startswith("RESULT: FAIL {") and porcelain(root) == ["?? stray.txt"], (result, porcelain(root)))
+     result == "FAIL" and last.startswith("RESULT: FAIL {") and not porcelain(root), (result, porcelain(root)))
 case("a FAIL says how many files it put back", facts.get("restored") == 3, facts)
 case("a retry after a FAIL passes `clean`", not [x for x in porcelain(root) if "docs" in x])
 root, log, plan = writing_fixture(fail_at="push")
 run(engine, root, plan)
-case("a FAIL after the commit leaves a clean tree too", porcelain(root) == ["?? stray.txt"], porcelain(root))
+case("a FAIL after the commit leaves a clean tree too", not porcelain(root), porcelain(root))
 root, log, plan = writing_fixture(preexisting=True)
 run(engine, root, plan)
 case("a file that was dirty before the run is never touched",
      (root / "docs/locale/pre.txt").exists() and not (root / "docs/observations/new.json").exists(), porcelain(root))
-m = mutated('            if refusal.result == "FAIL":\n                self.restore()\n', "            pass\n", "mut_no_restore")
+m = mutated("            self.repo = tree\n", "            self.repo = source\n", "mut_no_isolation")
 root, log, plan = writing_fixture()
 run(m, root, plan)
-case("MUTANT: no restore leaves the run's files in the tree for the retry to trip on",
-     (root / "docs/observations/new.json").exists(), porcelain(root))
-m = mutated("            if path in self.baseline:\n                continue\n", "", "mut_restore_all")
-root, log, plan = writing_fixture(preexisting=True)
-run(m, root, plan)
-case("MUTANT: restoring without the baseline destroys a file the run did not write",
-     not (root / "docs/locale/pre.txt").exists(), porcelain(root))
+case("MUTANT: a failed capture in the original checkout leaks its files into the next run",
+     (root / "docs/observations/new.json").exists() and not (root / "docs/observations/seed.json").exists(),
+     porcelain(root))
+
 
 # ---- defect 1: superseded evidence is pruned and re-pointed before the canon is built -----------------------
 def dry_steps(module):
@@ -554,7 +1005,7 @@ case("the campaign prunes superseded evidence after the censuses and before the 
      "prune" in names and names.index("navigate") < names.index("prune") < names.index("canon"), names)
 case("the prune step is `census_pack.py prune --repoint` (records re-pointed, not left citing a deleted file)",
      any("census_pack.py prune --repoint" in x for x in steps), steps)
-m = mutated('            self.step("prune", f"{py} Scripts/observations/census_pack.py prune --repoint")\n', "", "mut_no_prune")
+m = mutated('        self.step("prune", f"{py} Scripts/observations/census_pack.py prune --repoint")\n', "", "mut_no_prune")
 case("MUTANT: a campaign without the prune step leaves two evidence files for one locale, kind and build",
      "prune" not in [x.split(":")[0][3:] for x in dry_steps(m)])
 
@@ -565,12 +1016,14 @@ reclassify = next((x for x in steps if x.startswith("== reclassify:")), "")
 case("the campaign reclassifies the policy literals after the apply and before the ratchet and the checks",
      "reclassify" in names and names.index("regenerate") < names.index("reclassify") < names.index("ratchet")
      < names.index("checks"), names)
-order = [reclassify.find(part) for part in ("check-policy-literals-against-canon.py --reclassify",
+order = [reclassify.find(part) for part in ("census_pack.py prune --repoint",
+                                            "check-policy-literals-against-canon.py --reclassify",
                                             "logic_canon.py build", "locale_labels.py --write")]
 case("reclassify runs docs/canon/README.md's order: reclassify, build again, write",
      all(i >= 0 for i in order) and order == sorted(order), reclassify)
-m = mutated('            self.step("reclassify", f"{py} Scripts/check-policy-literals-against-canon.py --reclassify && "\n'
-            '                                    f"{py} Scripts/logic_canon.py build && {py} Scripts/locale_labels.py --write")\n',
+m = mutated('        self.step("reclassify", f"{py} Scripts/observations/census_pack.py prune --repoint && "\n'
+            '                                f"{py} Scripts/check-policy-literals-against-canon.py --reclassify && "\n'
+            '                                f"{py} Scripts/logic_canon.py build && {py} Scripts/locale_labels.py --write")\n',
             "", "mut_no_reclassify")
 case("MUTANT: a campaign without the reclassify step reaches the checks with an unclassified literal",
      "reclassify" not in [x.split(":")[0][3:] for x in dry_steps(m)])
@@ -586,7 +1039,8 @@ shadow = Path(tempfile.mkdtemp())
 shutil.copytree(HERE, shadow / "Scripts", ignore=shutil.ignore_patterns("__pycache__"))
 lockdir = str(Path(tempfile.mkdtemp()) / "lock")
 os.environ["LPM_LIVE_LOCK"] = lockdir
-other = subprocess.Popen(["sleep", "30"])
+# Hold the lock until the last case even on a busy test host.
+other = subprocess.Popen(["cat"], stdin=subprocess.PIPE)
 fixdir = tempfile.mkdtemp()
 env = dict(os.environ, LPM_LIVE_LOCK=lockdir, LPM_LOCALE_FIXTURE=fixdir, PATH=str(tools))
 env.pop("LPM_LIVE_LOCK_INHERITED", None)
@@ -600,8 +1054,10 @@ try:
         return str(base / "Scripts/observations" / name)
     rc, out = tool(HERE, sys.executable, at(HERE.parent, "nav-census.py"), "ja-JP", "--compare")
     case("nav-census.py refuses while another holds Logic", rc == 2 and "REFUSED" in out and "another live run" in out, (rc, out))
-    rc, out = tool(HERE, sys.executable, at(HERE.parent, "label-census.py"), "run", "ja-JP")
-    case("label-census.py run refuses while another holds Logic", rc == 2 and "REFUSED" in out and "another live run" in out, (rc, out))
+    for command in ("run", "compare"):
+        rc, out = tool(HERE, sys.executable, at(HERE.parent, "label-census.py"), command, "ja-JP")
+        case(f"label-census.py {command} refuses while another holds Logic",
+             rc == 2 and "REFUSED" in out and "another live run" in out, (rc, out))
     rc, out = tool(HERE, "/bin/bash", at(HERE.parent, "locale-switch.sh"), "ja-JP")
     case("locale-switch.sh refuses while another holds Logic", rc == 6 and "REFUSED" in out, (rc, out))
     # Knowing another live job’s pid does not make this sibling its child.
@@ -621,16 +1077,18 @@ try:
     case("MUTANT: nav-census.py without the lock goes on to drive Logic", rc == 99, (rc, out))
     lab = HERE.parent / "Scripts/observations/label-census.py"
     src = lab.read_text(encoding="utf-8")
-    old = 'ok, release = live_lock.take(f"label-census run {args.locale}")'
-    # Stop at the probe boundary regardless of how many helpers invoke it.
+    old = 'ok, release = live_lock.take(f"label-census {args.cmd} {args.locale}")'
+    compare = "return compare(args.locale, declared, labels_mod, args.dump, args.record)"
     entry = "def capture():"
-    if src.count(old) != 1 or src.count(entry) != 1:
-        raise RuntimeError("cannot isolate the census probe")
-    (shadow / "Scripts/observations/label-census.py").write_text(
-        src.replace(old, "ok, release = True, lambda: None").replace(entry, entry + "\n    raise SystemExit(99)"),
-        encoding="utf-8")
-    rc, out = tool(shadow, sys.executable, at(shadow, "label-census.py"), "run", "ja-JP")
-    case("MUTANT: label-census.py run without the lock goes on to read Logic", rc == 99, (rc, out))
+    if any(src.count(line) != 1 for line in (old, compare, entry)):
+        raise RuntimeError("cannot safely stub both live label-census entry points")
+    mutant = src.replace(old, "ok, release = True, lambda: None")
+    mutant = mutant.replace(entry, entry + "\n    raise SystemExit(99)").replace(compare, "return 98")
+    (shadow / "Scripts/observations/label-census.py").write_text(mutant, encoding="utf-8")
+    for command, sentinel in (("run", 99), ("compare", 98)):
+        rc, out = tool(shadow, sys.executable, at(shadow, "label-census.py"), command, "ja-JP")
+        case(f"MUTANT: label-census.py {command} without the lock reaches its handler",
+             rc == sentinel, (rc, out))
     sw = HERE.parent / "Scripts/observations/locale-switch.sh"
     src = sw.read_text(encoding="utf-8")
     old = 'LOCK_TOKEN=$(python3 "$HERE/live_lock.py" acquire "locale-switch $LOCALE") ||'
@@ -643,8 +1101,7 @@ try:
          'os.environ["LPM_LIVE_LOCK_INHERITED"] = str(os.getpid())' in ENGINE.read_text(encoding="utf-8"))
 finally:
     live.release(pid=other.pid)
-    other.kill()
-    other.wait()
+    other.communicate()
 
 if not live.acquire("parent campaign"):
     raise RuntimeError("could not reserve the parent lock")
@@ -743,6 +1200,25 @@ def wrapper(args, env_extra):
     done = subprocess.run(["/bin/bash", str(WRAPPER), *args], capture_output=True, text=True, env=env, timeout=120)
     return done.returncode, done.stdout.strip().splitlines()
 
+
+for options in (["--from-evidence", ""], ["--from-evidence", "   "], ["--from-evidence"],
+                ["--from-evidence="], ["--from-evidence", "saved", "--from-evidence", "again"],
+                ["--from-evidence", "--no-push"], ["--from-evidenc", "saved"], ["--unknown"]):
+    root, log, plan = fixture()
+    plan["precheck"] = f"echo precheck >> {log} && false"
+    path = log.parent / "plan.json"
+    path.write_text(json.dumps(plan))
+    rc, out = wrapper(["ko-KR", *options], {"LPM_CAMPAIGN_PLAN": str(path), "LPM_CAMPAIGN_REPO": str(root)})
+    case(f"a bad replay argument cannot select live capture: {options}",
+         rc == 1 and out[-1].startswith("RESULT: FAIL {") and not log.exists(), (rc, out[-2:]))
+for joined in (False, True):
+    root, log, plan = fixture()
+    saved = saved_census(root, log)
+    spell = [f"--from-evidence={saved}"] if joined else ["--from-evidence", saved]
+    rc, out = wrapper(["ko-KR", "--no-push", *spell],
+                      {"LPM_CAMPAIGN_PLAN": str(log.parent / "plan.json"), "LPM_CAMPAIGN_REPO": str(root)})
+    case(f"replay never switches or prechecks a live app: {spell}",
+         rc == 0 and log.exists() and log.read_text().splitlines()[0] == "census", (rc, out[-2:]))
 
 rc, out = wrapper(["nonsense-locale"], {})
 case("a bad locale ends on a FAIL line", rc == 1 and out and out[-1].startswith("RESULT: FAIL {"), (rc, out))

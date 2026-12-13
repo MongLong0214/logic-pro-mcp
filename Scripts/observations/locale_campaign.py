@@ -37,9 +37,9 @@ going on would write something false:
                  checkout that cannot read its own evidence
     push
 
-On any FAIL after `clean` passed, every tracked file the run changed is restored and every untracked file it
-wrote is removed (only under COMMIT_PATHS, and only what was not already dirty when the run began, which
-`clean` makes nothing), so the tree ends clean and the same command can simply be run again.
+The census and regeneration write into a private detached worktree. Only a commit
+with the original parent and the exact checked tree can fast-forward the caller's
+branch. Failure before that point discards the private worktree, never caller edits.
 
 The last line printed is always `RESULT: PASS|HOLD|FAIL {json}`:
 
@@ -54,8 +54,12 @@ Tests drive every guard through `LPM_CAMPAIGN_PLAN`, a JSON object mapping a ste
 command that replaces it, so the ordering, the stop-on-failure and the RESULT line are pinned without
 Logic. Unset, the steps below run as written.
 """
+from contextlib import contextmanager
+import argparse
+import hashlib
 import json
 import os
+from pathlib import Path
 import re
 import shlex
 import subprocess
@@ -86,7 +90,19 @@ def valid_cells(cells):
             and cells["not_measured_on_current"] == cells["derived"] + sum(cells[k] for k in GAPS))
 
 
-def summary(locale, labels, ledger):
+def observed_inputs(repo, locale, release, *, available=None):
+    """Independently reconstruct the inputs, including English alignment and role evidence."""
+    root = Path(repo, "docs/observations")
+    if not root.exists():
+        return {"records": {}, "evidence": {}}
+    with census_evidence.capture_lock(root):
+        selected, sources = locale_holds.select_sources(root, locale, release)
+        inputs = locale_holds.input_identity(locale, release, selected, sources)
+        locale_holds.references(root, locale, release, inputs, available=available)
+        return inputs
+
+
+def summary(locale, labels, ledger, inputs):
     """Read the projection that locale_labels.py --check just validated, also on a saved commit."""
     release = {key: labels["logic"][key] for key in ("version", "build")}
     if (not all(isinstance(v, str) and v.strip() not in ("", "?", "unknown") for v in release.values())
@@ -95,8 +111,12 @@ def summary(locale, labels, ledger):
     cells = labels["currency"][locale]
     if not valid_cells(cells):
         raise ValueError(f"{locale} has invalid coverage counts")
-    section = locale_holds.validate(ledger)["holds"].get(locale, {})
-    return {"logic": release, "cells": cells, "holds": {k: len(v) for k, v in section.items()}}
+    decisions = locale_holds.validate(ledger)["holds"]
+    if locale not in decisions:
+        raise ValueError(f"no recorded hold decision for {locale}")
+    section = decisions[locale]
+    return {"logic": release, "cells": cells, "holds": {k: len(v) for k, v in section.items()},
+            "holds_sha256": locale_holds.decision_digest(section, locale, release, inputs)}
 
 
 def verify_roles(before, after):
@@ -143,12 +163,69 @@ def sh(command, repo, check_name=None, capture=False):
     return done.returncode, (done.stdout or "") if capture else ""
 
 
+def verify_remote_evidence(repo, commit):
+    """Read the checked commit's LFS objects back without sharing the publisher's LFS cache."""
+    def git(directory, *args):
+        done = subprocess.run(["git", "-C", str(directory), *args], capture_output=True, text=True)
+        if done.returncode:
+            raise ValueError(f"cannot verify census evidence on origin ({args[0]})")
+        return done.stdout.strip()
+
+    include = "--include=docs/observations/evidence/*.census.jsonl"
+    # The commit, not the LFS client's inventory, determines which bytes
+    # must exist. A successful ls-files can still name no objects at all.
+    listing = git(repo, "ls-tree", "-rlz", commit, "--", "docs/observations/evidence")
+    pointers = set()
+    for entry in listing.split("\0"):
+        if not entry.endswith(".census.jsonl"):
+            continue
+        header, name = entry.split("\t", 1)
+        mode, kind, blob, length = header.split()
+        if (not re.fullmatch(r"docs/observations/evidence/[^/]+\.census\.jsonl", name)
+                or kind != "blob" or mode != "100644" or int(length) > 1024
+                or not re.fullmatch("[0-9a-f]{40}", blob)):
+            raise ValueError("expected a regular census pointer under evidence/")
+        pointer = git(repo, "cat-file", "blob", blob)
+        fields = re.fullmatch(r"version https://git-lfs.github.com/spec/v1\noid sha256:([0-9a-f]{64})\nsize ([1-9][0-9]*)",
+                              pointer)
+        if not fields or int(length) != len(pointer) + 1:
+            raise ValueError("invalid LFS census pointer")
+        pointers.add((fields[1], int(fields[2])))
+    if not pointers or not listing.endswith("\0"):
+        raise ValueError("cannot enumerate committed census pointers")
+    # A local bare clone shares Git objects, but no worktree or LFS objects.
+    # Install the storage setting in that clone only. A -c override would
+    # also redirect the server when origin uses the local file transport.
+    with tempfile.TemporaryDirectory() as scratch:
+        clone = Path(scratch) / "verify.git"
+        storage = clone / "lfs"
+        remote = git(repo, "remote", "get-url", "origin")
+        # Preserve SSH's host:path form and protocol URLs. A local path
+        # is relative to the publishing repository, not the verifier.
+        if not remote:
+            raise ValueError("missing origin")
+        if not re.match(r"^[^/]+:", remote):
+            remote = str((Path(repo) / remote).resolve())
+        git(repo, "clone", "--bare", "--local", "--quiet", ".", str(clone))
+        git(clone, "remote", "set-url", "origin", remote)
+        git(clone, "config", "--local", "lfs.storage", str(storage))
+        git(clone, "config", "--local", "lfs.fetchrecentalways", "false")
+        git(clone, "lfs", "fetch", "--refetch", include, "--exclude=", "origin", commit)
+        for oid, size in pointers:
+            obj = storage / "objects" / oid[:2] / oid[2:4] / oid
+            if (not obj.is_file() or obj.is_symlink() or obj.stat().st_size != size
+                    or hashlib.sha256(obj.read_bytes()).hexdigest() != oid):
+                raise ValueError(f"origin does not supply the exact census object {oid}")
+
+
 class Campaign:
     def __init__(self, locale, repo=REPO, plan=None, dry_run=False, push=True, branch=None, navigate=False,
                  out=print, evidence=None):
         self.locale, self.repo, self.dry_run, self.push, self.branch = locale, repo, dry_run, push, branch
         self.navigate = navigate
-        self.evidence = evidence
+        if evidence is not None and not os.fspath(evidence).strip():
+            raise ValueError("empty replay evidence path")
+        self.evidence = os.path.abspath(os.path.join(repo, evidence)) if evidence is not None else None
         self.plan = plan if plan is not None else _plan_from_env()
         self.out = out
         mode = "replay" if evidence else "live-navigation" if navigate else "live"
@@ -156,7 +233,7 @@ class Campaign:
             mode = "substituted"
         self.facts = {"locale": locale, "mode": "dry-run" if dry_run else mode}
         self.locked = False
-        self.baseline = None
+        self.start_commit = self.start_ref = None
 
     # -- plumbing ---------------------------------------------------------------------------------
     def step(self, name, default_command, ok=(0,)):
@@ -191,7 +268,7 @@ class Campaign:
                                   f"(UserNotificationCenter={unc}, crawler={crawler})")
 
     def clean(self):
-        text = self.step("clean", "git status --porcelain")
+        text = self.step("clean", "git status --porcelain -uall")
         if "clean" in self.plan:
             return
         if text.strip():
@@ -226,50 +303,185 @@ class Campaign:
             os.environ.pop("LPM_LIVE_LOCK_INHERITED", None)
         self.locked = False
 
-    def dirty(self):
-        """{path: porcelain status} of every changed or untracked file under COMMIT_PATHS."""
-        _code, text = sh("git status --porcelain -uall -- " + " ".join(shlex.quote(p) for p in COMMIT_PATHS),
-                         self.repo, capture=True)
-        return {line[3:].strip('"'): line[:2] for line in text.splitlines() if line.strip()}
+    def current_ref(self):
+        code, value = sh("git symbolic-ref --quiet HEAD", self.repo, capture=True)
+        if code == 1 and not value:
+            return None
+        if code or not re.fullmatch(r"refs/heads/\S+", value.strip()):
+            raise Refusal("branch", "cannot identify the campaign checkout")
+        return value.strip()
 
-    def restore(self):
-        """Undo what this run wrote: tracked files back to HEAD, untracked ones removed. Never touches a
-        file that was already dirty before the run (`self.baseline`), so nobody else's work is lost."""
-        if self.baseline is None or self.dry_run:
+    def check_origin(self):
+        self.clean()
+        if not self.dry_run and (self.head() != self.start_commit or self.current_ref() != self.start_ref):
+            raise Refusal("branch", "the original branch or its starting commit changed")
+
+    def prepare_branch(self):
+        """A new name is allowed. Never reset an existing branch to the starting commit."""
+        self.check_origin()
+        if self.branch and (self.dry_run or self.start_ref != "refs/heads/" + self.branch):
+            target = shlex.quote(self.branch)
+            self.step("branch", f"git checkout -q -b {target} {self.start_commit}")
+            self.start_ref = "refs/heads/" + self.branch
+            self.check_origin()
+        if self.push and not self.dry_run and "push" not in self.plan and not self.start_ref:
+            raise Refusal("branch", "cannot publish from a detached checkout")
+
+    @contextmanager
+    def writing(self):
+        """A failed capture must not undo or stage a concurrent edit in the caller's checkout."""
+        if self.dry_run:
+            yield
             return
-        removed = []
-        for path, status in sorted(self.dirty().items()):
-            if path in self.baseline:
-                continue
-            if status == "??" or status[0] == "A":
-                sh(f"git rm -q -f --cached --ignore-unmatch -- {shlex.quote(path)}", self.repo, capture=True)
+        self.check_origin()
+        source = self.repo
+        with tempfile.TemporaryDirectory(prefix="locale-campaign-") as scratch:
+            tree = os.path.join(scratch, "reading")
+            rc = subprocess.run(["git", "worktree", "add", "-q", "--detach", tree, self.start_commit],
+                                cwd=source).returncode
+            if rc:
+                raise Refusal("clean", "cannot isolate the campaign")
+            self.repo = tree
+            try:
+                self.clean()
+                # The scratch checkout gets its own gitdir. Keep only the
+                # caller's private capture history across isolated retries.
+                history = census_evidence.receipt_root(source)
+                history.mkdir(mode=0o700, exist_ok=True)
+                if history.is_symlink() or not history.is_dir():
+                    raise Refusal("census", "invalid private capture history")
+                census_evidence.receipt_root(tree).symlink_to(history, target_is_directory=True)
+                yield
+            except Exception:
                 try:
-                    os.remove(os.path.join(self.repo, path))
-                except OSError:
+                    self.facts["restored"] = len(self.dirty())
+                except (Refusal, OSError):
                     pass
-            else:
-                sh(f"git restore --staged --worktree --source=HEAD -- {shlex.quote(path)}", self.repo, capture=True)
-            removed.append(path)
-        if removed:
-            self.out(f"== restore: {len(removed)} file(s) this run wrote were put back")
-        self.facts["restored"] = len(removed)
+                raise
+            finally:
+                self.repo = source
+                if subprocess.run(["git", "worktree", "remove", "--force", tree], cwd=source).returncode:
+                    raise Refusal("clean", "cannot release the private campaign worktree")
+
+    def checked_tree(self):
+        """Hash only the files the commit can carry, without changing the index the checks read."""
+        if self.dry_run:
+            return None
+        if self.current_ref() is not None or self.head() != self.start_commit:
+            raise Refusal("commit", "the reading no longer belongs to the expected parent")
+        paths = list(self.dirty())
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(os.environ, GIT_INDEX_FILE=os.path.join(tmp, "index"))
+            def git(*args):
+                result = subprocess.run(["git", *args], cwd=self.repo, env=env, capture_output=True, text=True)
+                if result.returncode:
+                    raise Refusal("commit", "cannot identify the checked files")
+                return result.stdout.strip()
+            git("read-tree", self.start_commit)
+            if paths:
+                git("--literal-pathspecs", "add", "-A", "--", *paths)
+            return git("write-tree")
+
+    def commit_checked(self, before):
+        if before != self.checked_tree():
+            raise Refusal("commit", "the readings changed during the checks")
+        self.step("commit", self.commit_command())
+        if self.dry_run:
+            return "HEAD"
+        commit = self.head()
+        if commit == self.start_commit and "commit" in self.plan and "push" in self.plan:
+            return commit  # No commit and no real transport in a substituted test plan.
+        code, proof = sh(f"git show -s --format='%P %T' {commit}", self.repo, capture=True)
+        if code or self.current_ref() is not None or proof.strip() != f"{self.start_commit} {before}":
+            raise Refusal("commit", "the campaign commit does not match its checked parent and tree")
+        return commit
+
+    def fast_forward(self, commit):
+        """Pin HEAD and its referent together while checking and advancing this checkout."""
+        # A lost commit reply is ambiguous. Reconcile only after the reference
+        # transaction has released its locks, and never reset another checkout.
+        applied = False
+        try:
+            with subprocess.Popen(["git", "update-ref", "-m", "apply verified locale readings", "--stdin"],
+                                  cwd=self.repo, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as tx:
+                try:
+                    tx.stdin.write(f"start\nupdate HEAD {commit} {self.start_commit}\nprepare\n")
+                    tx.stdin.flush()
+                    if tx.stdout.readline() != "start: ok\n" or tx.stdout.readline() != "prepare: ok\n":
+                        raise Refusal("commit", "cannot lock the original checkout at the checked commit")
+                    self.check_origin()
+                    code, _ = sh(f"git read-tree -u -m {self.start_commit} {commit}", self.repo, capture=True)
+                    if code:
+                        raise Refusal("commit", "cannot safely apply the checked files to this checkout")
+                    applied = True
+                    out, _ = tx.communicate("commit\n")
+                    if tx.returncode or out != "commit: ok\n":
+                        raise Refusal("commit", "could not confirm the new reference")
+                finally:
+                    if not tx.stdin.closed:
+                        tx.communicate("abort\n")
+        except (OSError, Refusal) as exc:
+            if applied and self.current_ref() == self.start_ref:
+                head = self.head()
+                if head == commit:
+                    return  # adopt() also verifies the checkout is clean.
+                if head == self.start_commit:
+                    reverse = f"-m {commit} {self.start_commit}"
+                    code, _ = sh(f"git read-tree -u {reverse}", self.repo, capture=True)
+                    if code:
+                        # Preserve an intervening edit. Undo only our index transition.
+                        code, _ = sh(f"git read-tree -i {reverse}", self.repo, capture=True)
+                        if code:
+                            raise Refusal("commit", "the index changed during rollback") from exc
+            raise Refusal("commit", f"reference transaction failed: {exc}") from exc
+
+    def adopt(self, commit):
+        if self.dry_run:
+            return
+        self.check_origin()
+        if commit != self.start_commit:
+            self.fast_forward(commit)
+            if self.head() != commit or self.current_ref() != self.start_ref:
+                raise Refusal("commit", "cannot fast-forward the original checkout to the verified commit")
+            self.clean()
+        self.facts["commit"] = commit
+
+    def preflight(self, commit):
+        base = "origin/main"
+        if not self.dry_run and "preflight" not in self.plan:
+            code, result = sh(f"git merge-base {commit} origin/main", self.repo, capture=True)
+            if code or not re.fullmatch(r"[0-9a-f]{40}", result.strip()):
+                raise Refusal("preflight", "cannot establish a merge base with origin/main")
+            base = result.strip()
+        self.step("preflight", f'{shlex.quote(PREFLIGHT)} "$PWD" {base} {commit}')
+
+    def dirty(self):
+        """Git's NUL format keeps spaces, quoted names and both sides of a rename unambiguous."""
+        status = subprocess.run(["git", "status", "--porcelain", "--no-renames", "-z", "-uall", "--", *COMMIT_PATHS],
+                                cwd=self.repo, stdout=subprocess.PIPE)
+        if status.returncode:
+            raise Refusal("clean", "cannot read changed files")
+        return {os.fsdecode(item[3:]): item[:2].decode("ascii") for item in status.stdout.split(b"\0") if item}
 
     def records_replaced(self):
         """Whether the census replaced an observation record that already existed (a rebind is then due)."""
         code, text = sh(f"git status --porcelain -- 'docs/observations/*-{self.locale}-*-census.json'",
                         self.repo, capture=True)
+        if code:
+            raise Refusal("rebind", "cannot check for replaced observation records")
         return any(line[:2].strip() == "M" for line in text.splitlines())
 
     # -- the run ----------------------------------------------------------------------------------
     def refile(self, command):
         """Ingest the same immutable snapshot whose unresolved steps we report."""
         def ingest(path):
-            self.step("census", f"{command} {shlex.quote(path)} --write --confirm")
+            self.step("census", f"{command} {shlex.quote(path)} --write --confirm --require-current")
 
         if self.dry_run:
             ingest(self.evidence)
             return
-        doc = census_evidence.load(os.path.join(self.repo, self.evidence))
+        doc = census_evidence.load(self.evidence)
+        self.replay = locale_holds.fingerprint(doc)
         if doc.get("kind") == "navigation":
             with open(os.path.join(self.repo, "Scripts/observations/nav-plan.json"), encoding="utf-8") as handle:
                 plan = json.load(handle)
@@ -282,66 +494,71 @@ class Campaign:
             snapshot.flush()
             ingest(snapshot.name)
 
-    def run(self):
+    def measure(self):
         py = shlex.quote(sys.executable)
         loc = shlex.quote(self.locale)
+        if self.evidence:
+            self.refile(f"{py} Scripts/observations/label-census.py ingest {loc}")
+        else:
+            self.step("census", f"{py} Scripts/observations/label-census.py run {loc} --write --confirm --require-current")
+        # Regeneration may teach the policy a menu title that was missing when
+        # the live probe ran. Keep the same inputs for the independent replay.
+        navigation_labels = self.projection() if not self.dry_run else None
+        if self.navigate:
+            self.step("navigate", f"{py} Scripts/observations/nav-census.py {loc} --write --confirm", ok=(0, 10))
+        self.step("prune", f"{py} Scripts/observations/census_pack.py prune --repoint")
+        self.step("canon", f"{py} Scripts/logic_canon.py build")
+        replaced = self.records_replaced() if not self.dry_run and "rebind" not in self.plan else False
+        self.step("rebind", f"{py} Scripts/locale_labels.py --write" + (" --rebind" if replaced else ""))
+        for _ in range(3):
+            text = self.step("regenerate", f"{py} Scripts/observations/locale-regenerate.py {loc} "
+                                           f"--apply --rule-only")
+            if self.dry_run or "wrote 0 provenance block(s) and 0 coverage citation(s)" in text.splitlines():
+                break
+        else:
+            raise Refusal("regenerate", "the ledger did not settle after three passes")
+        # After the last step that writes Swift literals: classify them against the installed Logic, then
+        # the build and the write that read the classification, in docs/canon/README.md's order.
+        # An accepted replacement can release the last citation to an older walk.
+        self.step("reclassify", f"{py} Scripts/observations/census_pack.py prune --repoint && "
+                                f"{py} Scripts/check-policy-literals-against-canon.py --reclassify && "
+                                f"{py} Scripts/logic_canon.py build && {py} Scripts/locale_labels.py --write")
+        self.step("ratchet", f"{py} Scripts/check-observation-ratchets.py --rebaseline "
+                             + shlex.quote(f"{self.locale} re-read on the declared Logic: readings "
+                                           f"measured or held by locale_campaign.py"))
+        tree = self.checked_tree()
+        self.step("checks", "Scripts/observations/locale-checks.sh")
+        self.gather(navigation_labels, text)
+        return self.commit_checked(tree)
+
+    def run(self):
         try:
             if self.evidence and self.navigate:
                 raise Refusal("precheck", "--from-evidence cannot drive live navigation")
             self.clean()
-            self.baseline = set() if self.dry_run else set(self.dirty())
-            if self.evidence:
-                # A census already taken: nothing here touches Logic, so no pre-check, lock or switch.
-                self.refile(f"{py} Scripts/observations/label-census.py ingest {loc}")
-            else:
+            self.start_commit = "HEAD" if self.dry_run else self.head()
+            self.start_ref = None if self.dry_run else self.current_ref()
+            if not self.evidence:
                 self.precheck()
                 self.lock()
-                if self.branch:
-                    self.step("branch", f"git checkout -B {shlex.quote(self.branch)}")
-                self.step("switch", f"Scripts/observations/locale-switch.sh {loc}")
-                self.step("census", f"{py} Scripts/observations/label-census.py run {loc} --write --confirm")
-            # Regeneration may teach the policy a menu title that was missing when
-            # the live probe ran. Keep the same inputs for the independent replay.
-            navigation_labels = self.projection() if not self.dry_run else None
-            if self.navigate:
-                self.step("navigate", f"{py} Scripts/observations/nav-census.py {loc} --write --confirm", ok=(0, 10))
-            self.step("prune", f"{py} Scripts/observations/census_pack.py prune --repoint")
-            self.step("canon", f"{py} Scripts/logic_canon.py build")
-            replaced = self.records_replaced() if not self.dry_run and "rebind" not in self.plan else False
-            self.step("rebind", f"{py} Scripts/locale_labels.py --write" + (" --rebind" if replaced else ""))
-            for _ in range(3):
-                text = self.step("regenerate", f"{py} Scripts/observations/locale-regenerate.py {loc} "
-                                               f"--apply --rule-only")
-                if self.dry_run or "wrote 0 provenance block(s) and 0 coverage citation(s)" in text.splitlines():
-                    break
-            else:
-                raise Refusal("regenerate", "the ledger did not settle after three passes")
-            # After the last step that writes Swift literals: classify them against the installed Logic, then
-            # the build and the write that read the classification, in docs/canon/README.md's order.
-            self.step("reclassify", f"{py} Scripts/check-policy-literals-against-canon.py --reclassify && "
-                                    f"{py} Scripts/logic_canon.py build && {py} Scripts/locale_labels.py --write")
-            self.step("ratchet", f"{py} Scripts/check-observation-ratchets.py --rebaseline "
-                                 + shlex.quote(f"{self.locale} re-read on the declared Logic: readings "
-                                               f"measured or held by locale_campaign.py"))
-            self.step("checks", "Scripts/observations/locale-checks.sh")
-            self.gather(navigation_labels)
-            self.step("commit", self.commit_command())
-            if not self.dry_run:
-                self.facts["commit"] = self.head()
-            self.step("preflight", f'{shlex.quote(PREFLIGHT)} "$PWD" $(git merge-base HEAD origin/main) HEAD')
+            self.prepare_branch()
+            if not self.evidence:
+                self.step("switch", f"Scripts/observations/locale-switch.sh {shlex.quote(self.locale)}")
+            with self.writing():
+                commit = self.measure()
+                # The drift agent can retain only verified edges. A refused
+                # preflight must not add an unowned parent to its next retry.
+                if not self.push:
+                    self.preflight(commit)
+            self.adopt(commit)
+            self.facts["pushed"] = False
             if self.push:
-                self.step("lfs", "git lfs push origin HEAD")
-                self.step("push", "git push origin HEAD")
-                self.facts["pushed"] = not self.dry_run
-            else:
-                self.facts["pushed"] = False
+                self.preflight(commit)
+                self.publish(commit, self.start_ref if "push" not in self.plan and not self.dry_run else None)
         except Refusal as refusal:
-            if refusal.result == "FAIL":
-                self.restore()
             self.facts.update(reason=refusal.reason, failed_step=refusal.step, pushed=self.facts.get("pushed", False))
             return refusal.result
-        except Exception as error:  # a crash is a FAIL too, and leaves the tree as it found it
-            self.restore()
+        except Exception as error:
             self.facts.update(reason=f"{type(error).__name__}: {error}", failed_step="engine",
                               pushed=self.facts.get("pushed", False))
             return "FAIL"
@@ -387,18 +604,53 @@ class Campaign:
         with open(os.path.join(self.repo, "docs", "locale", "ui-labels.json"), encoding="utf-8") as labels:
             return json.load(labels, object_pairs_hook=locale_holds.unique_keys)
 
-    def gather(self, navigation_labels):
+    def gather(self, navigation_labels, regeneration):
         """Report the final coverage and the readings the original navigation actually made."""
         if self.dry_run:
             return
         try:
-            latest = self.projection()
-            verify_roles(navigation_labels, latest)
-            self.facts.update(summary(self.locale, latest, locale_holds.load(self.repo)))
+            projection = self.projection()
+            if navigation_labels is not None:
+                verify_roles(navigation_labels, projection)
+            inputs = observed_inputs(self.repo, self.locale, projection["logic"])
+            if self.evidence and "census" not in self.plan:
+                if self.replay not in inputs["evidence"].values():
+                    raise ValueError("regeneration did not use the replayed capture")
+            elif "census" not in self.plan:
+                captured = {name.removeprefix("docs/observations/") for name, status in self.dirty().items()
+                            if name.endswith(f"-{self.locale}-navigation-free.census.jsonl") and "D" not in status}
+                if len(captured) != 1 or not captured.issubset(inputs["evidence"]):
+                    raise ValueError("regeneration did not use this campaign's menu census")
+            self.facts.update(summary(self.locale, projection, locale_holds.load(self.repo), inputs))
+            receipts = [line for line in regeneration.splitlines() if line.startswith("HOLDS_SHA256=")]
+            if receipts != ["HOLDS_SHA256=" + self.facts["holds_sha256"]]:
+                raise ValueError("the persisted holds differ from the final regeneration decision")
             if self.navigate:
                 self.facts["navigation_gaps"] = self.navigation(navigation_labels)
         except (OSError, ValueError, KeyError, TypeError) as error:
             raise Refusal("report", f"cannot verify the campaign result: {error}") from error
+
+    def publish(self, commit, ref):
+        """Send the exact checked commit and confirm the destination, including for a standalone run."""
+        def verify_source():
+            if ref and (self.head() != commit or self.current_ref() != ref):
+                raise Refusal("push", "the campaign branch or HEAD changed after the checks")
+
+        verify_source()
+        self.step("lfs", f"git lfs push origin {commit}")
+        if ref:
+            try:
+                verify_remote_evidence(self.repo, commit)
+            except (OSError, ValueError) as error:
+                raise Refusal("lfs", str(error)) from error
+        verify_source()
+        destination = shlex.quote(ref or "HEAD")
+        self.step("push", f"git push origin {commit}:{destination}")
+        if ref:
+            code, saved = sh(f"git ls-remote --refs --exit-code origin {destination}", self.repo, capture=True)
+            if code or saved.rstrip("\n") != f"{commit}\t{ref}":
+                raise Refusal("push", "the remote branch could not be verified at the checked commit")
+        self.facts["pushed"] = not self.dry_run
 
     def commit_command(self):
         cells = self.facts.get("cells") or {}
@@ -425,16 +677,25 @@ def result_line(result, facts):
 
 
 def main(argv):
-    flag_values = {argv[i + 1] for i, a in enumerate(argv[:-1]) if a in ("--branch", "--from-evidence")}
-    args = [a for a in argv if not a.startswith("--") and a not in flag_values]
-    if len(args) != 1 or args[0] not in LOCALES:
-        print(result_line("FAIL", {"locale": args[0] if args else None,
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    parser.add_argument("locale", choices=LOCALES)
+    for name in ("--dry-run", "--no-push", "--navigate"):
+        parser.add_argument(name, action="store_true")
+    for name in ("--branch", "--from-evidence"):
+        parser.add_argument(name, action="append")
+    try:
+        args = parser.parse_args(argv)
+        for values in (args.from_evidence, args.branch):
+            if values is not None and (len(values) != 1 or not values[0].strip()):
+                parser.error("a branch or evidence argument requires one nonempty value")
+    except SystemExit:
+        print(result_line("FAIL", {"locale": argv[0] if argv else None,
                                    "reason": f"usage: locale-campaign.sh <{'|'.join(LOCALES)}>"}))
         return 1
-    branch = argv[argv.index("--branch") + 1] if "--branch" in argv else None
-    campaign = Campaign(args[0], repo=os.environ.get("LPM_CAMPAIGN_REPO") or REPO, dry_run="--dry-run" in argv, push="--no-push" not in argv, branch=branch,
-                        navigate="--navigate" in argv,
-                        evidence=argv[argv.index("--from-evidence") + 1] if "--from-evidence" in argv else None)
+    campaign = Campaign(args.locale, repo=os.environ.get("LPM_CAMPAIGN_REPO") or REPO,
+                        dry_run=args.dry_run, push=not args.no_push, navigate=args.navigate,
+                        evidence=args.from_evidence[0] if args.from_evidence else None,
+                        branch=args.branch[0] if args.branch else None)
     result = campaign.run()
     print(result_line(result, campaign.facts))
     return {"PASS": 0, "HOLD": 10, "FAIL": 1}[result]

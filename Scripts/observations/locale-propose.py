@@ -332,7 +332,10 @@ def strings_of(row, entry):
 
 
 def main(census_path, labels_path):
-    census = _read_census(census_path)
+    return proposals_for(_read_census(census_path), labels_path)
+
+
+def proposals_for(census, labels_path):
     labels = json.load(open(labels_path, encoding="utf-8"))["labels"]
     host = census["host"]
     locale = host["locale"]

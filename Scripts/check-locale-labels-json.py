@@ -754,6 +754,8 @@ def coverage_problems(name, entry, locales, values):
         if loc in (entry.get("coverage_paths") or {}):
             out += _bad_path_field(f"{name}: coverage_paths[{loc}] is a `path_contains` that",
                                    (entry.get("coverage_paths") or {}).get(loc))
+        locale_path = _path_fragments((entry.get("coverage_paths") or {}).get(loc))
+        fragments = locale_path + _path_fragments(scope.get("path_contains"))
         allowed_surfaces = scope.get("surfaces")
         if allowed_surfaces and rec.get("surface") not in allowed_surfaces:
             out.append(f"{name}: coverage_records[{loc}] names a record measured on surface "
@@ -842,14 +844,14 @@ def coverage_problems(name, entry, locales, values):
                 if isinstance(path, str) and where not in path:
                     return False
                 return not _row_definitely_outside(
-                    r, _path_fragments(scope.get("path_contains")), allowed_surfaces)
+                    r, fragments, allowed_surfaces)
 
             at_the_element = [r for r in _rows(rec) if _at_element(r)]
             # `seen` keeps the strict reading: the element has to have been FOUND, and a row that
             # cannot say where it is has not found anything.
             seen = [r for r in at_the_element
                     if isinstance(r.get("path"), str) and where in r["path"]
-                    and _row_in_scope(r, _path_fragments(scope.get("path_contains")),
+                    and _row_in_scope(r, fragments,
                                       allowed_surfaces)]
             # Compared the way `sighting` compares, or the two disagree about the same pair:
             # positive sightings strip before an exact test, so `" Create "` counted as a presence
@@ -863,6 +865,8 @@ def coverage_problems(name, entry, locales, values):
                 if scope.get("path_contains") or allowed_surfaces:
                     scoped_note = (f" within this label's `evidence_scope` "
                                    f"({scope.get('path_contains') or allowed_surfaces!r})")
+                if locale_path:
+                    scoped_note += f" within coverage_paths[{loc}] {locale_path!r}"
                 out.append(f"{name}: coverage[{loc}] claims measured ABSENCE citing "
                            f"{cites.get(loc)!r}, which contains no {role} whose path carries "
                            f"{where!r}{scoped_note} — absence is a reading of an element that was "
@@ -883,8 +887,7 @@ def coverage_problems(name, entry, locales, values):
             elif scope.get("attribute", attr) != attr:
                 out.append(f"{name}: coverage[{loc}] must use the scoped {scope['attribute']} attribute")
             elif not any(sighting(rec, t, role, attr, mode,
-                                  _path_fragments((entry.get("coverage_paths") or {}).get(loc))
-                                  + _path_fragments(scope.get("path_contains")),
+                                  fragments,
                                   allowed_surfaces)
                          for t in strings if t):
                 # `coverage_paths[locale]` is the coverage half of provenance's `path_contains`, and
@@ -893,8 +896,7 @@ def coverage_problems(name, entry, locales, values):
                 # and two of them were coverage rather than provenance — so fixing only the
                 # provenance half would have left the other one able to make the same mistake, in
                 # the same file, the next time somebody looked.
-                where = (_path_fragments((entry.get("coverage_paths") or {}).get(loc))
-                         + _path_fragments(scope.get("path_contains")))
+                where = fragments
                 out.append(f"{name}: coverage[{loc}] is 'measured' citing {cites.get(loc)!r}, which "
                            f"has no {role} whose {attr} carried any of this label's strings"
                            + (" at a path containing " + ", ".join(repr(f) for f in where)
@@ -905,9 +907,10 @@ def coverage_problems(name, entry, locales, values):
                 out.append(f"{name}: coverage[{loc}] is 'identifier' but names no AXIdentifier under "
                            f"coverage_identifiers[{loc}] — the claim is that an identifier was seen")
             elif not sighting(rec, ident, role, "identifier", "exact",
-                              _path_fragments(scope.get("path_contains")), allowed_surfaces):
+                              fragments, allowed_surfaces):
                 out.append(f"{name}: coverage[{loc}] is 'identifier' citing {cites.get(loc)!r}, "
                            f"which has no {role} whose identifier is {ident!r}"
+                           + (f" within coverage_paths[{loc}] {locale_path!r}" if locale_path else "")
                            + (" within this label's `evidence_scope`"
                               if scope.get("path_contains") or allowed_surfaces else ""))
     return out
