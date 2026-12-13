@@ -97,7 +97,7 @@ struct Issue957ParameterContractCensusTests {
                 params: params,
                 router: router,
                 cache: cache,
-                midiKeyCommandSetup: { _, _ in .checked(.missing) }
+                midiKeyCommandSetup: { _, _ in .checked([.init(operation: "transport.toggle_metronome", inspection: .missing)]) }
             )
         case .logicPlugins:
             result = await PluginsDispatcher.handle(verifiedGate: VerifiedOpGate(), command: command, params: params, router: router, cache: cache,

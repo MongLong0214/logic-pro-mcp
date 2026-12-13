@@ -1,0 +1,35 @@
+{
+  "locale": "ko-KR",
+  "edit_menu": "편집",
+  "search_value": "리전/셀 바운스 후 대치",
+  "role": "AXStaticText",
+  "value": "리전/셀 바운스 후 대치…",
+  "position": {
+    "x": 389.0,
+    "y": 356.0
+  },
+  "size": {
+    "w": 515.0,
+    "h": 18.0
+  },
+  "ancestor_child_indices": [
+    [
+      "AXScrollArea",
+      0
+    ],
+    [
+      "AXOutline",
+      1
+    ],
+    [
+      "AXRow",
+      0
+    ],
+    [
+      "AXCell",
+      0
+    ]
+  ],
+  "surface": "system.preferences",
+  "path": "AXScrollArea[0]/AXOutline[1]/AXRow[0]/AXCell[0]/AXStaticText"
+}

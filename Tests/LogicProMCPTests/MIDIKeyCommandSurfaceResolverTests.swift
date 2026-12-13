@@ -49,6 +49,21 @@ import Testing
         ))
     }
 
+    @Test func outlineRequiresItsOwnHeaderAndSameRowEvenAtIdenticalCoordinates() {
+        let command = cell(1, .outlineCommand(10), Self.entry.commandName, x: 20, y: 220)
+        let header = cell(2, .outlineHeader, "Control Surface", x: 500, y: 100)
+        let panel = cell(3, .staticText, "Control Surface", x: 500, y: 100)
+        let value = cell(4, .outlineValue(10), "CC 98 (127)", x: 500, y: 220)
+        let other = cell(5, .outlineValue(11), "CC 98 (127)", x: 500, y: 220)
+        let decoy = cell(6, .outlineValue(10), Self.entry.commandName, x: 260, y: 220)
+        #expect(resolve([command, panel, value]) == .columnUnavailable)
+        #expect(resolve([command, header, other]) == .assignmentUnavailable)
+        #expect(resolve([decoy, header, value]) == .commandUnavailable)
+        #expect(resolve([command, header, value, panel, decoy, other]).isResolved)
+        let duplicate = cell(7, .outlineCommand(11), Self.entry.commandName, x: 20, y: 260)
+        #expect(resolve([command, duplicate, header, value]) == .ambiguousCommand)
+    }
+
     @Test func retainsProvisionalAssignmentAsUnverified() {
         let cells = [
             cell(1, .staticText, "Control Surface", x: 500, y: 100),
