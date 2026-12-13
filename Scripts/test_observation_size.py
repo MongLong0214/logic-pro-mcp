@@ -116,31 +116,44 @@ case("both forms together are both read",
 with tempfile.TemporaryDirectory() as tmp:
     obs = Path(tmp)
     (obs / "evidence").mkdir()
-    (obs / "evidence/e.census.jsonl").write_text(body, encoding="utf-8")
-    rec = {"id": "2026-11-18-ko-KR-x-census", "host": census["host"], "evidence": ["evidence/e.census.jsonl"]}
-    (obs / "2026-11-18-ko-KR-x-census.json").write_text(compact.dumps(rec, 2), encoding="utf-8")
-    before = labels.record_facts("2026-11-18-ko-KR-x-census", str(obs))
-    case("a record with JSON Lines evidence has a digest", before["status"] == "ok" and before.get("sha256"), before)
-    case("its strings are read out of the rows", "항목 3" in (labels.record_strings("2026-11-18-ko-KR-x-census", str(obs)) or ()))
-    tampered = body.replace("항목 3", "항목 9")
-    (obs / "evidence/e.census.jsonl").write_text(tampered, encoding="utf-8")
+    rel = "evidence/2026-11-18-ko-KR-navigation-free.census.jsonl"
+    evidence_path = obs / rel
+    evidence_path.write_text(body, encoding="utf-8")
+    rid = "2026-11-18-ko-KR-arrange-menus-census"
+    record_path = obs / (rid + ".json")
+    rec = {"id": rid, "host": census["host"], "evidence": [rel]}
+    record_path.write_text(compact.dumps(rec, 2), encoding="utf-8")
+    case("a digest alone cannot attribute a census row to a record",
+         labels.record_facts(rid, str(obs))["status"] == "ok" and not labels.record_strings(rid, str(obs)))
+    rec.update(date="2026-11-18", schema=3, surface="arrange.menus", observations=[
+        {"what": "rows on arrange.menus", "rows": 5, "distinct_strings": 5, "distinct_identifiers": 0},
+        {"what": "the strings, verbatim", "strings": [f"항목 {i}" for i in range(5)]},
+        {"what": "identifiers seen", "identifiers": []}])
+    record_path.write_text(compact.dumps(rec, 2), encoding="utf-8")
     labels._DIGEST_CACHE.clear()
-    after = labels.record_facts("2026-11-18-ko-KR-x-census", str(obs))
+    before = labels.record_facts(rid, str(obs))
+    case("a record with JSON Lines evidence has a digest", before["status"] == "ok" and before.get("sha256"), before)
+    case("its strings are read out of the rows", "항목 3" in (labels.record_strings(rid, str(obs)) or ()))
+    tampered = body.replace("항목 3", "항목 9")
+    evidence_path.write_text(tampered, encoding="utf-8")
+    labels._DIGEST_CACHE.clear()
+    after = labels.record_facts(rid, str(obs))
     case("TAMPER: changing one row of the evidence changes the digest", after["sha256"] != before["sha256"])
-    problems = labels.binding_problems("2026-11-18-ko-KR-x-census", "ko-KR", before["sha256"], "98.7", "65432",
-                                       str(obs), "항목 3")
+    case("TAMPER: a mismatched summary supplies no sightings under the new digest",
+         not labels.record_strings(rid, str(obs)))
+    problems = labels.binding_problems(rid, "ko-KR", before["sha256"], "98.7", "65432", str(obs), "항목 3")
     case("TAMPER: a reading bound to the old digest stops verifying", any("record_sha256" in p for p in problems), problems)
     # MUTANT: a digest that covers only the record would let the evidence be rewritten under it.
     src = (HERE / "locale_labels.py").read_text(encoding="utf-8")
     old = '            h.update(b"\\0" + rel.encode("utf-8") + b"\\0" + body)\n'
     case("mutant premise: the evidence is folded into the digest on one line", src.count(old) == 1)
     mut = load(HERE / "locale_labels.py", "mut_labels_digest", src.replace(old, "            pass\n"))
-    (obs / "evidence/e.census.jsonl").write_text(body, encoding="utf-8")
+    evidence_path.write_text(body, encoding="utf-8")
     mut._DIGEST_CACHE.clear()
-    one = mut.record_facts("2026-11-18-ko-KR-x-census", str(obs))["sha256"]
-    (obs / "evidence/e.census.jsonl").write_text(tampered, encoding="utf-8")
+    one = mut.record_facts(rid, str(obs))["sha256"]
+    evidence_path.write_text(tampered, encoding="utf-8")
     mut._DIGEST_CACHE.clear()
-    two = mut.record_facts("2026-11-18-ko-KR-x-census", str(obs))["sha256"]
+    two = mut.record_facts(rid, str(obs))["sha256"]
     case("MUTANT: a digest over the record alone cannot see the evidence tampered", one == two)
 
 
