@@ -280,8 +280,8 @@ struct Issue1688OrganizePlanTests {
     /// entry refused and every track stayed unverified. Focus is not a user precondition: a
     /// strip, the Mixer group or the rail each admit the owned association, in sessions of 35
     /// and 60 tracks of mixed types, in English and Korean, and the plan has executable steps.
-    @Test(arguments: [("strip", 35, "en"), ("mixer", 35, "en"), ("mixer", 35, "ko"), ("rail", 35, "ko"),
-                      ("rail", 35, "en"), ("mixer", 60, "en"), ("mixer", 60, "ko")])
+    @Test(arguments: [("strip", 35, "en"), ("strip", 60, "ko"), ("rail", 35, "ko"), ("rail", 35, "en"),
+                      ("rail", 60, "en")])
     func everyPassiveFocusYieldsAPlanForALargeMixedSession(focus: String, tracks: Int, locale: String) async throws {
         let f = try Issue965HeldSelectionAssociationTests.Fixture(trackCount: tracks)
         let kinds = locale == "ko" ? ["오디오", "악기", "Aux", "Drummer"] : ["Audio", "Inst", "Aux", "Drummer"]
@@ -339,6 +339,45 @@ struct Issue1688OrganizePlanTests {
         let originalFocus = focus == "mixer" ? f.mixer : focus == "rail" ? f.rail : initialSelected
         let restored = CFEqual(finalFocus as AnyObject, originalFocus)
         #expect(restored, "the original focus is restored")
+    }
+
+    /// Live L1Org35h: with keyboard focus on the Mixer's group (or its enclosing group), an
+    /// admitted association moved the selection 0 -> 7 and could not restore it. Until that
+    /// inverse is proven, such a focus is refused before any selection or focus write: the
+    /// user's selection and focus are untouched and the tracks stay unverified.
+    @Test(arguments: ["mixer", "mixer_parent"])
+    func aMixerGroupFocusRefusesBeforeChangingSelection(focus: String) async throws {
+        let f = try Issue965HeldSelectionAssociationTests.Fixture(trackCount: 35)
+        for index in f.strips.indices {
+            Self.addStripText(f, strip: index, id: 1_993_000 + index, description: "레이블",
+                              value: "\(["오디오", "악기", "Aux", "Drummer"][index % 4]) \(index + 1)")
+        }
+        var container = f.mixer
+        if focus == "mixer_parent" {
+            let group = f.builder.element(1_994_000)
+            f.builder.setRole(group, kAXGroupRole as String)
+            f.builder.setAttribute(group, kAXDescriptionAttribute as String, "믹서")
+            f.builder.setChildren(group, [f.mixer])
+            let siblings = f.builder.makeAXRuntime().children(f.window).map { CFEqual($0, f.mixer) ? group : $0 }
+            f.builder.setChildren(f.window, siblings)
+            container = group
+        }
+        f.selectionKeepsPassiveMixerFocus = true
+        f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, container)
+        f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [f.strips[1]])
+        f.builder.setAttributeSettable(container, kAXValueAttribute as String, false)
+        let cache = StateCache(), registry = TargetRegistry()
+        let report = try await Issue965HeldSelectionAssociationTests().inspect(f, cache: cache, registry: registry,
+            domains: ["tracks", "strips", "associations"])
+        #expect(f.selections.isEmpty, "no rail selection write")
+        #expect(f.mixerSelectionWrites.isEmpty, "no Mixer selection write")
+        let selected = f.headers.map { f.builder.attributeValue($0, kAXSelectedAttribute as String) as? Bool }
+        #expect(selected.first == true && selected.dropFirst().allSatisfy { $0 == false })
+        let finalFocus = try #require(f.builder.attributeValue(f.app, kAXFocusedUIElementAttribute as String))
+        let unchanged = CFEqual(finalFocus as AnyObject, container)
+        #expect(unchanged, "focus untouched")
+        let associations = (report["associations"] as? [String: Any])?["rows"] as? [[String: Any]] ?? []
+        #expect(associations.isEmpty)
     }
 
     /// REG-01: type evidence needs an owned association, which needs navigation. A
