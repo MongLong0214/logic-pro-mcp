@@ -56,6 +56,21 @@ if ! codesign --verify --strict --all-architectures "$binary_file" 2>/dev/null; 
   exit 1
 fi
 if codesign --verify --all-architectures -R="$project_requirement" "$binary_file" 2>/dev/null; then
+  # Meeting an external requirement does not prove the binary declares it
+  # as its own stable identity for privacy grants across upgrades.
+  archs=$(lipo -archs "$binary_file")
+  read -r -a slices <<< "$archs"
+  if [ "${#slices[@]}" -eq 0 ]; then
+    echo "::error::no architectures to verify"
+    exit 1
+  fi
+  for arch in "${slices[@]}"; do
+    if ! actual=$(codesign -d --architecture "$arch" -r- "$binary_file" 2>&1 | grep '^designated') ||
+       [ "$actual" != "designated => $project_requirement" ]; then
+      echo "::error::unexpected designated requirement for $arch"
+      exit 1
+    fi
+  done
   signing=self-signed
 elif codesign -dv "$binary_file" 2>&1 | grep -qx "Signature=adhoc"; then
   signing=adhoc
