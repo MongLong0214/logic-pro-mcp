@@ -1,4 +1,4 @@
-// macOS-only. The child is a copy of this fixture. Neither process opens Logic or uses AX.
+// macOS-only. The child is a copy of this fixture. Neither process opens Logic or sends AX requests.
 import ApplicationServices
 import Darwin
 import Foundation
@@ -14,6 +14,7 @@ struct LocaleProbeTests {
         }
         actionTests()
         menuInventoryTests()
+        childReadTests()
         embeddedMenuContentTests()
         try surfaceTests()
         try lookalikes()
@@ -22,6 +23,53 @@ struct LocaleProbeTests {
         print("The loaded executable survived a path replacement and the probe rejected it.")
     }
 
+
+    static func childReadTests() {
+        func wrapped(_ status: AXError) -> AXValue {
+            var error = status
+            return AXValueCreate(.axError, &error)!
+        }
+        func recover(_ batch: [AnyObject]?, status: AXError = .success, inventory: Bool = false) -> [AXUIElement]? {
+            LogicProbeIdentity.children(inventory: inventory, retry: { values in
+                values = batch.map { $0 as CFArray }
+                return status
+            }) { _ in .failure }
+        }
+
+        let absent = wrapped(.noValue)
+        precondition(recover([absent])?.isEmpty == true)
+        precondition(recover([absent], inventory: true) == nil)
+        let child = AXUIElementCreateApplication(getpid())
+        let other = AXUIElementCreateSystemWide()
+        let list = [child, other] as NSArray
+        guard let rows = recover([list], inventory: true), rows.count == 2 else {
+            preconditionFailure("the batch supplied two children")
+        }
+        precondition(CFEqual(rows[0], child) && CFEqual(rows[1], other))
+        precondition(recover([NSArray()])?.isEmpty == true)
+
+        for error in [AXError.failure, .cannotComplete, .attributeUnsupported, .invalidUIElement, .success] {
+            precondition(recover([wrapped(error)]) == nil)
+        }
+        precondition(recover([absent], status: .failure) == nil)
+        precondition(recover([list], status: .cannotComplete) == nil)
+        precondition(recover(nil) == nil && recover([]) == nil && recover([absent, list]) == nil)
+        precondition(recover([NSNull()]) == nil && recover([[child, "wrong"] as NSArray]) == nil)
+        var point = CGPoint.zero
+        precondition(recover([AXValueCreate(.cgPoint, &point)!]) == nil)
+        precondition(recover([absent], status: .noValue) == nil)
+        precondition(LogicProbeIdentity.children(inventory: false, retry: { _ in
+            preconditionFailure("a failed read with a payload is inconsistent")
+        }) { raw in
+            raw = list
+            return .failure
+        } == nil)
+        for status in [AXError.cannotComplete, .invalidUIElement] {
+            precondition(LogicProbeIdentity.children(inventory: false, retry: { _ in
+                preconditionFailure("only a failed single read can use the batch")
+            }) { _ in status } == nil)
+        }
+    }
 
     static func menuInventoryTests() {
         // One role-less entry between two real commands. A blank entry must
