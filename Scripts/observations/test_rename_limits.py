@@ -1,149 +1,167 @@
-"""Offline checks for the disposable track-name boundary probe."""
-import runpy
+"""Rebuild the public measurement summary from its native AX evidence."""
+from copy import deepcopy
+from datetime import datetime
+import json
 import unittest
-from unittest.mock import patch
-from pathlib import Path
+from unittest.mock import Mock, patch
 
-probe = runpy.run_path(str(Path(__file__).with_name("rename-length-and-goto-past-end.py")))["probe_names"]
+from rename_limits import CASES, LABELS, ROOT, label, live_target, measure, MCP
+
+KEY = "2026-12-14-issue-1692-track-name-limits"
+RECORD = ROOT / "docs/observations" / (KEY + ".json")
+RAW = RECORD.parent / "evidence" / RECORD.name
 
 
-class Client:
-    def __init__(self):
-        self.name = "Original"
-        self.writes = []
-        self.selected = True
-        self.source = "ax_live"
+def check(condition, message):
+    if not condition:
+        raise ValueError(message)
 
-    def read(self, uri):
-        return {"readable": True, "source": self.source, "data": [{"name": self.name, "isSelected": self.selected}]}
 
-    def call(self, tool, command, params=None):
-        if command == "refresh_cache":
-            return {}
-        if command != "rename":
-            raise AssertionError(command)
-        name = params["name"]
-        self.writes.append(name)
-        if len(name) > 255 or len(name.encode()) > 510:
-            return {"state": "C", "error": "invalid_params", "write_attempted": False}
-        self.name = name
-        return {"state": "A", "verified": True, "observed": name}
+def describe(key, text):
+    return f"{key} ({len(text)} characters, {len(text.encode())} UTF-8 bytes)"
+
+
+def summarize(runs):
+    locales = LABELS["supported_locales"]
+    check(set(runs) == set(locales), "missing or unexpected locale")
+    times = set()
+    results = []
+    host = runs["ko-KR"]["host"]
+    common = None
+    for locale in locales:
+        run = runs[locale]
+        check(run["host"] == dict(host, locale=locale) and host["locale"] == "ko-KR"
+              and all(host[k] for k in ("app", "version", "build", "os")), "invalid host")
+        timestamp = datetime.fromisoformat(run["captured_at"])
+        check(timestamp.tzinfo and timestamp.date().isoformat() == KEY[:10]
+              and timestamp not in times, "invalid capture time")
+        times.add(timestamp)
+        proof = run["proof"]
+        check(proof["title"] == f"Rename-{locale} - " + label("arrangeWindowTitleSuffix", locale)
+              and proof["edit_menu"] == label("editMenuBar", locale), "wrong interface")
+        check(type(run["index"]) is int and run["index"] >= 0, "invalid track index")
+        check(run["original"] and run["restored"] == run["original"], "restoration failed")
+        readings = run["readings"]
+        check(set(readings) == set(CASES), "missing or unexpected input")
+        accepted, truncated = [], []
+        limit = max(len(row["observed"].encode()) for row in readings.values())
+        for key, requested in CASES.items():
+            row = readings[key]
+            check(row["requested"] == requested, "input mismatch")
+            observed = row["observed"]
+            prefix = requested
+            while len(prefix.encode()) > limit:
+                prefix = prefix[:-1]
+            check(observed and observed == prefix, "not the longest intact prefix")
+            if observed == requested:
+                accepted.append(describe(key, requested))
+            else:
+                truncated.append(describe(key, requested) + " → " + describe("readback", observed))
+        check(any(len(s.encode()) == limit and readings[k]["observed"] == s for k, s in CASES.items())
+              and any(len(s.encode()) == limit + 1 and readings[k]["observed"] != s for k, s in CASES.items()),
+              "limit not bracketed")
+        boundaries = dict(what="Native rename readback", accepted=accepted, truncated=truncated)
+        if common is None:
+            common = boundaries
+        check(common == boundaries, "locale results disagree")
+        results.append(dict(locale=locale, track_number=run["index"] + 1, verified_renames=len(accepted),
+                            truncated_renames=len(truncated), original_restored=True))
+    example = runs["ko-KR"]["readings"]["han171"]
+    before, after = example["requested"], example["observed"]
+    return dict(schema=3, id=KEY, date=KEY[:10], subject="Native track name length in ten interface languages",
+                question="Which names survive a direct AX edit and live track readback?",
+                verdict="works", issues=[1692], surface="arrange.track_headers", host=host,
+                reverify=dict(kind="harness",
+                              command="python3 Scripts/observations/rename_limits.py <binary> out.json <absolute-project-path> <locale>",
+                              expected="For each locale, open a disposable QualFixtureR11 copy named Rename-<locale>.logicx. Select one track. Compare each observed prefix to the evidence and verify restoration.",
+                              cost="One copy per language. Discard without saving."),
+                depends=["Scripts/observations/rename_limits.py:measure"],
+                evidence=["evidence/" + RAW.name],
+                method="The host block identifies the Korean run. Each capture includes its own host, time, window title and Edit menu. The probe set AXValue on the selected track's native rename editor, then refreshed the live track list after the editor closed. The server provided reads only.",
+                observations=[common] + results,
+                conclusion=(f"All tested languages preserved up to {limit} UTF-8 bytes. Longer names "
+                            "returned the longest whole-character prefix within that byte budget. "
+                            f"For example, {len(before)} Han characters take {len(before.encode())} bytes "
+                            f"and read back as {len(after)} characters occupying {len(after.encode())} bytes."),
+                limits=["One host and project layout. The readback precedes saving or reopening.",
+                        "The direct edit bypassed server validation. This does not change the public API."],
+                supersedes=None, canon_not_applicable=dict(reason="Measures name storage without introducing interface vocabulary."))
+
+
+def verify(summary, runs):
+    check(summary == summarize(runs), "summary differs from native rename evidence")
 
 
 class RenameLimits(unittest.TestCase):
     def setUp(self):
-        delay = patch("time.sleep")
-        delay.start()
-        self.addCleanup(delay.stop)
+        self.runs = json.loads(RAW.read_text())
+        self.summary = json.loads(RECORD.read_text())
 
-    def test_wrong_state_cannot_pass_as_refusal(self):
-        client = Client()
-        call = client.call
+    def test_record(self):
+        verify(self.summary, self.runs)
 
-        def wrong_state(*args):
-            body = call(*args)
-            if body.get("error"):
-                body["state"] = "B"
-            return body
+    def test_summary_edits_fail(self):
+        for i, field in [(1, "verified_renames"), (1, "track_number"), (0, "accepted"), (0, "truncated")]:
+            changed = deepcopy(self.summary)
+            changed["observations"][i][field] = "changed"
+            with self.assertRaisesRegex(ValueError, "summary differs"):
+                verify(changed, self.runs)
 
-        client.call = wrong_state
-        result = probe(client, lambda: None)
-        self.assertFalse(result["passed"])
-        self.assertTrue(result["restored"])
+    def test_wrong_language_or_host_fails(self):
+        for key in ("host", "proof", "captured_at"):
+            changed = deepcopy(self.runs)
+            changed["en-US"][key] = changed["ko-KR"][key]
+            with self.assertRaises(ValueError):
+                verify(self.summary, changed)
 
-    def test_unverified_selection_prevents_rename(self):
-        client = Client()
-        client.selected = False
-        with self.assertRaisesRegex(RuntimeError, "select"):
-            probe(client, lambda: None)
-        self.assertEqual(client.writes, [])
+    def test_truncated_prefix_must_match_exactly(self):
+        row = self.runs["en-US"]["readings"]["latin512"]
+        row["observed"] = row["observed"][:-1]
+        with self.assertRaisesRegex(ValueError, "prefix"):
+            verify(self.summary, self.runs)
 
-    def test_uses_live_selected_index(self):
-        client = Client()
-        read, call = client.read, client.call
+    def test_absent_restore_fails(self):
+        self.runs["en-US"]["restored"] = None
+        with self.assertRaisesRegex(ValueError, "restoration"):
+            verify(self.summary, self.runs)
 
-        def rows(uri):
-            result = read(uri)
-            result["data"].insert(0, {"name": "Other", "isSelected": False})
-            return result
+    def test_bad_readback_fails(self):
+        self.runs["en-US"]["readings"]["han255"]["observed"] = "wrong"
+        with self.assertRaises(ValueError):
+            verify(self.summary, self.runs)
 
-        def checked(tool, command, params=None):
-            if command == "rename":
-                self.assertEqual(params["index"], 1)
-            return call(tool, command, params)
+    @patch("Scripts.observation_host.host", return_value={})
+    @patch("rename_limits.CASES", {"probe": "new"})
+    @patch("time.sleep")
+    def test_failed_restoration_fails_run(self, sleep, host):
+        editor = Mock(locale="en-US", proof={})
+        client = Mock()
+        names = iter(["old", "old"] + ["new"] * 6)
+        client.tracks.side_effect = lambda: {
+            "source": "ax_live", "readable": True,
+            "data": [{"isSelected": True, "name": next(names)}]}
+        with self.assertRaisesRegex(RuntimeError, "not restored"):
+            measure(client, editor)
+        editor.write.assert_called_with("new", "old")
 
-        client.read, client.call = rows, checked
-        self.assertTrue(probe(client, lambda: None)["passed"])
+    def test_missing_locale_fails(self):
+        self.runs.pop("ja-JP")
+        with self.assertRaisesRegex(ValueError, "missing"):
+            verify(self.summary, self.runs)
 
-    def test_ambiguous_selection_prevents_rename(self):
-        client = Client()
-        for value in (True, None, 0):
-            rows = [{"name": "First", "isSelected": True}, {"name": "Second", "isSelected": value}]
-            client.read = lambda uri: {"source": "ax_live", "readable": True, "data": rows}
-            with self.assertRaises(RuntimeError):
-                probe(client, lambda: None)
-        self.assertEqual(client.writes, [])
+    def test_malformed_read_reports_parse_error(self):
+        client = MCP.__new__(MCP)
+        client.rpc = lambda *args: {"result": {"contents": [{"text": "{"}]}}
+        with self.assertRaises(json.JSONDecodeError):
+            client.tracks()
 
-    def test_lost_selection_blocks_restoration(self):
-        client = Client()
-        call = client.call
-
-        def lose_selection(tool, command, params=None):
-            if command == "rename":
-                client.selected = False
-            return call(tool, command, params)
-
-        client.call = lose_selection
-        with self.assertRaisesRegex(RuntimeError, "restoration"):
-            probe(client, lambda: None)
-        self.assertEqual(len(client.writes), 1)
-
-    def test_failed_restoration_fails_the_run(self):
-        client = Client()
-        call = client.call
-
-        def refuse_restore(tool, command, params=None):
-            if command == "rename" and params["name"] == "Original":
-                return {"verified": False}
-            return call(tool, command, params)
-
-        client.call = refuse_restore
-        result = probe(client, lambda: None)
-        self.assertFalse(result["passed"])
-        self.assertFalse(result["restored"])
-
-    def test_boundaries_and_restoration(self):
-        client = Client()
-        result = probe(client, lambda: None)
-        self.assertTrue(result["passed"])
-        self.assertEqual(client.name, "Original")
-        self.assertEqual([(r["characters"], r["bytes"]) for r in result["rename"]],
-                         [(255, 255), (256, 256), (170, 510), (171, 511),
-                          (170, 510), (171, 513), (238, 510)])
-
-    def test_placeholder_never_becomes_restore_target(self):
-        client = Client()
-        client.source = "cache"
-        with self.assertRaises(RuntimeError):
-            probe(client, lambda: None)
-        self.assertEqual(client.writes, [])
-
-    def test_document_change_prevents_restore_into_another_project(self):
-        client = Client()
-        def check():
-            if client.writes:
-                raise RuntimeError("project changed")
-        with self.assertRaises(RuntimeError):
-            probe(client, check)
-        self.assertEqual(len(client.writes), 1)
-
-    def test_receipt_alone_does_not_prove_storage(self):
-        client = Client()
-        client.read = lambda uri: {"source": "ax_live", "readable": True, "data": [{"name": "Original", "isSelected": True}]}
-        result = probe(client, lambda: None)
-        self.assertFalse(result["passed"])
-        self.assertTrue(result["restored"])
-        self.assertEqual(len(result["rename"]), 1)
+    @patch("time.sleep")
+    def test_selection_must_be_unique_and_live(self, delay):
+        client = MCP.__new__(MCP)
+        for source, states in [("cache", [True]), ("ax_live", [True, True]), ("ax_live", [True, None])]:
+            client.tracks = lambda: {"source": source, "readable": True,
+                                     "data": [{"name": "A", "isSelected": s} for s in states]}
+            self.assertIsNone(live_target(client))
 
 
 if __name__ == "__main__":
