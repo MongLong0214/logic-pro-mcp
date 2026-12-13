@@ -1,8 +1,8 @@
 {
  "binaries": {
-  "control": "/Users/isaac/lpm-evidence/1077/bin-control-main-9dc6/LogicProMCP",
+  "control": "/Users/user/lpm-evidence/1077/bin-control-main-9dc6/LogicProMCP",
   "control_sha256": "c8502e006ed8283baf313c05f3ad245c0472fd6ce03a17ba5f3880f7b35f3b32",
-  "candidate": "/Users/isaac/lpm-evidence/1079/bin-4502bfd8/LogicProMCP",
+  "candidate": "/Users/user/lpm-evidence/1079/bin-4502bfd8/LogicProMCP",
   "candidate_sha256": "c4d52ff6e33eadca6b9ec6cbc484f0d3f818992130a45f7146a1c17e566d2260"
  },
  "hold_seconds": 20.0,
