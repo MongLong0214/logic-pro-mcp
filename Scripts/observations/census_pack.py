@@ -154,6 +154,8 @@ def prune(repo=REPO, dry_run=False, repoint=False):
         census = _ev.load(path)
         if not _on_declared(census, declared):
             continue
+        if "capture" in census and (census["capture"]["date"], census["host"]["locale"], census["kind"]) != match.group(1, 2, 3):
+            raise ValueError("census path disagrees with the original measurement")
         key = (match.group(2), match.group(3))
         groups.setdefault(key, []).append((match.group(1), path))
     superseded = set()

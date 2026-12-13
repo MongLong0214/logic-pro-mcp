@@ -16,16 +16,17 @@ actor StatePoller {
         static let unchanged = RefreshReceipt(changedSections: [])
     }
 
-    /// A refresh or a foreground write can arrive after the tick has started. The synchronous
-    /// AX reader checks both at its existing stop boundaries. Once interrupted, the scan must
-    /// stay interrupted even if the write releases its claim before the final check.
+    /// Stop a scheduled scan for an explicit refresh, queued AX operation or foreground
+    /// write. Once a stop is observed, releasing the write claim or admitting the operation
+    /// cannot allow the interrupted scan to publish partial results.
     private final class BackgroundCycleYieldSignal: @unchecked Sendable {
         private let lock = NSLock()
-        private let mutationInFlight: @Sendable () -> Bool
         private var requested = false
+        /// #1606: a routed operation waiting for the AX actor is also a request to yield.
+        private let operationWaiting: @Sendable () -> Bool
 
-        init(mutationInFlight: @escaping @Sendable () -> Bool) {
-            self.mutationInFlight = mutationInFlight
+        init(operationWaiting: @escaping @Sendable () -> Bool = { false }) {
+            self.operationWaiting = operationWaiting
         }
 
         func request() {
@@ -35,10 +36,10 @@ actor StatePoller {
         }
 
         var isRequested: Bool {
-            let mutating = mutationInFlight()
+            let waiting = operationWaiting()
             lock.lock()
             defer { lock.unlock() }
-            if mutating { requested = true }
+            if waiting { requested = true }
             return requested
         }
     }
@@ -489,7 +490,11 @@ actor StatePoller {
         cycleInProgress = true
         let mine: RefreshReceipt
         if yieldingToTextEditing {
-            let signal = BackgroundCycleYieldSignal(mutationInFlight: runtime.mutationInFlight)
+            let channel = axChannel
+            let mutationInFlight = runtime.mutationInFlight
+            let signal = BackgroundCycleYieldSignal {
+                channel.hasWaitingOperation || mutationInFlight()
+            }
             activeBackgroundCycleYieldSignal = signal
             mine = await Self.$backgroundCycleYieldSignal.withValue(signal) {
                 await pollOnce(
