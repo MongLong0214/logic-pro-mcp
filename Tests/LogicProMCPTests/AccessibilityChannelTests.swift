@@ -5618,6 +5618,45 @@ private func expectVolumeActions(
     #expect(builder.actionCalls.map(\.elementID) == elements)
 }
 
+// A decrement from 3 stops at 0. An increment from there goes to 10,
+// so a reverse action cannot restore 3 if the target was 2.
+@Test(arguments: [
+    (3.0, 2.0), (4.0, 3.0), (5.0, 3.0),
+    (230.0, 231.0), (229.0, 230.0), (228.0, 230.0)
+])
+func testIssue1606ClippedStepCannotReversePastTheStartingPoint(start: Double, end: Double) async throws {
+    for responsive in [false, true] {
+        let builder = FakeAXRuntimeBuilder()
+        let app = builder.element(1_606_430), window = builder.element(1_606_431)
+        builder.setAttribute(app, kAXMainWindowAttribute as String, window)
+        let controls = attachTrackHeaderRail(
+            builder, window: window, siblings: [], baseID: 1_606_440,
+            volume: (value: start, min: 0, max: 233),
+            pan: (value: 64, min: 0, max: 127)
+        )
+        let samples = FirstNudgeReadback([], firstNudgeMoves: true)
+        let runtime = nudgeResponsiveLogicRuntime(builder, app: app,
+            valueWrites: responsive ? .oneRawTowardWritten : .ignored, transient: samples)
+        let channel = makeAXBackedAccessibilityChannel(builder: builder, app: app, logicRuntime: runtime)
+        let volume = AXValueExtractors.logicMixerFaderPositionToContract(end / 233.0)
+        let result = await channel.execute(
+            operation: "mixer.set_volume", params: ["index": "0", "value": String(volume)]
+        )
+        let receipt = decodeAccessibilityJSON(result.message)
+        let expected = responsive ? end : start
+        #expect(headerRaw(builder, controls.volume) == expected)
+        #expect(headerRaw(builder, controls.pan) == 64)
+        #expect(receipt["state"] as? String == "A")
+        #expect(receipt["observed_raw"] as? Double == expected)
+        let exact = try #require(receipt["reached_exact"] as? Bool)
+        #expect(exact == responsive)
+        #expect(receipt["nudge_steps"] as? Int == 0)
+        #expect(builder.actionCalls.isEmpty)
+        #expect(receipt["fine_steps"] as? Int == samples.fineWrites.count)
+        #expect(samples.fineWrites.count == (responsive ? Int(abs(start - end)) : 1))
+    }
+}
+
 @Test(arguments: [
     (start: 173.0, end: 149.0, nudges: 2, fine: 4, reversing: false),
     (start: 149.0, end: 173.0, nudges: 2, fine: 4, reversing: false),
@@ -5626,6 +5665,10 @@ private func expectVolumeActions(
     // Clipping makes the next detent closer even within a half step.
     (start: 13.0, end: 0.0, nudges: 2, fine: 0, reversing: false),
     (start: 220.0, end: 233.0, nudges: 2, fine: 0, reversing: false),
+    (start: 3.0, end: 0.0, nudges: 1, fine: 0, reversing: false),
+    (start: 230.0, end: 233.0, nudges: 1, fine: 0, reversing: false),
+    (start: 5.0, end: 1.0, nudges: 1, fine: 1, reversing: false),
+    (start: 228.0, end: 232.0, nudges: 1, fine: 1, reversing: false),
     // A first nudge can still cross. Its reversal is a separate action.
     (start: 101.0, end: 98.0, nudges: 1, fine: 3, reversing: true),
     (start: 95.0, end: 98.0, nudges: 1, fine: 3, reversing: true),
@@ -6022,11 +6065,12 @@ func testIssue1606FaderWaitHonorsTheMonotonicDeadline(_ mode: String) {
     #expect(!(try #require(obj["reached_exact"] as? Bool)), "0.6 was reported as exactly 0.9")
 }
 
-/// #973 review — a detent reversed off a rail lands a whole detent from where it started, so the
-/// fine phase has to cover up to one detent, not the half a detent an unclamped loop leaves.
+/// #973: reversing off a rail leaves pan with nine fine steps to cover.
+/// Header volume avoids that crossing and reaches the same precision in one step.
 @Test(arguments: [
     (control: "volume", start: 2.0, targetRaw: 1.25, expected: 1.0),
     (control: "volume", start: 231.0, targetRaw: 231.75, expected: 232.0),
+    (control: "pan", start: 2.0, targetRaw: 1.25, expected: 1.0),
     (control: "pan", start: 125.0, targetRaw: 125.75, expected: 126.0),
 ])
 func testMixerFinePhaseCoversADetentReversedOffARail(
@@ -6052,7 +6096,11 @@ func testMixerFinePhaseCoversADetentReversedOffARail(
     let obj = decodeAccessibilityJSON(result.message)
     #expect(headerRaw(builder, control == "volume" ? controls.volume : controls.pan) == expected)
     #expect(try #require(obj["reached_exact"] as? Bool))
-    #expect((obj["fine_steps"] as? NSNumber)?.intValue == 9)
+    let volume = control == "volume"
+    #expect(obj["observed_raw"] as? Double == expected)
+    #expect(obj["nudge_steps"] as? Int == (volume ? 0 : 1))
+    #expect(obj["fine_steps"] as? Int == (volume ? 1 : 9))
+    #expect(builder.actionCalls.count == (volume ? 0 : 2))
 }
 
 /// #973 review — a hypothetical Logic whose value write moves ten raw units. A write that leaves

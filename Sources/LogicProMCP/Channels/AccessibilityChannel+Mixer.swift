@@ -788,6 +788,12 @@ extension AccessibilityChannel {
         while let cur = current, steps < maxSteps {
             if abs(cur - targetRaw) < 0.5 { break }
             let goingUp = cur < targetRaw
+            // A clipped first nudge cannot be undone with the opposite
+            // action. If the opening position is closer than the rail,
+            // approach the target from there with the bounded fine phase.
+            let rail = goingUp ? range.max : range.min
+            if headerVolume, rawUnitRange, steps == 0, abs(rail - cur) < Double(detentRawStep),
+               abs(cur - targetRaw) < abs(rail - targetRaw) { break }
             guard controlIsCurrent() else { break }
             _ = AXHelpers.performAction(slider, goingUp ? kAXIncrementAction : kAXDecrementAction, runtime: runtime.ax)
             steps += 1
