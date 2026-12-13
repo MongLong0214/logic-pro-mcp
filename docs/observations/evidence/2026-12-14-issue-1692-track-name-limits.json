@@ -1,0 +1,705 @@
+{
+ "binary_sha256": "e96dd62ab891b83bec2efb62ee78c2fb9771a36fca83122a6da18786cc9db0cb",
+ "runs": {
+  "ko-KR": {
+   "rename": [
+    {
+     "label": "latin255",
+     "characters": 255,
+     "bytes": 255,
+     "state": "A",
+     "error": null,
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "latin256",
+     "characters": 256,
+     "bytes": 256,
+     "state": "C",
+     "error": "invalid_params",
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "hangul170",
+     "characters": 170,
+     "bytes": 510,
+     "state": "A",
+     "error": null,
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "bytes511",
+     "characters": 171,
+     "bytes": 511,
+     "state": "C",
+     "error": "invalid_params",
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "han170",
+     "characters": 170,
+     "bytes": 510,
+     "state": "A",
+     "error": null,
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "han171",
+     "characters": 171,
+     "bytes": 513,
+     "state": "C",
+     "error": "invalid_params",
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "mixed238",
+     "characters": 238,
+     "bytes": 510,
+     "state": "A",
+     "error": null,
+     "receipt_matches": true,
+     "track_matches": true
+    }
+   ],
+   "restored": true,
+   "passed": true,
+   "index": 0
+  },
+  "de-DE": {
+   "index": 2,
+   "rename": [
+    {
+     "label": "latin255",
+     "characters": 255,
+     "bytes": 255,
+     "state": "A",
+     "error": null,
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "latin256",
+     "characters": 256,
+     "bytes": 256,
+     "state": "C",
+     "error": "invalid_params",
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "hangul170",
+     "characters": 170,
+     "bytes": 510,
+     "state": "A",
+     "error": null,
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "bytes511",
+     "characters": 171,
+     "bytes": 511,
+     "state": "C",
+     "error": "invalid_params",
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "han170",
+     "characters": 170,
+     "bytes": 510,
+     "state": "A",
+     "error": null,
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "han171",
+     "characters": 171,
+     "bytes": 513,
+     "state": "C",
+     "error": "invalid_params",
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "mixed238",
+     "characters": 238,
+     "bytes": 510,
+     "state": "A",
+     "error": null,
+     "receipt_matches": true,
+     "track_matches": true
+    }
+   ],
+   "restored": true,
+   "passed": true
+  },
+  "en-US": {
+   "index": 2,
+   "rename": [
+    {
+     "label": "latin255",
+     "characters": 255,
+     "bytes": 255,
+     "state": "A",
+     "error": null,
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "latin256",
+     "characters": 256,
+     "bytes": 256,
+     "state": "C",
+     "error": "invalid_params",
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "hangul170",
+     "characters": 170,
+     "bytes": 510,
+     "state": "A",
+     "error": null,
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "bytes511",
+     "characters": 171,
+     "bytes": 511,
+     "state": "C",
+     "error": "invalid_params",
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "han170",
+     "characters": 170,
+     "bytes": 510,
+     "state": "A",
+     "error": null,
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "han171",
+     "characters": 171,
+     "bytes": 513,
+     "state": "C",
+     "error": "invalid_params",
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "mixed238",
+     "characters": 238,
+     "bytes": 510,
+     "state": "A",
+     "error": null,
+     "receipt_matches": true,
+     "track_matches": true
+    }
+   ],
+   "restored": true,
+   "passed": true
+  },
+  "ja-JP": {
+   "index": 2,
+   "rename": [
+    {
+     "label": "latin255",
+     "characters": 255,
+     "bytes": 255,
+     "state": "A",
+     "error": null,
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "latin256",
+     "characters": 256,
+     "bytes": 256,
+     "state": "C",
+     "error": "invalid_params",
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "hangul170",
+     "characters": 170,
+     "bytes": 510,
+     "state": "A",
+     "error": null,
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "bytes511",
+     "characters": 171,
+     "bytes": 511,
+     "state": "C",
+     "error": "invalid_params",
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "han170",
+     "characters": 170,
+     "bytes": 510,
+     "state": "A",
+     "error": null,
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "han171",
+     "characters": 171,
+     "bytes": 513,
+     "state": "C",
+     "error": "invalid_params",
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "mixed238",
+     "characters": 238,
+     "bytes": 510,
+     "state": "A",
+     "error": null,
+     "receipt_matches": true,
+     "track_matches": true
+    }
+   ],
+   "restored": true,
+   "passed": true
+  },
+  "es-ES": {
+   "index": 2,
+   "rename": [
+    {
+     "label": "latin255",
+     "characters": 255,
+     "bytes": 255,
+     "state": "A",
+     "error": null,
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "latin256",
+     "characters": 256,
+     "bytes": 256,
+     "state": "C",
+     "error": "invalid_params",
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "hangul170",
+     "characters": 170,
+     "bytes": 510,
+     "state": "A",
+     "error": null,
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "bytes511",
+     "characters": 171,
+     "bytes": 511,
+     "state": "C",
+     "error": "invalid_params",
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "han170",
+     "characters": 170,
+     "bytes": 510,
+     "state": "A",
+     "error": null,
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "han171",
+     "characters": 171,
+     "bytes": 513,
+     "state": "C",
+     "error": "invalid_params",
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "mixed238",
+     "characters": 238,
+     "bytes": 510,
+     "state": "A",
+     "error": null,
+     "receipt_matches": true,
+     "track_matches": true
+    }
+   ],
+   "restored": true,
+   "passed": true
+  },
+  "fr-FR": {
+   "index": 2,
+   "rename": [
+    {
+     "label": "latin255",
+     "characters": 255,
+     "bytes": 255,
+     "state": "A",
+     "error": null,
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "latin256",
+     "characters": 256,
+     "bytes": 256,
+     "state": "C",
+     "error": "invalid_params",
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "hangul170",
+     "characters": 170,
+     "bytes": 510,
+     "state": "A",
+     "error": null,
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "bytes511",
+     "characters": 171,
+     "bytes": 511,
+     "state": "C",
+     "error": "invalid_params",
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "han170",
+     "characters": 170,
+     "bytes": 510,
+     "state": "A",
+     "error": null,
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "han171",
+     "characters": 171,
+     "bytes": 513,
+     "state": "C",
+     "error": "invalid_params",
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "mixed238",
+     "characters": 238,
+     "bytes": 510,
+     "state": "A",
+     "error": null,
+     "receipt_matches": true,
+     "track_matches": true
+    }
+   ],
+   "restored": true,
+   "passed": true
+  },
+  "pt-BR": {
+   "index": 2,
+   "rename": [
+    {
+     "label": "latin255",
+     "characters": 255,
+     "bytes": 255,
+     "state": "A",
+     "error": null,
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "latin256",
+     "characters": 256,
+     "bytes": 256,
+     "state": "C",
+     "error": "invalid_params",
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "hangul170",
+     "characters": 170,
+     "bytes": 510,
+     "state": "A",
+     "error": null,
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "bytes511",
+     "characters": 171,
+     "bytes": 511,
+     "state": "C",
+     "error": "invalid_params",
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "han170",
+     "characters": 170,
+     "bytes": 510,
+     "state": "A",
+     "error": null,
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "han171",
+     "characters": 171,
+     "bytes": 513,
+     "state": "C",
+     "error": "invalid_params",
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "mixed238",
+     "characters": 238,
+     "bytes": 510,
+     "state": "A",
+     "error": null,
+     "receipt_matches": true,
+     "track_matches": true
+    }
+   ],
+   "restored": true,
+   "passed": true
+  },
+  "it-IT": {
+   "index": 2,
+   "rename": [
+    {
+     "label": "latin255",
+     "characters": 255,
+     "bytes": 255,
+     "state": "A",
+     "error": null,
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "latin256",
+     "characters": 256,
+     "bytes": 256,
+     "state": "C",
+     "error": "invalid_params",
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "hangul170",
+     "characters": 170,
+     "bytes": 510,
+     "state": "A",
+     "error": null,
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "bytes511",
+     "characters": 171,
+     "bytes": 511,
+     "state": "C",
+     "error": "invalid_params",
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "han170",
+     "characters": 170,
+     "bytes": 510,
+     "state": "A",
+     "error": null,
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "han171",
+     "characters": 171,
+     "bytes": 513,
+     "state": "C",
+     "error": "invalid_params",
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "mixed238",
+     "characters": 238,
+     "bytes": 510,
+     "state": "A",
+     "error": null,
+     "receipt_matches": true,
+     "track_matches": true
+    }
+   ],
+   "restored": true,
+   "passed": true
+  },
+  "zh-CN": {
+   "index": 2,
+   "rename": [
+    {
+     "label": "latin255",
+     "characters": 255,
+     "bytes": 255,
+     "state": "A",
+     "error": null,
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "latin256",
+     "characters": 256,
+     "bytes": 256,
+     "state": "C",
+     "error": "invalid_params",
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "hangul170",
+     "characters": 170,
+     "bytes": 510,
+     "state": "A",
+     "error": null,
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "bytes511",
+     "characters": 171,
+     "bytes": 511,
+     "state": "C",
+     "error": "invalid_params",
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "han170",
+     "characters": 170,
+     "bytes": 510,
+     "state": "A",
+     "error": null,
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "han171",
+     "characters": 171,
+     "bytes": 513,
+     "state": "C",
+     "error": "invalid_params",
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "mixed238",
+     "characters": 238,
+     "bytes": 510,
+     "state": "A",
+     "error": null,
+     "receipt_matches": true,
+     "track_matches": true
+    }
+   ],
+   "restored": true,
+   "passed": true
+  },
+  "zh-TW": {
+   "index": 2,
+   "rename": [
+    {
+     "label": "latin255",
+     "characters": 255,
+     "bytes": 255,
+     "state": "A",
+     "error": null,
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "latin256",
+     "characters": 256,
+     "bytes": 256,
+     "state": "C",
+     "error": "invalid_params",
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "hangul170",
+     "characters": 170,
+     "bytes": 510,
+     "state": "A",
+     "error": null,
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "bytes511",
+     "characters": 171,
+     "bytes": 511,
+     "state": "C",
+     "error": "invalid_params",
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "han170",
+     "characters": 170,
+     "bytes": 510,
+     "state": "A",
+     "error": null,
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "han171",
+     "characters": 171,
+     "bytes": 513,
+     "state": "C",
+     "error": "invalid_params",
+     "receipt_matches": true,
+     "track_matches": true
+    },
+    {
+     "label": "mixed238",
+     "characters": 238,
+     "bytes": 510,
+     "state": "A",
+     "error": null,
+     "receipt_matches": true,
+     "track_matches": true
+    }
+   ],
+   "restored": true,
+   "passed": true
+  }
+ }
+}

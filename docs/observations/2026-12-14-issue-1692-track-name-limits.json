@@ -1,0 +1,119 @@
+{
+  "schema": 3,
+  "id": "2026-12-14-issue-1692-track-name-limits",
+  "date": "2026-12-14",
+  "subject": "Track name length across the supported interface languages",
+  "question": "Do the same character and UTF-8 boundaries preserve names in each supported interface language?",
+  "verdict": "works",
+  "issues": [
+    1692
+  ],
+  "surface": "arrange.track_headers",
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "ko-KR",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "reverify": {
+    "kind": "harness",
+    "command": "python3 Scripts/observations/rename-length-and-goto-past-end.py <binary> out.json --rename-only <absolute-disposable-project-path>",
+    "expected": "For each supported locale, open a fresh disposable QualFixtureR11 copy and check the interface language. Expect four exact renames, three refusals with the previous name intact, and restoration of the original name.",
+    "cost": "One disposable copy per language. Discard each copy without saving."
+  },
+  "depends": [
+    "Sources/LogicProMCP/Dispatchers/TrackDispatcher.swift:TrackDispatcher.renameNameFailure",
+    "Scripts/observations/rename-length-and-goto-past-end.py:probe_names"
+  ],
+  "evidence": [
+    "evidence/2026-12-14-issue-1692-track-name-limits.json"
+  ],
+  "method": "The host locale is the initial preference. Each reading used a separate fixture copy. The localized Tracks window title identified the interface, with the Edit menu checked for each language override. The Korean run targeted the first track. Other runs used the uniquely selected track without switching selection. After each request the harness refreshed the cache and compared the live AX track list to the expected name. It restored the original name before discarding the copy.",
+  "observations": [
+    {
+      "what": "Track name boundaries",
+      "accepted": "255 Latin characters, 170 Hangul, 170 Han and 238 mixed characters. Each non-Latin case used 510 UTF-8 bytes.",
+      "refused": "256 Latin characters, 511 bytes and 171 Han characters. The previous name remained intact."
+    },
+    {
+      "locale": "en-US",
+      "track_number": 3,
+      "verified_renames": 4,
+      "unchanged_after_refusal": 3,
+      "original_restored": true
+    },
+    {
+      "locale": "ko-KR",
+      "track_number": 1,
+      "verified_renames": 4,
+      "unchanged_after_refusal": 3,
+      "original_restored": true
+    },
+    {
+      "locale": "ja-JP",
+      "track_number": 3,
+      "verified_renames": 4,
+      "unchanged_after_refusal": 3,
+      "original_restored": true
+    },
+    {
+      "locale": "de-DE",
+      "track_number": 3,
+      "verified_renames": 4,
+      "unchanged_after_refusal": 3,
+      "original_restored": true
+    },
+    {
+      "locale": "es-ES",
+      "track_number": 3,
+      "verified_renames": 4,
+      "unchanged_after_refusal": 3,
+      "original_restored": true
+    },
+    {
+      "locale": "fr-FR",
+      "track_number": 3,
+      "verified_renames": 4,
+      "unchanged_after_refusal": 3,
+      "original_restored": true
+    },
+    {
+      "locale": "it-IT",
+      "track_number": 3,
+      "verified_renames": 4,
+      "unchanged_after_refusal": 3,
+      "original_restored": true
+    },
+    {
+      "locale": "pt-BR",
+      "track_number": 3,
+      "verified_renames": 4,
+      "unchanged_after_refusal": 3,
+      "original_restored": true
+    },
+    {
+      "locale": "zh-CN",
+      "track_number": 3,
+      "verified_renames": 4,
+      "unchanged_after_refusal": 3,
+      "original_restored": true
+    },
+    {
+      "locale": "zh-TW",
+      "track_number": 3,
+      "verified_renames": 4,
+      "unchanged_after_refusal": 3,
+      "original_restored": true
+    }
+  ],
+  "conclusion": "All measured languages preserved the tested names at the 255-character and 510-byte limits. Rejected requests left the previous name intact.",
+  "limits": [
+    "One host and one project layout. This measures live readback, not persistence after a save and reopen.",
+    "Over-limit requests were refused by the server. They do not measure native truncation."
+  ],
+  "supersedes": null,
+  "canon_not_applicable": {
+    "reason": "This measures name round trips and validation. No new interface vocabulary is asserted."
+  }
+}
