@@ -9,16 +9,16 @@
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 168, "superseded": 12, "unknown_version": 0, "unverified": 0, "derived": 91, "unmeasured": 12, "retired": 1, "not_measured_on_current": 115},
-  "ko-KR": {"current": 176, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 88, "unmeasured": 12, "retired": 1, "not_measured_on_current": 107},
-  "ja-JP": {"current": 163, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 104, "unmeasured": 14, "retired": 1, "not_measured_on_current": 120},
-  "de-DE": {"current": 157, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 110, "unmeasured": 13, "retired": 1, "not_measured_on_current": 126},
-  "es-ES": {"current": 161, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 105, "unmeasured": 15, "retired": 1, "not_measured_on_current": 122},
-  "fr-FR": {"current": 155, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 113, "unmeasured": 14, "retired": 1, "not_measured_on_current": 128},
-  "it-IT": {"current": 151, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 110, "unmeasured": 21, "retired": 1, "not_measured_on_current": 132},
-  "pt-BR": {"current": 129, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 132, "unmeasured": 22, "retired": 1, "not_measured_on_current": 154},
-  "zh-CN": {"current": 166, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 99, "unmeasured": 16, "retired": 1, "not_measured_on_current": 117},
-  "zh-TW": {"current": 150, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 105, "unmeasured": 26, "retired": 1, "not_measured_on_current": 133}
+  "en-US": {"current": 168, "superseded": 12, "unknown_version": 0, "unverified": 0, "derived": 102, "unmeasured": 1, "retired": 1, "not_measured_on_current": 115},
+  "ko-KR": {"current": 176, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 99, "unmeasured": 1, "retired": 1, "not_measured_on_current": 107},
+  "ja-JP": {"current": 163, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 115, "unmeasured": 3, "retired": 1, "not_measured_on_current": 120},
+  "de-DE": {"current": 157, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 120, "unmeasured": 3, "retired": 1, "not_measured_on_current": 126},
+  "es-ES": {"current": 161, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 116, "unmeasured": 4, "retired": 1, "not_measured_on_current": 122},
+  "fr-FR": {"current": 155, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 123, "unmeasured": 4, "retired": 1, "not_measured_on_current": 128},
+  "it-IT": {"current": 151, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 120, "unmeasured": 11, "retired": 1, "not_measured_on_current": 132},
+  "pt-BR": {"current": 129, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 143, "unmeasured": 11, "retired": 1, "not_measured_on_current": 154},
+  "zh-CN": {"current": 166, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 110, "unmeasured": 5, "retired": 1, "not_measured_on_current": 117},
+  "zh-TW": {"current": 150, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 116, "unmeasured": 15, "retired": 1, "not_measured_on_current": 133}
  },
  "labels": {
   "allMIDITracksAsMIDIFileMenuItem": {
@@ -1943,79 +1943,88 @@
    "variants": ["리전/셀 바운스 후 대치", "リージョン/セルを所定の場所にバウンス", "Regionen/Zellen an gleicher Stelle bouncen", "Bounce de pasajes/celdas in situ", "Bounce des régions/cellules à leur place", "Esegui il bounce delle regioni/celle in posizione", "Renderiza as regiões/células in loco", "原位并轨片段/单元格", "在原處與區段/輸入格併軌"],
    "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
    "match": "exact",
-   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Bounce Regions/Cells in Place", "ko-KR": "strings:ko:ships_up_to_case:리전/셀 바운스 후 대치", "ja-JP": "strings:ja:ships_up_to_case:リージョン/セルを所定の場所にバウンス", "de-DE": "strings:de:ships_up_to_case:Regionen/Zellen an gleicher Stelle bouncen", "es-ES": "strings:es:ships_up_to_case:Bounce de pasajes/celdas in situ", "fr-FR": "strings:fr:ships_up_to_case:Bounce des régions/cellules à leur place", "it-IT": "strings:it:ships_up_to_case:Esegui il bounce delle regioni/celle in posizione", "pt-BR": "strings:pt:ships_up_to_case:Renderiza as regiões/células in loco", "zh-CN": "strings:zh_CN:ships_up_to_case:原位并轨片段/单元格", "zh-TW": "strings:zh_TW:ships_up_to_case:在原處與區段/輸入格併軌"}
   },
   "midiCommandCopy": {
    "canonical": "Copy",
    "variants": ["복사", "コピー", "Kopieren", "Copiar", "Copier", "Copia", "拷贝", "拷貝"],
    "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
    "match": "exact",
-   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Copy", "ko-KR": "strings:ko:ships_up_to_case:복사", "ja-JP": "strings:ja:ships_up_to_case:コピー", "de-DE": "strings:de:ships_up_to_case:Kopieren", "es-ES": "strings:es:ships_up_to_case:Copiar", "fr-FR": "strings:fr:ships_up_to_case:Copier", "it-IT": "strings:it:ships_up_to_case:Copia", "pt-BR": "strings:pt:ships_up_to_case:Copiar", "zh-CN": "strings:zh_CN:ships_up_to_case:拷贝", "zh-TW": "strings:zh_TW:ships_up_to_case:拷貝"}
   },
   "midiCommandCut": {
    "canonical": "Cut",
    "variants": ["오려두기", "カット", "Schneiden", "Cortar", "Couper", "Taglia", "剪切", "剪下"],
    "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
    "match": "exact",
-   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Cut", "ko-KR": "strings:ko:ships_up_to_case:오려두기", "ja-JP": "strings:ja:ships_up_to_case:カット", "de-DE": "strings:de:ships_up_to_case:Schneiden", "es-ES": "strings:es:ships_up_to_case:Cortar", "fr-FR": "strings:fr:ships_up_to_case:Couper", "it-IT": "strings:it:ships_up_to_case:Taglia", "pt-BR": "strings:pt:ships_up_to_case:Cortar", "zh-CN": "strings:zh_CN:ships_up_to_case:剪切", "zh-TW": "strings:zh_TW:ships_up_to_case:剪下"}
   },
   "midiCommandCycleMode": {
    "canonical": "Cycle Mode",
    "variants": ["사이클 모드", "サイクルモード", "Cycle-Modus", "Modo ciclo", "Mode Cycle", "Modalità ciclo", "Modo de Repetição", "循环模式", "循環模式"],
    "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
    "match": "exact",
-   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Cycle Mode", "ko-KR": "strings:ko:ships_up_to_case:사이클 모드", "ja-JP": "strings:ja:ships_up_to_case:サイクルモード", "de-DE": "strings:de:ships_up_to_case:Cycle-Modus", "es-ES": "strings:es:ships_up_to_case:Modo ciclo", "fr-FR": "strings:fr:ships_up_to_case:Mode Cycle", "it-IT": "strings:it:ships_up_to_case:Modalità ciclo", "pt-BR": "strings:pt:ships_up_to_case:Modo de Repetição", "zh-CN": "strings:zh_CN:ships_up_to_case:循环模式", "zh-TW": "strings:zh_TW:ships_up_to_case:循環模式"}
   },
   "midiCommandJoin": {
    "canonical": "Join Regions/Notes",
    "variants": ["리전/노트 결합", "リージョン/ノートを結合", "Regionen/Noten verbinden", "Unir pasajes/notas", "Joindre les régions/notes", "Unisci regioni/note", "Unir Regiões/Notas", "接合片段/音符", "結合區段/音符"],
    "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
    "match": "exact",
-   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Join Regions/Notes", "ko-KR": "strings:ko:ships_up_to_case:리전/노트 결합", "ja-JP": "strings:ja:ships_up_to_case:リージョン/ノートを結合", "de-DE": "strings:de:ships_up_to_case:Regionen/Noten verbinden", "es-ES": "strings:es:ships_up_to_case:Unir pasajes/notas", "fr-FR": "strings:fr:ships_up_to_case:Joindre les régions/notes", "it-IT": "strings:it:ships_up_to_case:Unisci regioni/note", "pt-BR": "strings:pt:ships_up_to_case:Unir Regiões/Notas", "zh-CN": "strings:zh_CN:ships_up_to_case:接合片段/音符", "zh-TW": "strings:zh_TW:ships_up_to_case:結合區段/音符"}
   },
   "midiCommandPaste": {
    "canonical": "Paste",
    "variants": ["붙여넣기", "ペースト", "Einsetzen", "Pegar", "Coller", "Incolla", "Colar", "粘贴", "貼上"],
    "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
    "match": "exact",
-   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Paste", "ko-KR": "strings:ko:ships_up_to_case:붙여넣기", "ja-JP": "strings:ja:ships_up_to_case:ペースト", "de-DE": "strings:de:ships_up_to_case:Einsetzen", "es-ES": "strings:es:ships_up_to_case:Pegar", "fr-FR": "strings:fr:ships_up_to_case:Coller", "it-IT": "strings:it:ships_up_to_case:Incolla", "pt-BR": "strings:pt:ships_up_to_case:Colar", "zh-CN": "strings:zh_CN:ships_up_to_case:粘贴", "zh-TW": "strings:zh_TW:ships_up_to_case:貼上"}
   },
   "midiCommandRedo": {
    "canonical": "Redo",
    "variants": ["실행 복귀", "やり直す", "Wiederholen", "Rehacer", "Rétablir", "Ripristina", "Refazer", "重做"],
    "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
    "match": "exact",
-   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "derived", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"},
-   "coverage_derived": {"de-DE": "niblabels:de:ships_up_to_case:Wiederholen"}
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Redo", "ko-KR": "strings:ko:ships_up_to_case:실행 복귀", "ja-JP": "strings:ja:ships_up_to_case:やり直す", "de-DE": "niblabels:de:ships_up_to_case:Wiederholen", "es-ES": "strings:es:ships_up_to_case:Rehacer", "fr-FR": "strings:fr:ships_up_to_case:Rétablir", "it-IT": "strings:it:ships_up_to_case:Ripristina", "pt-BR": "strings:pt:ships_up_to_case:Refazer", "zh-CN": "strings:zh_CN:ships_up_to_case:重做", "zh-TW": "strings:zh_TW:ships_up_to_case:重做"}
   },
   "midiCommandSelectAll": {
    "canonical": "Select All",
    "variants": ["전체 선택", "すべてを選択", "Alle auswählen", "Seleccionar todo", "Tout sélec.", "Seleziona tutto", "Selecionar Tudo", "全选", "全選"],
    "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
    "match": "exact",
-   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Select All", "ko-KR": "strings:ko:ships_up_to_case:전체 선택", "ja-JP": "strings:ja:ships_up_to_case:すべてを選択", "de-DE": "strings:de:ships_up_to_case:Alle auswählen", "es-ES": "strings:es:ships_up_to_case:Seleccionar todo", "fr-FR": "strings:fr:ships_up_to_case:Tout sélec.", "it-IT": "strings:it:ships_up_to_case:Seleziona tutto", "pt-BR": "strings:pt:ships_up_to_case:Selecionar Tudo", "zh-CN": "strings:zh_CN:ships_up_to_case:全选", "zh-TW": "strings:zh_TW:ships_up_to_case:全選"}
   },
   "midiCommandSplit": {
    "canonical": "Split Regions/Events at Playhead Position",
    "variants": ["재생헤드 위치에 있는 리전/이벤트 분할", "リージョン/イベントを再生ヘッド位置で分割", "Regionen/Events an Abspielposition teilen", "Dividir pasajes/eventos en la posición del cursor de reproducción", "Scinder les régions/évènements à la tête de lecture", "Suddividi regioni/eventi nella posizione della testina di riproduzione", "Dividir Regiões/Eventos na Posição do Cursor de Reprodução", "在播放头位置拆分片段/事件", "在播放磁頭位置分割區段/事件"],
    "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
    "match": "exact",
-   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Split Regions/Events at Playhead Position", "ko-KR": "strings:ko:ships_up_to_case:재생헤드 위치에 있는 리전/이벤트 분할", "ja-JP": "strings:ja:ships_up_to_case:リージョン/イベントを再生ヘッド位置で分割", "de-DE": "strings:de:ships_up_to_case:Regionen/Events an Abspielposition teilen", "es-ES": "strings:es:ships_up_to_case:Dividir pasajes/eventos en la posición del cursor de reproducción", "fr-FR": "strings:fr:ships_up_to_case:Scinder les régions/évènements à la tête de lecture", "it-IT": "strings:it:ships_up_to_case:Suddividi regioni/eventi nella posizione della testina di riproduzione", "pt-BR": "strings:pt:ships_up_to_case:Dividir Regiões/Eventos na Posição do Cursor de Reprodução", "zh-CN": "strings:zh_CN:ships_up_to_case:在播放头位置拆分片段/事件", "zh-TW": "strings:zh_TW:ships_up_to_case:在播放磁頭位置分割區段/事件"}
   },
   "midiCommandToggleFormat": {
    "canonical": "Toggle %@",
    "variants": ["토글 %@", "%@を切り替え", "%@ ein/aus", "Activar/desactivar %@", "Activer/Désactiver %@", "Attiva/disattiva %@", "Alternar %@", "开关%@", "切換 %@"],
    "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
    "match": "exact",
-   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Toggle %@", "ko-KR": "strings:ko:ships_up_to_case:토글 %@", "ja-JP": "strings:ja:ships_up_to_case:%@を切り替え", "de-DE": "strings:de:ships_up_to_case:%@ ein/aus", "es-ES": "strings:es:ships_up_to_case:Activar/desactivar %@", "fr-FR": "strings:fr:ships_up_to_case:Activer/Désactiver %@", "it-IT": "strings:it:ships_up_to_case:Attiva/disattiva %@", "pt-BR": "strings:pt:ships_up_to_case:Alternar %@", "zh-CN": "strings:zh_CN:ships_up_to_case:开关%@", "zh-TW": "strings:zh_TW:ships_up_to_case:切換 %@"}
   },
   "midiCommandUndo": {
    "canonical": "Undo",
    "variants": ["실행 취소", "取り消す", "Widerrufen", "Deshacer", "Annuler", "Annulla", "Desfazer", "撤销", "還原"],
    "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
    "match": "exact",
-   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"},
-   "coverage_derived": {"fr-FR": "niblabels:fr:ships_up_to_case:Annuler", "it-IT": "niblabels:it:ships_up_to_case:Annulla"}
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Undo", "ko-KR": "strings:ko:ships_up_to_case:실행 취소", "ja-JP": "strings:ja:ships_up_to_case:取り消す", "de-DE": "strings:de:ships_up_to_case:Widerrufen", "es-ES": "strings:es:ships_up_to_case:Deshacer", "fr-FR": "niblabels:fr:ships_up_to_case:Annuler", "it-IT": "niblabels:it:ships_up_to_case:Annulla", "pt-BR": "strings:pt:ships_up_to_case:Desfazer", "zh-CN": "strings:zh_CN:ships_up_to_case:撤销", "zh-TW": "strings:zh_TW:ships_up_to_case:還原"}
   },
   "midiEffectSlotHelpKeyword": {
    "canonical": "midi effect slot",
