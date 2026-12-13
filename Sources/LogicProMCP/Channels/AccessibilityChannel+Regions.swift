@@ -140,6 +140,86 @@ extension AccessibilityChannel {
         AXLocalePolicy.trackContentGeneric.containsNormalized(description)
     }
 
+    /// A complete child walk can still omit offscreen items. Only the focused Tracks
+    /// workspace, paired with the observed header rail, can attest to both ends of
+    /// both axes. Never borrow scrollbars from an editor or the Mixer.
+    private static func wholeArrangePage(
+        window: AXUIElement, content: AXUIElement, headers: [AXUIElement],
+        regions: [(item: AXUIElement, info: RegionInfo)], runtime: AXLogicProElements.Runtime
+    ) -> CGRect? {
+        let ax = runtime.ax
+        func parent(_ element: AXUIElement) -> AXUIElement? {
+            AXHelpers.getAttribute(element, kAXParentAttribute as String, runtime: ax)
+        }
+        func bounds(_ element: AXUIElement) -> CGRect? {
+            guard let rect = frame(of: element, runtime: ax), !rect.isEmpty,
+                  rect.minX.isFinite, rect.maxX.isFinite, rect.minY.isFinite, rect.maxY.isFinite else { return nil }
+            return rect
+        }
+        guard let first = headers.first, let rail = parent(first), let headerArea = parent(rail),
+              let split = parent(headerArea), let workspace = parent(content),
+              let owner = parent(workspace), CFEqual(owner, split), !CFEqual(headerArea, workspace),
+              AXHelpers.getRole(workspace, runtime: ax) == kAXScrollAreaRole as String,
+              AXLocalePolicy.trackContentExplicit.matches(AXHelpers.getDescription(content, runtime: ax)),
+              case .success(let siblings) = AXHelpers.childrenResult(split, runtime: ax),
+              siblings.filter({ CFEqual($0, workspace) }).count == 1,
+              case .success(let children) = AXHelpers.childrenResult(workspace, runtime: ax),
+              children.filter({ CFEqual($0, content) }).count == 1,
+              let windowFrame = bounds(window), let headerFrame = bounds(headerArea),
+              let viewport = bounds(workspace), windowFrame.contains(viewport),
+              let contents = bounds(content), viewport.contains(contents) else { return nil }
+
+        var axes = Set<String>()
+        for child in children where !CFEqual(child, content) {
+            guard let role = AXHelpers.getRole(child, runtime: ax) else { return nil }
+            if role == kAXGroupRole as String {
+                // The corner between the two scrollbars is an empty anonymous group.
+                // A second content area or an unreadable subtree cannot be ignored.
+                guard let filler = bounds(child), filler.minX >= contents.maxX else { return nil }
+                switch AXHelpers.childrenResult(child, runtime: ax) {
+                case .success(let items) where items.isEmpty: continue
+                case .failure(let error) where error.isDefinitiveAbsence: continue
+                default: return nil
+                }
+            }
+            guard role == kAXScrollBarRole as String else { return nil }
+            guard let area = parent(child), CFEqual(area, workspace),
+                  let host: AXUIElement = AXHelpers.getAttribute(child, kAXWindowAttribute as String, runtime: ax),
+                  CFEqual(host, window),
+                  let axis: String = AXHelpers.getAttribute(child, kAXOrientationAttribute as String, runtime: ax),
+                  axes.insert(axis).inserted,
+                  let enabled: NSNumber = AXHelpers.getAttribute(child, kAXEnabledAttribute as String, runtime: ax),
+                  enabled.doubleValue == 0,
+                  let value: NSNumber = AXHelpers.getAttribute(child, kAXValueAttribute as String, runtime: ax),
+                  value.doubleValue == 0 || value.doubleValue == 1 else { return nil }
+        }
+        guard axes == [kAXHorizontalOrientationValue as String, kAXVerticalOrientationValue as String] else { return nil }
+        var rows: [CGRect] = []
+        for header in headers {
+            guard let row = bounds(header), headerFrame.contains(row), windowFrame.contains(row),
+                  rows.last.map({ $0.maxY <= row.minY }) ?? true else { return nil }
+            rows.append(row)
+        }
+        for region in regions {
+            guard let rect = bounds(region.item), contents.contains(rect),
+                  rows.indices.contains(region.info.trackIndex),
+                  (rows[region.info.trackIndex].minY..<rows[region.info.trackIndex].maxY).contains(rect.midY)
+            else { return nil }
+        }
+        guard AXLogicProElements.hiddenTrackViewRead(headers: headers, in: window, runtime: runtime)?.shown == true,
+              let app = AXLogicProElements.appRoot(runtime: runtime),
+              let focus: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String, runtime: ax)
+        else { return nil }
+        if CFEqual(focus, content) || regions.contains(where: { CFEqual($0.item, focus) }) { return contents }
+        // Without a selection Logic focuses the innermost Tracks group. Its
+        // outer namesake can contain other panes and cannot authorize a repeat.
+        // hiddenTrackViewRead already verified the split's ancestry to this window.
+        guard let legendSplit = parent(split), let tracks = parent(legendSplit),
+              AXHelpers.getRole(tracks, runtime: ax) == kAXGroupRole as String,
+              CFEqual(tracks, focus) else { return nil }
+        return contents
+    }
+
     private static func frame(
         of element: AXUIElement,
         runtime: AXHelpers.Runtime
@@ -206,6 +286,7 @@ extension AccessibilityChannel {
     static func enumerateRegionItems(
         runtime: AXLogicProElements.Runtime = .production,
         requiringCompleteTraversal: Bool = false,
+        requiringWholePage: Bool = false,
         in boundWindow: AXUIElement? = nil
     ) -> Result<RegionEnumerationResult, RegionEnumerationError> {
         guard let window = boundWindow ?? AXLogicProElements.mainWindow(runtime: runtime) else {
@@ -242,14 +323,15 @@ extension AccessibilityChannel {
         }
 
         return enumerateRegionItems(
-            in: window, content: content, requiringCompleteTraversal: requiringCompleteTraversal, runtime: runtime
+            in: window, content: content, requiringCompleteTraversal: requiringCompleteTraversal,
+            requiringWholePage: requiringWholePage, runtime: runtime
         )
     }
 
     /// An owner-bound observation must enumerate the exact workspace its uniqueness check retained.
     static func enumerateRegionItems(
         in window: AXUIElement, content: AXUIElement, requiringCompleteTraversal: Bool,
-        runtime: AXLogicProElements.Runtime
+        requiringWholePage: Bool = false, runtime: AXLogicProElements.Runtime
     ) -> Result<RegionEnumerationResult, RegionEnumerationError> {
         // #1728 review: a population claim reads the rail with the status-preserving reader bound
         // to this window. The best-effort reader drops a row whose role read failed (a collapsed
@@ -348,6 +430,17 @@ extension AccessibilityChannel {
                 )
             ))
         }
+        let visibleFrame: CGRect?
+        if requiringWholePage {
+            guard requiringCompleteTraversal, nonRegionCount == 0,
+                  let page = wholeArrangePage(window: window, content: content, headers: headers,
+                                              regions: regions, runtime: runtime) else {
+                return .failure(RegionEnumerationError("Cannot verify a complete, focused Tracks page"))
+            }
+            visibleFrame = page
+        } else {
+            visibleFrame = frame(of: window, runtime: runtime.ax)
+        }
         return .success(RegionEnumerationResult(
             regions: regions,
             layoutItemCount: items.count,
@@ -360,7 +453,7 @@ extension AccessibilityChannel {
             trackHeadersWithStackVisibilityGaps: stackVisibilityGaps,
             layoutItemsWithUnreadableHelp: layoutItemsWithUnreadableHelp,
             layoutTraversalIncomplete: layoutTraversalIncomplete,
-            visibleFrame: frame(of: window, runtime: runtime.ax)
+            visibleFrame: visibleFrame
         ))
     }
 

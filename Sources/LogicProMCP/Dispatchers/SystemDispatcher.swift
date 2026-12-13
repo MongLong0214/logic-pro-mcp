@@ -2601,7 +2601,7 @@ struct SystemDispatcher: OperationTraceDispatching {
                   quantize          -> { value: String } ("1/4", "1/8", "1/16")
                   bounce_in_place   -> {} — Bounce selection to audio
                   normalize         -> {} — Normalize audio
-                  duplicate         -> {} — Duplicate selection
+                  duplicate         -> { scope?: "selection" | "all_regions" } — Defaults to selection
                   toggle_step_input -> {} — Toggle Step Input Keyboard
                 """
 
