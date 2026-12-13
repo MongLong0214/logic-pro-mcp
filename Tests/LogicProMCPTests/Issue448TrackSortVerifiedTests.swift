@@ -55,6 +55,7 @@ private final class TrackSortActionProbe: @unchecked Sendable {
     var walks = 0
     var previousVisible: [Int] = []
     var overlapMutated = false
+    var axCalls = 0
     private var enabledReadCallbacks = 0
     private var helpReads = 0
     var viewEvents: [String] = []
@@ -285,6 +286,7 @@ private struct TrackSortAXFixture: @unchecked Sendable {
         let ax = builder.makeAXRuntime(
             appElement: app,
             attributeValueHandler: { element, attribute in
+                probe.axCalls += 1
                 if attribute == kAXHelpAttribute as String { probe.recordHelpRead() }
                 if let drift, probe.menuRead, !probe.driftInjected, CFEqual(element, headers.last!),
                    attribute == kAXTitleAttribute as String {
@@ -313,6 +315,7 @@ private struct TrackSortAXFixture: @unchecked Sendable {
                 return nil
             },
             attributeValueResultHandler: { element, attribute in
+                probe.axCalls += 1
                 if attribute == kAXHelpAttribute as String { probe.recordHelpRead() }
                 if CFEqual(element, arrange), attribute == kAXDocumentAttribute as String {
                     let armed = probe.lastShapeRead
@@ -415,6 +418,7 @@ private struct TrackSortAXFixture: @unchecked Sendable {
                 return nil
             },
             childrenResultHandler: { element in
+                probe.axCalls += 1
                 if CFEqual(element, headers.last!) { probe.lastShapeRead = true }
                 guard builder.elementID(element) == builder.elementID(rail),
                       probe.pressCount > 0 else {
@@ -426,6 +430,7 @@ private struct TrackSortAXFixture: @unchecked Sendable {
                 return nil
             },
             setAttributeHandler: { element, attribute, value in
+                probe.axCalls += 1
                 guard CFEqual(element, vertical), attribute == kAXValueAttribute as String else {
                     builder.setAttribute(element, attribute, value)
                     return true
@@ -505,6 +510,11 @@ private struct TrackSortAXFixture: @unchecked Sendable {
                     return false
                 }
                 probe.recordPress()
+                if pageSize != nil {
+                    // Measured live: Logic leaves the rail scrolled after the sort.
+                    probe.scrollValue = 0.9465940054495913
+                    builder.setAttribute(vertical, kAXValueAttribute as String, NSNumber(value: probe.scrollValue))
+                }
                 if expandedStack == .afterPress { builder.setChildren(headers[0], [disclosure]) }
                 probe.actionOrder.append(CFEqual(element, sortByCreation) ? "sort_inverse" : "sort_forward")
                 if let namesAfterPress {
@@ -1427,6 +1437,33 @@ struct Issue448TrackSortVerifiedTests {
         #expect((body["after_tracks"] as? [Any])?.count == session.count)
     }
 
+    @Test(arguments: [0, 0.3, 0.5, 1], [false, true])
+    func sortRestoresTheUsersScrollAfterLogicMovesIt(start: Double, virtualized: Bool) throws {
+        let names = (0..<40).map { "Track \($0)" }
+        let f = TrackSortAXFixture(orderAfterPress: [1, 0] + Array(2..<40), names: names,
+            pageSize: 13, virtualized: virtualized, initialScroll: start)
+        let result = AccessibilityChannel.defaultSortTracks(
+            params: ["criterion": "track_name", "expected_order_json": f.expectedOrderJSON], runtime: f.runtime)
+        let body = try #require(sharedJSONObject(result.message))
+        #expect(body["state"] as? String == "A")
+        #expect(f.actionProbe.pressCount == 1)
+        #expect(f.actionProbe.scrollValue == start)
+    }
+
+    /// Fixture AX calls for one State A sort (reads, children reads and writes).
+    @Test(arguments: [40, 100])
+    func unvirtualizedSortCostStaysBounded(count: Int) throws {
+        let names = (0..<count).map { "Track \($0)" }
+        let f = TrackSortAXFixture(orderAfterPress: [1, 0] + Array(2..<count), names: names, pageSize: 13)
+        let result = AccessibilityChannel.defaultSortTracks(
+            params: ["criterion": "track_name", "expected_order_json": f.expectedOrderJSON], runtime: f.runtime)
+        let body = try #require(sharedJSONObject(result.message))
+        #expect(body["state"] as? String == "A")
+        print("TRACK_SORT_AX_CALLS tracks=\(count) calls=\(f.actionProbe.axCalls) scroll_writes=\(f.actionProbe.scrollWrites)")
+        // Two scroll ends per census read, independent of the row count.
+        #expect(f.actionProbe.scrollWrites <= 16)
+    }
+
     @Test(arguments: longSessions)
     func longSessionRefusesRowsItCannotProve(session: (count: Int, page: Int, virtualized: Bool, scroll: Double)) throws {
         for drift in [TrackSortAXFixture.Drift.renameWhileScrolling, .scrollable] {
@@ -1443,11 +1480,12 @@ struct Issue448TrackSortVerifiedTests {
         }
     }
 
-    /// Pre-press: walk 2 is the renewal at the press. Post-press: walks 3 and 4
-    /// settle the order and walk 5 confirms it. A start offset of 0.5 keeps the
-    /// restoring write from counting as a walk.
-    @Test(arguments: [OverlapCase.Phase.prePress, .postPress], [false, true])
-    func scrollWalkPagesMustAgreeInTheirOverlap(phase: OverlapCase.Phase, virtualized: Bool) throws {
+    /// Only a virtualized rail is walked page by page. Each census read first
+    /// tries both scroll ends (one write of 0), then walks (a second write of 0):
+    /// census 2 is the renewal at the press, census 5 the post-press confirmation.
+    @Test(arguments: [OverlapCase.Phase.prePress, .postPress])
+    func scrollWalkPagesMustAgreeInTheirOverlap(phase: OverlapCase.Phase) throws {
+        let virtualized = true
         // Eight-row pages over 24 rows: the walk's quarter steps overlap by four rows.
         let count = 24, page = 8
         for kind in [TrackSortAXFixture.OverlapMutation.Kind.rename, .insert, .reorder] {
@@ -1455,7 +1493,7 @@ struct Issue448TrackSortVerifiedTests {
                 let names = (0..<count).map { "Track \($0)" }
                 let f = TrackSortAXFixture(orderAfterPress: [1, 0] + Array(2..<count), names: names,
                     pageSize: page, virtualized: virtualized, initialScroll: 0.5,
-                    overlapMutation: .init(kind: kind, walk: phase == .prePress ? 2 : 5, fromRow: fromRow))
+                    overlapMutation: .init(kind: kind, walk: phase == .prePress ? 4 : 10, fromRow: fromRow))
                 let result = AccessibilityChannel.defaultSortTracks(
                     params: ["criterion": "track_name", "expected_order_json": f.expectedOrderJSON], runtime: f.runtime)
                 let body = try #require(sharedJSONObject(result.message))
