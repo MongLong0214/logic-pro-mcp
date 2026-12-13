@@ -181,8 +181,9 @@ struct PluginsDispatcher: OperationTraceDispatching {
                         "project_expected_path": projectPath,
                         "expected_track_name": binding.descriptor.trackName,
                     ]
+                    let displayName = AccessibilityChannel.passiveManifestDisplayName(for: plugin)
                     for key in ["plugin", "plugin_id", "plugin_name"] {
-                        if let requested = nonEmptyString(params, key),
+                        if let requested = nonEmptyString(params, key), requested != displayName,
                            (VerifiedPluginCatalog.canonicalPluginID(from: requested) ?? requested)
                             != (VerifiedPluginCatalog.canonicalPluginID(from: plugin) ?? plugin) {
                             return TargetRefResolver.staleTargetReferenceResult(

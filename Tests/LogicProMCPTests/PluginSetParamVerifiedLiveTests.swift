@@ -8108,14 +8108,21 @@ func testIssue306PassiveManifestRequiresBoundControls(_ scenario: String) async 
     }
 }
 
-@Test(arguments: ["closed", "duplicate", "editor", "controls"])
+@Test(arguments: ["closed", "duplicate", "editor", "controls", "truncated", "truncatedRefOnly",
+                  "duplicatePrefix", "prefixAndFull", "competingPrefix", "latePeer", "wrongHeader"])
 func testIssue306PublicManifestBindsUncataloguedThirdPartyDisplayIdentity(_ entry: String) async throws {
     try await FeatureFlags.withAdr002TargetRefForTests(true) {
+        let vendor = !["closed", "duplicate", "editor", "controls"].contains(entry)
+        let slot = vendor ? "Supercharge" : "Raum"
+        let fullName = vendor ? "Supercharger" : "Raum"
+        let peer = ["duplicate": "Raum", "duplicatePrefix": slot,
+                    "prefixAndFull": fullName, "competingPrefix": "Supercharge XL"][entry]
         let fixture = LiveFixture(
-            pluginSlotName: "Raum",
-            pluginWindowPresent: entry == "editor" || entry == "controls",
+            pluginSlotName: slot,
+            pluginWindowPresent: vendor || entry == "editor" || entry == "controls",
             openWindowOnSlotPress: true,
-            pluginSlotNamesByTrack: entry == "duplicate" ? [0: [0: "Raum", 6: "Raum"]] : [:],
+            pluginSlotNamesByTrack: peer.map { [0: [0: $0, 6: slot]] } ?? [:],
+            pluginWindowStaticTextValues: ["보기:", entry == "wrongHeader" ? slot : fullName, trackName],
             controlsViewRowLabel: "Mix:",
             controlsCheckboxBefore: true,
             controlsViewInitiallySelected: entry != "editor",
@@ -8126,10 +8133,17 @@ func testIssue306PublicManifestBindsUncataloguedThirdPartyDisplayIdentity(_ entr
             kAXDocumentAttribute as String,
             URL(fileURLWithPath: expectedPath).absoluteString
         )
+        let builder = fixture.builder
+        let runtime = parameterReadRuntime(fixture, attributeRead: { element, attribute in
+            if entry == "latePeer", CFEqual(element, builder.element(100_903)), attribute == kAXRowsAttribute as String {
+                builder.setAttribute(builder.element(1300), kAXDescriptionAttribute as String, fullName)
+            }
+            return nil
+        })
         let router = ChannelRouter()
         let reader = AccessibilityChannel(runtime: .axBacked(
             isTrusted: { true }, isLogicProRunning: { true }, hasVisibleWindow: { true },
-            logicRuntime: parameterReadRuntime(fixture), canPostEvents: { false }
+            logicRuntime: runtime, canPostEvents: { false }
         ))
         await router.register(reader)
         let cache = StateCache()
@@ -8147,20 +8161,22 @@ func testIssue306PublicManifestBindsUncataloguedThirdPartyDisplayIdentity(_ entr
         let fingerprint = TargetRefResolver.pluginInsertFingerprint(
             descriptor: descriptor,
             insert: 6,
-            pluginIdentity: "Raum"
+            pluginIdentity: slot
         )
         let reference = await registry.bind(
             kind: .pluginInsert,
             descriptor: descriptor,
             fingerprint: fingerprint
         )
+        var params: [String: Value] = [
+            "target_ref": .string(reference.rawValue),
+            "expected_build_fingerprint": .string("vendor-build-unverified"),
+        ]
+        if entry != "truncatedRefOnly" { params["plugin"] = .string(fullName) }
         let result = await PluginsDispatcher.handle(
             verifiedGate: VerifiedOpGate(),
             command: "get_host_parameter_manifest",
-            params: [
-                "target_ref": .string(reference.rawValue),
-                "expected_build_fingerprint": .string("raum-build-unverified"),
-            ],
+            params: params,
             router: router,
             cache: cache,
             targetRegistry: registry
@@ -8172,18 +8188,24 @@ func testIssue306PublicManifestBindsUncataloguedThirdPartyDisplayIdentity(_ entr
         #expect(fixture.pluginCloseControlPressCount.value == 0)
         #expect(fixture.controlsViewMenuPressCount.value == 0)
         #expect(fixture.editorViewMenuPressCount.value == 0)
-        #expect(!(try #require(object["opener_action_attempted"] as? Bool)))
+        if entry != "wrongHeader" {
+            #expect(!(try #require(object["opener_action_attempted"] as? Bool)))
+        }
         #expect(!(try #require(object["write_attempted"] as? Bool)))
-        if entry != "controls" {
+        if !["controls", "truncated", "truncatedRefOnly"].contains(entry) {
             #expect(object["state"] as? String == "C")
-            let expected = entry == "editor" ? "plugin_view_not_confirmed" : "window_identity_unresolved"
+            let expected = switch entry {
+            case "editor": "plugin_view_not_confirmed"
+            case "wrongHeader": "plugin_window_plugin_mismatch"
+            default: "window_identity_unresolved"
+            }
             #expect(object["error"] as? String == expected)
             #expect(object["row_observations"] == nil)
             #expect(object["parameters"] == nil)
             return
         }
         #expect(object["state"] as? String == "A", "Third-party reader: \(object)")
-        #expect(object["plugin_name"] as? String == "Raum")
+        #expect(object["plugin_name"] as? String == fullName)
         #expect(try #require(object["plugin_view_restore_observed"] as? Bool))
         #expect(!(try #require(object["plugin_view_restore_attempted"] as? Bool)))
         #expect(object["editor_close_observed"] == nil)

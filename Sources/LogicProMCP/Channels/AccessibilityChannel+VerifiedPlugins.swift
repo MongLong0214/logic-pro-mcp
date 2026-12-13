@@ -3104,9 +3104,18 @@ extension AccessibilityChannel {
         ]
     }
 
+    // Only the measured vendor label can expand. Keep this out of the stock
+    // catalog and the insert reference, which must retain the literal slot text.
+    private static let vendorDisplayName = "Supercharger"
+    private static let vendorSlotPrefix = String(vendorDisplayName.prefix(11))
+
+    static func passiveManifestDisplayName(for slot: String) -> String {
+        slot == vendorSlotPrefix ? vendorDisplayName : slot
+    }
+
     /// A display name alone grants no authority to open, select, switch or close an editor.
     private static func passiveHostManifest(
-        target: AXPluginTrackBinding.Binding, insert: Int, pluginID: String,
+        target: AXPluginTrackBinding.Binding, insert: Int, slotName: String,
         slots: [AXLogicProElements.PluginInsertSlot], operation: String, identity: [String: Any],
         buildFingerprint: String, contextIsCurrent: () -> Bool, runtime: AXLogicProElements.Runtime
     ) -> ChannelResult {
@@ -3122,6 +3131,7 @@ extension AccessibilityChannel {
             return .error(HonestContract.encodeV2StateC(error: error, extras: extras))
         }
 
+        let pluginID = passiveManifestDisplayName(for: slotName)
         func editor() -> AXLogicProElements.PluginWindowMatch {
             AXLogicProElements.pluginWindowMatch(
                 forTrackName: target.trackName, matchingPluginID: pluginID,
@@ -3129,15 +3139,25 @@ extension AccessibilityChannel {
                 requiringMatchingSlider: false, runtime: runtime
             )
         }
-        func bound() -> Bool {
-            contextIsCurrent() && targetPluginIdentityIsStable(
-                target: target, insert: insert, pluginID: pluginID, originalSlots: slots,
-                matchingObservedPluginName: true, runtime: runtime
-            ) && AXHelpers.getDescription(slots[insert].element, runtime: runtime.ax)?
-                .utf8.elementsEqual(pluginID.utf8) == true
+        func unique(_ inventory: [AXLogicProElements.PluginInsertSlot]) -> Bool {
+            inventory.filter { slot in
+                guard let name = slot.name?.trimmingCharacters(in: .whitespacesAndNewlines) else { return false }
+                return pluginID == vendorDisplayName ? name.hasPrefix(vendorSlotPrefix) : name == slotName
+            }.count == 1
         }
-        guard slots.filter({ $0.name?.trimmingCharacters(in: .whitespacesAndNewlines) == pluginID }).count == 1,
-              bound() else {
+        func bound() -> Bool {
+            guard contextIsCurrent(),
+                  AXPluginTrackBinding.isStable(target, requiringEditorIdentity: true, runtime: runtime),
+                  let current = verifiedInsertSlots(in: target.strip, runtime: runtime.ax),
+                  current.indices.contains(insert), current[insert].index == slots[insert].index,
+                  current[insert].readStatus == .occupiedReadable,
+                  current.allSatisfy({ $0.isEmpty || $0.readStatus == .occupiedReadable }),
+                  CFEqual(current[insert].element, slots[insert].element),
+                  current[insert].name == slotName, unique(current) else { return false }
+            return AXHelpers.getDescription(slots[insert].element, runtime: runtime.ax)?
+                .utf8.elementsEqual(slotName.utf8) == true
+        }
+        guard unique(slots), bound() else {
             return refuse("the occupied insert does not uniquely identify the displayed plug-in")
         }
         let window: AXUIElement
@@ -3452,7 +3472,7 @@ extension AccessibilityChannel {
         if matchesTargetBoundObservedPluginName,
            case let .readManifest(buildFingerprint, contextIsCurrent) = access {
             return passiveHostManifest(
-                target: target, insert: insert, pluginID: pluginID, slots: slots, operation: operation,
+                target: target, insert: insert, slotName: pluginID, slots: slots, operation: operation,
                 identity: identity, buildFingerprint: buildFingerprint,
                 contextIsCurrent: contextIsCurrent, runtime: runtime
             )
