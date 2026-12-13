@@ -19,7 +19,7 @@ import Testing
 
     /// The three transport operations #1039 names reach Accessibility first; restricted, only
     /// CGEvent is left. Mutation this kills: keeping the chain from the restricted channel on
-    /// (`drop(while:)`), which would leave the MCU rung after CGEvent in toggle_cycle's chain.
+    /// (`drop(while:)`), which would leave later rungs in the restricted chain.
     @Test(arguments: ["transport.record", "transport.toggle_cycle", "transport.toggle_metronome"])
     func aTransportChainKeepsCGEventAlone(_ operation: String) throws {
         let chain = try #require(Router.routingTable[operation])
@@ -28,10 +28,9 @@ import Testing
         #expect(kept == [.cgEvent])
     }
 
-    /// #1516: the metronome's MCU Click rung comes before CGEvent, so a fallback past
-    /// Accessibility does not bring Logic to the front.
-    @Test func metronomeTriesMCUBeforeCGEvent() throws {
-        let chain = try #require(Router.routingTable["transport.toggle_metronome"])
+    @Test(arguments: ["transport.toggle_cycle", "transport.toggle_metronome"])
+    func backgroundButtonsPrecedeCGEvent(_ operation: String) throws {
+        let chain = try #require(Router.routingTable[operation])
         let mcu = try #require(chain.firstIndex(of: .mcu))
         let cg = try #require(chain.firstIndex(of: .cgEvent))
         #expect(mcu < cg)

@@ -305,7 +305,7 @@ private actor SequencedTransportReadbackChannel: Channel {
     func execute(operation: String, params: [String: String]) async -> ChannelResult {
         executedOps.append((operation, params))
         switch operation {
-        case "transport.toggle_metronome":
+        case "transport.toggle_metronome", "transport.toggle_cycle":
             return toggleResult
         case "transport.goto_position":
             return gotoPositionResult
@@ -5585,4 +5585,72 @@ private func windTransportJSON(isPlaying: Bool, isRecording: Bool, bar: Int, bea
     let json = try #require(try sharedParseJSON(dispatcherText(result)) as? [String: Any])
     #expect(json["state"] as? String == "B")
     #expect(await wind.isActive())
+}
+
+@Test func issue1516CycleUsesMCUBeforeKeyboardAndRequiresObservedTransition() async throws {
+    for (before, after, reason) in [
+        (false, true, nil), (true, false, nil),
+        (true, true, "readback_mismatch"),
+        (nil, true, "readback_unavailable"), (true, nil, "readback_unavailable"),
+    ] as [(Bool?, Bool?, String?)] {
+        let router = ChannelRouter()
+        let ax = SequencedTransportReadbackChannel(
+            toggleResult: .error(HonestContract.encodeStateC(
+                error: .elementNotFound, hint: "Cycle press unavailable"
+            )),
+            transportStates: [
+                TransportState(observedCycleEnabled: before, lastUpdated: Date()),
+                TransportState(observedCycleEnabled: after, lastUpdated: Date()),
+            ]
+        )
+        let mcu = StaticResultChannel(id: .mcu, results: [
+            "transport.toggle_cycle": .success(HonestContract.encodeStateB(
+                reason: .readbackUnavailable,
+                extras: ["mcu_press_sent": true, "mcu_release_sent": true]
+            ))
+        ])
+        let keyboard = MockChannel(id: .cgEvent)
+        await router.register(ax)
+        await router.register(mcu)
+        await router.register(keyboard)
+        let result = await TransportDispatcher.handle(
+            command: "toggle_cycle", params: [:], router: router, cache: StateCache()
+        )
+        #expect(await mcu.executedOps.count == 1)
+        #expect(await keyboard.executedOps.isEmpty)
+        let body = try #require(parseDispatcherObject(dispatcherText(result)))
+        let verified = try #require(body["verified"] as? Bool)
+        let isError = try #require(result.isError)
+        if reason == nil {
+            #expect(verified)
+            #expect(!isError)
+        } else {
+            #expect(!verified)
+            #expect(isError)
+        }
+        #expect(body["reason"] as? String == reason)
+        #expect(body["verification_source"] as? String == "transport_state")
+    }
+}
+
+@Test(arguments: [false, true])
+func issue1516CycleKeyboardFallbackOnlyBeforeMCUPress(pressSent: Bool) async {
+    let router = ChannelRouter()
+    let mcu = MockChannel(id: .mcu, failWith: HonestContract.encodeStateC(
+        error: pressSent ? .portUnavailable : .axWriteFailed,
+        hint: "MCU send refused",
+        extras: ["mcu_press_sent": pressSent, "mcu_release_sent": false,
+                 "write_attempted": pressSent, "fallback_unsafe": pressSent]
+    ))
+    let keyboard = MockChannel(id: .cgEvent)
+    await router.register(mcu)
+    await router.register(keyboard)
+    let result = await router.route(operation: "transport.toggle_cycle")
+    #expect(await mcu.executedOps.count == 1)
+    #expect(await keyboard.executedOps.count == (pressSent ? 0 : 1))
+    if pressSent {
+        #expect(!result.isSuccess)
+    } else {
+        #expect(result.isSuccess)
+    }
 }

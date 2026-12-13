@@ -115,22 +115,21 @@ struct TransportDispatcher: OperationTraceDispatching {
             if mcuPressSent(result) { await windState.started() }
             return await finalizeTrace(toolTextResult(result), traceID: traceID)
 
-        case "toggle_cycle":
-            let traceID = await startTraceIfEnabled(command: command)
-            let result = await withWriteBoundaryArmed(traceID) {
-                await router.route(operation: "transport.toggle_cycle")
-            }
-            return await finalizeTrace(toolTextResult(result), traceID: traceID)
-
-        case "toggle_metronome":
+        case "toggle_cycle", "toggle_metronome":
             let traceID = await startTraceIfEnabled(command: command)
             let beforeTransport = await liveTransportState(router: router, cache: cache)
             let result = await withWriteBoundaryArmed(traceID) {
-                await router.route(operation: "transport.toggle_metronome")
+                await router.route(operation: "transport.\(command)")
             }
-            let finalized = await finalizeToggleMetronomeResult(
+            // Only the MCU fallback needs new Cycle verification. Preserve the
+            // other channels' receipts, including any refused or partial write.
+            if command == "toggle_cycle", !mcuPressSent(result) {
+                return await finalizeTrace(toolTextResult(result), traceID: traceID)
+            }
+            let finalized = await finalizeToggleResult(
                 result,
                 beforeTransport: beforeTransport,
+                observed: { command == "toggle_cycle" ? $0.observedCycleEnabled : $0.isMetronomeEnabled },
                 router: router,
                 cache: cache
             )
@@ -1158,9 +1157,10 @@ struct TransportDispatcher: OperationTraceDispatching {
         return Int(parts[index])
     }
 
-    private static func finalizeToggleMetronomeResult(
+    private static func finalizeToggleResult(
         _ result: ChannelResult,
         beforeTransport: TransportState?,
+        observed: (TransportState) -> Bool?,
         router: ChannelRouter,
         cache: StateCache
     ) async -> CallTool.Result {
@@ -1171,9 +1171,9 @@ struct TransportDispatcher: OperationTraceDispatching {
             return toolTextResult(result)
         }
         guard let beforeTransport,
-              let previousEnabled = beforeTransport.isMetronomeEnabled,
+              let previousEnabled = observed(beforeTransport),
               let afterTransport = await liveTransportState(router: router, cache: cache),
-              let observedEnabled = afterTransport.isMetronomeEnabled else {
+              let observedEnabled = observed(afterTransport) else {
             return toolTextResult(
                 HonestContract.addExtras(
                     ["verification_source": "transport_state"],

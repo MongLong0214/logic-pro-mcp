@@ -56,7 +56,8 @@ extension ChannelRouter {
         // surface's Stop button: driven live in ko on 2026-12-08, the Stop key alone left an MCU
         // fast-forward running (15.4 then 16.2 bars 400 ms apart).
         "transport.stop_wind":               [.mcu],
-        "transport.toggle_cycle":     [.accessibility, .midiKeyCommands, .cgEvent, .mcu],
+        // Try the MCU Cycle button before taking keyboard focus (#1516).
+        "transport.toggle_cycle":     [.accessibility, .midiKeyCommands, .mcu, .cgEvent],
         // #1516: MCU Click toggled `Metronome Click` with TextEdit frontmost (ko, Logic 13, 2026-12-12);
         // CGEvent postToPid did not. MCU goes before CGEvent so the fallback does not take focus.
         "transport.toggle_metronome": [.accessibility, .midiKeyCommands, .mcu, .cgEvent],
