@@ -58,7 +58,7 @@ jobs:
           git cat-file -e "$BASE_SHA^{commit}"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           if [[ "${GITHUB_EVENT_NAME:-}" == pull_request && -n "${GITHUB_HEAD_REF:-}" &&
-                "$GITHUB_HEAD_REF" != batch/* && "$GITHUB_HEAD_REF" != main ]]; then
+                "$GITHUB_HEAD_REF" != batch/* && "$GITHUB_HEAD_REF" != release/* && "$GITHUB_HEAD_REF" != main ]]; then
             gate=source-smoke
             shards='[0]'
             native_required=false
