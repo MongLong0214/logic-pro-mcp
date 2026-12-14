@@ -250,7 +250,22 @@ For Channel EQ, the reader supports the catalogued native-editor sliders. For Co
 
 Gain also exposes `gain` (`raw_ax_value` with the verbatim dB display), mono-instance `phase_invert`, and stereo-instance `phase_invert_left`, `phase_invert_right`, `swap_lr`, and `mono` (Boolean reads). Sample Delay exposes mono-instance `delay` and stereo-instance `left_delay`/`right_delay` in `samples`. These keys describe the actual plug-in instance, which can differ from the track's channel format. A key whose measured row is absent does not fall back to another format. Sample counts require the existing Unit selector to read Samples consistently; ms mode remains unknown and the reader never changes units. These read-only entries do not authorize parameter writes. Scalar reads refuse blocking or unreadable modal state before acquiring an editor and discard values if a modal appears during collection.
 
-Tape Delay exposes `note` (the current Note popup string, verbatim), `feedback`, `low_cut`, `high_cut`, `flutter_rate`, `flutter_intensity`, `dry` and `wet`; Overdrive exposes `drive`, `tone` and `output`. The sliders return `raw_ax_value` with the display Logic shows (for example `61 %`, `520 Hz`, `6.00 dB`). They are read from the plug-in's Controls view, and the editor is closed afterwards. Tape Delay `Delay Time` is not exposed yet. ChromaVerb, Space Designer and Stereo Delay still answer `unknown_parameter`. These reads do not authorize writes.
+Tape Delay exposes `note` (the current Note popup string, verbatim), `feedback`, `low_cut`, `high_cut`, `flutter_rate`, `flutter_intensity`, `dry` and `wet`; Overdrive exposes `drive`, `tone` and `output`. The sliders return `raw_ax_value` with the display Logic shows (for example `61 %`, `520 Hz`, `6.00 dB`). They are read from the plug-in's Controls view, and the editor is closed afterwards. Tape Delay `Delay Time` is not exposed yet. ChromaVerb exposes `room_type` (the current popup string), `predelay`, `decay_time`, `size`, `density`, `distance`, `dry` and `wet`. For timing, use `observed_display` to retain the units shown in Logic.
+
+Space Designer exposes `predelay`, `length`, `dry_output` and `wet_output`. The `load_ir` key reads the current Load IR popup text. It never opens a file or changes the selection.
+
+Stereo Delay exposes these read-only keys on the occupied insert.
+
+| Control | Left | Right |
+| --- | --- | --- |
+| Delay time | `delay_time_left` | `delay_time_right` |
+| Note | `note_left` | `note_right` |
+| Feedback | `feedback_left` | `feedback_right` |
+| Low cut | `low_cut_left` | `low_cut_right` |
+| High cut | `high_cut_left` | `high_cut_right` |
+| Mix | `mix_left` | `mix_right` |
+
+Use `crossfeed_left_to_right` and `crossfeed_right_to_left` for the two directions. The `beat_sync` key returns the checkbox state in `observed_raw`. Read the delay time from `observed_display` because the raw slider value uses a different scale. These reads do not authorize writes.
 
 The observation scope is one parameter of the **current referenced physical insert**, not a historical AU-object identity, an atomic whole-plugin snapshot, or all-parameter completeness. Project, slot, editor and control identity are checked around collection. Observed raw-value drift during display collection refuses with `parameter_read_status: unstable`; matching bookends cannot detect every intervening change. This audio-read-only operation shares the existing verified-operation serializer because editor acquisition can open windows, change focus or temporarily switch views. It does not select a track or write an audio parameter. It restores its observed entry view while ownership remains valid, closes only an editor it created, and reports unavailable restoration instead of acting through lost ownership. A confirmed view restoration is not a general focus-restoration guarantee. Ordinary inventory remains ungated. New-reader live qualification and the remaining snapshot/batch/application scope are tracked in #955.
 
@@ -450,7 +465,9 @@ Consent-gated auto-setup for Logic's "Toggle Track Record Enable" key command â€
 
 #### `setup_midi_key_commands` (check-only slice)
 
-`{ "consent": "true", "mode": "check" }` inspects the first fixed MIDI Key Command catalog row. Consent is checked before strict parameter validation, tracing, app activation, or UI inspection. The exact string values are required. Check mode opens and searches Logic's Key Commands window but never presses Learn, sends a CC, writes configuration, or promotes routing readiness. A matching label is returned as source-unverified because the visible assignment does not identify its MIDI input port. Missing, conflicting, ambiguous, provisional, unreadable, and unknown-command observations remain distinct State B outcomes; UI-drive or cleanup failures remain State C with their actual stage and cleanup state. This slice provides no apply mode and claims no native binding success.
+`{ "consent": "true", "mode": "check" }` inspects the fixed MIDI Key Command catalog in one owned window. Consent is checked before strict parameter validation, tracing, app activation, or UI inspection. The exact string values are required. Check mode opens and searches Logic's Key Commands window but never presses Learn, sends a CC, writes configuration, or promotes routing readiness. A matching label is returned as source-unverified because the visible assignment does not identify its MIDI input port. Missing, conflicting, ambiguous, provisional, unreadable, and unknown-command observations remain distinct State B outcomes; UI-drive or cleanup failures remain State C with their actual stage and cleanup state. This slice provides no apply mode and claims no native binding success.
+
+The check covers Metronome, Cycle, Undo, Redo, Cut, Copy, Paste, Select All, Split at Playhead, Join and Bounce Regions/Cells in Place. Each operation uses its own localized query and expected CC. `checked_operations` lists the completed rows in catalog order. `inspections` maps each operation to its observation. The legacy `inspection` field still describes Metronome. `bound_operations` stays empty. A failed search or unconfirmed window close stops the check without publishing a partial catalog.
 
 Operation tracing is on by default (set `LOGIC_MCP_ADR005_OPERATION_TRACE=0` to disable), so every **successful** mutating result (State A/B) carries a `trace_id`; State C failures do not (nothing was traced to completion). `list_recent_traces` returns bounded summaries from the in-process trace store and accepts optional `limit`.
 `get_trace` returns one stored trace by required `trace_id`.
