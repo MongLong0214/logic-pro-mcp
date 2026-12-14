@@ -302,6 +302,24 @@ extension AccessibilityChannel {
         }
         extras["level_db"] = afterDisplay; extras["level_raw"] = afterRaw
         extras["changed"] = true; extras["verify_source"] = "ax_owned_send_numeric_editor"
+        // #1618, measured on Logic 13.0 (7801), ko: the knob click leaves keyboard focus on the source
+        // strip, and the next change that rebuilds the Mixer (a new track) destroys that element. Logic
+        // then reports a dead focus, and inspect_session could no longer start an association. Return
+        // focus to the element that held it before the first click, and report what was observed.
+        if observedOwnSourceFocus || observedSelectedChildFocus {
+            var restored = false
+            if AXHelpers.isAttributeSettable(before.focus, kAXFocusedAttribute as String, runtime: runtime.ax) == true,
+               AXHelpers.setAttribute(before.focus, kAXFocusedAttribute as String, kCFBooleanTrue, runtime: runtime.ax) {
+                for _ in 0..<5 {
+                    if let now: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String, runtime: runtime.ax),
+                       CFEqual(now, before.focus) { restored = true; break }
+                    mouse.sleepMicros(20_000)
+                }
+            }
+            extras["ui_effects"] = ["navigation_performed": true,
+                "attempted": ["send_numeric_editor"], "changed": ["keyboard_focus"],
+                "restoration": restored ? "restored" : "not_restored"]
+        }
         if observingEffect {
             guard let originalPair,
                   let observation = HeldSelectionAssociation(window: originalPair.strip.window, logic: runtime,
