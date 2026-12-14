@@ -27,7 +27,7 @@ A local [Model Context Protocol](https://modelcontextprotocol.io) server that le
 | macOS | 14 or later (`Package.swift`: `.macOS(.v14)`) |
 | Architecture | Release package is universal (`arm64` and `x86_64`, `LogicProMCP-macOS-universal.tar.gz`) |
 | Source build | Swift 6 toolchain (`swift-tools-version: 6.0`) |
-| Surface | All 10 tools, 19 resources, 12 templates; 140 registered operations |
+| Surface | All 10 tools, 19 resources, 12 templates; 147 registered operations |
 | Read resources | 19 static resources: health, transport, Tempo List, tracks, mixer, markers, project info/audit/cleanup plan, MIDI ports, MCU state, library inventory, stock plugins and instruments, Session Players, workflow skills |
 | Resource templates | 12 templates: operation catalog, per-track, region, mixer strip, plug-in and instrument lookup/search, Session Player, session plan, workflow lookup/search |
 
@@ -209,21 +209,21 @@ Ten tools, each taking `{command, params}`. The operation names come from `Opera
 | Tool | Operations | Area |
 |------|-----------:|------|
 | `logic_transport` | 15 | play, stop, record, pause, rewind, fast forward, continuous wind, cycle, metronome, count-in, autopunch, tempo, locate |
-| `logic_tracks` | 20 | create (audio, instrument, drummer, external MIDI), select, rename, delete, duplicate, mute, solo, arm, automation, instrument, `record_sequence`, library scan and path resolution |
-| `logic_mixer` | 16 | volume, pan, master volume, plug-in insert/parameter, verified output, input-bus and Send routing |
-| `logic_plugins` | 8 | verified inventory, host parameter manifest, verified parameter read/write, Channel EQ, parameter-change planning |
+| `logic_tracks` | 22 | create (audio, instrument, drummer, external MIDI), select, rename, delete, duplicate, mute, solo, arm, input monitoring, track stacks, sort, automation, instrument, `record_sequence`, library scan and path resolution |
+| `logic_mixer` | 17 | volume, pan, master volume, plug-in insert/remove/parameter, verified output, input-bus and Send routing |
+| `logic_plugins` | 9 | verified inventory, host parameter manifest, verified parameter read/write, insert bypass, Channel EQ, parameter-change planning |
 | `logic_midi` | 19 | notes, chords, CC, program change, pitch bend, aftertouch, SysEx, MMC, sequence playback, file import, track export, note reads, virtual ports |
-| `logic_edit` | 15 | undo, redo, cut, copy, paste, delete, select all, split, join, quantize, bounce in place, normalize, duplicate |
+| `logic_edit` | 16 | undo, redo, cut, copy, paste, delete, select all, split, join, quantize, bounce in place, normalize, duplicate, region rename |
 | `logic_navigate` | 9 | go to bar or marker, marker capture/create/rename/delete, zoom, view toggle |
 | `logic_project` | 19 | new, open, save, save as, close, launch, quit, regions, session inspection and repair, audit, cleanup, guarded export plan/run/resume |
 | `logic_audio` | 4 | read-only audio-file analysis, spectrum, EQ recommendation, spectrum comparison |
-| `logic_system` | 15 | health, permissions, cache refresh, traces, support bundle, help, Saga preflight/execute/status/cancel, key-command and control-surface setup |
+| `logic_system` | 17 | health, permissions, cache refresh, traces, support bundle, help, open-dialog read and answer, Saga preflight/execute/status/cancel, key-command and control-surface setup |
 
 Resources and templates are listed in [docs/API.md](docs/API.md) (all 10 tools, 19 resources, 12 templates, the Honest Contract and verified apply-back).
 
 ### What is live-qualified on Logic Pro 13.0
 
-The live gate credits an operation only if the real handler ran, an independent readback was compared, and (for a write) the restore was read back. On Logic Pro 13.0 (build 7801), 127 of the 144 operations are **not** qualified; nothing on that list is reported as qualified. The list, with the reason for each, is [docs/qualification/NOT_QUALIFIED_ON_LOGIC13.md](docs/qualification/NOT_QUALIFIED_ON_LOGIC13.md), generated from [docs/qualification/not-qualified-logic13.json](docs/qualification/not-qualified-logic13.json).
+The live gate credits an operation only if the real handler ran, an independent readback was compared, and (for a write) the restore was read back. On Logic Pro 13.0 (build 7801), 130 of the 147 operations are **not** qualified; nothing on that list is reported as qualified. The list, with the reason for each, is [docs/qualification/NOT_QUALIFIED_ON_LOGIC13.md](docs/qualification/NOT_QUALIFIED_ON_LOGIC13.md), generated from [docs/qualification/not-qualified-logic13.json](docs/qualification/not-qualified-logic13.json).
 
 The 17 operations not on the list are: transport play, stop, pause, tempo, cycle, metronome, count-in and `goto_position`; `navigate.goto_bar`; track rename, mute, solo and arm; mixer volume and pan; `midi.list_ports`; and `system.export_support_bundle`. Everything else is listed as not qualified, for reasons such as: the readback is fetched but never compared (read-only analysis and inspection), only a zero-write probe has run (project lifecycle, export, track creation, Saga execution, record), a recipe is refused because Logic 13 behaves differently (undo/redo, marker operations, track select, rewind/fast-forward), or setup needs an owner decision. `project.bounce` and `transport.set_cycle_range` are unsupported by contract. Evidence from earlier Logic versions does not carry over to 13.0.
 
@@ -243,7 +243,7 @@ Contract detail: [docs/API.md](docs/API.md) and [docs/COMMAND-PARAMETERS.md](doc
 
 The server tracks ten Logic UI languages: `en-US`, `ko-KR`, `ja-JP`, `de-DE`, `es-ES`, `fr-FR`, `it-IT`, `pt-BR`, `zh-CN`, `zh-TW`. UI-string matching lives in [docs/locale/ui-labels.json](docs/locale/ui-labels.json), the canon every locale-sensitive locator derives from. Each label records, per locale, whether it was `measured` from a live Logic window or `derived` from Apple's own string tables.
 
-Live measurement on Logic Pro 13.0 is in progress (PR #1590 adds the Logic version axis and `ko-KR`). Until it lands, the committed live evidence on 13.0 is bounded read-only `ko-KR` evidence, and the other locales currently rely on canon-derived labels: Apple's own string for that key, a strong signal but not a live observation. The roadmap ([docs/roadmap/README.md](docs/roadmap/README.md)) tracks per-feature locale campaigns.
+On Logic Pro 13.0, between 130 (`pt-BR`) and 178 (`ko-KR`) of the 284 labels are measured live in each locale; the rest are canon-derived labels: Apple's own string for that key, a strong signal but not a live observation. Track rename limits were measured in all ten locales (#1831). The roadmap ([docs/roadmap/README.md](docs/roadmap/README.md)) tracks per-feature locale campaigns.
 
 ## Troubleshooting
 
@@ -270,6 +270,8 @@ The package exposes the `LogicProMCP` target as the library product `LogicProMCP
 
 Compared with v3.20.3. The full per-change list, with every stated limit, is in [CHANGELOG.md](CHANGELOG.md).
 
+Verified on: Logic Pro 13.0 (build 7801), release qualification of the tagged build on one Mac. Not verified: Logic Pro 12.x (12.4 not run); Logic Pro in Apple Creator Studio.
+
 - Every tool now carries a title and behaviour annotations (read-only, destructive, idempotent) derived from the command registry (#1689).
 - `logic_tracks rename` accepts names through 511 UTF-8 bytes in all ten interface languages: 511 ASCII characters, or 170 three-byte Hangul or Han characters plus one ASCII character.
 - MIDI input contracts (#1692): `send_chord` takes 1–128 notes, `duration_ms` accepts 0, `send_pitch_bend` accepts `signed_value`, and every note-on a chord sent gets its note-off on failure or cancellation.
@@ -280,7 +282,7 @@ Compared with v3.20.3. The full per-change list, with every stated limit, is in 
 - `logic_tracks set_input_monitoring` sets one track's input monitoring and verifies it from the track header, reporting any other track Logic changed (#1693).
 - `remove_plugin` empties one occupied Audio FX slot and is the verified inverse of `insert_plugin`.
 - `set_bypass_verified` bypasses one exact insert on one exact strip, verified by readback (#1694).
-- `get_param_verified` reads Tape Delay, Overdrive, Space Designer, Stereo Delay and Compressor Mix parameters from occupied inserts (#1430, #299).
+- `get_param_verified` reads Tape Delay, Overdrive, ChromaVerb, Space Designer, Stereo Delay and Compressor Mix parameters from occupied inserts (#1430, #299).
 - `insert_plugin` resolves the channel configuration (Mono, Stereo, Mono->Stereo) through the locale label sets (#1708), closes editors on strips whose name is not unique (#1713), and Sample Delay inserts no longer roll back (#1417).
 - The Mixer reports each strip's pan mode: pan or balance, stereo pan, or binaural (#1571).
 - `logic_system dialog_state` and `dialog_respond` read and answer the exact open dialog.
