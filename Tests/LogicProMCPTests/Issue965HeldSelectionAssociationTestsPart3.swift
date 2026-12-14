@@ -890,7 +890,7 @@ extension Issue965HeldSelectionAssociationTests {
             poller: StatePoller(axChannel: f.channel(), cache: cache,
                 runtime: .init(hasVisibleWindow: { true }, projectFileReader: .unavailable, keyboardFocus: { .notTextEditing })),
             dialogPresent: { false }, supportBundleExporter: nil, sagaJournal: journal,
-            mutationGate: gate, liveTrackNames: { [:] })
+            mutationGate: gate, liveTrackNames: { [:] }, verifiedGate: VerifiedOpGate())
         var stepParams = params
         stepParams.removeValue(forKey: "target_ref")
         if creationSaga == "wrong_project" { stepParams["project_ref"] = .string("prj_foreign") }

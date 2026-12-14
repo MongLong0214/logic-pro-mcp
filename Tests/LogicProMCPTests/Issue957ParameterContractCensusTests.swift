@@ -86,7 +86,7 @@ struct Issue957ParameterContractCensusTests {
         case .logicTransport:
             result = await TransportDispatcher.handle(command: command, params: params, router: router, cache: cache, sleep: { _ in }, windState: TransportWindState())
         case .logicMixer:
-            result = await MixerDispatcher.handle(command: command, params: params, router: router, cache: cache)
+            result = await MixerDispatcher.handle(command: command, params: params, router: router, cache: cache, verifiedGate: VerifiedOpGate())
         case .logicNavigate:
             result = await NavigateDispatcher.handle(command: command, params: params, router: router, cache: cache)
         case .logicAudio:

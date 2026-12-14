@@ -19,6 +19,9 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
 
     let transport: any KeyCmdTransportProtocol
     let approvalStore: any ManualValidationStoring
+    private let history: MIDIKeyCommandBindingHistory?
+    private var recordedIdentity: MIDIKeyCommandBindingHistory.Identity?
+    private var recordedOperations: Set<String> = []
     private var verifiedOperations: Set<String> = []
     private var stopping = false
     private var verifiedExecutionsInFlight = 0
@@ -26,8 +29,10 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
 
     init(
         transport: any KeyCmdTransportProtocol,
-        approvalStore: any ManualValidationStoring = ManualValidationStore()
+        approvalStore: any ManualValidationStoring = ManualValidationStore(),
+        history: MIDIKeyCommandBindingHistory? = nil
     ) {
+        self.history = history
         self.transport = transport
         self.approvalStore = approvalStore
     }
@@ -120,6 +125,8 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
     func stop() async {
         stopping = true
         verifiedOperations.removeAll()
+        recordedIdentity = nil
+        recordedOperations.removeAll()
         if verifiedExecutionsInFlight > 0 {
             await withCheckedContinuation { continuation in
                 stopWaiters.append(continuation)
@@ -136,6 +143,18 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
             return
         }
         verifiedOperations.insert(operation)
+        // Losing diagnostic history must not turn a completed verification into a retry.
+        guard let history, let current = history.identity() else { return }
+        if recordedIdentity != current {
+            recordedOperations.removeAll()
+            recordedIdentity = current
+        }
+        recordedOperations.insert(operation)
+        do {
+            try history.save(recordedOperations, for: current)
+        } catch {
+            Log.warn("Could not save MIDI binding history", subsystem: "keycmd")
+        }
     }
 
     func isReady(operation: String) -> Bool {
@@ -759,8 +778,10 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
         // The port remains usable by raw-MIDI bypass operations. Mapped Logic
         // commands have no programmatic setup/readback and never become ready
         // from a stored assertion.
-        await unattendedSendOnlyHealth {
-            "Port: LogicProMCP-KeyCmd-Internal — \($0.detail). \(Self.manualValidationDetailSuffix)"
+        let count = history?.operations.count ?? 0
+        return await unattendedSendOnlyHealth {
+            "Port: \(MIDIKeyCommandBindingHistory.port) — \($0.detail). "
+                + "Recorded bindings: \(count) (history only). \(Self.manualValidationDetailSuffix)"
         }
     }
 
