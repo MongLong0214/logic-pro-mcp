@@ -1,0 +1,340 @@
+@preconcurrency import ApplicationServices
+import Foundation
+import MCP
+import Testing
+@testable import LogicProMCP
+
+// #1588 Chord Track. Shapes and strings are the ones measured on Logic 13.0 (7801), ko and en,
+// 2026-12-15: the lane is an AXLayoutArea "코드 트랙", a group's description is `코드 그룹 <name>` and its
+// help starts with the start bar, the Create Chord button only answers a real click, the editor's
+// root/bass buttons open an 18-item AXMenu on AXPress, the type/extension toggles only answer clicks,
+// and Escape closes the editor.
+
+private func decode(_ s: String) -> [String: Any] {
+    (try? JSONSerialization.jsonObject(with: Data(s.utf8))) as? [String: Any] ?? [:]
+}
+
+private let notes = AccessibilityChannel.chordNoteSpellings
+
+private final class ChordFake: @unchecked Sendable {
+    let b = FakeAXRuntimeBuilder()
+    let app, window, menuBar, chordItem, lane, create: AXUIElement
+    private let lock = NSLock()
+    private var nextID = 50_000
+    var clicks: [CGPoint] = []
+    var keys: [CGKeyCode] = []
+    var presses: [String] = []
+    var shown: Bool
+    var groups: [AXUIElement] = []
+    var popover: AXUIElement?
+    var menu: AXUIElement?
+    var toggles: [AXUIElement] = []
+    // Chord state of the group being edited.
+    var root = 0, quality = "major", exts: [String] = [], bass: Int?
+    var editing: AXUIElement?
+    var createWorks = true
+
+    init(shown: Bool = false, existingAt bars: [Int] = []) {
+        self.shown = shown
+        app = b.element(1); window = b.element(2); menuBar = b.element(3)
+        lane = b.element(4); create = b.element(5); chordItem = b.element(6)
+        b.setAttribute(app, kAXWindowsAttribute as String, [window] as CFArray)
+        b.setAttribute(app, kAXMenuBarAttribute as String, menuBar)
+        b.setAttribute(window, kAXRoleAttribute as String, kAXWindowRole as String)
+        b.setAttribute(window, kAXTitleAttribute as String, "fx - 트랙")
+        let trackMenu = b.element(10), trackSub = b.element(11), global = b.element(12), globalSub = b.element(13)
+        b.setAttribute(trackMenu, kAXTitleAttribute as String, "트랙")
+        b.setAttribute(global, kAXTitleAttribute as String, "글로벌 트랙")
+        b.setAttribute(chordItem, kAXTitleAttribute as String, "코드 트랙")
+        b.setAttribute(chordItem, kAXRoleAttribute as String, kAXMenuItemRole as String)
+        b.setChildren(menuBar, [trackMenu]); b.setChildren(trackMenu, [trackSub]); b.setChildren(trackSub, [global])
+        b.setChildren(global, [globalSub]); b.setChildren(globalSub, [chordItem])
+        b.setAttribute(lane, kAXRoleAttribute as String, kAXLayoutAreaRole as String)
+        b.setAttribute(lane, kAXDescriptionAttribute as String, "코드 트랙")
+        b.setAttribute(create, kAXRoleAttribute as String, kAXButtonRole as String)
+        b.setAttribute(create, kAXDescriptionAttribute as String, "코드 생성")
+        b.setAttribute(create, kAXPositionAttribute as String, axPoint(540, 200))
+        b.setAttribute(create, kAXSizeAttribute as String, axSize(20, 20))
+        for bar in bars { groups.append(group(bar: bar, name: "c major")) }
+        relayout()
+    }
+
+    func id() -> Int { lock.withLock { nextID += 1; return nextID } }
+
+    func group(bar: Int, name: String) -> AXUIElement {
+        let g = b.element(id())
+        b.setAttribute(g, kAXRoleAttribute as String, kAXLayoutItemRole as String)
+        b.setAttribute(g, kAXDescriptionAttribute as String, "코드 그룹 \(name)")
+        b.setAttribute(g, kAXHelpAttribute as String, "코드 그룹은 \(bar) 마디 에서 시작하여 \(bar + 1) 마디 , \(name) \(bar) 마디 에서 끝납니다. ")
+        b.setAttribute(g, kAXPositionAttribute as String, axPoint(CGFloat(bar) * 100, 200))
+        b.setAttribute(g, kAXSizeAttribute as String, axSize(40, 24))
+        return g
+    }
+
+    var name: String {
+        var n = AccessibilityChannel.chordReadbackNote(root) + " " + quality
+        for e in exts { n += " " + e }
+        if let bass { n += "/" + AccessibilityChannel.chordReadbackNote(bass) }
+        return n
+    }
+
+    func relayout() {
+        b.setAttribute(chordItem, "AXMenuItemMarkChar", shown ? "✓" : "")
+        b.setChildren(lane, groups)
+        var kids: [AXUIElement] = shown ? [create, lane] : []
+        if let popover { kids.append(popover) }
+        if let menu { kids.append(menu) }
+        b.setChildren(window, kids)
+        if let editing {
+            b.setAttribute(editing, kAXDescriptionAttribute as String, "코드 그룹 \(name)")
+        }
+    }
+
+    func openEditor(for g: AXUIElement) {
+        editing = g
+        let pop = b.element(id()), content = b.element(id())
+        b.setAttribute(pop, kAXRoleAttribute as String, "AXPopover")
+        let rootBtn = b.element(id()), bassBtn = b.element(id()), types = b.element(id()), extGrid = b.element(id())
+        for (el, d) in [(rootBtn, "근음, \(notes[root])"), (bassBtn, "베이스 음, 없음")] {
+            b.setAttribute(el, kAXRoleAttribute as String, kAXButtonRole as String)
+            b.setAttribute(el, kAXDescriptionAttribute as String, d)
+        }
+        b.setAttribute(types, kAXDescriptionAttribute as String, "코드 유형")
+        b.setAttribute(extGrid, kAXDescriptionAttribute as String, "확장")
+        func mk(_ label: String, _ x: CGFloat, _ y: CGFloat) -> AXUIElement {
+            let t = b.element(id())
+            b.setAttribute(t, kAXRoleAttribute as String, kAXCheckBoxRole as String)
+            b.setAttribute(t, kAXDescriptionAttribute as String, label + " ")
+            b.setAttribute(t, kAXPositionAttribute as String, axPoint(x, y))
+            b.setAttribute(t, kAXSizeAttribute as String, axSize(50, 32))
+            toggles.append(t)
+            return t
+        }
+        let typeLabels = ["메이저", "마이너", "서스테인 2", "서스테인 4", "5", "증", "감"]
+        b.setChildren(types, typeLabels.enumerated().map { mk($1, 600 + CGFloat($0) * 60, 300) })
+        let extLabels = ["♭5", "♯5", "6", "7", "메이저 7", "♭9", "9", "♯9", "11", "♯11", "♭13", "13"]
+        b.setChildren(extGrid, extLabels.enumerated().map { mk($1, 600 + CGFloat($0) * 60, 400) })
+        b.setChildren(content, [rootBtn, types, extGrid, bassBtn])
+        b.setChildren(pop, [content])
+        popover = pop
+        syncToggles()
+    }
+
+    func syncToggles() {
+        let typeWord = ["메이저": "major", "마이너": "minor", "서스테인 2": "sus2", "서스테인 4": "sus4", "5": "5", "증": "augmented", "감": "diminished"]
+        let extWord = ["7": "7", "메이저 7": "major 7", "9": "9", "♭5": "flat 5", "11": "11", "13": "13"]
+        for t in toggles {
+            let d = (b.attributeValue(t, kAXDescriptionAttribute as String) as? String ?? "").trimmingCharacters(in: .whitespaces)
+            let on = typeWord[d] == quality || extWord[d].map { exts.contains($0) } == true
+            b.setAttribute(t, kAXValueAttribute as String, NSNumber(value: on ? 1 : 0))
+        }
+    }
+
+    var groupUps: [CGPoint] = []
+
+    func clicked(_ p: CGPoint) {
+        lock.withLock { clicks.append(p) }
+        for g in groups where popover == nil {
+            guard let pos = b.attributeValue(g, kAXPositionAttribute as String) else { continue }
+            var pt = CGPoint.zero
+            AXValueGetValue(pos as! AXValue, .cgPoint, &pt)
+            guard CGRect(x: pt.x, y: pt.y, width: 40, height: 24).contains(p) else { continue }
+            groupUps.append(p)
+            if groupUps.count == 2 { groupUps = []; root = 0; quality = "major"; exts = []; bass = nil; openEditor(for: g) }
+        }
+        if CGRect(x: 540, y: 200, width: 20, height: 20).contains(p), createWorks, shown {
+            let g = group(bar: 5, name: "c major")
+            groups.append(g); root = 0; quality = "major"; exts = []; bass = nil
+            openEditor(for: g)
+        }
+        for t in toggles {
+            guard let pos = b.attributeValue(t, kAXPositionAttribute as String) else { continue }
+            var pt = CGPoint.zero
+            AXValueGetValue(pos as! AXValue, .cgPoint, &pt)
+            guard CGRect(x: pt.x, y: pt.y, width: 50, height: 32).contains(p) else { continue }
+            let d = (b.attributeValue(t, kAXDescriptionAttribute as String) as? String ?? "").trimmingCharacters(in: .whitespaces)
+            let typeWord = ["메이저": "major", "마이너": "minor", "서스테인 2": "sus2", "서스테인 4": "sus4", "5": "5", "증": "augmented", "감": "diminished"]
+            let extWord = ["7": "7", "메이저 7": "major 7", "9": "9", "11": "11", "13": "13"]
+            if let q = typeWord[d] { quality = q }
+            if let e = extWord[d] { if let i = exts.firstIndex(of: e) { exts.remove(at: i) } else { exts.append(e) } }
+            syncToggles()
+        }
+        relayout()
+    }
+
+    func pressed(_ el: AXUIElement, _ action: String) -> Bool {
+        lock.withLock { presses.append(action) }
+        if CFEqual(el, chordItem) { shown.toggle(); relayout(); return true }
+        if CFEqual(el, create) { return true } // measured: success, nothing happens
+        if let pop = popover, action == kAXPressAction as String {
+            let d = b.attributeValue(el, kAXDescriptionAttribute as String) as? String ?? ""
+            if d.hasPrefix("근음") || d.hasPrefix("베이스 음") {
+                let isRoot = d.hasPrefix("근음")
+                let m = b.element(id())
+                b.setAttribute(m, kAXRoleAttribute as String, kAXMenuRole as String)
+                let titles = isRoot ? notes + ["코드 없음"] : ["없음"] + notes
+                b.setChildren(m, titles.enumerated().map { idx, t in
+                    let it = b.element(70_000 + (isRoot ? 0 : 100) + idx)
+                    b.setAttribute(it, kAXTitleAttribute as String, t)
+                    b.setAttribute(it, "isRoot", isRoot)
+                    b.setAttribute(it, "index", idx)
+                    return it
+                })
+                menu = m; relayout(); _ = pop; return true
+            }
+            if let isRoot = b.attributeValue(el, "isRoot") as? Bool, let idx = b.attributeValue(el, "index") as? Int {
+                if isRoot { root = idx } else { bass = idx == 0 ? nil : idx - 1 }
+                menu = nil; relayout(); return true
+            }
+        }
+        return true
+    }
+
+    func key(_ k: CGKeyCode) -> Bool {
+        lock.withLock { keys.append(k) }
+        if k == 53 { popover = nil; menu = nil; toggles = []; relayout() }
+        return true
+    }
+
+    func runtime() -> AXLogicProElements.Runtime {
+        b.makeLogicRuntime(appElement: app, setAttributeHandler: { _, _, _ in true },
+                           performActionHandler: { [self] el, action in pressed(el, action) })
+    }
+
+    func mouse() -> AXMouseHelper.Runtime {
+        AXMouseHelper.Runtime(
+            postMouseEvent: { [self] type, p, _ in if type == .leftMouseUp { clicked(p) }; return true },
+            postKeyEvent: { [self] k in key(k) },
+            postUnicodeScalar: { _ in true }, sleepMicros: { _ in })
+    }
+}
+
+private func write(_ fake: ChordFake, _ params: [String: String]) async -> ChannelResult {
+    await AccessibilityChannel.defaultWriteChord(params: params, runtime: fake.runtime(), mouse: fake.mouse(),
+                                                 canPostEvents: { true }, sleep: { _ in })
+}
+
+@Suite("Issue1588 chord track")
+struct Issue1588ChordTrackTests {
+    @Test("expected names follow Logic's measured readback")
+    func expectedNames() throws {
+        let dSlashFs = try #require(AccessibilityChannel.parseChordRequest(["bar": "5", "root": "D", "quality": "major", "bass": "F#"]))
+        #expect(dSlashFs.expectedName == "d major/f sharp")
+        let bbMaj7 = try #require(AccessibilityChannel.parseChordRequest(
+            ["bar": "9", "root": "Bb", "quality": "major", "extensions": "maj7", "bass": "F♯"]))
+        #expect(bbMaj7.expectedName == "b flat major major 7/f sharp")
+        let cs = try #require(AccessibilityChannel.parseChordRequest(
+            ["bar": "1", "root": "c#", "quality": "minor", "extensions": "13,b5,9,7"]))
+        #expect(cs.expectedName == "c sharp minor 7 9 13 flat 5")
+        #expect(AccessibilityChannel.parseChordRequest(["bar": "0", "root": "C", "quality": "major"]) == nil)
+        #expect(AccessibilityChannel.parseChordRequest(["bar": "1", "root": "H", "quality": "major"]) == nil)
+        #expect(AccessibilityChannel.parseChordRequest(["bar": "1", "root": "C", "quality": "dom"]) == nil)
+        #expect(AccessibilityChannel.parseChordRequest(["bar": "1", "root": "C", "quality": "major", "extensions": "7,7"]) == nil)
+        #expect(AccessibilityChannel.chordNoteIndex("B") == 16)
+        #expect(AccessibilityChannel.chordNoteIndex("b") == 16)
+    }
+
+    @Test("group names and start bars parse in Korean, English and Simplified Chinese")
+    func parsing() {
+        #expect(AccessibilityChannel.chordName(fromGroupDescription: "코드 그룹 d major/f sharp") == "d major/f sharp")
+        #expect(AccessibilityChannel.chordName(fromGroupDescription: "chord group c minor 7") == "c minor 7")
+        #expect(AccessibilityChannel.chordName(fromGroupDescription: "和弦组“c major”") == "c major")
+        #expect(AccessibilityChannel.chordName(fromGroupDescription: "c major") == nil)
+        #expect(AccessibilityChannel.chordStartBar(fromHelp: "코드 그룹은 5 마디 에서 시작하여 6 마디 , c major 5 마디 에서 끝납니다.") == 5)
+        #expect(AccessibilityChannel.chordStartBar(fromHelp: "Chord group starts at 9 bars  and ends at 10 bars , c major 9 bars .") == 9)
+    }
+
+    @Test("writes D/F# with clicks and menu picks, reads it back, hides the Chord Track again")
+    func writesAndReadsBack() async throws {
+        let fake = ChordFake()
+        let result = await write(fake, ["bar": "5", "root": "D", "quality": "major", "bass": "F#"])
+        let body = decode(result.message)
+        #expect(body["state"] as? String == "A", "\(body)")
+        #expect(body["observed"] as? String == "d major/f sharp")
+        #expect(body["chord_track_restored"] as? Bool == true)
+        #expect(body["editor_closed"] as? Bool == true)
+        #expect(!fake.shown)
+        #expect(fake.keys == [53])
+    }
+
+    @Test("a minor seventh reads back with its extension")
+    func minorSeventh() async {
+        let fake = ChordFake(shown: true)
+        let result = await write(fake, ["bar": "5", "root": "C", "quality": "minor", "extensions": "7"])
+        let body = decode(result.message)
+        #expect(body["state"] as? String == "A", "\(body)")
+        #expect(body["observed"] as? String == "c minor 7")
+        #expect(fake.shown)
+    }
+
+    @Test("a chord already at the bar is refused before any click without replace_existing")
+    func occupiedRefused() async throws {
+        let fake = ChordFake(existingAt: [5])
+        let result = await write(fake, ["bar": "5", "root": "D", "quality": "minor"])
+        let body = decode(result.message)
+        #expect(!result.isSuccess)
+        #expect(body["error"] as? String == "slot_occupied" || (body["error"] as? [String: Any])?["code"] as? String == "slot_occupied" || result.message.contains("slot_occupied"))
+        #expect(!(try #require(body["write_attempted"] as? Bool)))
+        #expect(fake.clicks.isEmpty)
+        #expect(!fake.shown)
+    }
+
+    @Test("replace_existing edits the chord already at the bar through its editor")
+    func replaceExisting() async {
+        let fake = ChordFake(existingAt: [5])
+        let result = await write(fake, ["bar": "5", "root": "G", "quality": "minor", "replace_existing": "true"])
+        let body = decode(result.message)
+        #expect(body["state"] as? String == "A", "\(body)")
+        #expect(body["observed"] as? String == "g minor")
+        #expect(fake.groups.count == 1)
+        #expect(!fake.shown)
+    }
+
+    @Test("Create Chord that adds nothing is reported, not claimed")
+    func createDoesNothing() async throws {
+        let fake = ChordFake()
+        fake.createWorks = false
+        let result = await write(fake, ["bar": "5", "root": "C", "quality": "major"])
+        #expect(!result.isSuccess)
+        #expect(!(try #require(decode(result.message)["write_attempted"] as? Bool)))
+        #expect(!fake.shown)
+    }
+
+    @Test("a readback that differs from the request is State B")
+    func mismatchIsStateB() async {
+        let fake = ChordFake()
+        // The fake has no 6 behaviour, so a requested 6 never shows up in the name.
+        let result = await write(fake, ["bar": "5", "root": "C", "quality": "major", "extensions": "6"])
+        let body = decode(result.message)
+        #expect(body["state"] as? String == "B")
+        #expect(body["observed"] as? String == "c major")
+    }
+
+    @Test("read_chords lists groups with start bar and name and restores visibility")
+    func readsChords() async throws {
+        let fake = ChordFake(existingAt: [5, 9])
+        let result = await AccessibilityChannel.defaultReadChords(runtime: fake.runtime(), sleep: { _ in })
+        let body = decode(result.message)
+        #expect(body["state"] as? String == "A")
+        let chords = try #require(body["chords"] as? [[String: Any]])
+        #expect(chords.map { $0["start_bar"] as? Int } == [5, 9])
+        #expect(chords.map { $0["name"] as? String } == ["c major", "c major"])
+        #expect(!fake.shown)
+    }
+
+    @Test("write_chord rejects malformed parameters before any route")
+    func dispatcherValidation() async {
+        let router = ChannelRouter()
+        let cache = StateCache()
+        for params: [String: Value] in [
+            ["root": .string("C"), "quality": .string("major")],
+            ["bar": .int(5), "root": .string("X"), "quality": .string("major")],
+            ["bar": .int(5), "root": .string("C"), "quality": .string("dominant")],
+            ["bar": .int(5), "root": .string("C"), "quality": .string("major"), "extensions": .array([.string("15")])],
+            ["bar": .int(5), "root": .string("C"), "quality": .string("major"), "replace_existing": .string("yes")],
+        ] {
+            let result = await EditDispatcher.handle(command: "write_chord", params: params, router: router, cache: cache)
+            #expect(result.isError == true)
+        }
+    }
+}
