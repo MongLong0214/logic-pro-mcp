@@ -73,6 +73,23 @@ import Testing
     }
 }
 
+@Test func testIssue1430TapeDelayTimingIsReadOnly() throws {
+    // Observed on Logic 13.0 (7801), ko and en: the Tape Delay Controls view rows "Delay Time" (one
+    // slider) and "Tempo Sync" (a Free/Sync radio pair).
+    let plugin = "logic.stock.effect.tape_delay"
+    for (key, row, role) in [
+        ("delay_time", "Delay Time:", "AXSlider"),
+        ("tempo_sync", "Tempo Sync:", "AXRadioButton"),
+    ] {
+        let metadata = try #require(StockPluginCatalog.entry(id: plugin)?.parameters.first { $0.id == key })
+        #expect(VerifiedPluginCatalog.canonicalParamKey(pluginID: plugin, alias: key) == key)
+        #expect(metadata.controlsViewRowLabel == row)
+        #expect(metadata.controlsViewControlRole == role)
+        #expect(metadata.writeMethod == nil)
+        #expect(VerifiedPluginCatalog.paramCapability(pluginID: plugin, paramKey: key) == .unsupported)
+    }
+}
+
 @Test func testIssue1430ControlsRowsAreReadOnlyReads() {
     // Rows observed in Controls view under the Korean UI.
     let expected: [String: [(String, String, ControlsViewParameterReader.Kind)]] = [
