@@ -611,7 +611,7 @@ extension Issue965HeldSelectionAssociationTests {
                             keyboardFocus: { .notTextEditing })),
                     dialogPresent: { false }, supportBundleExporter: nil, sagaJournal: journal,
                     mutationGate: gate, liveTrackNames: { [0: "Duplicate", 1: "Duplicate"] },
-                    projectFileReader: .unavailable)
+                    projectFileReader: .unavailable, verifiedGate: VerifiedOpGate())
                 func call(_ command: String, _ params: [String: Value]) async throws -> [String: Any] {
                     let handler = try #require(OperationHandlerRegistry.handler(tool: "logic_project", command: command))
                     let execution = LogicProServer.sagaExecutionOwnsLifecycle(tool: "logic_project", command: command)
@@ -761,7 +761,7 @@ extension Issue965HeldSelectionAssociationTests {
                 runtime: .init(hasVisibleWindow: { true }, projectFileReader: .unavailable,
                     keyboardFocus: { .notTextEditing })),
             dialogPresent: { false }, supportBundleExporter: nil, mutationGate: gate,
-            liveTrackNames: { [0: "Duplicate", 1: "Duplicate"] }, projectFileReader: .unavailable)
+            liveTrackNames: { [0: "Duplicate", 1: "Duplicate"] }, projectFileReader: .unavailable, verifiedGate: VerifiedOpGate())
         let handler = try #require(OperationHandlerRegistry.handler(tool: "logic_mixer", command: "get_input_bus_verified"))
         let params: [String: Value] = ["target_ref": .string(target.rawValue)]
         let result = await LogicProServer.runWithDeadline(tool: "logic_mixer", command: "get_input_bus_verified",
@@ -2118,7 +2118,7 @@ extension Issue965HeldSelectionAssociationTests {
                 poller: StatePoller(axChannel: f.channel(), cache: cache,
                     runtime: .init(hasVisibleWindow: { true }, projectFileReader: .unavailable, keyboardFocus: { .notTextEditing })),
                 dialogPresent: { false }, supportBundleExporter: nil, sagaJournal: journal, mutationGate: gate,
-                liveTrackNames: { [:] })
+                liveTrackNames: { [:] }, verifiedGate: VerifiedOpGate())
             var stepParams: [String: Value] = ["destination": .object(["kind": .string("bus"), "number": .int(2)]),
                 "expected_current": .object(["kind": .string("bus"), "number": .int(1)]), "replace_existing": .bool(true)]
             if outcome == "wrong_project" { stepParams["project_ref"] = .string("prj_foreign") }

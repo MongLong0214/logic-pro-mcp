@@ -528,7 +528,7 @@ struct Issue291AssignedSendMenuTests {
         let reference = try #require(matching.first)
         let dependencies = HandlerDependencies(router:router,cache:cache,targetRegistry:registry,poller:poller,
             dialogPresent: { false },supportBundleExporter:nil,mutationGate:LogicMutationGate(),
-            liveTrackNames: { [0:"A",1:"B"] },projectFileReader:.unavailable)
+            liveTrackNames: { [0:"A",1:"B"] },projectFileReader:.unavailable, verifiedGate: VerifiedOpGate())
         let params: [String:Value] = ["target_ref":.string(reference),"ordinal":.int(1),
             "destination":.object(["kind":.string("physical"),"ports":.array([.int(3),.int(4)])]),
             "expected_current":.object(["kind":.string("stereo_output")]),"replace_existing":.bool(true)]
@@ -590,7 +590,7 @@ struct Issue291AssignedSendMenuTests {
             snapshot: await registry.currentSnapshot) == nil)
         let dependencies = HandlerDependencies(router: router, cache: cache, targetRegistry: registry,
             poller: poller, dialogPresent: { false }, supportBundleExporter: nil, mutationGate: LogicMutationGate(),
-            liveTrackNames: { [:] }, projectFileReader: .unavailable)
+            liveTrackNames: { [:] }, projectFileReader: .unavailable, verifiedGate: VerifiedOpGate())
         let handler = try #require(OperationHandlerRegistry.handler(tool: "logic_mixer", command: "set_send_output_verified"))
         let before = AXLogicProElements.sendSlotObservations(in: p.f.strips[0], runtime: probe.runtime.ax)
         let bus: Value = .object(["kind": .string("bus"), "number": .int(1)])
@@ -1013,7 +1013,7 @@ struct Issue291AssignedSendMenuTests {
         let reference = try #require(references.first)
         let dependencies = HandlerDependencies(router: router, cache: cache, targetRegistry: registry,
             poller: poller, dialogPresent: { false }, supportBundleExporter: nil, mutationGate: LogicMutationGate(),
-            liveTrackNames: { [:] }, projectFileReader: .unavailable)
+            liveTrackNames: { [:] }, projectFileReader: .unavailable, verifiedGate: VerifiedOpGate())
         let handler = try #require(OperationHandlerRegistry.handler(tool: "logic_mixer", command: "set_send_output_verified"))
         let before = AXLogicProElements.sendSlotObservations(in: p.f.strips[0], runtime: probe.runtime.ax)
         let params: [String: Value] = ["target_ref": .string(reference), "ordinal": .int(1),
@@ -1031,6 +1031,35 @@ struct Issue291AssignedSendMenuTests {
         #expect(probe.menuOpens == 0 && probe.cancels == 0 && probe.pressed.isEmpty)
         #expect(AXLogicProElements.sendSlotObservations(in: p.f.strips[0], runtime: probe.runtime.ax) == before)
         #expect(dependencies.mutationGate?.currentOperation() == nil)
+    }
+
+    @Test("A registered Send write takes only its injected verified gate, never one another component holds")
+    func registeredSendWriteUsesInjectedVerifiedGate() async throws {
+        let p = try prepare(), probe = SendWriterProbe(p)
+        let cache = StateCache(), router = ChannelRouter()
+        let channel = p.f.channel(logicOverride: probe.runtime)
+        let poller = StatePoller(axChannel: channel, cache: cache,
+            runtime: .init(hasVisibleWindow: { true }, dialogPresent: { false }, blockingDialogInfo: { nil },
+                projectFileReader: .unavailable, keyboardFocus: { .notTextEditing }))
+        let own = VerifiedOpGate(), other = VerifiedOpGate()
+        let dependencies = HandlerDependencies(router: router, cache: cache, targetRegistry: TargetRegistry(),
+            poller: poller, dialogPresent: { false }, supportBundleExporter: nil, mutationGate: LogicMutationGate(),
+            liveTrackNames: { [:] }, projectFileReader: .unavailable, verifiedGate: own)
+        let handler = try #require(OperationHandlerRegistry.handler(tool: "logic_mixer", command: "set_send_output_verified"))
+        let params: [String: Value] = ["target_ref": .string("mix_expired_reference"), "ordinal": .int(1),
+            "destination": .object(["kind": .string("no_send")]),
+            "expected_current": .object(["kind": .string("stereo_output")]), "replace_existing": .bool(true)]
+        func error() async throws -> String? {
+            let result = await FeatureFlags.withAdr002TargetRefForTests(true) { await handler(dependencies, params) }
+            return try #require(sharedJSONObject(sharedToolText(result)))["error"] as? String
+        }
+        try #require(other.tryAcquire())
+        #expect(try await error() == "stale_target_reference")
+        other.release()
+        try #require(own.tryAcquire())
+        #expect(try await error() == "verified_op_in_progress")
+        own.release()
+        #expect(probe.menuOpens == 0 && probe.pressed.isEmpty)
     }
 
     @Test("Routing actions reuse the exact occupied census control, never an empty anchor or a lookalike",
@@ -1172,7 +1201,7 @@ struct Issue291AssignedSendMenuTests {
                 poller: StatePoller(axChannel: channel, cache: cache, runtime: .init(hasVisibleWindow: { true },
                     projectFileReader: .unavailable, keyboardFocus: { .notTextEditing })),
                 dialogPresent: { false }, supportBundleExporter: nil, mutationGate: LogicMutationGate(),
-                liveTrackNames: { [:] }, projectFileReader: .unavailable)
+                liveTrackNames: { [:] }, projectFileReader: .unavailable, verifiedGate: VerifiedOpGate())
             let handler = try #require(OperationHandlerRegistry.handler(tool: "logic_project", command: "inspect_session"))
             let params: [String: Value] = ["domains": .array([.string("strips"), .string("routing")]),
                 "allow_ui_navigation": .bool(destination != "missing_checked")]

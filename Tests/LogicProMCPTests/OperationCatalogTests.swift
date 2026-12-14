@@ -384,7 +384,8 @@ struct OperationCatalogTests {
             dialogPresent: { false },
             supportBundleExporter: nil,
             liveTrackNames: Self.selectorProbeLiveTrackNames,
-            liveTrackArms: Self.selectorProbeLiveTrackArms
+            liveTrackArms: Self.selectorProbeLiveTrackArms,
+            verifiedGate: VerifiedOpGate()
         )
         let handler = try #require(OperationHandlerRegistry.handler(for: spec.id))
         _ = await handler(dependencies, params)
