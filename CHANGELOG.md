@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+- No caller-facing changes have landed after the v3.21.0 source candidate.
+
+---
+
+## [3.21.0] — 2026-12-14
+
 - Every tool now carries a title and behaviour annotations (read-only, destructive, idempotent) derived from the command registry (#1689).
 - `logic_tracks rename` accepts names through 511 UTF-8 bytes in all ten interface languages: 511 ASCII characters, or 170 three-byte Hangul or Han characters plus one ASCII character. Longer names are refused before any write instead of being cut by Logic (#1692, #1831).
 - MIDI input contracts (#1692): `send_chord` takes 1–128 notes, `duration_ms` accepts 0, `send_pitch_bend` accepts `signed_value`, and every note-on a chord sent gets its note-off on failure or cancellation. Chord, duration and pitch-bend bytes are checked at a CoreMIDI receiver in tests.
