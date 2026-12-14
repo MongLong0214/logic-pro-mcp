@@ -31,6 +31,28 @@ func midiKeyCommandSearchQueryUsesTheExactPolicyCandidate(
 }
 
 @Suite struct MIDIKeyCommandBindingCatalogTests {
+    @Test func checkCatalogMatchesTheChannelAcrossAllLanguages() {
+        let entries = MIDIKeyCommandBindingCatalog.checkEntries
+        #expect(entries.count == 11)
+        #expect(Set(entries.map(\.operation)).count == entries.count)
+        #expect(Set(entries.map(\.cc)).count == entries.count)
+        for entry in entries {
+            #expect(MIDIKeyCommandsChannel.mappingTable[entry.operation] == entry.cc)
+            #expect(entry.channel == 16 && entry.value == 127)
+            #expect(MIDIKeyCommandBindingCatalog.searchQuery(for: entry, locale: "nl-NL") == nil)
+        }
+        for locale in AXLocaleValues.recordArmKeyCommandName.keys {
+            let queries = entries.compactMap { MIDIKeyCommandBindingCatalog.searchQuery(for: $0, locale: locale) }
+            #expect(Set(queries).count == entries.count, "\(locale)")
+            #expect(!queries.contains { $0.isEmpty || $0.contains("%@") })
+        }
+        #expect(entries.map(\.commandName) == [
+            "Toggle Metronome Click", "Toggle Cycle Mode", "Undo", "Redo", "Cut", "Copy",
+            "Paste", "Select All", "Split Regions/Events at Playhead Position", "Join Regions/Notes",
+            "Bounce Regions/Cells in Place",
+        ])
+    }
+
     @Test func firstCatalogEntryMatchesTheExistingMIDITransportMapping() {
         #expect(MIDIKeyCommandBindingCatalog.entries == [
             .init(
