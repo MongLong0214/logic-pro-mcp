@@ -251,8 +251,8 @@ struct Issue1588ChordTrackTests {
         let body = decode(result.message)
         #expect(body["state"] as? String == "A", "\(body)")
         #expect(body["observed"] as? String == "d major/f sharp")
-        #expect(body["chord_track_restored"] as? Bool == true)
-        #expect(body["editor_closed"] as? Bool == true)
+        #expect(try #require(body["chord_track_restored"] as? Bool))
+        #expect(try #require(body["editor_closed"] as? Bool))
         #expect(!fake.shown)
         #expect(fake.keys == [53])
     }
@@ -323,7 +323,7 @@ struct Issue1588ChordTrackTests {
     }
 
     @Test("write_chord rejects malformed parameters before any route")
-    func dispatcherValidation() async {
+    func dispatcherValidation() async throws {
         let router = ChannelRouter()
         let cache = StateCache()
         for params: [String: Value] in [
@@ -334,7 +334,7 @@ struct Issue1588ChordTrackTests {
             ["bar": .int(5), "root": .string("C"), "quality": .string("major"), "replace_existing": .string("yes")],
         ] {
             let result = await EditDispatcher.handle(command: "write_chord", params: params, router: router, cache: cache)
-            #expect(result.isError == true)
+            #expect(try #require(result.isError))
         }
     }
 }
