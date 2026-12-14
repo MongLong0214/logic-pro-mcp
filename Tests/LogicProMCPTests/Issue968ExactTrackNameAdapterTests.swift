@@ -2902,7 +2902,7 @@ struct Issue968ExactTrackNameAdapterTests {
         }
     }
 
-    @Test(arguments: ["", String(repeating: "x", count: 256), "line\nfeed"])
+    @Test(arguments: ["", String(repeating: "x", count: 512), "line\nfeed"])
     func invalidRawNamesAreRejectedBeforeAnyWrite(name: String) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let f = ExactNameFixture()
