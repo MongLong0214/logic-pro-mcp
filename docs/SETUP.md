@@ -143,6 +143,15 @@ Close any existing Key Commands window before starting. The check opens its own 
 searches each command in the current interface language and closes the window. Use
 `inspections` for the per-operation results. The command supports check mode only.
 
+The Key Commands channel in health and the keycmd/full doctor check
+(`channels.keycmd_reference.recorded_binding_count` in the check evidence) count historical
+bindings from `~/Library/Application Support/LogicProMCP/midi-key-commands.json`.
+Only the internal functional verification path records bindings. Public check mode leaves
+the file untouched. A different port, command, channel, CC or value invalidates the match.
+History is scoped to the running Logic application, its version and a SHA-256 digest of its
+saved KeyCommands table. A changed preset, unavailable identity or missing record counts as zero.
+Only the digest is stored for the preset. A saved record never enables routing.
+
 The following mapped keycmd-only/channel-only paths therefore report `unattended_unavailable`:
 
 - `edit.delete`
