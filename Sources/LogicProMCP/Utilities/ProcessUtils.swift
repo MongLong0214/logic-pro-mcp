@@ -285,22 +285,38 @@ enum ProcessUtils {
     }
 
     static func isKnownLogicPID(_ pid: pid_t) -> Bool {
-        guard let bundleID = bundleIDForPID(pid) else { return true }
-        return LogicProTarget.isKnownBundleID(bundleID)
+        isKnownLogicPID(pid, bundleID: bundleIDForPID)
     }
 
-    static func preferredLogicPID(from candidates: [pid_t]) -> pid_t? {
+    static func isKnownLogicPID(_ pid: pid_t, bundleID: (pid_t) -> String?) -> Bool {
+        guard let id = bundleID(pid) else { return true }
+        return LogicProTarget.isKnownBundleID(id)
+    }
+
+    /// Live identity lookups used to rank parsed candidates. Injected so parsing is testable
+    /// without depending on which processes happen to own those PIDs on the host.
+    struct LiveIdentity: Sendable {
+        var bundleID: @Sendable (pid_t) -> String?
+        var frontmostPID: @Sendable () -> pid_t?
+
+        static let production = LiveIdentity(
+            bundleID: { ProcessUtils.bundleIDForPID($0) },
+            frontmostPID: { NSWorkspace.shared.frontmostApplication?.processIdentifier }
+        )
+    }
+
+    static func preferredLogicPID(from candidates: [pid_t], identity: LiveIdentity = .production) -> pid_t? {
         guard !candidates.isEmpty else { return nil }
         let target = LogicProTarget.current
-        if let match = candidates.first(where: { bundleIDForPID($0) == target.bundleID }) {
+        if let match = candidates.first(where: { identity.bundleID($0) == target.bundleID }) {
             return match
         }
-        if let frontmostID = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+        if let frontmostID = identity.frontmostPID(),
            candidates.contains(frontmostID),
-           isKnownLogicPID(frontmostID) {
+           isKnownLogicPID(frontmostID, bundleID: identity.bundleID) {
             return frontmostID
         }
-        return candidates.first(where: isKnownLogicPID(_:))
+        return candidates.first(where: { isKnownLogicPID($0, bundleID: identity.bundleID) })
     }
 
     /// Returns the PID of Logic Pro if running, nil otherwise.
@@ -415,7 +431,7 @@ enum ProcessUtils {
         return bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String
     }
 
-    static func parseLogicProPID(fromProcessList output: String) -> pid_t? {
+    static func parseLogicProPID(fromProcessList output: String, identity: LiveIdentity = .production) -> pid_t? {
         var candidates: [pid_t] = []
         let mainExecutableSuffixes = LogicProVariantPolicy.records.map {
             "/\(URL(fileURLWithPath: $0.defaultInstallPath).lastPathComponent)/Contents/MacOS/\($0.processName)"
@@ -445,7 +461,7 @@ enum ProcessUtils {
             }
         }
 
-        return preferredLogicPID(from: candidates)
+        return preferredLogicPID(from: candidates, identity: identity)
     }
 
     static func logicProPID(fromWindowList windowList: [[String: Any]]) -> pid_t? {
