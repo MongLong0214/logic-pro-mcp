@@ -721,7 +721,24 @@ def prepare_logic():
     made = os.lstat(copy)
     record = {"path": str(copy), "identity": [made.st_dev, made.st_ino], "token": token}
     fixture_record().write_text(json.dumps(record), encoding="utf-8")
+    data = Path("Alternatives/000/ProjectData")
+    try:
+        expected_digest = sha256_file(source / data)
+    except OSError as error:
+        raise Stop("failed", "fixture-data-unreadable: cannot identify the source project") from error
     run(["ditto", str(source), str(copy)])
+
+    def require_unchanged_copy():
+        project = copy / data
+        try:
+            if (created_by_pipeline(record) and project.resolve() == project and project.is_file()
+                    and sha256_file(project) == expected_digest):
+                return
+        except (OSError, RuntimeError):
+            pass
+        raise Stop("failed", "fixture-copy-changed: cannot verify the owned project and its contents")
+
+    require_unchanged_copy()
     run(["open", "-a", "Logic Pro", str(copy)])
 
     def require_fixture_front(*, opening=False):
@@ -731,8 +748,7 @@ def prepare_logic():
             opened = front_document_path()
         if opened is None or Path(opened).resolve() != copy:
             raise Stop("failed", "fixture-not-front-document: the fixture copy is not Logic's front document")
-        if not created_by_pipeline(record):
-            raise Stop("failed", "fixture-copy-changed: the front document is not the directory this run created")
+        require_unchanged_copy()
 
     # Setup owns Tracks focus. The native preflight only observes it.
     sleep(15)
