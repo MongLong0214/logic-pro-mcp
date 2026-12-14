@@ -391,11 +391,14 @@ private final class FailOnce: @unchecked Sendable {
 }
 
 @Suite("Issue1692 rename length") struct Issue1692RenameLengthTests {
-    // Logic 13.0 (7801), ko, 2026-12-08: 255 Latin stored whole; 255 Hangul cut to 170 (510 bytes).
     @Test func renameAcceptsWhatLogicStoresAndRefusesWhatItWouldCut() {
-        #expect(TrackDispatcher.renameNameFailure(String(repeating: "d", count: 255)) == nil)
-        #expect(TrackDispatcher.renameNameFailure(String(repeating: "가", count: 170)) == nil)
-        #expect(TrackDispatcher.renameNameFailure(String(repeating: "e", count: 256)) != nil)
+        for unit in ["a", "é", "가", "漢", "🎵", "e\u{301}"] {
+            let width = unit.utf8.count
+            let name = String(repeating: unit, count: 511 / width) + String(repeating: "a", count: 511 % width)
+            #expect(name.utf8.count == 511)
+            #expect(TrackDispatcher.renameNameFailure(name) == nil)
+            #expect(TrackDispatcher.renameNameFailure(name + "a") != nil)
+        }
         #expect(TrackDispatcher.renameNameFailure(String(repeating: "가", count: 171)) != nil)
         #expect(TrackDispatcher.renameNameFailure(String(repeating: "漢", count: 255)) != nil)
         #expect(TrackDispatcher.renameNameFailure(String(repeating: "a", count: 129)) == nil)
@@ -587,16 +590,16 @@ private final class AuthorityFlag: @unchecked Sendable {
 }
 
 @Suite("Issue1692 rename byte boundary through the dispatcher") struct Issue1692RenameDispatcherTests {
-    @Test func a511ByteMixedNameIsRefusedBeforeAnyWrite() async {
+    @Test func a512ByteMixedNameIsRefusedBeforeAnyWrite() async {
         let router = ChannelRouter()
         let ax = MockChannel(id: .accessibility)
         await router.register(ax)
-        let name = String(repeating: "가", count: 170) + "a"   // 171 characters, 511 UTF-8 bytes
-        #expect(name.utf8.count == 511)
+        let name = String(repeating: "가", count: 170) + "ab"
+        #expect(name.utf8.count == 512)
         let result = await TrackDispatcher.handle(command: "rename", params: ["index": .int(0), "name": .string(name)],
                                                   router: router, cache: StateCache())
         #expect(isErr(result))
-        #expect(text(result).contains("510 UTF-8 bytes"))
+        #expect(text(result).contains("511 UTF-8 bytes"))
         #expect(await ax.executedOps.isEmpty)
     }
 }
