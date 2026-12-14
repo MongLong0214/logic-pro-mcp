@@ -6,6 +6,9 @@
     --pr N         the pull request `land` brings in (default: the one from release/vX.Y.Z)
     --dry-run      every read and local computation; no push, PR, dispatch, tag, merge or deploy
 
+    Scripts/release-pipeline.sh land-pr N   one pull request onto main without a batch: label it
+                                           merge-ready, full CI on its own head, native, merge commit
+
 Stages, in order. Each decides "already done" from the world (git refs, the GitHub API, files at
 origin/main, public URLs), never from a record this program wrote, and ends with one line
 
@@ -677,6 +680,22 @@ def front_document_path():
     raise Stop("failed", "foreign-logic-document-open: the front document cannot be identified; nothing was touched")
 
 
+def close_fixture():
+    """Close the pipeline's own fixture copy when it is Logic's front document, so the next job that
+    drives Logic finds an empty host. Anything else is left alone; the copy itself stays for prepare_logic."""
+    try:
+        record = json.loads(fixture_record().read_text(encoding="utf-8"))
+        old = Path(record["path"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return
+    try:
+        front = front_document_path()
+    except Stop:
+        return
+    if front is not None and Path(front).resolve() == old.resolve() and created_by_pipeline(record):
+        run(["osascript", "-e", f'tell application "Logic Pro" to close (first document whose path is "{old}") saving no'], check=False)
+
+
 def prepare_logic():
     """Make a fresh fixture copy Logic's front document. The caller holds `driving_logic`; only the copy
     the ownership record proves is the pipeline's is ever closed or removed."""
@@ -922,18 +941,21 @@ def native(ctx, run_id, merged):
     """One native qualification of the merge ref, retried once and only for an environmental cause."""
     with worktree(ctx, "trusted-main", "origin/main") as trusted, worktree(ctx, "candidate", merged) as candidate:
         with driving_logic(f"native {run_id}"):
-            for attempt in (1, 2):
-                prepare_logic()
-                code, output = run_native(ctx, merged, run_id, trusted, candidate)
-                if code == 0:
-                    return
-                if code == 79:
-                    raise Stop("failed", "native status delivery uncertain; check this attempt before retrying")
-                cause = classify_native(output)
-                if cause is None:
-                    raise Stop("failed", f"native failed (exit {code}) and it is not an environmental cause; not retried")
-                if attempt == 2:
-                    raise Stop("failed", f"native failed twice, both times: {cause}")
+            try:
+                for attempt in (1, 2):
+                    prepare_logic()
+                    code, output = run_native(ctx, merged, run_id, trusted, candidate)
+                    if code == 0:
+                        return
+                    if code == 79:
+                        raise Stop("failed", "native status delivery uncertain; check this attempt before retrying")
+                    cause = classify_native(output)
+                    if cause is None:
+                        raise Stop("failed", f"native failed (exit {code}) and it is not an environmental cause; not retried")
+                    if attempt == 2:
+                        raise Stop("failed", f"native failed twice, both times: {cause}")
+            finally:
+                close_fixture()
 
 
 def stage_land(ctx):
@@ -1059,9 +1081,12 @@ def stage_qualify_and_tag(ctx):
                            f"{'(HELD: ' + reason + ')' if reason else ''}")
     sync_checkout(ctx)
     with driving_logic(f"qualify-and-tag {ctx.version}"):
-        prepare_logic()
-        # One trusted invocation: release.sh qualifies, checks the hold, then tags. A hold means a rerun qualifies again.
-        result = release_sh(ctx, done["id"], {})
+        try:
+            prepare_logic()
+            # One trusted invocation: release.sh qualifies, checks the hold, then tags. A hold means a rerun qualifies again.
+            result = release_sh(ctx, done["id"], {})
+        finally:
+            close_fixture()
     if result.returncode == 3:
         reason = next((l for l in reversed(result.stderr.splitlines()) if l.startswith("HELD:")), "HELD: (no reason printed)")
         raise Stop("held", f"qualified; tag withheld: {reason[6:]}"[:160])
@@ -1515,6 +1540,23 @@ def emit(stage, status, detail):
     print(f"RESULT stage={stage} status={status} detail={detail}", flush=True)
 
 
+def land_pr(pr):
+    """One pull request onto main without a batch: label it merge-ready, make its CI the full run
+    (a smoke run from before the label is rerun so change-scope reads the label), then `land`."""
+    ctx = Ctx(f"vpr{pr}", False, pr=pr)
+    view = pr_view(pr)
+    if view["state"] == "OPEN":
+        gh(["pr", "edit", str(pr), "-R", REPO, "--add-label", "merge-ready"])
+        ci = newest_pr_run(view["headRefOid"])
+        if ci is not None:
+            done = poll(f"run {ci['id']} to finish", lambda: (lambda d: d if d["status"] == "completed" else None)(run_detail(ci["id"])))
+            smoke = any(job["name"] == "source-smoke" and job.get("conclusion") not in (None, "skipped") for job in done["jobs"])
+            if smoke:
+                gh(["run", "rerun", str(ci["id"]), "-R", REPO])
+                sleep(30)
+    return land(ctx, pr)
+
+
 def main(argv):
     args, options, flags = argv[1:], {}, set()
     positional = []
@@ -1526,6 +1568,13 @@ def main(argv):
             options[arg] = args.pop(0)
         else:
             positional.append(arg)
+    if len(positional) == 2 and positional[0] == "land-pr" and positional[1].isdigit():
+        try:
+            outcome = land_pr(int(positional[1]))
+        except Stop as stop:
+            outcome = (stop.status, stop.detail)
+        emit("land-pr", *outcome)
+        return 0 if outcome[0] in ("done", "skipped") else 1
     if len(positional) != 1 or not SEMVER.match(positional[0]):
         print(__doc__, file=sys.stderr)
         return 2
