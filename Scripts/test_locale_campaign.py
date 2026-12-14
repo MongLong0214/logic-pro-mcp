@@ -401,16 +401,16 @@ def main():
 
     # 8b. A generated record carries what check-canon-citations demands of a record joining the tree:
     # a citation (with its value) for each string Apple ships, and one absence proof for the rest.
-    # The strings come from the committed ko-KR census record so the cited value is one the pinned
-    # canon holds; the absent one is a string no corpus can hold.
-    # The newest one: a ko-KR campaign replaces the record under a new date (#1695 found the fixed name).
-    committed = json.load(open(sorted((HERE.parent / "docs" / "observations")
-                                      .glob("*-ko-KR-mixer-channel_strips-census.json"))[-1], encoding="utf-8"))
+    # Read the pinned ledger directly. A newer capture can supersede the
+    # unsuffixed file on the same day, and old records predate citations.
+    canon = records._load_canon()
+    shipped = next(text for (source, locale, text), (exact, _) in canon.load_presence_ledger().items()
+                   if locale == "ko" and exact == canon.SHIPS and not text.isascii() and text.isalpha()
+                   and (locale, canon.short_digest(text)) in canon.load_value_index(source))
     gspec_ = importlib.util.spec_from_file_location("canon_groups_for_test", HERE / "canon_groups.py")
     groups_ = importlib.util.module_from_spec(gspec_); gspec_.loader.exec_module(groups_)
-    shipped = groups_.expand(committed)[0]
     absent_text = "Spur-zzq 4711 Fixture Track"
-    observed = census([row("AXMenuItem", "AXMenuBar/AXMenuBarItem[a]/AXMenu/AXMenuItem[x]", title=shipped["value"]),
+    observed = census([row("AXMenuItem", "AXMenuBar/AXMenuBarItem[a]/AXMenu/AXMenuItem[x]", title=shipped),
                        row("AXMenuItem", "AXMenuBar/AXMenuBarItem[a]/AXMenu/AXMenuItem[y]", title=absent_text)])
     observed["census"].append(dict(surface="arrange.window", role="AXWindow", path="AXWindow", identifier="project"))
     gspec = importlib.util.spec_from_file_location("canon_guard_for_records", HERE / "check-canon-citations.py")
@@ -438,7 +438,7 @@ def main():
     rc, found, rec = guard_failures()
     case("a generated census record passes check-canon-citations", rc == 0 and not found, (rc, found[:3]))
     case("it cites the shipped string and proves the other absent",
-         rec and [c["value"] for c in groups_.expand(rec)] == [shipped["value"]]
+         rec and [c["value"] for c in groups_.expand(rec)] == [shipped]
          and rec["canon_absent"][0]["strings"] == [absent_text], rec and (rec.get("canon_groups"), rec.get("canon_absent")))
     # MUTANT: drop the citation emission. The record must then be refused, or the case above proves nothing.
     rc, found, _ = guard_failures(lambda strings, loc, canon: ({}, [], []))
@@ -648,6 +648,46 @@ def main():
     # `Export` would be paired with `挿入` and the reading would be confidently wrong.
     target3 = [mi(B + "AXMenuItem[A]", "バウンス"), mi(B + "AXGroup/AXMenuItem[X]", "挿入"),
                mi(B + "AXMenuItem[B]", "書き出す")]
+    # A second capture on the same build may be a different walk. Retain the
+    # main menu for alignment and never pair two panels opened by different steps.
+    holds = load("decision_inputs", "locale_holds.py")
+    evidence = records._module("census_evidence")
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        (root / "evidence").mkdir()
+        english = dict(HOST, locale="en-US", process="a" * 64)
+        release = {k: english[k] for k in ("version", "build")}
+
+        def reference(day, kind, reading):
+            surface = reading["surface"]
+            suffix = "-navigated" if kind == "navigation" else ""
+            rid = f"{day}-en-US-{surface.replace('.', '-')}{suffix}-census"
+            rel = f"evidence/{day}-en-US-{kind}.census.jsonl"
+            raw = dict(host=english, menu_bar=[], kind=kind, census=[reading])
+            record = dict(id=rid, date=day, schema=3, host=english, surface=surface, evidence=[rel],
+                          observations=records.observations(surface, [reading]))
+            (root / rel).write_text(evidence.dumps(raw))
+            (root / (rid + ".json")).write_text(json.dumps(record))
+
+        reference("2026-11-17", "navigation-free", base3[-1])
+        panel = row("AXButton", "AXWindow/AXButton", title="Export", surface="project.lifecycle", step="save_as")
+        reference("2026-11-18", "navigation", panel)
+        before = {}
+        walks = holds.references(root, "ja-JP", release, before)["en-US"]
+        case("menu and panel both reach role narrowing", {d["kind"] for d in walks} == {"navigation-free", "navigation"}, walks)
+        base = census([item for walk in walks for item in walk["census"]], "en-US")
+        target = census([dict(panel, step="import_midi_file", title="wrong"), target3[-1]], "ja-JP")
+        found, _, _, stats = align.candidates(base, target, labels(exportMenuItem=("Export", []))["labels"],
+                                              per_walk=True)
+        case("an English panel cannot hide or impersonate the matching English menu",
+             stats["pairs"] == 1 and found["exportMenuItem"]["target"] == "書き出す", (found, stats))
+        original = {file.name for file in root.glob("*-census.json")}
+        reference("2026-11-19", "navigation-free", dict(base3[-1], title="Replaced"))
+        after = {}
+        holds.references(root, "ja-JP", release, after, available=original)
+        case("an English retry invalidates a dependent decision", holds.decision_digest({}, "ja-JP", release, before)
+             != holds.decision_digest({}, "ja-JP", release, after), (before, after))
+
     props, amb, _cont, stats = pair(base3, target3, dict(exportMenuItem=("Export", [])))
     case("an inserted target row does not shift the pairing after it",
          (props.get("exportMenuItem") or {}).get("target") == "書き出す", (props, stats))

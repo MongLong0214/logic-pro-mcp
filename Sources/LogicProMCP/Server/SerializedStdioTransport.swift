@@ -61,6 +61,14 @@ actor SerializedStdioTransport: Transport {
     /// the stderr sink while the other was still waiting for its report (#1003).
     private let reportMidFrameStall: @Sendable (Int, TimeInterval) -> Void
 
+    /// Arms the mid-frame watchdog to run once the deadline has passed. Production schedules it on
+    /// the real clock; a test supplies its own scheduler and fires the watchdog itself, so "the
+    /// deadline passed while the write was stuck" is a step the test takes, not a race with load.
+    private let scheduleWatchdog: @Sendable (TimeInterval, DispatchWorkItem) -> Void
+    static let scheduleWatchdogAfterDeadline: @Sendable (TimeInterval, DispatchWorkItem) -> Void = { deadline, item in
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + deadline, execute: item)
+    }
+
     /// Called once the client is gone: stdin reached EOF or failed, or stdout refused a frame with
     /// EPIPE. #1565: without it the end of the input only ended the SDK's receive loop, and nothing
     /// bounded the teardown after it or noticed a client that died while some other process still
@@ -75,6 +83,8 @@ actor SerializedStdioTransport: Transport {
          writeDeadline: TimeInterval = 30,
          reportMidFrameStall: @escaping @Sendable (Int, TimeInterval) -> Void
             = SerializedStdioTransport.reportMidFrameStallToStderr,
+         scheduleWatchdog: @escaping @Sendable (TimeInterval, DispatchWorkItem) -> Void
+            = SerializedStdioTransport.scheduleWatchdogAfterDeadline,
          onPeerGone: (@Sendable (String) -> Void)? = nil,
          responseLedger: ResponseLedger? = nil) {
         self.onPeerGone = onPeerGone
@@ -83,6 +93,7 @@ actor SerializedStdioTransport: Transport {
         self.outputFD = output
         self.writeDeadline = writeDeadline
         self.reportMidFrameStall = reportMidFrameStall
+        self.scheduleWatchdog = scheduleWatchdog
         self.logger = logger ?? Logger(label: "logic-pro-mcp.serialized-stdio") { _ in
             SwiftLogNoOpLogHandler()
         }
@@ -202,9 +213,10 @@ actor SerializedStdioTransport: Transport {
         let fd = outputFD
         let deadline = writeDeadline
         let report = reportMidFrameStall
+        let schedule = scheduleWatchdog
         let peerGone = onPeerGone
         do {
-            try await write(frame, fd: fd, deadline: deadline, report: report)
+            try await write(frame, fd: fd, deadline: deadline, report: report, schedule: schedule)
             responseLedger?.wrote(data)
         } catch let error as POSIXError where error.code == .EPIPE {
             responseLedger?.writeFailed()
@@ -214,7 +226,8 @@ actor SerializedStdioTransport: Transport {
     }
 
     private func write(
-        _ frame: Data, fd: Int32, deadline: TimeInterval, report: @escaping @Sendable (Int, TimeInterval) -> Void
+        _ frame: Data, fd: Int32, deadline: TimeInterval, report: @escaping @Sendable (Int, TimeInterval) -> Void,
+        schedule: @escaping @Sendable (TimeInterval, DispatchWorkItem) -> Void
     ) async throws {
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Swift.Error>) in
             // Serial queue + blocking write ⇒ each frame is flushed atomically,
@@ -248,8 +261,7 @@ actor SerializedStdioTransport: Transport {
                 let watchdog = DispatchWorkItem {
                     report(frame.count, deadline)
                 }
-                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + deadline,
-                                                               execute: watchdog)
+                schedule(deadline, watchdog)
                 do {
                     try SerializedStdioTransport.writeAll(frame, to: fd)
                     watchdog.cancel()

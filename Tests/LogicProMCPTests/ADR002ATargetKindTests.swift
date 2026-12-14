@@ -643,7 +643,8 @@ struct ADR002ATargetKindTests {
                 params: ["target_ref": .string(mixerReference.rawValue), "value": .double(0.5)],
                 router: mixerRouter,
                 cache: cache,
-                targetRegistry: registry
+                targetRegistry: registry,
+                verifiedGate: VerifiedOpGate()
             )
             let volumeBody = object(volume)
             let v1 = try #require(volume.isError)
@@ -658,7 +659,8 @@ struct ADR002ATargetKindTests {
                 params: ["target_ref": .string(mixerReference.rawValue), "value": .double(-0.25)],
                 router: mixerRouter,
                 cache: cache,
-                targetRegistry: registry
+                targetRegistry: registry,
+                verifiedGate: VerifiedOpGate()
             )
             let v2 = try #require(pan.isError)
             #expect(!v2)
@@ -795,7 +797,8 @@ struct ADR002ATargetKindTests {
                 params: ["target_ref": .string(pluginReference.rawValue), "value": .double(0.5)],
                 router: router,
                 cache: cache,
-                targetRegistry: registry
+                targetRegistry: registry,
+                verifiedGate: VerifiedOpGate()
             )
             let v1 = try #require(mixerResult.isError)
             #expect(v1)
@@ -869,7 +872,8 @@ struct ADR002ATargetKindTests {
                 params: ["target_ref": .string(reference.rawValue), "value": .double(0.5)],
                 router: staleMixerRouter,
                 cache: cache,
-                targetRegistry: registry
+                targetRegistry: registry,
+                verifiedGate: VerifiedOpGate()
             )
             let v1 = try #require(result.isError)
             #expect(v1)
@@ -1032,7 +1036,8 @@ struct ADR002ATargetKindTests {
                 params: ["target_ref": .string(reference.rawValue), "value": .double(0.5)],
                 router: staleRouter,
                 cache: cache,
-                targetRegistry: registry
+                targetRegistry: registry,
+                verifiedGate: VerifiedOpGate()
             )
             let v2 = try #require(stale.isError)
             #expect(v2)
@@ -1057,7 +1062,8 @@ struct ADR002ATargetKindTests {
                 ],
                 router: router,
                 cache: cache,
-                targetRegistry: registry
+                targetRegistry: registry,
+                verifiedGate: VerifiedOpGate()
             )
             let v1 = try #require(result.isError)
             #expect(!v1)
@@ -1087,7 +1093,8 @@ struct ADR002ATargetKindTests {
                 ],
                 router: mutationRouter,
                 cache: cache,
-                targetRegistry: registry
+                targetRegistry: registry,
+                verifiedGate: VerifiedOpGate()
             )
             let v1 = try #require(mutation.isError)
             #expect(!v1)

@@ -14,7 +14,6 @@ classify rows offline. Publication and navigation replay require the original wo
 capture history.
 """
 import datetime
-import fcntl
 import functools
 import importlib.util
 import json
@@ -22,7 +21,6 @@ import os
 import re
 import shlex
 import sys
-import tempfile
 from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -321,44 +319,216 @@ def write_unconfirmed(repo, date, locale, texts, kind="navigation-free"):
     return path, command
 
 
-def _publish(directory, evidence, records, census):
-    """Publish an immutable set. A second same-day capture cannot replace any member."""
-    directory = Path(directory)
-    compact = _module("compact_json")
-    files = {directory / (rid + ".json"): compact.dumps(record, 2).encode() for rid, record in records.items()}
-    # Install evidence last. A partial write cannot validate any of its dependants.
-    files[directory / evidence] = _EVIDENCE.dumps(census).encode()
-    (directory / "evidence").mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=".census-", dir=directory) as scratch:
-        staged = {}
-        for index, (path, contents) in enumerate(files.items()):
-            part = Path(scratch) / str(index)
-            part.write_bytes(contents)
-            staged[path] = part
-        # Concurrent ingests of the same worktree must not adopt one another's
-        # partially installed files. The directory lock leaves no lock file.
-        fd = os.open(directory, os.O_RDONLY)
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            for path, contents in files.items():
-                if path.is_symlink() or (path.exists() and path.read_bytes() != contents):
-                    raise ValueError(f"refusing to replace {path.name} with another measurement")
-            for path in directory.glob("*-census.json"):
-                if path not in files and evidence in json.loads(path.read_text(encoding="utf-8")).get("evidence", []):
-                    raise ValueError(f"unmatched census record {path.name}")
+def _strings(rows):
+    return {value for row in rows for field in ("title", "description", "help", "value")
+            if (value := row.get(field))}
+
+
+def saved_strings(repo, locale, declared, kind, selected=None, record_id=None, steps=None):
+    """A recheck must not let a newer capture answer for the requested record."""
+    obs = os.path.join(repo, "docs", "observations")
+    evidence = _module("census_evidence")
+    with evidence.capture_lock(obs):
+        return _saved_strings(obs, evidence, locale, declared, kind, selected, record_id, steps)
+
+
+def _saved_strings(obs, evidence, locale, declared, kind, selected, record_id, steps):
+    records = {}
+    for name in sorted(os.listdir(obs)):
+        if not name.endswith("-census.json") or f"-{locale}-" not in name:
+            continue
+        if name.endswith("-navigated-census.json") != (kind == "navigation"):
+            continue
+        if record_id is not None and name != record_id + ".json":
+            continue
+        with open(os.path.join(obs, name), encoding="utf-8") as handle:
+            record = json.load(handle)
+        # Other probes also use the -census suffix. Their reports are not AX captures.
+        refs = record["evidence"]
+        if not any(evidence.is_census_file(rel) for rel in refs):
+            continue
+        surface = record["surface"]
+        if selected is not None and surface not in selected:
+            continue
+        if surface in records:
+            raise ValueError(f"multiple readings of {surface}; specify --record")
+        host = record["host"]
+        if host.get("locale") != locale or any(host.get(k) != declared[k] for k in ("version", "build")):
+            raise ValueError(f"{name} was filed on a different release or locale; specify a matching --record")
+        rel, = refs
+        filename = os.path.basename(rel)
+        match = evidence.EVIDENCE_NAME.fullmatch(filename)
+        if not match or rel != "evidence/" + filename or match.groups()[1:3] != (locale, kind):
+            raise ValueError(f"invalid evidence for {surface}")
+        date, _, sequence = match[1].partition(".")
+        suffix = f"-r{sequence}" if sequence else ""
+        action = "-navigated" if kind == "navigation" else ""
+        rid = f"{date}-{locale}-{surface.replace('.', '-')}{suffix}{action}-census"
+        if record["id"] != rid or record["date"] != date or name != rid + ".json":
+            raise ValueError(f"record and evidence name different readings for {surface}")
+        records[surface] = record
+    if not records or (selected is not None and set(records) != set(selected)):
+        raise ValueError(f"no matching {kind} records for {locale} on the declared release")
+    readings = {}
+    expected = {}
+    for surface, record in records.items():
+        rel, = record["evidence"]
+        if rel not in readings:
+            readings[rel] = evidence.load(os.path.join(obs, rel))
+        saved = readings[rel]
+        if saved.get("kind", "navigation-free") != kind:
+            raise ValueError(f"wrong capture kind for {surface}")
+        if "kind" not in saved and (not record_id or "steps" in saved or "process" in saved["host"]):
+            raise ValueError(f"missing capture kind for {surface}")
+        binding, rows = _binding(saved, rel)[record["id"]]
+        if not _matches(record, binding):
+            raise ValueError(f"changed saved reading for {surface}")
+        if kind != "navigation":
+            expected[surface] = _strings(rows)
+            continue
+        # Before step IDs were recorded, these surfaces each had one opener.
+        # Do not infer an opener from a caller's filtered selection, or from
+        # a shared surface such as the Save and Import panels.
+        legacy_step = None
+        if (record_id and record.get("schema") == 3 and "steps" not in saved
+                and "process" not in saved["host"] and all("step" not in row for row in saved["census"])):
+            single = {"system.preferences": "key_commands", "arrange.track_creation": "new_tracks",
+                      "arrange.locators": "go_to_position", "system.midi": "control_surface_setup",
+                      "editor.step": "step_input_keyboard", "project.export": "export_all_tracks_as_audio_files"}
+            current_ids = [s["id"] for s in steps if s["surface"] == surface]
+            if surface in single and current_ids == [single[surface]]:
+                legacy_step = single[surface]
+        per_step = {}
+        for row in rows:
+            name = row.get("step", legacy_step)
+            if not isinstance(name, str) or not name:
+                raise ValueError(f"the saved {surface} rows do not identify their navigation step")
+            per_step.setdefault(name, []).append(row)
+        wanted = selected[surface] if selected is not None else set(per_step)
+        if not wanted <= per_step.keys():
+            raise ValueError(f"no rows for the selected steps on {surface}")
+        for name in wanted:
+            current, = [s for s in steps if s["id"] == name]
+            if current["surface"] != surface:
+                raise ValueError(f"changed surface for {name}")
+            if "steps" in saved:
+                report, = [s for s in saved["steps"] if s["id"] == name]
+                if (report["plan"] != current or report["surface"] != surface or report["status"] != "OPENED"
+                        or report["rows"] != len(per_step[name])):
+                    raise ValueError(f"changed navigation step or incomplete reading for {name}")
+            expected[surface, name] = _strings(per_step[name])
+    return expected
+
+
+def compare_strings(locale, expected, rows, out=print, *, single_record=False, by_step=False):
+    """Exit 1 on changed strings, missing surfaces or a newly reached surface."""
+    current = {}
+    for row in rows:
+        surface = classify(row, locale)
+        if surface and (not single_record or surface in expected):
+            key = (surface, row["step"]) if by_step else surface
+            current.setdefault(key, set()).update(_strings([row]))
+    different = False
+    for surface in sorted(expected.keys() | current.keys()):
+        before, after = expected.get(surface), current.get(surface)
+        if before == after:
+            out(f"agrees   {surface}: {len(before)} strings unchanged")
+            continue
+        different = True
+        gone = sorted((before or set()) - (after or set()))
+        new = sorted((after or set()) - (before or set()))
+        out(f"DISAGREES {surface}: {len(gone)} string(s) gone, {len(new)} new")
+        for value in gone[:6]:
+            out(f"    - {value[:80]}")
+        for value in new[:6]:
+            out(f"    + {value[:80]}")
+    return int(different)
+
+
+def capture_number(repo, obs, date, locale, kind, census):
+    """Order a same-day retry by the private observation time, never the filing time."""
+    directory = Path(obs) / "evidence"
+    if not directory.is_dir():
+        return 0
+    latest = None
+    for path in sorted(directory.iterdir(), reverse=True):
+        match = _EVIDENCE.EVIDENCE_NAME.fullmatch(path.name)
+        if not match or match.group(2, 3) != (locale, kind):
+            continue
+        day, _, serial = match[1].partition(".")
+        if day != date:
+            continue
+        saved = _EVIDENCE.load(path)
+        number = int(serial or 0)
+        if saved.get("capture") == census["capture"]:
+            if _EVIDENCE.dumps(saved) != _EVIDENCE.dumps(census):
+                raise ValueError("changed capture with a reused identity")
+            return number
+        if latest is None:
+            latest = number, saved
+    if latest is None:
+        return 0
+    number, saved = latest
+    if number >= 999999 or _EVIDENCE.capture_time(repo, census) <= _EVIDENCE.capture_time(repo, saved):
+        raise ValueError("a same-day capture must be demonstrably newer than the previous reading")
+    return number + 1
+
+
+def finish_filing(obs, pending):
+    """Recover a killed writer. Only undo links still owned by its staging directory."""
+    if pending.is_symlink():
+        raise ValueError("unsafe census staging directory")
+    try:
+        entries = list(pending.iterdir())
+    except FileNotFoundError:
+        return
+    committed = pending / "verified"
+    evidence = _module("census_evidence")
+    pairs = []
+    for staged in entries:
+        if staged.is_symlink() or not staged.is_file():
+            raise ValueError(f"unexpected census staging entry: {staged}")
+        if staged == committed:
+            continue
+        if evidence.EVIDENCE_NAME.fullmatch(staged.name):
+            path = obs / "evidence" / staged.name
+        elif re.fullmatch(r"\d{4}-\d\d-\d\d-.+-census\.json", staged.name):
+            path = obs / staged.name
+        else:
+            raise ValueError(f"unexpected census staging entry: {staged}")
+        pairs.append((staged, path))
+    if committed not in entries:
+        for staged, path in pairs:
             try:
-                for path, part in staged.items():
-                    if not path.exists():
-                        os.link(part, path)
-            except BaseException:
-                # A link can succeed just before the interrupt. Only remove
-                # files still sharing the inode we staged for this attempt.
-                for path, part in reversed(list(staged.items())):
-                    if path.exists() and part.samefile(path):
-                        path.unlink()
-                raise
-        finally:
-            os.close(fd)
+                if os.path.samestat(staged.stat(), path.lstat()):
+                    path.unlink()
+            except FileNotFoundError:
+                pass
+    for staged, _ in pairs:
+        staged.unlink()
+    # Keep the receipt through cleanup. Interruption here cannot roll back a verified capture.
+    if committed in entries:
+        committed.unlink()
+    pending.rmdir()
+
+
+def publish(files, obs, pending):
+    """Keep a private hard link to every new file until the entire set reads back."""
+    pending.mkdir(mode=0o700)
+    try:
+        for path, text in files:
+            staged = pending / os.path.basename(path)
+            with staged.open("x", encoding="utf-8", newline="\n") as handle:
+                handle.write(text)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.link(staged, path)
+            with open(path, encoding="utf-8") as saved:
+                if saved.read() != text:
+                    raise OSError(f"saved census differs from the reading at {path}")
+        (pending / "verified").touch(exist_ok=False)
+    finally:
+        finish_filing(obs, pending)
 
 
 def group_rows(census, *, archive=False):
@@ -376,7 +546,7 @@ def group_rows(census, *, archive=False):
 
 
 def observations(surface, rows):
-    strings = sorted({v for r in rows for k in ("title", "description", "help", "value") if (v := r.get(k))})
+    strings = sorted(_strings(rows))
     identifiers = sorted({r["identifier"] for r in rows if r.get("identifier")})
     return [
         {"what": f"rows on {surface}", "rows": len(rows),
@@ -386,8 +556,9 @@ def observations(surface, rows):
     ]
 
 
-def record_id(date, locale, surface, kind):
-    return f"{date}-{locale}-{surface.replace('.', '-')}-{'navigated-' if kind == 'navigation' else ''}census"
+def record_id(date, locale, surface, kind, sequence=""):
+    suffix = f"-r{sequence}" if sequence else ""
+    return f"{date}-{locale}-{surface.replace('.', '-')}{suffix}-{'navigated-' if kind == 'navigation' else ''}census"
 
 
 def _binding(census, rel):
@@ -395,23 +566,45 @@ def _binding(census, rel):
     host = census["host"]
     locale = host["locale"]
     kind = census.get("kind") or "navigation-free"
-    date = census["capture"]["date"] if "capture" in census else rel.split("/")[1][:10]
-    datetime.date.fromisoformat(date)
-    stem = f"evidence/{date}-{locale}-{kind}"
-    if kind not in ("navigation-free", "navigation") or rel not in (stem + ext for ext in _EVIDENCE.EXTENSIONS):
+    match = _EVIDENCE.EVIDENCE_NAME.fullmatch(os.path.basename(rel))
+    if not match or rel != "evidence/" + match[0] or match.group(2, 3) != (locale, kind):
         raise ValueError("wrong census filename or kind")
+    date, _, sequence = match[1].partition(".")
+    datetime.date.fromisoformat(date)
+    if "capture" in census and census["capture"]["date"] != date:
+        raise ValueError("wrong census measurement date")
+    if sequence and ("capture" not in census or int(sequence) == 0 or not rel.endswith(".jsonl")):
+        raise ValueError("invalid census sequence")
     archive = rel.endswith(".census.json") and "kind" not in census and "capture" not in census
-    return {
-        record_id(date, locale, surface, kind):
-        (dict(id=record_id(date, locale, surface, kind), date=date, surface=surface, host=host,
-              schema=2 if archive else 3, evidence=[rel], observations=observations(surface, rows)), rows)
-        for surface, rows in group_rows(census, archive=archive)[0].items()
-    }
+    bindings = {}
+    for surface, rows in group_rows(census, archive=archive)[0].items():
+        rid = record_id(date, locale, surface, kind, sequence)
+        bindings[rid] = (dict(id=rid, date=date, surface=surface, host=host,
+                              schema=2 if archive else 3, evidence=[rel], observations=observations(surface, rows)), rows)
+    return bindings
 
 
 def _matches(record, expected):
     # Keep booleans and floating point values distinct from integer counts.
     return json.dumps({k: record[k] for k in expected}, sort_keys=True) == json.dumps(expected, sort_keys=True)
+
+
+def complete_capture(path, census, owners):
+    """Return the rows per surface only after the full set of owners reads back."""
+    expected = _binding(census, "evidence/" + os.path.basename(path))
+    result = {}
+    for name, record in owners:
+        rid = record["id"]
+        if rid not in expected or os.path.basename(name) != rid + ".json":
+            raise ValueError(f"wrong census owner: {name}")
+        binding, rows = expected[rid]
+        surface = binding["surface"]
+        if surface in result or not _matches(record, binding):
+            raise ValueError(f"wrong or duplicate census record: {name}")
+        result[surface] = record, rows
+    if len(result) != len(expected):
+        raise ValueError(f"incomplete capture: {path}")
+    return result
 
 
 def verify_records(census, rel, records):
@@ -431,7 +624,7 @@ def generated_rows(record, directory):
     refs = record.get("evidence") or []
     # Reserve the writer's ID shape even when someone strips the evidence and
     # replaces every summary. A descriptive probe name can also end in "-census".
-    named = re.fullmatch(r"\d{4}-\d\d-\d\d-[a-z]{2}-[A-Z]{2}-[a-z_]+-[a-z_]+-(?:navigated-)?census",
+    named = re.fullmatch(r"\d{4}-\d\d-\d\d-[a-z]{2}-[A-Z]{2}-[a-z_]+-[a-z_]+-(?:r[0-9]{6}-)?(?:navigated-)?census",
                          str(record.get("id", "")))
     if not (named or any(isinstance(ref, str) and (ref.endswith(".census.jsonl")
                 or ref.endswith(("-navigation.census.json", "-navigation-free.census.json"))) for ref in refs)
@@ -454,6 +647,18 @@ def generated_rows(record, directory):
 
 
 def main(census_path, repo, write, date=None, canon=None):
+    if not write:
+        return _file(census_path, repo, write, date, canon)
+    evidence = _module("census_evidence")
+    obs = Path(repo) / "docs/observations"
+    obs.mkdir(parents=True, exist_ok=True)
+    pending = obs / evidence.PENDING
+    with evidence.capture_lock(obs, write=True, filing=True):
+        finish_filing(obs, pending)
+        return _file(census_path, repo, write, date, canon, pending)
+
+
+def _file(census_path, repo, write, date, canon, pending=None):
     census = json.loads(Path(census_path).read_text(encoding="utf-8"))
     host = census["host"]
     locale = host["locale"]
@@ -482,7 +687,14 @@ def main(census_path, repo, write, date=None, canon=None):
     #: (surfaces opened by nav-census.py, read, and closed again). The kind names the evidence file, the
     #: record ids, the method the record states and the command that re-reads it.
     kind = census.get("kind") or "navigation-free"
-    ev_rel = f"evidence/{date}-{locale}-{kind}.census.jsonl"
+    try:
+        number = capture_number(repo, obs_dir, date, locale, kind, census) if write else 0
+    except (OSError, KeyError, TypeError, ValueError) as error:
+        print(f"REFUSED: cannot resolve the same-day measurement: {error}")
+        return 1
+    sequence = f"{number:06d}" if number else ""
+    stamp = f"{date}.{sequence}" if sequence else date
+    ev_rel = f"evidence/{stamp}-{locale}-{kind}.census.jsonl"
 
     # Validate the original receipt first. Preview, summaries and evidence all
     # use the same projection the trusted probes registered.
@@ -493,7 +705,7 @@ def main(census_path, repo, write, date=None, canon=None):
     records = {}
     refused = []
     for surface, rows in sorted(buckets.items()):
-        rid = record_id(date, locale, surface, kind)
+        rid = record_id(date, locale, surface, kind, sequence)
         summary = observations(surface, rows)
         strings = summary[1]["strings"]
         canon_fields, near, unconfirmed = canon_blocks(strings, locale, canon)
@@ -509,8 +721,9 @@ def main(census_path, repo, write, date=None, canon=None):
             "host": host,
             "reverify": {
                 "kind": "script",
-                "command": (f"Scripts/observations/nav-census.py {locale} --compare" if kind == "navigation"
-                            else f"Scripts/observations/locale-census.sh {locale}"),
+                "command": (f"Scripts/observations/nav-census.py {shlex.quote(locale)} --compare"
+                            if kind == "navigation" else f"Scripts/observations/locale-census.sh {shlex.quote(locale)}")
+                           + f" --record {shlex.quote(rid)}",
                 "expected": f"a census in {locale} whose {surface} rows carry the same {len(strings)} distinct strings; a differing set means Logic's labels moved and every provenance citing this record wants re-reading",
                 "cost": "~1 min with Logic open on the fixture project in that locale",
             },
@@ -577,8 +790,24 @@ def main(census_path, repo, write, date=None, canon=None):
         print(f"  {rid}: {rec['observations'][0]['rows']} rows, {rec['observations'][0]['distinct_strings']} strings")
     if not write:
         return 0
+    obs = Path(obs_dir)
+    ev_path = obs / ev_rel
+    # Keep the exact prior bytes on retry. No different record, orphaned
+    # reference, or symlink may adopt an older measurement's name.
+    compact = _module("compact_json")
+    files = [(obs / f"{rid}.json", compact.dumps(rec, 2)) for rid, rec in records.items()]
+    files.append((ev_path, _EVIDENCE.dumps(census)))
     try:
-        _publish(obs_dir, ev_rel, records, dict(census, kind=kind))
+        ev_path.parent.mkdir(exist_ok=True)
+        owners = _EVIDENCE.owners(obs).get(str(ev_path), [])
+        if ev_path.exists():
+            complete_capture(ev_path, census, owners)
+            if any(p.is_symlink() or p.read_bytes() != text.encode() for p, text in files):
+                raise ValueError("refusing to replace a prior measurement")
+        elif owners:
+            raise ValueError(f"unmatched census record for {ev_rel}")
+        else:
+            publish(files, obs, pending)
     except (OSError, ValueError) as error:
         print(f"REFUSED: {error}")
         return 1

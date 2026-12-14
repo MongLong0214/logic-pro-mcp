@@ -1444,7 +1444,7 @@ extension Issue965HeldSelectionAssociationTests {
                         poller: StatePoller(axChannel: f.channel(), cache: cache,
                             runtime: .init(hasVisibleWindow: { false }, keyboardFocus: { .notTextEditing })),
                         dialogPresent: { false }, supportBundleExporter: nil, sagaJournal: journal,
-                        mutationGate: gate, liveTrackNames: { [:] })
+                        mutationGate: gate, liveTrackNames: { [:] }, verifiedGate: VerifiedOpGate())
                     let planHandler = try #require(OperationHandlerRegistry.handler(tool: "logic_project", command: "plan_session_repair"))
                     var sendIntent: [String: Value] = ["target": .string("source"),
                         canonicalSend == "physical_slot" ? "physical_slot" : "observed_ordinal": .int(1)]
@@ -2351,7 +2351,7 @@ extension Issue965HeldSelectionAssociationTests {
             let dependencies = HandlerDependencies(router: router, cache: cache, targetRegistry: registry,
                 poller: StatePoller(axChannel: f.channel(), cache: cache,
                     runtime: .init(hasVisibleWindow: { true }, projectFileReader: .unavailable, keyboardFocus: { .notTextEditing })),
-                dialogPresent: { false }, supportBundleExporter: nil, mutationGate: gate, liveTrackNames: { [:] })
+                dialogPresent: { false }, supportBundleExporter: nil, mutationGate: gate, liveTrackNames: { [:] }, verifiedGate: VerifiedOpGate())
             if levelMode != nil {
                 func runLevelModePhase() async throws {
                     let set = try #require(OperationHandlerRegistry.handler(tool: "logic_mixer", command: "set_send_level_verified"))
@@ -2532,7 +2532,7 @@ extension Issue965HeldSelectionAssociationTests {
                             poller: StatePoller(axChannel: f.channel(), cache: cache,
                                 runtime: .init(hasVisibleWindow: { true }, projectFileReader: .unavailable, keyboardFocus: { .notTextEditing })),
                             dialogPresent: { false }, supportBundleExporter: nil, sagaJournal: journal,
-                            mutationGate: gate, liveTrackNames: { [:] })
+                            mutationGate: gate, liveTrackNames: { [:] }, verifiedGate: VerifiedOpGate())
                         var stepParams = params
                         stepParams.removeValue(forKey: "target_ref")
                         stepParams["level_db"] = .string("-6")
@@ -2971,7 +2971,7 @@ extension Issue965HeldSelectionAssociationTests {
                             poller: StatePoller(axChannel: f.channel(), cache: cache,
                                 runtime: .init(hasVisibleWindow: { true }, projectFileReader: .unavailable, keyboardFocus: { .notTextEditing })),
                             dialogPresent: { false }, supportBundleExporter: nil, sagaJournal: journal,
-                            mutationGate: gate, liveTrackNames: { [:] })
+                            mutationGate: gate, liveTrackNames: { [:] }, verifiedGate: VerifiedOpGate())
                         var stepParams = params
                         stepParams.removeValue(forKey: "target_ref")
                         if case .issued(let project)? = capture.projectIssuance { stepParams["project_ref"] = .string(project.rawValue) }
@@ -3243,7 +3243,7 @@ extension Issue965HeldSelectionAssociationTests {
                         poller: StatePoller(axChannel: f.channel(), cache: cache,
                             runtime: .init(hasVisibleWindow: { true }, projectFileReader: .unavailable, keyboardFocus: { .notTextEditing })),
                         dialogPresent: { false }, supportBundleExporter: nil, sagaJournal: journal,
-                        mutationGate: gate, liveTrackNames: { [:] })
+                        mutationGate: gate, liveTrackNames: { [:] }, verifiedGate: VerifiedOpGate())
                     var stepParams = params; stepParams.removeValue(forKey: "target_ref")
                     if sagaMode != "refs_disabled", case .issued(let project)? = capture.projectIssuance {
                         stepParams["project_ref"] = .string(project.rawValue)

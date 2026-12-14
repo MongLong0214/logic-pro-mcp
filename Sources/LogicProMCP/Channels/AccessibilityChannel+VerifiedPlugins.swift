@@ -3104,6 +3104,145 @@ extension AccessibilityChannel {
         ]
     }
 
+    // The same insert can display 11 characters on insertion and 10 once
+    // settled. Only expand measured names, never a caller-supplied completion.
+    // Keep the literal label in the insert reference and out of stock aliases.
+    private static let measuredVendorNames = ["Supercharger"]
+
+    static func passiveManifestDisplayName(for slot: String) -> String {
+        guard slot.count >= 10 else { return slot }
+        let candidates = measuredVendorNames.filter { $0.hasPrefix(slot) }
+        return candidates.count == 1 ? candidates[0] : slot
+    }
+
+    /// A display name alone grants no authority to open, select, switch or close an editor.
+    private static func passiveHostManifest(
+        target: AXPluginTrackBinding.Binding, insert: Int, slotName: String,
+        slots: [AXLogicProElements.PluginInsertSlot], operation: String, identity: [String: Any],
+        buildFingerprint: String, contextIsCurrent: () -> Bool, runtime: AXLogicProElements.Runtime
+    ) -> ChannelResult {
+        func refuse(_ detail: String, error: HonestContract.FailureError = .windowIdentityUnresolved,
+                    failure: AXHelpers.AXStatusError? = nil) -> ChannelResult {
+            var extras: [String: Any] = [
+                "operation": operation, "target_identity": identity,
+                "what_was_attempted": "read one existing Controls editor for the occupied insert",
+                "what_was_observed": detail, "opener_action_attempted": false,
+                "write_attempted": false, "safe_to_retry": false,
+            ]
+            if let failure { extras["plugin_window_read_failure"] = failure.diagnosticLabel }
+            return .error(HonestContract.encodeV2StateC(error: error, extras: extras))
+        }
+
+        let pluginID = passiveManifestDisplayName(for: slotName)
+        func editor() -> AXLogicProElements.PluginWindowMatch {
+            AXLogicProElements.pluginWindowMatch(
+                forTrackName: target.trackName, matchingPluginID: pluginID,
+                matchingObservedPluginName: pluginID, matchingSliderDescription: nil,
+                requiringMatchingSlider: false, runtime: runtime
+            )
+        }
+        func unique(_ inventory: [AXLogicProElements.PluginInsertSlot]) -> Bool {
+            inventory.filter { slot in
+                guard let name = slot.name?.trimmingCharacters(in: .whitespacesAndNewlines) else { return false }
+                guard measuredVendorNames.contains(pluginID) else { return name == slotName }
+                // A peer may expose more or fewer characters than the target.
+                return !name.isEmpty && (name.hasPrefix(slotName) || pluginID.hasPrefix(name))
+            }.count == 1
+        }
+        func bound() -> Bool {
+            guard contextIsCurrent(),
+                  AXPluginTrackBinding.isStable(target, requiringEditorIdentity: true, runtime: runtime),
+                  let current = verifiedInsertSlots(in: target.strip, runtime: runtime.ax),
+                  current.indices.contains(insert), current[insert].index == slots[insert].index,
+                  current[insert].readStatus == .occupiedReadable,
+                  current.allSatisfy({ $0.isEmpty || $0.readStatus == .occupiedReadable }),
+                  CFEqual(current[insert].element, slots[insert].element),
+                  current[insert].name == slotName, unique(current) else { return false }
+            return AXHelpers.getDescription(slots[insert].element, runtime: runtime.ax)?
+                .utf8.elementsEqual(slotName.utf8) == true
+        }
+        guard unique(slots), bound() else {
+            return refuse("the occupied insert does not uniquely identify the displayed plug-in")
+        }
+        let window: AXUIElement
+        switch editor() {
+        case let .unique(candidate): window = candidate
+        case let .unreadable(error):
+            return refuse("the editor census was unreadable", failure: error)
+        case let .pluginIdentityMismatch(names):
+            return .error(pluginWindowPluginMismatchStateC(operation, identity, pluginID: pluginID, observedNames: names))
+        default: return refuse("no unique matching editor was already open")
+        }
+
+        // Only an observed empty row list may settle. Never retry an AX failure,
+        // a different table, a different editor, or a populated but unpaired row.
+        var retainedTable: AXUIElement?
+        func checkEditor() -> ChannelResult? {
+            guard logicOwnedPopupMenuWindowCount(runtime: runtime) == 0, bound() else {
+                return refuse("the insert or project changed, or menu absence was not confirmed")
+            }
+            switch editor() {
+            case let .unreadable(error): return refuse("the editor census was unreadable", failure: error)
+            case let .unique(live) where CFEqual(live, window): break
+            default: return refuse("the original editor was no longer unique")
+            }
+            let ax = runtime.ax
+            switch AXLogicProElements.pluginEditorCensus(in: window, role: kAXTableRole, runtime: ax) {
+            case let .failure(error): return refuse("the table census was unreadable", failure: error)
+            case let .success(census):
+                guard census.matches.count == 1, let table = census.matches.first,
+                      retainedTable.map({ CFEqual($0, table) }) ?? true else {
+                    return refuse("one existing Controls table was not confirmed", error: .pluginViewNotConfirmed)
+                }
+                retainedTable = table
+            }
+            switch AXLogicProElements.pluginEditorCensus(in: window, role: kAXSliderRole, runtime: ax) {
+            case let .failure(error): return refuse("the slider census was unreadable", failure: error)
+            case let .success(census):
+                for slider in census.matches {
+                    let read: Result<String?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
+                        slider, kAXDescriptionAttribute as String, runtime: ax
+                    )
+                    switch read {
+                    case .success(let text) where text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false:
+                        continue
+                    case .failure(let error) where error.isDefinitiveAbsence: continue
+                    case .failure(let error): return refuse("the slider description was unreadable", failure: error)
+                    default: return refuse("a native editor slider was visible", error: .pluginViewNotConfirmed)
+                    }
+                }
+            }
+            return nil
+        }
+
+        for attempt in 0...4 {
+            if let refusal = checkEditor() { return refusal }
+            guard let table = retainedTable else { return refuse("the Controls table was missing") }
+            switch ControlsViewBooleanParameterWriter.controlsRows(in: table, runtime: runtime.ax) {
+            case let .failure(error): return refuse("the Controls rows were unreadable", failure: error)
+            case let .success(rows) where rows.isEmpty:
+                if attempt < 4 { usleep(40_000) }
+                continue
+            case .success: break
+            }
+            // The window census trims header text. Bind the manifest to the raw
+            // display name on the same read that supplies its identity evidence.
+            guard let observation = ControlsViewParameterEnumerator.enumerate(
+                in: window, buildFingerprint: buildFingerprint, expectedWindowTitle: target.trackName,
+                exactPluginName: pluginID, expectedTable: table, runtime: runtime.ax
+            ), !observation.manifest.parameters.isEmpty else {
+                return refuse("no unambiguous same-cell label and control pair was confirmed", error: .pluginViewNotConfirmed)
+            }
+            if let refusal = checkEditor() { return refusal }
+            var extras = hostParameterManifestEnvelope(observation, operation: operation, targetIdentity: identity)
+            extras["opener_action_attempted"] = false
+            extras["plugin_view_restore_attempted"] = false
+            extras["plugin_view_restore_observed"] = true
+            return .success(HonestContract.encodeV2StateA(extras: extras))
+        }
+        return refuse("the Controls table remained empty", error: .pluginViewNotConfirmed)
+    }
+
     /// Shared exact occupied-insert acquisition, observed parameter access and
     /// owned UI cleanup. Reads return before every setter/walker branch. Writes
     /// retain their established requested-versus-observed verification contract.
@@ -3331,6 +3470,15 @@ extension AccessibilityChannel {
                     "write_attempted": false,
                 ]
             ))
+        }
+
+        if matchesTargetBoundObservedPluginName,
+           case let .readManifest(buildFingerprint, contextIsCurrent) = access {
+            return passiveHostManifest(
+                target: target, insert: insert, slotName: pluginID, slots: slots, operation: operation,
+                identity: identity, buildFingerprint: buildFingerprint,
+                contextIsCurrent: contextIsCurrent, runtime: runtime
+            )
         }
 
         let conflictingInsertIndices = slots.compactMap { slot -> Int? in

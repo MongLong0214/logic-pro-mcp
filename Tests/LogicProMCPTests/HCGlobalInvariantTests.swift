@@ -607,7 +607,7 @@ struct HCGlobalInvariantTests {
                 params["target_ref"] = .string(context.reference)
                 return await FeatureFlags.withAdr002TargetRefForTests(true) {
                     await MixerDispatcher.handle(command: routeCase.command, params: params,
-                        router: router, cache: context.cache, targetRegistry: context.registry)
+                        router: router, cache: context.cache, targetRegistry: context.registry, verifiedGate: VerifiedOpGate())
                 }
             }
             if routeCase.command == "set_input_bus_verified" || routeCase.command == "set_send_output_verified"
@@ -633,10 +633,10 @@ struct HCGlobalInvariantTests {
                 params["target_ref"] = .string(try #require(physicalReference))
                 return await FeatureFlags.withAdr002TargetRefForTests(true) {
                     await MixerDispatcher.handle(command: routeCase.command, params: params,
-                        router: router, cache: physicalCache, targetRegistry: registry)
+                        router: router, cache: physicalCache, targetRegistry: registry, verifiedGate: VerifiedOpGate())
                 }
             }
-            return await MixerDispatcher.handle(command: routeCase.command, params: routeCase.params, router: router, cache: cache)
+            return await MixerDispatcher.handle(command: routeCase.command, params: routeCase.params, router: router, cache: cache, verifiedGate: VerifiedOpGate())
         case "logic_midi":
             return await MIDIDispatcher.handle(command: routeCase.command, params: routeCase.params, router: router, cache: cache,
                 trackFileExport: { _, _, _, _ in

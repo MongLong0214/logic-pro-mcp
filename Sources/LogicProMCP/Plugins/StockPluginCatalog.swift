@@ -1258,10 +1258,10 @@ enum StockPluginCatalog {
                     "read-only metadata; no parameter write qualification"]))
     ]
 
-    /// #1430: read-only Controls-view rows measured on the current Logic, ko-KR and en, with
-    /// `get_host_parameter_manifest`. The row labels are the plug-in's own and were English
-    /// under the Korean UI. Values come back as the raw AXValue plus the verbatim display.
+    /// #1430: Controls rows observed under the Korean UI retain their English labels.
+    /// Sliders expose both the raw AXValue and the verbatim display.
     private static func controlsViewReads(_ rows: [(String, String, String, String)],
+                                          observedAt: String = "2026-12-12",
                                           evidence: String) -> [StockPluginParameterMetadata] {
         rows.map { id, name, row, role in
             StockPluginParameterMetadata(id: id, displayName: name,
@@ -1272,11 +1272,99 @@ enum StockPluginCatalog {
                 controlsViewRowLabel: row, controlsViewControlRole: role,
                 availabilityState: .observed,
                 provenance: .observed(method: "controls_view_read_only_observation",
-                    observedAt: "2026-12-12",
+                    observedAt: observedAt,
                     logicVersion: "\(AXLocalePolicy.currentLogicVersion) (\(AXLocalePolicy.currentLogicBuild))", locale: "ko-KR",
                     evidence: [evidence, "read-only metadata; no parameter write qualification"]))
         }
     }
+
+    // logic-canon://madsp/Space%20Designer/-/57#name
+    //   value: Load IR
+    // logic-canon://madsp/Space%20Designer/-/3#name
+    //   value: Predelay
+    // logic-canon://madsp/Space%20Designer/-/4#name
+    //   value: Length
+    // logic-canon://madsp/Space%20Designer/-/1#name
+    //   value: Dry Output
+    // logic-canon://madsp/Space%20Designer/-/2#name
+    //   value: Wet Output
+    private static let spaceDesignerParameters = controlsViewReads([
+        ("load_ir", "Load IR", "Load IR:", "AXPopUpButton"),
+        ("predelay", "Predelay", "Predelay:", "AXSlider"),
+        ("length", "Length", "Length:", "AXSlider"),
+        ("dry_output", "Dry Output", "Output Dry:", "AXSlider"),
+        ("wet_output", "Wet Output", "Output Wet:", "AXSlider"),
+    ], observedAt: "2026-12-14", evidence: "Space Designer Controls view on a mono-to-stereo insert under the Korean UI.")
+
+    // logic-canon://madsp/Stereo%20Delay/-/3#name
+    //   value: Delay Time Left
+    // logic-canon://madsp/Stereo%20Delay/-/4#name
+    //   value: Delay Time Right
+    // logic-canon://madsp/Stereo%20Delay/-/12#name
+    //   value: Note Left
+    // logic-canon://madsp/Stereo%20Delay/-/14#name
+    //   value: Note Right
+    // logic-canon://madsp/Stereo%20Delay/-/5#name
+    //   value: Feedback Left
+    // logic-canon://madsp/Stereo%20Delay/-/6#name
+    //   value: Feedback Right
+    // logic-canon://madsp/Stereo%20Delay/-/7#name
+    //   value: Crossfeed L->R
+    // logic-canon://madsp/Stereo%20Delay/-/8#name
+    //   value: Crossfeed R->L
+    // logic-canon://madsp/Stereo%20Delay/-/24#name
+    //   value: Low Cut Left
+    // logic-canon://madsp/Stereo%20Delay/-/26#name
+    //   value: Low Cut Right
+    // logic-canon://madsp/Stereo%20Delay/-/23#name
+    //   value: High Cut Left
+    // logic-canon://madsp/Stereo%20Delay/-/25#name
+    //   value: High Cut Right
+    // logic-canon://madsp/Stereo%20Delay/-/1#name
+    //   value: Mix Left
+    // logic-canon://madsp/Stereo%20Delay/-/2#name
+    //   value: Mix Right
+    // logic-canon://madsp/Stereo%20Delay/-/11#name
+    //   value: Beat Sync
+    private static let stereoDelayParameters = controlsViewReads([
+        ("note_left", "Note Left", "Left Note:", "AXPopUpButton"),
+        ("note_right", "Note Right", "Right Note:", "AXPopUpButton"),
+        ("feedback_left", "Feedback Left", "Left Feedback:", "AXSlider"),
+        ("feedback_right", "Feedback Right", "Right Feedback:", "AXSlider"),
+        ("crossfeed_left_to_right", "Crossfeed L->R", "Crossfeed L->R:", "AXSlider"),
+        ("crossfeed_right_to_left", "Crossfeed R->L", "Crossfeed R->L:", "AXSlider"),
+        ("low_cut_left", "Low Cut Left", "Left Low Cut:", "AXSlider"),
+        ("low_cut_right", "Low Cut Right", "Right Low Cut:", "AXSlider"),
+        ("high_cut_left", "High Cut Left", "Left High Cut:", "AXSlider"),
+        ("high_cut_right", "High Cut Right", "Right High Cut:", "AXSlider"),
+        ("mix_left", "Mix Left", "Left Mix:", "AXSlider"),
+        ("mix_right", "Mix Right", "Right Mix:", "AXSlider"),
+    ], observedAt: "2026-12-14", evidence: "Stereo Delay Controls view on a mono-to-stereo insert under the Korean UI.") + [
+        StockPluginParameterMetadata(
+            id: "delay_time_left", displayName: "Delay Time Left", unit: "raw_ax_value",
+            valueRange: nil, writeMethod: nil, readbackMethod: "ax_controls_view_single_slider_display",
+            controlsViewRowLabel: "Left Delay Time:", controlsViewControlRole: "AXSlider",
+            availabilityState: .observed,
+            provenance: .observed(method: "controls_view_read_only_observation",
+                observedAt: "2026-12-14", logicVersion: "\(AXLocalePolicy.currentLogicVersion) (\(AXLocalePolicy.currentLogicBuild))",
+                locale: "ko-KR", evidence: ["Stereo Delay Controls view, Left Delay Time: one AXSlider"])),
+        StockPluginParameterMetadata(
+            id: "delay_time_right", displayName: "Delay Time Right", unit: "raw_ax_value",
+            valueRange: nil, writeMethod: nil, readbackMethod: "ax_controls_view_single_slider_display",
+            controlsViewRowLabel: "Right Delay Time:", controlsViewControlRole: "AXSlider",
+            availabilityState: .observed,
+            provenance: .observed(method: "controls_view_read_only_observation",
+                observedAt: "2026-12-14", logicVersion: "\(AXLocalePolicy.currentLogicVersion) (\(AXLocalePolicy.currentLogicBuild))",
+                locale: "ko-KR", evidence: ["Stereo Delay Controls view, Right Delay Time: one AXSlider"])),
+        StockPluginParameterMetadata(
+            id: "beat_sync", displayName: "Beat Sync", unit: "boolean",
+            valueRange: nil, writeMethod: nil, readbackMethod: "ax_controls_view_checkbox_value",
+            controlsViewRowLabel: "Beat Sync:", controlsViewControlRole: "AXCheckBox",
+            availabilityState: .observed,
+            provenance: .observed(method: "controls_view_read_only_observation",
+                observedAt: "2026-12-14", logicVersion: "\(AXLocalePolicy.currentLogicVersion) (\(AXLocalePolicy.currentLogicBuild))",
+                locale: "ko-KR", evidence: ["Stereo Delay Controls view, Beat Sync: one AXCheckBox"])),
+    ]
 
     // Tape Delay row names, cited from Logic's plug-in data:
     // logic-canon://madsp/Tape%20Delay/-/8#name
@@ -1321,6 +1409,33 @@ enum StockPluginCatalog {
         ("tone", "Tone", "Tone:", "AXSlider"),
         ("output", "Output", "Output:", "AXSlider"),
     ], evidence: "Overdrive Controls view: Drive, Tone, Output slider rows")
+
+    // logic-canon://madsp/ChromaVerb/-/3#name
+    //   value: Room Type
+    // logic-canon://madsp/ChromaVerb/-/4#name
+    //   value: Predelay
+    // logic-canon://madsp/ChromaVerb/-/6#name
+    //   value: Decay Time
+    // logic-canon://madsp/ChromaVerb/-/9#name
+    //   value: Size
+    // logic-canon://madsp/ChromaVerb/-/10#name
+    //   value: Density
+    // logic-canon://madsp/ChromaVerb/-/11#name
+    //   value: Distance
+    // logic-canon://madsp/ChromaVerb/-/1#name
+    //   value: Dry
+    // logic-canon://madsp/ChromaVerb/-/2#name
+    //   value: Wet
+    private static let chromaVerbParameters = controlsViewReads([
+        ("room_type", "Room Type", "Room Type:", "AXPopUpButton"),
+        ("predelay", "Predelay", "Predelay:", "AXSlider"),
+        ("decay_time", "Decay Time", "Decay Time:", "AXSlider"),
+        ("size", "Size", "Size:", "AXSlider"),
+        ("density", "Density", "Density:", "AXSlider"),
+        ("distance", "Distance", "Distance:", "AXSlider"),
+        ("dry", "Dry", "Dry:", "AXSlider"),
+        ("wet", "Wet", "Wet:", "AXSlider"),
+    ], observedAt: "2026-12-13", evidence: "ChromaVerb Controls view, mono to stereo. Room Type popup reads Room. Predelay reads 8 ms and Decay Time reads 1.10 s.")
 
     private static let gainParameters = [
         StockPluginParameterMetadata(
@@ -1912,15 +2027,15 @@ enum StockPluginCatalog {
         fx("multipressor", "Multipressor", "Dynamics"),
         fx("noise_gate", "Noise Gate", "Dynamics", parameters: noiseGateParameters),
         // Reverb
-        fx("chromaverb", "ChromaVerb", "Reverb"),
+        fx("chromaverb", "ChromaVerb", "Reverb", parameters: chromaVerbParameters),
         fx("quantec_room_simulator", "Quantec Room Simulator", "Reverb", notes: ["introduced in Logic Pro 11.1; absent on older installs"]),
         fx("silververb", "SilverVerb", "Reverb", notes: ["legacy plugin; may sit in a Legacy submenu depending on Logic version"]),
-        fx("space_designer", "Space Designer", "Reverb"),
+        fx("space_designer", "Space Designer", "Reverb", parameters: spaceDesignerParameters),
         // Delay
         fx("delay_designer", "Delay Designer", "Delay"),
         fx("echo", "Echo", "Delay"),
         fx("sample_delay", "Sample Delay", "Delay", parameters: sampleDelayParameters),
-        fx("stereo_delay", "Stereo Delay", "Delay"),
+        fx("stereo_delay", "Stereo Delay", "Delay", parameters: stereoDelayParameters),
         fx("tape_delay", "Tape Delay", "Delay", parameters: tapeDelayParameters),
         // Modulation
         fx("chorus", "Chorus", "Modulation"),

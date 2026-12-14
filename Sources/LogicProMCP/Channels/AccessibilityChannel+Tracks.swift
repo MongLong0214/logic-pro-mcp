@@ -1948,20 +1948,28 @@ extension AccessibilityChannel {
                   sameHandles(rows, initial) else { return nil }
             return rows
         }
-        if move(to: 0), let top = railRows(),
-           let topFrames = rowFrames(top), let first = topFrames.first, scroll.viewport.contains(first),
-           move(to: 1), let bottom = railRows(),
-           sameHandles(top, bottom), let bottomFrames = rowFrames(bottom), let last = bottomFrames.last,
-           scroll.viewport.contains(last),
-           let current = trackSortScroll(bottom, window: window, runtime: runtime),
-           CFEqual(current.scrollbar, scroll.scrollbar), current.viewport == scroll.viewport {
+        func endpointCensus() -> TrackSortStep<[String]>? {
+            guard move(to: 0), let top = railRows(),
+                  let topFrames = rowFrames(top), let first = topFrames.first, scroll.viewport.contains(first)
+            else { return nil }
+            // Recycled handles can lose a disclosure or change identity on scroll.
+            // Capture the top proof while it is still observable.
+            let start = trackSortPage(top, visible: top, window: window, document: document, runtime: runtime)
+            guard case .success(let original) = start else { return start }
+            guard move(to: 1), let bottom = railRows(), sameHandles(top, bottom),
+                  let bottomFrames = rowFrames(bottom), let last = bottomFrames.last, scroll.viewport.contains(last),
+                  let current = trackSortScroll(bottom, window: window, runtime: runtime),
+                  CFEqual(current.scrollbar, scroll.scrollbar), current.viewport == scroll.viewport
+            else { return nil }
             let names = trackSortPage(bottom, visible: bottom, window: window, document: document, runtime: runtime)
             if case .failure = names { return names }
             guard case .success(let read) = names, Set(read).count == read.count,
+                  original.elementsEqual(read, by: { $0.utf8.elementsEqual($1.utf8) }),
                   case .success(let renewed) = trackSortRail(in: window, runtime: runtime), sameHandles(renewed, bottom)
             else { return .failure(unavailable) }
             return .success(read)
         }
+        if let complete = endpointCensus() { return complete }
         // Virtualized or recycled rows: walk every page.
         func page(at position: Double) -> TrackSortStep<[String]> {
             guard move(to: position) else { return .failure(unavailable) }

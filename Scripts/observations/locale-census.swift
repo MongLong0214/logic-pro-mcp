@@ -19,9 +19,11 @@ func attr(_ e: AXUIElement, _ a: String) -> CFTypeRef? {
 func str(_ e: AXUIElement, _ a: String) -> String? { attr(e, a) as? String }
 func kids(_ e: AXUIElement) -> [AXUIElement] {
     guard let role = str(e, kAXRoleAttribute as String),
-          let rows = LogicProbeIdentity.children(inventory: role == "AXWindow" || role == "AXMenuBar", read: {
-              AXUIElementCopyAttributeValue(e, kAXChildrenAttribute as CFString, &$0)
-          }) else { LogicProbeIdentity.refuse("Cannot read the accessibility children") }
+          let rows = LogicProbeIdentity.children(
+              inventory: role == "AXWindow" || role == "AXMenuBar",
+              retry: { AXUIElementCopyMultipleAttributeValues(e, [kAXChildrenAttribute] as CFArray, [], &$0) },
+              read: { AXUIElementCopyAttributeValue(e, kAXChildrenAttribute as CFString, &$0) }
+          ) else { LogicProbeIdentity.refuse("Cannot read the accessibility children") }
     return rows
 }
 

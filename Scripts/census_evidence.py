@@ -21,7 +21,9 @@ single row, or the header, changes `record_sha256` and every reading resting on 
     dumps(doc)             the JSONL text of the publishable census document
     EXTENSIONS             the suffixes that name census evidence
 """
+from contextlib import contextmanager
 import datetime
+import fcntl
 import hashlib
 import json
 import os
@@ -34,6 +36,7 @@ from unicodedata import normalize
 
 FORMAT = "census-jsonl/1"
 EXTENSIONS = (".census.jsonl", ".census.json")
+EVIDENCE_NAME = re.compile(r"^(\d{4}-\d{2}-\d{2}(?:\.\d{6})?)-(.+?)-(navigation-free|navigation)\.census\.json(l?)$")
 
 # --------------------------------------------------------------------------------------------------
 # PUBLISHING: a census is committed to a public repository, so it carries Logic and not this machine
@@ -91,10 +94,27 @@ def dumps(doc):
     return "\n".join(lines) + "\n"
 
 
+class UnhydratedCensus(ValueError):
+    """The local checkout has a Git LFS reference instead of the saved reading."""
+
+
+class DamagedCensus(ValueError):
+    """A saved file cannot be decoded as the complete capture that was written."""
+
+
 def loads(text):
+    try:
+        return _decode(text)
+    except UnhydratedCensus:
+        raise
+    except (ValueError, KeyError, TypeError) as exc:
+        raise DamagedCensus(f"invalid census file: {exc}") from exc
+
+
+def _decode(text):
     if text.startswith("version https://git-lfs.github.com/spec/"):
-        raise ValueError("this census evidence is a Git LFS pointer, not the rows: the checkout did not fetch LFS "
-                         "(`git lfs pull`, or `lfs: true` on actions/checkout)")
+        raise UnhydratedCensus("this census evidence is a Git LFS pointer, not the rows: the checkout did not "
+                               "fetch LFS (`git lfs pull`, or `lfs: true` on actions/checkout)")
     lines = text.split("\n")
     if lines and lines[-1] == "":
         lines.pop()
@@ -104,6 +124,9 @@ def loads(text):
     if not isinstance(header, dict) or header.get("format") != FORMAT:
         raise ValueError(f"not a {FORMAT} header")
     rows = [json.loads(line) for line in lines[1:]]
+    if (type(header.get("rows")) is not int or not isinstance(header.get("host"), dict)
+            or not all(isinstance(row, dict) for row in rows)):
+        raise ValueError("invalid census host, count or row")
     if header.get("rows") != len(rows):
         raise ValueError(f"the header says {header.get('rows')} rows and the file holds {len(rows)}")
     return {"host": header["host"], "kind": header.get("kind"), "menu_bar": header.get("menu_bar") or [],
@@ -117,6 +140,42 @@ def load(path):
     if str(path).endswith(".jsonl"):
         return loads(text)
     return json.loads(text)
+
+
+PENDING = ".census-pending"
+
+
+@contextmanager
+def capture_lock(obs_dir, *, write=False, filing=False):
+    """Readers must see all or none of a filing, including its readback."""
+    directory = os.open(obs_dir, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        mode = fcntl.LOCK_EX if write else fcntl.LOCK_SH
+        fcntl.flock(directory, mode | fcntl.LOCK_NB)
+        if not filing and os.path.lexists(os.path.join(obs_dir, PENDING)):
+            raise ValueError("interrupted census filing: retry the filing before using its readings")
+        yield
+    finally:
+        os.close(directory)
+
+
+def observation_records(obs_dir):
+    """Fail closed on a failed directory read or unreadable owner."""
+    for name in sorted(os.listdir(obs_dir)):
+        if name.startswith("20") and name.endswith(".json"):
+            path = os.path.join(obs_dir, name)
+            with open(path, encoding="utf-8") as handle:
+                yield path, json.load(handle)
+
+
+def owners(obs_dir):
+    by_evidence = {}
+    for path, record in observation_records(obs_dir):
+        for rel in record.get("evidence") or []:
+            if is_census_file(rel):
+                key = os.path.normpath(os.path.join(obs_dir, rel))
+                by_evidence.setdefault(key, []).append((path, record))
+    return by_evidence
 
 
 def readings(path):
@@ -491,18 +550,22 @@ def fixture_identity(name=None):
     return hashlib.sha256(normalize("NFC", name).encode("utf-8")).hexdigest()
 
 
-def _receipt_dir(repo, host):
+def receipt_root(repo):
     # Only the live entry points write here. Never trust a receipt supplied
     # in the capture, the tracked branch, a replay argument or a RESULT line.
-    if not current_process(host):
-        raise ValueError("missing capture process")
     git = Path(repo).resolve() / ".git"
     if git.is_file():
         git = Path(subprocess.check_output(["git", "-C", repo, "rev-parse", "--absolute-git-dir"],
                                            text=True).strip())
     if git.is_symlink() or not git.is_dir():
         raise ValueError("no local capture history for this worktree")
-    return git / "locale-census" / host["process"].split(":")[1]
+    return git / "locale-census"
+
+
+def _receipt_dir(repo, host):
+    if not current_process(host):
+        raise ValueError("missing capture process")
+    return receipt_root(repo) / host["process"].split(":")[1]
 
 
 def _retain(path, text):
@@ -596,6 +659,15 @@ def capture_context(repo, doc):
     return retained_menu(repo, doc, context["menu"]), context["projection"], context["fixture"]
 
 
+def capture_time(repo, doc):
+    """Return the private measurement time of this exact, previously verified capture."""
+    extension = ".navigation" if doc.get("kind") == "navigation" else ".menu"
+    path = _receipt_dir(repo, doc["host"]) / (_digest(doc) + extension)
+    measured = json.loads(path.read_text(encoding="utf-8"))["at"]
+    _check_stamp(doc, measured)
+    return datetime.datetime.fromisoformat(measured)
+
+
 def current_process(host):
     """Legacy evidence remains readable but cannot establish a new pair of live captures."""
     return (host.get("app") == "Logic Pro"
@@ -624,18 +696,25 @@ def verify_menu_source(doc):
             raise ValueError("unexpected surface in a read-only census")
 
 
-def latest_menu(repo, locale, declared):
-    """The latest navigation-free capture of one locale on the exact release."""
-    directory = os.path.join(repo, "docs", "observations", "evidence")
+def latest_menu(repo, locale, declared, complete_capture):
+    """Use only a complete, filed menu reading on the declared release."""
+    obs = os.path.join(repo, "docs", "observations")
+    directory = os.path.join(obs, "evidence")
     if not os.path.isdir(directory):
         return None
-    for name in sorted(os.listdir(directory), reverse=True):
-        if not name.endswith(tuple(f"-{locale}-navigation-free{ext}" for ext in EXTENSIONS)):
-            continue
-        doc = load(os.path.join(directory, name))
-        host = doc["host"]
-        if (host.get("locale") == locale and doc.get("kind") == "navigation-free"
-                and all(host.get(axis) == declared[axis] for axis in ("version", "build"))):
+    with capture_lock(obs):
+        for name in sorted(os.listdir(directory), reverse=True):
+            match = EVIDENCE_NAME.fullmatch(name)
+            if not match or match.group(2, 3) != (locale, "navigation-free"):
+                continue
+            path = os.path.join(directory, name)
+            doc = load(path)
+            host = doc["host"]
+            if any(host.get(axis) != declared[axis] for axis in ("version", "build")):
+                continue
+            filed = owners(obs).get(os.path.normpath(path), [])
+            if "arrange.menus" not in complete_capture(path, doc, filed):
+                raise ValueError("no filed menu reading to navigate from")
             return doc
     return None
 

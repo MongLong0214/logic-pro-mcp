@@ -790,7 +790,7 @@ struct Issue965FreshPopulationAcquisitionTests {
                     return .notTextEditing
                 })),
             dialogPresent: { false }, supportBundleExporter: nil, mutationGate: gate,
-            liveTrackNames: { [:] }, projectFileReader: .unavailable)
+            liveTrackNames: { [:] }, projectFileReader: .unavailable, verifiedGate: VerifiedOpGate())
         let handler = try #require(OperationHandlerRegistry.handler(tool: "logic_project", command: "inspect_session"))
         let params: [String: Value] = ["domains": .array([.string("tracks")]), "allow_ui_navigation": .bool(true)]
         let result = await LogicProServer.runWithDeadline(tool: "logic_project", command: "inspect_session",
@@ -1423,7 +1423,7 @@ struct Issue965FreshPopulationAcquisitionTests {
             poller: StatePoller(axChannel: channel, cache: cache,
                 runtime: .init(hasVisibleWindow: { true }, projectFileReader: .unavailable, keyboardFocus: { .notTextEditing })),
             dialogPresent: { false }, supportBundleExporter: nil, mutationGate: gate,
-            liveTrackNames: { [:] }, projectFileReader: .unavailable)
+            liveTrackNames: { [:] }, projectFileReader: .unavailable, verifiedGate: VerifiedOpGate())
         let handler = try #require(OperationHandlerRegistry.handler(tool: "logic_project", command: "inspect_session"))
         let params: [String: Value] = ["domains": .array([.string("tracks")]), "allow_ui_navigation": .bool(navigation)]
         let result = await LogicProServer.runWithDeadline(tool: "logic_project", command: "inspect_session",
@@ -2010,7 +2010,7 @@ struct Issue965FreshPopulationAcquisitionTests {
             poller: StatePoller(axChannel: channel, cache: cache,
                 runtime: .init(hasVisibleWindow: { true }, projectFileReader: .unavailable, keyboardFocus: { .notTextEditing })),
             dialogPresent: { false }, supportBundleExporter: nil, mutationGate: gate,
-            liveTrackNames: { [:] }, projectFileReader: .unavailable)
+            liveTrackNames: { [:] }, projectFileReader: .unavailable, verifiedGate: VerifiedOpGate())
         let handler = try #require(OperationHandlerRegistry.handler(tool: "logic_project", command: "inspect_session"))
         let params: [String: Value] = ["domains": .array([.string("tracks")]), "allow_ui_navigation": .bool(false)]
         let result = await LogicProServer.runWithDeadline(tool: "logic_project", command: "inspect_session",
@@ -3182,7 +3182,7 @@ struct Issue965FreshPopulationAcquisitionTests {
                     return .notTextEditing
                 })),
             dialogPresent: { false }, supportBundleExporter: nil, mutationGate: gate,
-            liveTrackNames: { [:] }, projectFileReader: fileReader)
+            liveTrackNames: { [:] }, projectFileReader: fileReader, verifiedGate: VerifiedOpGate())
         let handler = try #require(OperationHandlerRegistry.handler(tool: "logic_project", command: "inspect_session"))
         let params: [String: Value] = ["domains": .array(fullDomainMixerOpen
             ? [.string("tracks"), .string("hierarchy"), .string("strips"), .string("associations")] : verifyHierarchy
@@ -5524,7 +5524,8 @@ struct Issue965FreshPopulationAcquisitionTests {
             router: ChannelRouter(), cache: cache, targetRegistry: TargetRegistry(),
             poller: poller,
             dialogPresent: { false }, supportBundleExporter: nil, mutationGate: gate,
-            liveTrackNames: { [:] }, projectFileReader: fileReader
+            liveTrackNames: { [:] }, projectFileReader: fileReader,
+            verifiedGate: VerifiedOpGate()
         )
         let handler = try #require(OperationHandlerRegistry.handler(
             tool: "logic_project", command: "inspect_session"
@@ -5583,7 +5584,7 @@ struct Issue965FreshPopulationAcquisitionTests {
                 poller: StatePoller(axChannel: fixture.channel(), cache: cache,
                     runtime: .init(hasVisibleWindow: { true }, projectFileReader: fileReader)),
                 dialogPresent: { false }, supportBundleExporter: nil, mutationGate: gate,
-                liveTrackNames: { [:] }, projectFileReader: fileReader)
+                liveTrackNames: { [:] }, projectFileReader: fileReader, verifiedGate: VerifiedOpGate())
             let handler = try #require(OperationHandlerRegistry.handler(tool: "logic_project", command: "inspect_session"))
             let domains = fault == "requested_mixer" ? ["tracks", "strips"] : ["tracks"]
             let params: [String: Value] = ["domains": .array(domains.map(Value.string))]
@@ -5649,7 +5650,8 @@ struct Issue965FreshPopulationAcquisitionTests {
                 poller: StatePoller(axChannel: fixture.channel(), cache: cache,
                                     runtime: .init(hasVisibleWindow: { true }, projectFileReader: .unavailable)),
                 dialogPresent: { false }, supportBundleExporter: nil, mutationGate: gate,
-                liveTrackNames: { [:] }, projectFileReader: .unavailable
+                liveTrackNames: { [:] }, projectFileReader: .unavailable,
+                verifiedGate: VerifiedOpGate()
             )
             let handler = try #require(OperationHandlerRegistry.handler(
                 tool: "logic_project", command: "inspect_session"
@@ -5862,7 +5864,8 @@ struct Issue965FreshPopulationAcquisitionTests {
             poller: StatePoller(axChannel: fixture.channel(), cache: cache,
                                 runtime: .init(hasVisibleWindow: { true }, projectFileReader: .unavailable)),
             dialogPresent: { false }, supportBundleExporter: nil, mutationGate: gate,
-            liveTrackNames: { [:] }, projectFileReader: .unavailable
+            liveTrackNames: { [:] }, projectFileReader: .unavailable,
+            verifiedGate: VerifiedOpGate()
         )
         let handler = try #require(OperationHandlerRegistry.handler(tool: "logic_project", command: "inspect_session"))
         let result = await OperationTraceContext.$current.withValue(context) {
@@ -6278,7 +6281,8 @@ struct Issue965FreshPopulationAcquisitionTests {
                 poller: StatePoller(axChannel: channel, cache: cache,
                                     runtime: .init(hasVisibleWindow: { true }, projectFileReader: .unavailable)),
                 dialogPresent: { false }, supportBundleExporter: nil, mutationGate: gate,
-                liveTrackNames: { [:] }, projectFileReader: .unavailable
+                liveTrackNames: { [:] }, projectFileReader: .unavailable,
+                verifiedGate: VerifiedOpGate()
             )
             let handler = try #require(OperationHandlerRegistry.handler(tool: "logic_project", command: "inspect_session"))
             let params: [String: Value] = ["domains": .array([.string("tracks")])]

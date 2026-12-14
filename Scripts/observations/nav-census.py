@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The navigation half of a locale census: open each surface the plan names, read it, put it back.
 
-    nav-census.py LOCALE [--write] [--confirm] [--steps a,b] [--list] [--compare]
+    nav-census.py LOCALE [--write] [--confirm] [--steps a,b] [--list] [--compare [--record ID]]
 
 `label-census.py` reads what is on screen without pressing anything, and that cannot reach a sheet, a dialog,
 a window or a popup that only an action opens. This does, one step at a time, through the product's own
@@ -163,17 +163,23 @@ def main(argv=None):
     parser.add_argument("--steps")
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--compare", action="store_true")
+    parser.add_argument("--record", help="compare exactly this saved navigation record ID")
     args = parser.parse_args(argv)
+    if args.compare and (args.list or args.write or args.confirm):
+        parser.error("--compare cannot be combined with --list, --write or --confirm")
+    if args.record is not None and (not args.compare or args.steps is not None):
+        parser.error("--record requires --compare and takes its steps from the saved rows")
     with open(PLAN, encoding="utf-8") as handle:
         plan = json.load(handle)
+    listed = plan
     if args.steps is not None:
         try:
-            plan = evidence.selected_plan(plan, set(args.steps.split(",")))
+            listed = evidence.selected_plan(plan, set(args.steps.split(",")))
         except ValueError as error:
             print(f"REFUSED: {error}")
             return 2
     if args.list:
-        for step in plan["steps"]:
+        for step in listed["steps"]:
             print(f"{step['id']:24s} {step['surface']:26s} {json.dumps(step['open'], ensure_ascii=False)}")
         return 0
     sys.path.insert(0, HERE)
@@ -191,7 +197,30 @@ def main(argv=None):
 def _drive(args, plan):
     labels_mod = _load("nav_labels", os.path.join(SCRIPTS, "locale_labels.py"))
     declared = labels_mod.declared_logic(os.path.join(REPO, "Sources", "LogicProMCP", "Accessibility", "AXLocalePolicy.swift"))
-    census = evidence.latest_menu(REPO, args.locale, declared)
+    try:
+        probe = _load("compare_menu", os.path.join(HERE, "label-census.py"))
+        records = probe._records()
+        requested = set(args.steps.split(",")) if args.steps else None
+        chosen = evidence.selected_plan(plan, requested)
+        if args.compare:
+            selected = None
+            if requested:
+                selected = {}
+                for step in chosen["steps"]:
+                    selected.setdefault(step["surface"], set()).add(step["id"])
+            expected = records.saved_strings(REPO, args.locale, declared, "navigation", selected, args.record,
+                                             steps=plan["steps"])
+            if args.record is not None:
+                chosen = evidence.selected_plan(plan, {name for _, name in expected})
+            # A comparison also needs a fresh, process-bound menu. Retain its
+            # private receipt only. No observation is filed by this path.
+            census = probe.live_capture(args.locale, REPO, labels_mod, True)
+        else:
+            census = evidence.latest_menu(REPO, args.locale, declared, records.complete_capture)
+        plan = chosen
+    except (RuntimeError, OSError, ValueError, TypeError, KeyError, IndexError) as error:
+        print(f"PRECONDITION: {error}")
+        return 2
     if census is None:
         print(f"PRECONDITION: no navigation-free census of {args.locale} on Logic {declared['version']} "
               f"({declared['build']}); `label-census.py run {args.locale} --write` first -- the menu paths come from it")
@@ -232,9 +261,11 @@ def _drive(args, plan):
     if gaps:
         print("HOLD: no reading for " + ", ".join(gaps))
     status = 10 if gaps else 0
-    if args.compare or not args.write:
-        print(f"{len(rows)} rows from {sum(1 for r in reports if r['status'] == 'OPENED')} surface(s); "
-              f"{'compared' if args.compare else 'not filed (no --write)'}")
+    if args.compare:
+        result = records.compare_strings(args.locale, expected, evidence.publishable(doc)["census"], by_step=True)
+        return result or (2 if gaps else 0)
+    if not args.write:
+        print(f"{len(rows)} rows from {sum(1 for r in reports if r['status'] == 'OPENED')} surface(s); not filed (no --write)")
         return status
     try:
         evidence.retain_live_navigation(REPO, doc, census, labels)

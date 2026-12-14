@@ -1,4 +1,5 @@
 import CoreGraphics
+import CryptoKit
 import Foundation
 
 /// The exact assignment label Logic displays after a MIDI Key Command binding settles.
@@ -46,9 +47,8 @@ enum MIDIKeyCommandBindingObservation: Equatable, Sendable {
 }
 
 /// Resolves one filtered Key Commands result without treating a global Y value as
-/// row identity. Logic exposes this list as flat cells rather than AX rows, so the
-/// assignment must be anchored to the exact Control Surface column and overlap the
-/// exact, unique command cell vertically. Any ambiguity fails closed.
+/// row identity. Both layouts require a unique command, column and matching
+/// vertical band. Outline cells must also belong to the same AX row.
 enum MIDIKeyCommandSurfaceResolver {
     /// Exact labels selected for the Logic UI locale by the caller. The resolver
     /// deliberately has no English fallback: an unsupported locale must refuse
@@ -63,7 +63,17 @@ enum MIDIKeyCommandSurfaceResolver {
             case searchField
             case textField
             case staticText
+            case outlineCommand(Int)
+            case outlineValue(Int)
+            case outlineHeader
             case other
+
+            var isOutline: Bool {
+                switch self {
+                case .outlineCommand, .outlineValue, .outlineHeader: return true
+                default: return false
+                }
+            }
         }
 
         let id: Int
@@ -101,8 +111,11 @@ enum MIDIKeyCommandSurfaceResolver {
             return .commandUnavailable
         }
         let commands = cells.filter { cell in
-            cell.role == .textField
-                && normalizedCommand(cell.text).map(labels.commandNames.contains) == true
+            switch cell.role {
+            case .textField, .outlineCommand:
+                return normalizedCommand(cell.text).map(labels.commandNames.contains) == true
+            default: return false
+            }
         }
         guard !commands.isEmpty else { return .commandUnavailable }
         guard commands.count == 1, let command = commands.first else {
@@ -110,7 +123,7 @@ enum MIDIKeyCommandSurfaceResolver {
         }
 
         let headers = cells.filter { cell in
-            cell.role == .staticText
+            cell.role == (command.role.isOutline ? .outlineHeader : .staticText)
                 && cell.text.map(labels.controlSurfaceColumnTitles.contains) == true
         }
         guard headers.count == 1, let header = headers.first else {
@@ -121,8 +134,15 @@ enum MIDIKeyCommandSurfaceResolver {
             return .geometryUnreadable
         }
 
+        let assignmentRole: Cell.Role
+        if case .outlineCommand(let row) = command.role {
+            guard commandFrame.maxX <= headerFrame.minX else { return .geometryUnreadable }
+            assignmentRole = .outlineValue(row)
+        } else {
+            assignmentRole = .staticText
+        }
         let assignments = cells.filter { cell in
-            guard cell.role == .staticText,
+            guard cell.role == assignmentRole,
                   cell.id != header.id,
                   let frame = validFrame(cell.frame)
             else { return false }
@@ -175,7 +195,7 @@ enum MIDIKeyCommandSurfaceResolver {
 /// A matching label remains source-unverified and therefore cannot make the MIDI Key
 /// Commands channel ready. Source/port verification belongs to the later setup slice.
 struct MIDIKeyCommandBindingCatalog {
-    struct Entry: Equatable, Sendable {
+    struct Entry: Codable, Equatable, Sendable {
         let operation: String
         let commandName: String
         let cc: UInt8
@@ -193,13 +213,47 @@ struct MIDIKeyCommandBindingCatalog {
         ),
     ]
 
-    /// Exact text to type into Logic's live Key Commands filter for the first
-    /// bounded catalog entry. A filtered query is an input action, so an observed
-    /// but unsupported UI locale must refuse instead of guessing English.
+    // Inspection is broader than the list eligible for functional verification.
+    // Adding a query must never grant a command a route through the MIDI channel.
+    private struct Query: Sendable {
+        let operation: String
+        let cc: UInt8
+        let names: [String: String]
+    }
+
+    private static let queries: [Query] = [
+        Query(operation: "transport.toggle_cycle", cc: 72, names: cycleNames),
+        Query(operation: "edit.undo", cc: 30, names: AXLocaleValues.midiCommandUndo),
+        Query(operation: "edit.redo", cc: 31, names: AXLocaleValues.midiCommandRedo),
+        Query(operation: "edit.cut", cc: 32, names: AXLocaleValues.midiCommandCut),
+        Query(operation: "edit.copy", cc: 33, names: AXLocaleValues.midiCommandCopy),
+        Query(operation: "edit.paste", cc: 34, names: AXLocaleValues.midiCommandPaste),
+        Query(operation: "edit.select_all", cc: 35, names: AXLocaleValues.midiCommandSelectAll),
+        Query(operation: "edit.split", cc: 95, names: AXLocaleValues.midiCommandSplit),
+        Query(operation: "edit.join", cc: 43, names: AXLocaleValues.midiCommandJoin),
+        Query(operation: "edit.bounce_in_place", cc: 37, names: AXLocaleValues.midiCommandBounceInPlace),
+    ]
+
+    private static let cycleNames: [String: String] = {
+        var names: [String: String] = [:]
+        for (locale, format) in AXLocaleValues.midiCommandToggleFormat {
+            guard let noun = AXLocaleValues.midiCommandCycleMode[locale],
+                  format.components(separatedBy: "%@").count == 2 else { continue }
+            names[locale] = format.replacingOccurrences(of: "%@", with: noun)
+        }
+        return names
+    }()
+
+    static let checkEntries = entries + queries.map {
+        Entry(operation: $0.operation, commandName: $0.names["en-US"] ?? "",
+              cc: $0.cc, channel: 16, value: 127)
+    }
+
     static func searchQuery(for entry: Entry, locale: String?) -> String? {
-        guard entry.operation == "transport.toggle_metronome" else { return nil }
-        guard let locale else { return entry.commandName }
-        return metronomeSearchNames[locale]
+        guard checkEntries.contains(entry), !entry.commandName.isEmpty else { return nil }
+        let language = locale ?? "en-US"
+        if entries.contains(entry) { return metronomeSearchNames[language] }
+        return queries.first { $0.operation == entry.operation }?.names[language]
     }
 
     private static let metronomeSearchNames: [String: String] = [
@@ -224,7 +278,7 @@ struct MIDIKeyCommandBindingCatalog {
     ]
 
     static func disagreements(with mapping: [String: UInt8]) -> [String] {
-        entries.compactMap { entry in
+        checkEntries.compactMap { entry in
             guard mapping[entry.operation] != entry.cc else { return nil }
             let actual = mapping[entry.operation].map(String.init) ?? "missing"
             return "\(entry.operation): catalog=\(entry.cc), mapping=\(actual)"
@@ -252,5 +306,58 @@ struct MIDIKeyCommandBindingCatalog {
 
     private static func isProvisional(_ raw: String) -> Bool {
         raw == "1"
+    }
+}
+
+/// The last verified set is diagnostic history. No routing decision reads this file.
+struct MIDIKeyCommandBindingHistory: Sendable {
+    static let port = "LogicProMCP-KeyCmd-Internal"
+    struct Identity: Codable, Equatable, Sendable {
+        let bundleID: String
+        let logicVersion: String
+        let presetSHA256: String
+    }
+
+    static let standard = Self(url: FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/LogicProMCP/midi-key-commands.json")) {
+        // Fingerprint the effective saved command table, never the staged reference file.
+        guard let app = LogicProTarget.runningApplication(),
+              let id = app.bundleIdentifier, let url = app.bundleURL,
+              let version = Bundle(url: url)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+              !version.isEmpty,
+              let commands = CFPreferencesCopyAppValue("KeyCommands" as CFString, id as CFString) as? [String: Any],
+              !commands.isEmpty,
+              let data = try? PropertyListSerialization.data(fromPropertyList: commands, format: .xml, options: 0)
+        else { return nil }
+        let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        return Identity(bundleID: id, logicVersion: version, presetSHA256: digest)
+    }
+
+    let url: URL
+    let identity: @Sendable () -> Identity?
+    private struct Record: Codable {
+        let identity: Identity
+        let port: String
+        let bindings: [MIDIKeyCommandBindingCatalog.Entry]
+    }
+
+    var operations: Set<String> {
+        guard let current = identity(),
+              let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+              info.isRegularFile == true, info.isSymbolicLink != true,
+              let size = info.fileSize, size <= 64 * 1024,
+              let data = try? Data(contentsOf: url),
+              let record = try? JSONDecoder().decode(Record.self, from: data),
+              record.identity == current, record.port == Self.port else { return [] }
+        return Set(MIDIKeyCommandBindingCatalog.entries.compactMap { entry in
+            record.bindings.contains(entry) ? entry.operation : nil
+        })
+    }
+
+    func save(_ verified: Set<String>, for current: Identity) throws {
+        let bindings = MIDIKeyCommandBindingCatalog.entries.filter { verified.contains($0.operation) }
+        let data = try JSONEncoder().encode(Record(identity: current, port: Self.port, bindings: bindings))
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: url, options: .atomic)
     }
 }

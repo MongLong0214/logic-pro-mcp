@@ -481,7 +481,8 @@ actor LogicProServer {
         let keyCmdTransport = ProductionKeyCmdTransport(portManager: portManager)
         self.keyCommandsChannel = MIDIKeyCommandsChannel(
             transport: keyCmdTransport,
-            approvalStore: manualValidationStore
+            approvalStore: manualValidationStore,
+            history: .standard
         )
 
         let scripterTransport = ProductionKeyCmdTransport(portManager: portManager, portName: "LogicProMCP-Scripter-Internal")
@@ -2155,7 +2156,7 @@ actor ProductionKeyCmdTransport: KeyCmdTransportProtocol {
 
     init(
         portManager: any VirtualPortManaging,
-        portName: String = "LogicProMCP-KeyCmd-Internal",
+        portName: String = MIDIKeyCommandBindingHistory.port,
         packetSink: @escaping @Sendable (MIDIEndpointRef, [UInt8]) -> OSStatus = emitMIDIPacket
     ) {
         self.portManager = portManager

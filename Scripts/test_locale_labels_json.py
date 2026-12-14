@@ -109,6 +109,19 @@ def main():
         if not condition:
             failures.append(f"{name}: {detail}")
 
+    catalog = labels.load_json()
+    bounce = catalog["labels"]["midiCommandBounceInPlace"]
+    current = catalog["logic"]
+    rows = labels.measured_command_rows(bounce, current)
+    case("a measured German command keeps its nonbreaking space",
+         rows.get("de-DE", "").endswith("\u00a0…"), rows)
+    for change in ({"record_sha256": "0" * 64}, {"locale": "zz-ZZ"}, {"role": "AXSearchField"}):
+        altered = {text: {**reading, **change} for text, reading in bounce["provenance"].items()}
+        result = labels.measured_command_rows({**bounce, "provenance": altered}, current)
+        case(f"command rows refuse an invalid reading {change}", not result, result)
+    case("a different Logic build has no measured dialog rows",
+         not labels.measured_command_rows(bounce, {**current, "build": "other"}), rows)
+
     guard.OBS = _ledger({
         "2026-09-05-ko":       ("ko-KR", [_row("AXButton", help="입력 슬롯. 채널 스트립 입력 소스", description="입력 1"),
                                           _row("AXMenuBarItem", title="편집"),
@@ -966,6 +979,15 @@ def main():
     ident = out_of_scope("identifier", {"coverage_identifiers": {"en-US": "delete:"}})
     case("`identifier` coverage is held to the label's scope",
          any("evidence_scope" in x for x in cp(ident)), cp(ident))
+
+    for base, name in ((absent, "measured absence"), (ident, "identifier")):
+        constrained = dict(base, coverage_paths={"en-US": "AXWindow[Marker List]"})
+        constrained.pop("evidence_scope")
+        case(f"{name} must satisfy this locale's own coverage path", bool(cp(constrained)), cp(constrained))
+        constrained["coverage_paths"] = {"en-US": ["AXMenuBarItem[Edit]", "AXMenuItem[Paste]"]}
+        case(f"{name} accepts the same row on its recorded path", not cp(constrained), cp(constrained))
+        constrained["coverage_paths"]["en-US"].append("AXWindow[Marker List]")
+        case(f"{name} needs every fragment on one row", bool(cp(constrained)), cp(constrained))
 
     #      An explicit `null` is not an absent key: it reads as a declared constraint and is one
     #      until it is read, when it becomes nothing.

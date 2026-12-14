@@ -86,7 +86,7 @@ struct Issue957ParameterContractCensusTests {
         case .logicTransport:
             result = await TransportDispatcher.handle(command: command, params: params, router: router, cache: cache, sleep: { _ in }, windState: TransportWindState())
         case .logicMixer:
-            result = await MixerDispatcher.handle(command: command, params: params, router: router, cache: cache)
+            result = await MixerDispatcher.handle(command: command, params: params, router: router, cache: cache, verifiedGate: VerifiedOpGate())
         case .logicNavigate:
             result = await NavigateDispatcher.handle(command: command, params: params, router: router, cache: cache)
         case .logicAudio:
@@ -97,7 +97,7 @@ struct Issue957ParameterContractCensusTests {
                 params: params,
                 router: router,
                 cache: cache,
-                midiKeyCommandSetup: { _, _ in .checked(.missing) }
+                midiKeyCommandSetup: { _, _ in .checked([.init(operation: "transport.toggle_metronome", inspection: .missing)]) }
             )
         case .logicPlugins:
             result = await PluginsDispatcher.handle(verifiedGate: VerifiedOpGate(), command: command, params: params, router: router, cache: cache,
