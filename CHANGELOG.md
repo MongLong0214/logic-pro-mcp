@@ -14,6 +14,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [3.21.0] — 2026-12-14
 
+Verified on: Logic Pro 13.0 (build 7801), release qualification of the tagged build on one Mac.
+Not verified: Logic Pro 12.x (12.4 not run); Logic Pro in Apple Creator Studio.
+
 - Every tool now carries a title and behaviour annotations (read-only, destructive, idempotent) derived from the command registry (#1689).
 - `logic_tracks rename` accepts names through 511 UTF-8 bytes in all ten interface languages: 511 ASCII characters, or 170 three-byte Hangul or Han characters plus one ASCII character. Longer names are refused before any write instead of being cut by Logic (#1692, #1831).
 - MIDI input contracts (#1692): `send_chord` takes 1–128 notes, `duration_ms` accepts 0, `send_pitch_bend` accepts `signed_value`, and every note-on a chord sent gets its note-off on failure or cancellation. Chord, duration and pitch-bend bytes are checked at a CoreMIDI receiver in tests.
@@ -24,7 +27,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 - `logic_tracks set_input_monitoring` sets one track's input monitoring and verifies it from the track header, reporting any other track Logic changed (#1693).
 - `remove_plugin` empties one occupied Audio FX slot and is the verified inverse of `insert_plugin`. `insert_plugin` for a send effect is checked on the receiving Mixer strip for that bus (#1618).
 - `set_bypass_verified` bypasses one exact insert on one exact strip, verified by readback (#1694).
-- `get_param_verified` reads Tape Delay, Overdrive, Space Designer, Stereo Delay and Compressor Mix parameters from occupied inserts (#1430, #299). A parameter read closes the editor it opened on every failure path. Third-party plug-in reads require existing Controls.
+- `get_param_verified` reads Tape Delay, Overdrive, ChromaVerb, Space Designer, Stereo Delay and Compressor Mix parameters from occupied inserts (#1430, #299). A parameter read closes the editor it opened on every failure path. Third-party plug-in reads require existing Controls.
 - `insert_plugin` resolves the channel configuration (Mono, Stereo, Mono->Stereo) through the locale label sets (#1708), closes editors on strips whose name is not unique (#1713), and Sample Delay inserts no longer roll back (#1417).
 - The Mixer reports each strip's pan mode: pan or balance, stereo pan, or binaural (#1571).
 - `logic_system dialog_state` and `dialog_respond` read and answer the exact open dialog. Button roles come from Accessibility, and a destructive answer needs confirmation (#1696).
