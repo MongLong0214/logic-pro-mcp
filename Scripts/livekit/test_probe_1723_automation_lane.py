@@ -387,6 +387,23 @@ class ProbeTests(unittest.TestCase):
         self.assertNotIn("second", self.output)
         self.assertNotIn("stable", self.output)
 
+    def test_package_replaced_at_same_path_stops_before_action(self):
+        path = self.ax.path
+        original = path.with_suffix(".original")
+
+        def replace_package(item, key, previous):
+            if (item, key) == ("main_window", "AXSheets"):
+                self.ax.child_hook = lambda *_: None
+                path.rename(original)
+                self.addCleanup(original.rename, path)
+                path.mkdir()
+                self.addCleanup(path.rmdir)
+
+        self.ax.child_hook = replace_package
+        with self.assertRaisesRegex(RuntimeError, "Wrong project"):
+            self.run_probe("create")
+        self.assertEqual(self.ax.actions, [])
+
     def test_foreign_project_never_receives_an_action(self):
         self.ax.foreign = True
         with self.assertRaises(RuntimeError):

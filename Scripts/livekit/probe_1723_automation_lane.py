@@ -171,6 +171,7 @@ def probe(lang, project, scenario, out):
     mix = labels["Mix#mti"]
     path = pathlib.Path(project).resolve(strict=True)
     require(path.suffix == ".logicx" and path.is_dir(), "Expected a disposable Logic project")
+    package = path.stat()
     ax = cb.AX(app.processIdentifier())
     pid = app.processIdentifier()
     expected = []  # the project's windows, in the order they opened
@@ -207,7 +208,12 @@ def probe(lang, project, scenario, out):
         return kind
 
     def owned(window):
-        return owns_project(value(window, "AXDocument"), path)
+        if not owns_project(value(window, "AXDocument"), path):
+            return False
+        try:
+            return os.path.samestat(package, path.lstat())
+        except OSError:
+            return False
 
     def project_windows():
         # Logic includes the floating help tag in AXWindows while the pointer rests on a control.
