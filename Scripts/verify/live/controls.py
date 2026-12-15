@@ -268,7 +268,9 @@ def _select_slot(ax, pid, lproj, strip_index, bus, row, label, record):
         pressed = True
         record["press"] = {"status": ax.perform(fresh_found["element"], "AXPress"),
                            "elapsed_s": obs.now() - started}
-        if record["press"]["status"] != cfbridge.AX_SUCCESS:
+        # Logic can open the Send popup while AXPress reports cannotComplete
+        # (2026-09-12-routing-slot-menus.json). Still require the new owned menu below.
+        if record["press"]["status"] not in (cfbridge.AX_SUCCESS, cfbridge.AX_CANNOT_COMPLETE):
             record["cause"] = "Send control press failed"
             return record
 

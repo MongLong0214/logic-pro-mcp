@@ -471,7 +471,7 @@ class RoutingSpecProbeTests(PinnedRoutingRowsTestCase):
         resolve = controls.cfbridge.AX.element_at
         labels = {"output": "Output", "input": "Input", "send": "Send slot", "send_knob": "Level"}
         for select in (controls.select_send_bus, controls.select_send_stereo):
-            for fault in ("clean", "missing_role", "blank_role", "reorder", "initial_two", "fresh_two", "failed_press",
+            for fault in ("clean", "opened_timeout", "ambiguous_timeout", "hard_error", "missing_role", "blank_role", "reorder", "initial_two", "fresh_two", "failed_press",
                           "foreign_menu", "preexisting", "swapped_menu", "two_menus", "duplicate", "timeout", "dirty",
                           "initial_occupied", "fresh_occupied", "initial_error", "fresh_error", "replaced"):
                 with self.subTest(control=select.__name__, fault=fault):
@@ -526,11 +526,15 @@ class RoutingSpecProbeTests(PinnedRoutingRowsTestCase):
                         if node in ("slot", "slot2"):
                             if fault in ("failed_press", "foreign_menu"):
                                 tree["other"] = ["foreign"]
-                            elif fault == "two_menus":
+                            elif fault in ("two_menus", "ambiguous_timeout"):
                                 tree["mixer"] += ["menu", "foreign"]
                             elif fault not in ("timeout", "preexisting"):
                                 tree["mixer"].append("menu")
-                        return -25204 if fault == "failed_press" else 0
+                            if fault in ("failed_press", "opened_timeout", "ambiguous_timeout"):
+                                return -25204
+                            if fault == "hard_error":
+                                return -25205
+                        return 0
 
                     def at(path):
                         resolved = resolve(ax, path)
@@ -554,17 +558,19 @@ class RoutingSpecProbeTests(PinnedRoutingRowsTestCase):
                                            return_value={"final": {"dirt": dirt}}) as settle:
                         record = select("en", 0)
                     expected = []
-                    if fault in ("clean", "dirty", "failed_press", "foreign_menu", "swapped_menu", "two_menus", "duplicate", "timeout"):
+                    if fault in ("clean", "dirty", "opened_timeout", "ambiguous_timeout", "hard_error", "failed_press", "foreign_menu", "swapped_menu", "two_menus", "duplicate", "timeout"):
                         expected.append(("slot", "AXPress"))
                         settle.assert_called_once_with(timeout_s=8.0, max_escapes=0, pid=123)
-                    if fault in ("clean", "dirty"):
+                    if fault in ("clean", "dirty", "opened_timeout"):
                         expected.append(("chosen", "AXPress"))
                         self.assertEqual(record["selected"], title)
                     self.assertEqual(presses, expected)
                     ax.close.assert_called_once()
                     if not expected:
                         settle.assert_not_called()
-                    if fault == "clean":
+                    if fault in ("clean", "opened_timeout"):
+                        self.assertEqual(record["press"]["status"], -25204 if fault == "opened_timeout" else 0)
+                        self.assertEqual(record["select_status"], 0)
                         self.assertNotIn("cause", record)
                     else:
                         self.assertIn("cause", record)
