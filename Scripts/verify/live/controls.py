@@ -95,117 +95,103 @@ def input_label(lproj, number=1):
     return obs.readable(f"{row['value']} {number}", row=row)
 
 
-def _menu_items(pid):
-    """Every AXMenuItem under Logic's windows: (title, enabled, element) with an open AX session."""
-    ax = cfbridge.AX(pid)
+def _mixer_menus(ax, mixer):
+    children = ax.elements(mixer, "AXChildren")
+    if children["status"] != cfbridge.AX_SUCCESS or children["elements"] is None:
+        return None
+    menus = []
+    for child in children["elements"]:
+        role, error = cfbridge.text_of(ax.value(child, "AXRole"))
+        if error is not None or not role:
+            return None
+        if role == "AXMenu":
+            menus.append(child)
+    return menus
+
+
+def _menu_items(ax, root):
+    """Read only the popup attached to the retained Mixer, including its submenus."""
     items, menus = [], 0
-    listed = ax.elements(ax.app, "AXWindows")
 
     def walk(element, depth):
         nonlocal menus
-        role, _ = cfbridge.text_of(ax.value(element, "AXRole"))
+        role, error = cfbridge.text_of(ax.value(element, "AXRole"))
+        if error is not None or not role or (depth == 0 and role != "AXMenu"):
+            raise RuntimeError("unreadable role inside the Send menu")
         if role == "AXMenu":
             menus += 1
         if role == "AXMenuItem":
-            title, _ = cfbridge.text_of(ax.value(element, "AXTitle"))
-            items.append({"title": title, "enabled": ax.value(element, "AXEnabled")["value"],
-                          "element": element})
-        if depth >= MENU_WALK_DEPTH:
-            return
-        for child in ax.elements(element, "AXChildren")["elements"] or []:
+            title, error = cfbridge.text_of(ax.value(element, "AXTitle"))
+            if error is not None:
+                raise RuntimeError("unreadable Send menu title")
+            if title:
+                enabled = ax.value(element, "AXEnabled")
+                if enabled["status"] != cfbridge.AX_SUCCESS or type(enabled["value"]) is not bool:
+                    raise RuntimeError("unreadable Send menu availability")
+                items.append({"title": title, "enabled": enabled["value"], "element": element})
+        children = ax.elements(element, "AXChildren")
+        if children["status"] not in cfbridge.AX_ANSWERS:
+            if children["status"] != cfbridge.AX_SUCCESS or children["elements"] is None:
+                raise RuntimeError("unreadable Send menu children")
+            if depth >= MENU_WALK_DEPTH and children["elements"]:
+                raise RuntimeError("incomplete Send menu at the walk depth limit")
+        for child in children["elements"] or []:
             walk(child, depth + 1)
 
-    for window in listed["elements"] or []:
-        walk(window, 0)
-    return ax, menus, items
+    walk(root, 0)
+    return menus, items
+
+
+def _routing_read(ax, pid, lproj):
+    retained = {}
+    started = obs.now()
+    raw = probes.routing_slots_command({"pid": pid, "lproj": lproj}, session=ax, retained=retained)
+    return ({"t": started, "elapsed_s": obs.now() - started,
+             "observation": probes.routing_slots_parse(raw)}, retained)
 
 
 def select_send_bus(lproj, strip_index):
-    """Press the strip's first send slot and choose the highest-numbered bus. Raw record."""
-    record = {"strip": strip_index}
-    pid = probes._single_logic_pid(None)
-    record["pid"] = pid
-    bus = live_locale.apple_row(lproj, "Bus")
-    record["bus_row"] = bus
-    if not pid["readable"] or not bus["readable"]:
-        record["cause"] = "no single Logic pid, or Apple's Bus row did not resolve"
-        return record
-    before = probes.run("routing_slots_ax", {"lproj": lproj})
-    record["before"] = {k: before.get(k) for k in ("t", "elapsed_s")}
-    observation = before.get("observation") or {}
-    strips = observation.get("strips") or []
-    if strip_index >= len(strips) or not strips[strip_index]["sends"]:
-        record["cause"] = "the strip or its send slot is not in the probe's reading"
-        return record
-    send = strips[strip_index]["sends"][0]
-    record["send_slot"] = {k: send.get(k) for k in ("description", "help", "path", "occupied")}
-    ax = cfbridge.AX(pid["value"])
-    try:
-        found = ax.element_at(send["path"])
-        if found["element"] is None:
-            record["cause"] = "the send slot's path no longer resolves"
-            record["resolve"] = {k: found[k] for k in found if k != "element"}
-            return record
-        help_text, _ = cfbridge.text_of(ax.value(found["element"], "AXHelp"))
-        if help_text != send["help"]:
-            record["cause"] = "the element at the path is not the send slot the probe read"
-            record["help_at_path"] = help_text
-            return record
-        started = obs.now()
-        record["press"] = {"status": ax.perform(found["element"], "AXPress"),
-                           "elapsed_s": obs.now() - started}
-    finally:
-        ax.close()
-
-    pattern = re.compile(re.escape(bus["value"]) + r"\s*([0-9]+)")
-    sessions = []
-
-    def bus_items():
-        session, menus, items = _menu_items(pid["value"])
-        sessions.append(session)
-        numbered = [(int(m.group(1)), item) for item in items if item["enabled"] is True
-                    for m in [pattern.fullmatch(item["title"] or "")] if m]
-        return {"menus": menus, "items": len(items), "numbered": numbered} if numbered else None
-
-    try:
-        waited = obs.wait_until(bus_items, MENU_WAIT_S, interval_s=0.5)
-        record["menu_wait"] = {k: waited[k] for k in ("timed_out", "elapsed_s", "polls")}
-        found_menu = waited["last"]
-        if not found_menu:
-            record["cause"] = "no enabled bus item appeared in an open menu"
-            return record
-        highest = max(number for number, _ in found_menu["numbered"])
-        chosen = [item for number, item in found_menu["numbered"] if number == highest]
-        record["menu"] = {"menus": found_menu["menus"], "items": found_menu["items"],
-                          "bus_items": len(found_menu["numbered"]), "highest": highest,
-                          "titled_highest": len(chosen)}
-        if len(chosen) != 1:
-            record["cause"] = "the highest bus title is not unique; a pick would be a guess"
-            return record
-        record["selected"] = chosen[0]["title"]
-        record["select_status"] = sessions[-1].perform(chosen[0]["element"], "AXPress")
-    finally:
-        for session in sessions:
-            session.close()
-    record["settle"] = screen.settle_to_clean(timeout_s=8.0)
-    return record
+    """Choose the unique highest numbered Bus on the fixture's empty Send."""
+    return _select_send(lproj, strip_index, bus=True)
 
 
 def select_send_stereo(lproj, strip_index):
-    """Press the strip's first send slot and choose Apple's exact Stereo Output row."""
+    """Choose the exact Stereo Output row on the fixture's empty Send."""
+    return _select_send(lproj, strip_index, bus=False)
+
+
+def _complete_mixer(observation):
+    failures = observation.get("read_failures")
+    return (observation.get("readable") is True and observation.get("mixer_found") is True
+            and type(failures) is int and failures == 0)
+
+
+def _select_send(lproj, strip_index, *, bus):
     record = {"strip": strip_index}
     pid = probes._single_logic_pid(None)
     record["pid"] = pid
-    stereo = live_locale.apple_row(lproj, "Stereo Output")
-    record["stereo_row"] = stereo
-    if not pid["readable"] or not stereo["readable"]:
-        record["cause"] = "no single Logic pid, or Apple's Stereo Output row did not resolve"
+    label = "Bus" if bus else "Stereo Output"
+    row = live_locale.apple_row(lproj, label)
+    record["bus_row" if bus else "stereo_row"] = row
+    if not pid["readable"] or not row["readable"]:
+        record["cause"] = f"no single Logic pid, or Apple's {label} row did not resolve"
         return record
-    before = probes.run("routing_slots_ax", {"lproj": lproj})
+    ax = cfbridge.AX(pid["value"])
+    try:
+        return _select_slot(ax, pid["value"], lproj, strip_index, bus, row, label, record)
+    finally:
+        ax.close()
+
+
+def _select_slot(ax, pid, lproj, strip_index, bus, row, label, record):
+    before, initial = _routing_read(ax, pid, lproj)
     record["before"] = {k: before.get(k) for k in ("t", "elapsed_s")}
     observation = before.get("observation") or {}
     strips = observation.get("strips") or []
-    if strip_index >= len(strips) or not strips[strip_index]["sends"]:
+    if not _complete_mixer(observation):
+        record["cause"] = "the initial Mixer walk is incomplete"
+        return record
+    if type(strip_index) is not int or not 0 <= strip_index < len(strips) or not strips[strip_index]["sends"]:
         record["cause"] = "the strip or its send slot is not in the probe's reading"
         return record
     sends = strips[strip_index]["sends"]
@@ -214,11 +200,14 @@ def select_send_stereo(lproj, strip_index):
         return record
     send = sends[0]
     record["send_slot"] = {k: send.get(k) for k in ("description", "help", "path", "occupied")}
-    ax = None
-    sessions = []
+    mixer_path = observation["mixer_path"]
+    if not mixer_path or tuple(mixer_path) not in initial:
+        record["cause"] = "the Mixer parent was not observed"
+        return record
+    mixer = initial[tuple(mixer_path)]
+    slot = initial[tuple(send["path"])]
     pressed = False
     try:
-        ax = cfbridge.AX(pid["value"])
         found = ax.element_at(send["path"])
         if found["element"] is None:
             record["cause"] = "the send slot's path no longer resolves"
@@ -229,10 +218,13 @@ def select_send_stereo(lproj, strip_index):
             record["cause"] = "the element at the path is not the send slot the probe read"
             record["help_at_path"] = help_text
             return record
-        fresh = probes.run("routing_slots_ax", {"lproj": lproj})
+        fresh, retained = _routing_read(ax, pid, lproj)
         fresh_observation = fresh.get("observation") or {}
         fresh_strips = fresh_observation.get("strips") or []
         record["pre_press"] = {k: fresh.get(k) for k in ("t", "elapsed_s")}
+        if not _complete_mixer(fresh_observation):
+            record["cause"] = "the pre-press Mixer walk is incomplete"
+            return record
         if len(fresh_strips) != len(strips) or strip_index >= len(fresh_strips):
             record["cause"] = "the pre-press routing walk no longer has the same strip membership"
             return record
@@ -260,48 +252,79 @@ def select_send_stereo(lproj, strip_index):
             record["cause"] = "the pre-press element does not carry the Send slot's help"
             record["pre_press"]["help_at_path"] = fresh_help
             return record
-        if not ax.same(found["element"], fresh_found["element"]):
+        if (fresh_observation["mixer_path"] != mixer_path
+                or not ax.same(mixer, retained[tuple(mixer_path)])
+                or not ax.same(slot, found["element"])
+                or not ax.same(slot, retained[tuple(fresh_send["path"])])
+                or not ax.same(slot, fresh_found["element"])):
             record["cause"] = "the pre-press Send slot identity replaced the initially read element"
             return record
+        if _mixer_menus(ax, mixer) != []:
+            record["cause"] = "the retained Mixer already has a menu or unreadable children"
+            return record
         started = obs.now()
-        # Even a failing AXPress may have opened the menu. From this boundary every exit measures
-        # and cleans the screen before the actuator can return a usable record.
+        # A failed opener can leave a popup. Measure every exit without sending
+        # Escape to another window when menu ownership is uncertain.
         pressed = True
         record["press"] = {"status": ax.perform(fresh_found["element"], "AXPress"),
                            "elapsed_s": obs.now() - started}
-        ax.close()
-        ax = None
-
-        def stereo_items():
-            session, menus, items = _menu_items(pid["value"])
-            sessions.append(session)
-            matching = [item for item in items
-                        if item["enabled"] is True and item["title"] == stereo["value"]]
-            return ({"menus": menus, "items": len(items), "matching": matching}
-                    if matching else None)
-
-        waited = obs.wait_until(stereo_items, MENU_WAIT_S, interval_s=0.5)
-        record["menu_wait"] = {k: waited[k] for k in ("timed_out", "elapsed_s", "polls")}
-        found_menu = waited["last"]
-        if not isinstance(found_menu, dict) or "matching" not in found_menu:
-            record["cause"] = "no enabled Stereo Output item appeared in an open menu"
+        # Logic can open the Send popup while AXPress reports cannotComplete
+        # (2026-09-12-routing-slot-menus.json). Still require the new owned menu below.
+        if record["press"]["status"] not in (cfbridge.AX_SUCCESS, cfbridge.AX_CANNOT_COMPLETE):
+            record["cause"] = "Send control press failed"
             return record
-        chosen = found_menu["matching"]
-        record["menu"] = {"menus": found_menu["menus"], "items": found_menu["items"],
-                          "stereo_items": len(chosen)}
+
+        pattern = re.compile(re.escape(row["value"]) + r"\s*([0-9]+)") if bus else None
+
+        opened = None
+
+        def destination_items():
+            nonlocal opened
+            roots = _mixer_menus(ax, mixer)
+            if roots == [] and opened is None:
+                return None
+            if not roots or len(roots) != 1 or (opened is not None and not ax.same(opened, roots[0])):
+                return None, [], None
+            opened = roots[0]
+            menus, items = _menu_items(ax, opened)
+            enabled = [item for item in items if item["enabled"] is True]
+            summary = {"menus": menus, "items": len(items)}
+            if bus:
+                numbered = [(int(m.group(1)), item) for item in enabled
+                            for m in [pattern.fullmatch(item["title"] or "")] if m]
+                if not numbered:
+                    return None
+                highest = max(number for number, _ in numbered)
+                matching = [item for number, item in numbered if number == highest]
+                summary.update(bus_items=len(numbered), highest=highest, titled_highest=len(matching))
+            else:
+                matching = [item for item in enabled if item["title"] == row["value"]]
+                summary["stereo_items"] = len(matching)
+            return (summary, matching, roots[0]) if matching else None
+
+        waited = obs.wait_until(destination_items, MENU_WAIT_S, interval_s=0.5)
+        record["menu_wait"] = {k: waited[k] for k in ("timed_out", "elapsed_s", "polls")}
+        if waited["timed_out"] or not waited["last"]:
+            record["cause"] = f"no enabled {label} item appeared in an open menu"
+            return record
+        record["menu"], chosen, root = waited["last"]
+        if root is None:
+            record["cause"] = "the Send popup owner is ambiguous"
+            return record
         if len(chosen) != 1:
-            record["cause"] = "the Stereo Output title is not unique; a pick would be a guess"
+            record["cause"] = f"the {label} title is not unique; a pick would be a guess"
+            return record
+        roots = _mixer_menus(ax, mixer)
+        if (not roots or len(roots) != 1 or not ax.same(root, roots[0])
+                or not ax.same(mixer, ax.element_at(mixer_path)["element"])):
+            record["cause"] = "the Send popup or its Mixer changed during destination lookup"
             return record
         record["selected"] = chosen[0]["title"]
-        record["select_status"] = sessions[-1].perform(chosen[0]["element"], "AXPress")
+        record["select_status"] = ax.perform(chosen[0]["element"], "AXPress")
     finally:
-        if ax is not None:
-            ax.close()
-        for session in sessions:
-            session.close()
         if pressed:
             try:
-                settled = screen.settle_to_clean(timeout_s=8.0)
+                settled = screen.settle_to_clean(timeout_s=8.0, max_escapes=0, pid=pid)
                 record["settle"] = settled
                 if (settled.get("final") or {}).get("dirt") != []:
                     record["cause"] = (record.get("cause") or
