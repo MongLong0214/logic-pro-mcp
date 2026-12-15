@@ -187,7 +187,10 @@ def observe(ax, project):
         rows = children(table, "AXRows")
         data = []
         sliders = []
-        for row in rows:
+        require(len(rows) == 4, "Expected four fixture rows")
+        for index, row in enumerate(rows):
+            require(role(row) == "AXRow" and not any(ax.same(row, prior) for prior in rows[:index]),
+                    "Invalid event row")
             cells = children(row)
             require(len(cells) == 8 and all(role(cell) == "AXCell" for cell in cells), "Malformed row")
             pos, kind, channel, number, level, info = [only(children(c), "cell field") for c in cells[2:]]
@@ -197,6 +200,7 @@ def observe(ax, project):
                             for c in (channel, number, level)]
             data.append({"position": position(value(pos, "AXDescription")), "channel": ch, "number": num,
                          "raw": raw, "value_settable": settable(level), "lock": flag(cells[0]), "mute": flag(cells[1])})
+            require(not any(ax.same(level, prior) for prior in sliders), "Shared level control")
             sliders.append(level)
         return [arrange, event, selected, table, *rows, *sliders], (names[3], path_text, parameter), {
             "selected_header": 4, "path_matches_header": True, "headers": titles, "events": data

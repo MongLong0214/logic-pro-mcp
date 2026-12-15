@@ -72,6 +72,7 @@ class DedicatedList:
             self.desc[header] = f"Track ‘{header}’"
             row = f"r{index}"
             cells = [f"{row}c{i}" for i in range(8)]
+            self.roles[row] = "AXRow"
             self.nodes[row] = cells
             for i, cell in enumerate(cells):
                 self.roles[cell] = "AXCell"
@@ -244,6 +245,21 @@ class ListTests(unittest.TestCase):
     def test_unreadable_lock_is_not_an_empty_cell(self):
         self.ax.bad_flag = True
         with self.assertRaises(RuntimeError):
+            self.capture()
+
+    def test_shared_level_is_not_independent_point_evidence(self):
+        self.ax.nodes["r3c6"] = self.ax.nodes["r0c6"]
+        with self.assertRaisesRegex(RuntimeError, "Shared level"):
+            self.capture()
+
+    def test_repeated_row_handle_cannot_bind_two_positions(self):
+        self.ax.same = lambda a, b: a == b or {a, b} == {"r0", "r3"}
+        with self.assertRaisesRegex(RuntimeError, "Invalid event row"):
+            self.capture()
+
+    def test_non_row_with_matching_cells_is_rejected(self):
+        self.ax.roles["r1"] = "AXGroup"
+        with self.assertRaisesRegex(RuntimeError, "Invalid event row"):
             self.capture()
 
     def test_empty_table_is_not_the_prepared_fixture(self):
