@@ -193,7 +193,7 @@ class FakeAX:
         if key == "AXWindows":
             rows = ["main_window"] + (["list_window"] if "show_list" in self.actions else [])
         elif key == "AXSelectedChildren":
-            rows = ["clip"] if item == "fourth" else []
+            rows = {"fourth": ["clip"], "rail": ["h4"]}.get(item, [])
         elif item == "arrange_content":
             rows = []
             for n in ("first", "second", "third", "fourth"):
@@ -386,6 +386,34 @@ class ProbeTests(unittest.TestCase):
         self.assertIn("first", self.output)
         self.assertNotIn("second", self.output)
         self.assertNotIn("stable", self.output)
+
+    def test_menu_lookup_cannot_authorize_creation_after_target_drift(self):
+        for change in ("selection", "order", "mode", "command"):
+            with self.subTest(change=change):
+                ax = self.fresh()
+                resolved = False
+
+                def read(item, key):
+                    nonlocal resolved
+                    if item == "make_points" and key == "AXTitle" and not resolved:
+                        resolved = True
+                        if change == "order":
+                            ax.tree["rail"] = ["h1", "h2", "h4", "h3"]
+                        if change == "command":
+                            ax.tree["create_menu"] = []
+                    if resolved and change == "mode" and (item, key) == ("mode_box", "AXValue"):
+                        return {"status": 0, "value": "Touch"}
+
+                def children(item, key, previous):
+                    if resolved and change == "selection" and (item, key) == ("rail", "AXSelectedChildren"):
+                        return {"status": 0, "elements": ["h3"]}
+
+                ax.read_hook = read
+                ax.child_hook = children
+                with self.assertRaises(RuntimeError):
+                    self.run_probe("create")
+                self.assertTrue(resolved)
+                self.assertNotIn("make_points", ax.actions)
 
     def test_package_replaced_at_same_path_stops_before_action(self):
         path = self.ax.path

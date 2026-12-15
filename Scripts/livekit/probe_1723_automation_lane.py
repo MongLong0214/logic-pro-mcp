@@ -249,11 +249,18 @@ def probe(lang, project, scenario, out):
         return current
 
     def press(*trail):
-        if len(trail) > 1 and trail[0] == mix and trail[-1] != labels["Show Automation"]:
-            complete(read_lane(), "lane")
-        else:
-            guard()
+        guard()
         item = menu(*trail)
+        if len(trail) > 1 and trail[0] == mix and trail[-1] != labels["Show Automation"]:
+            # A selected region can remain on track four while another header
+            # becomes active. Prove both targets after resolving the command.
+            complete(read_lane(), "lane")
+            current = children(rail)
+            require(len(current) == len(headers) and all(ax.same(a, b) for a, b in zip(current, headers))
+                    and ax.same(ax.copy(header, "AXParent")[1], rail)
+                    and ax.same(only(children(rail, "AXSelectedChildren"), "selected track"), header),
+                    "Automation track changed")
+            require(ax.same(menu(*trail), item), "Automation command changed")
         focused()
         require(value(item, "AXEnabled") and ax.perform(item, "AXPress") == 0, "Menu action unavailable")
         time.sleep(1)
@@ -305,7 +312,7 @@ def probe(lang, project, scenario, out):
     def lane_controls(converted):
         current, lane = selected(converted=converted)
         require(ax.same(region, current) and ax.same(owner, lane), "Region changed")
-        header = find_header(owner_title)
+        require(ax.same(find_header(owner_title), header), "Track header changed")
         return [only((c for c in children(header) if value(c, "AXDescription") == labels[name]), name)
                 for name in ("Automation Parameter", "Automation Mode", "Automation Value")]
 
