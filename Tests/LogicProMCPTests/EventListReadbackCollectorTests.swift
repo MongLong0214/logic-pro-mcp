@@ -776,6 +776,32 @@ import Testing
         #expect(body["visible_rows_after_read"] as? String == expected)
     }
 
+    @Test(arguments: [1, 2])
+    func driftingPagedReadsReportChangedRowsAndViewport(firstChangedRead: Int) throws {
+        let f = try Self.arrangeFixture(hollow: true)
+        let probe = Probe()
+        let runtime = Self.materializingRuntime(f, probe: probe, attributeValueHandler: { element, key in
+            if CFEqual(element, f.table), key == "AXVisibleRows" {
+                return .some([f.rows[probe.writes == 0 ? 0 : 1]] as NSArray)
+            }
+            if CFEqual(element, f.rowFields[0].number), key == kAXValueAttribute as String {
+                defer { probe.reads += 1 }
+                return .some(NSNumber(value: probe.reads < firstChangedRead ? 60 : 61))
+            }
+            return nil
+        })
+        let failure = try #require(throws: SelectedRegionEventListReader.ReadAttemptFailure.self) {
+            _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        }
+        let body = try #require(sharedJSONObject(SelectedRegionEventListReader.refusalJSON(failure)))
+        #expect(body["reason"] as? String == "event_rows_changed_during_collection")
+        #expect(body["visible_rows_after_read"] as? String == "changed")
+        #expect(failure.rowSelectionRestored)
+        #expect(probe.writes == 2)
+        #expect(body["raw_rows"] == nil)
+        #expect(body["region_ref"] == nil)
+    }
+
     @Test func childlessStructuralGroupDiffersFromUnreadableWorkspace() throws {
         let f = try Self.arrangeFixture()
         let b = f.builder
