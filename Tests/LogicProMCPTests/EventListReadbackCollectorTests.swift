@@ -407,6 +407,26 @@ import Testing
         #expect(seen.rawRegionPath == "Region 1")
     }
 
+    @Test func midiSlidersDoNotCoerceBooleansOrRoundFractionalText() throws {
+        let f = Self.fixture()
+        let runtime = f.builder.makeLogicRuntime(appElement: f.app)
+        f.builder.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+        let cells = AXHelpers.getChildren(f.rows[0], runtime: runtime.ax)
+        for (index, title) in [(4, "Ch"), (5, "Num")] {
+            let slider = try #require(AXHelpers.getChildren(cells[index], runtime: runtime.ax).first)
+            let inputs: [(Any, Double?)] = [
+                (true, nil), (false, nil), ("1.00000000000000001", nil),
+                ("1", 1), ("1.00", 1), (1.0, 1), (1, 1), (0, 0),
+            ]
+            for (input, expected) in inputs {
+                f.builder.setAttribute(slider, kAXValueAttribute as String, input)
+                let seen = try EventListReadbackCollector.observeNoteTable(runtime: runtime)
+                let cell = try #require(seen.rows[0][AXColumnID(id: title)])
+                #expect(cell.sliderValue == expected)
+            }
+        }
+    }
+
     @Test func theProbeRefusesRatherThanSelectingTheEventTab() throws {
         let fixture = Self.fixture()
         let runtime = fixture.builder.makeLogicRuntime(appElement: fixture.app)

@@ -1217,6 +1217,18 @@ enum EventListReadbackCollector {
         return result
     }
 
+    // Boolean AX values bridge to NSNumber. Check the type before reading
+    // digits, and reject fractional text before Double can round it to a note.
+    private static func midiSliderValue(_ child: AXUIElement, runtime: AXHelpers.Runtime) -> Double? {
+        guard let raw = AXHelpers.getValue(child, runtime: runtime),
+              CFGetTypeID(raw) != CFBooleanGetTypeID(),
+              let text = (raw as? NSNumber)?.stringValue ?? (raw as? String) else { return nil }
+        let parts = text.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 1 || (parts.count == 2 && !parts[1].isEmpty && parts[1].allSatisfy({ $0 == "0" })),
+              let integer = Int(parts[0]) else { return nil }
+        return Double(exactly: integer)
+    }
+
     private static func rawCell(
         title: String,
         child: AXUIElement,
@@ -1227,7 +1239,7 @@ enum EventListReadbackCollector {
             let description = AXHelpers.getDescription(child, runtime: runtime)
             return RawCell(valueDescription: description, displayedGroup: bbtValues(description))
         case "Ch", "Num":
-            return RawCell(sliderValue: AXValueExtractors.extractSliderValue(child, runtime: runtime))
+            return RawCell(sliderValue: midiSliderValue(child, runtime: runtime))
         case "Val":
             return RawCell(valueDescription: AXValueExtractors.extractValueDescription(child, runtime: runtime))
         default:
