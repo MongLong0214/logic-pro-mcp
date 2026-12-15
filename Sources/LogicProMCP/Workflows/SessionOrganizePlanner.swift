@@ -150,16 +150,17 @@ enum SessionOrganizePlanner {
         return .init(group: group, signal: .nameKeyword)
     }
 
-    /// Strips an audio file extension, turns underscores into spaces and collapses whitespace.
+    /// Normalize separators before stripping audio extensions so reinspection
+    /// cannot reveal another rename for the same imported stem.
     static func cleanName(_ name: String) -> String {
-        var result = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let dot = result.lastIndex(of: "."),
-           strippedExtensions.contains(result[result.index(after: dot)...].lowercased()),
-           dot != result.startIndex {
-            result = String(result[..<dot])
+        let normalized = name.split(whereSeparator: { $0 == "_" || $0.isWhitespace }).joined(separator: " ")
+        var stem = normalized[...]
+        while let dot = stem.lastIndex(of: "."), dot != stem.startIndex,
+              strippedExtensions.contains(stem[stem.index(after: dot)...].lowercased()) {
+            stem = stem[..<dot]
+            if stem.last == " " { stem.removeLast() }
         }
-        result = result.replacingOccurrences(of: "_", with: " ")
-        return result.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        return String(stem)
     }
 
     /// Tracks the organize never touches: Master/Output, Aux, Bus and stack headers (existing

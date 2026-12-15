@@ -75,6 +75,23 @@ struct Issue1688OrganizePlanTests {
         #expect(SessionOrganizePlanner.cleanName("Lead_Vox.WAV ") == "Lead Vox")
     }
 
+    @Test func cleanupDoesNotProposeAnotherRenameAfterReinspection() throws {
+        for original in ["Lead_Vox.wav.AIF", "Lead_Vox.FLAC___", "Lead_Vox.aiff_ .m4a", "Lead_Vox.caf.mp3"] {
+            let first = SessionOrganizePlanner.plan(snapshotID: "first", projectRef: "prj",
+                inputs: [input(0, original)], overrides: [], includeColors: false)
+            let steps = try #require(first["steps"] as? [[String: Any]])
+            let name = try #require(steps.first?["to"] as? String)
+            #expect(name == "Lead Vox")
+            let second = SessionOrganizePlanner.plan(snapshotID: "second", projectRef: "prj",
+                inputs: [input(0, name)], overrides: [], includeColors: false)
+            let remaining = try #require(second["steps"] as? [[String: Any]])
+            #expect(remaining.isEmpty)
+        }
+        #expect(SessionOrganizePlanner.cleanName(".wav.mp3") == ".wav")
+        #expect(SessionOrganizePlanner.cleanName("Mix.v2.wav") == "Mix.v2")
+        #expect(SessionOrganizePlanner.cleanName("Mix.wav.notes") == "Mix.wav.notes")
+    }
+
     @Test("plan lists rename, color and move with target_ref; preserved tracks get no steps")
     func plan() throws {
         let inputs = [
