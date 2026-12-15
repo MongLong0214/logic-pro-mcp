@@ -84,10 +84,20 @@ enum EventListReadbackCollector {
             return true
         }
 
+        // The same handles can survive a change of row order. AXIndex is a
+        // zero-based cross-check on the keys we harvest, not proof of the end.
+        private func indicesMatch(runtime: AXHelpers.Runtime) -> Bool {
+            population.enumerated().allSatisfy { index, row in
+                guard let value: NSNumber = AXHelpers.getAttribute(row, "AXIndex", runtime: runtime),
+                      CFGetTypeID(value) == CFNumberGetTypeID() else { return false }
+                return Int(exactly: value) == index
+            }
+        }
+
         mutating func ownsSelection(
             in table: AXUIElement, runtime: AXHelpers.Runtime, confirming requested: AXUIElement? = nil
         ) -> Bool {
-            guard !lostAuthority,
+            guard !lostAuthority, indicesMatch(runtime: runtime),
                   let rows: [AXUIElement] = AXHelpers.getAttribute(table, "AXRows", runtime: runtime),
                   rowSelectionsMatch(rows, population),
                   let selection: [AXUIElement] = AXHelpers.getAttribute(table, kAXSelectedRowsAttribute, runtime: runtime),

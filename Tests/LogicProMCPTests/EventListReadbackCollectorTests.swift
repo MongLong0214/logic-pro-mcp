@@ -125,6 +125,7 @@ import Testing
         var rowFields: [RowFields] = []
         for rowIndex in 0..<rowCount {
             let row = element()
+            builder.setAttribute(row, "AXIndex", rowIndex)
             let isHollow = hollowRows.contains(rowIndex)
             var fields: RowFields?
             var cells: [AXUIElement] = []
@@ -1607,6 +1608,43 @@ import Testing
         #expect(throws: EventListReadbackCollectorError.contextChanged) { try Self.collect(f, runtime: runtime) }
         #expect(b.setCalls.isEmpty)
         #expect(actions.actions.isEmpty)
+    }
+
+    @Test(arguments: ["missing", "duplicate", "gap", "boolean", "fraction"])
+    func inconsistentEventIndicesRefuseBeforeSelection(fault: String) throws {
+        let f = Self.fixture(rowCount: 3, hollowRows: [2])
+        let b = f.builder
+        b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+        switch fault {
+        case "missing": b.removeAttribute(f.rows[1], "AXIndex")
+        case "duplicate": b.setAttribute(f.rows[1], "AXIndex", 0)
+        case "gap": b.setAttribute(f.rows[1], "AXIndex", 3)
+        case "boolean": b.setAttribute(f.rows[1], "AXIndex", true)
+        default: b.setAttribute(f.rows[1], "AXIndex", 1.5)
+        }
+        let runtime = Self.toggleEventTabRuntime(f)
+        let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+        #expect(throws: EventListReadbackCollectorError.contextChanged) { try attempt.result.get() }
+        #expect(!attempt.rowSelectionWriteAttempted)
+        #expect(throws: EventListReadbackCollectorError.contextChanged) { try Self.collect(f, runtime: runtime) }
+        #expect(b.setCalls.isEmpty)
+    }
+
+    @Test func changedIndexOnSameRowHandleRevokesRestoration() {
+        let f = Self.fixture(rowCount: 2, hollowRows: [1])
+        let b = f.builder
+        b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+        let counter = SelectionCounter()
+        let runtime = b.makeLogicRuntime(appElement: f.app, setAttributeHandler: { element, key, value in
+            counter.writes += 1
+            b.setAttribute(element, key, value)
+            b.setAttribute(f.rows[0], "AXIndex", 1)
+            return true
+        }, performActionHandler: { _, _ in true })
+        let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+        #expect(attempt.rowSelectionWriteAttempted)
+        #expect(!attempt.rowSelectionRestored)
+        #expect(counter.writes == 1)
     }
 
     @Test func publicPartialObserverDoesNotWriteWhenEveryRowIsAlreadyMaterialized() throws {
