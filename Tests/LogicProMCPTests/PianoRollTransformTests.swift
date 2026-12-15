@@ -104,8 +104,18 @@ struct PianoRollTransformTests {
             )?.first?.startTicks
         }
         #expect(start(interval, grid: interval, strength: 1, swing: 0) == interval)
-        #expect(start(interval, grid: interval, strength: 1, swing: 0.75) == nil)
-        #expect(start(interval, grid: interval * 2, strength: 0.75, swing: 0) == nil)
+        // Three eighths of the odd interval rounds down, three quarters up.
+        let swingOffset = interval / 8 * 3
+        let movement = interval / 4 * 3 + 1
+        #expect(start(interval, grid: interval, strength: 1, swing: 0.75) == interval + swingOffset)
+        #expect(start(interval, grid: interval, strength: 1, swing: -0.75) == interval - swingOffset)
+        #expect(start(interval, grid: interval * 2, strength: 0.75, swing: 0) == interval + movement)
+        #expect(start(interval, grid: interval * 2 + 1, strength: 0.75, swing: 0) == interval - movement)
+        // Just above and below a half tick with a denominator wider than 64 bits.
+        let tiny = 0x1p-55
+        #expect(start(interval, grid: interval * 2, strength: tiny, swing: 0) == interval + 1)
+        #expect(start(interval - 2, grid: interval * 2, strength: tiny, swing: 0) == interval - 2)
+        #expect(start(interval, grid: interval * 2, strength: .leastNonzeroMagnitude, swing: 0) == interval)
         #expect(start(interval, grid: interval, strength: 1, swing: 1) == interval + half + 1)
         #expect(start(interval, grid: interval, strength: 1, swing: -1) == interval - half - 1)
         #expect(start(interval, grid: interval * 2, strength: 0.5, swing: 0) == interval + half + 1)

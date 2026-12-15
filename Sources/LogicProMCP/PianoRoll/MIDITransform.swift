@@ -152,35 +152,32 @@ private func roundedQuotient(_ value: Int64, divisor: Int64) -> Int64 {
 }
 
 private func scaledTicks(_ ticks: Int64, by factor: Double, tiesTowardZero: Bool = false) -> Int64? {
-    if factor == 0 { return 0 }
-    // Full swing and half strength can divide odd intervals exactly before
-    // rounding, even when converting the interval to Double would lose a tick.
-    if abs(factor) == 0.5 {
-        let half = tiesTowardZero ? ticks / 2 : roundedQuotient(ticks, divisor: 2)
-        return factor < 0 ? -half : half
-    }
-    guard let exact = Double(exactly: ticks) else { return nil }
-    // Recover the multiplication error with one fused operation. A rounded
-    // product can land on a false half tick or lose several whole ticks.
-    let magnitude = abs(exact) * abs(factor)
-    let error = (-magnitude).addingProduct(abs(exact), abs(factor))
-    let whole = magnitude.rounded(.down)
-    guard let base = Int64(exactly: whole) else { return nil }
-    let adjustment: Int64
-    if whole == magnitude {
-        // The error can be negative. At a tie choose the smaller magnitude
-        // for a move toward zero and the larger magnitude otherwise.
-        let lower = error.rounded(.down)
-        let fraction = error - lower
-        adjustment = Int64(lower) + (fraction > 0.5 || (fraction == 0.5 && !tiesTowardZero) ? 1 : 0)
-    } else if magnitude - whole == 0.5 {
-        adjustment = error > 0 || (error == 0 && !tiesTowardZero) ? 1 : 0
+    if factor == 1 { return ticks }
+    if factor == -1 { return ticks == .min ? nil : -ticks }
+    guard abs(factor) < 1 else { return nil }
+    // Even the largest tick magnitude times a factor below 2^-64 is under half a tick.
+    guard abs(factor) >= 0x1p-64 else { return 0 }
+
+    // The exact binary fraction is significand / 2^shift. Its product with
+    // a tick magnitude fits in two words, including every odd tick above 2^53.
+    let shift = Double.significandBitCount - factor.exponent
+    let significand = factor.significandBitPattern | (UInt64(1) << Double.significandBitCount)
+    let product = ticks.magnitude.multipliedFullWidth(by: significand)
+    // Keep one fractional bit. An exact half tick has its lowest set bit
+    // here. Count trailing zeros in the two factors to locate that bit.
+    let drop = shift - 1
+    let doubled: UInt64
+    if drop >= 64 {
+        doubled = product.high >> (drop - 64)
     } else {
-        adjustment = magnitude - whole > 0.5 ? 1 : 0
+        doubled = (product.high << (64 - drop)) | (product.low >> drop)
     }
-    let (rounded, overflow) = base.addingReportingOverflow(adjustment)
-    guard !overflow else { return nil }
-    return exact.sign == factor.sign ? rounded : -rounded
+    let exactTie = ticks.magnitude.trailingZeroBitCount + significand.trailingZeroBitCount == drop
+    let roundUp = !doubled.isMultiple(of: 2) && !(tiesTowardZero && exactTie)
+    let magnitude = (doubled >> 1) + (roundUp ? 1 : 0)
+    let negative = (ticks < 0) != (factor < 0)
+    guard let rounded = Int64(exactly: magnitude) else { return nil }
+    return negative ? -rounded : rounded
 }
 
 private func deterministicWord(seed: UInt64, index: Int, lane: UInt64) -> UInt64 {
