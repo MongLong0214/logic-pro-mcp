@@ -6893,9 +6893,13 @@ struct QualificationTransport: Sendable {
               let sources = envelope["sources"] as? [String: Any],
               sources["strips"] as? String == "ax_request_read",
               let section = envelope["strips"] as? [String: Any],
-              let stripCoverage = section["coverage"] as? String,
-              ["complete", "partial"].contains(stripCoverage),
+              // Complete coverage requires a restored Select All census. This passive
+              // request cannot supply that evidence. Even partial rows must all arrive.
+              section["coverage"] as? String == "partial",
               let strips = section["rows"] as? [[String: Any]],
+              let witnesses = section["witnesses"] as? [String: Any],
+              let count = witnesses["count"], JSONInspector.integer(of: count) == strips.count,
+              witnesses["expected_count"] == nil, witnesses["population_end_source"] == nil,
               let effects = envelope["ui_effects"] as? [String: Any],
               let navigationPerformed = effects["navigation_performed"],
               JSONInspector.isBoolean(navigationPerformed),
