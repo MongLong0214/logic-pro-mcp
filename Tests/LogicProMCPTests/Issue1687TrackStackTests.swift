@@ -333,10 +333,10 @@ import Testing
     }
 
     @Test(arguments: [true, false])
-    func renamedNestedStackCannotStrandAnOpenedOuterStack(collapsed: Bool) throws {
+    func renamedNestedStackCannotStrandAnOpenedOuterStack(initiallyCollapsed: Bool) throws {
         let logic = FakeLogic(["Before", "After"])
         let outer = FakeLogic.Node("Outer", kind: .folder); outer.collapsed = true
-        let inner = FakeLogic.Node("Renamed", kind: .summing); inner.collapsed = collapsed
+        let inner = FakeLogic.Node("Renamed", kind: .summing); inner.collapsed = initiallyCollapsed
         logic.add(outer, to: logic.root, at: 1)
         logic.add(inner, to: outer)
         logic.add(FakeLogic.Node("Member"), to: inner)
@@ -346,7 +346,7 @@ import Testing
         #expect(body["reason"] as? String == "stack_disclosure_unavailable")
         #expect(logic.toggles == 2)
         #expect(logic.rows() == before)
-        #expect(inner.collapsed == collapsed)
+        #expect(inner.collapsed == initiallyCollapsed)
     }
 
     @Test func onlyRevealedStackNamesMayDifferDuringOuterRestoration() {
