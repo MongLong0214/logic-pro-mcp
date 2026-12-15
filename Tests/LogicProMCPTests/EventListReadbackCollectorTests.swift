@@ -1827,10 +1827,12 @@ import Testing
         b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
         let probe = Probe()
         let runtime = Self.materializingRuntime(f, probe: probe, attributeValueHandler: { element, key in
-            // Wait for a harvest read, skipping the baseline and immediate write confirmation.
+            // After materialization both passes read row zero. Wait for the
+            // second pass so a between-pass selection check cannot fire the fault.
             if element == f.rowFields[0].number, key == kAXValueAttribute as String,
                probe.writes == (restoring ? 1 : 0) {
-                probe.armed = true
+                probe.reads += 1
+                probe.armed = probe.reads == (restoring ? 2 : 1)
             }
             if probe.armed, element == f.table, key == kAXSelectedRowsAttribute as String {
                 b.setAttribute(f.table, "AXRows", Array(f.rows.reversed()))
