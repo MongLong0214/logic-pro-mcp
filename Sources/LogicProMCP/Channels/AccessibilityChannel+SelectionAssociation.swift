@@ -2270,6 +2270,11 @@ extension AccessibilityChannel {
                 stoppingWhen: stop, requestedCandidates: requestedMixerCandidates)
         }
 
+        private func canExploreFromSelectedHeader() -> Bool {
+            let stack = AXValueExtractors.extractTrackStackState(from: headers[expectedIndex], runtime: logic.ax)
+            return stack.isStackHeader == false || stack.collapsed == true
+        }
+
         /// Logic 13 can acknowledge the exact rail setter without moving its
         /// selection. In that measured state, use only this request's held Mixer
         /// children and require the reciprocal child/header transition itself.
@@ -2278,7 +2283,10 @@ extension AccessibilityChannel {
                                             stoppingWhen stop: @Sendable () -> Bool,
                                             requestedCandidates: [AXUIElement]) async -> Bool {
             beginDiagnosticStep(index == originalIndex ? "inverse_mixer_fallback" : "mixer_fallback")
-            guard let precedingChild = expectedSelectedChild,
+            // The very first rail write may have been a no-op on an expanded
+            // parent. Returning to the original selection is never exploration.
+            guard index == originalIndex || canExploreFromSelectedHeader(),
+                  let precedingChild = expectedSelectedChild,
                   AXHelpers.isAttributeSettable(mixer, kAXSelectedChildrenAttribute as String,
                     runtime: logic.ax) == true else { return false }
             var candidates: [AXUIElement] = []
@@ -2960,10 +2968,7 @@ extension AccessibilityChannel {
                 // A Mixer probe into an expanded stack can scroll the rail while
                 // leaving both selections on the parent. End optional discovery
                 // before that probe so the original inverse still owns the viewport.
-                if allHeldHeaders, railSelectionProvenNoEffect, expectedIndex != originalIndex {
-                    let stack = AXValueExtractors.extractTrackStackState(from: headers[expectedIndex], runtime: logic.ax)
-                    guard stack.isStackHeader == false || stack.collapsed == true else { break }
-                }
+                if allHeldHeaders, railSelectionProvenNoEffect, !canExploreFromSelectedHeader() { break }
                 let precedingStrip = associationStrip
                 let advanced = await select(challenge, referenceIsCurrent: referenceIsCurrent, stoppingWhen: stop,
                     requiresNonStackHeader: !allHeldHeaders,

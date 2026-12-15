@@ -100,6 +100,7 @@ struct Issue1688OrganizePlanTests {
             inputs: names.enumerated().map { input($0.offset, $0.element) }, overrides: [])
         let steps = plan["steps"] as? [[String: Any]] ?? []
         let start = names.indices.map { "trk_\($0)" }
+        #expect(!steps.contains { $0["kind"] as? String == "move" && $0["target_ref"] as? String == "trk_1" })
         // vocals, drums, bass, guitars fill positions 0,2,3,4; "Audio 14" keeps position 1.
         #expect(replay(start, steps) == ["trk_3", "trk_1", "trk_2", "trk_4", "trk_0"])
         #expect(plan["planned_order"] as? [String] == ["trk_3", "trk_1", "trk_2", "trk_4", "trk_0"])
@@ -243,6 +244,11 @@ struct Issue1688OrganizePlanTests {
     /// locale's values of Apple's MAMixer `label` and Logic `Audio`/`Inst` rows (Logic 13.0 7801).
     /// An unshipped description yields no type evidence, so its tracks stay unverified.
     @Test(arguments: [
+        ("en", "label", "Audio", "Software Instrument"), ("ko", "레이블", "오디오", "소프트웨어 악기"),
+        ("ja", "ラベル", "オーディオ", "ソフトウェア音源"), ("de", "Etikett", "Audio", "Software-Instrument"),
+        ("es", "etiqueta", "Audio", "Instrumento software"), ("fr", "étiquette", "Audio", "Instrument logiciel"),
+        ("it", "etichetta", "Audio", "Strumento software"), ("pt", "etiqueta", "Áudio", "Instrumento de Software"),
+        ("zh_CN", "标签", "音频", "软件乐器"), ("zh_TW", "標籤", "音訊", "軟體樂器"),
         ("en", "label", "Audio", "Inst"), ("ko", "레이블", "오디오", "악기"), ("ja", "ラベル", "オーディオ", "Inst"),
         ("de", "Etikett", "Audio", "Inst."), ("es", "etiqueta", "Audio", "Inst"),
         ("fr", "étiquette", "Audio", "Instr"), ("it", "etichetta", "Audio", "Strum."),

@@ -9,16 +9,16 @@
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 169, "superseded": 12, "unknown_version": 0, "unverified": 0, "derived": 105, "unmeasured": 1, "retired": 1, "not_measured_on_current": 118},
-  "ko-KR": {"current": 177, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 102, "unmeasured": 1, "retired": 1, "not_measured_on_current": 110},
-  "ja-JP": {"current": 163, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 119, "unmeasured": 3, "retired": 1, "not_measured_on_current": 124},
-  "de-DE": {"current": 158, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 123, "unmeasured": 3, "retired": 1, "not_measured_on_current": 129},
-  "es-ES": {"current": 161, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 120, "unmeasured": 4, "retired": 1, "not_measured_on_current": 126},
-  "fr-FR": {"current": 155, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 127, "unmeasured": 4, "retired": 1, "not_measured_on_current": 132},
-  "it-IT": {"current": 151, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 124, "unmeasured": 11, "retired": 1, "not_measured_on_current": 136},
-  "pt-BR": {"current": 129, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 147, "unmeasured": 11, "retired": 1, "not_measured_on_current": 158},
-  "zh-CN": {"current": 166, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 114, "unmeasured": 5, "retired": 1, "not_measured_on_current": 121},
-  "zh-TW": {"current": 150, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 120, "unmeasured": 15, "retired": 1, "not_measured_on_current": 137}
+  "en-US": {"current": 169, "superseded": 12, "unknown_version": 0, "unverified": 0, "derived": 106, "unmeasured": 1, "retired": 1, "not_measured_on_current": 119},
+  "ko-KR": {"current": 177, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 103, "unmeasured": 1, "retired": 1, "not_measured_on_current": 111},
+  "ja-JP": {"current": 163, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 120, "unmeasured": 3, "retired": 1, "not_measured_on_current": 125},
+  "de-DE": {"current": 158, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 124, "unmeasured": 3, "retired": 1, "not_measured_on_current": 130},
+  "es-ES": {"current": 161, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 121, "unmeasured": 4, "retired": 1, "not_measured_on_current": 127},
+  "fr-FR": {"current": 155, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 128, "unmeasured": 4, "retired": 1, "not_measured_on_current": 133},
+  "it-IT": {"current": 151, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 125, "unmeasured": 11, "retired": 1, "not_measured_on_current": 137},
+  "pt-BR": {"current": 129, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 148, "unmeasured": 11, "retired": 1, "not_measured_on_current": 159},
+  "zh-CN": {"current": 166, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 115, "unmeasured": 5, "retired": 1, "not_measured_on_current": 122},
+  "zh-TW": {"current": 150, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 121, "unmeasured": 15, "retired": 1, "not_measured_on_current": 138}
  },
  "labels": {
   "allMIDITracksAsMIDIFileMenuItem": {
@@ -2428,6 +2428,14 @@
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "measured"},
    "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Outputs", "ko-KR": "niblabels:ko:ships_up_to_case:출력", "ja-JP": "strings:ja:ships_up_to_case:出力", "de-DE": "strings:de:ships_up_to_case:Outputs", "es-ES": "strings:es:ships_up_to_case:Salidas", "fr-FR": "strings:fr:ships_up_to_case:Sorties", "it-IT": "strings:it:ships_up_to_case:Uscite", "pt-BR": "strings:pt:ships_up_to_case:Saídas", "zh-CN": "niblabels:zh_CN:ships_up_to_case:输出"},
    "coverage_currency": {"zh-TW": "current"}
+  },
+  "mixerSoftwareInstrument": {
+   "canonical": "Software Instrument",
+   "variants": ["Software-Instrument", "ソフトウェア音源", "软件乐器", "Instrumento software", "Strumento software", "소프트웨어 악기", "軟體樂器", "Instrument logiciel", "Instrumento de Software"],
+   "rationale": "Long instrument kind preceding a strip number in the Mixer.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Software Instrument", "ko-KR": "strings:ko:ships_up_to_case:소프트웨어 악기", "ja-JP": "strings:ja:ships_up_to_case:ソフトウェア音源", "de-DE": "strings:de:ships_up_to_case:Software-Instrument", "es-ES": "strings:es:ships_up_to_case:Instrumento software", "fr-FR": "strings:fr:ships_up_to_case:Instrument logiciel", "it-IT": "strings:it:ships_up_to_case:Strumento software", "pt-BR": "strings:pt:ships_up_to_case:Instrumento de Software", "zh-CN": "strings:zh_CN:ships_up_to_case:软件乐器", "zh-TW": "strings:zh_TW:ships_up_to_case:軟體樂器"}
   },
   "mixerStripNameField": {
    "canonical": "Name",
