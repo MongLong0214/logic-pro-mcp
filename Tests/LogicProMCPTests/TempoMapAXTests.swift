@@ -379,6 +379,24 @@ struct TempoMapAXTests {
         #expect(result.forward == .none)
     }
 
+    @Test(arguments: [0, 1])
+    func sharedUnitsSliderRevokesControlEvenWithDistinctTempoGroups(afterSteps: Int) throws {
+        let fixture = TempoListFixture(tempo: 118, reportedCountText: "2개의 이벤트", peerTempo: 119)
+        fixture.shareUnitsAfterSteps = afterSteps
+        let outcome = TempoMapAX.setExistingTempo(
+            at: 0, to: 120, in: fixture.window, localeIdentifier: "ko-KR",
+            clock: fixture.clock(), runtime: fixture.runtime()
+        )
+        #expect(fixture.unitActions.count == afterSteps)
+        #expect(fixture.currentTempo == 118 + Double(afterSteps))
+        let result = try #require(refusal(from: outcome))
+        #expect(result.failure == .readFailed(.reusedEventElement(row: 1)))
+        #expect(result.forward.acceptedWrites == afterSteps)
+        if afterSteps == 1 {
+            #expect(result.rollback == .failed(failure: result.failure, writes: 0, finalObserved: 119))
+        }
+    }
+
     @Test func transientSharedTempoGroupRevokesFurtherActions() throws {
         let fixture = TempoListFixture(tempo: 118, reportedCountText: "2개의 이벤트", peerTempo: 119)
         fixture.shareGroupBeforeSecondWrite = true
@@ -1476,6 +1494,7 @@ private final class TempoListFixture: @unchecked Sendable {
     private var activeTempoGroup: AXUIElement?
     private var peerTempoCell: AXUIElement?
     var shareGroupBeforeSecondWrite = false
+    var shareUnitsAfterSteps: Int?
     private var activeTempoCell: AXUIElement?
     private var activeRow: AXUIElement?
     private var staleTempoGroupIDs: Set<Int> = []
@@ -1650,6 +1669,11 @@ private final class TempoListFixture: @unchecked Sendable {
                     preparePeerDriftForInventoryIfNeeded()
                     // Both events now display 119. Alias only the next pre-write
                     // pass, so a later rollback inventory would look normal again.
+                    if shareUnitsAfterSteps == acceptedWriteCount,
+                       let peerTempoCell, let unitsSlider,
+                       let peer = builder.makeAXRuntime().children(peerTempoCell).first {
+                        builder.setChildren(peer, [unitsSlider])
+                    }
                     if shareGroupBeforeSecondWrite, acceptedWriteCount == 1 {
                         if postWriteAXRowsReads == 5 { aliasPeer(repeatRow: false) }
                         if postWriteAXRowsReads == 6 { renderCurrentRow() }

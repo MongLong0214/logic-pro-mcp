@@ -85,7 +85,7 @@ enum TempoMapAX {
             case .rowsUnavailable:
                 return "Tempo List AXRows is unavailable."
             case let .reusedEventElement(row):
-                return "Tempo List row \(row) reuses another event’s row or tempo group."
+                return "Tempo List row \(row) reuses another event’s row, tempo group or BPM slider."
             case let .rowShapeMismatch(row, expectedCells, actualCells):
                 return "Tempo List row \(row) has \(actualCells) cells; expected \(expectedCells)."
             case let .cellGroupMissing(row, cell):
@@ -977,6 +977,19 @@ enum TempoMapAX {
             }
             guard let control = tempoControl(fresh.tempoGroups[index], runtime: runtime.ax) else {
                 return .failure(.tempoControlUnavailable, receipt: receipt(finalObserved: current.tempo))
+            }
+            // Distinct groups can still expose the same actionable slider.
+            // Verify the control itself on every forward and inverse step.
+            for (peer, group) in fresh.tempoGroups.enumerated() where peer != index {
+                guard case .success(let children) = AXHelpers.childrenResult(group, runtime: runtime.ax) else {
+                    return .failure(.tempoControlUnavailable, receipt: receipt(finalObserved: current.tempo))
+                }
+                guard !children.contains(where: { CFEqual($0, control) }) else {
+                    return .failure(
+                        .readFailed(.reusedEventElement(row: peer)),
+                        receipt: receipt(finalObserved: current.tempo)
+                    )
+                }
             }
             guard clock.now() < deadline else {
                 return .failure(
