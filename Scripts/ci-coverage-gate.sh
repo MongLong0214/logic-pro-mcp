@@ -136,10 +136,16 @@ rows = [line.rsplit(None, width) for line in lines if line != total and line.str
 actual = {row[0]: row for row in rows}
 if len(rows) != len(actual) or sorted(actual) != sorted(expected):
     sys.exit(f"Expected {len(expected)} distinct product paths, measured {len(rows)}")
-for name, entry in zip(expected, product):
-    for column, kind in ((1, "regions"), (4, "functions"), (7, "lines")):
-        if int(actual[name][column]) != entry["summary"][kind]["count"]:
+totals = total.split()
+for column, kind in ((1, "regions"), (4, "functions"), (7, "lines")):
+    count = 0
+    for name, entry in zip(expected, product):
+        measured = int(actual[name][column])
+        if measured != entry["summary"][kind]["count"]:
             sys.exit(f"Coverage {kind} count differs from the instrumented binary for {name}")
+        count += measured
+    if int(totals[column]) != count:
+        sys.exit(f"Coverage TOTAL {kind} count differs from the instrumented product files")
 PY
   then
     echo "::error::Mapped coverage does not exclusively measure all product sources."

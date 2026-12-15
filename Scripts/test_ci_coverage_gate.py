@@ -24,8 +24,9 @@ PROF_REL = "x86_64-apple-macosx/debug/codecov/default.profdata"
 
 #: llvm-cov's TOTAL columns: regions, missed, cover%, functions, missed, cover%, lines, missed,
 #: cover%. Field 4 is region cover, field 10 is line cover -- which is what the gate extracts.
-def total(region="82.50%", line="88.00%"):
-    return f"TOTAL 1000 175 {region} 200 20 90.00% 5000 600 {line}\n"
+def total(region="82.50%", line="88.00%", *, files=1):
+    return (f"TOTAL {1000 * files} {175 * files} {region} {200 * files} {20 * files} "
+            f"90.00% {5000 * files} {600 * files} {line}\n")
 
 
 def _tree(root, bins=1, profs=1, sources=1):
@@ -146,6 +147,9 @@ def main():
         reduced = mapped.replace(" " + count + " ", f" {int(count) - 1} ")
         rc, out = run(reduced + total(), LPM_COVERAGE_BUILD_ROOT=original, STALE_PROFILE=1)
         check(f"stale profile drops {name} from a surviving file", rc == 1, out[:250])
+        reduced_total = total().replace(" " + count + " ", f" {int(count) - 1} ")
+        rc, out = run(mapped + reduced_total, LPM_COVERAGE_BUILD_ROOT=original)
+        check(f"TOTAL drops {name} despite complete file rows", rc == 1, out[:250])
 
     def row(name):
         return name + " " + total()[6:]
@@ -163,7 +167,8 @@ def main():
             ("partial product set", two, False, {"filenames": [cold]}),
             ("space in a measured path", two + row(cold), True, {"filenames": [cold], "WANT_FILE": cold}),
             ("ambiguous basename", two + row("Cold.swift"), False, {"filenames": [cold]})):
-        rc, out = run(report + total(), sources=2, LPM_COVERAGE_BUILD_ROOT=original, **inputs)
+        rc, out = run(report + total(files=report.count("\n")), sources=2,
+                      LPM_COVERAGE_BUILD_ROOT=original, **inputs)
         check(name, rc == (0 if ok else 1), out[:250])
     for path in ("", "relative", "/bad,root", "/a\n/b"):
         rc, out = run(mapped + total(), LPM_COVERAGE_BUILD_ROOT=path)
@@ -296,7 +301,7 @@ def main():
         for failure in failures:
             print(f"FAIL {failure}")
         return 1
-    print("44 case(s) pass: the coverage gate refuses an ambiguous profile, an unreadable report, "
+    print("47 case(s) pass: the coverage gate refuses an ambiguous profile, an unreadable report, "
           "a shifted column and a missed floor")
     return 0
 
