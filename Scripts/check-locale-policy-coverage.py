@@ -32,29 +32,42 @@ SOURCE = os.path.join(REPO, "Sources", "LogicProMCP", "Accessibility", "AXLocale
 
 
 # A title shared by two commands cannot select a control on its own.
-# Korean menu inventory, including homonyms whose English meanings differ.
+# Union of the ambiguous menu labels in the ten language inventories.
 _AMBIGUOUS = {
+    "bounceMenuItem",
+    "controlSurfaceInstallMenuItem",
+    "controlSurfaceNewMenuButton",
     "controlSurfaceSettingsMenuItem",
     "controlSurfaceSetupMenuItem",
+    "createMarkerMenuItem",
     "deleteTrackMenuItem",
+    "editMenuBar",
+    "eventPositionAsTimeMenuItem",
+    "exportMenuItem",
     "goToMenuItem",
+    "importMenuItem",
+    "markerListDeleteMenuItem",
+    "markerListEditMenuButton",
     "mixerScrollToOutputsMenuItem",
     "moveMenuItem",
     "navigateMenuBar",
+    "newProjectMenuItem",
     "noInputMenuLabel",
     "pluginWindowControlsViewMenuItem",
     "pluginWindowEditorViewMenuItem",
     "sliderPanHint",
     "sliderVolumeHint",
+    "sortTracksByAudioChannelMenuItem",
     "sortTracksByCreationDateMenuItem",
     "sortTracksByInstrumentNameMenuItem",
     "sortTracksByMIDIChannelMenuItem",
     "sortTracksByOutputChannelMenuItem",
+    "tempoMenuItem",
     "trackMenuBar",
     "viewMenuBar",
 }
-_MENU = r"AXLocalePolicy\s*\.\s*(?:\w+(?:MenuItem|MenuLabel|MenuBar|MenuButton)|" + "|".join(sorted(_AMBIGUOUS)) + ")"
-_MENU_TITLES = sorted(name for name in _AMBIGUOUS if name.endswith(("MenuItem", "MenuBar", "MenuLabel")))
+_MENU = r"AXLocalePolicy\s*\.\s*(?:\w*Menu(?!Path\b)\w*|sliderPanHint|sliderVolumeHint)"
+_MENU_TITLES = sorted(name for name in _AMBIGUOUS if "Menu" in name)
 _DIRECT = re.compile(
     rf"\blabelPath\s*:\s*\[\s*{_MENU}\s*,?\s*\]"
     rf"|\bAXLocalePolicy\s*\.\s*(?:{'|'.join(sorted(_AMBIGUOUS))})"
@@ -190,6 +203,24 @@ _UI_CONTEXT = re.compile(
     r"|\b(?:menuItem|findButton|findMenuItem|findDescendant)\s*\([^)]*)\s*$", re.I)
 
 
+def role_filtered_predicate(code, match):
+    """Recognize the existing button filters and the export census at their call sites."""
+    if not re.search(r'\.\s*matches\s*\($', match[0]):
+        return False
+    prefix = code[:match.start()]
+    if "controlSurfaceNewMenuButton" in match[0]:
+        return re.search(r'AXHelpers\.getRole\(\$0,\s*runtime:\s*runtime\.ax\)\s*==\s*"AXMenuButton"\s*&&\s*$', prefix)
+    if "markerListEditMenuButton" in match[0]:
+        return re.search(r'AXHelpers\.findAllDescendants\([^()]*\brole:\s*kAXButtonRole,'
+                         r'[^()]*\)\.first\s*\{\s*$', prefix)
+    if "exportMenuItem" in match[0]:
+        return (re.search(r'func exportMenuTitleMatches\([^()]*\)\s*->\s*Bool\s*\{\s*$', prefix)
+                and 'menuItems(in: app, matching: ProjectStemExportPanelDriver.exportMenuTitleMatches)' in code
+                and re.search(r'func menuItems\([^{]*\{[^{}]*censusDescendant\([^()]*'
+                              r'role:\s*kAXMenuItemRole\b', code))
+    return False
+
+
 def source_problems(source, labels):
     problems = []
 
@@ -208,10 +239,15 @@ def source_problems(source, labels):
         if localized or duplicate:
             number = source.count("\n", 0, start) + 1
             problems.append(f"{number}: UI literal {value!r} belongs in AXLocalePolicy")
+        # Keep this role distinguishable from an arbitrary nonempty string.
+        if value == "AXMenuButton":
+            return '"AXMenuButton"'
         return '"_"' if value else '""'
 
     for start, code in swift_code(source, inspect):
         for match in _DIRECT.finditer(code):
+            if role_filtered_predicate(code, match):
+                continue
             number = source.count("\n", 0, start) + code.count("\n", 0, match.start()) + 1
             problems.append(f"{number}: menu lookup needs an owning path or AX role: {match.group()}")
         for match in _LOOKUP.finditer(code):

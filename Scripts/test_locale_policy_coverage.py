@@ -282,6 +282,44 @@ class PolicyCoverage(unittest.TestCase):
                 call = f'findMenuItem({argument}, matching: AXLocalePolicy.goToMenuItem)'
                 self.assertEqual(guard.source_problems(call, set()), [])
 
+    def test_menu_lookups_beyond_the_korean_inventory(self):
+        for key in (
+            "bounceMenuItem", "eventPositionAsTimeMenuItem", "importMenuItem",
+            "markerListDeleteMenuItem", "controlSurfaceInstallMenuItem", "tempoMenuItem",
+            "createMarkerMenuItem", "editMenuBar", "markerListEditMenuButton",
+            "controlSurfaceNewMenuButton", "newProjectMenuItem", "exportMenuItem",
+            "sortTracksByAudioChannelMenuItem",
+        ):
+            with self.subTest(key=key):
+                direct = f'AXLocalePolicy.{key}.labels.contains(title)'
+                self.assertTrue(guard.source_problems(direct, set()))
+                scoped = f'findMenuItem(role: kAXMenuItemRole, matching: AXLocalePolicy.{key})'
+                self.assertEqual(guard.source_problems(scoped, set()), [])
+        for key in ("applicationMenuBarItem", "pluginMenuUtility", "pluginMenuAudioUnits",
+                    "pluginMenuAudioUnitsManufacturerItem", "mixerMenuShowDirection",
+                    "mixerMenuHideDirection", "undoMenuItemPrefix"):
+            with self.subTest(key=key):
+                call = f'findMenuItem(matching: AXLocalePolicy.{key})'
+                self.assertTrue(guard.source_problems(call, set()))
+        for key in ("bounceMenuItem", "markerListDeleteMenuItem", "editMenuBar",
+                    "controlSurfaceNewMenuButton", "markerListEditMenuButton", "exportMenuItem"):
+            with self.subTest(key=key):
+                self.assertTrue(guard.source_problems(f'AXLocalePolicy.{key}.matches(title)', set()))
+
+    def test_removing_each_menu_role_filter_exposes_the_title_lookup(self):
+        root = pathlib.Path(guard.REPO) / "Sources/LogicProMCP"
+        for path, role, label in (
+            ("Accessibility/ControlSurfaceSetup.swift", '"AXMenuButton"', "controlSurfaceNewMenuButton"),
+            ("Channels/AccessibilityChannel+MarkerNaming.swift", "kAXButtonRole", "markerListEditMenuButton"),
+            ("Projects/ProjectStemExportPanelDriver.swift", "kAXMenuItemRole", "exportMenuItem"),
+        ):
+            with self.subTest(path=path):
+                source = (root / path).read_text()
+                self.assertEqual(guard.source_problems(source, set()), [])
+                mutant = source.replace(role, '"AXStaticText"')
+                problems = guard.source_problems(mutant, set())
+                self.assertTrue(any(label in error for error in problems), problems)
+
     def test_unscoped_menu_lookups(self):
         for source in (
             'menuItem(labelPath: [AXLocalePolicy.goToMenuItem])',
