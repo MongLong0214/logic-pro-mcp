@@ -117,6 +117,7 @@ struct Issue967OwnedAuxLifecycleTests {
         var expandDuringFocusFootprint = false
         var deleteFocusChange: String?
         var focusReadAfterEdit = false
+        var changeVolumeDuringDefaults = false
         var replacementCreated: AXUIElement?
         var lateLoss: LateLoss?
         var lateMoment: LateMoment = .beforeCreator
@@ -995,7 +996,11 @@ struct Issue967OwnedAuxLifecycleTests {
                 #expect(population.presentationBinding?.navigationBaseline != nil)
             }
             let provider: @Sendable (AXUIElement) -> [OwnedAuxLifecycle.Field: AXUIElement]? = { [self] strip in
-                CFEqual(strip, created) ? controls : nil
+                guard CFEqual(strip, created) else { return nil }
+                if changeVolumeDuringDefaults, let volume = controls[.volume] {
+                    b.setAttribute(volume, kAXValueAttribute, 1)
+                }
+                return controls
             }
             let prepared = OwnedAuxLifecycle.prepare(population: population, options: options, edit: edit,
                 acceptedDefaults: Self.defaults, runtime: runtime, mouse: mouse,
@@ -1625,6 +1630,20 @@ struct Issue967OwnedAuxLifecycleTests {
             let retry = await context.create()
             #expect(retry.status == .residual)
             #expect(retry.inverse == nil)
+            #expect(f.createPresses == 1 && f.deletePresses == 0)
+        }
+    }
+
+    @Test func volumeChangeDuringDefaultsCannotAuthorizeAnInverse() async throws {
+        try await owned {
+            let f = Fixture()
+            f.changeVolumeDuringDefaults = true
+            let context = try f.context()
+            let result = await context.create()
+            #expect(result.status == .configurationPartial)
+            #expect(CFEqual(try #require(result.created), f.created))
+            #expect(result.inverse == nil)
+            #expect(await context.create().status == .configurationPartial)
             #expect(f.createPresses == 1 && f.deletePresses == 0)
         }
     }

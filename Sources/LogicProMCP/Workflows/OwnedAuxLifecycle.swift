@@ -831,7 +831,7 @@ enum OwnedAuxLifecycle {
             return matches.count == 1 ? matches[0] : nil
         }
 
-        private func defaults(_ strip: AXUIElement) -> [Field: Value]? {
+        private func defaults(_ strip: AXUIElement) -> (values: [Field: Value], tree: [Node])? {
             guard let tree = footprint(strip),
                   let controls = initialControls?(strip) ?? nativeControls(strip, tree: tree),
                   controls.count == Field.allCases.count,
@@ -862,7 +862,7 @@ enum OwnedAuxLifecycle {
             guard let mode = controls[.automationMode], let enabled = controls[.automationEnabled],
                   let group = tree.first(where: { CFEqual($0.element, mode) }),
                   group.children.filter({ CFEqual($0, enabled) }).count == 1 else { return nil }
-            return observed
+            return (observed, tree)
         }
 
         private func nativeControls(_ strip: AXUIElement, tree: [Node]) -> [Field: AXUIElement]? {
@@ -1431,7 +1431,7 @@ enum OwnedAuxLifecycle {
                 if deleteIssued { return await remove(proof) }
                 guard let current = census(), current.count == preservationPeers.count + 1,
                       originalsInOrder(current), current.contains(where: { CFEqual($0, proof.strip) }),
-                      preserved(), defaults(proof.strip) == acceptedDefaults,
+                      preserved(), defaults(proof.strip)?.values == acceptedDefaults,
                       matches(proof.footprint, footprint(proof.strip)),
                       let bookend = census(), same(current, bookend) else {
                     return receipt(.residual, strip: proof.strip, diagnostic: "created_population_or_state_changed")
@@ -1548,7 +1548,8 @@ enum OwnedAuxLifecycle {
                 }
                 if new.count == 1 {
                     let strip = new[0]
-                    guard let actual = defaults(strip), let initial = footprint(strip),
+                    // The inverse must describe the same controls that supplied the defaults.
+                    guard let (actual, initial) = defaults(strip),
                           let bookend = census(), same(current, bookend), preserved(),
                           matches(initial, footprint(strip)) else { return receipt(.configurationPartial, strip: strip) }
                     let proof = OwnedInverse(owner: owner, strip: strip, footprint: initial)
@@ -1568,7 +1569,7 @@ enum OwnedAuxLifecycle {
                 guard permitted(), let app = AXLogicProElements.appRoot(runtime: runtime),
                       let current = census(), current.count == bindings.count + 1,
                       current.contains(where: { CFEqual($0, strip) }), originalsInOrder(current), preserved(),
-                      matches(proof.footprint, footprint(strip)), defaults(strip) == acceptedDefaults,
+                      matches(proof.footprint, footprint(strip)), defaults(strip)?.values == acceptedDefaults,
                       focusedOn(strip), AXHelpers.getRole(edit, runtime: runtime.ax) == kAXMenuButtonRole as String,
                       let parent = parent(edit), let previousMenus = menus(edit), previousMenus.isEmpty,
                       case .success(let previousChildren) = AXHelpers.childrenResult(edit, runtime: runtime.ax),
