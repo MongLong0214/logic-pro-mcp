@@ -1553,18 +1553,25 @@ def land_pr(pr):
             # its native job waits for the native status that `land` posts, so waiting for the whole
             # run would deadlock. source-smoke resolves first: skipped in a full run, run in a smoke run.
             # A rerun attempt may list only the jobs it reran, without source-smoke; a native job that has
-            # started is itself proof of a full run (a smoke run skips it).
-            def kind(detail):
-                jobs = {job["name"]: job for job in detail["jobs"]}
-                smoke, native_job = jobs.get("source-smoke"), jobs.get("native-logic-e2e")
-                if detail["status"] == "completed" or (smoke is not None and smoke.get("status") == "completed") \
-                        or (native_job is not None and native_job.get("status") == "in_progress"):
+            # started is itself proof of a full run (a smoke run skips it). Someone else may rerun the same
+            # run id at any moment, so every wait re-reads and reclassifies.
+            def native_started(detail):
+                return any(job["name"] == "native-logic-e2e" and job.get("status") == "in_progress" for job in detail["jobs"])
+
+            def settled(detail):
+                smoke = next((job for job in detail["jobs"] if job["name"] == "source-smoke"), None)
+                if detail["status"] == "completed" or native_started(detail) \
+                        or (smoke is not None and smoke.get("status") == "completed"):
                     return detail
                 return None
-            done = poll(f"run {ci['id']} to show smoke or full", lambda: kind(run_detail(ci["id"])))
-            smoke = any(job["name"] == "source-smoke" and job.get("conclusion") not in (None, "skipped") for job in done["jobs"])
+            done = poll(f"run {ci['id']} to show smoke or full", lambda: settled(run_detail(ci["id"])))
+            smoke = not native_started(done) and any(
+                job["name"] == "source-smoke" and job.get("conclusion") not in (None, "skipped") for job in done["jobs"])
+            if smoke and done["status"] != "completed":
+                done = poll(f"smoke run {ci['id']} to finish", lambda: (
+                    lambda d: d if d["status"] == "completed" or native_started(d) else None)(run_detail(ci["id"])))
+                smoke = not native_started(done)
             if smoke:
-                poll(f"smoke run {ci['id']} to finish", lambda: (lambda d: d if d["status"] == "completed" else None)(run_detail(ci["id"])))
                 gh(["run", "rerun", str(ci["id"]), "-R", REPO])
                 sleep(30)
     return land(ctx, pr)

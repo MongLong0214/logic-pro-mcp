@@ -1659,9 +1659,6 @@ class DocsTests(unittest.TestCase):
         self.assertIn("`v1.3.0` is the current published stable. The Formula and `server.json` name it", out)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class LandPrWaitTests(unittest.TestCase):
     """land-pr on a pull request whose CI is already the full run must not wait for that run to end:
@@ -1681,7 +1678,7 @@ class LandPrWaitTests(unittest.TestCase):
 
     def test_full_run_in_progress_lands_without_waiting(self):
         calls, land = self.run_land_pr([
-            {"name": "source-smoke", "status": "completed", "conclusion": "skipped"},
+            {"name": "build", "status": "queued", "conclusion": None},
             {"name": "native-logic-e2e", "status": "in_progress", "conclusion": None}])
         land.assert_called_once()
         self.assertFalse(any(args[:2] == ["run", "rerun"] for args in calls))
@@ -1698,3 +1695,25 @@ class LandPrWaitTests(unittest.TestCase):
             {"name": "source-smoke", "status": "completed", "conclusion": "success"}], status="completed")
         land.assert_called_once()
         self.assertTrue(any(args[:2] == ["run", "rerun"] for args in calls))
+
+    def test_smoke_rerun_by_someone_else_mid_wait_does_not_deadlock(self):
+        smoke_running = {"id": 7, "status": "in_progress", "jobs": [
+            {"name": "source-smoke", "status": "completed", "conclusion": "success"},
+            {"name": "linux-listing", "status": "in_progress", "conclusion": None}]}
+        rerun_full = {"id": 7, "status": "in_progress", "jobs": [
+            {"name": "build", "status": "queued", "conclusion": None},
+            {"name": "native-logic-e2e", "status": "in_progress", "conclusion": None}]}
+        calls = []
+        with mock.patch.object(P, "pr_view", return_value={"state": "OPEN", "headRefOid": "a" * 40}), \
+             mock.patch.object(P, "gh", side_effect=lambda args, **k: calls.append(args) or ""), \
+             mock.patch.object(P, "newest_pr_run", return_value={"id": 7}), \
+             mock.patch.object(P, "run_detail", side_effect=[smoke_running, rerun_full]), \
+             mock.patch.object(P, "sleep"), \
+             mock.patch.object(P, "land", return_value=("landed", "ok")) as land:
+            P.land_pr(1869)
+        land.assert_called_once()
+        self.assertFalse(any(args[:2] == ["run", "rerun"] for args in calls))
+
+if __name__ == "__main__":
+    unittest.main()
+
