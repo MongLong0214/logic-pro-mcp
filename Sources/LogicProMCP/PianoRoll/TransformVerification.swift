@@ -37,6 +37,10 @@ func verifyTransform(
         return .stateBUnverified(reason: "PPQ must be positive")
     }
 
+    guard observedAfter.notes.allSatisfy(hasValidMIDIFields),
+          independent.notes.allSatisfy(hasValidMIDIFields) else {
+        return .stateBUnverified(reason: "invalid MIDI fields")
+    }
     guard observedAfter.notes.allSatisfy(hasValidComparisonTiming),
           independent.notes.allSatisfy(hasValidComparisonTiming) else {
         return .stateBUnverified(reason: "invalid note timing")

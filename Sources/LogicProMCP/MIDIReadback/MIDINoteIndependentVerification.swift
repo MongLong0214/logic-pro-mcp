@@ -145,6 +145,10 @@ func verifyRegion(observed: MIDIRegionNoteSnapshot, expected: IndependentExpecte
     guard observed.ppq > 0, independent.ppq > 0 else {
         return .incompleteCannotVerify(reason: "PPQ must be positive")
     }
+    guard observed.notes.allSatisfy(hasValidMIDIFields),
+          independent.notes.allSatisfy(hasValidMIDIFields) else {
+        return .incompleteCannotVerify(reason: "invalid MIDI fields")
+    }
     guard observed.notes.allSatisfy(hasValidComparisonTiming),
           independent.notes.allSatisfy(hasValidComparisonTiming) else {
         return .incompleteCannotVerify(reason: "invalid note timing")

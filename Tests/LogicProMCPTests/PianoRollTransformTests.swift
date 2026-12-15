@@ -725,6 +725,22 @@ struct PianoRollTransformTests {
         #expect(reason.contains("expected root shares the observed conversion pipeline"))
     }
 
+    @Test func invalidChannelCannotJustifyATransformMismatch() throws {
+        let plan = try #require(makePlan())
+        let bad = note(pitch: 60, channel: 17)
+        for invalidObserved in [true, false] {
+            let observed = snapshot(
+                region: plan.regionRef, generation: plan.boundProjectEpoch + 1,
+                notes: invalidObserved ? [bad] : []
+            )
+            let expected = independentExpected(region: plan.regionRef, notes: invalidObserved ? [] : [bad])
+            guard case .stateBUnverified(let reason) = verifyTransform(
+                plan: plan, observedAfter: observed, expected: expected
+            ) else { Issue.record("Invalid channel must refuse comparison"); continue }
+            #expect(reason.contains("MIDI fields"))
+        }
+    }
+
     @Test func invalidTimingOnEitherSideCannotJustifyATransformMismatch() throws {
         let plan = try #require(makePlan())
         let bad = note(pitch: 60, start: -1)

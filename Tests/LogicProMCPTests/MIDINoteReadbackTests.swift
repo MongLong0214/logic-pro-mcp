@@ -5,9 +5,9 @@ import Testing
 @Suite struct MIDINoteReadbackTests {
     @Test func canonicalizationRemovesVelocityZeroTrimsOverlapAndSorts() {
         let canonical = canonicalize([
-            makeNote(pitch: 67, start: 20, duration: 10, velocity: 70, channel: 1),
+            makeNote(pitch: 67, start: 20, duration: 10, velocity: 70, channel: 2),
             makeNote(pitch: 64, start: 0, duration: 100, velocity: 90),
-            makeNote(pitch: 60, start: 0, duration: 20, velocity: 110, channel: 1),
+            makeNote(pitch: 60, start: 0, duration: 20, velocity: 110, channel: 2),
             makeNote(pitch: 60, start: 0, duration: 20, velocity: 90),
             makeNote(pitch: 64, start: 60, duration: 30, velocity: 80),
             makeNote(pitch: 70, start: 5, duration: 10, velocity: 0),
@@ -15,9 +15,9 @@ import Testing
 
         #expect(canonical == [
             makeNote(pitch: 60, start: 0, duration: 20, velocity: 90),
-            makeNote(pitch: 60, start: 0, duration: 20, velocity: 110, channel: 1),
+            makeNote(pitch: 60, start: 0, duration: 20, velocity: 110, channel: 2),
             makeNote(pitch: 64, start: 0, duration: 60, velocity: 90),
-            makeNote(pitch: 67, start: 20, duration: 10, velocity: 70, channel: 1),
+            makeNote(pitch: 67, start: 20, duration: 10, velocity: 70, channel: 2),
             makeNote(pitch: 64, start: 60, duration: 30, velocity: 80),
         ])
     }
@@ -290,7 +290,7 @@ import Testing
         start: Int64 = 0,
         duration: Int64 = 120,
         velocity: UInt8 = 100,
-        channel: UInt8 = 0
+        channel: UInt8 = 1
     ) -> MIDINoteEvent {
         MIDINoteEvent(
             pitch: pitch,

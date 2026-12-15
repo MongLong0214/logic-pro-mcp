@@ -46,6 +46,12 @@ func canonicalize(_ notes: [MIDINoteEvent], ppq: Int) -> [MIDINoteEvent] {
     return canonical
 }
 
+/// Event List channels are one-based. A zero velocity is a note-off,
+/// but its pitch and channel must still identify a valid MIDI note.
+func hasValidMIDIFields(_ note: MIDINoteEvent) -> Bool {
+    note.pitch <= 127 && note.velocity <= 127 && (1...16).contains(note.channel)
+}
+
 /// Validate on the source grid before scaling or overlap trimming can hide
 /// an invalid end. Velocity-zero events represent note-offs, not spans.
 func hasValidComparisonTiming(_ note: MIDINoteEvent) -> Bool {
@@ -77,7 +83,9 @@ func normalizePPQ(
 
     var scaled: [MIDINoteEvent] = []
     scaled.reserveCapacity(notes.count)
-    for note in notes where note.velocity > 0 {
+    for note in notes {
+        guard hasValidMIDIFields(note) else { return nil }
+        if note.velocity == 0 { continue }
         guard hasValidComparisonTiming(note),
               let start = scale(note.startTicks), let duration = scale(note.durationTicks),
               !start.addingReportingOverflow(duration).overflow else { return nil }

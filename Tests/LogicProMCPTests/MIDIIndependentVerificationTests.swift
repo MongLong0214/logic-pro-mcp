@@ -178,6 +178,22 @@ private func e0TestFixture(
         #expect(reason.contains("PPQ must be positive"))
     }
 
+    @Test func malformedNoteFieldsCannotProduceRegionDeltas() {
+        let empty = e0Observed(notes: [])
+        for bad in [e0Note(128), e0Note(60, vel: 128), e0Note(60, ch: 0), e0Note(60, ch: 17), e0Note(128, vel: 0)] {
+            let invalid = e0Observed(notes: [bad])
+            #expect(diffRegions(before: invalid, after: empty) == nil)
+            #expect(diffRegions(before: empty, after: invalid) == nil)
+            for invalidObserved in [true, false] {
+                guard case .incompleteCannotVerify(let reason) = verifyRegion(
+                    observed: invalidObserved ? invalid : empty,
+                    expected: e0TestFixture(notes: invalidObserved ? [] : [bad])
+                ) else { Issue.record("Malformed MIDI fields cannot justify a mismatch"); continue }
+                #expect(reason.contains("MIDI fields"))
+            }
+        }
+    }
+
     @Test func invalidTimingOnEitherSideRefusesIndependentComparison() {
         let good = e0Note(60)
         let bad = e0Note(64, dur: 0)
