@@ -16,8 +16,12 @@ import soundfile as sf
 from .notes import Note
 from .storage import check_dir, data, digest, display, key, reading, regular, require, Refuse
 
-VOCAL = re.compile(r"(?:^|[\W_])(?:vocal(?:s|ise)?|vox|voice(?:s)?|singing|rap|choir|chorus|"
-                   r"bgv|acapella|a\s*cappella|whispers?|보컬|목소리|코러스)(?:$|[\W_])", re.I)
+# Take numbers often directly touch the label. Keep letter boundaries so
+# "rap" inside "Trap" cannot remove an instrumental stem.
+VOCAL = re.compile(
+    r"(?:^|[\W_\d])(?:(?:lead|backing|background|main)?(?:vocals?|vox)|vocalise|"
+    r"voices?|singing|rap|choir|chorus|bgv|acapella|a\s*cappella|whispers?|"
+    r"(?:메인|리드|백|서브)?보컬|목소리|코러스)(?:$|[\W_\d])", re.I)
 FAMILIES = (
     ("percussion", r"percussions?|percs?|shaker|maracas|tambourine|congas?|bongos?|handclaps?|퍼커션|타악기"),
     ("drums", r"drums?|drumkit|kick|snare|tom|hi[ -]?hats?|hats?|cymbals?|kit|드럼"),
@@ -186,6 +190,8 @@ def export_paths(source):
 
 
 def lanes(source, *, per_part=False):
+    if per_part and VOCAL.search(label(source.path)):
+        return {}
     tracks = _tracks(source)
     require(tracks, "empty_midi")
     # Check track-level exclusions before discarding channel names.

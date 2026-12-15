@@ -451,6 +451,31 @@ class ExportInventoryTests(unittest.TestCase):
         self.write(self.parts / "Bass.mid", [("", 40), (chorus, 60)], "utf-8")
         self.assertEqual(refine.bind(self.song, self.parts).supplied, ((Note(0, .25, 40, 85),),))
 
+    def test_numbered_vocals_excluded_from_combined_and_stem_sum(self):
+        import soundfile as sf
+
+        names = ["BackingVocals2", "LeadVox1", "02코러스3", "메인보컬1"]
+        for name in names:
+            sf.write(self.song.folder / (name + ".wav"), np.full(8000, .2, "f"), 8000)
+        song = inventory.collect(self.song.mix.path, self.song.folder)
+        self.assertEqual(len(song.excluded), len(names))
+        np.testing.assert_array_equal(inventory.accompaniment(song), inventory.accompaniment(self.song))
+        self.assertEqual([part.name for part in song.parts], ["Bass"])
+        path = self.write(self.root / "Combined.mid", [("Bass", 43)] + [(n, 60) for n in names],
+                          "utf-8")
+        self.assertEqual(refine.bind(song, path).supplied, ((Note(0, .25, 43, 85),),))
+        for name in ("Brass", "Trap Kit", "Vocoder", "ChorusPad", "Voiceover FX"):
+            self.assertIsNone(inventory.VOCAL.search(name))
+
+    def test_empty_excluded_file_is_still_fingerprinted(self):
+        self.write(self.parts / "Bass.mid", [("Bass", 43)])
+        path = self.write(self.parts / "01 Vocals.mid", [])
+        song = refine.bind(self.song, self.parts)
+        self.assertEqual(song.supplied, ((Note(0, .25, 43, 85),),))
+        self.write(path, [("Vocals", 60)])
+        with self.assertRaisesRegex(storage.Refuse, "input_changed"):
+            inventory.verify(song)
+
     def test_legacy_latin_track_name_survives_decoding(self):
         path = self.write(self.root / "Combined.mid", [("Café Bass", 42)])
         lanes = inventory.lanes(inventory.File(path, storage.digest(path)))
