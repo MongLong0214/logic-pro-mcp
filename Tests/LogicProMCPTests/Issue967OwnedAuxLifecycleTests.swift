@@ -732,9 +732,14 @@ struct Issue967OwnedAuxLifecycleTests {
                 trackAppendPostEditDelivered = true
                 b.setAttribute(b.element(967_2020), kAXValueAttribute, "Newer edit after outside sample")
             }
-            if trackAppendEnabled, trackAppendFault == "late_transport_project", trackAppendHitReads >= 2,
+            if trackAppendEnabled, trackAppendHitReads >= 2,
                CFEqual(element, b.element(967_142)), attribute == kAXValueAttribute {
-                b.setAttribute(window, kAXDocumentAttribute, "file:///tmp/967-other.logicx")
+                switch trackAppendFault {
+                case "late_transport_project": b.setAttribute(window, kAXDocumentAttribute, "file:///tmp/967-other.logicx")
+                case "main_changed": b.setAttribute(app, kAXMainWindowAttribute, b.element(967_499))
+                case "focus_changed": b.setAttribute(app, kAXFocusedWindowAttribute, b.element(967_499))
+                default: break
+                }
             }
             if selectionSettableObserved, CFEqual(element, app), attribute == kAXFocusedUIElementAttribute {
                 selectionDecisionFocusObserved = true
@@ -1004,7 +1009,7 @@ struct Issue967OwnedAuxLifecycleTests {
             }
     }
 
-    @Test(arguments: ["moved", "disabled", "repurposed"])
+    @Test(arguments: ["moved", "disabled", "repurposed", "main_changed", "focus_changed"])
     func appendRechecksCommandAfterFinalHit(fault: String) async throws {
         let f = Fixture(); f.modelTrackAppend(fault)
         try await owned(f) {

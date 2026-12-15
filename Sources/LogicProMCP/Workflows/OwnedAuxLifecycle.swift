@@ -321,6 +321,16 @@ enum OwnedAuxLifecycle {
             return true
         }
 
+        // The retained Arrange document can still read successfully behind another window.
+        private func ownsActionWindow(_ app: AXUIElement) -> Bool {
+            guard case .success(let main?) = AXHelpers.getAttributeResult(app, kAXMainWindowAttribute,
+                    runtime: runtime.ax) as Result<AXUIElement?, AXHelpers.AXStatusError>,
+                  CFEqual(main, bindings[0].window),
+                  case .success(let focused?) = AXHelpers.getAttributeResult(app, kAXFocusedWindowAttribute,
+                    runtime: runtime.ax) as Result<AXUIElement?, AXHelpers.AXStatusError> else { return false }
+            return CFEqual(focused, main)
+        }
+
         /// Renew the held document after heavyweight observations and check the
         /// request's existing permission immediately before a new native action.
         private func actionContextCurrent() -> Bool {
@@ -1096,7 +1106,8 @@ enum OwnedAuxLifecycle {
                       let decidingMenu = ownedMenuExclusion(), decidingMenu.count == 1,
                       permitted(), preserved(), matches(proof.footprint, footprint(strip)),
                       let finalCensus = census(), same(current, finalCensus),
-                      headerSelection(headers, selectedLast: true), selectedOnly(strip), allocationCurrent(), actionContextCurrent() else {
+                      headerSelection(headers, selectedLast: true), selectedOnly(strip), allocationCurrent(),
+                      ownsActionWindow(app), actionContextCurrent() else {
                     _ = closeOwnedMenu(); return trackReceipt(.rejectedBeforeWrite, "track_append_dispatch_refused")
                 }
                 trackBaseline = .init(headers: headers, radios: radios, outside: outside, strips: strips, rail: rail)
@@ -1478,11 +1489,7 @@ enum OwnedAuxLifecycle {
                       let finalMenu = ownedMenuExclusion(), same(finalMenu, decidingMenu), finalMenu.count == 1,
                       case .success(let currentFocus?) = AXHelpers.getAttributeResult(app, kAXFocusedUIElementAttribute,
                         runtime: runtime.ax) as Result<AXUIElement?, AXHelpers.AXStatusError>, CFEqual(currentFocus, focus),
-                      case .success(let main?) = AXHelpers.getAttributeResult(app, kAXMainWindowAttribute,
-                        runtime: runtime.ax) as Result<AXUIElement?, AXHelpers.AXStatusError>, CFEqual(main, bindings[0].window),
-                      case .success(let focusedWindow?) = AXHelpers.getAttributeResult(app, kAXFocusedWindowAttribute,
-                        runtime: runtime.ax) as Result<AXUIElement?, AXHelpers.AXStatusError>, CFEqual(focusedWindow, bindings[0].window),
-                      permitted(),
+                      permitted(), ownsActionWindow(app),
                       actionContextCurrent() else { return menuRefusal(.rejectedBeforeWrite) }
                 // Mark BEFORE sending the creator. A failed AX return can still create
                 // later: zero delta never permits reissue (observed delayed host behavior).
