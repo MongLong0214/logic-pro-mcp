@@ -58,6 +58,7 @@ private actor SelectedEQSurface: Channel {
             if fault == "plateau_edit" { frequencyRaw = 601 } // Same display, distinct actual owned state.
             return .error(HonestContract.encodeV2StateC(error: .axWriteFailed, extras: ["write_attempted": false]))
         }
+        if fault == "later_drift", writes.isEmpty { gainRaw = 251 }
         writes.append((parameter, unit, value))
         if parameter == "frequency" {
             frequencyRaw = unit == "raw_ax_value" ? value : 600
@@ -177,6 +178,24 @@ struct Issue955SelectedEQAdviceSagaTests {
             #expect(after.0 == 601 && after.1 == 250)
             #expect(result["saga_state"] as? String == "rollbackUncertain")
         }
+    }
+
+    @Test func gainDriftAfterPreflightPreservesTheActualRawValueOnReplay() async throws {
+        let f = await fixture("later_drift")
+        for _ in 0..<2 {
+            let result = try await run(f, params: confirmed(f))
+            let rows = try #require(result["parameters"] as? [[String: Any]])
+            let later = try #require(rows.last)
+            #expect(later["status"] as? String == "rejected")
+            #expect(!(try #require(later["write_attempted"] as? Bool)))
+            #expect(JSONInspector.number(of: later["approved_before"]) == 250)
+            #expect(JSONInspector.number(of: later["observed_before"]) == 251)
+            #expect(later["observed_before_display"] as? String == "0.0 dB")
+            #expect(later["observed_after"] is NSNull)
+        }
+        let actual = await f.surface.snapshot()
+        #expect(actual.0 == 525 && actual.1 == 251)
+        #expect(actual.2.map { $0.0 } == ["frequency", "frequency"])
     }
 
     @Test(arguments: ["missing", "wrong", "later_invalid", "frequency", "gain", "unknown"])

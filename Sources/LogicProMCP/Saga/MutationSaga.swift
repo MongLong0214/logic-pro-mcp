@@ -526,18 +526,23 @@ actor MutationSaga {
                     deadlineReached: deadlineReached
                 )
             }
-            guard let beforeState = await executor.readState(step),
+            let observedBefore = await executor.readState(step)
+            guard let beforeState = observedBefore,
                   step.operationID != .pluginsSetParamVerified || CompressorParameterSaga.beforeMatches(beforeState, step),
                   step.operationID != .pluginsSetEQBandVerified || SelectedEQParameterSaga.beforeMatches(beforeState, step),
                   let desiredValue = step.operationID == .mixerSetSendOutputVerified
                     ? SendRemovalSagaAdapter.journalValue(step)
                     : step.operationID == .mixerSetInputBusVerified ? InputBusSagaAdapter.journalValue(step)
                     : step.params[step.expectedInverse.valueParameter] else {
+                // A changed parameter is still a valid observation. Keep it
+                // separate from an unavailable read and never build an inverse.
+                let parameter = step.operationID == .pluginsSetParamVerified || step.operationID == .pluginsSetEQBandVerified
+                let rejectedBefore = parameter ? observedBefore : nil
                 outcome.journal.append(CompensationJournalRecord(
                     stepIndex: index,
-                    beforeState: nil,
+                    beforeState: rejectedBefore,
                     verificationEvidence: VerificationEvidence(
-                        disposition: .unknown,
+                        disposition: rejectedBefore == nil ? .unknown : .notApplied,
                         readback: nil
                     ),
                     compensationEvidence: CompensationEvidence(

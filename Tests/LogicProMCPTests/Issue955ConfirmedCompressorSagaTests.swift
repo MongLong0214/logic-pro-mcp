@@ -42,6 +42,7 @@ private actor CompressorSagaChannel: Channel {
             reads.append(param)
             await barrier?.blockFirst()
             if (fault == "unknown" && param == "limiter_on")
+                || (fault == "later_missing" && !writes.isEmpty && param == "limiter_on")
                 || (fault == "after_unknown" && !writes.isEmpty && param == "threshold") {
                 return .error(HonestContract.encodeV2StateC(error: .readbackUnavailable,
                     extras: ["write_attempted": false]))
@@ -69,6 +70,7 @@ private actor CompressorSagaChannel: Channel {
             return .error(HonestContract.encodeV2StateC(error: .axWriteFailed,
                 extras: ["write_attempted": false]))
         }
+        if fault == "later_drift", writes.isEmpty { limiter = true }
         writes.append(param)
         if param == "threshold" { threshold = Double(params["value"] ?? "") ?? .nan }
         else { limiter = params["value"] == "1.0" || params["value"] == "1" }
@@ -230,6 +232,28 @@ struct Issue955ConfirmedCompressorSagaTests {
         let replay = try #require(duplicate["parameters"] as? [[String: Any]])
         #expect(NSDictionary(dictionary: rows[0]).isEqual(to: replay[0]))
         #expect(await f.channel.snapshot().2 == actual.2)
+    }
+
+    @Test(arguments: ["later_drift", "later_missing"])
+    func limiterDriftAfterPreflightDiffersFromAnUnavailableRead(_ fault: String) async throws {
+        let f = await fixture(fault)
+        let result = try await run(f, params: confirmed(f))
+        let actual = await f.channel.snapshot()
+        #expect(actual.0 == 60)
+        #expect(actual.2 == ["threshold", "threshold"])
+        let rows = try #require(result["parameters"] as? [[String: Any]])
+        let later = try #require(rows.last)
+        #expect(later["status"] as? String == (fault == "later_drift" ? "rejected" : "unknown"))
+        #expect(!(try #require(later["write_attempted"] as? Bool)))
+        #expect(!(try #require(later["approved_before"] as? Bool)))
+        if fault == "later_drift" {
+            #expect(actual.1)
+            #expect(try #require(later["observed_before"] as? Bool))
+        } else {
+            #expect(!actual.1)
+            #expect(later["observed_before"] is NSNull)
+        }
+        #expect(later["observed_after"] is NSNull)
     }
 
     @Test func timedOutOwnedReaderCannotReleaseItsLeaseOrStartAnotherStep() async throws {

@@ -775,7 +775,9 @@ enum SagaWire {
             extras["parameters"] = plan.steps.enumerated().map { index, step -> [String: Any] in
                 let record = outcome.journal.first { $0.stepIndex == index }
                 let status: String
-                if record?.executionResult?.state == .stateC, record?.writeBoundaryCrossed == false {
+                if let record, !record.writeBoundaryCrossed,
+                   record.executionResult?.state == .stateC
+                    || (record.executionResult == nil && record.verificationEvidence?.disposition == .notApplied) {
                     status = "rejected"
                 } else if record?.verificationEvidence?.disposition == .applied {
                     status = record?.writeBoundaryCrossed == false ? "unchanged" : "applied"
