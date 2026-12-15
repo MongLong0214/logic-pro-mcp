@@ -98,6 +98,25 @@ struct Issue1688OrganizePlanTests {
         }
     }
 
+    @Test(arguments: [30, 60])
+    func compoundSeparatorsKeepThePreviewBoundToTheRightTracks(count: Int) throws {
+        let names = ["Bass-Drum02.wav", "Caisse-Claire", "Caisse / Claire", "Grosse+Caisse",
+                     "Bass-Guitar", "Bass / Guitar", "Double-Bass", "Clarinette-Basse", "Cello"]
+        let tracks = (0..<count).map { input($0, $0 < names.count ? names[$0] : "Audio \($0 + 1)") }
+        let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: nil, inputs: tracks,
+            overrides: [], stackKind: .folder)
+        let steps = try #require(plan["steps"] as? [[String: Any]])
+        #expect(plan["unclassified_count"] as? Int == count - 6)
+        let colors = steps.filter { $0["kind"] as? String == "color" }
+        #expect(colors.compactMap { $0["target_ref"] as? String } ==
+                ["trk_0", "trk_1", "trk_4", "trk_6", "trk_7", "trk_8"])
+        #expect(colors.compactMap { $0["color"] as? String } ==
+                ["yellow", "yellow", "purple", "brown", "brown", "brown"])
+        #expect(steps.compactMap { $0["member_refs"] as? [String] } ==
+                [["trk_0", "trk_1"], ["trk_6", "trk_7", "trk_8"]])
+        #expect(!steps.contains { $0["kind"] as? String == "move" })
+    }
+
     @Test func compoundInstrumentNamesKeepIndependentEvidence() throws {
         for (name, group) in [("Double_Bass02.wav", SessionOrganizePlanner.Group.orchestral),
                               ("BASS DRUM2", .drums), ("Bass Guitar", .bass),

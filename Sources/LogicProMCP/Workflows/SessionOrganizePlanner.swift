@@ -121,19 +121,14 @@ enum SessionOrganizePlanner {
         for i in tokens.indices.dropLast() {
             let first = tokens[i], second = wordsInOrder[i + 1]
             let separator = lowered[first.endIndex..<tokens[i + 1].startIndex]
-            guard !separator.contains(where: \.isLetter) else { continue }
-            // Keep the existing hyphenated French drum names. A separator
-            // such as "/" between bass and guitar can list two instruments.
-            if (wordsInOrder[i] == "grosse" && second == "caisse") || (wordsInOrder[i] == "caisse" && second == "claire") {
-                matches.insert(.drums)
-                continue
-            }
-            guard separator == " " else { continue }
+            // Cleanup folds underscores and whitespace to one space. A joining
+            // hyphen also forms a compound, but a list or a script boundary does not.
+            guard separator == " " || separator == "-" else { continue }
             switch (first, second) {
             case ("double", "bass"), ("bass", "clarinet"), ("clarinette", "basse"),
                  ("clarinete", "bajo"), ("clarinetto", "basso"), ("clarinete", "baixo"):
                 matches.insert(.orchestral)
-            case ("bass", "drum"): matches.insert(.drums)
+            case ("bass", "drum"), ("grosse", "caisse"), ("caisse", "claire"): matches.insert(.drums)
             case ("bass", "guitar"): matches.insert(.bass)
             default: continue
             }
