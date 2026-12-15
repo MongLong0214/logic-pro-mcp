@@ -33,11 +33,17 @@ func midiKeyCommandSearchQueryUsesTheExactPolicyCandidate(
 @Suite struct MIDIKeyCommandBindingCatalogTests {
     @Test func checkCatalogMatchesTheChannelAcrossAllLanguages() {
         let entries = MIDIKeyCommandBindingCatalog.checkEntries
-        #expect(entries.count == 11)
+        #expect(entries.count == 14)
         #expect(Set(entries.map(\.operation)).count == entries.count)
         #expect(Set(entries.map(\.cc)).count == entries.count)
         for entry in entries {
-            #expect(MIDIKeyCommandsChannel.mappingTable[entry.operation] == entry.cc)
+            if entry.operation.hasPrefix("region.") {
+                #expect(MIDIKeyCommandsChannel.mappingTable[entry.operation] == nil)
+                #expect(!MIDIKeyCommandBindingCatalog.entries.contains(entry))
+                #expect(ChannelRouter.routingTable[entry.operation] == nil)
+            } else {
+                #expect(MIDIKeyCommandsChannel.mappingTable[entry.operation] == entry.cc)
+            }
             #expect(entry.channel == 16 && entry.value == 127)
             #expect(MIDIKeyCommandBindingCatalog.searchQuery(for: entry, locale: "nl-NL") == nil)
         }
@@ -50,7 +56,18 @@ func midiKeyCommandSearchQueryUsesTheExactPolicyCandidate(
             "Toggle Metronome Click", "Toggle Cycle Mode", "Undo", "Redo", "Cut", "Copy",
             "Paste", "Select All", "Split Regions/Events at Playhead Position", "Join Regions/Notes",
             "Bounce Regions/Cells in Place",
+            "Loop Regions/Cells/Folders On/Off",
+            "Set Region/Event/Marquee Start to Playhead Position",
+            "Set Region/Event/Marquee End to Playhead Position",
         ])
+    }
+
+    @Test func reservedRegionControllersCannotOverlapExecutableCommands() {
+        for cc: UInt8 in [80, 81, 82] {
+            var mapping = MIDIKeyCommandsChannel.mappingTable
+            mapping["fixture.command"] = cc
+            #expect(MIDIKeyCommandBindingCatalog.disagreements(with: mapping).count == 1)
+        }
     }
 
     @Test func firstCatalogEntryMatchesTheExistingMIDITransportMapping() {
