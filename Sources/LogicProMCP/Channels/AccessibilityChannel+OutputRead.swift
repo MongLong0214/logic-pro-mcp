@@ -2087,9 +2087,12 @@ extension AccessibilityChannel {
         let secondMode = observingSendMode && menuOwned() ? sendModeSample(in: root, runtime: runtime.ax) : nil
         // Two later samples can agree after a change. Do not pair them with
         // older checkmarks or authorize compensation from a mixed observation.
-        let consistent = [firstMode, secondMode].compactMap { $0 }.allSatisfy { $0.checks == rawChecks }
+        // A raw-only menu can lack both typed samples. Losing just one
+        // sample can mean the checkmarks changed during the census.
+        let consistent = firstMode?.state == secondMode?.state
+            && [firstMode, secondMode].compactMap { $0 }.allSatisfy { $0.checks == rawChecks }
         let sendChecks = consistent ? rawChecks : nil
-        let modeEvidence = consistent && firstMode?.state == secondMode?.state ? firstMode?.state : nil
+        let modeEvidence = consistent ? firstMode?.state : nil
         let dataOwned = menuOwned()
         if let initialRequest = sendReplacement, let sendOrdinal {
             var effective = initialRequest

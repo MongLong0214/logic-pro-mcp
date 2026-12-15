@@ -853,13 +853,14 @@ extension Issue965HeldSelectionAssociationTests {
                                     f.routingLateScopeInjected = true
                                     return .failure(.init(raw: AXError.cannotComplete.rawValue))
                                 }
-                                // Change after the raw checkmarks but before the two typed samples.
-                                if f.routingModeInspectionReads == 2 {
-                                    if inspectSendWitness == "typed_mode_early_mode" {
+                                // Change before the first census or inside the final per-item read.
+                                let phase = f.routingModeInspectionReads == 2 ? "early" : "late"
+                                if [2, 5].contains(f.routingModeInspectionReads) {
+                                    if inspectSendWitness == "typed_mode_\(phase)_mode" {
                                         f.routingLateScopeInjected = true
                                         b.setAttribute(preFader, "AXMenuItemMarkChar", "")
                                         b.setAttribute(mode, "AXMenuItemMarkChar", "✓")
-                                    } else if inspectSendWitness == "typed_mode_early_pan" {
+                                    } else if inspectSendWitness == "typed_mode_\(phase)_pan" {
                                         f.routingLateScopeInjected = true
                                         b.setAttribute(independentPan, "AXMenuItemMarkChar", "")
                                     }
@@ -2190,7 +2191,8 @@ extension Issue965HeldSelectionAssociationTests {
                         } else {
                             #expect(send["mode"] == nil && send["independent_pan"] == nil && send["mode_source"] == nil)
                             #expect(f.routingModeInspectionReads > 0)
-                            if inspectSendWitness?.hasPrefix("typed_mode_early_") == true {
+                            if inspectSendWitness?.hasPrefix("typed_mode_early_") == true
+                                || inspectSendWitness?.hasPrefix("typed_mode_late_") == true {
                                 #expect(f.routingLateScopeInjected)
                                 #expect(send["checked_nonrouting_titles"] == nil && send["nonrouting_source"] == nil)
                                 #expect(send["checked_destination"] as? String == OutputAssignment.stereoOutput.token)

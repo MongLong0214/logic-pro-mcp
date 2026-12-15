@@ -547,7 +547,7 @@ extension Issue965HeldSelectionAssociationTests {
     }
 
     @Test(arguments: ["missing", "duplicate", "unreadable", "conflict", "disagree", "changed_control",
-                      "early_mode", "early_pan",
+                      "early_mode", "early_pan", "late_mode", "late_pan",
                       "projection_cached", "projection_decoded", "projection_foreign", "projection_duplicate",
                       "projection_unqualified", "projection_unstable", "projection_duplicate_ordinal"])
     func registeredInspectionCannotInventTypedSendMode(fault: String) async throws {
