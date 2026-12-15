@@ -126,7 +126,13 @@ def samwin(s):
     return w
 
 
-def verify_strip(s, k, name):
+def fader_readback(s, strip):
+    slider = one([e for e, role in deep(s, strip) if role == "AXSlider"
+                  and "볼륨 페이더" in (s.v(e, "Description"), s.v(e, "Title"))], "volume fader")
+    return s.v(slider, "Value"), s.v(slider, "ValueDescription")
+
+
+def verify_strip(s, k, name, levels=None):
     focus_ok(s, k)
     header = headers(s)[k]
     ensure("‘" + name + "’" in header, "header " + header + " vs " + name)
@@ -146,6 +152,11 @@ def verify_strip(s, k, name):
     }
     ensure(set(instruments) == {"Sampler", "Channel EQ"}, "unexpected inserts " + str(instruments.keys()))
     ensure(s.v(s.get(instruments["Sampler"], "CheckBox", "바이패스"), "Value") == False, "bypassed Sampler")
+    if levels is not None:
+        output = one([e for e in items if "Stereo Out" in s.desc(e)], "stereo output")
+        ensure(rebound and not s.same(strip, output), "unexpected reopened strip")
+        ensure(fader_readback(s, output) == (173., "0.0 dB"), "reopened output is not at unity")
+        levels[k] = list(fader_readback(s, strip))
     return instruments
 
 
@@ -745,9 +756,9 @@ def install(s, targets):
         load_sample(s, s.instruments, region)
     s.log("verified all banks", s.titles)
     set_levels(s)
+    expected = dict.fromkeys(s.titles, (173., "0.0 dB"))
     if targets:
         w = s.project()
-        expected = dict.fromkeys(s.titles, (173., "0.0 dB"))
         for key, target in targets.items():
             check_take(s, w)
             s.focus(key)
@@ -757,3 +768,4 @@ def install(s, targets):
             s.focus(key)
             ensure(readings(s, w, key, voice)[1] == expected[key], "level changed before save")
         s.log("verified channel levels", expected)
+    return {k: list(v) for k, v in expected.items()}

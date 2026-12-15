@@ -128,6 +128,24 @@ def seek_level(target, move, minimum, maximum):
     require(False, "level_unreachable")
 
 
+def verify_levels(score, targets, saved, reopened):
+    """Compare raw positions and displayed dB, including tracks muted in the mix."""
+    lanes = {line.region for line in score.lines}
+    require(isinstance(saved, dict) and set(saved) == lanes and saved == reopened
+            and set(targets) <= lanes, "reopened_level_changed")
+    for lane, value in saved.items():
+        if lane not in targets:
+            require(value == [173., "0.0 dB"], "unexpected_channel_trim")
+            continue
+        require(isinstance(value, list) and len(value) == 2 and type(value[0]) in (float, int)
+                and isinstance(value[1], str) and re.fullmatch(r"[+-]?\d+\.\d+ dB", value[1]),
+                "invalid_level_readback")
+        target = targets[lane]
+        require((value[0] - 173) * target > 0
+                and abs(round(float(value[1].split()[0]) * 100) - round(target * 100)) <= 15,
+                "unexpected_channel_trim")
+
+
 def _work(s, folder, kind, score, path, hashes):
     from . import exchange, logic, locales
     from .storage import publish
@@ -160,7 +178,7 @@ def _work(s, folder, kind, score, path, hashes):
         if score.markers:
             locales.markers(s)
         locales.remove_empty(s)
-        exchange.install(s, targets)
+        saved_levels = exchange.install(s, targets)
         layout = locales.assemble(s)
         baseline = project_mutes(score, kind)
         s.set_mutes(baseline)
@@ -178,10 +196,12 @@ def _work(s, folder, kind, score, path, hashes):
             require(s.doc(s.project()) == path and s.mute_state() == baseline, "unexpected_project")
             require(locales.verify_headers(s) == layout, "reopen_layout_changed")
             membership = locales.verify_members(s)
+            reopened_levels = {}
             for lane, title in s.titles.items():
                 exchange.browser(s, False)
                 s.focus(lane)
-                exchange.verify_strip(s, lane, title)
+                exchange.verify_strip(s, lane, title, reopened_levels)
+            verify_levels(score, targets, saved_levels, reopened_levels)
             after = s.export("reopened")
             require(before == after, "midi_changed")
             require(s.mute_state() == baseline, "mix_mutes_changed")
@@ -204,6 +224,7 @@ def _work(s, folder, kind, score, path, hashes):
         logic.clear_host(s.ax)
         evidence = outputs(s.root, score, kind)
         put_json(s.root / "host.json", dict(completed=True, targets=targets, mutes=baseline, initial=initial, final=final,
+                                           savedLevels=saved_levels, reopenedLevels=reopened_levels,
                                            export=after, evidence=evidence, headers=layout, groups=membership,
                                            reopenedWithBankDetached=True))
     finally:

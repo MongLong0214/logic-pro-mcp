@@ -97,6 +97,7 @@ def corrections(report):
 def arrangement(song, folder, score, refs, assets, kind, targets):
     full, result = _host(folder, kind)
     require(result["targets"] == targets, "level_request_changed")
+    unattended.verify_levels(score, targets, result.get("savedLevels"), result.get("reopenedLevels"))
     require(result["mutes"] == unattended.project_mutes(score, "arrangement"), "arrangement_mutes")
     title = read_json(folder / "request.json")["project"]
     project = full / (title + ".logicx")
@@ -114,7 +115,8 @@ def arrangement(song, folder, score, refs, assets, kind, targets):
         report["mixPeak"] = inventory.audio(full / "Mix.wav").peak
         if report["mixPeak"] >= .99999:
             report["failures"].append("mix_headroom")
-    report.update(routing=dict(arrangement=routing(score, result)), package=current,
+    report.update(channelLevels=result["reopenedLevels"],
+                  routing=dict(arrangement=routing(score, result)), package=current,
                   project=project.name, silence=silence.peak, host=dict(arrangement=str(full.relative_to(folder))))
     return full, report
 
@@ -137,6 +139,7 @@ def native(song, folder, score, refs):
     tracks = midi.deliver(score, data(full / "reopened.mid"), folder / "MIDI")
     edits, receipt = _host(folder, "edits")
     study, observations = probe.design(score)
+    unattended.verify_levels(study, {}, receipt.get("savedLevels"), receipt.get("reopenedLevels"))
     require(receipt["evidence"] == unattended.outputs(edits, study, "edits"), "edit_render_changed")
     edit_project = proof.package(edits / "Instrument Editing Study.logicx", study, assets)
     require(edit_project["projectData"] == receipt["final"]["projectData"]

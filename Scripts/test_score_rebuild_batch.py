@@ -189,6 +189,21 @@ class BatchTests(unittest.TestCase):
         rows[0]["levelErrorDb"] = -20
         self.assertEqual(batch.corrections(report), {})
 
+    def test_reopened_levels_include_muted_guides_and_match_actual_trim(self):
+        from types import SimpleNamespace as Obj
+        from .score_rebuild import unattended
+        score = Obj(lines=[Obj(region="Kit"), Obj(region="Guide")])
+        saved = {"Kit": [189, "+3.2 dB"], "Guide": [173, "0.0 dB"]}
+        targets = {"Kit": 3.1}
+        unattended.verify_levels(score, targets, saved, saved.copy())
+        for changed in ({"Kit": saved["Kit"]}, dict(saved, Kit=[188, "+3.2 dB"]),
+                        dict(saved, Kit=[189, "+3.1 dB"]), dict(saved, Guide=[171, "-0.2 dB"])):
+            with self.subTest(changed=changed), self.assertRaises(batch.Refuse):
+                unattended.verify_levels(score, targets, saved, changed)
+        for bad in (dict(saved, Guide=[171, "-0.2 dB"]), dict(saved, Kit=[173, "0.0 dB"])):
+            with self.assertRaises(batch.Refuse):
+                unattended.verify_levels(score, targets, bad, bad.copy())
+
     def test_fader_uses_observed_db_and_stops_on_stale_readback(self):
         from .score_rebuild import unattended, storage
         for target in (-5.23, 3.14, .6):
