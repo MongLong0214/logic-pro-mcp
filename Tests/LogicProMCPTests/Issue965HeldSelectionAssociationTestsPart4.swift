@@ -3144,6 +3144,18 @@ extension Issue965HeldSelectionAssociationTests {
                             f.routingOtherReplacement = peer
                             b.setChildren(f.mixer, [peer, f.strips[1]])
                         case "late_disabled": b.setAttribute(stereo, kAXEnabledAttribute as String, false)
+                        case "final_cancel", "final_gate_loss":
+                            let prior = f.routingReadResult
+                            f.routingReadResult = { item, attribute in
+                                if CFEqual(item, stereo), attribute == kAXEnabledAttribute as String {
+                                    f.routingLateScopeInjected = true
+                                } else if f.routingLateScopeInjected, CFEqual(item, f.window),
+                                          attribute == kAXDocumentAttribute as String {
+                                    f.routingLevelCancelled = true
+                                }
+                                return prior?(item, attribute)
+                            }
+                            return nil
                         case "late_popup_role", "late_leaf_role", "late_leaf_title", "leaf_document", "leaf_window":
                             let prior = f.routingReadResult
                             f.routingReadResult = { item, attribute in
@@ -3183,7 +3195,19 @@ extension Issue965HeldSelectionAssociationTests {
                         return
                     }
                     let result = await LogicProServer.runWithDeadline(tool: "logic_mixer", command: "set_send_output_verified",
-                        commandParams: params, mutationGate: gate) { await handler(dependencies, params) }
+                        commandParams: params, mutationGate: gate) {
+                        guard freshEmpty == "final_cancel" || freshEmpty == "final_gate_loss" else {
+                            return await handler(dependencies, params)
+                        }
+                        let parent = OperationTraceContext.current
+                        let child = OperationTraceContext(mutationGateAcquired: parent?.mutationGateAcquired ?? false,
+                            ownsGate: { parent?.ownsGate() == true && !(freshEmpty == "final_gate_loss" && f.routingLevelCancelled) },
+                            deadline: parent?.deadline,
+                            cancellationRequested: { (freshEmpty == "final_cancel" && f.routingLevelCancelled)
+                                || parent?.cancellationRequested() == true })
+                        return await OperationTraceContext.$current.withValue(child) { await handler(dependencies, params) }
+                    }
+                    if freshEmpty == "final_cancel" || freshEmpty == "final_gate_loss" { #expect(f.routingLevelCancelled) }
                     let body = try #require(sharedJSONObject(sharedToolText(result)))
                     if !["observed", "padded_source", "peer_padding", "peer_occupied", "peer_padding_three", "peer_padding_lost", "after_source", "after_mode",
                          "calibrate_late_target", "late_target", "boolean_after"].contains(freshEmpty ?? "") {
@@ -3191,7 +3215,7 @@ extension Issue965HeldSelectionAssociationTests {
                         #expect(f.routingDestinationPresses == 0)
                         if freshEmpty == "three_empty" { #expect(!f.routingWrongSourcePressed) }
                         if freshEmpty == "expired_pair" { try assertTerminalAssociationRefusal(body) }
-                        if ["unread_mark", "late_empty", "late_disabled", "late_popup_role", "late_leaf_role", "late_leaf_title", "leaf_document", "leaf_window", "late_document", "late_play", "before_peer"].contains(freshEmpty ?? "") { #expect(f.routingLateScopeInjected) }
+                        if ["unread_mark", "late_empty", "late_disabled", "late_popup_role", "late_leaf_role", "late_leaf_title", "leaf_document", "leaf_window", "final_cancel", "final_gate_loss", "late_document", "late_play", "before_peer"].contains(freshEmpty ?? "") { #expect(f.routingLateScopeInjected) }
                         return
                     }
                     if ["peer_occupied", "peer_padding_three", "peer_padding_lost", "after_source", "after_mode", "late_target", "boolean_after"].contains(freshEmpty ?? "") {

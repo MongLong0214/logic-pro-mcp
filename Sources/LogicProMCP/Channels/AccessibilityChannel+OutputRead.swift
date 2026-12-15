@@ -2517,7 +2517,9 @@ extension AccessibilityChannel {
                       let focusAtCustody,
                       let focus: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String, runtime: runtime.ax),
                       CFEqual(focus, focusAtCustody),
-                      AXHelpers.getRole(root, runtime: runtime.ax) == kAXMenuRole as String else {
+                      AXHelpers.getRole(root, runtime: runtime.ax) == kAXMenuRole as String,
+                      // Even these last scalar reads can outlive the request.
+                      (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else {
                     return (.staleSnapshot,
                         "Project, main window, foreground, focus, request ownership or the open popup changed after the last read; nothing was selected.")
                 }
