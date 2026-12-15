@@ -6,8 +6,12 @@ func raw(_ e: AXUIElement, _ a: String) -> (AXError, CFTypeRef?) {
     var v: CFTypeRef?; let s = AXUIElementCopyAttributeValue(e, a as CFString, &v); return (s, v)
 }
 func names(_ e: AXUIElement) -> [String] {
-    var n: CFArray?; guard AXUIElementCopyAttributeNames(e, &n) == .success else { return [] }
-    return (n as? [String]) ?? []
+    var n: CFArray?
+    guard AXUIElementCopyAttributeNames(e, &n) == .success, let names = n as? [String] else {
+        failedReads += 1
+        return []
+    }
+    return names
 }
 // An element that HAS no children is not a subtree that could not be read. Counting
 // `noValue`/`attributeUnsupported` as unreadable reported 879 refused subtrees out of 1304
@@ -15,34 +19,52 @@ func names(_ e: AXUIElement) -> [String] {
 enum Kids { case some([AXUIElement]); case none; case unreadable }
 func kidsOrNil(_ e: AXUIElement) -> Kids {
     let (s, v) = raw(e, kAXChildrenAttribute as String)
-    if s == .success { return .some((v as? [AXUIElement]) ?? []) }
+    if s == .success {
+        guard let children = v as? [AXUIElement] else { return .unreadable }
+        return .some(children)
+    }
     if s == .noValue || s == .attributeUnsupported { return .none }
     return .unreadable
 }
 guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.logic10").first
 else { print("no logic"); exit(1) }
 let ax = AXUIElementCreateApplication(app.processIdentifier)
-var wins: CFTypeRef?; AXUIElementCopyAttributeValue(ax, kAXWindowsAttribute as CFString, &wins)
+let (windowStatus, rawWindows) = raw(ax, kAXWindowsAttribute as String)
+guard windowStatus == .success, let windows = rawWindows as? [AXUIElement] else {
+    print("AXWindows unavailable (status \(windowStatus.rawValue))")
+    exit(2)
+}
 
 var visited = 0, unreadable = 0, colourValued = 0, axColorTyped = 0
-var samples: [String] = []
+var failedReads = 0, paletteLabels = 0
 let needles = ["color", "colour", "#", "rgb", "swatch", "palette"]
 
 func walk(_ e: AXUIElement, _ d: Int) {
     if d > 16 { return }
     visited += 1
+    var windowRole: String?, windowTitle: String?, windowValue: String?
+    var hasDocument = false
     for n in names(e) {
         let (s, v) = raw(e, n)
-        guard s == .success, let v else { continue }
+        if s == .noValue || s == .attributeUnsupported { continue }
+        guard s == .success, let v else { failedReads += 1; continue }
+        if n == kAXDocumentAttribute as String { hasDocument = true }
         // A real AXValue of colour type would be the strongest possible answer.
         let tid = CFGetTypeID(v)
-        if tid == CGColor.typeID { axColorTyped += 1; samples.append("AXCOLOR \(n) on depth \(d)") }
+        if tid == CGColor.typeID { axColorTyped += 1 }
         guard let str = v as? String, !str.isEmpty else { continue }
-        let low = str.lowercased()
-        if needles.contains(where: { low.contains($0) }) {
-            colourValued += 1
-            if samples.count < 12 { samples.append("\(n)=\(String(str.prefix(70)))") }
+        if d == 0 {
+            if n == kAXRoleAttribute as String { windowRole = str }
+            if n == kAXTitleAttribute as String { windowTitle = str }
+            if n == kAXValueAttribute as String { windowValue = str }
         }
+        let low = str.lowercased()
+        if needles.contains(where: { low.contains($0) }) { colourValued += 1 }
+    }
+    // Only the recorded top-level palette title/value pair is explained.
+    // A descendant named Color is still a candidate, even inside that window.
+    if !hasDocument, windowRole == kAXWindowRole as String, windowTitle == "Color", windowValue == "Color" {
+        paletteLabels += 2
     }
     switch kidsOrNil(e) {
     case .unreadable: unreadable += 1
@@ -50,9 +72,10 @@ func walk(_ e: AXUIElement, _ d: Int) {
     case let .some(ks): for c in ks { walk(c, d + 1) }
     }
 }
-for w in (wins as? [AXUIElement]) ?? [] { walk(w, 0) }
+for w in windows { walk(w, 0) }
 print("elements visited        \(visited)")
 print("child lists unreadable  \(unreadable)")
 print("values mentioning colour \(colourValued)")
 print("attributes of CGColor type \(axColorTyped)")
-for s in samples { print("   ", s) }
+print("attribute reads failed  \(failedReads)")
+print("palette window labels   \(paletteLabels)")

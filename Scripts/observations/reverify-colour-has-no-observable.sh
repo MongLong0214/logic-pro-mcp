@@ -11,23 +11,40 @@ WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT
 swiftc -O Scripts/livekit/ax_colour_value_sweep.swift -o "$WORK/sweep" 2>"$WORK/build.err" || {
   echo "REVERIFY FAIL: the sweep probe did not compile"; cat "$WORK/build.err"; exit 1; }
 "$WORK/sweep" > "$WORK/out.txt" 2>&1 || {
-  echo "REVERIFY FAIL: the sweep probe did not run"; cat "$WORK/out.txt"; exit 1; }
+  echo "REVERIFY INCONCLUSIVE: the sweep could not read the application"; cat "$WORK/out.txt"; exit 1; }
 
-VISITED=$(awk '/elements visited/ {print $3}' "$WORK/out.txt")
-UNREADABLE=$(awk '/child lists unreadable/ {print $4}' "$WORK/out.txt")
-CGCOLOR=$(awk '/attributes of CGColor type/ {print $5}' "$WORK/out.txt")
+# Require exactly one numeric reading per counter. Missing evidence cannot
+# establish absence, even when the rest of the tree was large enough.
+count() {
+  awk -v label="$1" 'NF {
+    value = $NF
+    $NF = ""
+    if ($0 == label " ") {
+      if (value !~ /^[0-9]+$/ || ++seen != 1) exit 1
+      print value
+    }
+  } END { if (seen != 1) exit 1 }' "$WORK/out.txt"
+}
 
-[ -n "${VISITED:-}" ] || { echo "REVERIFY INCONCLUSIVE: could not read the element count"; cat "$WORK/out.txt"; exit 1; }
-# The instrument has to have been AIMED. 1304 was measured; anything near zero means Logic was not
-# up, or no window was reachable, and the absence below would then be the silence of an unaimed
-# instrument rather than a reading.
-if [ "$VISITED" -lt 200 ]; then
-  echo "REVERIFY INCONCLUSIVE: only $VISITED element(s) visited — Logic is probably not showing a project"
+if ! VISITED=$(count "elements visited") ||
+   ! UNREADABLE=$(count "child lists unreadable") ||
+   ! FAILED=$(count "attribute reads failed") ||
+   ! TEXT=$(count "values mentioning colour") ||
+   ! PALETTE=$(count "palette window labels") ||
+   ! CGCOLOR=$(count "attributes of CGColor type"); then
+  echo "REVERIFY INCONCLUSIVE: missing or malformed sweep counts"
   exit 1
 fi
-if [ "${CGCOLOR:-1}" != "0" ]; then
-  echo "REVERIFY FAIL: $CGCOLOR attribute(s) of CGColor type — a colour observable now EXISTS, and"
-  echo "  this record says none does. That is a better world; update the record."
+if [ "$CGCOLOR" != 0 ]; then
+  echo "REVERIFY FAIL: $CGCOLOR attribute(s) of CGColor type found"
   exit 1
 fi
-echo "REVERIFY PASS — $VISITED elements, $UNREADABLE unreadable, no attribute of colour type"
+if [ "$VISITED" -lt 200 ] || [ "$UNREADABLE" != 0 ] || [ "$FAILED" != 0 ]; then
+  echo "REVERIFY INCONCLUSIVE: $VISITED elements, $UNREADABLE unreadable child lists, $FAILED failed attribute reads"
+  exit 1
+fi
+if [ "$TEXT" != "$PALETTE" ] || { [ "$PALETTE" != 0 ] && [ "$PALETTE" != 2 ]; }; then
+  echo "REVERIFY INCONCLUSIVE: $TEXT colour mentions, $PALETTE palette window labels"
+  exit 1
+fi
+echo "REVERIFY PASS — $VISITED elements, no colour type or unexplained colour text"
