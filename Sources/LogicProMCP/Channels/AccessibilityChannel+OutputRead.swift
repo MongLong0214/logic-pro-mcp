@@ -2446,7 +2446,7 @@ extension AccessibilityChannel {
                 //   (3) the routing proof (receivers, cycle) for a Bus destination, which a menu read can change
                 //   (4) full custody, `writerMenuOwned()` (tree walks)
                 //   (5) the source's protected Send values, complete in both samples and equal (tree walk)
-                //   (6) final cheap custody: no traversal, a few reads of single values
+                //   (6) recheck the offered leaf and focused window, then scalar custody reads
                 //   (7) the press, the very next call
                 if let reason = retainedAuthorityRefusal(lastStep: true) { return (.staleSnapshot, reason) }
                 let auxExpectedAtFootprint = extras["aux_creation_expected"] as? Bool
@@ -2506,11 +2506,15 @@ extension AccessibilityChannel {
                       title.utf8.elementsEqual(offered.utf8) else {
                     return (.staleSnapshot, "The offered Send menu item changed before the press; nothing was selected.")
                 }
-                guard (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
+                guard (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil, let app,
+                      // A stable main window and focused element do not exclude another
+                      // focused window. Only the owned popup can explain AXNoValue.
+                      routingFocusedWindowMatches(AXHelpers.getAttributeResult(app, kAXFocusedWindowAttribute as String, runtime: runtime.ax),
+                          window: physical.window, ownedPopup: root, mixer: physical.mixer, runtime: runtime.ax),
                       case .success(.some(let document)) = AXLogicProElements.projectPickerDocumentRead(
                         physical.window, runtime: runtime),
                       document.utf8.elementsEqual(physical.document.utf8),
-                      runtime.focusedApplicationPID() == pid, let app,
+                      runtime.focusedApplicationPID() == pid,
                       let main: AXUIElement = AXHelpers.getAttribute(app, kAXMainWindowAttribute as String, runtime: runtime.ax),
                       CFEqual(main, physical.window),
                       AXHelpers.getAttribute(app, kAXFrontmostAttribute as String, runtime: runtime.ax) as Bool? == true,
@@ -2521,7 +2525,7 @@ extension AccessibilityChannel {
                       // Even these last scalar reads can outlive the request.
                       (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else {
                     return (.staleSnapshot,
-                        "Project, main window, foreground, focus, request ownership or the open popup changed after the last read; nothing was selected.")
+                        "Project, main or focused window, foreground, focus, request ownership or the open popup changed after the last read; nothing was selected.")
                 }
                 return nil
             }

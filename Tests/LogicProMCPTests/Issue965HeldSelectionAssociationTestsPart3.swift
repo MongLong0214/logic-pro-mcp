@@ -820,12 +820,13 @@ extension Issue965HeldSelectionAssociationTests {
         try await assertOccupiedSingleSendRenewal(modeCommand: fault)
     }
 
-    @Test func registeredFreshEmptySendCreatesOnlyItsExactControl() async throws {
-        try await assertOccupiedSingleSendRenewal(freshEmpty: "observed")
+    @Test(arguments: ["observed", "leaf_popup_no_value"])
+    func registeredFreshEmptySendCreatesOnlyItsExactControl(scope: String) async throws {
+        try await assertOccupiedSingleSendRenewal(freshEmpty: scope)
     }
 
     @Test(arguments: ["three_empty", "occupied", "wrong_target", "wrong_project", "expired_pair",
-                      "unread_mark", "conflicting_route", "late_empty", "late_disabled", "late_popup_role", "late_leaf_role", "late_leaf_title", "leaf_document", "leaf_window", "final_cancel", "final_gate_loss", "late_document", "late_play", "before_peer"])
+                      "unread_mark", "conflicting_route", "late_empty", "late_disabled", "late_popup_role", "late_leaf_role", "late_leaf_title", "leaf_document", "leaf_window", "leaf_focused_window", "leaf_focus_unreadable", "final_cancel", "final_gate_loss", "late_document", "late_play", "before_peer"])
     func registeredFreshEmptySendRefusesLostOrAmbiguousBefore(fault: String) async throws {
         try await assertOccupiedSingleSendRenewal(freshEmpty: fault)
     }

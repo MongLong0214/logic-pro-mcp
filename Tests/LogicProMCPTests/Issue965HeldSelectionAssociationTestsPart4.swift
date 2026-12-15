@@ -3156,6 +3156,25 @@ extension Issue965HeldSelectionAssociationTests {
                                 return prior?(item, attribute)
                             }
                             return nil
+                        case "leaf_focused_window", "leaf_focus_unreadable", "leaf_popup_no_value":
+                            let prior = f.routingReadResult
+                            f.routingReadResult = { item, attribute in
+                                if CFEqual(item, stereo), attribute == kAXEnabledAttribute as String {
+                                    f.routingLateScopeInjected = true
+                                }
+                                if f.routingLateScopeInjected, f.routingDestinationPresses == 0,
+                                   CFEqual(item, f.app), attribute == kAXFocusedWindowAttribute as String {
+                                    if freshEmpty == "leaf_popup_no_value" {
+                                        return .failure(.init(raw: AXError.noValue.rawValue))
+                                    }
+                                    if freshEmpty == "leaf_focus_unreadable" {
+                                        return .failure(.init(raw: AXError.cannotComplete.rawValue))
+                                    }
+                                    return .success(b.element(1_965_2790))
+                                }
+                                return prior?(item, attribute)
+                            }
+                            return nil
                         case "late_popup_role", "late_leaf_role", "late_leaf_title", "leaf_document", "leaf_window":
                             let prior = f.routingReadResult
                             f.routingReadResult = { item, attribute in
@@ -3209,13 +3228,13 @@ extension Issue965HeldSelectionAssociationTests {
                     }
                     if freshEmpty == "final_cancel" || freshEmpty == "final_gate_loss" { #expect(f.routingLevelCancelled) }
                     let body = try #require(sharedJSONObject(sharedToolText(result)))
-                    if !["observed", "padded_source", "peer_padding", "peer_occupied", "peer_padding_three", "peer_padding_lost", "after_source", "after_mode",
+                    if !["observed", "leaf_popup_no_value", "padded_source", "peer_padding", "peer_occupied", "peer_padding_three", "peer_padding_lost", "after_source", "after_mode",
                          "calibrate_late_target", "late_target", "boolean_after"].contains(freshEmpty ?? "") {
                         #expect(body["state"] as? String == "C", "Actual refused fresh-empty source: \(sharedToolText(result))")
                         #expect(f.routingDestinationPresses == 0)
                         if freshEmpty == "three_empty" { #expect(!f.routingWrongSourcePressed) }
                         if freshEmpty == "expired_pair" { try assertTerminalAssociationRefusal(body) }
-                        if ["unread_mark", "late_empty", "late_disabled", "late_popup_role", "late_leaf_role", "late_leaf_title", "leaf_document", "leaf_window", "final_cancel", "final_gate_loss", "late_document", "late_play", "before_peer"].contains(freshEmpty ?? "") { #expect(f.routingLateScopeInjected) }
+                        if ["unread_mark", "late_empty", "late_disabled", "late_popup_role", "late_leaf_role", "late_leaf_title", "leaf_document", "leaf_window", "leaf_focused_window", "leaf_focus_unreadable", "final_cancel", "final_gate_loss", "late_document", "late_play", "before_peer"].contains(freshEmpty ?? "") { #expect(f.routingLateScopeInjected) }
                         return
                     }
                     if ["peer_occupied", "peer_padding_three", "peer_padding_lost", "after_source", "after_mode", "late_target", "boolean_after"].contains(freshEmpty ?? "") {
@@ -3228,6 +3247,7 @@ extension Issue965HeldSelectionAssociationTests {
                         #expect(f.routingBypassFinalValueReads > 0)
                         recordFreshFinalPeerRead?(f.routingBypassFinalValueReads)
                     }
+                    if freshEmpty == "leaf_popup_no_value" { #expect(f.routingLateScopeInjected) }
                     #expect(body["state"] as? String == "A", "Actual registered fresh-empty creation: \(sharedToolText(result))")
                     #expect(f.routingDestinationPresses == 1)
                     #expect(f.routingRemovedSend == nil, "Fresh creation never forges a removed-send capsule")
