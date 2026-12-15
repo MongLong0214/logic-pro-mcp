@@ -268,7 +268,7 @@ PY
         touch "$FIXTURE/contended"
       fi
       reply=run ;;
-    "GET repos/$REPO/actions/runs/7/attempts/2") reply=run ;;
+    "GET repos/$REPO/actions/runs/7/attempts/"[23]) reply=run ;;
     "GET repos/$REPO/actions/runs/7/attempts/1") reply=attempt-1 ;;
     "GET repos/$REPO/actions/runs/7/jobs?"*) reply=jobpage ;;
     "GET repos/$REPO/actions/runs/7/artifacts?"*) reply=artifacts ;;
@@ -406,7 +406,7 @@ git() {
         data[f"attempt-{attempt}"] = data["run"].copy()
         page = data["jobs"][0]
         retries = [dict(job, run_attempt=attempt, conclusion="success", steps=[], runner_id=57)
-                   for job in page["jobs"] if job["conclusion"] != "success"]
+                   for job in page["jobs"] if job["run_attempt"] == 1 and job["conclusion"] != "success"]
         page["jobs"].extend(retries)
         page["total_count"] = len(page["jobs"])
         original = data["statuses"][0]
@@ -455,7 +455,74 @@ git() {
         with self.assertRaises(ValueError):
             self.check(self.data, expected=None)
 
-    def test_completed_capacity_recovery_requires_immediate_reissue(self):
+    def capacity_gap(self, data):
+        # Run 49562723752: two unassigned shards, only the first attempt posted.
+        data["run"].update(run_attempt=3)
+        page = data["jobs"][0]
+        original = [job for job in page["jobs"] if job["run_attempt"] == 1]
+        page["jobs"].extend(dict(job, run_attempt=2) for job in original if job["name"] != "release-build")
+        release = next(job for job in original if job["name"] == "release-build")
+        page["jobs"].append(dict(release, run_attempt=3))
+        page["total_count"] = len(page["jobs"])
+        return data
+
+    def test_capacity_gap_reissues_and_verifies_the_live_pass(self):
+        publisher = self.publisher()
+        data = self.capacity_gap(publisher.data)
+        ack = data["ack"]
+        ack.update(description=ack["description"].replace("a=2 ", "a=3 "),
+                   target_url=ack["target_url"][:-1] + "3")
+        write(self.root, data)
+        done = publisher.invoke(reuse="--reuse-pass=3", response="full")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn(ack["description"], publisher.post.read_text())
+        publisher.post.unlink()
+        self.finish_recovery(data, attempt=3)
+        write(self.root, data)
+        done = publisher.invoke(reuse="--verify-pass=3")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertFalse(publisher.post.exists() or (self.root / "live").exists())
+
+    def test_gap_native_failure_blocks_reuse(self):
+        data = self.capacity_gap(self.data)
+        write(self.root, data)
+        proof.check(self.root, self.sha, 7, 3, IMAGE)
+        original = data["statuses"][0]
+        for state in ("failure", "error"):
+            failed = dict(original, state=state, id=41, created_at=at(38), description="Native failed",
+                          target_url=original["target_url"][:-1] + "2")
+            data["combined"]["statuses"] = [failed]
+            write(self.root, dict(data, statuses=[failed, *data["statuses"]]))
+            with self.subTest(state=state), self.assertRaisesRegex(ValueError, "no live PASS"):
+                proof.check(self.root, self.sha, 7, 3, IMAGE)
+
+    def test_gap_native_failure_blocks_even_a_newer_reissue(self):
+        data = self.capacity_gap(self.data)
+        self.finish_recovery(data, attempt=3)
+        data["statuses"][0]["id"] = 42
+        write(self.root, data)
+        proof.check(self.root, self.sha, 7, 3, IMAGE)
+        for state in ("failure", "error"):
+            failed = dict(data["statuses"][1], state=state, id=41, created_at=at(38),
+                          target_url=data["statuses"][0]["target_url"][:-1] + "2")
+            write(self.root, dict(data, statuses=[data["statuses"][0], failed, *data["statuses"][1:]]))
+            with self.subTest(state=state), self.assertRaisesRegex(ValueError, "no live PASS"):
+                proof.check(self.root, self.sha, 7, 3, IMAGE)
+
+    def test_capacity_gap_requires_unchanged_conditions(self):
+        data = self.capacity_gap(self.data)
+        write(self.root, data)
+        proof.check(self.root, self.sha, 7, 3, IMAGE)
+        with self.assertRaisesRegex(ValueError, "no prior qualification"):
+            proof.check(self.root, self.sha, 7, 3, [*IMAGE[:-1], 99])
+        shard = next(job for job in data["jobs"][0]["jobs"]
+                     if job["run_attempt"] == 2 and job["name"] == "test-shards (1)")
+        shard["runner_id"] = 57
+        write(self.root, data)
+        with self.assertRaisesRegex(ValueError, "a shard ran"):
+            proof.check(self.root, self.sha, 7, 3, IMAGE)
+
+    def test_completed_capacity_recovery_requires_evidence_for_the_gap(self):
         self.finish_recovery(self.data, attempt=3)
         write(self.root, self.data)
         with self.assertRaises(ValueError):

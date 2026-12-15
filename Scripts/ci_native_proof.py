@@ -203,7 +203,7 @@ def trusted(row, target, state, description):
 
 
 def pass_chain(work, run_id, attempt):
-    """Walk consecutive reissues back to the live PASS. Never skip a newer non-PASS."""
+    """Walk posted reissues back to the live PASS. Never skip a newer non-PASS."""
     history = json.loads((work / "statuses.json").read_text(encoding="utf-8"))
     artifact = json.loads((work / "artifact.json").read_text(encoding="utf-8"))
     chain = []
@@ -245,11 +245,15 @@ def check(work, sha, run_id, attempt, image, shards=None):
         workflow = Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml"
         matrix = protected_shards(workflow.read_text(encoding="utf-8"))
         required = matrix | {"native-logic-e2e"}
-        # --reuse-only reissues the live PASS on the very next attempt. Replay
-        # its capacity checks only for that completed, two-receipt recovery.
-        if (completed and [number for number, _ in chain] == [attempt, attempt - 1]
-                and live_attempt["conclusion"] == "failure"):
-            recovery_jobs = check_cancellations(pages, run_id, prior, run["head_sha"], matrix)
+        # pass_chain has ruled out any intervening native status. A failed
+        # live run still needs capacity proof for itself and every silent retry.
+        # On completion require the reissue and replay the latest failed jobs
+        # so a shard that still needs a successful retry cannot be omitted.
+        reissued = completed and len(chain) == 2 and chain[0][0] == attempt
+        gap_retry = not completed and len(chain) == 1 and prior < attempt - 1
+        if (reissued or gap_retry) and live_attempt["conclusion"] == "failure":
+            for number in range(prior, attempt):
+                recovery_jobs = check_cancellations(pages, run_id, number, run["head_sha"], matrix)
         if completed and chain[0][0] != attempt:
             # A carried receipt cannot override a failed job on the completed retry.
             current = attempt_jobs(pages, run_id, attempt, run["head_sha"])
