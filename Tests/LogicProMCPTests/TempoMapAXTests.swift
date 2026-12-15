@@ -56,11 +56,8 @@ struct TempoMapAXTests {
 
     @Test func ambiguousCountAfterDispatchCannotVerifyOrAuthorizeAnInverse() {
         let display = "1 / 12"
-        let fixture = TempoListFixture(
-            tempo: 120,
-            witnessPairs: Array(repeating: .init(rowVisible: true, reportedCountText: "1 event"), count: 4)
-                + [.init(rowVisible: true, reportedCountText: display)]
-        )
+        let fixture = TempoListFixture(tempo: 120)
+        fixture.countAfterDispatch = display
         let outcome = TempoMapAX.setExistingTempo(
             at: 0, to: 118, in: fixture.window, localeIdentifier: "en-US",
             clock: fixture.clock(), runtime: fixture.runtime()
@@ -537,7 +534,7 @@ struct TempoMapAXTests {
         #expect(result.forward == .none)
     }
 
-    @Test(arguments: [0, 2], ["segments", "group", "value", "position", "cell", "row", "role", "label"])
+    @Test(arguments: [0, 2], ["segments", "group", "value", "position", "cell", "row", "role", "label", "count", "badCount"])
     func segmentReadCannotAuthorizeAStaleControl(afterActions: Int, fault: String) throws {
         let changeValue = fault == "value"
         let fixture = TempoListFixture(tempo: 118, steps: [.toward, .invalidSlider])
@@ -551,6 +548,8 @@ struct TempoMapAXTests {
         let original = afterActions == 0 ? 118.0 : 119.0
         let failure: TempoMapAX.WriteFailure = switch fault {
         case "value": .selectedEventChanged(expectedTempo: original, observedTempo: 123)
+        case "count": .readFailed(.incompleteRead(reportedEventCount: 2, observedRowCount: 1))
+        case "badCount": .readFailed(.invalidItemCount("1 of 2"))
         case "position": .positionChanged(expected: "1 1 1 1 ", observed: "2 1 1 1 ")
         default: .tempoControlUnavailable
         }
@@ -1816,6 +1815,7 @@ private final class TempoListFixture: @unchecked Sendable {
     var shareGroupBeforeSecondWrite = false
     var tempoDisplay: (afterActions: Int, text: String)?
     var tempoDisplayReads = Int.max
+    var countAfterDispatch: String?
     var driftOnSegmentRead: (afterActions: Int, fault: String)?
     var switchAfterActions: Int?
     var replaceTable = false
@@ -2012,6 +2012,10 @@ private final class TempoListFixture: @unchecked Sendable {
                         let ax = builder.makeAXRuntime()
                         let position = ax.children(ax.children(activeRow)[0])[0]
                         builder.setAttribute(position, kAXDescriptionAttribute as String, "2 1 1 1 ")
+                    } else if drift.fault == "count" || drift.fault == "badCount" {
+                        // The count changes before the new rows arrive.
+                        let value = drift.fault == "count" ? "2개의 이벤트" : "1 of 2"
+                        builder.setAttribute(countText, kAXValueAttribute as String, value)
                     } else if drift.fault == "row" {
                         // The old row and all its descendants still answer queries.
                         builder.setAttribute(table, "AXRows", [builder.element(99001)])
@@ -2081,6 +2085,10 @@ private final class TempoListFixture: @unchecked Sendable {
                         let rows = pair.rowVisible ? activeRow.map { [$0] } ?? [] : []
                         return .some(rows as NSArray)
                     }
+                }
+                if attribute == (kAXValueAttribute as String), CFEqual(element, countText),
+                   acceptedWriteCount > 0, let countAfterDispatch {
+                    return .some(countAfterDispatch as NSString)
                 }
                 if attribute == (kAXValueAttribute as String), CFEqual(element, countText), !witnessPairs.isEmpty {
                     let pair = witnessPairs[min(witnessPairIndex, witnessPairs.count - 1)]

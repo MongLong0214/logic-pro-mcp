@@ -1120,8 +1120,20 @@ enum TempoMapAX {
                     receipt: receipt(finalObserved: tempo)
                 )
             }
-            // An old row can still expose its cells after the table replaces it.
-            // Renew the ordered membership after sampling the controls and peers.
+            // The reported total can change before the table replaces its rows.
+            // Renew both witnesses after sampling the controls and peers.
+            do {
+                let count = try itemCount(in: scope.element, runtime: runtime.ax)
+                guard count == fresh.tempoFields.count else {
+                    throw ReadRefusal.incompleteRead(
+                        reportedEventCount: count, observedRowCount: fresh.tempoFields.count
+                    )
+                }
+            } catch let refusal as ReadRefusal {
+                return .failure(.readFailed(refusal), receipt: receipt(finalObserved: current.tempo))
+            } catch {
+                return .failure(.tempoControlUnavailable, receipt: receipt(finalObserved: current.tempo))
+            }
             guard let rows = try? tempoListRows(in: scope.table, runtime: runtime.ax),
                   rows.elementsEqual(fresh.tempoFields, by: { CFEqual($0, $1.row) }) else {
                 return .failure(.tempoControlUnavailable, receipt: receipt(finalObserved: current.tempo))
