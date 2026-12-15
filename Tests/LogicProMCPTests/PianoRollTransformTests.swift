@@ -825,6 +825,29 @@ struct PianoRollTransformTests {
         #expect(validateApply(plan: distinct, currentSnapshot: distinct.beforeSnapshot).isEmpty)
     }
 
+    @Test func velocityScaleMustPreserveOccurrenceIdentityBetweenSteps() throws {
+        let soft = note(pitch: 60, velocity: 30)
+        let medium = note(pitch: 60, velocity: 60)
+        let loud = note(pitch: 60, velocity: 120)
+        func scale(_ notes: [MIDINoteEvent]) throws -> RegionTransformPlan {
+            try #require(planTransform(
+                region: region(), transform: .scaleVelocity(factor: 2, pivot: 0),
+                beforeSnapshot: snapshot(notes: notes)
+            ))
+        }
+
+        // The first step produces two indistinguishable medium notes.
+        // A reread can no longer tell which occurrence still needs editing.
+        let blocked = try scale([soft, medium])
+        #expect(blocked.predictedAfter == [medium, loud])
+        #expect(validateApply(plan: blocked, currentSnapshot: blocked.beforeSnapshot) == [
+            .ambiguousNote(occurrenceIndex: 0)
+        ])
+        let clear = try scale([medium, soft])
+        #expect(clear.predictedAfter == [loud, medium])
+        #expect(validateApply(plan: clear, currentSnapshot: clear.beforeSnapshot).isEmpty)
+    }
+
     @Test func velocityPlanRejectsSameEpochDriftBeforeUsingAnOccurrence() throws {
         let first = note(pitch: 60)
         let second = note(pitch: 61)

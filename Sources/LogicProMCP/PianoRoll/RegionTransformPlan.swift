@@ -244,8 +244,12 @@ func validateApply(
     }
     // A changed note that becomes identical to a peer cannot be located
     // unambiguously for readback or compensation.
-    for change in plan.predictedChanges {
-        guard unique(change.after, at: change.occurrenceIndex, in: plan.predictedAfter) else {
+    // Check the ordered prefixes too. Earlier edits and unchanged peers
+    // already have their final values, but later edits still have their originals.
+    for (step, change) in plan.predictedChanges.enumerated() {
+        let pending = plan.predictedChanges.dropFirst(step + 1)
+        guard unique(change.after, at: change.occurrenceIndex, in: plan.predictedAfter),
+              !pending.contains(where: { $0.before == change.after }) else {
             return [.ambiguousNote(occurrenceIndex: change.occurrenceIndex)]
         }
     }
