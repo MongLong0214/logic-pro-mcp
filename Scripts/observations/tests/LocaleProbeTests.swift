@@ -235,8 +235,8 @@ struct LocaleProbeTests {
                 trace.append("dismiss \(n)")
                 if fault != "failed cancel" { active.remove(n) }
                 return true
-            }, readyToChoose: {
-                if fault == "replaced before pick" { trace.append("ready") }
+            }, readyToAct: {
+                if fault == "replaced before pick" && trace.last == "open 2" { trace.append("ready") }
                 return true
             }, choose: { n, pick in
                 guard fault != "unavailable" else { return false }
@@ -274,11 +274,58 @@ struct LocaleProbeTests {
                     return active
                 }, submenu: { $0 }, press: { active.insert($0); return true },
                 dismiss: { dismissed.append($0); active.remove($0); return true },
-                readyToChoose: { true }, choose: { _, _ in chosen = true; return true }, wait: {})
+                readyToAct: { true }, choose: { _, _ in chosen = true; return true }, wait: {})
                 precondition(changed && !chosen && result == false)
                 precondition(dismissed == (pick ? [2, 1] : []) && active.isEmpty)
             }
         }
+        // Foreground inspection can take long enough for the parent menu to change.
+        var staleActions = [String]()
+        for stage in ["open", "cleanup"] {
+            var active = Set<Int>(), replaced = false, attempted = false
+            let result = invokeMenu(pick: true, resolve: { [1, 2, 3] }, same: ==,
+                popups: { active }, submenu: { replaced && $0 == 1 ? 9 : $0 },
+                press: { item in
+                    if stage == "open" && item == 2 { staleActions.append(stage) }
+                    active.insert(item)
+                    return true
+                }, dismiss: { item in
+                    if stage == "cleanup" { staleActions.append(stage) }
+                    active.remove(item)
+                    return true
+                }, readyToAct: {
+                    if (stage == "open" && active == [1]) || (stage == "cleanup" && attempted) {
+                        replaced = true
+                    }
+                    return true
+                }, choose: { _, _ in attempted = true; return false }, wait: {})
+            if !replaced || result != nil { staleActions.append("missed " + stage) }
+        }
+        precondition(staleActions.isEmpty, "Stale menu actions: \(staleActions)")
+        // Only a shrinking prefix of the original menus can be settling after a pick.
+        // An intervening popup cannot become ours by disappearing or reusing a number.
+        var unsafeTransitions = [String]()
+        for (name, frames) in [
+            ("foreign", [[1, 2, 7], []]), ("orphan", [[2], []]),
+            ("reopened", [[1], [1, 2], []]), ("replaced", [[1, 2], []]),
+            ("ordered", [[1, 2], [1], []]), ("together", [[]]),
+        ] {
+            var active = Set<Int>(), selected = false, dismissed = false, frame = 0
+            let result = invokeMenu(pick: true, resolve: { [1, 2, 3] }, same: ==,
+                popups: { active }, submenu: { item in
+                    selected && name == "replaced" && item == 1 ? 9 : item
+                }, press: { active.insert($0); return true },
+                dismiss: { _ in dismissed = true; return true }, readyToAct: { true },
+                choose: { _, _ in selected = true; return true }, wait: {
+                    if selected && frame < frames.count {
+                        active = Set(frames[frame])
+                        frame += 1
+                    }
+                })
+            let valid = name == "ordered" || name == "together"
+            if !selected || dismissed || result != (valid ? true : nil) { unsafeTransitions.append(name) }
+        }
+        precondition(unsafeTransitions.isEmpty, "Unexpected menu transitions: \(unsafeTransitions)")
         func button(_ id: String?, cancel: Int? = nil, close: Int? = nil, owned: Bool = true,
                     commit: Int? = nil) -> Int? {
             dismissal(identifier: id, same: ==, cancel: { cancel }, named: { 2 }, close: { close },
