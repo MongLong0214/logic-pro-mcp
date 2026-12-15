@@ -14,7 +14,7 @@ import sys
 import time
 
 BIN, OUT = sys.argv[1:3]
-EXTEND = "50000"
+EXTEND = "43200"
 PROBES = (21601, 21602, 43200, 43201, 43202, 99999)
 
 

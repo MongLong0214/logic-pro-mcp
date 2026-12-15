@@ -36,14 +36,20 @@ enum MIDIKeyCommandAXSurface {
     ) -> Outcome {
         guard maxNodes > 0 else { return .scanIncomplete }
 
-        var queue = [root]
+        // In the outline layout the side panel repeats the column title. Only
+        // the outline's own sort buttons and row cells can identify a binding.
+        enum Parent {
+            case outside, outline, header, row(Int), cell(row: Int, first: Bool)
+        }
+        var queue: [(AXUIElement, Parent, Int)] = [(root, .outside, 0)]
+        var hasOutline = false
         var cursor = 0
         var visited = Set<Int>()
         var elementsByID: [Int: AXUIElement] = [:]
         var cells: [MIDIKeyCommandSurfaceResolver.Cell] = []
 
         while cursor < queue.count, visited.count < maxNodes {
-            let element = queue[cursor]
+            let (element, parent, index) = queue[cursor]
             cursor += 1
             let id = elementID(element)
             guard visited.insert(id).inserted else { continue }
@@ -53,7 +59,23 @@ enum MIDIKeyCommandAXSurface {
                 return .unreadableSurface
             }
             let cellRole: MIDIKeyCommandSurfaceResolver.Cell.Role
-            if role == "AXSearchField" {
+            var childParent = Parent.outside
+            if role == (kAXOutlineRole as String) {
+                guard !hasOutline else { return .unreadableSurface }
+                hasOutline = true
+                childParent = .outline
+            } else if case .outline = parent {
+                if role == (kAXRowRole as String) { childParent = .row(id) }
+                if role == (kAXGroupRole as String) { childParent = .header }
+            } else if case .row(let row) = parent, role == (kAXCellRole as String) {
+                childParent = .cell(row: row, first: index == 0)
+            }
+
+            if case .header = parent, role == (kAXButtonRole as String) {
+                let subrole = readOptionalString(element, attribute: kAXSubroleAttribute as String, runtime: runtime)
+                guard subrole != .unreadable else { return .unreadableSurface }
+                cellRole = subrole == .value("AXSortButton") ? .outlineHeader : .other
+            } else if role == "AXSearchField" {
                 cellRole = .searchField
             } else if role == (kAXTextFieldRole as String) {
                 let subrole = readOptionalString(
@@ -66,7 +88,11 @@ enum MIDIKeyCommandAXSurface {
                     ? .searchField
                     : .textField
             } else if role == (kAXStaticTextRole as String) {
-                cellRole = .staticText
+                if case .cell(let row, let first) = parent {
+                    cellRole = first ? .outlineCommand(row) : .outlineValue(row)
+                } else {
+                    cellRole = .staticText
+                }
             } else {
                 cellRole = .other
             }
@@ -74,7 +100,7 @@ enum MIDIKeyCommandAXSurface {
             var text: String?
             var frame: CGRect?
             switch cellRole {
-            case .searchField, .textField, .staticText:
+            case .searchField, .textField, .staticText, .outlineCommand, .outlineValue, .outlineHeader:
                 guard let observedText = readText(element, runtime: runtime) else {
                     return .unreadableSurface
                 }
@@ -93,7 +119,9 @@ enum MIDIKeyCommandAXSurface {
 
             switch AXHelpers.childrenResult(element, runtime: runtime) {
             case .success(let children):
-                queue.append(contentsOf: children)
+                for (offset, child) in children.enumerated() {
+                    queue.append((child, childParent, offset))
+                }
             case .failure(let error) where error.isDefinitiveAbsence:
                 break
             case .failure:
@@ -106,7 +134,7 @@ enum MIDIKeyCommandAXSurface {
         let resolution = MIDIKeyCommandSurfaceResolver.resolve(
             entry: entry,
             labels: labels,
-            cells: cells
+            cells: hasOutline ? cells.filter { $0.role.isOutline } : cells
         )
         guard case .resolved(let commandID, let assignmentID, let observation) = resolution else {
             return .refused(resolution)

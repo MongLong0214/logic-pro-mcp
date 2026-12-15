@@ -95,43 +95,11 @@ func surfaces(_ surface: String) -> [AXSurface]? {
     return result
 }
 
-func stepLabel(_ e: AXUIElement) -> String {
-    LogicProbeIdentity.pathDetail(str(e, kAXDescriptionAttribute as String),
-                                  identifier: str(e, kAXIdentifierAttribute as String))
-}
-
-// Never walk the contents of a file browser or read a list of the user's projects.
-let contentRoles: Set<String> = ["AXOutline", "AXTable", "AXBrowser"]
-func readSurface(_ target: AXSurface, depth: Int, observe: (AXUIElement, Row) -> Void) -> [Row]? {
-    let filePanel = SurfaceIdentity.isFilePanel(target.root.identifier)
-    var rows = [target.root]
-    func walk(_ parent: AXUIElement, path: String, remaining: Int) -> Bool {
-        if remaining < 0 || contentRoles.contains(role(parent)) { return true }
-        guard let contents = children(parent) else { return false }
-        for child in contents {
-            let kind = role(child)
-            guard kind != "?", !LogicProbeIdentity.isSurface(kind) else { return false }
-            let title = str(child, kAXTitleAttribute as String)
-            let description = str(child, kAXDescriptionAttribute as String)
-            let help = str(child, kAXHelpAttribute as String)
-            let identifier = str(child, kAXIdentifierAttribute as String)
-            let setting = kind == "AXPopUpButton" && identifier == "_NS:317" && target.root.surface == "project.export"
-            let value = !filePanel || setting ? str(child, kAXValueAttribute as String) : nil
-            let next = "\(path)/\(kind)\(stepLabel(child))"
-            if title != nil || description != nil || help != nil || value != nil || identifier != nil
-                || str(child, kAXSubroleAttribute as String) == "AXSearchField" {
-                let row = Row(surface: target.root.surface, path: next, role: kind,
-                                subrole: str(child, kAXSubroleAttribute as String), title: title,
-                                description: description, help: help, value: value, identifier: identifier,
-                                enabled: attr(child, kAXEnabledAttribute as String) as? Bool)
-                observe(child, row)
-                rows.append(row)
-            }
-            guard walk(child, path: next, remaining: remaining - 1) else { return false }
-        }
-        return true
-    }
-    return walk(target.element, path: target.root.path, remaining: depth) ? rows : nil
+func traversalIdentifier(_ element: AXUIElement) -> TraversalIdentifier? {
+    TraversalIdentifier.read(
+        scalar: { AXUIElementCopyAttributeValue(element, kAXIdentifierAttribute as CFString, &$0) },
+        batch: { AXUIElementCopyMultipleAttributeValues(element, [kAXIdentifierAttribute] as CFArray, [], &$0) }
+    )
 }
 
 func menuBarRoot() -> AXUIElement? { element(ax, kAXMenuBarAttribute as String) }
@@ -324,7 +292,8 @@ let result = navigate(expecting: spec.identity, same: { CFEqual($0, $1) },
     Thread.sleep(forTimeInterval: spec.settle)
     return success
 }, read: { surface in
-    readSurface(surface, depth: spec.depth) { actions.observe($0, row: $1) }
+    readSurface(surface, depth: spec.depth, role: role, children: children,
+                identifier: traversalIdentifier, attr: attr, actions: &actions)
 }, close: { surface, recheck in
     closeSurface(surface, stillMatched: recheck) { button in
         actions.permits(button, same: { CFEqual($0, $1) })

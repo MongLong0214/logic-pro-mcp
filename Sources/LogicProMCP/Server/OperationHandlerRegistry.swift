@@ -41,6 +41,10 @@ struct HandlerDependencies: Sendable {
     /// dispatch and whenever the dispatcher is driven directly (tests) — the
     /// dispatcher then derives its own instant.
     let sagaLifecycleDeadline: ContinuousClock.Instant?
+    /// R14 verified-op serialization gate handed to the Mixer and Plugins dispatchers.
+    /// Production keeps the process-wide `.shared`; tests inject their own instance so
+    /// another suite holding `.shared` cannot refuse their verified ops.
+    let verifiedGate: VerifiedOpGate
 
     init(
         router: ChannelRouter,
@@ -56,7 +60,8 @@ struct HandlerDependencies: Sendable {
         liveTrackArms: (@Sendable () -> [AXLogicProElements.LiveArmRow]?)? = nil,
         projectFileReader: LogicProjectFileReader.Runtime = .production,
         selectedRegionEventRead: (@Sendable () throws -> SelectedRegionEventListReader.PartialRead)? = nil,
-        sagaLifecycleDeadline: ContinuousClock.Instant? = nil
+        sagaLifecycleDeadline: ContinuousClock.Instant? = nil,
+        verifiedGate: VerifiedOpGate = .shared
     ) {
         self.router = router
         self.cache = cache
@@ -72,6 +77,7 @@ struct HandlerDependencies: Sendable {
         self.projectFileReader = projectFileReader
         self.selectedRegionEventRead = selectedRegionEventRead
         self.sagaLifecycleDeadline = sagaLifecycleDeadline
+        self.verifiedGate = verifiedGate
     }
 
     /// The live header reader to hand a dispatcher: the injected seam when a
@@ -103,7 +109,8 @@ struct HandlerDependencies: Sendable {
             liveTrackArms: liveTrackArms,
             projectFileReader: projectFileReader,
             selectedRegionEventRead: selectedRegionEventRead,
-            sagaLifecycleDeadline: deadline
+            sagaLifecycleDeadline: deadline,
+            verifiedGate: verifiedGate
         )
     }
 }
@@ -292,7 +299,8 @@ enum OperationHandlerRegistry {
                     // track-header reader so the target_ref mutation boundary
                     // fails closed on an out-of-band reorder.
                     liveTrackName: { AXLogicProElements.trackName(at: $0) },
-                    liveTrackNames: dependencies.liveTrackNamesReader
+                    liveTrackNames: dependencies.liveTrackNamesReader,
+                    verifiedGate: dependencies.verifiedGate
                 )
             }
         case .logicNavigate:
@@ -337,6 +345,7 @@ enum OperationHandlerRegistry {
         case .logicPlugins:
             return { dependencies, params in
                 await PluginsDispatcher.handle(
+                    verifiedGate: dependencies.verifiedGate,
                     command: command,
                     params: params,
                     router: dependencies.router,

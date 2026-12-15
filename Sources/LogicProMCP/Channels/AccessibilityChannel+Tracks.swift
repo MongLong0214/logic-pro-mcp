@@ -765,8 +765,7 @@ extension AccessibilityChannel {
 
         private static func readViewport(_ rail: AXUIElement, ax: AXHelpers.Runtime,
                                          exposure: AXTrackBinding.Exposure? = nil) -> [Viewport]? {
-            guard case .success(let census) = AXHelpers.censusDescendantResult(of: rail, role: kAXScrollBarRole as String,
-                maxDepth: 32, runtime: ax, requiresCompleteTraversal: true,
+            guard case .success(let census) = AXLogicProElements.viewportScrollBarCensus(of: rail, runtime: ax,
                 observingRole: { exposure?.observeRole(element: $0, role: $1) },
                 observingChildren: { exposure?.observeChildren(element: $0, children: $1) }) else { return nil }
             var values: [Viewport] = []
@@ -1948,20 +1947,28 @@ extension AccessibilityChannel {
                   sameHandles(rows, initial) else { return nil }
             return rows
         }
-        if move(to: 0), let top = railRows(),
-           let topFrames = rowFrames(top), let first = topFrames.first, scroll.viewport.contains(first),
-           move(to: 1), let bottom = railRows(),
-           sameHandles(top, bottom), let bottomFrames = rowFrames(bottom), let last = bottomFrames.last,
-           scroll.viewport.contains(last),
-           let current = trackSortScroll(bottom, window: window, runtime: runtime),
-           CFEqual(current.scrollbar, scroll.scrollbar), current.viewport == scroll.viewport {
+        func endpointCensus() -> TrackSortStep<[String]>? {
+            guard move(to: 0), let top = railRows(),
+                  let topFrames = rowFrames(top), let first = topFrames.first, scroll.viewport.contains(first)
+            else { return nil }
+            // Recycled handles can lose a disclosure or change identity on scroll.
+            // Capture the top proof while it is still observable.
+            let start = trackSortPage(top, visible: top, window: window, document: document, runtime: runtime)
+            guard case .success(let original) = start else { return start }
+            guard move(to: 1), let bottom = railRows(), sameHandles(top, bottom),
+                  let bottomFrames = rowFrames(bottom), let last = bottomFrames.last, scroll.viewport.contains(last),
+                  let current = trackSortScroll(bottom, window: window, runtime: runtime),
+                  CFEqual(current.scrollbar, scroll.scrollbar), current.viewport == scroll.viewport
+            else { return nil }
             let names = trackSortPage(bottom, visible: bottom, window: window, document: document, runtime: runtime)
             if case .failure = names { return names }
             guard case .success(let read) = names, Set(read).count == read.count,
+                  original.elementsEqual(read, by: { $0.utf8.elementsEqual($1.utf8) }),
                   case .success(let renewed) = trackSortRail(in: window, runtime: runtime), sameHandles(renewed, bottom)
             else { return .failure(unavailable) }
             return .success(read)
         }
+        if let complete = endpointCensus() { return complete }
         // Virtualized or recycled rows: walk every page.
         func page(at position: Double) -> TrackSortStep<[String]> {
             guard move(to: position) else { return .failure(unavailable) }
@@ -4257,15 +4264,21 @@ extension AccessibilityChannel {
                 hint: "track.rename requires 'index' (Int) and 'name' (String)"
             ))
         }
-        let truncatedName = String(name.prefix(255))
-        let baseExtras: [String: Any] = ["track": index, "requested": truncatedName]
+        guard name.utf8.count <= TrackDispatcher.maxTrackNameUTF8Bytes else {
+            return .error(HonestContract.encodeStateC(
+                error: .invalidParams,
+                hint: "Track name exceeds \(TrackDispatcher.maxTrackNameUTF8Bytes) UTF-8 bytes",
+                extras: ["write_attempted": false]
+            ))
+        }
+        let baseExtras: [String: Any] = ["track": index, "requested": name]
 
         func observedTrackName() -> String? {
             AXLogicProElements.trackName(at: index, runtime: runtime)
         }
 
         func verifiedResult(via: String) -> ChannelResult? {
-            guard let observed = observedTrackName(), observed.utf8.elementsEqual(truncatedName.utf8) else { return nil }
+            guard let observed = observedTrackName(), observed.utf8.elementsEqual(name.utf8) else { return nil }
             return .success(HonestContract.encodeStateA(
                 extras: baseExtras.merging([
                     "observed": observed,
@@ -4275,7 +4288,7 @@ extension AccessibilityChannel {
             ))
         }
 
-        if let currentName = observedTrackName(), currentName.utf8.elementsEqual(truncatedName.utf8) {
+        if let currentName = observedTrackName(), currentName.utf8.elementsEqual(name.utf8) {
             return .success(HonestContract.encodeStateA(
                 extras: baseExtras.merging([
                     "observed": currentName,
@@ -4329,7 +4342,7 @@ extension AccessibilityChannel {
 
         if let field = AXLogicProElements.findTrackNameField(trackIndex: index, runtime: runtime) {
             AXHelpers.performAction(field, kAXPressAction, runtime: runtime.ax)
-            AXHelpers.setAttribute(field, kAXValueAttribute, truncatedName as CFTypeRef, runtime: runtime.ax)
+            AXHelpers.setAttribute(field, kAXValueAttribute, name as CFTypeRef, runtime: runtime.ax)
             AXHelpers.performAction(field, kAXConfirmAction, runtime: runtime.ax)
             usleep(50_000)
             if let verified = verifiedResult(via: "ax_set_value") {
@@ -4361,7 +4374,7 @@ extension AccessibilityChannel {
 
         usleep(150_000)
         let typing = typeRenameName(
-            truncatedName,
+            name,
             focus: { readLogicKeyboardFocus(runtime: runtime) },
             mouseRuntime: mouseRuntime
         )

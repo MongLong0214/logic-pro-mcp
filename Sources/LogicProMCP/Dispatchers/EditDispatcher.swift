@@ -44,9 +44,9 @@ struct EditDispatcher: OperationTraceDispatching {
             move_to_playhead, rename_region. \
             Params by command: \
             quantize -> { value: String } ("1/4", "1/8", "1/16", etc.); \
-            duplicate -> { scope?: "selection" } (default selection) repeats the selected \
-            regions once with Edit > Repeat > Once. State A \
-            only when the fully visible arrangement grew by exactly the number repeated; \
+            duplicate -> { scope?: "selection" | "all_regions" } defaults to the selection. \
+            all_regions requires all tracks and the timeline in view with hidden tracks shown. \
+            Selects all regions if needed, then repeats once. State A requires one verified copy per source; \
             move_to_playhead -> {} moves the SELECTED region to the playhead and verifies it: \
             State A only when the same region (same name, same track) is selected after the move \
             and its start bar landed on the playhead within one bar; State B when the readback is \
@@ -96,7 +96,7 @@ struct EditDispatcher: OperationTraceDispatching {
             var scope = AccessibilityChannel.DuplicateScope.selection.rawValue
             if let supplied = params["scope"] {
                 guard case .string(let raw) = supplied, AccessibilityChannel.DuplicateScope(rawValue: raw) != nil else {
-                    return toolInvalidParamsResult("duplicate 'scope' must be \"selection\"")
+                    return toolInvalidParamsResult("duplicate 'scope' must be \"selection\" or \"all_regions\"")
                 }
                 scope = raw
             }

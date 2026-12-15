@@ -316,12 +316,13 @@ struct SerializedStdioTransportStallTests {
         // report whenever the test above restored stderr while this one waited (#1003).
         let reported = DispatchSemaphore(value: 0)
 
-        // A reader that sleeps first, so the write blocks mid-frame past the deadline and then
-        // completes. 256KB is comfortably past a pipe buffer.
+        // A reader that drains only after the report, so the write is blocked mid-frame when the
+        // watchdog fires and then completes. 256KB is comfortably past a pipe buffer.
+        let drain = DispatchSemaphore(value: 0)
         let readerReturned = DispatchSemaphore(value: 0)
         let late = Thread {
             defer { readerReturned.signal() }
-            Thread.sleep(forTimeInterval: 3.0)
+            drain.wait()
             var buf = [UInt8](repeating: 0, count: 65536)
             while true {
                 let n = buf.withUnsafeMutableBytes { Darwin.read(readEnd, $0.baseAddress, $0.count) }
@@ -330,18 +331,27 @@ struct SerializedStdioTransportStallTests {
         }
         late.start()
 
+        // The deadline passing is a step this test takes: the transport hands over its armed
+        // watchdog instead of scheduling it on the real clock, and the test fires it while nothing
+        // drains the pipe (#1835: a loaded host delayed the real 0.3 s timer past the 2 s window).
+        let armed = DispatchSemaphore(value: 0)
+        let watchdog = WatchdogSlot()
         let transport = SerializedStdioTransport(
             input: STDIN_FILENO, output: fds[1], writeDeadline: 0.3,
-            reportMidFrameStall: { _, _ in reported.signal() }
+            reportMidFrameStall: { _, _ in reported.signal() },
+            scheduleWatchdog: { _, item in watchdog.set(item); armed.signal() }
         )
         let sent = DispatchSemaphore(value: 0)
         Task.detached {
             try? await transport.send(Data(String(repeating: "z", count: 262_144).utf8))
             sent.signal()
         }
-        // The reader wakes at 3s; a report seen before then happened while the write was blocked.
+        #expect(armed.wait(timeout: .now() + 10.0) == .success, "the watchdog was never armed")
+        watchdog.fire()
+        // The reader drains only after this, so a report seen here happened while the write was blocked.
         #expect(reported.wait(timeout: .now() + 2.0) == .success,
                 "no stall report arrived while the write was still blocked")
+        drain.signal()
         let frameCompleted = sent.wait(timeout: .now() + 10.0) == .success
         #expect(frameCompleted, "the frame never completed")
 
@@ -354,6 +364,13 @@ struct SerializedStdioTransportStallTests {
         close(fds[1])
         guard readerReturned.wait(timeout: .now() + 10.0) == .success else { return }
         close(fds[0])
+    }
+
+    private final class WatchdogSlot: @unchecked Sendable {
+        private let lock = NSLock()
+        private var item: DispatchWorkItem?
+        func set(_ value: DispatchWorkItem) { lock.lock(); item = value; lock.unlock() }
+        func fire() { lock.lock(); let value = item; lock.unlock(); value?.perform() }
     }
 
     /// Criterion 3 of the ticket, which had no test. After a frame is refused, what reached the pipe

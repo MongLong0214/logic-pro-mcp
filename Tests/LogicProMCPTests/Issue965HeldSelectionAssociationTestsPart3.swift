@@ -824,13 +824,13 @@ extension Issue965HeldSelectionAssociationTests {
         try await assertOccupiedSingleSendRenewal(freshEmpty: "observed")
     }
 
-    @Test(arguments: ["multiple_empty", "occupied", "wrong_target", "wrong_project", "expired_pair",
+    @Test(arguments: ["occupied", "wrong_target", "wrong_project", "expired_pair",
                       "unread_mark", "conflicting_route", "late_empty", "late_document", "late_play", "before_peer"])
     func registeredFreshEmptySendRefusesLostOrAmbiguousBefore(fault: String) async throws {
         try await assertOccupiedSingleSendRenewal(freshEmpty: fault)
     }
 
-    @Test(arguments: ["peer_padding", "peer_occupied", "peer_padding_three", "after_source", "after_mode"])
+    @Test(arguments: ["padded_source", "peer_padding", "peer_occupied", "peer_padding_three", "after_source", "after_mode"])
     func registeredFreshEmptySendVerifiesOnlyItsQualifiedAfter(fault: String) async throws {
         try await assertOccupiedSingleSendRenewal(freshEmpty: fault)
     }
@@ -890,7 +890,7 @@ extension Issue965HeldSelectionAssociationTests {
             poller: StatePoller(axChannel: f.channel(), cache: cache,
                 runtime: .init(hasVisibleWindow: { true }, projectFileReader: .unavailable, keyboardFocus: { .notTextEditing })),
             dialogPresent: { false }, supportBundleExporter: nil, sagaJournal: journal,
-            mutationGate: gate, liveTrackNames: { [:] })
+            mutationGate: gate, liveTrackNames: { [:] }, verifiedGate: VerifiedOpGate())
         var stepParams = params
         stepParams.removeValue(forKey: "target_ref")
         if creationSaga == "wrong_project" { stepParams["project_ref"] = .string("prj_foreign") }

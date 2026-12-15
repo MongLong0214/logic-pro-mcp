@@ -57,7 +57,7 @@ private func makePublicPathRig(response: LCDBankSurface.Response) async -> Publi
 
 /// The call a client makes: tool `logic_mixer`, command `bank`, MCP-typed params.
 private func publicBank(_ rig: PublicPathRig, params: [String: Value]) async -> CallTool.Result {
-    await MixerDispatcher.handle(command: "bank", params: params, router: rig.router, cache: rig.cache)
+    await MixerDispatcher.handle(command: "bank", params: params, router: rig.router, cache: rig.cache, verifiedGate: VerifiedOpGate())
 }
 
 private func envelope(_ result: CallTool.Result) throws -> [String: Any] {

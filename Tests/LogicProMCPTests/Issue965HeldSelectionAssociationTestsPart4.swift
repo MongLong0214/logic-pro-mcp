@@ -357,7 +357,8 @@ extension Issue965HeldSelectionAssociationTests {
             let originalChildren = b.makeAXRuntime().children(f.strips[1])
             b.setChildren(f.strips[1], originalChildren + (freshEmpty == nil ? originalSend : [originalSend[0]]))
             if freshEmpty != nil { b.setActionNames(originalSend[0], [kAXPressAction as String]) }
-            if freshEmpty == "multiple_empty" { b.setChildren(f.strips[1], originalChildren + [originalSend[0], extraSend[0]]) }
+            // #1618: a padded all-empty source; Logic fills the last empty row.
+            if freshEmpty == "padded_source" { b.setChildren(f.strips[1], originalChildren + [extraSend[0], originalSend[0]]) }
             if freshEmpty == "occupied" { b.setChildren(f.strips[1], originalChildren + originalSend) }
             let peerChildren = b.makeAXRuntime().children(f.strips[0])
             if modePeerBoundary != nil || freshEmpty?.hasPrefix("peer_") == true || ["calibrate_late_target", "late_target"].contains(freshEmpty ?? "") {
@@ -1444,7 +1445,7 @@ extension Issue965HeldSelectionAssociationTests {
                         poller: StatePoller(axChannel: f.channel(), cache: cache,
                             runtime: .init(hasVisibleWindow: { false }, keyboardFocus: { .notTextEditing })),
                         dialogPresent: { false }, supportBundleExporter: nil, sagaJournal: journal,
-                        mutationGate: gate, liveTrackNames: { [:] })
+                        mutationGate: gate, liveTrackNames: { [:] }, verifiedGate: VerifiedOpGate())
                     let planHandler = try #require(OperationHandlerRegistry.handler(tool: "logic_project", command: "plan_session_repair"))
                     var sendIntent: [String: Value] = ["target": .string("source"),
                         canonicalSend == "physical_slot" ? "physical_slot" : "observed_ordinal": .int(1)]
@@ -2351,7 +2352,7 @@ extension Issue965HeldSelectionAssociationTests {
             let dependencies = HandlerDependencies(router: router, cache: cache, targetRegistry: registry,
                 poller: StatePoller(axChannel: f.channel(), cache: cache,
                     runtime: .init(hasVisibleWindow: { true }, projectFileReader: .unavailable, keyboardFocus: { .notTextEditing })),
-                dialogPresent: { false }, supportBundleExporter: nil, mutationGate: gate, liveTrackNames: { [:] })
+                dialogPresent: { false }, supportBundleExporter: nil, mutationGate: gate, liveTrackNames: { [:] }, verifiedGate: VerifiedOpGate())
             if levelMode != nil {
                 func runLevelModePhase() async throws {
                     let set = try #require(OperationHandlerRegistry.handler(tool: "logic_mixer", command: "set_send_level_verified"))
@@ -2532,7 +2533,7 @@ extension Issue965HeldSelectionAssociationTests {
                             poller: StatePoller(axChannel: f.channel(), cache: cache,
                                 runtime: .init(hasVisibleWindow: { true }, projectFileReader: .unavailable, keyboardFocus: { .notTextEditing })),
                             dialogPresent: { false }, supportBundleExporter: nil, sagaJournal: journal,
-                            mutationGate: gate, liveTrackNames: { [:] })
+                            mutationGate: gate, liveTrackNames: { [:] }, verifiedGate: VerifiedOpGate())
                         var stepParams = params
                         stepParams.removeValue(forKey: "target_ref")
                         stepParams["level_db"] = .string("-6")
@@ -2971,7 +2972,7 @@ extension Issue965HeldSelectionAssociationTests {
                             poller: StatePoller(axChannel: f.channel(), cache: cache,
                                 runtime: .init(hasVisibleWindow: { true }, projectFileReader: .unavailable, keyboardFocus: { .notTextEditing })),
                             dialogPresent: { false }, supportBundleExporter: nil, sagaJournal: journal,
-                            mutationGate: gate, liveTrackNames: { [:] })
+                            mutationGate: gate, liveTrackNames: { [:] }, verifiedGate: VerifiedOpGate())
                         var stepParams = params
                         stepParams.removeValue(forKey: "target_ref")
                         if case .issued(let project)? = capture.projectIssuance { stepParams["project_ref"] = .string(project.rawValue) }
@@ -3144,7 +3145,7 @@ extension Issue965HeldSelectionAssociationTests {
                     }
                     let params = prepared
                     let slots = try #require(AXLogicProElements.sendSlotObservations(in: f.strips[1], runtime: f.logic().ax))
-                    if freshEmpty != "multiple_empty" && freshEmpty != "occupied" { #expect(slots.count == 1 && slots[0].state == .observedEmpty) }
+                    if freshEmpty != "padded_source" && freshEmpty != "occupied" { #expect(slots.count == 1 && slots[0].state == .observedEmpty) }
                     #expect(f.routingRemovedSend == nil && f.routingDestinationPresses == 0)
                     if let creationSaga {
                         try await assertFreshCreationSaga(creationSaga, fixture: f, cache: cache, registry: registry,
@@ -3154,7 +3155,7 @@ extension Issue965HeldSelectionAssociationTests {
                     let result = await LogicProServer.runWithDeadline(tool: "logic_mixer", command: "set_send_output_verified",
                         commandParams: params, mutationGate: gate) { await handler(dependencies, params) }
                     let body = try #require(sharedJSONObject(sharedToolText(result)))
-                    if !["observed", "peer_padding", "peer_occupied", "peer_padding_three", "after_source", "after_mode",
+                    if !["observed", "padded_source", "peer_padding", "peer_occupied", "peer_padding_three", "after_source", "after_mode",
                          "calibrate_late_target", "late_target", "boolean_after"].contains(freshEmpty ?? "") {
                         #expect(body["state"] as? String == "C", "Actual refused fresh-empty source: \(sharedToolText(result))")
                         #expect(f.routingDestinationPresses == 0)
@@ -3243,7 +3244,7 @@ extension Issue965HeldSelectionAssociationTests {
                         poller: StatePoller(axChannel: f.channel(), cache: cache,
                             runtime: .init(hasVisibleWindow: { true }, projectFileReader: .unavailable, keyboardFocus: { .notTextEditing })),
                         dialogPresent: { false }, supportBundleExporter: nil, sagaJournal: journal,
-                        mutationGate: gate, liveTrackNames: { [:] })
+                        mutationGate: gate, liveTrackNames: { [:] }, verifiedGate: VerifiedOpGate())
                     var stepParams = params; stepParams.removeValue(forKey: "target_ref")
                     if sagaMode != "refs_disabled", case .issued(let project)? = capture.projectIssuance {
                         stepParams["project_ref"] = .string(project.rawValue)

@@ -1,0 +1,148 @@
+# Rebuild an instrumental score
+
+This experimental command estimates a tempo map and playable parts from local
+audio. It writes MIDI, Sampler instruments and local audit data. The Logic
+driver is under qualification. A zero exit status can include projects that
+still need review. Keep the results private while reviewing the music.
+
+## Install
+
+Use Python 3.9–3.11 from the repository root. Install the pinned audio
+dependencies in a virtual environment.
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python3 -m pip install -r Scripts/score_rebuild/requirements.txt
+export LPM_MODEL_DIR="$PWD/models"
+```
+
+Place these four files in the model directory. The command checks the model
+digests in `meter.py` and `model.py` before inference. No audio leaves the
+machine and no service credits are required.
+
+| Local file | Source |
+|---|---|
+| `logmel.onnx`, `beat_this_small0.onnx` | [Beat This! ONNX conversion](https://huggingface.co/nilsbc/beat-this-onnx/tree/0d66b58ee1b3b42ec5e82334949626295f3ed82b) |
+| `basic_pitch.onnx` | [Basic Pitch](https://github.com/spotify/basic-pitch) 0.4.0 ICASSP model, copy the bundled `nmp.onnx` under this name |
+| `oaf_drums.onnx` | [Onsets and Frames drum model](https://huggingface.co/thebluescreen/oaf-drums-onnx) |
+
+## Prepare a score
+
+Give the command the mix WAV and a flat directory of aligned stem WAVs with
+matching durations. Use descriptive names such as `Bass.wav`, `Guitar.wav`
+and `Drums.wav`. Keep vocal tracks separate and label them clearly. A
+mislabelled vocal can be scored as an instrument. Optional performances such
+as `Guitar-1.mid` and `Guitar-2.mid` are compared to the corresponding audio.
+The output should be a new directory outside all input folders.
+
+```sh
+python3 -B -m Scripts.score_rebuild Mix.wav Stems --output Work --prepare-only
+```
+
+The offline pass produces `Arrangement.mid`, an edit study, zone mappings,
+instruments and a forecast. Inspect the region names and note ranges in a
+MIDI editor. Predictions do not measure Sampler playback.
+
+## Run the Logic worker
+
+The native pass needs an isolated macOS desktop, Korean Logic Pro running
+without documents, Accessibility access for the runner and a shared Logic
+coordinator. Use the same lock paths as every other Logic task on the host.
+Select the ABC keyboard input source before starting. The worker checks
+the live input source before every panel shortcut and never changes it.
+Grant the runner Automation access to System Events once in System Settings
+under Privacy & Security → Automation. A first launch can prompt for this
+grant. An eight-second preflight checks the Logic process without sending
+keys. A denial or timeout aborts the attempt before editing preferences.
+After granting access, repeat the same command.
+
+The worker records the previous opening policy, Sampler collection option
+and bounce settings under `Preferences` in the private output directory
+before making changes. After an interruption, use the same output root
+for the next native attempt. Each setting is recovered when its panel
+is reached and the journal is removed after verified restoration. A
+different value set by another user blocks automatic recovery. Do not
+delete the journal or change preferences during a run.
+The worker verifies the coordinator's PID, label and priority in
+`$LOGIC_LOCK.owner` and acquires the live verifier's separate lease.
+The coordinator must accept `score-rebuild normal -- command args...`, keep
+its process alive as the parent and release the reservation on exit.
+
+```sh
+export LPM_LOGIC_RUN="$HOME/bin/logic-run.sh"
+export LOGIC_LOCK="$HOME/locks/logic.lock"
+export LPM_LIVE_LOCK="$HOME/locks/lpm-live.lock"
+python3 -B -m Scripts.score_rebuild --batch batch.json --output Work
+```
+
+The rebuild command keeps its input decoder and package verifier. The
+decoder reads source WAVs with varying rates and encodings. The package
+verifier checks embedded Sampler assets and project identity. The
+score_bounces reader is for the fixed PCM24 capture matrix, including
+note removal and isolation passes. It remains authoritative for that
+matrix. A package audit cannot substitute for a matrix check.
+
+The manifest is a JSON array. Relative paths are resolved against its parent.
+
+```json
+[
+  {"mix":"A/Mix.wav","stems":"A/Stems"},
+  {"mix":"B/Mix.wav","stems":"B/Stems"}
+]
+```
+
+Reissue the same command to resume. The release and input digests select a
+workspace. Changed inputs or code start a new workspace. Each host attempt
+gets a fresh directory. Interrupted sessions remain available for inspection.
+The worker rechecks completed packages, track order and stack membership
+before reusing them. The release digest includes the live lock and
+Accessibility helpers. Keep the same checkout throughout a batch.
+
+## Review the arrangement
+
+Open the project listed in the arrangement receipt. Each instrument uses
+playable key zones and velocity layers. The loudness fit stays inside each
+note's original layer and preserves pitch, onset and duration. Drum samples
+are selected by attack and decay within a layer. Compare exposed hits and
+long sustains against the stem when assessing the sound.
+
+For section markers the importer uses a temporary MIDI file with one
+controller-only region per section. It checks the selected regions before
+deletion and requires all instrument regions to remain. Use the files in
+`MIDI` for editing. The host worker checks the saved stack layout again
+after reopening by collapsing and expanding each stack. Compare the
+`routing` entries in the audit with the visible track headers and mixer
+destinations. A header check alone cannot prove the signal path.
+
+## Interpret results
+
+Each invocation records settings and per-song receipts in `Attempts`.
+Elapsed time starts when each row is dispatched and includes waits inside
+the command. It excludes time waiting for an outer scheduler to start the
+command. Memory is the maximum reported process
+high-water mark for the song worker or a child. It excludes the pre-existing
+Logic process and does not sum overlapping workers. A rejected song has a
+reason and later rows are still attempted.
+
+- `pending_host` records offline preparation.
+- `failed` records an execution error.
+- `failed_checks` records an audit failure.
+- `needs_review` indicates that the automated checks found no failure.
+  Inspect voicings, note lengths, routing, arrangement markers and sample
+  portability before accepting the project.
+
+Look under the receipt's location for `audit.json`, per-track files in
+`MIDI` and projects in `Host/arrangement`. Compare the saved and reopened
+exports, then inspect isolated track bounces. A peak above −60 dBFS within
+a note can come from another simultaneous voice. The separate editing study
+tests pitch, timing, velocity and chord response. Pitch/onset F1 uses an
+exact MIDI key and a 50 ms tolerance. Independent estimates can disagree,
+especially where a percussion instrument lies outside the drum model's
+vocabulary.
+
+## Synthetic tests
+
+```sh
+python3 -B -m unittest discover -s Scripts -t . -p 'test_score_rebuild*.py'
+```

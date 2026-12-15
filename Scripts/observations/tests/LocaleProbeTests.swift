@@ -1,4 +1,4 @@
-// macOS-only. The child is a copy of this fixture. Neither process opens Logic or uses AX.
+// macOS-only. The child is a copy of this fixture. Neither process opens Logic or sends AX requests.
 import ApplicationServices
 import Darwin
 import Foundation
@@ -14,14 +14,65 @@ struct LocaleProbeTests {
         }
         actionTests()
         menuInventoryTests()
+        childReadTests()
         embeddedMenuContentTests()
         try surfaceTests()
+        traversalIdentifiers()
+        try italianBounce()
         try lookalikes()
         print("Checked surface identity, close ownership and baseline restoration.")
         try replacedExecutable()
         print("The loaded executable survived a path replacement and the probe rejected it.")
     }
 
+
+    static func childReadTests() {
+        func wrapped(_ status: AXError) -> AXValue {
+            var error = status
+            return AXValueCreate(.axError, &error)!
+        }
+        func recover(_ batch: [AnyObject]?, status: AXError = .success, inventory: Bool = false) -> [AXUIElement]? {
+            LogicProbeIdentity.children(inventory: inventory, retry: { values in
+                values = batch.map { $0 as CFArray }
+                return status
+            }) { _ in .failure }
+        }
+
+        let absent = wrapped(.noValue)
+        precondition(recover([absent])?.isEmpty == true)
+        precondition(recover([absent], inventory: true) == nil)
+        let child = AXUIElementCreateApplication(getpid())
+        let other = AXUIElementCreateSystemWide()
+        let list = [child, other] as NSArray
+        guard let rows = recover([list], inventory: true), rows.count == 2 else {
+            preconditionFailure("the batch supplied two children")
+        }
+        precondition(CFEqual(rows[0], child) && CFEqual(rows[1], other))
+        precondition(recover([NSArray()])?.isEmpty == true)
+        precondition(recover([NSArray()], inventory: true) == nil)
+
+        for error in [AXError.failure, .cannotComplete, .attributeUnsupported, .invalidUIElement, .success] {
+            precondition(recover([wrapped(error)]) == nil)
+        }
+        precondition(recover([absent], status: .failure) == nil)
+        precondition(recover([list], status: .cannotComplete) == nil)
+        precondition(recover(nil) == nil && recover([]) == nil && recover([absent, list]) == nil)
+        precondition(recover([NSNull()]) == nil && recover([[child, "wrong"] as NSArray]) == nil)
+        var point = CGPoint.zero
+        precondition(recover([AXValueCreate(.cgPoint, &point)!]) == nil)
+        precondition(recover([absent], status: .noValue) == nil)
+        precondition(LogicProbeIdentity.children(inventory: false, retry: { _ in
+            preconditionFailure("a failed read with a payload is inconsistent")
+        }) { raw in
+            raw = list
+            return .failure
+        } == nil)
+        for status in [AXError.cannotComplete, .invalidUIElement] {
+            precondition(LogicProbeIdentity.children(inventory: false, retry: { _ in
+                preconditionFailure("only a failed single read can use the batch")
+            }) { _ in status } == nil)
+        }
+    }
 
     static func menuInventoryTests() {
         // One role-less entry between two real commands. A blank entry must
@@ -298,6 +349,158 @@ struct LocaleProbeTests {
         run([main, save], last: [main, save, sheet])
         run([main, save], after: [root(8, "AXStandardWindow", "fixture")], closed: [2])
         run([save, main], closed: [2], accepted: true)
+    }
+
+    static func traversalIdentifiers() {
+        func wrapped(_ status: AXError) -> AXValue {
+            var error = status
+            return AXValueCreate(.axError, &error)!
+        }
+        func retry(_ items: [AnyObject]?, _ status: AXError = .success) -> TraversalIdentifier? {
+            TraversalIdentifier.read(scalar: { _ in .failure }, batch: {
+                $0 = items.map { $0 as CFArray }
+                return status
+            })
+        }
+        let failure = wrapped(.failure)
+        precondition(retry([failure]) == .traverseOnly)
+        precondition(retry([failure], .failure) == nil)
+        precondition(retry(nil) == nil && retry([]) == nil && retry([failure, failure]) == nil)
+        precondition(retry(["_NS:731" as NSString]) == nil && retry([NSNull()]) == nil)
+        var point = CGPoint.zero
+        precondition(retry([AXValueCreate(.cgPoint, &point)!]) == nil)
+        for status in [AXError.noValue, .attributeUnsupported, .invalidUIElement, .cannotComplete, .success] {
+            precondition(retry([wrapped(status)]) == nil)
+        }
+        func direct(_ status: AXError, _ payload: CFTypeRef? = nil) -> TraversalIdentifier? {
+            TraversalIdentifier.read(scalar: { $0 = payload; return status },
+                                     batch: { _ in preconditionFailure("unexpected retry") })
+        }
+        precondition(direct(.noValue) == .readable(nil) && direct(.attributeUnsupported) == .readable(nil))
+        precondition(direct(.success, "_NS:731" as NSString) == .readable("_NS:731"))
+        precondition(direct(.failure, failure) == nil && direct(.cannotComplete) == nil)
+        precondition(direct(.success, failure) == nil && direct(.success) == nil)
+    }
+
+    static func italianBounce() throws {
+        let json = """
+        {"role":"AXWindow","subrole":"AXDialog","identifier":"_NS:1217",
+         "control":{"role":"AXCheckBox","identifier":"_NS:731","title":"Aggiungi al progetto"},
+         "witnesses":[{"role":"AXTable","identifier":"_NS:472"},{"role":"AXPopUpButton","identifier":"_NS:894"}],
+         "cancel":{"role":"AXButton","identifier":"_NS:315"}}
+        """
+        let identity = try JSONDecoder().decode(SurfaceIdentity.self, from: Data(json.utf8))
+        func window(_ handle: Int, _ subrole: String, _ id: String?) -> Surface<Int> {
+            Surface(element: handle, root: Row(surface: "project.export", path: "AXWindow", role: "AXWindow",
+                subrole: subrole, title: nil, description: nil, help: nil, value: nil, identifier: id, enabled: nil))
+        }
+        let project = window(-1, "AXStandardWindow", nil)
+        let dialog = window(0, "AXDialog", "_NS:1217")
+        // Preorder up to the failing read. The sixth direct child (20) failed after
+        // all four controls. Also inject the failure on their enclosing group (5).
+        let roles = ["AXWindow", "AXScrollArea", "AXTable", "AXButton", "AXButton", "AXGroup",
+                     "AXCheckBox", "AXStaticText", "AXStaticText", "AXPopUpButton", "AXCheckBox",
+                     "AXCheckBox", "AXStaticText", "AXPopUpButton", "AXStaticText", "AXPopUpButton",
+                     "AXStaticText", "AXPopUpButton", "AXPopUpButton", "AXStaticText", "AXGroup"]
+        let children = [0: [1, 3, 4, 5, 19, 20], 1: [2], 5: Array(6...18)]
+        let ids = [2: "_NS:472", 3: "_NS:315", 9: "_NS:894", 10: "_NS:731"]
+        let titles = [3: "Annulla", 5: "Parent", 10: "Aggiungi al progetto", 20: "Sibling"]
+
+        enum ReadFailure: Equatable { case role(Int), children(Int) }
+        func run(_ expected: SurfaceIdentity, unreadable: Int, from first: Int = 1,
+                 failure: ReadFailure? = nil, accepted: Bool) {
+            var evidence = DismissalEvidence<Int>(expected)
+            var visible = false, reads = 0
+            var pressed = [Int]()
+            var failedRead: ReadFailure?
+            func role(_ node: Int) -> String {
+                if failure == .role(node) {
+                    failedRead = .role(node)
+                    return "?"
+                }
+                return roles[node]
+            }
+            func subtree(_ node: Int) -> [Int]? {
+                precondition(failedRead == nil, "traversed past a failed read")
+                precondition(node != 2, "never descend into a table")
+                if failure == .children(node) {
+                    failedRead = .children(node)
+                    return nil
+                }
+                return children[node] ?? []
+            }
+            func identifier(_ node: Int) -> TraversalIdentifier? {
+                precondition(failedRead == nil, "looked for an identifier after a failed read")
+                guard node == unreadable && reads >= first else { return .readable(ids[node]) }
+                return TraversalIdentifier.read(scalar: { _ in .failure }, batch: { values in
+                    var code = AXError.failure
+                    values = [AXValueCreate(.axError, &code)!] as CFArray
+                    return .success
+                })
+            }
+            func attr(_ node: Int, _ key: String) -> CFTypeRef? {
+                if key == "AXTitle" { return titles[node] as NSString? }
+                if key == "AXEnabled" { return kCFBooleanTrue }
+                precondition(key != "AXIdentifier", "do not read an identifier again to form the path")
+                return nil
+            }
+            func read(_ surface: Surface<Int>) -> [Row]? {
+                reads += 1
+                let rows = readSurface(surface, depth: 6, role: role, children: subtree,
+                                       identifier: identifier, attr: attr, actions: &evidence)
+                if let failure {
+                    precondition(failedRead == failure, "missed the injected failure")
+                    precondition(rows == nil, "the walker returned a partial census after a failed \(failure) read")
+                }
+                return rows
+            }
+            func resolve() -> (Int, String)? {
+                dismissal(identifier: dialog.root.identifier, same: ==, cancel: { 3 }, named: { nil },
+                          close: { nil }, matchesDefault: { $0 == 4 }, owned: { $0 == 3 },
+                          permitted: { evidence.permits($0, same: ==) })
+            }
+            func close(_ target: Surface<Int>, _ recheck: () -> Bool) -> String? {
+                precondition(target.element == dialog.element)
+                return pressDismissal(resolve: resolve, stillMatched: recheck, same: ==, press: { button in
+                    pressed.append(button)
+                    visible = false
+                    return true
+                })
+            }
+            let result = navigate(expecting: expected, same: ==, surfaces: { visible ? [dialog, project] : [project] },
+                                  open: { visible = true; return true }, read: read, close: close, wait: { _ in })
+            precondition(reads >= first && result.opened == accepted && result.restored == accepted)
+            precondition(pressed == (accepted ? [3] : []) && visible != accepted)
+            if accepted {
+                precondition(result.closed_by == ["AXCancelButton"])
+                precondition(result.census.contains { $0.title == "Annulla" && $0.identifier == "_NS:315" })
+                precondition(result.census.contains { $0.identifier == "_NS:731" && $0.path.contains("/AXGroup/AXCheckBox") })
+                precondition(!result.census.contains { $0.title == titles[unreadable] })
+            } else {
+                precondition(result.census.isEmpty && result.closed_by.isEmpty)
+            }
+        }
+        run(identity, unreadable: 20, accepted: true)
+        run(identity, unreadable: 5, accepted: true)
+        run(identity, unreadable: 5, failure: .children(5), accepted: false)
+        // Fail on a sibling after all the witnesses. Dropping that subtree would
+        // still satisfy the dialog identity, so the walker itself must refuse.
+        run(identity, unreadable: 20, failure: .role(20), accepted: false)
+        run(identity, unreadable: 20, failure: .children(20), accepted: false)
+        run(identity, unreadable: 5, failure: .children(20), accepted: false)
+        for target in [2, 3, 9, 10] { run(identity, unreadable: target, accepted: false) }
+        run(identity, unreadable: 10, from: 3, accepted: false)
+
+        // No required ID or named cancel in this plan. The title still cannot
+        // rescue an unreadable witness, nor can AXCancelButton rescue that handle.
+        let byTitle = """
+        {"role":"AXWindow","subrole":"AXDialog","identifier":"_NS:1217",
+         "control":{"role":"AXCheckBox","title":"Aggiungi al progetto"}}
+        """
+        let unnamed = try JSONDecoder().decode(SurfaceIdentity.self, from: Data(byTitle.utf8))
+        run(unnamed, unreadable: 5, accepted: true)
+        run(unnamed, unreadable: 10, accepted: false)
+        run(unnamed, unreadable: 3, accepted: false)
     }
 
     static func lookalikes() throws {

@@ -926,7 +926,7 @@ struct Issue967OwnedAuxLifecycleTests {
             for menu in [optionMenu, editMenu] { b.setAttribute(menu, kAXParentAttribute, b.element(967_151)) }
         }
 
-        func context(nativeControls: Bool = false,
+        func context(nativeControls: Bool = false, destination: OwnedAuxLifecycle.Destination? = nil,
                      waitForNextSample: @escaping @Sendable () async throws -> Void = {}) throws -> OwnedAuxLifecycle.Context {
             let bindings = original.map { AXMixerStripBinding.Binding(window: window, mixer: mixer, strip: $0,
                 document: "file:///tmp/967-owned.logicx") }
@@ -951,7 +951,7 @@ struct Issue967OwnedAuxLifecycleTests {
             }
             let prepared = OwnedAuxLifecycle.prepare(population: population, options: options, edit: edit,
                 acceptedDefaults: Self.defaults, runtime: runtime, mouse: mouse,
-                initialControls: nativeControls ? nil : provider, settleSamples: 3, waitForNextSample: waitForNextSample)
+                initialControls: nativeControls ? nil : provider, destination: destination, settleSamples: 3, waitForNextSample: waitForNextSample)
             return try #require(prepared)
         }
     }
@@ -1942,6 +1942,224 @@ struct Issue967OwnedAuxLifecycleTests {
             f.selected = [f.created]
             #expect(await context.remove(proof).status == .residual)
             #expect(f.deletePresses == 0)
+        }
+    }
+
+    private typealias Namespace = AuxNamespaceEvidence
+
+    private func namespace(_ receivers: [String], generation: UInt64 = 1) -> Namespace.Snapshot {
+        let binding = Namespace.Binding(projectReference: TargetReference(rawValue: "prj_fixture"),
+            projectEpoch: 2, snapshotID: "snapshot", namespaceGeneration: generation)
+        return .init(binding: binding, namespaceAvailabilityComplete: true, consumerCoverageComplete: true,
+            availableBusNumbers: receivers.isEmpty ? [3, 4] : [4], consumers: receivers.map { id in
+                .init(id: id, targetReference: TargetReference(rawValue: "mix_\(id)"),
+                      busNumber: 3, kind: .auxReceiver, displayName: "Same",
+                      hidden: true, mixerOnly: true, sharedStrip: false)
+            })
+    }
+
+    @Test(arguments: ["exact", "other_reference", "changed_generation", "wrong_document", "missing"])
+    func reuseRequiresTheExactApprovedReceiverWithoutCreatingOrDeleting(fault: String) async throws {
+        let preview = namespace(["a", "b"])
+        guard case .reuse(let reuse) = Namespace.decision(for: 3, expected: preview.binding, snapshot: preview)
+        else { Issue.record("Expected two receivers"); return }
+        let live = namespace(["b", "a"], generation: fault == "changed_generation" ? 2 : 1)
+        let receiver = TargetReference(rawValue: fault == "other_reference" ? "mix_other" : "mix_b")
+        let f = Fixture()
+        try await owned(f) {
+            let document = try #require(try AXLogicProElements.projectPickerDocumentRead(f.window, runtime: f.runtime).get())
+            let request = OwnedAuxLifecycle.Destination(intent: .reuse(reuse, receiver: receiver)) {
+                fault == "missing" ? nil : (fault == "wrong_document" ? "other" : document, live)
+            }
+            let context = try f.context(destination: request)
+            let result = await context.resolveDestination()
+            switch result {
+            case .reused(let actual):
+                #expect(fault == "exact")
+                #expect(actual.targetReference == receiver)
+            case .refused: #expect(fault != "exact")
+            case .creation, .creationRefused, .reconciliation: Issue.record("Reuse must never create")
+            }
+            #expect(await context.create().status == .rejectedBeforeWrite)
+            #expect(f.optionPresses == 0 && f.createPresses == 0 && f.deletePresses == 0)
+        }
+    }
+
+    @Test(arguments: ["exact", "occupied", "late_occupation", "stale", "missing"])
+    func approvedAllocationRechecksTheRequestedBusBeforeClick(fault: String) async throws {
+        let preview = namespace([])
+        guard case .allocate(let allocation) = Namespace.decision(for: 3, expected: preview.binding, snapshot: preview)
+        else { Issue.record("Expected allocation"); return }
+        let occupied = namespace(["foreign"])
+        let stale = namespace([], generation: 2)
+        let f = Fixture()
+        try await owned(f) {
+            let document = try #require(try AXLogicProElements.projectPickerDocumentRead(f.window, runtime: f.runtime).get())
+            let request = OwnedAuxLifecycle.Destination(intent: .create(allocation)) {
+                if fault == "missing" { return nil }
+                if fault == "occupied" || (fault == "late_occupation" && f.optionOpen) { return (document, occupied) }
+                return (document, fault == "stale" ? stale : preview)
+            }
+            let context = try f.context(nativeControls: true, destination: request)
+            let resolution = await context.resolveDestination()
+            if fault == "exact" {
+                guard case .creation(let selected, let result) = resolution
+                else { Issue.record("Missing allocation receipt"); return }
+                #expect(selected == allocation)
+                let inverse = try #require(result.inverse)
+                #expect(result.status == .created)
+                let wrong = await context.initializeInputBus(for: inverse, destination: 4)
+                #expect(wrong.diagnostic == "initialization_destination_conflict")
+                guard case .creation(let replayed, _) = await context.resolveDestination()
+                else { Issue.record("Unchanged allocation should replay"); return }
+                #expect(replayed == allocation)
+                #expect(f.createPresses == 1)
+            } else {
+                guard case .creationRefused(let result) = resolution
+                else { Issue.record("A refusal cannot publish an allocation"); return }
+                #expect(result.status == .rejectedBeforeWrite)
+                #expect(result.inverse == nil)
+                #expect(f.optionPresses == (fault == "late_occupation" ? 1 : 0))
+                #expect(f.mouseEvents.isEmpty && f.createPresses == 0)
+            }
+            #expect(f.deletePresses == 0)
+        }
+    }
+
+    @Test func occupiedBusCannotReplayTheHeldAllocation() async throws {
+        let preview = namespace([])
+        guard case .allocate(let allocation) = Namespace.decision(for: 3, expected: preview.binding, snapshot: preview)
+        else { Issue.record("Expected allocation"); return }
+        let occupied = namespace(["foreign"])
+        let f = Fixture()
+        try await owned(f) {
+            let document = try #require(try AXLogicProElements.projectPickerDocumentRead(f.window, runtime: f.runtime).get())
+            let request = OwnedAuxLifecycle.Destination(intent: .create(allocation)) {
+                (document, f.createPresses == 0 ? preview : occupied)
+            }
+            let context = try f.context(nativeControls: true, destination: request)
+            guard case .creation(_, let first) = await context.resolveDestination()
+            else { Issue.record("Expected initial creation"); return }
+            #expect(first.inverse != nil)
+            let actions = f.mouseEvents
+            guard case .reconciliation(let replay) = await context.resolveDestination()
+            else { Issue.record("A changed allocation must not replay as created"); return }
+            #expect(replay.status == .residual)
+            #expect(replay.diagnostic == "created_allocation_changed")
+            #expect(replay.inverse == nil)
+            #expect(f.mouseEvents == actions && f.createPresses == 1 && f.deletePresses == 0)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func occupiedBusStopsTrackAppend(duringMenu: Bool) async throws {
+        let preview = namespace([])
+        guard case .allocate(let allocation) = Namespace.decision(for: 3, expected: preview.binding, snapshot: preview)
+        else { Issue.record("Expected allocation"); return }
+        let occupied = namespace(["foreign"])
+        let f = Fixture()
+        f.modelTrackAppend()
+        try await owned(f) {
+            let document = try #require(try AXLogicProElements.projectPickerDocumentRead(f.window, runtime: f.runtime).get())
+            let request = OwnedAuxLifecycle.Destination(intent: .create(allocation)) {
+                (document, (duringMenu ? f.trackAppendHitReads > 0 : f.createPresses > 0) ? occupied : preview)
+            }
+            let context = try f.context(destination: request)
+            let proof = try #require(await context.create().inverse)
+            #expect(await context.appendArrangeTrack(for: proof).status == .rejectedBeforeWrite)
+            #expect(f.optionPresses == (duringMenu ? 2 : 1))
+            #expect(!f.optionOpen)
+            #expect(f.trackAppendPresses == 0 && !f.trackAppended)
+            #expect(f.createPresses == 1 && f.deletePresses == 0)
+        }
+    }
+
+    @Test func newlyOccupiedBusStopsInitializationBeforeFocusOrInputChanges() async throws {
+        let preview = namespace([])
+        guard case .allocate(let allocation) = Namespace.decision(for: 3, expected: preview.binding, snapshot: preview)
+        else { Issue.record("Expected allocation"); return }
+        let occupied = namespace(["foreign"])
+        let f = Fixture()
+        f.modelTrackAppend()
+        try await owned(f) {
+            let document = try #require(try AXLogicProElements.projectPickerDocumentRead(f.window, runtime: f.runtime).get())
+            let request = OwnedAuxLifecycle.Destination(intent: .create(allocation)) {
+                (document, f.trackAppended ? occupied : preview)
+            }
+            let context = try f.context(destination: request)
+            let proof = try #require(await context.create().inverse)
+            #expect(await context.appendArrangeTrack(for: proof).status == .appended)
+            let actions = f.mouseEvents
+            let result = await context.initializeInputBus(for: proof, destination: 3)
+            #expect(result.status == .rejectedBeforeWrite)
+            #expect(result.diagnostic == "initialization_allocation_changed")
+            #expect(f.mouseEvents == actions && f.readFocusPresses == 0 && f.deletePresses == 0)
+        }
+    }
+
+    @Test func overlappingCreationCannotPublishAnEarlyInverse() async throws {
+        let f = Fixture()
+        let sample = PausedSample()
+        try await owned(f) {
+            let context = try f.context(waitForNextSample: { await sample.sample() })
+            await sample.arm()
+            let first = Task { await context.create() }
+            await sample.waitUntilPaused()
+            let overlap = await context.create()
+            let reads = await sample.count
+            await sample.resume()
+            let completed = await first.value
+            #expect(overlap.status == .pending)
+            #expect(overlap.inverse == nil)
+            #expect(reads == 1)
+            #expect(completed.status == .created)
+            #expect(await context.create().status == .created)
+            #expect(f.createPresses == 1 && f.deletePresses == 0)
+        }
+    }
+
+    @Test(arguments: ["replaced", "additional", "reordered"])
+    func replayRequiresTheCreatedAuxAndOriginalMixerPeers(change: String) async throws {
+        try await owned {
+            let f = Fixture()
+            let context = try f.context(nativeControls: true)
+            let created = await context.create()
+            #expect(created.status == .created)
+            let other = f.b.element(change == "additional" ? 967_099 : 967_098)
+            f.b.setRole(other, kAXLayoutItemRole as String)
+            f.b.setChildren(other, [])
+            switch change {
+            case "additional": f.additional = true
+            case "replaced": f.replaceOriginal = true
+            default: f.retiredPeerCopies = Array(f.original.reversed())
+            }
+            let replay = await context.create()
+            #expect(replay.status == .residual)
+            #expect(CFEqual(try #require(replay.created), f.created))
+            #expect(replay.inverse == nil)
+            #expect(f.createPresses == 1 && f.deletePresses == 0)
+        }
+    }
+
+    @Test(arguments: ["move_failed", "down_failed", "up_failed"])
+    func incompleteClickCannotAdoptALaterAuxOnRetry(fault: String) async throws {
+        try await owned {
+            let f = Fixture()
+            f.useNativeAncestorPopupParent()
+            f.mouseFault = fault
+            let context = try f.context(nativeControls: true)
+            let first = await context.create()
+            #expect(first.status == .pending)
+            let events = f.mouseEvents
+            // The menu disappeared and a matching strip is now visible. The
+            // incomplete dispatch cannot establish which action created it.
+            f.optionOpen = false
+            f.issued = true
+            let replay = await context.create()
+            #expect(replay.status == .pending)
+            #expect(replay.diagnostic == first.diagnostic)
+            #expect(replay.inverse == nil)
+            #expect(f.mouseEvents == events && f.deletePresses == 0)
         }
     }
 

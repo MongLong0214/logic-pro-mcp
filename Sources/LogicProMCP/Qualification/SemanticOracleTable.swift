@@ -530,7 +530,7 @@ enum SemanticOracleTable {
             + "key command / keystroke; availability .requiresKeyBinding is a SETUP axis, not the "
             + "reason it lacks State A); the normalize is echo-less (State B), so no State A exists",
         .editDuplicate:
-            "AX route [.accessibility] (#1692: Edit > Repeat > Once, scope selection); "
+            "AX route [.accessibility] (#1692: Edit > Repeat > Once, selection or all_regions); "
             + "it can answer State A from its own region readback, but no independent semantic "
             + "oracle checks that readback yet, so independent qualification is pending",
     ]
@@ -1193,7 +1193,7 @@ enum SemanticOracleTable {
             guard metadata.controlsViewControlRole == "AXCheckBox", JSONInspector.isBoolean(raw) else { return false }
         } else if let kind = ControlsViewParameterReader.kind(for: metadata) {
             switch kind {
-            case .numericDisplay, .sampleCount:
+            case .numericDisplay, .singleSliderDisplay, .sampleCount:
                 guard let number = JSONInspector.number(of: raw), number.isFinite else { return false }
             case let .radioPair(off, on):
                 guard JSONInspector.isBoolean(raw), let value = raw as? Bool,

@@ -43,9 +43,87 @@ import Testing
     }
 }
 
-@Test func testIssue1430TapeDelayAndOverdriveControlsRowsAreReadOnlyReads() {
-    // Rows measured with get_host_parameter_manifest, ko-KR.
+@Test func testIssue1430ShortenedSlotNamesIdentifyOnlyTheMeasuredEffect() throws {
+    for (displayName, slot, pluginID) in [
+        ("Space Designer", "Space D", "logic.stock.effect.space_designer"),
+        ("Stereo Delay", "St-Delay", "logic.stock.effect.stereo_delay"),
+    ] {
+        let spec = try #require(AccessibilityChannel.pluginInsertSpec(named: displayName))
+        #expect(spec.matches(displayName))
+        #expect(spec.matches(slot))
+        #expect(!spec.matches(slot + " II"))
+        #expect(VerifiedPluginCatalog.pluginID(forObservedName: slot) == pluginID)
+        #expect(VerifiedPluginCatalog.pluginID(forObservedName: slot + " II") == nil)
+    }
+}
+
+@Test func testIssue1430StereoDelayTimingIsReadOnly() throws {
+    let plugin = "logic.stock.effect.stereo_delay"
+    for (key, row, role) in [
+        ("delay_time_left", "Left Delay Time:", "AXSlider"),
+        ("delay_time_right", "Right Delay Time:", "AXSlider"),
+        ("beat_sync", "Beat Sync:", "AXCheckBox"),
+    ] {
+        let metadata = try #require(StockPluginCatalog.entry(id: plugin)?.parameters.first { $0.id == key })
+        #expect(VerifiedPluginCatalog.canonicalParamKey(pluginID: plugin, alias: key) == key)
+        #expect(metadata.controlsViewRowLabel == row)
+        #expect(metadata.controlsViewControlRole == role)
+        #expect(metadata.writeMethod == nil)
+        #expect(VerifiedPluginCatalog.paramCapability(pluginID: plugin, paramKey: key) == .unsupported)
+    }
+}
+
+@Test func testIssue1430TapeDelayTimingIsReadOnly() throws {
+    // Observed on Logic 13.0 (7801), ko and en: the Tape Delay Controls view rows "Delay Time" (one
+    // slider) and "Tempo Sync" (a Free/Sync radio pair).
+    let plugin = "logic.stock.effect.tape_delay"
+    for (key, row, role) in [
+        ("delay_time", "Delay Time:", "AXSlider"),
+        ("tempo_sync", "Tempo Sync:", "AXRadioButton"),
+    ] {
+        let metadata = try #require(StockPluginCatalog.entry(id: plugin)?.parameters.first { $0.id == key })
+        #expect(VerifiedPluginCatalog.canonicalParamKey(pluginID: plugin, alias: key) == key)
+        #expect(metadata.controlsViewRowLabel == row)
+        #expect(metadata.controlsViewControlRole == role)
+        #expect(metadata.writeMethod == nil)
+        #expect(VerifiedPluginCatalog.paramCapability(pluginID: plugin, paramKey: key) == .unsupported)
+    }
+}
+
+@Test func testIssue1430ControlsRowsAreReadOnlyReads() {
+    // Rows observed in Controls view under the Korean UI.
     let expected: [String: [(String, String, ControlsViewParameterReader.Kind)]] = [
+        "logic.stock.effect.chromaverb": [
+            ("room_type", "Room Type:", .popupCurrentValue),
+            ("predelay", "Predelay:", .numericDisplay),
+            ("decay_time", "Decay Time:", .numericDisplay),
+            ("size", "Size:", .numericDisplay),
+            ("density", "Density:", .numericDisplay),
+            ("distance", "Distance:", .numericDisplay),
+            ("dry", "Dry:", .numericDisplay),
+            ("wet", "Wet:", .numericDisplay),
+        ],
+        "logic.stock.effect.space_designer": [
+            ("load_ir", "Load IR:", .popupCurrentValue),
+            ("predelay", "Predelay:", .numericDisplay),
+            ("length", "Length:", .numericDisplay),
+            ("dry_output", "Output Dry:", .numericDisplay),
+            ("wet_output", "Output Wet:", .numericDisplay),
+        ],
+        "logic.stock.effect.stereo_delay": [
+            ("note_left", "Left Note:", .popupCurrentValue),
+            ("note_right", "Right Note:", .popupCurrentValue),
+            ("feedback_left", "Left Feedback:", .numericDisplay),
+            ("feedback_right", "Right Feedback:", .numericDisplay),
+            ("crossfeed_left_to_right", "Crossfeed L->R:", .numericDisplay),
+            ("crossfeed_right_to_left", "Crossfeed R->L:", .numericDisplay),
+            ("low_cut_left", "Left Low Cut:", .numericDisplay),
+            ("low_cut_right", "Right Low Cut:", .numericDisplay),
+            ("high_cut_left", "Left High Cut:", .numericDisplay),
+            ("high_cut_right", "Right High Cut:", .numericDisplay),
+            ("mix_left", "Left Mix:", .numericDisplay),
+            ("mix_right", "Right Mix:", .numericDisplay),
+        ],
         "logic.stock.effect.tape_delay": [
             ("note", "Note:", .popupCurrentValue), ("feedback", "Feedback:", .numericDisplay),
             ("low_cut", "Low Cut:", .numericDisplay), ("high_cut", "High Cut:", .numericDisplay),

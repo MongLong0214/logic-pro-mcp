@@ -79,7 +79,8 @@ struct OperationDispatchCensusTests {
                     partialReason: .identityTimingAndTraversalUnproven,
                     writeAttempted: false
                 )
-            }
+            },
+            verifiedGate: VerifiedOpGate()
         )
 
         for spec in OperationRegistry.specs {

@@ -1,4 +1,5 @@
-// Pure matching and action selection shared by the AX probe and its offline fixtures.
+// Surface traversal, matching and action selection shared by the AX probe and its offline fixtures.
+import ApplicationServices
 import Foundation
 
 struct Row: Codable, Equatable {
@@ -108,6 +109,83 @@ struct Surface<Handle> {
     let root: Row
 }
 
+/// A failed identifier read is not the same as a supported node without an ID.
+/// Only two explicit failures on this attribute let us visit descendants without
+/// publishing the node, matching it by another attribute, or acting on it.
+enum TraversalIdentifier: Equatable {
+    case readable(String?)
+    case traverseOnly
+
+    static func read(
+        scalar: (inout CFTypeRef?) -> AXError,
+        batch: (inout CFArray?) -> AXError
+    ) -> Self? {
+        var raw: CFTypeRef?
+        switch scalar(&raw) {
+        case .success:
+            guard let text = raw as? String else { return nil }
+            return .readable(text)
+        case .noValue, .attributeUnsupported:
+            return raw == nil ? .readable(nil) : nil
+        case .failure:
+            var values: CFArray?
+            guard raw == nil, batch(&values) == .success,
+                  let items = values as? [AnyObject], items.count == 1,
+                  CFGetTypeID(items[0]) == AXValueGetTypeID() else { return nil }
+            let wrapped = items[0] as! AXValue
+            var error = AXError.success
+            guard AXValueGetType(wrapped) == .axError, AXValueGetValue(wrapped, .axError, &error),
+                  error == .failure else { return nil }
+            return .traverseOnly
+        default: return nil
+        }
+    }
+}
+
+// Never walk the contents of a file browser or read a list of the user's projects.
+let contentRoles: Set<String> = ["AXOutline", "AXTable", "AXBrowser"]
+
+func readSurface<Handle>(
+    _ target: Surface<Handle>, depth: Int, role: (Handle) -> String, children: (Handle) -> [Handle]?,
+    identifier: (Handle) -> TraversalIdentifier?, attr: (Handle, String) -> CFTypeRef?,
+    actions: inout DismissalEvidence<Handle>
+) -> [Row]? {
+    let filePanel = SurfaceIdentity.isFilePanel(target.root.identifier)
+    var rows = [target.root]
+    func walk(_ parent: Handle, path: String, remaining: Int) -> Bool {
+        if remaining < 0 || contentRoles.contains(role(parent)) { return true }
+        guard let contents = children(parent) else { return false }
+        for child in contents {
+            let kind = role(child)
+            guard kind != "?", !LogicProbeIdentity.isSurface(kind), let result = identifier(child) else { return false }
+            let component = "\(path)/\(kind)"
+            guard case let .readable(id) = result else {
+                actions.excludeFromDismissal(child)
+                guard walk(child, path: component, remaining: remaining - 1) else { return false }
+                continue
+            }
+            func text(_ key: String) -> String? { attr(child, key) as? String }
+            let title = text(kAXTitleAttribute as String)
+            let description = text(kAXDescriptionAttribute as String)
+            let help = text(kAXHelpAttribute as String)
+            let setting = kind == "AXPopUpButton" && id == "_NS:317" && target.root.surface == "project.export"
+            let value = !filePanel || setting ? text(kAXValueAttribute as String) : nil
+            let next = component + LogicProbeIdentity.pathDetail(description, identifier: id)
+            let subrole = text(kAXSubroleAttribute as String)
+            if title != nil || description != nil || help != nil || value != nil || id != nil || subrole == "AXSearchField" {
+                let row = Row(surface: target.root.surface, path: next, role: kind, subrole: subrole,
+                              title: title, description: description, help: help, value: value, identifier: id,
+                              enabled: attr(child, kAXEnabledAttribute as String) as? Bool)
+                actions.observe(child, row: row)
+                rows.append(row)
+            }
+            guard walk(child, path: next, remaining: remaining - 1) else { return false }
+        }
+        return true
+    }
+    return walk(target.element, path: target.root.path, remaining: depth) ? rows : nil
+}
+
 struct NavigationResult: Encodable {
     var opened = false
     var restored = false
@@ -209,14 +287,16 @@ func invokeMenu<Handle>(
 /// A stale AXCancelButton or AXCloseButton must never press a witness.
 struct DismissalEvidence<Handle> {
     let identity: SurfaceIdentity
-    private var witnesses: [Handle] = []
+    private var excluded: [Handle] = []
     private var cancels: [Handle] = []
 
     init(_ identity: SurfaceIdentity) { self.identity = identity }
 
+    mutating func excludeFromDismissal(_ element: Handle) { excluded.append(element) }
+
     mutating func observe(_ element: Handle, row: Row) {
         if identity.checks.contains(where: { $0.matches(row) }) || row.identifier == "OKButton" {
-            witnesses.append(element)
+            excludeFromDismissal(element)
         }
         if identity.cancel?.matches(row) == true
             || (SurfaceIdentity.isFilePanel(identity.identifier) && row.identifier == "CancelButton") {
@@ -225,7 +305,7 @@ struct DismissalEvidence<Handle> {
     }
 
     func permits(_ button: Handle, same: (Handle, Handle) -> Bool) -> Bool {
-        guard !witnesses.contains(where: { same($0, button) }) else { return false }
+        guard !excluded.contains(where: { same($0, button) }) else { return false }
         if identity.cancel == nil && !SurfaceIdentity.isFilePanel(identity.identifier) { return true }
         return !cancels.isEmpty && cancels.allSatisfy { same($0, button) }
     }

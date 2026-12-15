@@ -406,7 +406,7 @@ struct SystemDispatcher: OperationTraceDispatching {
             setup_arm_key -> { consent: "true" } (one-time consent-gated Key Commands GUI \
             drive that assigns the coordinate-free record-arm chord; no mouse); \
             setup_midi_key_commands -> { consent: "true", mode: "check" } (consented \
-            check of the first fixed MIDI Key Command row; this slice does not press Learn, \
+            check of the fixed MIDI Key Command catalog; this slice does not press Learn, \
             write configuration, or certify the assignment source); \
             setup_control_surface -> { consent: "true" } (one-time consent-gated install of the \
             Mackie Control surface plus binding of both its MIDI ports to this server's port, \
@@ -513,17 +513,11 @@ struct SystemDispatcher: OperationTraceDispatching {
             let context = OperationTraceContext.current
             let ownsGate: @Sendable () -> Bool = { context?.ownsGate() ?? false }
             let runtime = MIDIKeyCommandSetup.Runtime(
-                inspect: { entry in
+                inspect: { entries in
                     await Task.detached(priority: .userInitiated) {
-                        switch MIDIKeyCommandCheckSession.inspect(
-                            entry: entry,
-                            runtime: .production(ownsGate: ownsGate)
-                        ) {
-                        case .inspected(let inspection):
-                            return .inspected(inspection)
-                        case .failed(let stage, let cleanupConfirmed):
-                            return .failed(stage: stage, cleanupConfirmed: cleanupConfirmed)
-                        }
+                        MIDIKeyCommandCheckSession.inspect(
+                            entries: entries, runtime: .production(ownsGate: ownsGate)
+                        )
                     }.value
                 },
                 learn: { _ in
@@ -843,60 +837,50 @@ struct SystemDispatcher: OperationTraceDispatching {
                         ),
                         isError: true
                     )
-            case .checked(let inspection):
-                let operation = MIDIKeyCommandBindingCatalog.entries.first?.operation
-                    ?? "transport.toggle_metronome"
-                var sourceUnverified: [String] = []
-                var missing: [String] = []
-                var conflicting: [String] = []
-                var unknown: [String] = []
-                var provisional: [String] = []
-                var unreadable: [String] = []
-                var ambiguous: [String] = []
-                let inspectionName: String
-                switch inspection {
-                case .matchingLabelUnverifiedSource:
-                    inspectionName = "matching_label_unverified_source"
-                    sourceUnverified = [operation]
-                case .missing:
-                    inspectionName = "missing"
-                    missing = [operation]
-                case .conflicting:
-                    inspectionName = "conflicting"
-                    conflicting = [operation]
-                case .unknownCommand:
-                    inspectionName = "unknown_command"
-                    unknown = [operation]
-                case .provisional:
-                    inspectionName = "provisional"
-                    provisional = [operation]
-                case .unreadable:
-                    inspectionName = "unreadable"
-                    unreadable = [operation]
-                case .ambiguous:
-                    inspectionName = "ambiguous"
-                    ambiguous = [operation]
+            case .checked(let readings):
+                func operations(_ inspection: MIDIKeyCommandSetup.Inspection) -> [String] {
+                    readings.filter { $0.inspection == inspection }.map(\.operation)
+                }
+                let byOperation = Dictionary(
+                    readings.map { ($0.operation, $0.inspection.rawValue) },
+                    uniquingKeysWith: { first, _ in first }
+                )
+                guard byOperation.count == readings.count else {
+                    setupResult = toolTextResult(HonestContract.encodeStateC(
+                        error: .readbackUnavailable,
+                        hint: "The Key Commands check returned a duplicate operation.",
+                        extras: [
+                            "stage": "duplicate_operation",
+                            "operation": OperationID.systemSetupMIDIKeyCommands.rawValue,
+                            "mode": MIDIKeyCommandSetup.Mode.check.rawValue,
+                            "write_attempted": false,
+                            "configuration_write_attempted": false,
+                            "cleanup_confirmed": true,
+                        ]
+                    ), isError: true)
+                    break
                 }
                 setupResult = toolTextResult(HonestContract.encodeStateB(
                     reason: .readbackUnavailable,
                     extras: [
                         "operation": OperationID.systemSetupMIDIKeyCommands.rawValue,
                         "mode": MIDIKeyCommandSetup.Mode.check.rawValue,
-                        "inspection": inspectionName,
-                        "catalog_count": 1,
-                        "checked_operations": [operation],
+                        "inspection": readings.first?.inspection.rawValue ?? "unreadable",
+                        "inspections": byOperation,
+                        "catalog_count": readings.count,
+                        "checked_operations": readings.map(\.operation),
                         "bound_operations": [String](),
-                        "source_unverified_operations": sourceUnverified,
-                        "missing_operations": missing,
-                        "conflicting_operations": conflicting,
-                        "unknown_commands": unknown,
-                        "provisional_operations": provisional,
-                        "unreadable_operations": unreadable,
-                        "ambiguous_operations": ambiguous,
+                        "source_unverified_operations": operations(.matchingLabelUnverifiedSource),
+                        "missing_operations": operations(.missing),
+                        "conflicting_operations": operations(.conflicting),
+                        "unknown_commands": operations(.unknownCommand),
+                        "provisional_operations": operations(.provisional),
+                        "unreadable_operations": operations(.unreadable),
+                        "ambiguous_operations": operations(.ambiguous),
                         "write_attempted": false,
                         "configuration_write_attempted": false,
                         "cleanup_confirmed": true,
-                        "detail": "The Key Commands row was checked, but this slice does not certify "
+                        "detail": "The Key Commands checks do not certify "
                             + "the assignment source or promote routing readiness.",
                     ]
                 ))
@@ -2601,7 +2585,7 @@ struct SystemDispatcher: OperationTraceDispatching {
                   quantize          -> { value: String } ("1/4", "1/8", "1/16")
                   bounce_in_place   -> {} — Bounce selection to audio
                   normalize         -> {} — Normalize audio
-                  duplicate         -> {} — Duplicate selection
+                  duplicate         -> { scope?: "selection" | "all_regions" } — Defaults to selection
                   toggle_step_input -> {} — Toggle Step Input Keyboard
                 """
 

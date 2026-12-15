@@ -1986,7 +1986,7 @@ func testIssue299SharedCheckboxHasNoExclusiveOwner(_ omitted: Bool) async throws
 
 @Test(arguments: ["shared", "omitted", "distinct"])
 func testIssue299CompressorMixRejectsSharedControls(_ neighbor: String) throws {
-    let fixture = compressorScalarReadFixture(label: "Mix", raw: 58, display: "+2.0 dB", controls: true)
+    let fixture = controlsScalarReadFixture(label: "Mix", raw: 58, display: "+2.0 dB", controls: true)
     let b = fixture.builder
     let other = b.element(299_610)
     b.setRole(other, kAXSliderRole as String)
@@ -2040,7 +2040,7 @@ func testIssue299CompressorMixRejectsSharedControls(_ neighbor: String) throws {
 @Test(arguments: ["shared_row", "shared_slider", "wrapped_row", "deep_control", "deep_table",
                   "wrapped_fallback", "under_label"])
 func testIssue299AttackRefusesUnprovenControlOwnership(_ conflict: String) async throws {
-    let fixture = compressorScalarReadFixture(label: "Attack", raw: 64, display: "250 ms", controls: true)
+    let fixture = controlsScalarReadFixture(label: "Attack", raw: 64, display: "250 ms", controls: true)
     let builder = fixture.builder
     let group = builder.element(299_603)
     let slider = builder.element(299_602)
@@ -5718,13 +5718,17 @@ private func parameterReadParams(_ param: String = "threshold") -> [String: Stri
      "expected_slot_read_status": "ok", "expected_plugin_identity": "logic.stock.effect.compressor"]
 }
 
-private func compressorScalarReadFixture(
+private func controlsScalarReadFixture(
+    plugin: String = "Compressor",
+    header: String? = nil,
     label: String,
     raw: Double,
     display: String,
     controls: Bool
 ) -> LiveFixture {
     let fixture = LiveFixture(
+        pluginSlotName: plugin,
+        pluginWindowStaticTextValues: header.map { ["보기:", $0, trackName] },
         controlsViewRowLabel: label,
         controlsViewInitiallySelected: controls,
         viewSettleDelay: 0
@@ -5764,12 +5768,14 @@ private func expectNoScalarActions(_ fixture: LiveFixture) {
     #expect(unexpected.isEmpty)
 }
 
-private func compressorPopupReadFixture(
+private func controlsPopupReadFixture(
+    plugin: String = "Compressor",
     label: String,
     value: Any,
     controls: Bool
 ) -> LiveFixture {
     let fixture = LiveFixture(
+        pluginSlotName: plugin,
         controlsViewRowLabel: label,
         controlsViewInitiallySelected: controls,
         viewSettleDelay: 0
@@ -5791,7 +5797,7 @@ private func compressorCircuitReadFixture(
     value: Any = "Platinum Digital",
     controls: Bool
 ) -> LiveFixture {
-    compressorPopupReadFixture(label: "Circuit Type", value: value, controls: controls)
+    controlsPopupReadFixture(label: "Circuit Type", value: value, controls: controls)
 }
 
 private func compressorDetectionReadFixture(
@@ -5827,7 +5833,7 @@ private func compressorDetectionReadFixture(
 
 @Test(arguments: [false, true])
 func testIssue299CompressorRatioReadsActualDisplayWithoutAuthorizingAWrite(_ controls: Bool) async throws {
-    let fixture = compressorScalarReadFixture(label: "Ratio", raw: 42, display: "2.1:1", controls: controls)
+    let fixture = controlsScalarReadFixture(label: "Ratio", raw: 42, display: "2.1:1", controls: controls)
     let originalView = fixture.currentPluginViewTitle
     let result = await AccessibilityChannel.defaultGetParamVerified(
         params: parameterReadParams("ratio"),
@@ -5846,7 +5852,7 @@ func testIssue299CompressorRatioReadsActualDisplayWithoutAuthorizingAWrite(_ con
 }
 
 @Test func testIssue299CompressorRatioReadMetadataStillRefusesAWrite() async throws {
-    let fixture = compressorScalarReadFixture(label: "Ratio", raw: 42, display: "2.1:1", controls: true)
+    let fixture = controlsScalarReadFixture(label: "Ratio", raw: 42, display: "2.1:1", controls: true)
     var params = parameterReadParams("ratio")
     params.merge([
         "mode": "duplicate_applyback",
@@ -5870,7 +5876,7 @@ func testIssue299CompressorRatioReadsActualDisplayWithoutAuthorizingAWrite(_ con
 
 @Test(arguments: [false, true])
 func testIssue299CompressorAttackReadsActualDisplayWithoutAuthorizingAWrite(_ controls: Bool) async throws {
-    let fixture = compressorScalarReadFixture(label: "Attack", raw: 15, display: "15.0 ms", controls: controls)
+    let fixture = controlsScalarReadFixture(label: "Attack", raw: 15, display: "15.0 ms", controls: controls)
     let originalView = fixture.currentPluginViewTitle
     let result = await AccessibilityChannel.defaultGetParamVerified(
         params: parameterReadParams("attack"),
@@ -5889,7 +5895,7 @@ func testIssue299CompressorAttackReadsActualDisplayWithoutAuthorizingAWrite(_ co
 }
 
 @Test func testIssue299CompressorAttackReadMetadataStillRefusesAWrite() async throws {
-    let fixture = compressorScalarReadFixture(label: "Attack", raw: 15, display: "15.0 ms", controls: true)
+    let fixture = controlsScalarReadFixture(label: "Attack", raw: 15, display: "15.0 ms", controls: true)
     var params = parameterReadParams("attack")
     params.merge([
         "mode": "duplicate_applyback",
@@ -5916,7 +5922,7 @@ func testIssue299CompressorAttackReadsActualDisplayWithoutAuthorizingAWrite(_ co
 
 @Test(arguments: [false, true])
 func testIssue299CompressorKneeReadsVerbatimDisplayWithoutAuthorizingAWrite(_ controls: Bool) async throws {
-    let fixture = compressorScalarReadFixture(label: "Knee", raw: 37, display: "0.7", controls: controls)
+    let fixture = controlsScalarReadFixture(label: "Knee", raw: 37, display: "0.7", controls: controls)
     let originalView = fixture.currentPluginViewTitle
     let read = await AccessibilityChannel.defaultGetParamVerified(
         params: parameterReadParams("knee"),
@@ -5963,7 +5969,7 @@ func testIssue299AdditionalCompressorScalarsPreserveVerbatimDisplayWithoutWrites
     _ controls: Bool
 ) async throws {
     let (param, label, raw, display) = parameter
-    let fixture = compressorScalarReadFixture(label: label, raw: raw, display: display, controls: controls)
+    let fixture = controlsScalarReadFixture(label: label, raw: raw, display: display, controls: controls)
     let originalView = fixture.currentPluginViewTitle
     let read = await AccessibilityChannel.defaultGetParamVerified(
         params: parameterReadParams(param),
@@ -6002,7 +6008,7 @@ func testIssue299AdditionalCompressorScalarsPreserveVerbatimDisplayWithoutWrites
 
 @Test(arguments: ["rowLabelNotFound", "ambiguous_display", "inconsistent_raw_values"])
 func testIssue299CompressorMixRequiresItsOwnUnambiguousRow(_ status: String) async throws {
-    let fixture = compressorScalarReadFixture(
+    let fixture = controlsScalarReadFixture(
         label: status == "rowLabelNotFound" ? "Output Gain" : "Mix",
         raw: 73, display: "73.0 %", controls: false
     )
@@ -6073,7 +6079,7 @@ func testIssue299AdditionalCompressorPopupsReadCurrentValueWithoutOpeningOrWriti
 ) async throws {
     let label = param == "auto_gain" ? "Auto Gain:" : "Distortion:"
     let selected = param == "auto_gain" ? "-12 dB" : "Off"
-    let fixture = compressorPopupReadFixture(label: label, value: selected, controls: controls)
+    let fixture = controlsPopupReadFixture(label: label, value: selected, controls: controls)
     let originalView = fixture.currentPluginViewTitle
     let read = await AccessibilityChannel.defaultGetParamVerified(
         params: parameterReadParams(param),
@@ -6632,6 +6638,114 @@ func testIssue1396NoiseGateReadDoesNotGrantAWriter(_ param: String) async throws
         let verdict = try #require(oracle.evaluate(responseData: JSONSerialization.data(withJSONObject: corrupted), readbackData: Data()))
         #expect(!verdict)
     }
+}
+
+@Test(arguments: ["left", "right", "blank", "extra", "changed"])
+func testIssue1430DelayTimeRequiresOneStableDisplaySlider(_ scenario: String) async throws {
+    let right = scenario == "right"
+    let fixture = controlsScalarReadFixture(
+        plugin: "St-Delay", header: "Stereo Delay", label: right ? "Right Delay Time:" : "Left Delay Time:",
+        raw: right ? 245 : 370, display: right ? "250 ms" : "500 ms", controls: true)
+    let b = fixture.builder
+    let slider = b.element(299_601)
+    if scenario != "extra" {
+        b.setChildren(b.element(100_905), [b.element(100_907), slider])
+    }
+    if scenario == "blank" {
+        b.setAttribute(slider, kAXValueDescriptionAttribute as String, " ")
+    }
+    let samples = MutableBox(0)
+    let runtime = parameterReadRuntime(fixture, attributeRead: { element, key in
+        if scenario == "changed", CFEqual(element, slider), key == kAXValueDescriptionAttribute as String {
+            samples.value += 1
+            return .success((samples.value == 1 ? "500 ms" : "600 ms") as NSString)
+        }
+        return nil
+    })
+    var params = parameterReadParams(right ? "delay_time_right" : "delay_time_left")
+    params["plugin"] = "Stereo Delay"
+    params["expected_plugin_identity"] = "logic.stock.effect.stereo_delay"
+    let result = await AccessibilityChannel.defaultGetParamVerified(params: params, runtime: runtime)
+    let body = try #require(sharedJSONObject(result.message))
+    if scenario == "left" || right {
+        #expect(body["state"] as? String == "A")
+        #expect(body["observed_raw"] as? Double == (right ? 245 : 370))
+        #expect(body["observed_display"] as? String == (right ? "250 ms" : "500 ms"))
+    } else {
+        #expect(body["state"] as? String == "B")
+        #expect(body["observed_raw"] == nil)
+        #expect(body["observed_display"] == nil)
+    }
+    #expect(!(try #require(body["write_attempted"] as? Bool)))
+    #expect(fixture.axActions.value.isEmpty)
+}
+
+@Test func testIssue1430SpaceDesignerReadsFromShortSlot() async throws {
+    let fixture = controlsScalarReadFixture(
+        plugin: "Space D", header: "Space Designer", label: "Predelay:", raw: 8.0, display: "8 ms", controls: true)
+    var params = parameterReadParams("predelay")
+    params["plugin"] = "Space Designer"
+    params["expected_plugin_identity"] = "logic.stock.effect.space_designer"
+    let result = await AccessibilityChannel.defaultGetParamVerified(params: params, runtime: parameterReadRuntime(fixture))
+    let body = try #require(sharedJSONObject(result.message))
+    #expect(body["state"] as? String == "A")
+    #expect(body["observed_raw"] as? Double == 8.0)
+    #expect(body["observed_display"] as? String == "8 ms")
+    #expect(!(try #require(body["write_attempted"] as? Bool)))
+    #expect(fixture.axActions.value.isEmpty)
+}
+
+@Test func testIssue1430StereoDelayReadsFromShortSlot() async throws {
+    let fixture = controlsScalarReadFixture(
+        plugin: "St-Delay", header: "Stereo Delay", label: "Left Feedback:", raw: 35.0, display: "35 %", controls: true)
+    var params = parameterReadParams("feedback_left")
+    params["plugin"] = "Stereo Delay"
+    params["expected_plugin_identity"] = "logic.stock.effect.stereo_delay"
+    let result = await AccessibilityChannel.defaultGetParamVerified(params: params, runtime: parameterReadRuntime(fixture))
+    let body = try #require(sharedJSONObject(result.message))
+    #expect(body["state"] as? String == "A")
+    #expect(body["observed_raw"] as? Double == 35.0)
+    #expect(body["observed_display"] as? String == "35 %")
+    #expect(!(try #require(body["write_attempted"] as? Bool)))
+    #expect(fixture.axActions.value.isEmpty)
+}
+
+@Test func testIssue1430ChromaVerbDecayPreservesTheDisplayedTime() async throws {
+    let fixture = controlsScalarReadFixture(
+        plugin: "ChromaVerb", label: "Decay Time:", raw: 80, display: "1.10 s", controls: true)
+    var params = parameterReadParams("decay_time")
+    params["plugin"] = "ChromaVerb"
+    params["expected_plugin_identity"] = "logic.stock.effect.chromaverb"
+    let result = await AccessibilityChannel.defaultGetParamVerified(params: params, runtime: parameterReadRuntime(fixture))
+    let object = try #require(sharedJSONObject(result.message))
+    #expect(object["state"] as? String == "A")
+    #expect(object["observed_raw"] as? Double == 80)
+    #expect(object["observed_display"] as? String == "1.10 s")
+    #expect(!(try #require(object["write_attempted"] as? Bool)))
+    #expect(fixture.axActions.value.isEmpty)
+}
+
+@Test(arguments: [false, true])
+func testIssue1430ChromaVerbReadsCurrentRoomWithoutOpeningThePopup(_ readable: Bool) async throws {
+    let fixture = controlsPopupReadFixture(
+        plugin: "ChromaVerb", label: "Room Type:", value: readable ? "Room" : " ", controls: true)
+    var params = parameterReadParams("room_type")
+    params["plugin"] = "ChromaVerb"
+    params["expected_plugin_identity"] = "logic.stock.effect.chromaverb"
+    let result = await AccessibilityChannel.defaultGetParamVerified(params: params, runtime: parameterReadRuntime(fixture))
+    let object = try #require(sharedJSONObject(result.message))
+    if readable {
+        #expect(object["state"] as? String == "A")
+        #expect(object["observed_raw"] as? String == "Room")
+        #expect(object["observed_display"] as? String == "Room")
+        #expect(object["raw_unit"] as? String == "string")
+    } else {
+        #expect(object["state"] as? String == "B")
+        #expect(object["observed_raw"] == nil)
+        #expect(object["observed_display"] == nil)
+    }
+    #expect(!(try #require(object["write_attempted"] as? Bool)))
+    #expect(fixture.axActions.value.isEmpty)
 }
 
 private func sampleDelayReadFixture(_ param: String = "left_delay", samples: Bool = true,
@@ -8066,13 +8180,117 @@ func testIssue1396GainProtocolOracleChecksMeasuredRawTypeAndUnit(_ param: String
     }
 }
 
-@Test func testIssue306PublicManifestBindsUncataloguedThirdPartyDisplayIdentity() async throws {
+@Test(arguments: ["split", "stale", "unreadableTitle", "empty", "settles", "unreadableRows", "retargeted"])
+func testIssue306PassiveManifestRequiresBoundControls(_ scenario: String) async throws {
+    let fixture = LiveFixture(
+        pluginSlotName: scenario == "stale" ? "Other" : "Raum",
+        pluginWindowTitleReadFails: scenario == "unreadableTitle",
+        controlsViewRowLabel: "Mix:", controlsViewInitiallySelected: true, viewSettleDelay: 0
+    )
+    let b = fixture.builder
+    b.setAttribute(b.element(1001), kAXDocumentAttribute as String,
+                   URL(fileURLWithPath: expectedPath).absoluteString)
+    if scenario == "split" {
+        // The row still has one label and one control, but neither cell has both.
+        let other = b.element(200_906)
+        b.setRole(other, kAXCellRole as String)
+        b.setChildren(b.element(100_905), [b.element(100_907)])
+        b.setChildren(other, [b.element(100_908)])
+        b.setChildren(b.element(100_904), [b.element(100_905), other])
+    }
+    let reads = MutableBox(0)
+    let runtime = parameterReadRuntime(fixture, attributeRead: { element, attribute in
+        guard CFEqual(element, b.element(100_903)), attribute == kAXRowsAttribute as String else { return nil }
+        reads.value += 1
+        if scenario == "unreadableRows" {
+            return .failure(AXHelpers.AXStatusError(raw: AXError.cannotComplete.rawValue))
+        }
+        if ["empty", "settles", "retargeted"].contains(scenario) {
+            let populated = scenario != "empty" && reads.value > 1
+            let rows = populated ? [b.element(100_910), b.element(100_904)] : []
+            b.setChildren(element, rows)
+            if scenario == "retargeted" {
+                b.setAttribute(b.element(1306), kAXDescriptionAttribute as String, "Other")
+            }
+            return .success(rows as AnyObject)
+        }
+        return nil
+    })
+    let result = await AccessibilityChannel.defaultGetHostParameterManifest(params: [
+        "track": "0", "insert": "6", "plugin": "Raum",
+        "expected_build_fingerprint": "unverified-build",
+        "project_expected_path": expectedPath, "expected_track_name": trackName,
+        "expected_slot_read_status": "ok", "expected_plugin_identity": "Raum",
+    ], runtime: runtime, pluginWindowOpener: { _, _, _, _, _ in
+        Issue.record("A passive manifest must never invoke the opener")
+        return nil
+    })
+    let object = try #require(sharedJSONObject(result.message))
+    #expect(fixture.axActions.value.isEmpty)
+    #expect(!(try #require(object["write_attempted"] as? Bool)))
+    if scenario == "settles" {
+        #expect(reads.value > 1)
+        #expect(object["state"] as? String == "A")
+        #expect(object["parameter_count"] as? Int == 1)
+        #expect(object["row_observation_count"] as? Int == 2)
+        #expect(!(try #require(object["write_qualified"] as? Bool)))
+        return
+    }
+    #expect(object["state"] as? String == "C")
+    #expect(object["parameters"] == nil)
+    #expect(object["manifest_fingerprint"] == nil)
+    #expect(object["row_observations"] == nil)
+    switch scenario {
+    case "stale":
+        #expect(object["error"] as? String == "stale_target_reference")
+        #expect(reads.value == 0)
+    case "unreadableTitle":
+        #expect(object["plugin_window_read_failure"] as? String == String(AXError.failure.rawValue))
+    case "unreadableRows":
+        #expect(reads.value == 1)
+        #expect(object["plugin_window_read_failure"] as? String == String(AXError.cannotComplete.rawValue))
+    case "empty":
+        #expect((2...5).contains(reads.value))
+        #expect(object["error"] as? String == "plugin_view_not_confirmed")
+    case "split":
+        #expect(object["error"] as? String == "plugin_view_not_confirmed")
+    case "retargeted":
+        #expect(reads.value == 1)
+    default: Issue.record("unexpected scenario")
+    }
+}
+
+@Test func testIssue306VendorPrefixRequiresMeasuredWidth() {
+    #expect(AccessibilityChannel.passiveManifestDisplayName(for: "Superchar") == "Superchar")
+    #expect(AccessibilityChannel.passiveManifestDisplayName(for: "Supercharg") == "Supercharger")
+}
+
+@Test(arguments: ["closed", "duplicate", "editor", "controls", "truncated", "truncatedRefOnly",
+                  "duplicatePrefix", "prefixAndFull", "competingPrefix", "latePeer", "wrongHeader",
+                  "settledPrefix", "shorterPeer", "longerPeer", "paddedHeader"])
+func testIssue306PublicManifestBindsUncataloguedThirdPartyDisplayIdentity(_ entry: String) async throws {
     try await FeatureFlags.withAdr002TargetRefForTests(true) {
+        let vendor = !["closed", "duplicate", "editor", "controls"].contains(entry)
+        let settled = entry == "settledPrefix" || entry == "longerPeer"
+        let slot = vendor ? (settled ? "Supercharg" : "Supercharge") : "Raum"
+        let fullName = vendor ? "Supercharger" : "Raum"
+        let header = switch entry {
+        case "paddedHeader": " " + fullName
+        case "wrongHeader": slot
+        default: fullName
+        }
+        let peer = ["duplicate": "Raum", "duplicatePrefix": slot,
+                    "shorterPeer": "Supercharg", "longerPeer": "Supercharge",
+                    "prefixAndFull": fullName, "competingPrefix": "Supercharge XL"][entry]
         let fixture = LiveFixture(
-            pluginSlotName: "Raum",
+            pluginSlotName: slot,
+            pluginWindowPresent: vendor || entry == "editor" || entry == "controls",
+            openWindowOnSlotPress: true,
+            pluginSlotNamesByTrack: peer.map { [0: [0: $0, 6: slot]] } ?? [:],
+            pluginWindowStaticTextValues: ["보기:", header, trackName],
             controlsViewRowLabel: "Mix:",
             controlsCheckboxBefore: true,
-            controlsViewInitiallySelected: true,
+            controlsViewInitiallySelected: entry != "editor",
             viewSettleDelay: 0
         )
         fixture.builder.setAttribute(
@@ -8080,10 +8298,17 @@ func testIssue1396GainProtocolOracleChecksMeasuredRawTypeAndUnit(_ param: String
             kAXDocumentAttribute as String,
             URL(fileURLWithPath: expectedPath).absoluteString
         )
+        let builder = fixture.builder
+        let runtime = parameterReadRuntime(fixture, attributeRead: { element, attribute in
+            if entry == "latePeer", CFEqual(element, builder.element(100_903)), attribute == kAXRowsAttribute as String {
+                builder.setAttribute(builder.element(1300), kAXDescriptionAttribute as String, fullName)
+            }
+            return nil
+        })
         let router = ChannelRouter()
         let reader = AccessibilityChannel(runtime: .axBacked(
             isTrusted: { true }, isLogicProRunning: { true }, hasVisibleWindow: { true },
-            logicRuntime: parameterReadRuntime(fixture), canPostEvents: { false }
+            logicRuntime: runtime, canPostEvents: { false }
         ))
         await router.register(reader)
         let cache = StateCache()
@@ -8101,28 +8326,54 @@ func testIssue1396GainProtocolOracleChecksMeasuredRawTypeAndUnit(_ param: String
         let fingerprint = TargetRefResolver.pluginInsertFingerprint(
             descriptor: descriptor,
             insert: 6,
-            pluginIdentity: "Raum"
+            pluginIdentity: slot
         )
         let reference = await registry.bind(
             kind: .pluginInsert,
             descriptor: descriptor,
             fingerprint: fingerprint
         )
+        var params: [String: Value] = [
+            "target_ref": .string(reference.rawValue),
+            "expected_build_fingerprint": .string("vendor-build-unverified"),
+        ]
+        if entry != "truncatedRefOnly" { params["plugin"] = .string(fullName) }
         let result = await PluginsDispatcher.handle(
             verifiedGate: VerifiedOpGate(),
             command: "get_host_parameter_manifest",
-            params: [
-                "target_ref": .string(reference.rawValue),
-                "expected_build_fingerprint": .string("raum-build-unverified"),
-            ],
+            params: params,
             router: router,
             cache: cache,
             targetRegistry: registry
         )
         let object = try #require(sharedJSONObject(sharedToolText(result)))
 
+        #expect(fixture.axActions.value.isEmpty)
+        #expect(fixture.targetOpenControlPressCount.value == 0)
+        #expect(fixture.pluginCloseControlPressCount.value == 0)
+        #expect(fixture.controlsViewMenuPressCount.value == 0)
+        #expect(fixture.editorViewMenuPressCount.value == 0)
+        if entry != "wrongHeader" {
+            #expect(!(try #require(object["opener_action_attempted"] as? Bool)))
+        }
+        #expect(!(try #require(object["write_attempted"] as? Bool)))
+        if !["controls", "truncated", "truncatedRefOnly", "settledPrefix"].contains(entry) {
+            #expect(object["state"] as? String == "C")
+            let expected = switch entry {
+            case "editor", "paddedHeader": "plugin_view_not_confirmed"
+            case "wrongHeader": "plugin_window_plugin_mismatch"
+            default: "window_identity_unresolved"
+            }
+            #expect(object["error"] as? String == expected)
+            #expect(object["row_observations"] == nil)
+            #expect(object["parameters"] == nil)
+            return
+        }
         #expect(object["state"] as? String == "A", "Third-party reader: \(object)")
-        #expect(object["plugin_name"] as? String == "Raum")
+        #expect(object["plugin_name"] as? String == fullName)
+        #expect(try #require(object["plugin_view_restore_observed"] as? Bool))
+        #expect(!(try #require(object["plugin_view_restore_attempted"] as? Bool)))
+        #expect(object["editor_close_observed"] == nil)
         #expect(object["canonical_plugin_identifier"] is NSNull)
         #expect(object["build_fingerprint_source"] as? String == "caller_expected_unverified")
         #expect(!(try #require(object["approved"] as? Bool)))
