@@ -260,6 +260,16 @@ struct ControlsViewParameterEnumeratorTests {
         #expect(fixture.rowListReadCounter?.current == 2)
     }
 
+    @Test func reusingTheSameEndpointsForAnotherParameterRefusesCompletion() {
+        for mutation in [RowListMutation.relabel, .retype, .loseLabel] {
+            let fixture = makeControlsFixture(rowListMutation: mutation)
+            let result = ControlsViewParameterEnumerator.enumerate(
+                in: fixture.window, buildFingerprint: "fixture", runtime: fixture.runtime)
+            #expect(result == nil)
+            #expect(fixture.rowListReadCounter?.current == 2)
+        }
+    }
+
     @Test func replacingAPhysicalCellAfterTheRowScanCannotProduceACompleteManifest() {
         let fixture = makeControlsFixture(
             rowStructureMutation: .replaceCell(rowIndex: 7)
@@ -880,6 +890,7 @@ private enum DepthBoundaryChildrenFixture {
 }
 
 private enum RowListMutation: Sendable {
+    case relabel, retype, loseLabel
     case dropLast
     case replace(index: Int)
     case swap(Int, Int)
@@ -1188,6 +1199,8 @@ private func makeControlsFixture(
     let observedTableChildren = tableChildren
     let replacementRow = builder.element(92_000)
     builder.setRole(replacementRow, kAXRowRole as String)
+    let firstLabelID = primaryLabelElements.first.map { builder.elementID($0) }
+    let firstControlID = primaryControlElements.first.map { builder.elementID($0) }
     let rowListReadCounter = rowListMutation == nil ? nil : LockedRowListReadCounter()
     let rowStructureMutationData: (rowID: Int, replacementCell: AXUIElement)?
     switch rowStructureMutation {
@@ -1300,6 +1313,8 @@ private func makeControlsFixture(
                     var observedRows = observedTableChildren
                     if read > 1, let rowListMutation {
                         switch rowListMutation {
+                        case .relabel, .retype, .loseLabel:
+                            break
                         case .dropLast:
                             observedRows.removeLast()
                         case .replace(let index):
@@ -1309,6 +1324,16 @@ private func makeControlsFixture(
                         }
                     }
                     return .success(observedRows as NSArray)
+                }
+                if rowListReadCounter?.current == 2 {
+                    if elementID == firstLabelID, attribute == kAXValueAttribute as String {
+                        if case .relabel = rowListMutation { return .success("Other" as NSString) }
+                        if case .loseLabel = rowListMutation { return .success(nil) }
+                    }
+                    if case .retype = rowListMutation, elementID == firstControlID,
+                       attribute == kAXRoleAttribute as String {
+                        return .success(kAXSliderRole as NSString)
+                    }
                 }
                 let unreadableLabel = attribute == (kAXValueAttribute as String)
                     && unreadableLabelElementIDs.contains(elementID)

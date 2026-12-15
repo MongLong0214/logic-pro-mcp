@@ -411,7 +411,9 @@ enum ControlsViewParameterEnumerator {
             physicalCells.append(PhysicalCellStructure(
                 cell: cell,
                 labels: contents.labelElements,
-                controls: cellControls.map(\.element)
+                labelValues: cellLabels,
+                controls: cellControls.map(\.element),
+                controlRoles: cellControls.map(\.role)
             ))
             if let label = cellLabels.only, let control = cellControls.only {
                 pairedCandidates.append(PairedCandidate(label: label, control: control))
@@ -454,20 +456,16 @@ enum ControlsViewParameterEnumerator {
             ) else {
                 return nil
             }
-            let labels = scanned.compactMap { descendant in
-                descendant.role == (kAXStaticTextRole as String)
-                    ? descendant.element
-                    : nil
-            }
-            let controls = scanned.compactMap { descendant in
-                GenericParameterControlRole(rawValue: descendant.role) == nil
-                    ? nil
-                    : descendant.element
-            }
+            // Virtualized controls may reuse the same handles under a different
+            // label or role. Renew identity without sampling moving values again.
+            guard case .values(let values) = labels(in: scanned, runtime: runtime) else { return nil }
+            let controls = scanned.filter { GenericParameterControlRole(rawValue: $0.role) != nil }
             physicalCells.append(PhysicalCellStructure(
                 cell: cell,
-                labels: labels,
-                controls: controls
+                labels: scanned.filter { $0.role == (kAXStaticTextRole as String) }.map(\.element),
+                labelValues: values,
+                controls: controls.map(\.element),
+                controlRoles: controls.compactMap { GenericParameterControlRole(rawValue: $0.role) }
             ))
         }
         return PhysicalRowStructure(cells: physicalCells)
@@ -480,6 +478,8 @@ enum ControlsViewParameterEnumerator {
         initial.cells.count == final.cells.count
             && zip(initial.cells, final.cells).allSatisfy { initialCell, finalCell in
                 CFEqual(initialCell.cell, finalCell.cell)
+                    && initialCell.labelValues == finalCell.labelValues
+                    && initialCell.controlRoles == finalCell.controlRoles
                     && samePhysicalElements(initialCell.labels, finalCell.labels)
                     && samePhysicalElements(initialCell.controls, finalCell.controls)
             }
@@ -917,7 +917,9 @@ enum ControlsViewParameterEnumerator {
     private struct PhysicalCellStructure {
         let cell: AXUIElement
         let labels: [AXUIElement]
+        let labelValues: [String]
         let controls: [AXUIElement]
+        let controlRoles: [GenericParameterControlRole]
     }
 
     private struct RowSignature: Encodable {
