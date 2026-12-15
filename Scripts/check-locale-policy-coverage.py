@@ -105,10 +105,27 @@ def normalized(value):
     return unicodedata.normalize("NFC", value).replace("\u00a0", " ").strip()
 
 
+# A backslash only escapes a character when followed by the opening
+# delimiter's hash count. Ordinary quotes cannot consume the next line.
 _TOKEN = re.compile(
-    r'//[^\n]*|/\*[\s\S]*?\*/|(?P<hashes>#*)(?P<quote>"""|")'
-    r'(?P<value>(?:\\.|[^"\\]|(?!(?P=quote)(?P=hashes))")*)(?P=quote)(?P=hashes)')
-_ESCAPE = re.compile(r"\\u\{([0-9a-fA-F]{1,8})\}")
+    r'//[^\n]*|/\*[\s\S]*?\*/|(?P<hashes>#*)(?:(?P<multi>""")|")'
+    r'(?P<value>(?:\\(?P=hashes)[\s\S]|\\(?!(?P=hashes))|'
+    r'(?(multi)(?!"""(?P=hashes))[^\\]|(?!"(?P=hashes))[^\\\n]))*)'
+    r'(?(multi)"""|")(?P=hashes)')
+
+
+def literal_value(value, hashes):
+    if '\\' not in value:
+        return value
+    # Consume escaped backslashes in the same pass so a literal \u stays literal.
+    escape = re.compile(r'\\' + hashes + r'(?:u\{([0-9a-fA-F]{1,8})\}|\\|[ \t]*\r?\n)')
+
+    def decode(match):
+        if match[1]:
+            return chr(int(match[1], 16))
+        return '' if match[0].endswith('\n') else '\\'
+
+    return escape.sub(decode, value)
 
 
 # Short and lowercase words like "pan" are also protocol keys. Check them
@@ -127,7 +144,7 @@ def source_problems(source, labels):
         if value is None:
             return " " + padding
         try:
-            value = _ESCAPE.sub(lambda m: chr(int(m[1], 16)), value)
+            value = literal_value(value, token["hashes"])
         except ValueError:
             number = source.count("\n", 0, token.start()) + 1
             problems.append(f"{number}: invalid Unicode escape")
