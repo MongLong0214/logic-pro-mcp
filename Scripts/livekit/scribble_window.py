@@ -1,5 +1,38 @@
 """Compare three MCU windows to a controlled AX fixture. This grants no write authority."""
 
+from datetime import datetime
+
+
+def track_names(driver):
+    """Keep the exposed AX rows separate from evidence that this poll actually read them."""
+    receipt = driver.tool("logic_system", "refresh_cache") or {}
+    tracks = driver.resource("logic://tracks") or {}
+    if not isinstance(receipt, dict):
+        receipt = {}
+    if not isinstance(tracks, dict):
+        tracks = {}
+    data = tracks.get("data")
+    sections = receipt.get("changed_sections")
+    valid = isinstance(data, list) and all(
+        isinstance(row, dict) and type(row.get("id")) is int and isinstance(row.get("name"), str) for row in data)
+    rows = sorted(data, key=lambda row: row["id"]) if valid else []
+    fresh = (valid and receipt.get("operation") == "system.refresh_cache"
+             and receipt.get("source") == "ax_fallback_poller" and receipt.get("refreshed") is True
+             and isinstance(sections, list) and "tracks" in sections
+             and tracks.get("source") == "ax_live" and tracks.get("readable") is True
+             and tracks.get("ax_occluded") is False and tracks.get("reason") == "track_population_not_verified"
+             and not tracks.get("collapsed_stacks"))
+    return {"readable": tracks.get("readable"), "source": tracks.get("source"), "fresh": fresh,
+            "fetched_at": tracks.get("fetched_at"), "project_epoch": tracks.get("project_epoch"),
+            "ids": [row["id"] for row in rows], "names": [row["name"] for row in rows]}
+
+
+def _snapshot_time(census):
+    try:
+        return datetime.strptime(census.get("fetched_at"), "%Y-%m-%dT%H:%M:%S.%fZ")
+    except (TypeError, ValueError):
+        return None
+
 
 def _direct_redraw(move, expected):
     # These disjoint eight-name windows need one press per step and no ambiguity probe.
@@ -18,8 +51,11 @@ def _direct_redraw(move, expected):
 def compare_windows(before, moves, after, held):
     """Require all 24 exact names on both legs, without trusting bank bookkeeping."""
     names = before["names"]
-    if (before != after or before["readable"] is not True or before["source"] != "ax_live"
-            or before["ids"] != list(range(len(names)))):
+    first, last = _snapshot_time(before), _snapshot_time(after)
+    ids = list(range(len(names)))
+    if (not first or not last or last <= first or before.get("project_epoch") != after.get("project_epoch")
+            or any(c.get("fresh") is not True or c.get("readable") is not True or c.get("source") != "ax_live"
+                   or c.get("ids") != ids or c.get("names") != names for c in (before, after))):
         return "unstable_census"
     if len(names) < 24 or not all(isinstance(name, str) and name for name in names):
         return "unsupported_fixture"

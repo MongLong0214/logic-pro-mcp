@@ -45,7 +45,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import evidence as E  # noqa: E402
-from scribble_window import compare_windows  # noqa: E402
+from scribble_window import compare_windows, track_names  # noqa: E402
 
 
 COVERS = [
@@ -100,17 +100,6 @@ def row_changes_after(d, seconds=1.5, interval=0.02):
             seen.append(row)
         time.sleep(interval)
     return seen
-
-
-def track_names(d):
-    d.tool("logic_system", "refresh_cache")
-    tracks = d.resource("logic://tracks") or {}
-    data = tracks.get("data") or []
-    if not all(isinstance(r, dict) and type(r.get("id")) is int for r in data):
-        return {"readable": False, "source": None, "ids": [], "names": []}
-    rows = sorted(data, key=lambda r: r["id"])
-    return {"readable": tracks.get("readable"), "source": tracks.get("source"),
-            "ids": [r["id"] for r in rows], "names": [r.get("name") or "" for r in rows]}
 
 
 def squash(text):
@@ -179,6 +168,7 @@ else:
 
 census = track_names(d)
 ev.note("862/track-census", {"readable": census["readable"], "source": census["source"],
+                             "fresh": census["fresh"], "fetched_at": census["fetched_at"],
                              "count": len(census["names"])})
 names = census["names"]
 
@@ -272,7 +262,7 @@ if right1.get("state") == "A" and len(names) > 8:
     at_bank1 = lcd_names_abbreviate_tracks(lcd, names[8:16])
     at_bank0 = lcd_names_abbreviate_tracks(lcd, names[0:8])
     ev.check("862/the-window-after-one-right-is-tracks-9-to-16",
-             at_bank1["cells"] > 0 and at_bank1["abbrev_hits"] == at_bank1["cells"]
+             census["fresh"] and at_bank1["cells"] > 0 and at_bank1["abbrev_hits"] == at_bank1["cells"]
              and at_bank0["abbrev_hits"] < at_bank0["cells"],
              "every named LCD cell after one bank right abbreviates the name of the track in the same "
              "slot of tracks 9-16, and not every one abbreviates tracks 1-8",
@@ -300,9 +290,11 @@ ev.restored("862/window-back-at-bank-0",
 
 # Optional fixture: 24 or more unique six-character ASCII alphanumeric track names.
 # Compare the actual outward and return moves. This cannot prove follow-selection behavior.
+final_census = track_names(d)
 ev.note("862/exact-scribble-windows", {
+    "fresh": final_census["fresh"], "fetched_at": final_census["fetched_at"],
     "comparison": compare_windows(
-        census, [right1, right2, left1, left0, count2], track_names(d),
+        census, [right1, right2, left1, left0, count2], final_census,
         [held, held_right2, held_left1, held_left0, held_count2]),
     "track_count": len(names),
 })

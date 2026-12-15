@@ -1,12 +1,19 @@
 import unittest
+from unittest.mock import Mock
 
-from scribble_window import compare_windows
+from scribble_window import compare_windows, track_names
 
 
 class ScribbleWindowTests(unittest.TestCase):
     def setUp(self):
         self.names = [f"AX{i:04}" for i in range(25)]
-        self.census = dict(readable=True, source="ax_live", ids=list(range(25)), names=self.names)
+        self.refresh = dict(operation="system.refresh_cache", refreshed=True, source="ax_fallback_poller",
+                            changed_sections=["project", "tracks"])
+        self.tracks = dict(readable=True, source="ax_live", ax_occluded=False, reason="track_population_not_verified",
+                           fetched_at="2026-01-01T00:00:01.000Z",
+                           data=[dict(id=i, name=name) for i, name in enumerate(self.names)])
+        self.census = self.snapshot(self.refresh, self.tracks)
+        self.names = self.census["names"]
         self.rows = ["".join(name + " " for name in self.names[i:i+8]) for i in (0, 8, 16)]
         self.moves = []
         for start, end in [(0, 1), (1, 2), (2, 1), (1, 0)]:
@@ -43,8 +50,38 @@ class ScribbleWindowTests(unittest.TestCase):
                     self.assertEqual(self.result(), "unstable_window")
                     self.held[index] = rows
 
+    def snapshot(self, refresh, tracks):
+        driver = Mock()
+        driver.tool.return_value = refresh
+        driver.resource.return_value = tracks
+        return track_names(driver)
+
     def result(self, **after):
-        return compare_windows(self.census, self.moves + [self.double], {**self.census, **after}, self.held)
+        end = {**self.census, "fetched_at": "2026-01-01T00:00:10.000Z", **after}
+        return compare_windows(self.census, self.moves + [self.double], end, self.held)
+
+    def test_matching_rows_require_two_separate_track_observations(self):
+        for stamp in [None, "invalid", self.census["fetched_at"], "2026-01-01T00:00:00.999Z"]:
+            with self.subTest(stamp=stamp):
+                self.assertEqual(self.result(fetched_at=stamp), "unstable_census")
+        self.census["project_epoch"] = 5
+        self.assertEqual(self.result(project_epoch=6), "unstable_census")
+        self.assertEqual(self.result(project_epoch=5), "exact_three_window_round_trip")
+
+    def test_recent_cache_label_does_not_prove_a_track_refresh(self):
+        later = dict(self.tracks, fetched_at="2026-01-01T00:00:10.000Z")
+        for receipt, resource in [("scheduled", later), (self.refresh, ["invalid"])]:
+            self.assertEqual(self.result(**self.snapshot(receipt, resource)), "unstable_census")
+        for changes in [dict(refreshed=False), dict(refreshed=1), dict(changed_sections=["transport"]),
+                        dict(changed_sections="tracks"), dict(operation="other"), dict(source="none")]:
+            with self.subTest(changes=changes):
+                end = self.snapshot({**self.refresh, **changes}, later)
+                self.assertEqual(self.result(**end), "unstable_census")
+        for changes in [dict(ax_occluded=True), dict(ax_occluded=None), dict(reason="collapsed_track_stack"),
+                        dict(collapsed_stacks=[1]), dict(data=[{"id": False}]), dict(data=None)]:
+            with self.subTest(changes=changes):
+                end = self.snapshot(self.refresh, {**later, **changes})
+                self.assertEqual(self.result(**end), "unstable_census")
 
     def test_round_trip_is_only_a_comparison(self):
         self.assertEqual(self.result(), "exact_three_window_round_trip")
