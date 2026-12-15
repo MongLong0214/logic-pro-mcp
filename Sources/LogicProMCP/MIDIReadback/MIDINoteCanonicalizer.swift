@@ -60,6 +60,13 @@ func hasValidComparisonTiming(_ note: MIDINoteEvent) -> Bool {
         && !note.startTicks.addingReportingOverflow(note.durationTicks).overflow
 }
 
+func midiPPQGreatestCommonDivisor(_ first: Int, _ second: Int) -> Int {
+    var a = first
+    var b = second
+    while b != 0 { (a, b) = (b, a % b) }
+    return a
+}
+
 /// Exact comparison requires integral start and duration ticks on the
 /// destination grid. Rounding can hide a moved note or erase a short one.
 func normalizePPQ(
@@ -70,11 +77,9 @@ func normalizePPQ(
     guard sourcePPQ > 0, destinationPPQ > 0 else { return nil }
 
     // Reduce once so a representable result cannot overflow an intermediate product.
-    var a = sourcePPQ
-    var b = destinationPPQ
-    while b != 0 { (a, b) = (b, a % b) }
-    let divisor = Int64(sourcePPQ / a)
-    let multiplier = Int64(destinationPPQ / a)
+    let common = midiPPQGreatestCommonDivisor(sourcePPQ, destinationPPQ)
+    let divisor = Int64(sourcePPQ / common)
+    let multiplier = Int64(destinationPPQ / common)
     func scale(_ ticks: Int64) -> Int64? {
         guard ticks.isMultiple(of: divisor) else { return nil }
         let (value, overflow) = (ticks / divisor).multipliedReportingOverflow(by: multiplier)

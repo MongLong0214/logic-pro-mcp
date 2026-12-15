@@ -81,8 +81,30 @@ import Testing
     @Test func regionDiffCannotRoundDifferentPositionsOntoOneTick() {
         let a = makeSnapshot(ppq: 480, notes: [makeNote(pitch: 60, start: 1, duration: 480)])
         let b = makeSnapshot(ppq: 720, notes: [makeNote(pitch: 60, start: 2, duration: 720)])
-        #expect(diffRegions(before: a, after: b) == nil)
-        #expect(diffRegions(before: b, after: a) == nil)
+        let forward = diffRegions(before: a, after: b)
+        let reverse = diffRegions(before: b, after: a)
+        #expect(forward?.ppq == 1440)
+        #expect(reverse?.ppq == 1440)
+        let earlier = makeNote(pitch: 60, start: 3, duration: 1440)
+        let later = makeNote(pitch: 60, start: 4, duration: 1440)
+        #expect(forward?.added == [later])
+        #expect(forward?.removed == [earlier])
+        #expect(reverse?.added == [earlier])
+        #expect(reverse?.removed == [later])
+    }
+
+    @Test func commonGridPreservesExactInputsAndRefusesOverflow() {
+        let a = makeSnapshot(ppq: 480, notes: [makeNote(pitch: 60, start: 2, duration: 480)])
+        let b = makeSnapshot(ppq: 720, notes: [makeNote(pitch: 60, start: 3, duration: 720)])
+        let exact = diffRegions(before: a, after: b)
+        #expect(exact?.ppq == 720)
+        #expect(exact?.added == [])
+        #expect(exact?.removed == [])
+
+        let odd = makeSnapshot(ppq: 2, notes: [makeNote(pitch: 60, start: 1, duration: 1)])
+        #expect(diffRegions(before: odd, after: makeSnapshot(ppq: Int.max)) == nil)
+        let large = makeSnapshot(ppq: 3, notes: [makeNote(pitch: 60, start: Int64.max / 2, duration: 1)])
+        #expect(diffRegions(before: odd, after: large) == nil)
     }
 
     @Test func invalidSourceTimingCannotProduceARegionDelta() {

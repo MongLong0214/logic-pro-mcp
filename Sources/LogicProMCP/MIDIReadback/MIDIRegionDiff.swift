@@ -11,16 +11,29 @@
 func diffRegions(
     before: MIDIRegionNoteSnapshot,
     after: MIDIRegionNoteSnapshot
-) -> (added: [MIDINoteEvent], removed: [MIDINoteEvent])? {
+) -> (added: [MIDINoteEvent], removed: [MIDINoteEvent], ppq: Int)? {
     // Both sides must be complete (a decoded/incomplete payload keeps its notes but
     // must not drive added/removed claims) and must normalize without overflow —
     // else there is no trustworthy diff.
-    guard before.complete, after.complete else { return nil }
-    let comparisonPPQ = max(max(before.ppq, after.ppq), 1)
-    guard let previousNotes = normalizePPQ(before.notes, from: before.ppq, to: comparisonPPQ),
-          let currentNotes = normalizePPQ(after.notes, from: after.ppq, to: comparisonPPQ) else {
-        return nil
+    guard before.complete, after.complete, before.ppq > 0, after.ppq > 0 else { return nil }
+    func normalized(at ppq: Int) -> ([MIDINoteEvent], [MIDINoteEvent])? {
+        guard let a = normalizePPQ(before.notes, from: before.ppq, to: ppq),
+              let b = normalizePPQ(after.notes, from: after.ppq, to: ppq) else { return nil }
+        return (a, b)
     }
+
+    // Retain the finer source grid when exact. Otherwise use the smallest
+    // grid divisible by both PPQs, so a sub-tick edit cannot round away.
+    var comparisonPPQ = max(before.ppq, after.ppq)
+    var pair = normalized(at: comparisonPPQ)
+    if pair == nil {
+        let common = midiPPQGreatestCommonDivisor(before.ppq, after.ppq)
+        let (grid, overflow) = (before.ppq / common).multipliedReportingOverflow(by: after.ppq)
+        guard !overflow, grid != comparisonPPQ else { return nil }
+        comparisonPPQ = grid
+        pair = normalized(at: grid)
+    }
+    guard let (previousNotes, currentNotes) = pair else { return nil }
     let previous = comparisonNotes(previousNotes, ppq: comparisonPPQ)
     let current = comparisonNotes(currentNotes, ppq: comparisonPPQ)
 
@@ -35,5 +48,5 @@ func diffRegions(
             added.append(note)
         }
     }
-    return (added: added, removed: unmatchedPrevious)
+    return (added: added, removed: unmatchedPrevious, ppq: comparisonPPQ)
 }
