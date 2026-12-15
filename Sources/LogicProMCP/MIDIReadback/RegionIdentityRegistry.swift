@@ -270,11 +270,17 @@ struct SelectedMIDIRegion {
               case .success(let siblings) = AXHelpers.childrenResult(split, runtime: ax),
               siblings.filter({ CFEqual($0, left) }).count == 1,
               siblings.filter({ CFEqual($0, right) }).count == 1,
+              case .success(let headerControls) = AXHelpers.childrenResult(left, runtime: ax),
+              headerControls.filter({ CFEqual($0, rail) }).count == 1,
               case .success(let controls) = AXHelpers.childrenResult(right, runtime: ax),
               controls.filter({ CFEqual($0, content) }).count == 1
         else { return false }
-        sampled += [SampledList(rail, kAXChildrenAttribute, rows), SampledList(split, kAXChildrenAttribute, siblings),
-                    SampledList(right, kAXChildrenAttribute, controls)]
+        // A detached rail may still expose its old rows and parent. Renew its
+        // membership after the rows, then renew both scroll areas in the split.
+        sampled += [SampledList(split, kAXChildrenAttribute, siblings),
+                    SampledList(left, kAXChildrenAttribute, headerControls),
+                    SampledList(right, kAXChildrenAttribute, controls),
+                    SampledList(rail, kAXChildrenAttribute, rows)]
         var axes = Set<String>()
         for bar in controls where !CFEqual(bar, content) {
             guard let role = AXHelpers.getRole(bar, runtime: ax) else { return false }

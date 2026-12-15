@@ -898,6 +898,48 @@ import Testing
         }
     }
 
+    @Test func detachedHeaderRailCannotProveAnEmptySelection() throws {
+        let f = try Self.arrangeFixture()
+        let b = f.builder
+        b.setAttribute(b.element(5004), kAXSelectedAttribute as String, false)
+        b.setAttribute(b.element(5003), kAXSelectedChildrenAttribute as String, [AXUIElement]())
+        let probe = Probe()
+        let runtime = Self.materializingRuntime(f, probe: probe, attributeValueHandler: { element, key in
+            if CFEqual(element, b.element(5013)), key == kAXValueAttribute as String {
+                b.setChildren(b.element(5005), [])
+                probe.armed = true
+            }
+            return nil
+        })
+        #expect(throws: SelectedRegionEventListReader.Refusal.selectionUnreadable) {
+            _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        }
+        #expect(probe.armed)
+        #expect(probe.writes == 0)
+    }
+
+    @Test func detachedHeaderRailCannotAuthorizeRowSelection() throws {
+        for sample in 1...8 {
+            let f = try Self.arrangeFixture(hollow: true)
+            let b = f.builder
+            let probe = Probe()
+            let runtime = Self.materializingRuntime(f, probe: probe, violates: { probe.armed },
+                                                    attributeValueHandler: { element, key in
+                guard CFEqual(element, b.element(5013)), key == kAXValueAttribute as String else { return nil }
+                probe.reads += 1
+                if probe.reads == sample {
+                    // The old rail and its header still answer through their stale parent links.
+                    b.setChildren(b.element(5005), [])
+                    probe.armed = true
+                }
+                return nil
+            })
+            let result = try? SelectedRegionEventListReader.readProduction(runtime: runtime)
+            #expect(probe.violations == 0)
+            if probe.armed { #expect(result == nil) }
+        }
+    }
+
     @Test func offTreeSelectionCannotMeanAnEmptySelection() throws {
         let f = try Self.arrangeFixture()
         let b = f.builder
