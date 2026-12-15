@@ -154,7 +154,12 @@ actor MockKeyCmdTransport: KeyCmdTransportProtocol {
         prepared = true
     }
 
-    func send(_ bytes: [UInt8]) async throws {
+    func sendPreparedLearn(_ bytes: [UInt8], stillArmed: @Sendable () -> Bool) throws {
+        guard stillArmed() else { throw CancellationError() }
+        try send(bytes)
+    }
+
+    func send(_ bytes: [UInt8]) throws {
         sendAttempts += 1
         if failOnSendAttempts.contains(sendAttempts) {
             throw MockKeyCmdTransportError.sendFailed

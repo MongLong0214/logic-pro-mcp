@@ -12,7 +12,7 @@ import Foundation
 enum MIDIKeyCommandCheckSession {
     typealias Outcome = MIDIKeyCommandSetup.CheckResult
 
-    struct Runtime {
+    struct Runtime: Sendable {
         var activateLogic: @Sendable () -> Void
         var logicIsFrontmost: @Sendable () -> Bool
         var postOptionK: @Sendable () -> Bool
@@ -210,7 +210,7 @@ enum MIDIKeyCommandCheckSession {
     static func learn(
         entry: MIDIKeyCommandBindingCatalog.Entry,
         runtime: Runtime,
-        send: @escaping @Sendable ([UInt8]) async throws -> Void
+        send: @escaping MIDIKeyCommandLearnSession.Sender
     ) async -> MIDIKeyCommandSetup.LearnResult {
         guard entry.operation == "transport.toggle_metronome", let locale = runtime.uiLocale(),
               let query = MIDIKeyCommandBindingCatalog.searchQuery(for: entry, locale: locale) else {
@@ -226,7 +226,7 @@ enum MIDIKeyCommandCheckSession {
         case .failed(let stage, let cleanup):
             return .failed(stage: stage, cleanupConfirmed: cleanup, writeAttempted: false)
         case .ready(let search):
-            func ownedWindow() -> AXUIElement? {
+            @Sendable func ownedWindow() -> AXUIElement? {
                 guard runtime.ownsGate(), !runtime.isCancelled(), runtime.logicIsFrontmost(),
                       runtime.uiLocale() == locale,
                       case .observed(let census) = keyCommandsWindowCensus(runtime: runtime),

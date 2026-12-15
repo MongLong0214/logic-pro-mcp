@@ -12,17 +12,19 @@ enum MIDIKeyCommandLearnSession {
     typealias Entry = MIDIKeyCommandBindingCatalog.Entry
     typealias Result = MIDIKeyCommandSetup.LearnResult
 
-    struct Runtime {
+    typealias Sender = @Sendable ([UInt8], @Sendable () -> Bool) async throws -> Void
+
+    struct Runtime: Sendable {
         let ax: AXHelpers.Runtime
         // Re-census the owned window, foreground, filter and absence of sheets.
-        let ownedWindow: () -> AXUIElement?
-        let locale: () -> String?
+        let ownedWindow: @Sendable () -> AXUIElement?
+        let locale: @Sendable () -> String?
         let permitsMutation: @Sendable () -> Bool
-        let send: ([UInt8]) async throws -> Void
-        let settle: () async -> Void
+        let send: Sender
+        let settle: @Sendable () async -> Void
     }
 
-    private struct Target {
+    private struct Target: Sendable {
         let window: AXUIElement
         let row: AXUIElement
         let outline: AXUIElement
@@ -107,7 +109,7 @@ enum MIDIKeyCommandLearnSession {
 
     static func run(entry: Entry, runtime: Runtime) async -> Result {
         let ax = runtime.ax
-        func authorized() -> Bool { !Task.isCancelled && runtime.permitsMutation() }
+        @Sendable func authorized() -> Bool { !Task.isCancelled && runtime.permitsMutation() }
         guard authorized(), entry.operation == "transport.toggle_metronome",
               MIDIKeyCommandBindingCatalog.entries.contains(entry),
               MIDIKeyCommandsChannel.mappingTable[entry.operation] == entry.cc,
@@ -116,7 +118,7 @@ enum MIDIKeyCommandLearnSession {
             return .failed(stage: "learn_target", cleanupConfirmed: true, writeAttempted: false)
         }
 
-        func read() -> Reading? {
+        @Sendable func read() -> Reading? {
             guard authorized(), let current = resolve(entry, runtime), target.matches(current),
                   AXHelpers.getRole(target.learn, runtime: ax) == (kAXCheckBoxRole as String),
                   let title = AXHelpers.getTitle(target.learn, runtime: ax),
@@ -153,9 +155,16 @@ enum MIDIKeyCommandLearnSession {
         guard let first = read(), !first.armed else {
             return .failed(stage: "learn_unavailable", cleanupConfirmed: false, writeAttempted: false)
         }
-        guard first.observation == .missing else {
-            return .conflict(cleanupConfirmed: true, writeAttempted: false)
+        func refusalBeforeArming(_ observation: MIDIKeyCommandBindingObservation) -> Result? {
+            switch observation {
+            case .missing: return nil
+            case .provisional, .unreadable:
+                return .failed(stage: "learn_readback", cleanupConfirmed: true, writeAttempted: false)
+            case .matchingLabelUnverifiedSource, .conflicting:
+                return .conflict(cleanupConfirmed: true, writeAttempted: false)
+            }
         }
+        if let refusal = refusalBeforeArming(first.observation) { return refusal }
         if !first.selected {
             guard authorized(), AXHelpers.setAttribute(
                 target.outline, kAXSelectedRowsAttribute, [target.row] as CFArray, runtime: ax
@@ -167,9 +176,7 @@ enum MIDIKeyCommandLearnSession {
         guard let selected = read(), selected.selected, !selected.armed else {
             return .failed(stage: "learn_selection", cleanupConfirmed: false, writeAttempted: false)
         }
-        guard selected.observation == .missing else {
-            return .conflict(cleanupConfirmed: true, writeAttempted: false)
-        }
+        if let refusal = refusalBeforeArming(selected.observation) { return refusal }
         guard press() else {
             return .failed(stage: "learn_press", cleanupConfirmed: false, writeAttempted: true)
         }
@@ -181,7 +188,9 @@ enum MIDIKeyCommandLearnSession {
         // transition. It is never an empty initial row or proof of a binding.
         switch armed.observation {
         case .missing, .provisional: break
-        default:
+        case .unreadable:
+            return .failed(stage: "learn_readback", cleanupConfirmed: disarm(), writeAttempted: true)
+        case .matchingLabelUnverifiedSource, .conflicting:
             return .conflict(cleanupConfirmed: disarm(), writeAttempted: true)
         }
         guard authorized() else {
@@ -190,7 +199,13 @@ enum MIDIKeyCommandLearnSession {
         do {
             // Send only the binding value. A release while Learn is armed can
             // teach the wrong value. Never repeat an uncertain send.
-            try await runtime.send([0xB0 | (entry.channel - 1), entry.cc, entry.value])
+            try await runtime.send([0xB0 | (entry.channel - 1), entry.cc, entry.value]) {
+                guard let live = read(), live.selected, live.armed else { return false }
+                switch live.observation {
+                case .missing, .provisional: return true
+                default: return false
+                }
+            }
         } catch {
             _ = disarm()
             return .failed(stage: "learn_send", cleanupConfirmed: false, writeAttempted: true)

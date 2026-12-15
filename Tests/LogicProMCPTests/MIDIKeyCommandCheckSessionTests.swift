@@ -423,7 +423,7 @@ import Testing
     @Test func failedActivationCannotPostOptionK() async throws {
         let f = fixture(frontmost: false)
         let entry = try #require(MIDIKeyCommandBindingCatalog.entries.first)
-        let result = await MIDIKeyCommandCheckSession.learn(entry: entry, runtime: f.runtime) { _ in
+        let result = await MIDIKeyCommandCheckSession.learn(entry: entry, runtime: f.runtime) { _, _ in
             Issue.record("Unexpected MIDI send")
         }
         #expect(result == .failed(stage: "open_key_commands", cleanupConfirmed: true, writeAttempted: false))
@@ -443,7 +443,7 @@ import Testing
     @Test func alreadyArmedLearnLeavesTheWindowOpen() async throws {
         let f = fixture(armedLearn: true, matchingAssignment: "")
         let entry = try #require(MIDIKeyCommandBindingCatalog.entries.first)
-        let outcome = await MIDIKeyCommandCheckSession.learn(entry: entry, runtime: f.runtime) { _ in
+        let outcome = await MIDIKeyCommandCheckSession.learn(entry: entry, runtime: f.runtime) { _, _ in
             Issue.record("Unexpected MIDI send")
         }
         #expect(outcome == .failed(stage: "learn_unavailable", cleanupConfirmed: false, writeAttempted: false))

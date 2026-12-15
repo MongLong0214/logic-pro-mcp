@@ -556,8 +556,8 @@ struct SystemDispatcher: OperationTraceDispatching {
             }
             return await MIDIKeyCommandCheckSession.learn(
                 entry: entry, runtime: .production(ownsGate: ownsGate)
-            ) { bytes in
-                try await channel.sendLearnValue(bytes, entry: entry) {
+            ) { bytes, stillArmed in
+                try await channel.sendLearnValue(bytes, entry: entry, stillArmed: stillArmed) {
                     let current = await router.ownsLearnChannel(channel)
                     return current && ownsGate()
                 }

@@ -7,6 +7,7 @@ import Testing
 final class MIDILearnFixture: @unchecked Sendable {
     enum Fault: CaseIterable {
         case none, clearedOnDisarm, occupied, provisional, alreadyArmed, disabled, wrongButton, duplicateLearn
+        case unreadable, selectionProvisional, armUnreadable
         case foreignRow, ignoredSelection, selectionConflict, armConflict, neverArmed
         case sheet, lostGate, replacedWindow, failedSend, wrongCC, timeout, staysArmed
     }
@@ -20,7 +21,11 @@ final class MIDILearnFixture: @unchecked Sendable {
 
     init(_ fault: Fault = .none) { self.fault = fault }
 
-    func run(_ entry: MIDIKeyCommandBindingCatalog.Entry) async -> MIDIKeyCommandSetup.LearnResult {
+    func run(
+        _ entry: MIDIKeyCommandBindingCatalog.Entry,
+        channel: MIDIKeyCommandsChannel? = nil,
+        changeSelectionDuringAuthorization: Bool = false
+    ) async -> MIDIKeyCommandSetup.LearnResult {
         let window = builder.element(1)
         let header = builder.element(2)
         let outline = builder.element(3)
@@ -48,7 +53,7 @@ final class MIDILearnFixture: @unchecked Sendable {
         builder.setRole(assignment, kAXStaticTextRole as String)
         builder.setFrame(assignment, x: 500, y: 100, width: 180, height: 18)
         builder.setAttribute(assignment, kAXValueAttribute as String,
-                             fault == .occupied ? "CC 40 (127)" : fault == .provisional ? "1" : "")
+                             fault == .occupied ? "CC 40 (127)" : fault == .provisional ? "1" : fault == .unreadable ? "?" : "")
         builder.setAttribute(outline, kAXSelectedRowsAttribute as String, [AXUIElement]())
         builder.setRole(learn, kAXCheckBoxRole as String)
         builder.setAttribute(learn, kAXTitleAttribute as String,
@@ -78,6 +83,9 @@ final class MIDILearnFixture: @unchecked Sendable {
                 guard CFEqual(element, outline), key == (kAXSelectedRowsAttribute as String) else { return false }
                 selections += 1
                 if fault != .ignoredSelection { builder.setAttribute(element, key, value) }
+                if fault == .selectionProvisional {
+                    builder.setAttribute(assignment, kAXValueAttribute as String, "1")
+                }
                 if fault == .selectionConflict {
                     builder.setAttribute(assignment, kAXValueAttribute as String, "CC 42 (127)")
                 }
@@ -93,6 +101,9 @@ final class MIDILearnFixture: @unchecked Sendable {
                 }
                 if armed && fault == .none {
                     builder.setAttribute(assignment, kAXValueAttribute as String, "1")
+                }
+                if armed && fault == .armUnreadable {
+                    builder.setAttribute(assignment, kAXValueAttribute as String, "?")
                 }
                 if fault == .armConflict {
                     builder.setAttribute(assignment, kAXValueAttribute as String, "CC 42 (127)")
@@ -110,7 +121,17 @@ final class MIDILearnFixture: @unchecked Sendable {
             ownedWindow: { [self] in fault == .replacedWindow && presses > 0 ? extra : window },
             locale: { "en-US" },
             permitsMutation: { [self] in owned },
-            send: { [self] bytes in
+            send: { [self] bytes, stillArmed in
+                if let channel {
+                    try await channel.sendLearnValue(bytes, entry: entry, stillArmed: stillArmed) { [self] in
+                        if changeSelectionDuringAuthorization {
+                            builder.setAttribute(builder.element(3), kAXSelectedRowsAttribute as String, [builder.element(8)])
+                        }
+                        return true
+                    }
+                } else if !stillArmed() {
+                    throw CancellationError()
+                }
                 sends.append(bytes)
                 if fault == .failedSend { throw CancellationError() }
                 builder.setAttribute(assignment, kAXValueAttribute as String, "1")
@@ -126,6 +147,15 @@ final class MIDILearnFixture: @unchecked Sendable {
 }
 
 @Suite struct MIDIKeyCommandLearnSessionTests {
+    @Test(arguments: [MIDILearnFixture.Fault.provisional, .unreadable, .selectionProvisional, .armUnreadable])
+    func uncertainLabelsAreNotBindingConflicts(fault: MIDILearnFixture.Fault) async throws {
+        let fixture = MIDILearnFixture(fault)
+        let outcome = await fixture.run(try #require(MIDIKeyCommandBindingCatalog.entries.first))
+        #expect(outcome == .failed(stage: "learn_readback", cleanupConfirmed: true,
+                                   writeAttempted: fault == .armUnreadable))
+        #expect(fixture.sends.isEmpty)
+    }
+
     @Test func refusesOtherCatalogEntriesBeforeSelection() async throws {
         let fixture = MIDILearnFixture()
         let entry = try #require(MIDIKeyCommandBindingCatalog.checkEntries.first {
@@ -163,7 +193,7 @@ final class MIDILearnFixture: @unchecked Sendable {
         case .sheet, .lostGate, .replacedWindow, .neverArmed:
             #expect(fixture.sends.isEmpty)
             #expect(fixture.presses == 1)
-        case .armConflict:
+        case .armConflict, .armUnreadable:
             #expect(fixture.sends.isEmpty)
             #expect(fixture.presses == 2)
         default:
@@ -183,19 +213,19 @@ final class MIDILearnFixture: @unchecked Sendable {
     let owned = try #require(await router.learnChannel())
     #expect(owned === channel)
     let value: [UInt8] = [0xBF, 98, 127]
-    try await owned.sendLearnValue(value, entry: entry) { await router.ownsLearnChannel(owned) }
+    try await owned.sendLearnValue(value, entry: entry, stillArmed: { true }) { await router.ownsLearnChannel(owned) }
     #expect(await transport.sentBytes == [value])
     #expect(await !owned.isReady(operation: entry.operation))
     await #expect(throws: CancellationError.self) {
-        try await owned.sendLearnValue([0xBF, 98, 0], entry: entry) { true }
+        try await owned.sendLearnValue([0xBF, 98, 0], entry: entry, stillArmed: { true }) { true }
     }
     let other = try #require(MIDIKeyCommandBindingCatalog.checkEntries.first { $0 != entry })
     await #expect(throws: CancellationError.self) {
-        try await owned.sendLearnValue([0xBF, other.cc, 127], entry: other) { true }
+        try await owned.sendLearnValue([0xBF, other.cc, 127], entry: other, stillArmed: { true }) { true }
     }
     await router.register(MIDIKeyCommandsChannel(transport: MockKeyCmdTransport()))
     await #expect(throws: CancellationError.self) {
-        try await owned.sendLearnValue(value, entry: entry) { await router.ownsLearnChannel(owned) }
+        try await owned.sendLearnValue(value, entry: entry, stillArmed: { true }) { await router.ownsLearnChannel(owned) }
     }
     #expect(await transport.sendAttempts == 1)
     await router.stopAll()
