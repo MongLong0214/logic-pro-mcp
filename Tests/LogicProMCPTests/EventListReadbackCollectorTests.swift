@@ -1549,6 +1549,34 @@ import Testing
         #expect(probe.writes == (hollow ? 2 : 0))
     }
 
+    @Test(arguments: ["before", "after", "duplicate"])
+    func bindingRequiresTheSameLaneChildrenAsCoverage(change: String) throws {
+        let f = try Self.arrangeFixture(hollow: true)
+        let b = f.builder
+        let lane = b.element(5003), item = b.element(5004)
+        let other = Self.addSecondLane(f).region
+        let probe = Probe()
+        let runtime = Self.materializingRuntime(f, probe: probe, attributeValueHandler: { element, key in
+            if CFEqual(element, lane), key == kAXSelectedChildrenAttribute as String {
+                probe.reads += 1
+                probe.armed = probe.reads == 1
+            }
+            return nil
+        }, childrenResultHandler: { element in
+            guard probe.armed, CFEqual(element, lane) else { return nil }
+            probe.armed = false
+            switch change {
+            case "before": return .success([other, item])
+            case "after": return .success([item, other])
+            default: return .success([item, item])
+            }
+        })
+        #expect(throws: SelectedRegionEventListReader.Refusal.selectionUnreadable) {
+            _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        }
+        #expect(probe.writes == 0)
+    }
+
     @Test(arguments: [true, false])
     func numericRegionSelectionCannotAuthorizeMaterialization(selected: Bool) throws {
         // Inventory and lane coverage read both regions. Binding also reads the selected item.

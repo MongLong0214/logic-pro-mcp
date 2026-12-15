@@ -96,7 +96,7 @@ struct SelectedMIDIRegion {
             sampled.append(SampledList(parent, kAXChildrenAttribute, rows))
         }
         let rail = headers.compactMap { AXHelpers.getDescription($0, runtime: ax) }
-        var binding = selected.count == 1
+        let binding = selected.count == 1
             ? bind(region: selected[0].identity, inventory: inventory, headers: headers, rail: rail,
                    lanes: lanes, window: window, content: content, runtime: runtime)
             : nil
@@ -112,7 +112,8 @@ struct SelectedMIDIRegion {
         let onePage = singlePage(content: content, headers: headers, window: window, runtime: runtime,
                                  sampled: &sampled)
         let aligned = try laneCoverage(lanes, rail: rail, inventory: inventory,
-                                       selected: selected.map { $0.item }, sampled: &sampled, ax: ax)
+                                       selected: selected.map { $0.item }, binding: binding,
+                                       sampled: &sampled, ax: ax)
         // A detached legend can still report its old children. Check the path
         // from the window and the visibility value again after sampling the lanes.
         if shown {
@@ -136,9 +137,9 @@ struct SelectedMIDIRegion {
             return (selection, nil)
         }
         guard selected.count == 1 else { return (selection, nil) }
-        guard binding != nil else { throw Reader.Refusal.regionBindingUnavailable }
-        binding?.populationProven = populationProven
-        return (selection, binding)
+        guard var target = binding?.target else { throw Reader.Refusal.regionBindingUnavailable }
+        target.populationProven = populationProven
+        return (selection, target)
     }
 
     // Walk every structural role, including tab groups. Table data and editable text cannot
@@ -210,6 +211,7 @@ struct SelectedMIDIRegion {
     private static func laneCoverage(
         _ lanes: [AXUIElement], rail: [String],
         inventory: AccessibilityChannel.RegionEnumerationResult, selected expected: [AXUIElement],
+        binding: (target: Self, children: [AXUIElement])?,
         sampled: inout [SampledList], ax: AXHelpers.Runtime
     ) throws -> Bool {
         var matches = !rail.isEmpty && lanes.count >= rail.count
@@ -224,6 +226,12 @@ struct SelectedMIDIRegion {
             case .success(let list): children = list
             case .failure(let error) where error.raw == AXError.noValue.rawValue && selected.isEmpty: children = []
             case .failure: throw Reader.Refusal.selectionUnreadable
+            }
+            // Flattening all lanes preserves global order even when a region crosses
+            // a track boundary. Confirm the exact list that supplied the ordinal.
+            if let binding, CFEqual(lane, binding.target.area),
+               !children.elementsEqual(binding.children, by: { CFEqual($0, $1) }) {
+                throw Reader.Refusal.selectionUnreadable
             }
             sampled.append(SampledList(lane, kAXSelectedChildrenAttribute, selected))
             sampled.append(SampledList(lane, kAXChildrenAttribute, children))
@@ -311,7 +319,7 @@ struct SelectedMIDIRegion {
         region: Reader.RegionIdentity, inventory: AccessibilityChannel.RegionEnumerationResult,
         headers: [AXUIElement], rail: [String], lanes: [AXUIElement],
         window: AXUIElement, content: AXUIElement, runtime: AXLogicProElements.Runtime
-    ) -> Self? {
+    ) -> (target: Self, children: [AXUIElement])? {
         let ax = runtime.ax
         guard let document: String = AXHelpers.getAttribute(window, kAXDocumentAttribute, runtime: ax),
               let url = URL(string: document), url.isFileURL, !url.path.isEmpty,
@@ -347,8 +355,9 @@ struct SelectedMIDIRegion {
 
         guard rail.filter({ $0 == title }).count == 1, rail[region.trackIndex] == title else { return nil }
         // The population proof is attached by `observe` after its closing lane read.
-        return Self(window: window, document: document, header: headers[region.trackIndex],
-                    area: area, item: entry.item, region: region, ordinal: ordinal, populationProven: false)
+        let target = Self(window: window, document: document, header: headers[region.trackIndex],
+                          area: area, item: entry.item, region: region, ordinal: ordinal, populationProven: false)
+        return (target, children)
     }
 
     func matches(window current: AXUIElement, path: String, runtime: AXLogicProElements.Runtime) -> Bool {
