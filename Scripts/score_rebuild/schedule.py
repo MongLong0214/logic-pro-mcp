@@ -46,7 +46,7 @@ def peak_bytes():
 
 
 def _host(folder, kind):
-    require(kind in ("arrangement", "edits"), "bad_session")
+    require(kind in ("arrangement", "balanced", "edits"), "bad_session")
     parent = private_dir(private_dir(folder / "Host") / kind)
     receipts = []
     for child in parent.iterdir():
@@ -78,12 +78,28 @@ def routing(score, receipt):
     return dict(headers=headers, groups=receipt["groups"])
 
 
-def native(song, folder, score, refs):
-    full, result = _host(folder, "arrangement")
+def corrections(report):
+    """Only retry a level-only failure within the channel fader's useful range."""
+    if report["failures"] != ["track_level_mismatch"]:
+        return {}
+    changes = {}
+    for row in report["lines"]:
+        if row["muted"]:
+            continue
+        error = row["levelErrorDb"]
+        if not -6 <= error <= 12:
+            return {}
+        if abs(error) > .5:
+            changes[row["region"]] = round(-error, 2)
+    return changes
+
+
+def arrangement(song, folder, score, refs, assets, kind, targets):
+    full, result = _host(folder, kind)
+    require(result["targets"] == targets, "level_request_changed")
     require(result["mutes"] == unattended.project_mutes(score, "arrangement"), "arrangement_mutes")
     title = read_json(folder / "request.json")["project"]
     project = full / (title + ".logicx")
-    assets = proof.expected(folder, score)
     current = proof.package(project, score, assets)
     require(current["mediaDigest"] == result["final"]["mediaDigest"]
             and current["projectData"] == result["final"]["projectData"], "project_changed")
@@ -92,6 +108,32 @@ def native(song, folder, score, refs):
                                       [full / (line.name + ".wav") for line in score.lines])
     silence = inventory.audio(full / "Silence.wav")
     require(silence.peak < .00001, "unexpected_audio_path")
+    if report["reopen"]["markersInExport"] != len(score.markers):
+        report["failures"].append("missing_arrangement_markers")
+    if song.supplied:
+        report["mixPeak"] = inventory.audio(full / "Mix.wav").peak
+        if report["mixPeak"] >= .99999:
+            report["failures"].append("mix_headroom")
+    report.update(routing=dict(arrangement=routing(score, result)), package=current,
+                  project=project.name, silence=silence.peak, host=dict(arrangement=str(full.relative_to(folder))))
+    return full, report
+
+
+def level_pass(song, folder, score, refs, assets):
+    full, report = arrangement(song, folder, score, refs, assets, "arrangement", {})
+    targets = corrections(report) if song.supplied else {}
+    if targets:
+        put_json(folder / "initial-audit.json", report)
+        put_json(folder / "levels.json", targets)
+        full, report = arrangement(song, folder, score, refs, assets, "balanced", targets)
+        report["correctionDb"] = targets
+    return full, report
+
+
+def native(song, folder, score, refs):
+    assets = proof.expected(folder, score)
+    full, report = level_pass(song, folder, score, refs, assets)
+    current = report["package"]
     tracks = midi.deliver(score, data(full / "reopened.mid"), folder / "MIDI")
     edits, receipt = _host(folder, "edits")
     study, observations = probe.design(score)
@@ -104,14 +146,12 @@ def native(song, folder, score, refs):
     require(receipt["final"]["mediaDigest"] == current["mediaDigest"], "edit_bank_changed")
     trial = inventory.audio(edits / "Mix.wav")
     checks = probe.measure(inventory.decode(trial, trial.rate), trial.rate, observations)
-    report.update(edits=checks, midi=tracks, package=current, project=project.name,
-                  externalSampleReferences=0, silence=silence.peak, editBounce=trial.sha,
+    report.update(edits=checks, midi=tracks,
+                  externalSampleReferences=0, editBounce=trial.sha,
                   editMidi=digest(edits / "reopened.mid"))
     report["failures"].extend("edit_" + item for row in checks for item in row["failures"])
-    if report["reopen"]["markersInExport"] != len(score.markers):
-        report["failures"].append("missing_arrangement_markers")
-    report["routing"] = dict(arrangement=routing(score, result), edits=routing(study, receipt))
-    report["host"] = dict(arrangement=str(full.relative_to(folder)), edits=str(edits.relative_to(folder)))
+    report["routing"]["edits"] = routing(study, receipt)
+    report["host"]["edits"] = str(edits.relative_to(folder))
     put_json(folder / "audit.json", report)
     return "needs_review" if not report["failures"] else "failed_checks"
 

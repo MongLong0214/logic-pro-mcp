@@ -1,5 +1,6 @@
 """Run a single owned project, under the shared coordinator and live test lock."""
 import os
+import re
 from pathlib import Path
 import stat
 import subprocess
@@ -12,7 +13,7 @@ from .storage import (check_dir, data, digest, key, private_dir, put_json, read_
 
 def launch(folder, kind, attempt):
     """The parent waits for the coordinator, without holding the inner lease."""
-    require(kind in ("arrangement", "edits"), "bad_session")
+    require(kind in ("arrangement", "balanced", "edits"), "bad_session")
     command = os.environ.get("LPM_LOGIC_RUN")
     require(sys.platform == "darwin" and command and os.path.isabs(command)
             and os.access(command, os.X_OK), "shared_coordinator_required")
@@ -86,7 +87,7 @@ def stem_passes(score):
 
 def outputs(root, score, kind):
     names = ["saved.mid", "reopened.mid", "Mix.wav"]
-    if kind == "arrangement":
+    if kind != "edits":
         names += ["Silence.wav"] + [line.name + ".wav" for line in score.lines]
         names.extend(label + ".wav" for label in stem_passes(score))
     require(len(names) == len({name.casefold() for name in names}), "conflicting_output_names")
@@ -94,19 +95,53 @@ def outputs(root, score, kind):
 
 
 def project_mutes(score, kind):
-    return {line.region: kind == "arrangement" and line.muted for line in score.lines}
+    return {line.region: kind != "edits" and line.muted for line in score.lines}
+
+
+def seek_level(target, move, minimum, maximum):
+    """Bracket the requested dB value from unity using the strip's own readback."""
+    require(-12 <= target <= 6 and abs(target) >= .5, "invalid_level_target")
+    direction = 1 if target > 0 else -1
+    lower, upper = 0, None
+    limit = min(64, int(maximum - 173 if direction > 0 else 173 - minimum))
+    require(limit > 0, "invalid_level_range")
+    distance = min(4, limit)
+    for _ in range(10):
+        raw = 173 + direction * distance
+        actual, label = move(raw)
+        require(actual == raw and re.fullmatch(r"[+-]?\d+\.\d+ dB", label or ""),
+                "invalid_level_readback")
+        db = float(label.split()[0]) * direction
+        require(db > 0, "wrong_level_direction")
+        if abs(db - abs(target)) <= .15:
+            return actual, label
+        if db < abs(target):
+            lower = distance
+        else:
+            upper = distance
+        if upper is None:
+            distance = min(distance * 2, limit)
+        else:
+            distance = (lower + upper) // 2
+        require(distance > lower, "level_unreachable")
+    require(False, "level_unreachable")
 
 
 def _work(s, folder, kind, score, path, hashes):
     from . import exchange, logic, locales
     from .storage import publish
+    targets = read_json(folder / "levels.json") if kind == "balanced" else {}
+    active = {line.region for line in score.lines if not line.muted}
+    require(type(targets) is dict and set(targets) <= active and bool(targets) == (kind == "balanced")
+            and all(type(v) in (int, float) and -12 <= v <= 6 and abs(v) >= .5
+                    for v in targets.values()), "invalid_level_plan")
     s.root = path.parent
     s.package = path
     s.created = False
     s.instruments = folder / "Instruments"
     s.titles = {line.region: line.name for line in score.lines}
     s.score = score
-    s.src = folder / ("Arrangement.mid" if kind == "arrangement" else "Edit Study.mid")
+    s.src = folder / ("Arrangement.mid" if kind != "edits" else "Edit Study.mid")
     require(data(s.src) == midi.smf(score), "input_midi_changed")
     s.hashes = hashes
     lanes = dict(s.titles)
@@ -124,7 +159,7 @@ def _work(s, folder, kind, score, path, hashes):
         if score.markers:
             locales.markers(s)
         locales.remove_empty(s)
-        exchange.install(s)
+        exchange.install(s, targets)
         layout = locales.assemble(s)
         baseline = project_mutes(score, kind)
         s.set_mutes(baseline)
@@ -150,7 +185,7 @@ def _work(s, folder, kind, score, path, hashes):
             require(before == after, "midi_changed")
             require(s.mute_state() == baseline, "mix_mutes_changed")
             s.bounce("Mix")
-            if kind == "arrangement":
+            if kind != "edits":
                 for lane, title in s.titles.items():
                     s.set_mutes({name: name != lane for name in s.titles})
                     s.bounce(title)
@@ -167,7 +202,7 @@ def _work(s, folder, kind, score, path, hashes):
                 final["projectData"] == initial["projectData"], "saved_data_changed")
         logic.clear_host(s.ax)
         evidence = outputs(s.root, score, kind)
-        put_json(s.root / "host.json", dict(completed=True, mutes=baseline, initial=initial, final=final,
+        put_json(s.root / "host.json", dict(completed=True, targets=targets, mutes=baseline, initial=initial, final=final,
                                            export=after, evidence=evidence, headers=layout, groups=membership,
                                            reopenedWithBankDetached=True))
     finally:
@@ -194,7 +229,7 @@ def one_session(folder, kind, attempt, *, monitor=None):
     from AppKit import NSRunningApplication
     from . import logic
     from .runner import revision
-    require(kind in ("arrangement", "edits"), "bad_session")
+    require(kind in ("arrangement", "balanced", "edits"), "bad_session")
     base = private_dir(check_dir(folder))
     require(read_json(folder / "settings.json") == revision(), "settings_changed")
     score = read_score(folder)

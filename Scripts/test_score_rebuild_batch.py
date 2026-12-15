@@ -172,3 +172,50 @@ class BatchTests(unittest.TestCase):
         for row in records:
             self.assertEqual(row["status"], "failed")
             self.assertGreater(row["processHighWaterBytes"], 0)
+
+    def test_rebalance_uses_only_measured_active_tracks(self):
+        from types import SimpleNamespace as Obj
+        from .score_rebuild import unattended
+        score = Obj(lines=[Obj(region=k, muted=k == "Guide") for k in ("Keys", "Kit", "Bass", "Guide")])
+        rows = [dict(region=k.region, muted=k.muted, levelErrorDb=d)
+                for k, d in zip(score.lines, (-2.321, 1.6, .5, 40))]
+        report = dict(failures=["track_level_mismatch"], lines=rows)
+        self.assertEqual(batch.corrections(report), {"Keys": 2.32, "Kit": -1.6})
+        self.assertEqual(unattended.project_mutes(score, "balanced"),
+                         unattended.project_mutes(score, "arrangement"))
+        report["failures"].append("silent_note")
+        self.assertEqual(batch.corrections(report), {})
+        report["failures"].pop()
+        rows[0]["levelErrorDb"] = -20
+        self.assertEqual(batch.corrections(report), {})
+
+    def test_fader_uses_observed_db_and_stops_on_stale_readback(self):
+        from .score_rebuild import unattended, storage
+        for target in (-5.23, 3.14, .6):
+            writes = []
+            def move(raw):
+                writes.append(raw)
+                return raw, "%.1f dB" % ((raw - 173) * .2)
+            value = unattended.seek_level(target, move, 0, 190)
+            self.assertLessEqual(abs(float(value[1].split()[0]) - target), .15)
+            self.assertLessEqual(len(writes), 8)
+        with self.assertRaises(storage.Refuse):
+            unattended.seek_level(2., lambda raw: (173., "0.0 dB"), 0, 190)
+        with self.assertRaises(storage.Refuse):
+            unattended.seek_level(2., lambda raw: (raw, "-2.0 dB"), 0, 190)
+
+    def test_second_bounce_is_authoritative_even_when_still_out_of_tolerance(self):
+        from types import SimpleNamespace as Obj
+        from .score_rebuild import storage
+        initial = dict(failures=["track_level_mismatch"],
+                       lines=[dict(region="Kit", muted=False, levelErrorDb=-3.1)])
+        final = dict(failures=["track_level_mismatch"],
+                     lines=[dict(region="Kit", muted=False, levelErrorDb=-.8)])
+        with patch.object(batch, "arrangement", side_effect=[("first", initial), ("second", final)]) as run:
+            path, report = batch.level_pass(Obj(supplied=True), self.root, None, None, {})
+        self.assertEqual([call.args[-2:] for call in run.call_args_list],
+                         [("arrangement", {}), ("balanced", {"Kit": 3.1})])
+        self.assertEqual(storage.read_json(self.root / "initial-audit.json"), initial)
+        self.assertEqual(path, "second")
+        self.assertEqual(report["failures"], ["track_level_mismatch"])
+        self.assertEqual(report["correctionDb"], {"Kit": 3.1})

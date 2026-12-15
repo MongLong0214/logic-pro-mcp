@@ -103,8 +103,16 @@ sample position applies to every strike that uses that layer. To reduce
 velocity inversions, the command compares drum samples over the first
 half-second, counting the silence after short hits. It trims a softer
 layer if its RMS exceeds 1.25 times that of any harder layer on the same
-key and round-robin cycle. The audit
-flags an active part more than 0.5 dB from its stem after reopening.
+key and round-robin cycle.
+
+After reopening, the command compares each active track's isolated RMS
+with its stem. If only level errors above 0.5 dB remain and every required
+change falls between −12 and +6 dB, it keeps the first project and
+`initial-audit.json`, then creates one fresh arrangement. It adjusts only
+the affected track faders, checks their displayed levels before saving,
+and repeats the reopen and bounce checks. The final `audit.json` records
+the requested changes in `correctionDb` and the new measurements. A
+remaining mismatch fails the audit. Muted guides stay muted.
 
 To reduce sustained tails, the command limits keyboard, strings, synth,
 woodwind and effects parts to five simultaneous notes. It allows an average of 12 woodwind,
