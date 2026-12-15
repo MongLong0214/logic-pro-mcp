@@ -6939,8 +6939,11 @@ struct QualificationTransport: Sendable {
         var params: [OperationID: [String: Any]] = [:]
         var seen = Set<String>()
         var fallbackOutput: String?
-        for strip in strips {
-            guard let reference = strip["mixer_strip_ref"] as? String,
+        // The request reader enumerates every visible strip in order. Validate
+        // that order even for rows after the first usable physical reference.
+        for (index, strip) in strips.enumerated() {
+            guard let rawIndex = strip["strip_index"], JSONInspector.integer(of: rawIndex) == index,
+                  let reference = strip["mixer_strip_ref"] as? String,
                   reference.hasPrefix("mix_"), reference.count > 4, seen.insert(reference).inserted,
                   consistentSlotFields(strip, slot: "input", label: "source"),
                   consistentSlotFields(strip, slot: "output", label: "destination") else { return nil }

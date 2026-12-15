@@ -1219,25 +1219,25 @@ struct QualificationRunnerTests {
                 "coverage": "partial", "reasons": ["mixer_filters_unread"], "witnesses": ["count": 6],
                 "rows": [
                 [
-                    "mixer_strip_ref": "mix_output",
+                    "strip_index": 0, "mixer_strip_ref": "mix_output",
                     "output_observation": [
                         "state": "observed_destination", "destination": "출력 3-4",
                     ],
                 ],
                 [
-                    "mixer_strip_ref": "mix_physical_input",
+                    "strip_index": 1, "mixer_strip_ref": "mix_physical_input",
                     "input_observation": ["state": "observed_source", "source": "입력 1"],
                 ],
                 [
-                    "mixer_strip_ref": "mix_bus_input",
+                    "strip_index": 2, "mixer_strip_ref": "mix_bus_input",
                     "input_observation": ["state": "observed_source", "source": "버스 2"],
                 ],
                 [
-                    "mixer_strip_ref": "mix_legacy",
+                    "strip_index": 3, "mixer_strip_ref": "mix_legacy",
                     "send_slots": [["ordinal": 0, "state": "occupied_unknown_destination"]],
                 ],
                 [
-                    "mixer_strip_ref": "mix_send",
+                    "strip_index": 4, "mixer_strip_ref": "mix_send",
                     "send_slots": [
                         ["ordinal": 0, "state": "observed_empty"],
                         ["ordinal": 1, "state": "unreadable"],
@@ -1251,7 +1251,7 @@ struct QualificationRunnerTests {
                     ],
                 ],
                 [
-                    "mixer_strip_ref": "mix_irrelevant",
+                    "strip_index": 5, "mixer_strip_ref": "mix_irrelevant",
                     "output_observation": [
                         "state": "observed_destination", "destination": "Stereo Out",
                     ],
@@ -1286,7 +1286,7 @@ struct QualificationRunnerTests {
             "snapshot_id": "snap_legacy", "scope": "whole_project", "requested_domains": ["strips"],
             "sources": ["strips": "ax_request_read"],
             "strips": ["coverage": "partial", "reasons": ["mixer_filters_unread"], "witnesses": ["count": 1], "rows": [[
-                "mixer_strip_ref": "mix_legacy",
+                "strip_index": 0, "mixer_strip_ref": "mix_legacy",
                 "send_slots": [["ordinal": 0, "state": "occupied_unknown_destination"]],
             ]]],
             "ui_effects": ["navigation_performed": false, "restoration": "not_applicable",
@@ -1338,9 +1338,9 @@ struct QualificationRunnerTests {
             "state": "observed_destination",
             "destination": variant == "classified" ? "출력 3-4" : (variant == "blank" ? "  " : "Custom monitoring pair"),
         ]
-        var rows: [[String: Any]] = [["mixer_strip_ref": "mix_fresh_output", "output_observation": output]]
+        var rows: [[String: Any]] = [["strip_index": 0, "mixer_strip_ref": "mix_fresh_output", "output_observation": output]]
         if variant == "prefer_classified" || variant == "duplicate" {
-            rows.append(["mixer_strip_ref": variant == "duplicate" ? "mix_fresh_output" : "mix_typed",
+            rows.append(["strip_index": 1, "mixer_strip_ref": variant == "duplicate" ? "mix_fresh_output" : "mix_typed",
                          "output_observation": ["state": "observed_destination", "destination": "출력 3-4"]])
         }
         let inspection: [String: Any] = [
@@ -1399,9 +1399,9 @@ struct QualificationRunnerTests {
             ["coverage": "partial", "reasons": ["mixer_filters_unread"], "witnesses": ["count": 0, "expected_count": 1], "rows": []],
             ["coverage": "partial", "reasons": ["mixer_filters_unread"], "witnesses": ["count": 0, "population_end_source": "cache"], "rows": []],
             ["coverage": "complete", "witnesses": ["count": 1, "expected_count": 1,
-                "population_end_source": "ax_owned_mixer_select_all"], "rows": [["mixer_strip_ref": "mix_one"]]],
+                "population_end_source": "ax_owned_mixer_select_all"], "rows": [["strip_index": 0, "mixer_strip_ref": "mix_one"]]],
             ["coverage": "partial", "reasons": ["mixer_filters_unread"], "witnesses": ["count": 2], "rows": [[
-                "mixer_strip_ref": "mix_one", "input_observation": ["state": "observed_source", "source": "Bus 1"],
+                "strip_index": 0, "mixer_strip_ref": "mix_one", "input_observation": ["state": "observed_source", "source": "Bus 1"],
             ]]],
         ]
         for section in invalidSections {
@@ -1421,9 +1421,25 @@ struct QualificationRunnerTests {
             (["count_is_the_only_end_witness", "mixer_presentation_filtered"], true),
         ]
         let outputRow: [String: Any] = [
-            "mixer_strip_ref": "mix_current",
+            "strip_index": 0, "mixer_strip_ref": "mix_current",
             "output_observation": ["state": "observed_destination", "destination": "Stereo Out"],
         ]
+        // A valid first target must not mask a broken census on a later strip.
+        let invalidIndices: [[Any?]] = [[0, nil], [0, 0], [0, 2], [1, 0], [0, true], [0, "1"], [0, 1.5]]
+        for indices in invalidIndices {
+            var inspection = validButEmpty
+            var first = outputRow
+            first["strip_index"] = indices[0]
+            var second: [String: Any] = ["mixer_strip_ref": "mix_other"]
+            second["strip_index"] = indices[1]
+            inspection["strips"] = [
+                "coverage": "partial", "reasons": ["mixer_filters_unread"],
+                "witnesses": ["count": 2], "rows": [first, second],
+            ]
+            let result = QualificationTransport.validatedMixerReadProbeParams(
+                from: try JSONSerialization.data(withJSONObject: inspection))
+            #expect(result == nil, "Invalid strip indices: \(indices)")
+        }
         for (reasons, admissible) in reasonCases {
             for rows in [[], [outputRow]] {
                 var section: [String: Any] = ["coverage": "partial", "witnesses": ["count": rows.count], "rows": rows]
@@ -1446,6 +1462,7 @@ struct QualificationRunnerTests {
             func inspect(_ fields: [String: Any]) throws -> [OperationID: [String: Any]]? {
                 var inspection = validButEmpty
                 var row = fields
+                row["strip_index"] = 0
                 row["mixer_strip_ref"] = "mix_current"
                 inspection["strips"] = [
                     "coverage": "partial", "reasons": ["mixer_filters_unread"],
@@ -1478,13 +1495,13 @@ struct QualificationRunnerTests {
         var unsafeReference = validButEmpty
         unsafeReference["strips"] = [
             "coverage": "partial", "reasons": ["mixer_filters_unread"], "witnesses": ["count": 1],
-            "rows": [["mixer_strip_ref": "track_1"]],
+            "rows": [["strip_index": 0, "mixer_strip_ref": "track_1"]],
         ]
         var unknownObservation = validButEmpty
         unknownObservation["strips"] = [
             "coverage": "partial", "reasons": ["mixer_filters_unread"], "witnesses": ["count": 1],
             "rows": [[
-                "mixer_strip_ref": "mix_unknown",
+                "strip_index": 0, "mixer_strip_ref": "mix_unknown",
                 "output_observation": ["state": "future_state"],
             ]],
         ]
@@ -1492,7 +1509,7 @@ struct QualificationRunnerTests {
         unknownSend["strips"] = [
             "coverage": "partial", "reasons": ["mixer_filters_unread"], "witnesses": ["count": 1],
             "rows": [[
-                "mixer_strip_ref": "mix_unknown",
+                "strip_index": 0, "mixer_strip_ref": "mix_unknown",
                 "send_slots": [["ordinal": 0, "state": "future_state"]],
             ]],
         ]
@@ -1506,7 +1523,7 @@ struct QualificationRunnerTests {
         var valid = validButEmpty
         valid["strips"] = [
             "coverage": "partial", "reasons": ["mixer_filters_unread"], "witnesses": ["count": 1],
-            "rows": [["mixer_strip_ref": "mix_checked", "send_slots": [emptySlot, checked]]],
+            "rows": [["strip_index": 0, "mixer_strip_ref": "mix_checked", "send_slots": [emptySlot, checked]]],
         ]
         let checkedParams = QualificationTransport.validatedMixerReadProbeParams(
             from: try JSONSerialization.data(withJSONObject: valid)
@@ -1519,7 +1536,7 @@ struct QualificationRunnerTests {
         let complete = checked.merging(menu) { _, new in new }
         valid["strips"] = [
             "coverage": "partial", "reasons": ["mixer_filters_unread"], "witnesses": ["count": 1],
-            "rows": [["mixer_strip_ref": "mix_checked", "send_slots": [emptySlot, complete]]],
+            "rows": [["strip_index": 0, "mixer_strip_ref": "mix_checked", "send_slots": [emptySlot, complete]]],
         ]
         let completeParams = QualificationTransport.validatedMixerReadProbeParams(
             from: try JSONSerialization.data(withJSONObject: valid)
@@ -1562,7 +1579,7 @@ struct QualificationRunnerTests {
             var inspection = validButEmpty
             inspection["strips"] = [
                 "coverage": "partial", "reasons": ["mixer_filters_unread"], "witnesses": ["count": 1],
-                "rows": [["mixer_strip_ref": "mix_send", "send_slots": slots]],
+                "rows": [["strip_index": 0, "mixer_strip_ref": "mix_send", "send_slots": slots]],
             ]
             let params = QualificationTransport.validatedMixerReadProbeParams(
                 from: try JSONSerialization.data(withJSONObject: inspection)
@@ -1620,7 +1637,7 @@ struct QualificationRunnerTests {
                 "strips": [
                     "coverage": stripCoverage, "reasons": ["mixer_filters_unread"], "witnesses": ["count": 1],
                     "rows": [[
-                        "mixer_strip_ref": stripRef,
+                        "strip_index": 0, "mixer_strip_ref": stripRef,
                         "output_observation": [
                             "state": "observed_destination", "destination": "출력 3-4",
                         ],
