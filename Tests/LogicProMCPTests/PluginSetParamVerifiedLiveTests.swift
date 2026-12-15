@@ -1834,7 +1834,7 @@ private func stockEditorRequest() -> [String: String] {
     #expect(fixture.axActions.value.isEmpty)
 }
 
-@Test(arguments: ["manifest", "threshold", "limiter_on", "duplicate"])
+@Test(arguments: ["manifest", "threshold", "limiter_on", "duplicate", "controls_read"])
 func testIssue862CallerEditorIsNeverOwnedByAnOpenerThatOnlyRaisedIt(_ route: String) async throws {
     // Replay an appearance at each census up to the first slot press. The caller
     // retains ownership regardless of whether the opener tries a raise.
@@ -1843,7 +1843,7 @@ func testIssue862CallerEditorIsNeverOwnedByAnOpenerThatOnlyRaisedIt(_ route: Str
             pluginWindowPresent: false, openWindowOnSlotPress: true,
             pluginSlotNamesByTrack: route == "duplicate" ? [0: [0: "Compressor", 6: "Compressor"]] : [:],
             controlsViewRowLabel: "Limiter On",
-            controlsViewInitiallySelected: route == "manifest" || route == "limiter_on", viewSettleDelay: 0
+            controlsViewInitiallySelected: ["manifest", "limiter_on", "controls_read"].contains(route), viewSettleDelay: 0
         )
         let builder = fixture.builder
         builder.setAttribute(builder.element(1001), kAXDocumentAttribute as String,
@@ -1872,6 +1872,10 @@ func testIssue862CallerEditorIsNeverOwnedByAnOpenerThatOnlyRaisedIt(_ route: Str
             result = await AccessibilityChannel.defaultGetHostParameterManifest(
                 params: stockEditorRequest(), runtime: runtime
             )
+        } else if route == "controls_read" {
+            result = await AccessibilityChannel.defaultGetParamVerified(
+                params: parameterReadParams("limiter_on"), runtime: runtime)
+            #expect(fixture.controlsCheckboxPressCount.value == 0)
         } else {
             result = await AccessibilityChannel.defaultSetParamVerified(
                 params: route == "limiter_on" ? controlsBooleanParams() : thresholdParams(),
