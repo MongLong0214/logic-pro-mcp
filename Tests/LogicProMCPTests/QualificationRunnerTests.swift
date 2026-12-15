@@ -1412,13 +1412,30 @@ struct QualificationRunnerTests {
             )
             #expect(result == nil, "Inconsistent strip census: \(section)")
         }
-        let reasonCases: [([String]?, Bool)] = [
-            (nil, false), ([], false), (["mixer_cache_stale"], false), (["target_snapshot_stale"], false),
-            (["mixer_presentation_filtered"], false), (["mixer_filters_unread", "mixer_cache_stale"], false),
-            (["mixer_filters_unread", "mixer_filters_unread"], false), (["unknown"], false),
-            (["mixer_filters_unread"], true), (["count_is_the_only_end_witness"], true),
-            (["mixer_presentation_filtered", "count_is_the_only_end_witness"], true),
-            (["count_is_the_only_end_witness", "mixer_presentation_filtered"], true),
+        let filters = SessionPopulationObservation.MixerPresentation().typeFilters.mapValues { _ in true }
+        func presentation(_ mode: Any, audio: Any = true) -> [String: Any] {
+            var values: [String: Any] = filters
+            values["audio"] = audio
+            return ["mode": mode, "type_filters": values]
+        }
+        let all = presentation("all")
+        let tracks = presentation("tracks")
+        let unread = ["mixer_filters_unread"]
+        let countOnly = ["count_is_the_only_end_witness"]
+        let filtered = ["mixer_presentation_filtered"] + countOnly
+        let reasonCases: [([String]?, [String: Any]?, Bool)] = [
+            (nil, nil, false), ([], nil, false), (["mixer_cache_stale"], nil, false),
+            (["target_snapshot_stale"], nil, false), (["mixer_presentation_filtered"], tracks, false),
+            (unread + ["mixer_cache_stale"], nil, false), (unread + unread, nil, false), (["unknown"], nil, false),
+            (unread, nil, true), (unread, presentation(NSNull()), true),
+            (unread, presentation("all", audio: NSNull()), true), (countOnly, all, true),
+            (filtered, tracks, true), (Array(filtered.reversed()), presentation("single"), true),
+            (filtered, presentation("all", audio: false), true),
+            (countOnly, nil, false), (filtered, nil, false), (unread, all, false),
+            (countOnly, tracks, false), (filtered, all, false), (countOnly, presentation("all", audio: false), false),
+            (filtered, presentation("tracks", audio: NSNull()), false),
+            (countOnly, presentation("all", audio: 1), false), (filtered, presentation("unknown"), false),
+            (unread, ["mode": "all", "type_filters": ["audio": true]], false),
         ]
         let outputRow: [String: Any] = [
             "strip_index": 0, "mixer_strip_ref": "mix_current",
@@ -1440,9 +1457,12 @@ struct QualificationRunnerTests {
                 from: try JSONSerialization.data(withJSONObject: inspection))
             #expect(result == nil, "Invalid strip indices: \(indices)")
         }
-        for (reasons, admissible) in reasonCases {
+        for (reasons, view, admissible) in reasonCases {
             for rows in [[], [outputRow]] {
-                var section: [String: Any] = ["coverage": "partial", "witnesses": ["count": rows.count], "rows": rows]
+                var section: [String: Any] = ["coverage": "partial", "rows": rows]
+                var witnesses: [String: Any] = ["count": rows.count]
+                witnesses["presentation"] = view
+                section["witnesses"] = witnesses
                 section["reasons"] = reasons
                 var inspection = validButEmpty
                 inspection["strips"] = section

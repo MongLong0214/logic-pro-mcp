@@ -6879,14 +6879,25 @@ struct QualificationTransport: Sendable {
 
     /// A request-owned read can age out while references are issued. Only
     /// presentation and population-end limitations leave individual rows usable.
-    private static func validMixerCoverage(_ section: [String: Any]) -> Bool {
+    private static func validMixerCoverage(_ section: [String: Any], witnesses: [String: Any]) -> Bool {
         typealias Reason = SessionPopulationObservation.Reason
         guard section["coverage"] as? String == "partial",
               let reasons = section["reasons"] as? [String] else { return false }
+        let unread = [Reason.mixerFiltersUnread.rawValue]
+        guard let raw = witnesses["presentation"] else { return reasons == unread }
+        // The passive reader emits all filter keys, using null for an unread control.
+        guard let view = raw as? [String: Any], let mode = view["mode"],
+              mode is NSNull || ["all", "tracks", "single"].contains(mode as? String ?? ""),
+              let filters = view["type_filters"] as? [String: Any],
+              Set(filters.keys) == Set(SessionPopulationObservation.MixerPresentation().typeFilters.keys),
+              filters.values.allSatisfy({ $0 is NSNull || JSONInspector.isBoolean($0) }) else { return false }
+        guard let selected = mode as? String, let enabled = filters as? [String: Bool] else {
+            return reasons == unread
+        }
         let countOnly = Reason.countIsTheOnlyEndWitness.rawValue
-        return reasons == [Reason.mixerFiltersUnread.rawValue] || reasons == [countOnly]
-            || (reasons.count == 2 && reasons.contains(Reason.mixerPresentationFiltered.rawValue)
-                && reasons.contains(countOnly))
+        if selected == "all", enabled.values.allSatisfy({ $0 }) { return reasons == [countOnly] }
+        return reasons.count == 2 && reasons.contains(Reason.mixerPresentationFiltered.rawValue)
+            && reasons.contains(countOnly)
     }
 
     // A legacy display alone cannot supply an endpoint. When both forms are
@@ -6930,9 +6941,9 @@ struct QualificationTransport: Sendable {
               let section = envelope["strips"] as? [String: Any],
               // Complete coverage requires a restored Select All census. This passive
               // request cannot supply that evidence. Even partial rows must all arrive.
-              validMixerCoverage(section),
               let strips = section["rows"] as? [[String: Any]],
               let witnesses = section["witnesses"] as? [String: Any],
+              validMixerCoverage(section, witnesses: witnesses),
               let count = witnesses["count"], JSONInspector.integer(of: count) == strips.count,
               witnesses["expected_count"] == nil, witnesses["population_end_source"] == nil,
               let effects = envelope["ui_effects"] as? [String: Any],
