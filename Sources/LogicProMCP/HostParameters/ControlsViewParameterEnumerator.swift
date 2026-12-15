@@ -277,6 +277,11 @@ enum ControlsViewParameterEnumerator {
             return nil
         }
 
+        // A detached table can still answer AXRows. Require the editor to
+        // expose that same table as its only Controls table after the scan.
+        guard let finalTable = controlsTable(in: editorWindow, runtime: runtime),
+              CFEqual(table, finalTable) else { return nil }
+
         // A reused editor can keep the same Controls rows while its header
         // changes. Recheck the display evidence used in the fingerprint,
         // preserving the caller's exact title and plug-in requirements.

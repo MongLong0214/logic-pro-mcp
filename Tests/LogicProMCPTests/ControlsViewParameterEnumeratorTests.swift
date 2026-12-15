@@ -270,6 +270,16 @@ struct ControlsViewParameterEnumeratorTests {
         }
     }
 
+    @Test func readableDetachedRowsCannotProveTheEditorStillOwnsTheTable() {
+        for mutation in [RowListMutation.removeTable, .replaceTable, .addTable] {
+            let fixture = makeControlsFixture(rowListMutation: mutation)
+            let result = ControlsViewParameterEnumerator.enumerate(
+                in: fixture.window, buildFingerprint: "fixture", runtime: fixture.runtime)
+            #expect(fixture.rowListReadCounter?.current == 2)
+            #expect(result == nil, "Unexpected manifest after \(mutation)")
+        }
+    }
+
     @Test func stableRowsDoNotProveTheEditorHeaderStayedBound() {
         for mutation in [RowListMutation.changePlugin, .changeTitle, .changeIdentifier] {
             let fixture = makeControlsFixture(rowListMutation: mutation)
@@ -902,6 +912,7 @@ private enum DepthBoundaryChildrenFixture {
 
 private enum RowListMutation: Sendable {
     case changePlugin, changeTitle, changeIdentifier
+    case removeTable, replaceTable, addTable
     case relabel, retype, loseLabel
     case dropLast
     case replace(index: Int)
@@ -1166,6 +1177,10 @@ private func makeControlsFixture(
         builder.setAttribute(table, kAXRowsAttribute as String, tableChildren)
     }
 
+    let otherTable = builder.element(90_002)
+    builder.setRole(otherTable, kAXTableRole as String)
+    builder.setChildren(otherTable, tableChildren)
+    builder.setAttribute(otherTable, kAXRowsAttribute as String, tableChildren)
     let pluginText = builder.element(90_010)
     let trackText = builder.element(90_011)
     let headerDecoration = builder.element(90_013)
@@ -1326,7 +1341,8 @@ private func makeControlsFixture(
                     var observedRows = observedTableChildren
                     if read > 1, let rowListMutation {
                         switch rowListMutation {
-                        case .relabel, .retype, .loseLabel, .changePlugin, .changeTitle, .changeIdentifier:
+                        case .relabel, .retype, .loseLabel, .changePlugin, .changeTitle, .changeIdentifier,
+                             .removeTable, .replaceTable, .addTable:
                             break
                         case .dropLast:
                             observedRows.removeLast()
@@ -1382,6 +1398,15 @@ private func makeControlsFixture(
             },
             childrenResultHandler: { element in
                 let elementID = builder.elementID(element)
+                if elementID == windowID, rowListReadCounter?.current == 2 {
+                    let header = [pluginText, trackText, headerDecoration]
+                    switch rowListMutation {
+                    case .removeTable: return .success(header)
+                    case .replaceTable: return .success(header + [otherTable])
+                    case .addTable: return .success(header + [table, otherTable])
+                    default: break
+                    }
+                }
                 if let mutation = cellAssociationMutationData.first(where: {
                     $0.cellID == elementID
                 }) {
