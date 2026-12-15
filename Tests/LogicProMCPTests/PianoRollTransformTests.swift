@@ -697,7 +697,7 @@ struct PianoRollTransformTests {
                 observedAfter: observed,
                 expected: independentExpected(region: plan.regionRef, notes: [expected, expected])
             ) == .mismatch(
-                unexpected: [unexpected]
+                unexpected: [unexpected], missing: [expected]
             )
         )
     }
@@ -804,7 +804,7 @@ struct PianoRollTransformTests {
 
         // The two raw events are equal, so the former bare sorted comparison would
         // match. Their tick values differ after a 960→480 PPQ normalization.
-        guard case .mismatch(let unexpected) = verifyTransform(
+        guard case .mismatch(let unexpected, let missing) = verifyTransform(
             plan: plan,
             observedAfter: observed,
             expected: independentExpected(region: plan.regionRef, notes: [unscaled], ppq: 960)
@@ -813,6 +813,7 @@ struct PianoRollTransformTests {
             return
         }
         #expect(unexpected == [unscaled])
+        #expect(missing == [note(pitch: 60, start: 60, duration: 60)])
     }
 
     @Test func unprovenExpectedIsRejected() throws {
@@ -861,6 +862,22 @@ struct PianoRollTransformTests {
         #expect(reason.contains("expected proof content binding is invalid"))
     }
 
+    @Test func transformMismatchDistinguishesMissingNotesAndMultiplicity() throws {
+        let plan = try #require(makePlan())
+        let observed = snapshot(region: plan.regionRef, generation: plan.boundProjectEpoch + 1, notes: [])
+        let first = note(pitch: 60)
+        let second = note(pitch: 62)
+        func compare(_ notes: [MIDINoteEvent]) -> TransformVerdict {
+            verifyTransform(
+                plan: plan, observedAfter: observed,
+                expected: independentExpected(region: plan.regionRef, notes: notes)
+            )
+        }
+        #expect(compare([first]) != compare([second]))
+        #expect(compare([first]) != compare([first, first]))
+        #expect(compare([first, first]) == .mismatch(unexpected: [], missing: [first, first]))
+    }
+
     @Test func extraSimultaneousOccurrenceIsAnUnexpectedTransformNote() throws {
         let plan = try #require(makePlan())
         let event = note(pitch: 60, start: 120)
@@ -871,7 +888,7 @@ struct PianoRollTransformTests {
             plan: plan, observedAfter: observed,
             expected: independentExpected(region: plan.regionRef, notes: [event])
         )
-        #expect(verdict == .mismatch(unexpected: [event]))
+        #expect(verdict == .mismatch(unexpected: [event], missing: []))
     }
 
     @Test func overlappingTailEditIsUnexpectedAfterTransform() throws {
@@ -886,7 +903,7 @@ struct PianoRollTransformTests {
             plan: plan, observedAfter: observed,
             expected: independentExpected(region: plan.regionRef, notes: [original, later])
         )
-        #expect(verdict == .mismatch(unexpected: [edited]))
+        #expect(verdict == .mismatch(unexpected: [edited], missing: [original]))
     }
 
     @Test func independentlySourcedCanonicalizedMatchReachesR1Refusal() throws {

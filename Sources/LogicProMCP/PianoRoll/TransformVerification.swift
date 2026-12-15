@@ -1,7 +1,8 @@
 enum TransformVerdict: Equatable, Sendable {
     case stateA
     case stateBUnverified(reason: String)
-    case mismatch(unexpected: [MIDINoteEvent])
+    /// Both lists use the observed PPQ and retain duplicate occurrences.
+    case mismatch(unexpected: [MIDINoteEvent], missing: [MIDINoteEvent])
 }
 
 func verifyTransform(
@@ -69,7 +70,7 @@ func verifyTransform(
             unexpected.append(note)
         }
     }
-    return .mismatch(unexpected: unexpected)
+    return .mismatch(unexpected: unexpected, missing: unmatched)
 }
 
 func compensationNotes(plan: RegionTransformPlan) -> [MIDINoteEvent] {
