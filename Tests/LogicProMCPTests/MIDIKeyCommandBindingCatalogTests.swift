@@ -52,13 +52,20 @@ func midiKeyCommandSearchQueryUsesTheExactPolicyCandidate(
             #expect(Set(queries).count == entries.count, "\(locale)")
             #expect(!queries.contains { $0.isEmpty || $0.contains("%@") })
         }
-        #expect(entries.map(\.commandName) == [
+        #expect(entries.dropLast(3).map(\.commandName) == [
             "Toggle Metronome Click", "Toggle Cycle Mode", "Undo", "Redo", "Cut", "Copy",
             "Paste", "Select All", "Split Regions/Events at Playhead Position", "Join Regions/Notes",
             "Bounce Regions/Cells in Place",
-            "Loop Regions/Cells/Folders On/Off",
-            "Set Region/Event/Marquee Start to Playhead Position",
-            "Set Region/Event/Marquee End to Playhead Position",
+        ])
+        #expect(Array(entries.suffix(3)) == [
+            .init(operation: "region.toggle_loop", commandName: "Loop Regions/Cells/Folders On/Off",
+                  cc: 80, channel: 16, value: 127),
+            .init(operation: "region.set_start_to_playhead",
+                  commandName: "Set Region/Event/Marquee Start to Playhead Position",
+                  cc: 81, channel: 16, value: 127),
+            .init(operation: "region.set_end_to_playhead",
+                  commandName: "Set Region/Event/Marquee End to Playhead Position",
+                  cc: 82, channel: 16, value: 127),
         ])
     }
 
