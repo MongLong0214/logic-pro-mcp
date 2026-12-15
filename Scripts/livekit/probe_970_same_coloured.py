@@ -9,6 +9,7 @@ on this fixture only. It cannot identify an RGB value, palette entry or linked s
 """
 import argparse
 import json
+import os
 from pathlib import Path
 import sys
 import time
@@ -65,6 +66,7 @@ class Fixture:
         from Foundation import NSBundle
         self.path = path.resolve(strict=True)
         require(self.path.suffix == ".logicx" and self.path.is_dir(), "expected a saved fixture")
+        self.fixture_stat = self.path.stat()
         self.running, = NSRunningApplication.runningApplicationsWithBundleIdentifier_(LOGIC_BUNDLE)
         self.ax = AX()
         objc.loadBundleFunctions(NSBundle.bundleWithPath_(HISERVICES), self.ax.f, [
@@ -107,9 +109,18 @@ class Fixture:
         require(self.running.isActive() and self.window and v(self.app, "AXFocusedWindow") == self.window
                 and v(self.app, "AXMainWindow") == self.window and modal is not None and not modal,
                 "inactive, modal or changed window")
-        document = urlsplit(v(self.window, "AXDocument") or "")
-        require(document.scheme == FILE_SCHEME and not document.netloc
-                and Path(unquote(document.path)).resolve() == self.path, "wrong fixture")
+        raw = v(self.window, "AXDocument")
+        require(isinstance(raw, str), "wrong fixture")
+        try:
+            document = urlsplit(raw)
+            require(document.scheme == FILE_SCHEME and not document.netloc
+                    and document.path.startswith("/") and not document.query and not document.fragment,
+                    "wrong fixture")
+            # A package can be moved and replaced while the AX URL stays unchanged.
+            current = Path(unquote(document.path, errors="strict")).resolve(strict=True)
+            require(current == self.path and os.path.samestat(self.fixture_stat, current.stat()), "wrong fixture")
+        except (OSError, ValueError) as error:
+            raise ProbeError("wrong fixture") from error
         self.check_focus()
 
     def inventory_role(self, element):

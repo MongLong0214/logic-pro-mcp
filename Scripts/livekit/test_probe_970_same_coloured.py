@@ -108,6 +108,7 @@ class AdapterTests(unittest.TestCase):
         fx.running = Mock()
         fx.app, fx.window, fx.mixer = "app", "window", "mixer"
         fx.path = Path.cwd()
+        fx.fixture_stat = fx.path.stat()
         fx.rows, fx.strips = list(range(4)), list(range(10, 16))
         fx.names = ["a", "b", "c", "d"]
         fx.ax = Mock()
@@ -349,6 +350,33 @@ class AdapterTests(unittest.TestCase):
             self.fx.same_coloured(2)
         self.fx.ax.set.assert_not_called()
         self.fx.ax.perform.assert_not_called()
+
+    def test_only_absolute_existing_fixture_url_authorizes_input(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(probe, "blocking_modal", return_value=None), \
+                patch.object(probe.time, "sleep"):
+            fixture = Path(directory).resolve() / "A #1 트랙.logicx"
+            fixture.mkdir()
+            self.fx.path = fixture
+            self.fx.fixture_stat = fixture.stat()
+            key = ("window", "AXDocument")
+            url = fixture.as_uri()
+            self.values[key] = url + "/"
+            self.assertEqual(self.fx.selection(), (2,))
+            relative = os.path.relpath(fixture.parent) + "/" + url.rsplit("/", 1)[1]
+            for document in ("file:" + relative, url + "?copy=1", url + "#other",
+                             url + "/missing/..", "file:%2F" + url[len("file:///"):]):
+                with self.subTest(document=document):
+                    self.fx.ax.reset_mock()
+                    self.select_rows(2)
+                    self.values[key] = document
+                    self.assert_selection_and_press_refused("wrong fixture")
+            fixture.rename(fixture.with_name("original.logicx"))
+            self.select_rows(2)
+            self.fx.ax.reset_mock()
+            self.values[key] = url
+            self.assert_selection_and_press_refused("wrong fixture")
+            fixture.mkdir()
+            self.assert_selection_and_press_refused("wrong fixture")
 
     def test_blocking_sheet_or_incomplete_scan_prevents_writes(self):
         for name, result in self.modal_results.items():
