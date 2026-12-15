@@ -13,6 +13,43 @@ class BatchTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
 
+    def test_mix_checks_only_active_solos_through_the_last_frame(self):
+        import numpy as np
+        import soundfile as sf
+        from types import SimpleNamespace as Obj
+
+        lines = [Obj(name=name, muted=name == "Guide") for name in ("Bass", "Keys", "Guide")]
+        bass = np.zeros((65537, 2))
+        bass[0, 0] = .25
+        keys = np.zeros_like(bass)
+        keys[-1, 1] = .125
+        guide = -keys / 2
+        for line, pcm in zip(lines, (bass, keys, guide)):
+            sf.write(self.root / (line.name + ".wav"), pcm, 44100, subtype="PCM_24")
+        for label, pcm, expected in [
+                ("rounding", bass + keys + 2 ** -23, []),
+                ("missing", bass, ["nonadditive_output"]),
+                ("leaked", bass + keys + guide, ["nonadditive_output"])]:
+            with self.subTest(label=label):
+                sf.write(self.root / "Mix.wav", pcm, 44100, subtype="PCM_24")
+                report = dict(failures=[])
+                batch.audit_mix(self.root, lines, report)
+                self.assertEqual(report["failures"], expected)
+                self.assertEqual(report["mixPeak"], pcm.max())
+                self.assertEqual(report["mixResidualPeak"], np.abs(pcm - bass - keys).max())
+
+    def test_mix_rejects_solo_clock_mismatch(self):
+        import numpy as np
+        import soundfile as sf
+        from types import SimpleNamespace as Obj
+        from .score_rebuild.storage import Refuse
+
+        sf.write(self.root / "Mix.wav", np.zeros((32, 2)), 44100, subtype="PCM_24")
+        for frames, rate in ((31, 44100), (33, 44100), (32, 48000)):
+            sf.write(self.root / "Keys.wav", np.zeros((frames, 2)), rate, subtype="PCM_24")
+            with self.assertRaisesRegex(Refuse, "inconsistent_render_clock"):
+                batch.audit_mix(self.root, [Obj(name="Keys", muted=False)], dict(failures=[]))
+
     def test_resume_rejects_foreign_clock_and_part_even_with_valid_checksums(self):
         from types import SimpleNamespace as Obj
         from .score_rebuild import transcribe, storage

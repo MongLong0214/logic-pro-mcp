@@ -1,5 +1,5 @@
 """Local batch processing. Immutable checkpoints are scoped by inputs and the complete release."""
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import fcntl
 import os
 from pathlib import Path
@@ -94,6 +94,42 @@ def corrections(report):
     return changes
 
 
+def audit_mix(folder, lines, report):
+    """Compare the reopened stereo output with the sum of its active post-fader solos."""
+    import numpy as np
+    import soundfile as sf
+    from .storage import reading
+
+    with ExitStack() as stack:
+        def stream(name):
+            handle = stack.enter_context(reading(folder / (name + ".wav")))
+            return stack.enter_context(sf.SoundFile(handle))
+
+        mix = stream("Mix")
+        solos = [stream(line.name) for line in lines if not line.muted]
+        require(solos and mix.frames > 0 and all(
+            f.format.startswith("WAV") and f.channels == 2 and f.frames == mix.frames
+            and f.samplerate == mix.samplerate == 44100
+            and f.subtype == "PCM_24" for f in [mix, *solos]), "inconsistent_render_clock")
+        peak = residual = 0.
+        for offset in range(0, mix.frames, 65536):
+            count = min(65536, mix.frames - offset)
+            block = mix.read(count, dtype="float64")
+            require(len(block) == count, "short_track_render")
+            peak = max(peak, float(np.max(np.abs(block))))
+            for solo in solos:
+                samples = solo.read(count, dtype="float64")
+                require(len(samples) == count, "short_track_render")
+                block -= samples
+            residual = max(residual, float(np.max(np.abs(block))))
+    report.update(mixPeak=peak, mixResidualPeak=residual)
+    if peak >= .99999:
+        report["failures"].append("mix_headroom")
+    # Allow one quantization step per independently rounded PCM stream.
+    if residual > (1 + len(solos)) * 2 ** -23:
+        report["failures"].append("nonadditive_output")
+
+
 def arrangement(song, folder, score, refs, assets, kind, targets):
     full, result = _host(folder, kind)
     require(result["targets"] == targets, "level_request_changed")
@@ -112,9 +148,7 @@ def arrangement(song, folder, score, refs, assets, kind, targets):
     if report["reopen"]["markersInExport"] != len(score.markers):
         report["failures"].append("missing_arrangement_markers")
     if song.supplied:
-        report["mixPeak"] = inventory.audio(full / "Mix.wav").peak
-        if report["mixPeak"] >= .99999:
-            report["failures"].append("mix_headroom")
+        audit_mix(full, score.lines, report)
     report.update(channelLevels=result["reopenedLevels"],
                   routing=dict(arrangement=routing(score, result)), package=current,
                   project=project.name, silence=silence.peak, host=dict(arrangement=str(full.relative_to(folder))))

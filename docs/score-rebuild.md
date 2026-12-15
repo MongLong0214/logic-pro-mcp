@@ -128,6 +128,13 @@ and repeats the reopen and bounce checks. The final `audit.json` records
 the requested changes in `correctionDb` and the new measurements. A
 remaining mismatch fails the audit. Muted guides stay muted.
 
+The audit also subtracts every active solo from the reopened stereo mix
+and records the largest absolute sample difference in `mixResidualPeak`.
+Muted guides play in their own solo bounces only. A residual larger than
+one 24-bit quantization step per active solo plus one for the mix fails
+with `nonadditive_output`. Check for missing parts, audible guides or
+shared output processing before relying on the level measurements.
+
 To reduce sustained tails, the command limits keyboard, strings, synth,
 woodwind and effects parts to five simultaneous notes. It allows an average of 12 woodwind,
 15 string and 18 synth or effects attacks per measure from the first attack
