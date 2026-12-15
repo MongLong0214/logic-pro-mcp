@@ -64,6 +64,33 @@ func verifyTransform(
     return .mismatch(unexpected: unexpected)
 }
 
-func compensationNotes(plan: RegionTransformPlan) -> [MIDINoteEvent] {
-    plan.beforeSnapshot.notes
+/// Read-only candidate for one scalar edit. Agreement with a prediction
+/// proves neither write ownership nor restoration. Never replay automatically.
+func planVelocityCompensation(
+    plan: RegionTransformPlan,
+    observedAfter: MIDIRegionNoteSnapshot
+) -> RegionTransformPlan? {
+    let before = plan.beforeSnapshot
+    guard case .setVelocity = plan.transform,
+          plan.predictedChanges.count == 1, let change = plan.predictedChanges.first,
+          plan.selectedOccurrenceIndices == [change.occurrenceIndex],
+          before.provenance == .eventListAX,
+          before.conversionPipelineID == MIDIRegionNoteSnapshot.eventListConversionID,
+          validateApply(plan: plan, currentSnapshot: before).isEmpty,
+          observedAfter.projectEpoch == plan.expectedPostWriteEpoch,
+          observedAfter.provenance == before.provenance,
+          observedAfter.conversionPipelineID == before.conversionPipelineID,
+          observedAfter.ppq == before.ppq,
+          observedAfter.notes == plan.predictedAfter else { return nil }
+
+    // Require the same ordering and a unique post-edit occurrence. A row
+    // that became identical to another note cannot be selected by index.
+    guard let inverse = planTransform(
+        region: plan.regionRef,
+        selection: .occurrences([change.occurrenceIndex]),
+        transform: .setVelocity(Int(change.before.velocity)),
+        beforeSnapshot: observedAfter
+    ), inverse.predictedAfter == before.notes,
+       validateApply(plan: inverse, currentSnapshot: observedAfter).isEmpty else { return nil }
+    return inverse
 }

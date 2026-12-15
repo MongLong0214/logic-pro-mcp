@@ -1008,17 +1008,57 @@ struct PianoRollTransformTests {
         #expect(verdict != .stateA)
     }
 
-    @Test func compensationRestoresExactBeforeSnapshot() throws {
-        let before = [note(pitch: 60, start: 20), note(pitch: 60, start: 20)]
-        let plan = try #require(
-            planTransform(
-                region: region(),
-                transform: .humanize(timingTicks: 10, velocity: 4, seed: 9),
-                beforeSnapshot: snapshot(notes: before)
-            )
-        )
+    @Test func velocityRecoveryTargetsOnlyOneNoteAndRequiresTheExactAfterImage() throws {
+        let target = note(pitch: 60, velocity: 48)
+        let other = note(pitch: 61)
+        let plan = try #require(planTransform(
+            region: region(), selection: .occurrences([1]), transform: .setVelocity(80),
+            beforeSnapshot: snapshot(notes: [other, target])
+        ))
+        let edited = note(pitch: 60, velocity: 80)
+        let after = [other, edited]
+        let current = snapshot(generation: 2, notes: after)
+        let inverse = try #require(planVelocityCompensation(plan: plan, observedAfter: current))
+        #expect(inverse.boundProjectEpoch == 2)
+        #expect(inverse.selectedOccurrenceIndices == [1])
+        #expect(inverse.predictedChanges.map(\.after) == [target])
+        #expect(inverse.predictedAfter == [other, target])
+        #expect(validateApply(plan: inverse, currentSnapshot: current).isEmpty)
 
-        #expect(compensationNotes(plan: plan) == before)
+        for unsafe in [
+            snapshot(generation: 1, notes: after),
+            snapshot(generation: 3, notes: after),
+            snapshot(generation: 2, complete: false),
+            snapshot(region: region(index: 1), generation: 2, notes: after),
+            snapshot(generation: 2, notes: after, ppq: 960),
+            snapshot(generation: 2, notes: [other, target]),
+            snapshot(generation: 2, notes: [edited, other]),
+            snapshot(generation: 2, notes: [note(pitch: 62), edited]),
+            snapshot(generation: 2, notes: after + [edited]),
+            .makeCompleteForTesting(regionReference: region(), projectEpoch: 2, ppq: 480,
+                                    notes: after, provenance: .controlledSMFExport),
+        ] {
+            #expect(planVelocityCompensation(plan: plan, observedAfter: unsafe) == nil)
+        }
+    }
+
+    @Test func velocityRecoveryRefusesCollisionsNoOpsAndOtherTransforms() throws {
+        let original = note(pitch: 60, velocity: 48)
+        let collision = note(pitch: 60, velocity: 80)
+        func refuses(_ notes: [MIDINoteEvent], _ transform: MIDITransform,
+                     selection: MIDINoteSelection = .occurrences([0])) throws -> Bool {
+            let plan = try #require(planTransform(
+                region: region(), selection: selection, transform: transform,
+                beforeSnapshot: snapshot(notes: notes)
+            ))
+            let current = snapshot(generation: 2, notes: plan.predictedAfter)
+            return planVelocityCompensation(plan: plan, observedAfter: current) == nil
+        }
+        #expect(try refuses([original, collision], .setVelocity(80)))
+        #expect(try refuses([original, original], .setVelocity(80)))
+        #expect(try refuses([original], .setVelocity(48)))
+        #expect(try refuses([original], .transpose(semitones: 1)))
+        #expect(try refuses([original, note(pitch: 61)], .setVelocity(80), selection: .all))
     }
     #endif
 
