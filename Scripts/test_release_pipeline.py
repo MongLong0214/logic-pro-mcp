@@ -1159,15 +1159,14 @@ class FixtureOwnershipTests(unittest.TestCase):
     def test_a_held_qualification_resumes_in_a_fresh_process(self):
         status, detail = self.qualify(cp(3, "", "HELD: review open"))
         self.assertEqual(status, "held", detail)
-        held = Path(self.front)  # the held run leaves its copy open and frontmost
+        held = Path(json.loads(P.fixture_record().read_text())["path"])
+        self.assertIsNone(self.front, "the held run closes its own copy before releasing Logic")
+        self.assertTrue(held.exists())
         mark = len(self.calls)
         status, detail = self.qualify()
         self.assertEqual(status, "done", detail)
-        closes = [c for c in self.calls[mark:] if c[0] == "osascript"]
-        self.assertEqual(len(closes), 1)
-        self.assertIn(f'"{held}"', closes[0][2])
         self.assertFalse(held.exists())
-        self.assertNotEqual(Path(self.front), held)
+        self.assertIsNone(self.front, "the finished run closes its copy too")
         self.assertEqual(self.calls[mark:].count(["fixture-focus"]), 1)
 
 
