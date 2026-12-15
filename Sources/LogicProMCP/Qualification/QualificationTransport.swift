@@ -6973,7 +6973,7 @@ struct QualificationTransport: Sendable {
                       let state = observation["state"] as? String else { return nil }
                 switch state {
                 case "observed_destination":
-                    guard let destination = observation["destination"] as? String else { return nil }
+                    guard let destination = observation["destination"] as? String, !destination.isEmpty else { return nil }
                     if params[.mixerGetOutputVerified] == nil {
                         if OutputAssignment.observed(slotLabel: destination) != nil {
                             params[.mixerGetOutputVerified] = ["target_ref": reference]
@@ -6993,7 +6993,7 @@ struct QualificationTransport: Sendable {
                       let state = observation["state"] as? String else { return nil }
                 switch state {
                 case "observed_source":
-                    guard let source = observation["source"] as? String else { return nil }
+                    guard let source = observation["source"] as? String, !source.isEmpty else { return nil }
                     if params[.mixerGetInputBusVerified] == nil,
                        InputAssignment.classifiedMenuTitle(source)?.busOutputAssignment != nil {
                         params[.mixerGetInputBusVerified] = ["target_ref": reference]

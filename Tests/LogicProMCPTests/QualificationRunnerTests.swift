@@ -1492,6 +1492,22 @@ struct QualificationRunnerTests {
                     from: try JSONSerialization.data(withJSONObject: inspection))
             }
             let status = slot + "_status", observation = slot + "_observation"
+            // Empty labels are unreadable at the AX boundary, even if both
+            // serialized forms agree. A usable earlier target cannot mask one.
+            for prefix in [[], [outputRow]] {
+                var inspection = validButEmpty
+                let invalid: [String: Any] = [
+                    "strip_index": prefix.count, "mixer_strip_ref": "mix_empty",
+                    slot: "", status: state, observation: ["state": state, key: ""],
+                ]
+                inspection["strips"] = [
+                    "coverage": "partial", "reasons": ["mixer_filters_unread"],
+                    "witnesses": ["count": prefix.count + 1], "rows": prefix + [invalid],
+                ]
+                let result = QualificationTransport.validatedMixerReadProbeParams(
+                    from: try JSONSerialization.data(withJSONObject: inspection))
+                #expect(result == nil, "Empty \(slot) label after \(prefix.count) rows")
+            }
             let typed = ["state": state, key: label]
             let matching = try inspect([slot: label, status: state, observation: typed])
             #expect(matching?.count == 1)
