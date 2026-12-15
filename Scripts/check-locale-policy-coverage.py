@@ -72,11 +72,11 @@ _MENU_TITLES = sorted(name for name in _AMBIGUOUS if not name.startswith("slider
 _DIRECT = re.compile(
     rf"\blabelPath\s*:\s*\[\s*{_MENU}\s*,?\s*\]"
     rf"|\bAXLocalePolicy\s*\.\s*(?:{'|'.join(sorted(_AMBIGUOUS))})"
-    r"\s*\.\s*(?:matches|containsNormalized|containsExact)\s*\("
+    r"\s*\.\s*(?:matches|hasPrefixAny|containsNormalized|containsExact)\s*\("
     rf"|\bAXLocalePolicy\s*\.\s*(?:{'|'.join(_MENU_TITLES)})"
     r"\s*\.\s*(?:containsAny|labels\s*\.\s*(?:contains|(?:first|last)(?:Index)?|filter))\s*[({]"
 )
-_LOOKUP = re.compile(r"\b(SemanticSelector|matches|findDescendant|findMenuItem|menuItem(?:Read)?)\s*\(")
+_LOOKUP = re.compile(r"\b(SemanticSelector|elementMatches|matches|findDescendant|findMenuItem|menuItem(?:Read)?)\s*\(")
 # A role or path must qualify the lookup itself. Fields inside a metadata
 # dictionary or closure never count, even when their names happen to match.
 _MEMBER = r"(?!nil\b|none\b|false\b)[^\W\d]\w*(?:\s*\.\s*(?!none\b)\w+)*"
@@ -282,7 +282,16 @@ def source_problems(source, labels):
             args = list(lookup_arguments(code, match.end()))
             if not any(_MENU_REF.search(arg) for arg in args):
                 continue
-            if lookup_is_scoped(match[1], args):
+            if match[1] == "elementMatches":
+                # Only the role on the collection supplying $0 qualifies this predicate.
+                role = {"AXLocalePolicy.viewMenuBar": "kAXMenuButtonRole",
+                        "AXLocalePolicy.eventPositionAsTimeMenuItem": "kAXMenuItemRole"}.get(
+                            args[1] if len(args) > 1 else "")
+                if role and args[0] == "$0" and re.search(
+                        rf"AXHelpers\.findAllDescendants\(\s*of:\s*\w+,\s*role:\s*{role}\s+as\s+String,"
+                        r"[^(){}]*\)\.filter\s*\{\s*AXLocalePolicy\.\s*$", code[:match.start()]):
+                    continue
+            elif lookup_is_scoped(match[1], args):
                 continue
             number = source.count("\n", 0, start) + code.count("\n", 0, match.start()) + 1
             problems.append(f"{number}: menu lookup needs an owning path or AX role: {match.group()}{', '.join(args)})")

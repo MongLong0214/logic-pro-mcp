@@ -22,7 +22,7 @@ import Testing
 ///   app
 ///     ├─ kAXWindows   = [pluginWindow]           (focusedSettingPopup)
 ///     │     pluginWindow ── Setting AXPopUpButton (value "Default Preset")
-///     └─ kAXChildren  = [settingMenu?]           (findOpenSettingMenuAX)
+///     └─ kAXChildren  = [settingMenu?]           (linked to the popup after its action)
 ///           settingMenu ── N AXMenuItem leaves
 ///
 /// `menuIsOpen` models whether the menu actually surfaced in the tree; the
@@ -30,7 +30,8 @@ import Testing
 private struct ScanPresetsFixture {
     let runtime: AXLogicProElements.Runtime
 
-    init(menuIsOpen: Bool, menuItemCount: Int = 5) {
+    init(menuIsOpen: Bool, menuItemCount: Int = 5, foreign: Bool = false,
+         changeFocus: Bool = false, preexisting: Bool = false) {
         let b = FakeAXRuntimeBuilder()
         let app = b.element(1)
         let pluginWindow = b.element(2)
@@ -49,6 +50,7 @@ private struct ScanPresetsFixture {
         b.setAttribute(app, kAXWindowsAttribute as String, [pluginWindow])
         b.setAttribute(app, kAXFocusedWindowAttribute as String, pluginWindow)
 
+        b.setChildren(app, preexisting ? [menu] : [])
         if menuIsOpen {
             b.setAttribute(menu, kAXRoleAttribute as String, kAXMenuRole as String)
             var items: [AXUIElement] = []
@@ -59,10 +61,7 @@ private struct ScanPresetsFixture {
                 items.append(item)
             }
             b.setChildren(menu, items)
-            // The open menu appears as a top-level child of the app root.
-            b.setChildren(app, [menu])
-        } else {
-            b.setChildren(app, [])
+            b.setAttribute(menu, kAXParentAttribute as String, foreign ? b.element(6) : popup)
         }
 
         // The Setting popup's action ALWAYS returns false — the live bug.
@@ -71,7 +70,12 @@ private struct ScanPresetsFixture {
             appElement: app,
             setAttributeHandler: nil,
             performActionHandler: { [b] element, _ in
-                b.elementID(element) != popupKey
+                guard b.elementID(element) == popupKey else { return true }
+                if menuIsOpen {
+                    b.setChildren(b.element(1), [b.element(4)])
+                    if changeFocus { b.setAttribute(b.element(1), kAXFocusedWindowAttribute as String, b.element(5)) }
+                }
+                return false
             }
         )
     }
@@ -88,6 +92,16 @@ private struct ScanPresetsFixture {
     #expect(result.message.contains("Preset 0"))
     #expect(result.message.contains("Preset 5"))
     #expect(!result.message.contains("Setting menu did not appear"))
+}
+
+@Test(arguments: ["foreign", "focusChanged", "both", "preexisting"])
+func testScanPresetsRejectsUnownedMenu(_ scenario: String) async {
+    let fixture = ScanPresetsFixture(
+        menuIsOpen: true, foreign: ["foreign", "both"].contains(scenario),
+        changeFocus: ["focusChanged", "both"].contains(scenario), preexisting: scenario == "preexisting")
+    let result = await AccessibilityChannel.runLivePluginPresetScan(runtime: fixture.runtime, settleMs: 0)
+    #expect(!result.isSuccess)
+    #expect(!result.message.contains("Preset 0"))
 }
 
 @Test func testScanPresetsFailsClosedWhenActionFiresButNoMenuOpens() async {
@@ -126,7 +140,7 @@ private struct ScanPresetsFixture {
     #expect(!result.message.contains("Open an instrument plugin window"))
 }
 
-@Test(arguments: ["missingFocus", "otherWindow", "duplicate", "focusChanged", "replaced", "wrongRole"])
+@Test(arguments: ["missingFocus", "otherWindow", "duplicate", "foreignBank", "focusChanged", "replaced", "wrongRole"])
 func presetLookupRequiresOneStableFocusedPopup(_ scenario: String) async {
     let b = FakeAXRuntimeBuilder()
     let app = b.element(1)
@@ -149,7 +163,11 @@ func presetLookupRequiresOneStableFocusedPopup(_ scenario: String) async {
         b.setAttribute(button, kAXRoleAttribute as String, kAXPopUpButtonRole as String)
         b.setAttribute(button, kAXValueAttribute as String, "Default Preset")
     }
-    b.setChildren(editor, scenario == "duplicate" ? [popup, sibling] : [popup])
+    if scenario == "foreignBank" {
+        b.setAttribute(popup, kAXValueAttribute as String, "Warm Bass")
+        b.setAttribute(sibling, kAXValueAttribute as String, "Préréglage par défaut")
+    }
+    b.setChildren(editor, ["duplicate", "foreignBank"].contains(scenario) ? [popup, sibling] : [popup])
     let runtime = b.makeLogicRuntime(appElement: app, setAttributeHandler: nil,
         performActionHandler: { [b] _, _ in
             let count = b.attributeValue(b.element(1), "actions") as? Int ?? 0

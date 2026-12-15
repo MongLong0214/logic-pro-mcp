@@ -608,28 +608,26 @@ enum ControlSurfaceSetup {
         runtime: Runtime
     ) -> AXUIElement? {
         guard let app = appElement(runtime: runtime) else { return nil }
-        // An open menu can also contain static text with the command title.
-        // Do not let traversal order break ties between observed commands.
+        // A failed read must not turn an ambiguous command into a unique one.
+        guard case .success(let menus) = AXHelpers.censusDescendantResult(
+            of: app, role: kAXMenuRole as String, maxDepth: 10, runtime: runtime.ax,
+            permittingRead: { !stopped(runtime) }
+        ) else { return nil }
         var candidate: AXUIElement?
-        var frontier = [app]
-        for _ in 0..<10 {
-            var next: [AXUIElement] = []
-            for e in frontier {
-                guard !stopped(runtime) else { return nil }
-                for c in AXHelpers.getChildren(e, runtime: runtime.ax) {
-                    if AXHelpers.getRole(c, runtime: runtime.ax) == "AXMenu" {
-                        for item in AXHelpers.getChildren(c, runtime: runtime.ax)
-                        where AXHelpers.getRole(item, runtime: runtime.ax) == kAXMenuItemRole as String
-                            && label.matches(AXHelpers.getTitle(item, runtime: runtime.ax)) {
-                            guard candidate == nil else { return nil }
-                            candidate = item
-                        }
-                    }
-                    next.append(c)
+        for menu in menus.matches {
+            guard !stopped(runtime),
+                  case .success(let items) = AXHelpers.childrenResult(menu, runtime: runtime.ax) else { return nil }
+            for item in items {
+                guard !stopped(runtime), let role = AXHelpers.getRole(item, runtime: runtime.ax) else { return nil }
+                guard role == kAXMenuItemRole as String else { continue }
+                let title: Result<String?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
+                    item, kAXTitleAttribute, runtime: runtime.ax)
+                guard case .success(let text) = title else { return nil }
+                if label.matches(text) {
+                    guard candidate == nil else { return nil }
+                    candidate = item
                 }
             }
-            if next.isEmpty { break }
-            frontier = next
         }
         return stopped(runtime) ? nil : candidate
     }
