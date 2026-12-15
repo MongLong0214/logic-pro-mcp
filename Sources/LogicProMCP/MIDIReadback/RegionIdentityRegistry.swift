@@ -318,7 +318,9 @@ struct SelectedMIDIRegion {
               let url = URL(string: document), url.isFileURL, !url.path.isEmpty,
               inventory.coversWholePopulation, inventory.nonRegionCount == 0,
               inventory.layoutItemCount == inventory.regions.count,
-              headers.count == inventory.trackHeaderCount, headers.indices.contains(region.trackIndex),
+              // A missing description shortens the rail and shifts later track indices.
+              headers.count == inventory.trackHeaderCount, rail.count == headers.count,
+              headers.indices.contains(region.trackIndex),
               !region.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               region.kind == "midi", region.startBar > 0, region.endBar >= region.startBar,
               inventory.regions.allSatisfy({ !$0.info.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })

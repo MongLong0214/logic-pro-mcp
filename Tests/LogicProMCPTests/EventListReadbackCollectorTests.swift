@@ -1431,6 +1431,39 @@ import Testing
         return (lane, region)
     }
 
+    @Test(arguments: [false, true])
+    func missingEarlierHeaderCannotShiftTheSelectedTrack(hollow: Bool) throws {
+        let f = try Self.arrangeFixture(hollow: hollow)
+        let b = f.builder
+        let (lane, region) = Self.addSecondLane(f)
+        b.setAttribute(b.element(5004), kAXSelectedAttribute as String, false)
+        b.setAttribute(b.element(5003), kAXSelectedChildrenAttribute as String, [AXUIElement]())
+        b.setAttribute(region, kAXSelectedAttribute as String, true)
+        b.setAttribute(lane, kAXSelectedChildrenAttribute as String, [region])
+        let path = try #require(b.makeAXRuntime().children(b.element(3)).first {
+            b.attributeValue($0, kAXHelpAttribute as String) as? String == "Region Path"
+        })
+        b.setAttribute(path, kAXValueAttribute as String, "Region 2")
+        let probe = Probe()
+        let runtime = Self.materializingRuntime(f, probe: probe, attributeValueHandler: { element, key in
+            if CFEqual(element, b.element(5001)), key == kAXDescriptionAttribute as String {
+                return .some(nil)
+            }
+            return nil
+        })
+        #expect(throws: SelectedRegionEventListReader.Refusal.regionBindingUnavailable) {
+            _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        }
+        #expect(probe.writes == 0)
+
+        let complete = try SelectedRegionEventListReader.readProduction(
+            runtime: Self.materializingRuntime(f, probe: probe))
+        #expect(complete.selectedRegionObservation.trackIndex == 1)
+        let body = try #require(sharedJSONObject(SelectedRegionEventListReader.responseJSON(complete)))
+        #expect(try #require(body["event_list_owner_proven"] as? Bool))
+        #expect(probe.writes == (hollow ? 2 : 0))
+    }
+
     /// MIDI-302-03: equal selection counts are not the same selection. The inventory sees A, the
     /// lane aggregate sees B, then A is reselected while B stays selected. Every read position is
     /// tried, so the swap lands in each observation, including the renewal right before a write.
