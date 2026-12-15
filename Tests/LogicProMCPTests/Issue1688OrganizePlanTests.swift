@@ -42,6 +42,26 @@ struct Issue1688OrganizePlanTests {
         #expect(SessionOrganizePlanner.classify(name: "Chorus", type: .drummer).group == .drums)
     }
 
+    @Test("Chinese low register names do not imply a bass part")
+    func chineseRegisterNames() throws {
+        for name in ["低音提琴_02.wav", "中提琴", "大提琴"] {
+            #expect(SessionOrganizePlanner.classify(name: name, type: .audio).group == .orchestral)
+        }
+        for name in ["低音", "低音管", "低音管 贝斯", "低音提琴 貝斯", "低音吉他"] {
+            #expect(SessionOrganizePlanner.classify(name: name, type: .audio).signal == .none)
+        }
+        for name in ["貝斯", "贝斯"] {
+            #expect(SessionOrganizePlanner.classify(name: name, type: .audio).group == .bass)
+        }
+        #expect(SessionOrganizePlanner.classify(name: "低音鼓", type: .audio).group == .drums)
+        let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: nil,
+            inputs: [input(0, "低音"), input(1, "低音提琴"), input(2, "大提琴")],
+            overrides: [], stackKind: .folder)
+        let steps = try #require(plan["steps"] as? [[String: Any]])
+        #expect(steps.compactMap { $0["target_ref"] as? String } == ["trk_1", "trk_2"])
+        #expect(steps.compactMap { $0["member_refs"] as? [String] } == [["trk_1", "trk_2"]])
+    }
+
     @Test("French drum names require adjacent words and preserve competing instrument evidence")
     func frenchDrumPhrases() throws {
         for name in ["Grosse", "Grosse2", "Grosse prise caisse", "Caisse", "Claire", "Caisse claire Piano"] {

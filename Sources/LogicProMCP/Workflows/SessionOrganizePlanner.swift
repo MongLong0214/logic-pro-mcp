@@ -69,8 +69,9 @@ enum SessionOrganizePlanner {
     static let substringKeywords: [(Group, [String])] = [
         (.vocals, ["ボーカル", "보컬", "人声", "人聲"]),
         (.drums, ["ドラム", "드럼", "鼓"]),
-        (.orchestral, ["스트링", "弦乐", "弦樂", "バイオリン", "바이올린", "小提琴"]),
-        (.bass, ["ベース", "베이스", "贝斯", "貝斯", "低音"]),
+        (.orchestral, ["스트링", "弦乐", "弦樂", "バイオリン", "바이올린",
+                       "小提琴", "中提琴", "大提琴", "低音提琴"]),
+        (.bass, ["ベース", "베이스", "贝斯", "貝斯"]),
         (.guitars, ["ギター", "기타", "吉他"]),
         (.keys, ["ピアノ", "피아노", "钢琴", "鋼琴", "オルガン", "오르간", "风琴", "風琴"]),
         (.synths, ["シンセ", "신스", "合成器"]),
@@ -154,6 +155,11 @@ enum SessionOrganizePlanner {
         }
         for (group, words) in substringKeywords where words.contains(where: { lowered.contains($0) }) {
             matches.insert(group)
+        }
+        // A low register alone does not establish an instrument. A guitar
+        // or bass keyword alongside it can also describe a different part.
+        if lowered.contains("低音"), matches.contains(.guitars) || matches.contains(.bass) {
+            return .init(group: .other, signal: .none)
         }
         guard matches.count == 1, let group = matches.first else {
             return .init(group: .other, signal: .none)
