@@ -1380,6 +1380,38 @@ enum EventListReadbackCollector {
         return paneViewMenus(under: acquisition.opener, runtime: runtime)?.isEmpty == true
     }
 
+    /// Only an observed absence means unchecked. A missing subtree or
+    /// unreadable sibling can hide a second matching menu item.
+    private static func timeDisplayMark(in menu: AXUIElement, runtime: AXHelpers.Runtime) -> Bool? {
+        guard case .success(let census) = AXHelpers.censusDescendantResult(
+            of: menu, role: kAXMenuItemRole as String, maxDepth: 8,
+            runtime: runtime, requiresCompleteTraversal: true
+        ) else { return nil }
+
+        var match: AXUIElement?
+        for item in census.matches {
+            guard case .success(let matches) = AXLocalePolicy.elementMatchesResult(
+                item, AXLocalePolicy.eventPositionAsTimeMenuItem, runtime: runtime
+            ) else { return nil }
+            if matches {
+                guard match == nil else { return nil }
+                match = item
+            }
+        }
+        guard let match else { return nil }
+        let read: Result<AnyObject?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
+            match, kAXMenuItemMarkCharAttribute as String, runtime: runtime
+        )
+        switch read {
+        case .success(nil): return false
+        case .success(let value?):
+            guard let mark = value as? String else { return nil }
+            return !mark.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .failure(let error) where error.isDefinitiveAbsence: return false
+        case .failure: return nil
+        }
+    }
+
     private static func refuseTimeDisplayIfNeeded(
         pane: AXUIElement,
         runtime: AXLogicProElements.Runtime,
@@ -1403,28 +1435,8 @@ enum EventListReadbackCollector {
                 primary: .displayModeUnavailable
             )
         }
-        let viewMenu = acquisition.menu
-        let menuItems = AXHelpers.findAllDescendants(
-            of: viewMenu,
-            role: kAXMenuItemRole as String,
-            maxDepth: 8,
-            runtime: runtime.ax
-        ).filter {
-            AXLocalePolicy.elementMatches(
-                $0, AXLocalePolicy.eventPositionAsTimeMenuItem, runtime: runtime.ax
-            )
-        }
         let primaryFailure: EventListReadbackCollectorError?
-        if menuItems.count != 1 || menuItems.first == nil {
-            primaryFailure = .displayModeUnavailable
-        } else {
-            let menuItem = menuItems[0]
-            let mark: String? = AXHelpers.getAttribute(
-                menuItem,
-                kAXMenuItemMarkCharAttribute,
-                runtime: runtime.ax
-            )
-            let markedAsTime = !(mark?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        if let markedAsTime = timeDisplayMark(in: acquisition.menu, runtime: runtime.ax) {
             let allPositionsAreBBT = rows.values.allSatisfy {
                 $0[positionColumn]?.displayedGroup?.count == 4
             }
@@ -1440,6 +1452,8 @@ enum EventListReadbackCollector {
                     positionsAreBBT: allPositionsAreBBT
                 )
             }
+        } else {
+            primaryFailure = .displayModeUnavailable
         }
 
         if acquisition.openedByCollector,

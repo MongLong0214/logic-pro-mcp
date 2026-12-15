@@ -312,15 +312,33 @@ import Testing
         _ fixture: Fixture,
         cancelSucceeds: Bool = true,
         delayedAppearanceReads: Int = 0,
-        closureReadFails: Bool = false
+        closureReadFails: Bool = false,
+        markFault: String? = nil
     ) -> (AXLogicProElements.Runtime, MenuActionCounter) {
         let builder = fixture.builder
         let eventTab = fixture.eventTab
         let viewButton = fixture.viewButton
         let viewMenu = fixture.viewMenu
         let counter = MenuActionCounter()
+        let sibling = builder.element(90123)
+        if markFault == "sibling" {
+            builder.setRole(sibling, kAXMenuItemRole as String)
+            builder.setChildren(viewMenu, builder.makeAXRuntime().children(viewMenu) + [sibling])
+        }
         let runtime = builder.makeLogicRuntime(
             appElement: fixture.app,
+            attributeValueResultHandler: { element, key in
+                if element == sibling, key == kAXTitleAttribute as String {
+                    return .failure(.init(raw: AXError.cannotComplete.rawValue))
+                }
+                guard key == kAXMenuItemMarkCharAttribute as String else { return nil }
+                switch markFault {
+                case "timeout": return .failure(.init(raw: AXError.cannotComplete.rawValue))
+                case "malformed": return .success(NSNumber(value: 1))
+                case "absent": return .failure(.init(raw: AXError.noValue.rawValue))
+                default: return nil
+                }
+            },
             childrenHandler: { element in
                 if counter.actions.contains(kAXCancelAction as String) { return nil }
                 guard element == viewButton,
@@ -2084,6 +2102,24 @@ import Testing
         }
         #expect(counter.actions == [kAXShowMenuAction as String, kAXCancelAction as String])
         #expect(AXHelpers.getChildren(fixture.viewButton, runtime: runtime.ax).isEmpty)
+    }
+
+    @Test(arguments: ["timeout", "malformed", "sibling"], [false, true])
+    func unreadableTimeMarkCannotConfirmBeatDisplay(fault: String, alreadyOpen: Bool) throws {
+        let fixture = Self.fixture(viewMenuInitiallyOpen: alreadyOpen)
+        let (runtime, counter) = Self.ownedViewMenuRuntime(fixture, markFault: fault)
+        #expect(throws: EventListReadbackCollectorError.displayModeUnavailable) {
+            try Self.collect(fixture, runtime: runtime)
+        }
+        let expected = alreadyOpen ? [] : [kAXShowMenuAction as String, kAXCancelAction as String]
+        #expect(counter.actions == expected)
+    }
+
+    @Test func absentTimeMarkStillPermitsBeatDisplay() throws {
+        let fixture = Self.fixture(viewMenuInitiallyOpen: false)
+        let (runtime, counter) = Self.ownedViewMenuRuntime(fixture, markFault: "absent")
+        _ = try Self.collect(fixture, runtime: runtime)
+        #expect(counter.actions == [kAXShowMenuAction as String, kAXCancelAction as String])
     }
 
     @Test func aMissingDisplayItemStillCancelsTheOwnedViewMenu() throws {
