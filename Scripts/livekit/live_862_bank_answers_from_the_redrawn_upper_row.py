@@ -237,7 +237,7 @@ sample_tracks("after-entry-watch", initial, started=False)
 
 def unchanged_left_edge(receipt):
     writes = receipt.get("upper_row_writes_observed")
-    counts = {"banks_requested": 1, "bank_presses_sent": 1, "banks_moved": 0}
+    counts = {"banks_requested": 1, "bank_presses_sent": 1, "banks_moved": 0, "bank_steps_disambiguated": 0}
     return (receipt.get("operation") == "mixer.bank" and receipt.get("channel") == "MCU"
             and receipt.get("direction") == "left" and receipt.get("state") == "B"
             and receipt.get("reason") == "noop_unobservable" and receipt.get("verified") is False
@@ -249,12 +249,18 @@ def unchanged_left_edge(receipt):
             and receipt.get("step_windows") == receipt.get("requested_step_windows") == [initial])
 
 
-first_left = bank(d, "walk-left-0", {"direction": "left"})
+def confirm_starting_edge(label):
+    # A later matching snapshot cannot rule out an intervening redraw.
+    receipt, _ = bank(d, label, {"direction": "left"}, observe=True)
+    if not unchanged_left_edge(receipt):
+        stop_walk(label, "starting_edge_unverified", started=True)
+    sample_tracks(label, initial)
+    return receipt
+
+
+first_left = confirm_starting_edge("walk-left-0")
 walk = [first_left.get("state")]
-sample_tracks("walk-left-0", initial)
-edge_left = bank(d, "left-at-bank-0", {"direction": "left"})
-starting_edge = unchanged_left_edge(first_left) and unchanged_left_edge(edge_left)
-sample_tracks("edge_left", initial)
+edge_left = confirm_starting_edge("left-at-bank-0")
 right1, held = bank(d, "right-from-bank-0", {"direction": "right"}, observe=True)
 sample_tracks("right1", right1.get("window_after"))
 ev.check("862/the-window-holds-still-after-the-reply",
@@ -294,7 +300,7 @@ reading = {
         k for k, v in replies.items()
         if v.get("state") == "A" and len(v.get("strips") or []) != 8),
     "edge_left_state": edge_left.get("state"),
-    "starting_edge_redrawn": starting_edge,
+    "starting_edge_redrawn": unchanged_left_edge(first_left) and unchanged_left_edge(edge_left),
     "edge_left_reason": edge_left.get("reason"),
     "a_reply_count": sum(1 for v in replies.values() if v.get("state") == "A"),
 }
@@ -383,8 +389,6 @@ else:
 # Compare the actual outward and return moves. This cannot prove follow-selection behavior.
 if not stable:
     comparison = "unstable_census"
-elif not starting_edge:
-    comparison = "starting_edge_unverified"
 elif not restored:
     comparison = "restoration_unverified"
 else:

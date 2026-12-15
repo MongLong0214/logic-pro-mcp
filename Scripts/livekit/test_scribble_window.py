@@ -39,7 +39,7 @@ class ScribbleWindowTests(unittest.TestCase):
         self.held = [[move["window_after"]] for move in self.moves + [self.double] + self.returns]
 
     def replay(self, names, *, drift=False, stall=False, changed_selection=False, transient=None,
-               initial=None, first_edge=None, last_edge=None, after_refresh=False, return_fault=None):
+               initial=None, first_edge=None, second_edge=None, last_edge=None, after_refresh=False, return_fault=None):
         """Exercise the live driver with a simulated clock, surface and AX track resource."""
         evidence = Mock()
         evidence.have_tools.return_value = []
@@ -49,14 +49,14 @@ class ScribbleWindowTests(unittest.TestCase):
         edge = dict(state="B", reason="noop_unobservable", direction="left", verified=False,
                     operation="mixer.bank", channel="MCU", verify_source="mcu_lcd_upper_row",
                     window_before=self.rows[0], window_after=self.rows[0], bank_presses_sent=1,
-                    banks_requested=1, banks_moved=0, upper_row_writes_observed=1,
+                    banks_requested=1, banks_moved=0, bank_steps_disambiguated=0, upper_row_writes_observed=1,
                     step_windows=[self.rows[0]], requested_step_windows=[self.rows[0]], bank_probe_unresolved=False)
         self.presses = 0
         returns = [dict(move) for move in self.returns]
         if return_fault:
             index, change = return_fault
             returns[index].update(change)
-        replies = iter([{**edge, **(first_edge or {})}, edge, *self.moves, self.double,
+        replies = iter([{**edge, **(first_edge or {})}, {**edge, **(second_edge or {})}, *self.moves, self.double,
                         *returns, {**edge, **(last_edge or {})}])
         now = 0.0
         row, move, sample = initial or self.rows[0], -2, 0
@@ -179,7 +179,7 @@ class ScribbleWindowTests(unittest.TestCase):
                     self.assertEqual(result, (False, False, "unstable_window"))
 
     def test_transient_row_drift_stops_the_walk_before_the_next_request(self):
-        for move in range(1, 8):
+        for move in range(-1, 8):
             with self.subTest(move=move):
                 result = self.replay(self.names, transient=(move, "lcd"))
                 self.assertEqual(self.presses, move + 2)
@@ -255,14 +255,22 @@ class ScribbleWindowTests(unittest.TestCase):
     def test_ignored_first_press_cannot_confirm_a_left_edge(self):
         self.replay(self.names)
         self.assertTrue(self.edge_verified)
-        result = self.replay(self.names, first_edge=dict(reason="echo_timeout", upper_row_writes_observed=0))
-        self.assertFalse(self.edge_verified)
-        self.assertEqual(result[2], "starting_edge_unverified")
+        for presses, key in enumerate(("first_edge", "second_edge"), start=1):
+            for fault in [dict(reason="echo_timeout", upper_row_writes_observed=0),
+                          dict(bank_steps_disambiguated=1), dict(bank_steps_disambiguated=False),
+                          dict(window_before=self.rows[1]), dict(bank_probe_unresolved=True),
+                          dict(requested_step_windows=[]), dict(bank_presses_sent=2)]:
+                with self.subTest(edge=key, fault=fault):
+                    result = self.replay(self.names, **{key: fault})
+                    self.assertEqual(self.presses, presses)
+                    self.assertNotEqual(self.exit_code, 0)
+                    self.assertEqual(result, (False, False, "starting_edge_unverified"))
 
     def test_restoration_requires_a_fresh_left_edge_and_unchanged_final_observations(self):
         for change in [dict(reason="echo_timeout"), dict(direction="right"), dict(window_before=self.rows[1]),
                        dict(upper_row_writes_observed=0), dict(bank_presses_sent=True), dict(banks_moved=1),
-                       dict(bank_probe_unresolved=True), dict(step_windows=[self.rows[1]])]:
+                       dict(bank_probe_unresolved=True), dict(bank_steps_disambiguated=1),
+                       dict(step_windows=[self.rows[1]])]:
             with self.subTest(change=change):
                 self.assertEqual(self.replay(self.names, last_edge=change)[1:], (False, "restoration_unverified"))
         for fault in [dict(drift=True), dict(after_refresh=True), dict(transient=(8, "selection"))]:
