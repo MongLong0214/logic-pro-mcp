@@ -45,7 +45,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import evidence as E  # noqa: E402
-from scribble_window import compare_windows, track_names  # noqa: E402
+from scribble_window import compare_windows, connected_upper_row, track_names  # noqa: E402
 
 
 COVERS = [
@@ -95,7 +95,7 @@ def row_changes_after(d, seconds=1.5, interval=0.02):
     seen = []
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
-        row = mcu_state(d)["upperRow"]
+        row = connected_upper_row(mcu_state(d))
         if not seen or seen[-1] != row:
             seen.append(row)
         time.sleep(interval)
@@ -283,7 +283,7 @@ for _ in range(6):
 # Back at bank 0 means the row reads what it read at bank 0, not merely that the last press was refused:
 # a press Logic ignored is State B too.
 bank0_row = edge_left.get("window_after")
-final_row = mcu_state(d)["upperRow"]
+final_row = connected_upper_row(mcu_state(d))
 ev.restored("862/window-back-at-bank-0",
             bool(back) and back[-1] == "B" and bool(bank0_row) and final_row == bank0_row,
             json.dumps({"states": back, "bank0_row": bank0_row, "final_row": final_row}))

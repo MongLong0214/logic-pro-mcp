@@ -7,6 +7,11 @@ from datetime import datetime
 _TRACK_REF = re.compile(r"trk_[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}")
 
 
+def connected_upper_row(state):
+    """The cached display can outlive the MCU connection that supplied it."""
+    return state.get("upperRow") if state.get("isConnected") is True else None
+
+
 def _track_identity(rows):
     # An AX row index can be reused. Keep each selection bit with its session reference.
     identity = []

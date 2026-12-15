@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import Mock
 
-from scribble_window import compare_windows, track_names
+from scribble_window import compare_windows, connected_upper_row, track_names
 
 
 class ScribbleWindowTests(unittest.TestCase):
@@ -43,6 +43,16 @@ class ScribbleWindowTests(unittest.TestCase):
                 self.double[key] = bad
                 self.assertEqual(self.result(), "window_mismatch")
                 self.double[key] = original
+
+    def test_disconnected_cached_row_cannot_corroborate_a_move(self):
+        row = self.rows[1]
+        self.assertEqual(connected_upper_row(dict(isConnected=True, upperRow=row)), row)
+        for flag in [False, None, 1, "true"]:
+            with self.subTest(flag=flag):
+                cached = connected_upper_row(dict(isConnected=flag, upperRow=row))
+                self.assertIsNone(cached)
+                self.held[0] = [cached]
+                self.assertEqual(self.result(), "unstable_window")
 
     def test_each_reply_must_hold_until_the_next_move(self):
         for index, rows in enumerate(self.held):
