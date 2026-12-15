@@ -173,6 +173,7 @@ enum SessionOrganizePlanner {
     static func plan(
         snapshotID: String, projectRef: String?, inputs: [Input], overrides: [Override],
         includeRenames: Bool = true, includeColors: Bool = true, stackKind: TrackStackKind? = nil,
+        associationsComplete: Bool = true,
         coverage: SessionPopulationObservation.Coverage = .complete, coverageReasons: [String] = []
     ) -> [String: Any] {
         let overrideByRef = Dictionary(overrides.map { ($0.targetRef, $0) }, uniquingKeysWith: { first, _ in first })
@@ -269,7 +270,10 @@ enum SessionOrganizePlanner {
         // After the proposed moves, current maps destination slots to source tracks.
         // A protected slot or an unclassified track breaks a run. Never bridge it
         // by gathering all tracks with the same group into a single selection.
-        if let stackKind, moveWithheld == nil {
+        // A full header count can coexist with a missing Mixer association.
+        // Do not silently propose a smaller stack from just the resolved peers.
+        let stackWithheld = moveWithheld ?? (associationsComplete ? nil : "incomplete_track_associations")
+        if let stackKind, stackWithheld == nil {
             var start = 0
             while start < current.count {
                 let group = organizable[current[start]].group
@@ -313,7 +317,7 @@ enum SessionOrganizePlanner {
         ]
         if let stackKind {
             plan["stack_kind"] = stackKind.rawValue
-            plan["stacks_withheld"] = moveWithheld ?? NSNull()
+            plan["stacks_withheld"] = stackWithheld ?? NSNull()
         }
         return plan
     }

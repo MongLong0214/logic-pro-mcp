@@ -771,6 +771,7 @@ struct ProjectDispatcher: OperationTraceDispatching {
             let plan = SessionOrganizePlanner.plan(
                 snapshotID: snapshot, projectRef: projectRef, inputs: inputs, overrides: overrides,
                 includeRenames: includeRenames, includeColors: includeColors, stackKind: stackKind,
+                associationsComplete: report.associations.coverage == .complete,
                 coverage: tracks.coverage, coverageReasons: reasons)
             if renameOnly {
                 guard let projectRef, overrides.allSatisfy({ $0.group == nil }),

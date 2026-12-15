@@ -562,6 +562,48 @@ struct Issue1688OrganizePlanTests {
         #expect(generic["rename_progress"] == nil)
     }
 
+    @Test(arguments: ["folder", "summing", "missing_pair", "count_gap"])
+    func stackPreviewFromWholeInspection(_ scenario: String) async throws {
+        typealias Inspection = Issue965HeldSelectionAssociationTests
+        let f = try Inspection.Fixture(withViewport: true, fourTracks: true)
+        let cache = StateCache(), registry = TargetRegistry()
+        let reader = try Inspection.configureSinglePage(f, fileCount: scenario == "count_gap" ? 5 : 4)
+        f.thirdRetainsPreviousFocus = scenario == "missing_pair"
+        for index in f.strips.indices {
+            Self.addStripText(f, strip: index, id: 1_968_980 + index,
+                              description: AXLocalePolicy.mixerStripTypeNumberLabel.canonical,
+                              value: "\(AXLocalePolicy.mixerTypeFilterAudio.canonical) \(index + 1)")
+        }
+        let body = try await Inspection().inspect(f, cache: cache, fileReader: reader, registry: registry,
+                                                  domains: ["tracks", "strips", "associations"])
+        let snapshot = try #require(body["snapshot_id"] as? String)
+        let tracks = try #require(body["tracks"] as? [String: Any])
+        let rows = try #require(tracks["rows"] as? [[String: Any]])
+        let refs = rows.compactMap { $0["track_ref"] as? String }
+        try #require(refs.count == 4)
+        let entries: [Value] = refs.map { .object(["target_ref": .string($0), "group": .string("drums")]) }
+        let kind = scenario == "summing" ? "summing" : "folder"
+        let originalSelections = f.selections
+        let result = await FeatureFlags.withAdr002TargetRefForTests(true) {
+            await ProjectDispatcher.handle(command: "organize_plan", params: [
+                "snapshot_id": .string(snapshot), "overrides": .array(entries), "stack_kind": .string(kind)
+            ], router: ChannelRouter(), cache: cache, targetRegistry: registry)
+        }
+        let plan = try #require(sharedJSONObject(sharedToolText(result)))
+        let steps = try #require(plan["steps"] as? [[String: Any]])
+        let stacks = steps.filter { $0["kind"] as? String == "stack" }
+        if scenario == "missing_pair" || scenario == "count_gap" {
+            #expect(stacks.isEmpty)
+            let reason = scenario == "missing_pair" ? "incomplete_track_associations" : "incomplete_track_population"
+            #expect(plan["stacks_withheld"] as? String == reason)
+        } else {
+            #expect(stacks.count == 1)
+            #expect(stacks.first?["member_refs"] as? [String] == refs)
+            #expect(stacks.first?["stack_kind"] as? String == kind)
+        }
+        #expect(f.selections == originalSelections)
+    }
+
     @Test(arguments: ["folder", "summing"])
     func partialInspectionWithholdsStackPreview(_ kind: String) async throws {
         let s = try await Self.labelledInspection(count: 7)
