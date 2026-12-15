@@ -703,7 +703,12 @@ enum TempoMapAX {
 
     private static func readTempo(_ group: AXUIElement, row: Int, runtime: AXHelpers.Runtime) throws -> Double {
         let text = try description(of: group, row: row, cell: 1, runtime: runtime)
-        guard let tempo = Double(text.trimmingCharacters(in: .whitespacesAndNewlines)),
+        // The Tempo List displays at most four fractional digits. A general
+        // Double parser accepts other notations and can round a longer
+        // fraction onto the exact whole BPM used to confirm a write.
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard value.wholeMatch(of: /[0-9]+(?:\.[0-9]{1,4})?/) != nil,
+              let tempo = Double(value),
               tempo.isFinite, TransportDispatcher.supportedTempoRange.contains(tempo) else {
             throw ReadRefusal.invalidTempo(row: row, description: text)
         }

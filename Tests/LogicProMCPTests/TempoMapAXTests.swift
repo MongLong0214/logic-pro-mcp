@@ -74,6 +74,41 @@ struct TempoMapAXTests {
         #expect(receipt.acceptedWrites == 1)
     }
 
+    @Test(arguments: ["1.2e2", "0x1.ep6", "+120", "120.", "120.000000000000001"])
+    func malformedTempoCannotAuthorizeAnAction(display: String) throws {
+        let fixture = TempoListFixture(tempo: 120)
+        fixture.tempoDisplay = (0, display)
+        let invalid = TempoMapAX.ReadRefusal.invalidTempo(row: 0, description: display)
+        #expect(throws: invalid) {
+            _ = try TempoMapAX.read(in: fixture.window, localeIdentifier: "ko-KR", runtime: fixture.runtime())
+        }
+        let outcome = TempoMapAX.setExistingTempo(
+            at: 0, to: 119, in: fixture.window, localeIdentifier: "ko-KR",
+            clock: fixture.clock(), runtime: fixture.runtime()
+        )
+        #expect(fixture.unitActions.isEmpty)
+        let result = try #require(refusal(from: outcome))
+        #expect(result.failure == .readFailed(invalid))
+        #expect(result.forward == .none)
+    }
+
+    @Test func roundedTempoCannotConfirmAnAcceptedAction() {
+        let fixture = TempoListFixture(tempo: 120)
+        let display = "119.000000000000001"
+        fixture.tempoDisplay = (1, display)
+        let outcome = TempoMapAX.setExistingTempo(
+            at: 0, to: 119, in: fixture.window, localeIdentifier: "en-US",
+            clock: fixture.clock(), runtime: fixture.runtime()
+        )
+        #expect(fixture.unitActions == [kAXDecrementAction as String])
+        guard case let .unresolved(failure, receipt) = outcome else {
+            Issue.record("Unreliable tempo after dispatch must leave the write unresolved")
+            return
+        }
+        #expect(failure == .readFailed(.invalidTempo(row: 0, description: display)))
+        #expect(receipt.acceptedWrites == 1)
+    }
+
     @Test("a segmented tempo uses a freshly resolved units slider for each direction")
     func segmentedTempoRoundTrip() {
         let fixture = TempoListFixture(tempo: 120, reportedCountText: "2개의 이벤트", peerTempo: 115)
@@ -1615,6 +1650,7 @@ private final class TempoListFixture: @unchecked Sendable {
     private var activeTempoGroup: AXUIElement?
     private var peerTempoCell: AXUIElement?
     var shareGroupBeforeSecondWrite = false
+    var tempoDisplay: (afterActions: Int, text: String)?
     var driftOnSegmentRead: (afterActions: Int, fault: String)?
     var switchAfterActions: Int?
     var replaceTable = false
@@ -1778,6 +1814,11 @@ private final class TempoListFixture: @unchecked Sendable {
         builder.makeLogicRuntime(
             appElement: app,
             attributeValueHandler: { [self] element, attribute in
+                if let tempoDisplay, unitActions.count == tempoDisplay.afterActions,
+                   let activeTempoGroup, CFEqual(element, activeTempoGroup),
+                   attribute == kAXDescriptionAttribute as String {
+                    return .some(tempoDisplay.text as NSString)
+                }
                 if let drift = driftOnSegmentRead, unitActions.count == drift.afterActions,
                    let unitsSlider, CFEqual(element, unitsSlider), attribute == kAXDescriptionAttribute as String,
                    let activeTempoGroup {
