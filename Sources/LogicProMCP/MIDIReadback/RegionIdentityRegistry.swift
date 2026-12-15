@@ -185,7 +185,9 @@ struct SelectedMIDIRegion {
             if attribute == kAXChildrenAttribute {
                 switch AXHelpers.childrenResult(element, runtime: ax) {
                 case .success(let values): current = values
-                case .failure(let error) where error.isDefinitiveAbsence: current = []
+                case .failure(let error) where error.raw == AXError.noValue.rawValue
+                    && list.isEmpty && AXHelpers.getChildCount(element, runtime: ax) == 0:
+                    current = []
                 case .failure: current = nil
                 }
             } else {
@@ -213,7 +215,11 @@ struct SelectedMIDIRegion {
             let children: [AXUIElement]
             switch AXHelpers.childrenResult(lane, runtime: ax) {
             case .success(let list): children = list
-            case .failure(let error) where error.raw == AXError.noValue.rawValue && selected.isEmpty: children = []
+            // An empty selection says nothing about unselected regions. A
+            // missing children value needs an independent count on both reads.
+            case .failure(let error) where error.raw == AXError.noValue.rawValue
+                && selected.isEmpty && AXHelpers.getChildCount(lane, runtime: ax) == 0:
+                children = []
             case .failure: throw Reader.Refusal.selectionUnreadable
             }
             sampled.append(SampledList(lane, kAXSelectedChildrenAttribute, selected))

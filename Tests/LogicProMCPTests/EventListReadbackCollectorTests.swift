@@ -959,6 +959,7 @@ import Testing
         let f = try Self.arrangeFixture(hollow: hollow)
         let b = f.builder
         let tail = b.element(5011)
+        b.setChildren(tail, [])
         b.setRole(tail, kAXLayoutAreaRole as String)
         b.setAttribute(tail, kAXSelectedChildrenAttribute as String, [AXUIElement]())
         b.setChildren(b.element(5002), [b.element(5003), tail])
@@ -1003,10 +1004,31 @@ import Testing
         }
     }
 
+    @Test(arguments: [false, true])
+    func missingLaneValueCannotHideAnUnknownOrPositiveCount(populated: Bool) throws {
+        let f = try Self.arrangeFixture(hollow: true)
+        let b = f.builder
+        let tail = b.element(5011)
+        b.setRole(tail, kAXLayoutAreaRole as String)
+        b.setAttribute(tail, kAXSelectedChildrenAttribute as String, [AXUIElement]())
+        if populated { b.setChildren(tail, [b.element(5099)]) }
+        b.setChildren(b.element(5002), [b.element(5003), tail])
+        let probe = Probe()
+        let runtime = Self.materializingRuntime(f, probe: probe, childrenResultHandler: { element in
+            guard CFEqual(element, tail) else { return nil }
+            return .failure(.init(raw: AXError.noValue.rawValue))
+        })
+        #expect(throws: SelectedRegionEventListReader.Refusal.selectionUnreadable) {
+            _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        }
+        #expect(probe.writes == 0)
+    }
+
     @Test func emptyLaneWithoutChildrenDiffersFromAReadFailure() throws {
         let fixture = try Self.arrangeFixture()
         let b = fixture.builder
         let empty = b.element(5011)
+        b.setChildren(empty, [])
         b.setRole(empty, kAXLayoutAreaRole as String)
         b.setAttribute(empty, kAXSelectedChildrenAttribute as String, [AXUIElement]())
         b.setChildren(b.element(5002), [b.element(5003), empty])
@@ -1387,6 +1409,7 @@ import Testing
                 b.setAttribute(b.element(id), kAXValueAttribute as String, value)
             }
         }
+        for lane in lanes + [spacer] { b.setChildren(lane, []) }
         let empty = Set((lanes + [spacer]).map { b.elementID($0) })
         let runtime = b.makeLogicRuntime(appElement: f.app, attributeValueResultHandler: { element, key in
             guard CFEqual(element, spacer), key == kAXDescriptionAttribute as String else { return nil }
@@ -2587,6 +2610,7 @@ extension EventListReadbackCollectorTests {
         let b = f.builder
         let sp = b.element(5011)
         if spacer {
+            b.setChildren(sp, [])
             b.setRole(sp, kAXLayoutAreaRole as String)
             b.setAttribute(sp, kAXSelectedChildrenAttribute as String, [AXUIElement]())
             b.setChildren(b.element(5002), [b.element(5003), sp])
