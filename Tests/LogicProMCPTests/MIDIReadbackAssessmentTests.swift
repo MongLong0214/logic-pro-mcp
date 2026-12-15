@@ -137,6 +137,15 @@ import Testing
         let before = assessReadback(Self.evidence(countText: "1000 Events", keys: keys, passA: rows))
         try #require(before.complete)
         #expect(before.notes == expected)
+        for count in ["1,000 Events", "1000개의 이벤트", " 1,000개의 이벤트 "] {
+            let localized = assessReadback(Self.evidence(countText: count, keys: keys, passA: rows))
+            #expect(localized.complete && localized.notes == expected, "count = \(count)")
+        }
+        for count in ["10,00 Events", "1,000 of 2,000", "1,000개 중 999개", "1,000abc", "0,1000 Events",
+                      "1,000개abc", "1,000…", "1,000개 ２"] {
+            let invalid = assessReadback(Self.evidence(countText: count, keys: keys, passA: rows))
+            #expect(invalid.noteCompleteness.partialReason == .countMismatch, "count = \(count)")
+        }
 
         rows[keys[0]]?[Self.velCol] = RawCell(valueDescription: "99")
         rows[keys[501]]?[Self.chCol] = RawCell(sliderValue: 2)

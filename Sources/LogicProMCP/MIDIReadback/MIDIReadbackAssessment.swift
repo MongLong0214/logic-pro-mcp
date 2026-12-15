@@ -455,18 +455,23 @@ private func syntheticTicks(_ cell: RawCell) -> Int64? {
 }
 
 private func parseCount(_ text: String) -> Int? {
-    // The count token must be pure ASCII digits, cleanly delimited (end of string
-    // or whitespace). Grouping separators and any other non-digit content are
-    // rejected (fail-closed) so a malformed token like "1,,0", "10,", "1,00", or
-    // "12abc" can never be coerced into a value that spuriously matches a count.
-    guard let first = text.first, first.isNumber else { return nil }
-    let leading = text.prefix { $0.isNumber }
-    let rest = text[leading.endIndex...]
-    guard rest.isEmpty || (rest.first?.isWhitespace ?? false) else { return nil }
-    // Reject any further digits after the leading run: a space/NBSP-grouped value
-    // like "1 234" must not be truncated to its leading group.
-    guard !rest.contains(where: { $0.isNumber }) else { return nil }
-    return Int(leading)
+    // The independent count can include comma grouping or an attached
+    // counter word. As in the marker list, the count witness establishes
+    // the unit. Parse only the number and reject any competing digits.
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let token = trimmed.prefix { ($0.isASCII && $0.isNumber) || $0 == "," }
+    let rest = trimmed[token.endIndex...]
+    let counter = rest.prefix { !$0.isASCII && $0.isLetter }
+    let suffix = rest[counter.endIndex...]
+    guard !token.isEmpty,
+          suffix.isEmpty || suffix.first?.isWhitespace == true,
+          !rest.contains(where: \.isNumber) else { return nil }
+
+    let groups = token.split(separator: ",", omittingEmptySubsequences: false)
+    guard groups.count > 1 else { return Int(token) }
+    guard (1...3).contains(groups[0].count), groups[0].first != "0",
+          groups.dropFirst().allSatisfy({ $0.count == 3 }) else { return nil }
+    return Int(groups.joined())
 }
 
 private extension ColumnBinding {
