@@ -9,16 +9,16 @@
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 169, "superseded": 11, "unknown_version": 0, "unverified": 0, "derived": 105, "unmeasured": 1, "retired": 1, "not_measured_on_current": 117},
-  "ko-KR": {"current": 178, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 100, "unmeasured": 1, "retired": 1, "not_measured_on_current": 108},
-  "ja-JP": {"current": 164, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 119, "unmeasured": 2, "retired": 1, "not_measured_on_current": 122},
-  "de-DE": {"current": 162, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 119, "unmeasured": 2, "retired": 1, "not_measured_on_current": 124},
-  "es-ES": {"current": 166, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 116, "unmeasured": 2, "retired": 1, "not_measured_on_current": 120},
+  "en-US": {"current": 168, "superseded": 11, "unknown_version": 0, "unverified": 0, "derived": 106, "unmeasured": 1, "retired": 1, "not_measured_on_current": 118},
+  "ko-KR": {"current": 177, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 101, "unmeasured": 1, "retired": 1, "not_measured_on_current": 109},
+  "ja-JP": {"current": 163, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 120, "unmeasured": 2, "retired": 1, "not_measured_on_current": 123},
+  "de-DE": {"current": 161, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 120, "unmeasured": 2, "retired": 1, "not_measured_on_current": 125},
+  "es-ES": {"current": 165, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 117, "unmeasured": 2, "retired": 1, "not_measured_on_current": 121},
   "fr-FR": {"current": 159, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 124, "unmeasured": 2, "retired": 1, "not_measured_on_current": 127},
-  "it-IT": {"current": 156, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 120, "unmeasured": 9, "retired": 1, "not_measured_on_current": 130},
+  "it-IT": {"current": 155, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 121, "unmeasured": 9, "retired": 1, "not_measured_on_current": 131},
   "pt-BR": {"current": 134, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 144, "unmeasured": 8, "retired": 1, "not_measured_on_current": 152},
-  "zh-CN": {"current": 168, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 114, "unmeasured": 2, "retired": 1, "not_measured_on_current": 118},
-  "zh-TW": {"current": 153, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 120, "unmeasured": 11, "retired": 1, "not_measured_on_current": 133}
+  "zh-CN": {"current": 167, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 115, "unmeasured": 2, "retired": 1, "not_measured_on_current": 119},
+  "zh-TW": {"current": 152, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 121, "unmeasured": 11, "retired": 1, "not_measured_on_current": 134}
  },
  "labels": {
   "allMIDITracksAsMIDIFileMenuItem": {
@@ -3310,26 +3310,11 @@
    "canonical": "View",
    "variants": ["보기", "表示", "Ansicht", "Visualización", "affichage", "Vista", "visualização", "显示", "顯示方式"],
    "rationale": "Identifies the plug-in window's Controls/editor AXMenuButton by AXDescription; AXTitle is not a view readback (measured live 2026-09-02 in Compressor, View/보기). The description is the value of MAToolKit's `view` row: read live on 2026-09-29 as affichage (fr), visualização (pt) and 보기 (ko).",
-   "provenance": {
-    "보기": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ko-KR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "보기", "record": "2026-12-12-ko-KR-arrange-menus-census", "record_sha256": "a8f8fe2259f513f108667e34e6488b451bebaccbec86397dd25a7bd8f63c7ec4", "role": "AXMenuBarItem"},
-    "表示": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ja-JP", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "表示", "record": "2026-12-12-ja-JP-arrange-menus-census", "record_sha256": "33ef00397399a3a6f997095ad025ac677a63ed60015d96f5fd9dad029b96bed2", "role": "AXMenuBarItem"},
-    "Ansicht": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "de-DE", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Ansicht", "record": "2026-12-12-de-DE-arrange-menus-census", "record_sha256": "7eabd84cd3fc026aafdb020743b6d4e98623b2a3f30f71a7b450018f0a0a2fbe", "role": "AXMenuBarItem"},
-    "Visualización": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "es-ES", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Visualización", "record": "2026-12-12-es-ES-arrange-menus-census", "record_sha256": "07373a648ab908fa4359fbcb1822f7b798c0251075acab4c3fd3ab10c0fb1ebd", "role": "AXMenuBarItem"},
-    "Vista": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "it-IT", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Vista", "record": "2026-12-12-it-IT-arrange-menus-census", "record_sha256": "8be4a64c6993be930876f03f4c89ec0e87f387dbcd7c3e756ffd38e4d9391f4f", "role": "AXMenuBarItem"},
-    "显示": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-CN", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "显示", "record": "2026-12-12-zh-CN-arrange-menus-census", "record_sha256": "abfd346c91a124547dbe51e2ce9a2a45e09e7e94c51fe600c34f69edf1322806", "role": "AXMenuBarItem"},
-    "顯示方式": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-TW", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "顯示方式", "record": "2026-12-12-zh-TW-arrange-menus-census", "record_sha256": "c3ae772bd6af5a72fc8bd16722ebb559cd24098def03baab9f800a0d347c9fe2", "role": "AXMenuBarItem"}
-   },
-   "roles": ["AXMenuBarItem", "AXMenuButton"],
+   "roles": ["AXMenuButton"],
+   "evidence_scope": {"attribute": "description", "surfaces": ["plugin.window"], "reason": "The plug-in view switcher reads the menu button description. The application View menu title comes from a separate row and differs in French and Portuguese."},
    "match": "exact",
-   "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "measured", "es-ES": "measured", "fr-FR": "derived", "it-IT": "measured", "pt-BR": "derived", "zh-CN": "measured", "zh-TW": "measured"},
-   "coverage_records": {"en-US": "2026-12-12-en-US-arrange-menus-census"},
-   "coverage_roles": {"en-US": "AXMenuBarItem"},
-   "coverage_attributes": {"en-US": "title"},
-   "coverage_logic_version": {"en-US": "13.0"},
-   "coverage_logic_build": {"en-US": "7801"},
-   "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
-   "coverage_derived": {"fr-FR": "strings:fr:ships_up_to_case:affichage", "pt-BR": "strings:pt:ships_up_to_case:visualização"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "it-IT": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:View", "ko-KR": "niblabels:ko:ships_up_to_case:보기", "ja-JP": "niblabels:ja:ships_up_to_case:表示", "de-DE": "strings:de:ships_up_to_case:Ansicht", "es-ES": "niblabels:es:ships_up_to_case:Visualización", "fr-FR": "strings:fr:ships_up_to_case:affichage", "it-IT": "niblabels:it:ships_up_to_case:Vista", "pt-BR": "strings:pt:ships_up_to_case:visualização", "zh-CN": "niblabels:zh_CN:ships_up_to_case:显示", "zh-TW": "niblabels:zh_TW:ships_up_to_case:顯示方式"}
   },
   "projectChooserCommitButton": {
    "canonical": "Choose",

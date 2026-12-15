@@ -15,6 +15,38 @@ spec.loader.exec_module(proposer)
 
 
 class PolicyCoverage(unittest.TestCase):
+    def test_plugin_switcher_requires_its_own_button_description(self):
+        root = pathlib.Path(guard.REPO) / "docs"
+        labels = root / "locale/ui-labels.json"
+        evidence = root / "observations/evidence"
+        name = "pluginWindowViewSwitcher"
+
+        def proposals(locale, rows):
+            census = {"host": {"locale": locale}, "census": rows}
+            return proposer.proposals_for(census, labels)[2]
+
+        for locale in json.loads(labels.read_text())["supported_locales"]:
+            with self.subTest(locale=locale):
+                path = evidence / f"2026-12-12-{locale}-navigation-free.census.jsonl"
+                rows = [json.loads(line) for line in path.read_text().splitlines()]
+                hits = proposals(locale, [r for r in rows if r.get("role") == "AXMenuBarItem"])
+                self.assertIn("viewMenuBar", hits)
+                self.assertEqual(hits.get(name, []), [])
+
+        # Replay the watcher descriptions without treating the old run as a current measurement.
+        report = json.loads((evidence / "2026-09-29-904-plug-in-view-switcher-descriptions.json").read_text())
+        locales = {"(fr)": "fr-FR", '("pt-BR")': "pt-BR", "(ko)": "ko-KR"}
+        for line in report["watcher"]["output_lines"]:
+            reading = json.loads(line)
+            text = reading["description"]
+            button = dict(role="AXMenuButton", path="AXWindow/AXMenuButton",
+                          surface="plugin.window", description=text)
+            rows = [button, dict(button, role="AXMenuBarItem"), dict(button, surface="arrange.menus"),
+                    dict(button, description=None, title=text)]
+            with self.subTest(language=reading["lang"]):
+                hits = proposals(locales[reading["lang"]], rows).get(name, [])
+                self.assertEqual([(h["attribute"], h["observed"]) for h in hits], [("description", text)])
+
     def test_edit_menu_trim_cannot_measure_track_automation(self):
         root = pathlib.Path(guard.REPO)
         labels = root / "docs/locale/ui-labels.json"
