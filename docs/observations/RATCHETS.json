@@ -134,6 +134,7 @@
         "automationModeLatch",
         "automationModeRead",
         "automationModeTouch",
+        "automationModeTrim",
         "automationModeWrite",
         "beatsDisplayModeItem",
         "bounceFileTypeCaf",
@@ -2081,13 +2082,11 @@
       "reason": "#1516 derives Loop and both region boundary queries from localized resources. The Key Commands rows have not been verified in the running interface."
     },
     "cells_not_measured_on_current_version.en-US": {
-      "date": "2026-12-15",
+      "date": "2026-12-16",
       "members": [
-        "midiCommandRegionEnd",
-        "midiCommandRegionLoop",
-        "midiCommandRegionStart"
+        "automationModeTrim"
       ],
-      "reason": "#1516 derives Loop and both region boundary queries from localized resources. The Key Commands rows have not been verified in the running interface."
+      "reason": "The English Edit menu's Trim command was credited to track automation. Its title cannot establish the value of the automation group on a track header."
     },
     "cells_not_measured_on_current_version.es-ES": {
       "date": "2026-12-15",

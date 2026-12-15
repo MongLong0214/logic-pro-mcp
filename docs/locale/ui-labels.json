@@ -9,7 +9,7 @@
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 170, "superseded": 11, "unknown_version": 0, "unverified": 0, "derived": 104, "unmeasured": 1, "retired": 1, "not_measured_on_current": 116},
+  "en-US": {"current": 169, "superseded": 11, "unknown_version": 0, "unverified": 0, "derived": 105, "unmeasured": 1, "retired": 1, "not_measured_on_current": 117},
   "ko-KR": {"current": 178, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 100, "unmeasured": 1, "retired": 1, "not_measured_on_current": 108},
   "ja-JP": {"current": 164, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 119, "unmeasured": 2, "retired": 1, "not_measured_on_current": 122},
   "de-DE": {"current": 162, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 119, "unmeasured": 2, "retired": 1, "not_measured_on_current": 124},
@@ -231,16 +231,11 @@
    "canonical": "trim",
    "variants": ["트림"],
    "rationale": "Retained automation-mode value tokens after automation-context gating; read-only. The reader tokenizes description/title/value, not AXHelp. The whole QuickHelp Automation Mode Trim Title and unrelated Trim editing/Controller Assignments rows do not establish this popup value; its own value provider remains unidentified. No translated mode is guessed.",
-   "roles": ["AXMenuItem"],
+   "roles": ["AXGroup"],
+   "evidence_scope": {"surfaces": ["arrange.track_headers"], "attribute": "value", "reason": "The Edit menu's Trim command shares this text. Only a value on the track header's automation group can establish the mode here."},
    "match": "exact",
-   "coverage": {"en-US": "measured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"},
-   "coverage_records": {"en-US": "2026-12-12-en-US-arrange-menus-census"},
-   "coverage_roles": {"en-US": "AXMenuItem"},
-   "coverage_attributes": {"en-US": "title"},
-   "coverage_logic_version": {"en-US": "13.0"},
-   "coverage_logic_build": {"en-US": "7801"},
-   "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
-   "coverage_currency": {"en-US": "current"}
+   "coverage": {"en-US": "derived", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"},
+   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:trim"}
   },
   "automationModeWrite": {
    "canonical": "write",

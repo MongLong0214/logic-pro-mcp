@@ -8,8 +8,36 @@ spec = importlib.util.spec_from_file_location(
 guard = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(guard)
 
+spec = importlib.util.spec_from_file_location(
+    "proposer", pathlib.Path(guard.REPO) / "Scripts/observations/locale-propose.py")
+proposer = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(proposer)
+
 
 class PolicyCoverage(unittest.TestCase):
+    def test_edit_menu_trim_cannot_measure_track_automation(self):
+        root = pathlib.Path(guard.REPO)
+        labels = root / "docs/locale/ui-labels.json"
+        evidence = root / "docs/observations/evidence/2026-12-12-en-US-navigation-free.census.jsonl"
+        rows = [json.loads(line) for line in evidence.read_text().splitlines()]
+        menu = next(row for row in rows if row.get("path") ==
+                    "AXMenuBar/AXMenuBarItem[Edit]/AXMenu/AXMenuItem[Trim]")
+        header = dict(role="AXGroup", surface="arrange.track_headers", description="Automation",
+                      path="AXLayoutItem/AXGroup[Automation]", value=menu["title"])
+        name = "automationModeTrim"
+
+        def proposed(row):
+            census = {"host": rows[0]["host"], "census": [row]}
+            return proposer.proposals_for(census, labels)[2].get(name, [])
+
+        for row in (menu, dict(header, role="AXMenuItem"), dict(header, surface="arrange.menus"),
+                    dict(header, value=None, help=menu["title"])):
+            with self.subTest(row=row):
+                self.assertEqual(proposed(row), [])
+        self.assertEqual([hit["attribute"] for hit in proposed(header)], ["value"])
+        entry = json.loads(labels.read_text())["labels"][name]
+        self.assertNotIn("2026-12-12-en-US-arrange-menus-census", entry.get("coverage_records", {}).values())
+
     def test_mixer_and_setup_roles_qualify_their_own_labels(self):
         root = pathlib.Path(guard.REPO) / "Sources/LogicProMCP/Accessibility"
         for file, role, label in (
