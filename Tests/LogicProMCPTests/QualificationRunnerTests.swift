@@ -1240,9 +1240,12 @@ struct QualificationRunnerTests {
                     "mixer_strip_ref": "mix_send",
                     "send_slots": [
                         ["ordinal": 0, "state": "observed_empty"],
+                        ["ordinal": 1, "state": "unreadable"],
+                        ["ordinal": 2, "state": "observed_empty"],
                         [
                             "ordinal": 3,
                             "state": "occupied_unknown_destination",
+                            "level_raw": 0.5, "destination_display": "Monitor",
                             "bypassed": false,
                         ],
                     ],
@@ -1253,7 +1256,7 @@ struct QualificationRunnerTests {
                         "state": "observed_destination", "destination": "Stereo Out",
                     ],
                     "send_slots": [[
-                        "ordinal": 9, "state": "occupied_unknown_destination", "bypassed": true,
+                        "ordinal": 0, "state": "occupied_unknown_destination", "bypassed": true,
                     ]],
                 ],
                 ],
@@ -1417,10 +1420,11 @@ struct QualificationRunnerTests {
             "ordinal": 1, "state": "occupied_known_destination",
             "checked_destination": "bus:1", "destination_source": "ax_send_menu_checkmark",
         ]
+        let emptySlot: [String: Any] = ["ordinal": 0, "state": "observed_empty"]
         var valid = validButEmpty
         valid["strips"] = [
             "coverage": "partial",
-            "rows": [["mixer_strip_ref": "mix_checked", "send_slots": [checked]]],
+            "rows": [["mixer_strip_ref": "mix_checked", "send_slots": [emptySlot, checked]]],
         ]
         let checkedParams = QualificationTransport.validatedMixerReadProbeParams(
             from: try JSONSerialization.data(withJSONObject: valid)
@@ -1430,12 +1434,18 @@ struct QualificationRunnerTests {
             [["ordinal": true, "state": "occupied_unknown_destination"]],
             [["ordinal": 0, "state": "observed_empty", "bypassed": false]],
             [occupied, ["ordinal": 1, "state": "unreadable", "bypassed": true]],
-            [["ordinal": 1, "state": "occupied_known_destination"]],
-            [checked.merging(["destination_source": "display"]) { _, new in new }],
-            [checked.merging(["checked_destination": "no_output"]) { _, new in new }],
-            [checked.merging(["checked_destination": "Bus 1"]) { _, new in new }],
-            [checked.merging(["state": "occupied_unknown_destination"]) { _, new in new }],
-            [["ordinal": 1, "state": "occupied_unknown_destination", "bypassed": 0]],
+            [emptySlot, ["ordinal": 1, "state": "occupied_known_destination"]],
+            [checked],
+            [checked, occupied],
+            [occupied, ["ordinal": 2, "state": "occupied_unknown_destination"]],
+            [["ordinal": 0, "state": "observed_empty", "level_raw": 0.5]],
+            [["ordinal": 0, "state": "unreadable", "destination_display": "Monitor"]],
+            [occupied, ["ordinal": 1, "state": "observed_empty", "level_description": "low"]],
+            [emptySlot, checked.merging(["destination_source": "display"]) { _, new in new }],
+            [emptySlot, checked.merging(["checked_destination": "no_output"]) { _, new in new }],
+            [emptySlot, checked.merging(["checked_destination": "Bus 1"]) { _, new in new }],
+            [emptySlot, checked.merging(["state": "occupied_unknown_destination"]) { _, new in new }],
+            [["ordinal": 0, "state": "occupied_unknown_destination", "bypassed": 0]],
             [occupied, ["ordinal": 0, "state": "observed_empty"]],
         ]
         for slots in invalidSlots {

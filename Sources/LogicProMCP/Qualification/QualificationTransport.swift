@@ -6935,10 +6935,11 @@ struct QualificationTransport: Sendable {
             }
             guard let rawSlots = strip["send_slots"] else { continue }
             guard let slots = rawSlots as? [[String: Any]] else { return nil }
-            var ordinals = Set<Int>()
-            for slot in slots {
+            // The reader appends every slot, including empty and unreadable entries.
+            // Partial strip coverage does not renumber or filter a strip's Send census.
+            for (position, slot) in slots.enumerated() {
                 guard let rawOrdinal = slot["ordinal"], let ordinal = JSONInspector.integer(of: rawOrdinal),
-                      ordinal >= 0, ordinals.insert(ordinal).inserted,
+                      ordinal == position,
                       let rawState = slot["state"] as? String,
                       let state = SendSlotState(rawValue: rawState) else { return nil }
                 // Validate the report before classifying a fixture gap. Only a checked
@@ -6953,7 +6954,8 @@ struct QualificationTransport: Sendable {
                 }
                 switch state {
                 case .observedEmpty, .unreadable:
-                    guard slot["bypassed"] == nil else { return nil }
+                    guard slot["bypassed"] == nil, slot["destination_display"] == nil,
+                          slot["level_raw"] == nil, slot["level_description"] == nil else { return nil }
                     continue
                 case .occupiedUnknownDestination, .occupiedKnownDestination:
                     break
