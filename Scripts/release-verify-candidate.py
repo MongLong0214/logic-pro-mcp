@@ -187,14 +187,16 @@ def command_run(args):
     require(isinstance(digest, str) and DIGEST.fullmatch(digest) is not None,
             "candidate artifact digest is missing or malformed")
     jobs = flatten_pages(jobs_document, "jobs", "job")
+    install = ("Verify and install exact candidate",)
     required_jobs = {
-        "candidate-package",
-        "candidate-install-macos-15-intel",
-        "candidate-install-macos-26",
+        "candidate-package": ("macos-15-intel", ("Verify package and fixed outer inventory",
+                                                "Upload immutable candidate")),
+        "candidate-install-macos-15-intel": ("macos-15-intel", install),
+        "candidate-install-macos-26": ("macos-26", install),
     }
     selected_jobs = [job for job in jobs if isinstance(job, dict) and job.get("name") in required_jobs]
     require(len(selected_jobs) == len(required_jobs) and
-            {job.get("name") for job in selected_jobs} == required_jobs,
+            {job.get("name") for job in selected_jobs} == required_jobs.keys(),
             "candidate run is missing or duplicates a required package/install job")
     for job in selected_jobs:
         require(positive_decimal(job.get("run_id"), "job run id") == args.run_id,
@@ -205,6 +207,17 @@ def command_run(args):
                 f"candidate job attempt mismatch: {job.get('name')}")
         require(job.get("status") == "completed", f"candidate job is not completed: {job.get('name')}")
         require(job.get("conclusion") == "success", f"candidate job did not succeed: {job.get('name')}")
+        # A successful job can still have skipped the verification step.
+        runner, checks = required_jobs[job["name"]]
+        require(job.get("labels") == [runner], f"candidate runner mismatch: {job['name']}")
+        steps = job.get("steps")
+        require(isinstance(steps, list) and all(isinstance(step, dict) for step in steps),
+                f"candidate job has no valid steps: {job['name']}")
+        for check in checks:
+            matches = [step for step in steps if step.get("name") == check]
+            require(len(matches) == 1 and matches[0].get("status") == "completed"
+                    and matches[0].get("conclusion") == "success",
+                    f"candidate job requires one successful '{check}': {job['name']}")
     print(json.dumps({
         "artifact_digest": digest,
         "artifact_id": artifact_id,

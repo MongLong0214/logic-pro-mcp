@@ -75,6 +75,14 @@ class CandidateVerifierTests(unittest.TestCase):
             {"id": 3, "run_id": RUN_ID, "run_attempt": ATTEMPT, "head_sha": SOURCE,
              "name": "candidate-install-macos-26", "status": "completed", "conclusion": "success"},
         ]}
+        for job, runner, steps in zip(jobs["jobs"],
+                ["macos-15-intel", "macos-15-intel", "macos-26"], [
+                    ["Verify package and fixed outer inventory", "Upload immutable candidate"],
+                    ["Verify and install exact candidate"],
+                    ["Verify and install exact candidate"],
+                ]):
+            job["labels"] = [runner]
+            job["steps"] = [{"name": step, "status": "completed", "conclusion": "success"} for step in steps]
         return workflow, run, artifacts, jobs
 
     def run_args(self, workflow, run, artifacts, jobs):
@@ -139,6 +147,25 @@ class CandidateVerifierTests(unittest.TestCase):
             with self.subTest(index=index):
                 result = self.invoke(*self.run_args(*values))
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_successful_jobs_must_have_performed_the_required_checks(self):
+        for index in range(3):
+            for fault in ("wrong_runner", "missing", "skipped", "duplicate", "unfinished"):
+                with self.subTest(index=index, fault=fault):
+                    workflow, run, artifacts, jobs = self.valid_run()
+                    job = jobs["jobs"][index]
+                    if fault == "wrong_runner":
+                        job["labels"] = ["macos-15-intel" if index == 2 else "macos-26"]
+                    elif fault == "missing":
+                        del job["steps"]
+                    elif fault == "skipped":
+                        job["steps"][0]["conclusion"] = "skipped"
+                    elif fault == "duplicate":
+                        job["steps"].append(job["steps"][0])
+                    else:
+                        job["steps"][-1]["status"] = "in_progress"
+                    result = self.invoke(*self.run_args(workflow, run, artifacts, jobs))
+                    self.assertNotEqual(result.returncode, 0)
 
     def test_run_binds_artifact_origin_and_distinct_attempt_jobs(self):
         workflow, run, artifacts, jobs = self.valid_run()
