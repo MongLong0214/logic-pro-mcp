@@ -751,7 +751,7 @@ enum EventListReadbackCollector {
         in mainWindow: AXUIElement,
         runtime: AXHelpers.Runtime
     ) throws -> AXUIElement {
-        let tabs = AXHelpers.findAllDescendants(
+        let tabs = try AXHelpers.findAllDescendants(
             of: mainWindow,
             role: kAXRadioButtonRole as String,
             maxDepth: 20,
@@ -761,9 +761,19 @@ enum EventListReadbackCollector {
             // tab could only be found on an English Logic; everywhere else the collector threw
             // `eventTabNotFound` before reading anything. Measured 2026-08-29 on a Korean Logic:
             // the four list tabs describe themselves `이벤트`, `마커`, `템포`, `조표 및 박자표`.
-            AXLocalePolicy.eventListTab.matches(
+            guard AXLocalePolicy.eventListTab.matches(
                 AXHelpers.getDescription(tab, runtime: runtime) ?? "", mode: .exactStrict)
-                && (AXHelpers.getTitle(tab, runtime: runtime) ?? "").isEmpty
+            else { return false }
+
+            // A failed title read cannot distinguish the untitled tab from a named radio button.
+            let title: Result<AnyObject?, AXHelpers.AXStatusError> =
+                AXHelpers.getAttributeResult(tab, kAXTitleAttribute, runtime: runtime)
+            switch title {
+            case .success(nil): return true
+            case .success(let value as String): return value.isEmpty
+            case .failure(let error) where error.isDefinitiveAbsence: return true
+            default: throw EventListReadbackCollectorError.eventTabStateUnavailable
+            }
         }
         guard tabs.count == 1, let tab = tabs.first else {
             if tabs.isEmpty {

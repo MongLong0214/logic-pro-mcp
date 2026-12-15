@@ -1824,6 +1824,33 @@ import Testing
         }
     }
 
+    @Test(arguments: ["timeout", "malformed", "absent"])
+    func eventTabRequiresKnownTitleBeforeSelection(fault: String) throws {
+        let f = try Self.arrangeFixture(hollow: true)
+        let probe = Probe()
+        let runtime = Self.materializingRuntime(f, probe: probe, attributeValueHandler: { element, key in
+            guard element == f.eventTab, key == kAXTitleAttribute as String else { return nil }
+            return .some(fault == "malformed" ? NSNumber(value: 1) : nil)
+        }, attributeValueResultHandler: { element, key in
+            guard element == f.eventTab, key == kAXTitleAttribute as String else { return nil }
+            if fault == "malformed" { return .success(NSNumber(value: 1)) }
+            let status: AXError = fault == "timeout" ? .cannotComplete : .attributeUnsupported
+            return .failure(.init(raw: status.rawValue))
+        })
+        if fault == "absent" {
+            let read = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+            #expect(read.rawRegionPath == "Region 1")
+            #expect(probe.writes == 2)
+        } else {
+            let failure = try #require(throws: SelectedRegionEventListReader.ReadAttemptFailure.self) {
+                _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+            }
+            #expect(failure.refusal == .eventListObservationUnavailable)
+            #expect(!failure.rowSelectionWriteAttempted)
+            #expect(probe.writes == 0)
+        }
+    }
+
     @Test func publicPartialObserverReportsUnreadableBaselineBeforeAnyWrite() {
         let fixture = Self.fixture(rowCount: 3, hollowRows: [1, 2])
         let counter = SelectionCounter()
