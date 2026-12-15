@@ -76,7 +76,14 @@ class NativeDeferral:
             return True
         if not (prior is None and not withdraw or matches(prior, self.status(not withdraw))):
             return False
-        publish(self.candidate, wanted)
+        try:
+            publish(self.candidate, wanted)
+        except Exception:
+            # A lost response can follow an accepted write. Reconcile once
+            # using the same trusted readback without sending another status.
+            if matches(latest(), wanted):
+                return True
+            raise
         if not matches(latest(), wanted):
             raise RuntimeError("could not confirm native handoff on the source attempt")
         return True

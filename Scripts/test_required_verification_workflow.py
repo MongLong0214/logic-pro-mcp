@@ -1171,6 +1171,33 @@ echo REACHED_THE_END_OF_THE_TAIL
         with self.assertRaises(RuntimeError):
             handoff.update(lambda sha: [], lambda sha, status: None)
 
+    def test_native_handoff_reconciles_lost_responses_without_republication(self):
+        from native_deferral import NativeDeferral
+        handoff = NativeDeferral(41, "a" * 40, 123, 2, 65, "c" * 40)
+        actor = {"login": "MongLong0214", "id": 97578200}
+        for withdraw in (False, True):
+            for outcome in ("accepted", "absent", "foreign", "superseded"):
+                with self.subTest(withdraw=withdraw, outcome=outcome):
+                    rows = [dict(handoff.status(not withdraw), creator=actor)]
+                    calls = []
+                    def publish(sha, status):
+                        calls.append((sha, status))
+                        if outcome != "absent":
+                            rows.insert(0, dict(status, creator={} if outcome == "foreign" else actor))
+                        if outcome == "superseded":
+                            rows.insert(0, dict(status, creator=actor, state="success"))
+                        raise TimeoutError("response lost")
+                    def update():
+                        return handoff.update(lambda sha: rows, publish, withdraw=withdraw,
+                                              current_attempt=lambda source: (123, 2))
+                    if outcome == "accepted":
+                        self.assertTrue(update())
+                        self.assertTrue(update())
+                    else:
+                        with self.assertRaisesRegex(TimeoutError, "response lost"):
+                            update()
+                    self.assertEqual(calls, [(handoff.candidate, handoff.status(withdraw))])
+
     def test_stale_source_cannot_admit_a_handoff(self):
         from native_deferral import NativeDeferral
         handoff = NativeDeferral(41, "a" * 40, 123, 2, 65, "c" * 40)
