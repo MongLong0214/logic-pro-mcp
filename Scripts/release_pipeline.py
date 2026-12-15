@@ -1549,9 +1549,18 @@ def land_pr(pr):
         gh(["pr", "edit", str(pr), "-R", REPO, "--add-label", "merge-ready"])
         ci = newest_pr_run(view["headRefOid"])
         if ci is not None:
-            done = poll(f"run {ci['id']} to finish", lambda: (lambda d: d if d["status"] == "completed" else None)(run_detail(ci["id"])))
+            # Wait only until the run shows which kind it is. A full run never completes on its own:
+            # its native job waits for the native status that `land` posts, so waiting for the whole
+            # run would deadlock. source-smoke resolves first: skipped in a full run, run in a smoke run.
+            def kind(detail):
+                smoke = next((job for job in detail["jobs"] if job["name"] == "source-smoke"), None)
+                if detail["status"] == "completed" or (smoke is not None and smoke.get("status") == "completed"):
+                    return detail
+                return None
+            done = poll(f"run {ci['id']} to show smoke or full", lambda: kind(run_detail(ci["id"])))
             smoke = any(job["name"] == "source-smoke" and job.get("conclusion") not in (None, "skipped") for job in done["jobs"])
             if smoke:
+                poll(f"smoke run {ci['id']} to finish", lambda: (lambda d: d if d["status"] == "completed" else None)(run_detail(ci["id"])))
                 gh(["run", "rerun", str(ci["id"]), "-R", REPO])
                 sleep(30)
     return land(ctx, pr)
