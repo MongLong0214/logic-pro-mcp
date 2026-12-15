@@ -113,8 +113,10 @@ def markers(s):
     draft(s)
     labels = [name for _, name in s.score.markers]
     require(labels and not positions(s), "unexpected_initial_markers")
+    # Closing the marker list can leave the command disabled until a track has focus.
+    s.focus(labels[0])
     select(s, labels)
-    s.menu("탐색", "기타", "리전 선택 범위에 대한 마커 생성")
+    s.menu("탐색", "기타", "리전/마키의 선택 범위에 대한 마커 생성")
     time.sleep(0.7)
     rows = positions(s)
     require(
@@ -136,6 +138,8 @@ def remove_empty(s):
     draft(s)
     require(list(s.mapping()) == list(s.titles), "missing_music")
     if len(s.rows()[0]) > len(s.titles):
+        # Logic preserves the focused track even if its region was removed.
+        s.focus(next(iter(s.titles)))
         s.menu("트랙", "사용하지 않는 트랙 삭제")
         wait(lambda: len(s.rows()[0]) == len(s.titles), "empty tracks removed")
     require(len(s.rows()[0]) == len(s.titles) and list(s.mapping()) == list(s.titles), "unaccounted_tracks")

@@ -21,6 +21,44 @@ class TestRoundTrip(unittest.TestCase):
             (1, "drums", "Drums", "", self.drums)
         ], ((0, "Intro"), (7680, "Ending")))
 
+    def test_load_patch_changes_only_sample_directory(self):
+        from Scripts.score_rebuild import instruments
+        from Scripts.score_rebuild.dynamics import Zone
+        zone = Zone(60, 0, 127, 0, 127, 0, None, np.full((512, 2), .15, "f"))
+        portable = instruments.encode("Keys", [zone])
+        with tempfile.TemporaryDirectory() as d:
+            directory = str(Path(d).resolve())
+            local = instruments.encode("Keys", [zone], directory=directory)
+            self.assertEqual(local.count(directory.encode()), 1)
+            self.assertEqual(local.replace(directory.encode().ljust(256, b"\0"),
+                                           b".".ljust(256, b"\0")), portable)
+
+    def test_focus_returns_to_music_before_removing_unused_tracks(self):
+        from unittest.mock import Mock, call, patch
+        from Scripts.score_rebuild import locales
+
+        session = Mock(titles={"Keys": "Piano"})
+        session.mapping.return_value = session.titles
+        session.rows.side_effect = [([1, 2], []), ([1], [])]
+        with patch.dict("sys.modules", {"Scripts.score_rebuild.logic": Mock()}), \
+                patch.object(locales, "draft"):
+            locales.remove_empty(session)
+        session.assert_has_calls([call.focus("Keys"), call.menu("트랙", "사용하지 않는 트랙 삭제")])
+
+    def test_marker_conversion_uses_region_marquee_command_before_deletion(self):
+        from unittest.mock import Mock, patch
+        from Scripts.score_rebuild import locales
+
+        session = Mock(score=self.score)
+        with patch.dict("sys.modules", {"Scripts.score_rebuild.logic": Mock()}), \
+                patch.object(locales, "draft"), patch.object(locales, "select") as select, \
+                patch.object(locales, "positions", return_value=[]), patch.object(locales.time, "sleep"):
+            with self.assertRaisesRegex(Refuse, "incomplete_marker_conversion"):
+                locales.markers(session)
+        session.focus.assert_called_once_with("Intro")
+        select.assert_called_once_with(session, ["Intro", "Ending"])
+        session.menu.assert_called_once_with("탐색", "기타", "리전/마키의 선택 범위에 대한 마커 생성")
+
     def test_marker_layout_is_disposable_and_cannot_pass_as_delivery(self):
         payload = midi.marker_import(self.score)
         doc = mido.MidiFile(file=io.BytesIO(payload))

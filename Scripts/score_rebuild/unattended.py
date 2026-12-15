@@ -146,6 +146,27 @@ def verify_levels(score, targets, saved, reopened):
                 "unexpected_channel_trim")
 
 
+def load_banks(folder, score, hashes):
+    """Use explicit sample paths only for import. Draft is inaccessible during reopen."""
+    from . import instruments, runner
+    from .storage import publish
+
+    bank = private_dir(folder / "Draft" / "Import")
+    result = {}
+    for line in score.lines:
+        source, evidence = runner.program_files(folder, line)
+        zones, record = instruments.load(source, evidence)
+        target = private_dir(bank / line.name)
+        bound = dict(hashes[line.region])
+        for sample in record["samples"]:
+            name = sample["name"]
+            require(publish(target / name, data(source / name)) == bound[name], "sample_changed")
+        payload = instruments.encode(line.name, zones, directory=str(target))
+        bound[record["patch"]] = publish(target / record["patch"], payload)
+        result[line.region] = bound
+    return bank, result
+
+
 def _work(s, folder, kind, score, path, hashes):
     from . import exchange, logic, locales
     from .storage import publish
@@ -157,12 +178,11 @@ def _work(s, folder, kind, score, path, hashes):
     s.root = path.parent
     s.package = path
     s.created = False
-    s.instruments = folder / "Instruments"
+    s.instruments, s.hashes = load_banks(folder, score, hashes)
     s.titles = {line.region: line.name for line in score.lines}
     s.score = score
     s.src = folder / ("Arrangement.mid" if kind != "edits" else "Edit Study.mid")
     require(data(s.src) == midi.smf(score), "input_midi_changed")
-    s.hashes = hashes
     lanes = dict(s.titles)
     if score.markers:
         s.src = s.root / "Section Layout.mid"
