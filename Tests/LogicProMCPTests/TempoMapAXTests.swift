@@ -481,7 +481,7 @@ struct TempoMapAXTests {
         #expect(result.forward == .none)
     }
 
-    @Test(arguments: [0, 2], ["segments", "group", "value", "position", "cell"])
+    @Test(arguments: [0, 2], ["segments", "group", "value", "position", "cell", "row"])
     func segmentReadCannotAuthorizeAStaleControl(afterActions: Int, fault: String) throws {
         let changeValue = fault == "value"
         let fixture = TempoListFixture(tempo: 118, steps: [.toward, .invalidSlider])
@@ -1910,6 +1910,9 @@ private final class TempoListFixture: @unchecked Sendable {
                         let ax = builder.makeAXRuntime()
                         let position = ax.children(ax.children(activeRow)[0])[0]
                         builder.setAttribute(position, kAXDescriptionAttribute as String, "2 1 1 1 ")
+                    } else if drift.fault == "row" {
+                        // The old row and all its descendants still answer queries.
+                        builder.setAttribute(table, "AXRows", [builder.element(99001)])
                     } else if drift.fault == "cell", let activeRow {
                         // The old cell still answers queries after the row drops it.
                         builder.setChildren(activeRow, [])

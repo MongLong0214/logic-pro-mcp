@@ -1083,6 +1083,12 @@ enum TempoMapAX {
                     receipt: receipt(finalObserved: tempo)
                 )
             }
+            // An old row can still expose its cells after the table replaces it.
+            // Renew the ordered membership after sampling the controls and peers.
+            guard let rows = try? tempoListRows(in: scope.table, runtime: runtime.ax),
+                  rows.elementsEqual(fresh.tempoFields, by: { CFEqual($0, $1.row) }) else {
+                return .failure(.tempoControlUnavailable, receipt: receipt(finalObserved: current.tempo))
+            }
             guard scope.isHeld() else {
                 return .failure(.readFailed(.tempoListWindowCustodyLost), receipt: receipt(finalObserved: current.tempo))
             }
