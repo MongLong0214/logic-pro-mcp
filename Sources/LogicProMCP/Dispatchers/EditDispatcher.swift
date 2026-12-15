@@ -208,29 +208,7 @@ struct EditDispatcher: OperationTraceDispatching {
                 replace = flag
             }
             let traceID = await startTraceIfEnabled(command: command)
-            // The chord editor creates the chord at the playhead, so the playhead goes to the bar first.
-            let requestedPosition = "\(bar).1.1.1"
-            let beforeTransport = await TransportDispatcher.liveTransportState(router: router, cache: cache)
-            var gotoResult = TransportDispatcher.gotoPositionUnchangedResult(
-                requestedPosition: requestedPosition, beforeTransport: beforeTransport)
-            if gotoResult == nil {
-                let routed = await withWriteBoundaryArmed(traceID) {
-                    await router.route(operation: "transport.goto_position", params: ["position": requestedPosition])
-                }
-                gotoResult = await TransportDispatcher.finalizeGotoPositionResult(
-                    routed, requestedPosition: requestedPosition, beforeTransport: beforeTransport,
-                    router: router, cache: cache)
-            }
-            if let gotoResult, gotoResult.isError ?? false {
-                // A refused move (State C) writes no chord. An unverified move (State B) goes on: the
-                // channel refuses State A unless the chord it created starts at the requested bar.
-                var state: String?
-                if case .text(let text, _, _) = gotoResult.content.first,
-                   let object = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] {
-                    state = object["state"] as? String
-                }
-                if state != "B" { return await finalizeTrace(gotoResult, traceID: traceID) }
-            }
+            // The channel owns positioning, after occupancy checks and inside its cleanup scope.
             let result = await withWriteBoundaryArmed(traceID) {
                 await router.route(operation: "chord.write", params: [
                     "bar": String(bar), "root": root, "quality": quality,
