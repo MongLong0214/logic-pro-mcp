@@ -85,7 +85,7 @@ enum TempoMapAX {
             case .rowsUnavailable:
                 return "Tempo List AXRows is unavailable."
             case let .reusedEventElement(row):
-                return "Tempo List row \(row) reuses another event’s row, tempo group or BPM slider."
+                return "Tempo List row \(row) reuses a row, field group or BPM slider."
             case let .rowShapeMismatch(row, expectedCells, actualCells):
                 return "Tempo List row \(row) has \(actualCells) cells; expected \(expectedCells)."
             case let .cellGroupMissing(row, cell):
@@ -595,10 +595,10 @@ enum TempoMapAX {
         events.reserveCapacity(rows.count)
         tempoGroups.reserveCapacity(rows.count)
 
-        // Two agreeing passes can repeat the same AX row or expose one editable
-        // group at distinct positions. Handles need only be unique within a pass.
+        // Two agreeing passes can repeat a row or expose one group as two
+        // different fields. Handles need only be unique within a pass.
         var seenRows = AXHelpers.ElementIdentitySet()
-        var seenTempoGroups = AXHelpers.ElementIdentitySet()
+        var seenGroups = AXHelpers.ElementIdentitySet()
         for (rowIndex, row) in rows.enumerated() {
             guard seenRows.insert(row) else {
                 throw ReadRefusal.reusedEventElement(row: rowIndex)
@@ -617,24 +617,22 @@ enum TempoMapAX {
                 )
             }
 
-            let position = try groupDescription(
-                in: cells[0], row: rowIndex, cellIndex: 0, runtime: runtime
-            )
-            let tempoGroup = try group(
-                in: cells[1], row: rowIndex, cellIndex: 1, runtime: runtime
-            )
-            guard seenTempoGroups.insert(tempoGroup) else {
-                throw ReadRefusal.reusedEventElement(row: rowIndex)
+            func distinctGroup(_ column: Int) throws -> AXUIElement {
+                let element = try group(in: cells[column], row: rowIndex, cellIndex: column, runtime: runtime)
+                guard seenGroups.insert(element) else {
+                    throw ReadRefusal.reusedEventElement(row: rowIndex)
+                }
+                return element
             }
+            let position = try description(of: distinctGroup(0), row: rowIndex, cell: 0, runtime: runtime)
+            let tempoGroup = try distinctGroup(1)
             let tempoDescription = try description(of: tempoGroup, row: rowIndex, cell: 1, runtime: runtime)
             guard let tempo = Double(tempoDescription.trimmingCharacters(in: .whitespacesAndNewlines)),
                   tempo.isFinite,
                   TransportDispatcher.supportedTempoRange.contains(tempo) else {
                 throw ReadRefusal.invalidTempo(row: rowIndex, description: tempoDescription)
             }
-            let smpte = try groupDescription(
-                in: cells[2], row: rowIndex, cellIndex: 2, runtime: runtime
-            )
+            let smpte = try description(of: distinctGroup(2), row: rowIndex, cell: 2, runtime: runtime)
 
             events.append(Event(position: position, tempo: tempo, smpte: smpte))
             tempoGroups.append(tempoGroup)
@@ -706,16 +704,6 @@ enum TempoMapAX {
             throw ReadRefusal.cellGroupMissing(row: row, cell: cellIndex)
         }
         return group
-    }
-
-    private static func groupDescription(
-        in cell: AXUIElement,
-        row: Int,
-        cellIndex: Int,
-        runtime: AXHelpers.Runtime
-    ) throws -> String {
-        let valueGroup = try group(in: cell, row: row, cellIndex: cellIndex, runtime: runtime)
-        return try description(of: valueGroup, row: row, cell: cellIndex, runtime: runtime)
     }
 
     private static func description(

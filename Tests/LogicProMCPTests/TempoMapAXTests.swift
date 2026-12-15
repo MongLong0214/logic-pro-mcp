@@ -415,6 +415,23 @@ struct TempoMapAXTests {
         #expect(result.forward == .none)
     }
 
+    @Test(arguments: [0, 1, 2])
+    func aliasedTimecodeCannotAuthorizeReadOrWrite(column: Int) throws {
+        let fixture = TempoListFixture(tempo: 118, reportedCountText: "2개의 이벤트", peerTempo: 130)
+        fixture.aliasPeerTimecode(toColumn: column)
+        #expect(throws: TempoMapAX.ReadRefusal.reusedEventElement(row: 1)) {
+            try TempoMapAX.read(in: fixture.window, localeIdentifier: "ko-KR", runtime: fixture.runtime())
+        }
+        let outcome = TempoMapAX.setExistingTempo(
+            at: 0, to: 119, in: fixture.window, localeIdentifier: "ko-KR",
+            clock: fixture.clock(), runtime: fixture.runtime()
+        )
+        #expect(fixture.unitActions.isEmpty)
+        let result = try #require(refusal(from: outcome))
+        #expect(result.failure == .readFailed(.reusedEventElement(row: 1)))
+        #expect(result.forward == .none)
+    }
+
     @Test(arguments: ["", "  ", "untitled"])
     func requiresSavedDocumentBeforeTempoAction(document: String) throws {
         let fixture = TempoListFixture(tempo: 118)
@@ -1924,6 +1941,13 @@ private final class TempoListFixture: @unchecked Sendable {
         }
     }
 
+    private var sharedTimecodeColumn: Int?
+
+    func aliasPeerTimecode(toColumn column: Int) {
+        sharedTimecodeColumn = column
+        renderCurrentRow()
+    }
+
     private func renderCurrentRow() {
         if let activeTempoGroup {
             staleTempoGroupIDs.insert(builder.elementID(activeTempoGroup))
@@ -2039,7 +2063,8 @@ private final class TempoListFixture: @unchecked Sendable {
             )
             builder.setChildren(peerPositionCell, [peerPositionGroup])
             builder.setChildren(peerTempoCell, [peerTempoGroup])
-            builder.setChildren(peerSMPTECell, [peerSMPTEGroup])
+            let timecode = sharedTimecodeColumn.map { [positionGroup, tempoGroup, smpteGroup][$0] }
+            builder.setChildren(peerSMPTECell, [timecode ?? peerSMPTEGroup])
             builder.setChildren(
                 peerRow,
                 [peerPositionCell, peerTempoCell, peerSMPTECell]
