@@ -1659,5 +1659,69 @@ class DocsTests(unittest.TestCase):
         self.assertIn("`v1.3.0` is the current published stable. The Formula and `server.json` name it", out)
 
 
+
+class LandPrWaitTests(unittest.TestCase):
+    """land-pr on a pull request whose CI is already the full run must not wait for that run to end:
+    its native job waits for the status `land` posts."""
+
+    def run_land_pr(self, jobs, status="in_progress"):
+        detail = {"id": 7, "status": status, "jobs": jobs}
+        calls = []
+        with mock.patch.object(P, "pr_view", return_value={"state": "OPEN", "headRefOid": "a" * 40}), \
+             mock.patch.object(P, "gh", side_effect=lambda args, **k: calls.append(args) or ""), \
+             mock.patch.object(P, "newest_pr_run", return_value={"id": 7}), \
+             mock.patch.object(P, "run_detail", return_value=detail), \
+             mock.patch.object(P, "sleep"), \
+             mock.patch.object(P, "land", return_value=("landed", "ok")) as land:
+            P.land_pr(1869)
+        return calls, land
+
+    def test_full_run_in_progress_lands_without_waiting(self):
+        calls, land = self.run_land_pr([
+            {"name": "build", "status": "queued", "conclusion": None},
+            {"name": "native-logic-e2e", "status": "in_progress", "conclusion": None}])
+        land.assert_called_once()
+        self.assertFalse(any(args[:2] == ["run", "rerun"] for args in calls))
+
+    def test_rerun_attempt_without_source_smoke_lands_without_waiting(self):
+        calls, land = self.run_land_pr([
+            {"name": "test-build", "status": "completed", "conclusion": "success"},
+            {"name": "native-logic-e2e", "status": "in_progress", "conclusion": None}])
+        land.assert_called_once()
+        self.assertFalse(any(args[:2] == ["run", "rerun"] for args in calls))
+
+    def test_finished_smoke_run_is_rerun(self):
+        calls, land = self.run_land_pr([
+            {"name": "source-smoke", "status": "completed", "conclusion": "success"}], status="completed")
+        land.assert_called_once()
+        self.assertTrue(any(args[:2] == ["run", "rerun"] for args in calls))
+
+    def test_smoke_rerun_by_someone_else_mid_wait_does_not_deadlock(self):
+        smoke_running = {"id": 7, "status": "in_progress", "jobs": [
+            {"name": "linux-listing", "status": "completed", "conclusion": "success"},
+            {"name": "source-smoke", "status": "completed", "conclusion": "success"},
+            {"name": "release-build", "status": "in_progress", "conclusion": None}]}
+        rerun_full = {"id": 7, "status": "in_progress", "jobs": [
+            {"name": "build", "status": "queued", "conclusion": None},
+            {"name": "native-logic-e2e", "status": "in_progress", "conclusion": None}]}
+        calls = []
+        with mock.patch.object(P, "pr_view", return_value={"state": "OPEN", "headRefOid": "a" * 40}), \
+             mock.patch.object(P, "gh", side_effect=lambda args, **k: calls.append(args) or ""), \
+             mock.patch.object(P, "newest_pr_run", return_value={"id": 7}), \
+             mock.patch.object(P, "run_detail", side_effect=[smoke_running, rerun_full]), \
+             mock.patch.object(P, "sleep"), \
+             mock.patch.object(P, "land", return_value=("landed", "ok")) as land:
+            P.land_pr(1869)
+        land.assert_called_once()
+        self.assertFalse(any(args[:2] == ["run", "rerun"] for args in calls))
+
+    def test_full_attempt_completed_between_waits_is_not_rerun(self):
+        calls, land = self.run_land_pr([
+            {"name": "build", "status": "completed", "conclusion": "success"},
+            {"name": "source-smoke", "status": "completed", "conclusion": "success"},
+            {"name": "native-logic-e2e", "status": "completed", "conclusion": "success"}], status="completed")
+        land.assert_called_once()
+        self.assertFalse(any(args[:2] == ["run", "rerun"] for args in calls))
+
 if __name__ == "__main__":
     unittest.main()
