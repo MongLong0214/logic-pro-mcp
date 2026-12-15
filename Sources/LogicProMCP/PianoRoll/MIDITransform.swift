@@ -53,8 +53,9 @@ func applyTransform(
         guard factor.isFinite else { return notes }
         return notes.map { note in
             let scaled = Double(pivot) + (Double(note.velocity) - Double(pivot)) * factor
-            guard scaled.isFinite else { return note }
-            return replacing(note, velocity: midiVelocity(Int(scaled.rounded())))
+            // A finite factor can still overflow the product or exceed Int's range.
+            let velocity = UInt8(min(127, max(1, scaled.rounded())))
+            return replacing(note, velocity: velocity)
         }
     case .quantize(let grid, let strength, let swing):
         return quantized(notes, grid: grid, strength: strength, swing: swing, ppq: ppq)

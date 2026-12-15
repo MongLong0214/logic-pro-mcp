@@ -40,6 +40,14 @@ struct PianoRollTransformTests {
         )
     }
 
+    @Test func scaleVelocitySaturatesBeforeIntegerConversion() {
+        let notes = [60, 64, 68].map { note(pitch: 60, velocity: UInt8($0)) }
+        for factor in [1e20, Double.greatestFiniteMagnitude] {
+            let scaled = applyTransform(.scaleVelocity(factor: factor, pivot: 64), to: notes, ppq: 480)
+            #expect(scaled.map(\.velocity) == [1, 64, 127])
+        }
+    }
+
     @Test func quantizeAppliesGridStrengthAndSwing() {
         let notes = [note(pitch: 60, start: 350)]
 
