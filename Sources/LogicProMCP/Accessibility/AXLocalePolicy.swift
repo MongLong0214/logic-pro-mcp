@@ -8,47 +8,6 @@ import Foundation
 /// no stable non-localized AX handle, and keep State A gated by independent
 /// readback on write paths.
 enum AXLocalePolicy {
-    /// Vocabulary for user-supplied track names. These words never identify UI controls.
-    enum TrackName {
-        typealias Group = SessionOrganizePlanner.Group
-        static let lowRegister = "低音"
-
-        /// Whole-token keywords for Latin-script names, substrings for CJK names.
-        /// Omit "lead" and "chorus": a role or section can accompany any instrument,
-        /// including a name matched later by the CJK substring table.
-        static let tokenKeywords: [(Group, Set<String>)] = [
-            (.vocals, ["vocal", "vocals", "vox", "voice", "bgv", "choir", "gesang", "stimme", "voz", "voix",
-                       "chant", "voce", "coro"]),
-            (.drums, ["drum", "drums", "kick", "snare", "hihat", "hh", "tom", "toms", "overhead", "overheads",
-                      "perc", "percussion", "cymbal", "ride", "clap", "schlagzeug", "bateria", "batería",
-                      "batterie", "batteria", "caja"]),
-            (.orchestral, ["strings", "string", "violin", "violins", "viola", "cello", "contrabass", "brass",
-                           "horn", "horns", "trumpet", "trombone", "flute", "oboe", "clarinet", "bassoon",
-                           "streicher", "cuerdas", "cordes", "archi", "cordas", "violine", "violon",
-                           "violino", "violín", "violoncelle", "klarinette", "bassklarinette", "clarinette",
-                           "clarinete", "clarinetto"]),
-            (.bass, ["bass", "sub", "808", "bajo", "basse", "basso", "baixo"]),
-            (.guitars, ["guitar", "guitars", "gtr", "gitarre", "guitarra", "guitare", "chitarra"]),
-            (.keys, ["piano", "keys", "rhodes", "organ", "epiano", "wurli", "klavier", "orgel", "órgano",
-                     "organo", "orgue", "órgão", "teclado", "clavier", "pianoforte"]),
-            (.synths, ["synth", "synths", "pad", "pads", "arp", "pluck", "sintetizador",
-                       "synthé", "sintetizzatore"]),
-            (.fx, ["fx", "sfx", "riser", "impact", "sweep", "noise", "efecto", "effet", "effetto",
-                   "efeito", "effekt"]),
-        ]
-        static let substringKeywords: [(Group, [String])] = [
-            (.vocals, ["ボーカル", "보컬", "人声", "人聲"]),
-            (.drums, ["ドラム", "드럼", "鼓"]),
-            (.orchestral, ["스트링", "弦乐", "弦樂", "バイオリン", "바이올린",
-                           "小提琴", "中提琴", "大提琴", "低音提琴"]),
-            (.bass, ["ベース", "베이스", "贝斯", "貝斯"]),
-            (.guitars, ["ギター", "기타", "吉他"]),
-            (.keys, ["ピアノ", "피아노", "钢琴", "鋼琴", "オルガン", "오르간", "风琴", "風琴"]),
-            (.synths, ["シンセ", "신스", "合成器"]),
-            (.fx, ["効果音", "音效"]),
-        ]
-    }
-
     /// The Logic release `docs/locale/ui-labels.json` is judged against, declared HERE and nowhere else.
     ///
     /// Every measurement in the ledger names the version and build of the Logic it was read on, taken
@@ -4384,6 +4343,47 @@ extension AXLocalePolicy {
         rationale: "The Region inspector's quantize value pop-up offers this row as a menu item and shows it as its value once chosen; the edit.quantize grid 1/16T. The Korean item was read on 2026-10-03 (lpm-evidence/1094/explore2-ko.json); the other languages are this row's values in Logic.framework.",
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/1%2F16%20Triplet%20%281%2F24%29#value"
     )
+
+    /// Vocabulary for user-supplied track names. These words never identify UI controls.
+    enum TrackName {
+        typealias Group = SessionOrganizePlanner.Group
+        static let lowRegister = "低音"
+
+        /// Whole-token keywords for Latin-script names, substrings for CJK names.
+        /// Omit "lead" and "chorus": a role or section can accompany any instrument,
+        /// including a name matched later by the CJK substring table.
+        static let tokenKeywords: [(Group, Set<String>)] = [
+            (.vocals, ["vocal", "vocals", "vox", "voice", "bgv", "choir", "gesang", "stimme", "voz", "voix",
+                       "chant", "voce", "coro"]),
+            (.drums, ["drum", "drums", "kick", "snare", "hihat", "hh", "tom", "toms", "overhead", "overheads",
+                      "perc", "percussion", "cymbal", "ride", "clap", "schlagzeug", "bateria", "batería",
+                      "batterie", "batteria", "caja"]),
+            (.orchestral, ["strings", "string", "violin", "violins", "viola", "cello", "contrabass", "brass",
+                           "horn", "horns", "trumpet", "trombone", "flute", "oboe", "clarinet", "bassoon",
+                           "streicher", "cuerdas", "cordes", "archi", "cordas", "violine", "violon",
+                           "violino", "violín", "violoncelle", "klarinette", "bassklarinette", "clarinette",
+                           "clarinete", "clarinetto"]),
+            (.bass, ["bass", "sub", "808", "bajo", "basse", "basso", "baixo"]),
+            (.guitars, ["guitar", "guitars", "gtr", "gitarre", "guitarra", "guitare", "chitarra"]),
+            (.keys, ["piano", "keys", "rhodes", "organ", "epiano", "wurli", "klavier", "orgel", "órgano",
+                     "organo", "orgue", "órgão", "teclado", "clavier", "pianoforte"]),
+            (.synths, ["synth", "synths", "pad", "pads", "arp", "pluck", "sintetizador",
+                       "synthé", "sintetizzatore"]),
+            (.fx, ["fx", "sfx", "riser", "impact", "sweep", "noise", "efecto", "effet", "effetto",
+                   "efeito", "effekt"]),
+        ]
+        static let substringKeywords: [(Group, [String])] = [
+            (.vocals, ["ボーカル", "보컬", "人声", "人聲"]),
+            (.drums, ["ドラム", "드럼", "鼓"]),
+            (.orchestral, ["스트링", "弦乐", "弦樂", "バイオリン", "바이올린",
+                           "小提琴", "中提琴", "大提琴", "低音提琴"]),
+            (.bass, ["ベース", "베이스", "贝斯", "貝斯"]),
+            (.guitars, ["ギター", "기타", "吉他"]),
+            (.keys, ["ピアノ", "피아노", "钢琴", "鋼琴", "オルガン", "오르간", "风琴", "風琴"]),
+            (.synths, ["シンセ", "신스", "合成器"]),
+            (.fx, ["効果音", "音效"]),
+        ]
+    }
 
     /// #1602: Logic's System Overload alert text, `heading\nbody`, as Apple ships it in the three
     /// Logic.framework rows keyed `System Overload\n...`. The alert carries no identifier; `AXLogicProElements.knownAlert` compares the
