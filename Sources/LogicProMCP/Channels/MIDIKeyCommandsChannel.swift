@@ -168,7 +168,7 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
         params: [String: String],
         beforeExecution: @escaping @Sendable () async -> Bool
     ) async -> OperationReadyExecution {
-        guard !stopping, verifiedOperations.contains(operation) else {
+        guard !Task.isCancelled, isReady(operation: operation) else {
             return .notReady
         }
         verifiedExecutionsInFlight += 1
@@ -178,7 +178,8 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
         // claims even if the channel restarts and verifies the same binding.
         // Once a press starts, the existing drain still covers its release.
         let generation = stopGeneration
-        guard await beforeExecution(), generation == stopGeneration, isReady(operation: operation) else {
+        guard await beforeExecution(), !Task.isCancelled,
+              generation == stopGeneration, isReady(operation: operation) else {
             return .notReady
         }
         return .executed(await execute(operation: operation, params: params, verified: true))

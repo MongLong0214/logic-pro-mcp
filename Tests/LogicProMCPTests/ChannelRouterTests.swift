@@ -432,7 +432,8 @@ private func waitUntil(
     #expect(safeToRetry)
 }
 
-@Test func testStopDuringVerifiedHealthCheckInvalidatesExecutionBeforeAnyWrite() async throws {
+@Test(arguments: [false, true])
+func testRevocationDuringVerifiedHealthCheckPreventsAnyWrite(cancel: Bool) async throws {
     let router = ChannelRouter()
     let accessibility = MockChannel(id: .accessibility)
     let probe = BlockingStopProbe()
@@ -448,7 +449,11 @@ private func waitUntil(
         await router.route(operation: "transport.toggle_metronome")
     }
     await probe.waitUntilStopCalled()
-    await keyCommands.stop()
+    if cancel {
+        route.cancel()
+    } else {
+        await keyCommands.stop()
+    }
     probe.unblock()
 
     let result = await route.value
@@ -532,6 +537,35 @@ func testStopDuringVerifiedPreflightPreventsFirstSend(restart: Bool) async throw
         Issue.record("A stopped channel claimed an unsent operation")
     }
     #expect(await transport.sentBytes.isEmpty)
+}
+
+@Test(arguments: [false, true])
+func testCancellationDuringVerifiedCommandRespectsPressBoundary(pressStarted: Bool) async throws {
+    let gate = BlockingStopProbe()
+    let transport = BlockingKeyCmdTransport(probe: gate)
+    let channel = MIDIKeyCommandsChannel(transport: transport)
+    let operation = "transport.toggle_metronome"
+    try await channel.start()
+    await channel.recordVerifiedBinding(operation: operation)
+    if pressStarted { await transport.setBlockPoint(.firstSend) }
+    let pending = Task {
+        await channel.executeIfReady(operation: operation, params: [:]) {
+            if !pressStarted { await gate.blockUntilReleased() }
+            return true
+        }
+    }
+    await gate.waitUntilStopCalled()
+    pending.cancel()
+    gate.unblock()
+    let result = await pending.value
+    if pressStarted {
+        #expect(await transport.sentBytes == [[0xBF, 98, 0x7F], [0xBF, 98, 0x00]])
+    } else {
+        if case .executed = result { Issue.record("Cancelled preflight claimed execution") }
+        #expect(await transport.sentBytes.isEmpty)
+    }
+    #expect(await channel.isReady(operation: operation))
+    await channel.stop()
 }
 
 @Test func testStopDrainsVerifiedExecutionAlreadyInsideFirstSend() async throws {
