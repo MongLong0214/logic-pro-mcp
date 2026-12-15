@@ -587,6 +587,24 @@ class PolicyCoverage(unittest.TestCase):
                 problems = guard.source_problems(mutant, set())
                 self.assertTrue(any(label in error for error in problems), problems)
 
+    def test_view_switcher_requires_the_button_census_for_its_description(self):
+        path = pathlib.Path(guard.REPO) / "Sources/LogicProMCP/HostParameters/ControlsViewBooleanParameterWriter.swift"
+        source = path.read_text()
+        self.assertEqual(guard.source_problems(source, set()), [])
+        for old, new in (
+            ("role: kAXMenuButtonRole", "role: kAXStaticTextRole"),
+            ("for menuButton in menuButtons", "for menuButton in children"),
+            ("descriptionResult(of: menuButton,", "descriptionResult(of: window,"),
+            ("pluginWindowViewSwitcher.matches(description,", "pluginWindowViewSwitcher.matches(title,"),
+        ):
+            with self.subTest(old=old):
+                failures = guard.source_problems(source.replace(old, new), set())
+                self.assertTrue(any("pluginWindowViewSwitcher" in error for error in failures), failures)
+        for call in ("findDescendant(matching: AXLocalePolicy.pluginWindowViewSwitcher)",
+                     "AXLocalePolicy.pluginWindowViewSwitcher.labels.contains(title)"):
+            with self.subTest(call=call):
+                self.assertTrue(guard.source_problems(call, set()))
+
     def test_unscoped_menu_lookups(self):
         for source in (
             'menuItem(labelPath: [AXLocalePolicy.goToMenuItem])',
