@@ -994,6 +994,18 @@ enum SemanticOracleTable {
             let withoutColon = trimmed.hasSuffix(":") ? String(trimmed.dropLast()) : trimmed
             return withoutColon.trimmingCharacters(in: .whitespacesAndNewlines)
         }
+        // A shortened slot remains literal in the insert fingerprint. Only the
+        // passive reader can bind that measured spelling to a full editor name.
+        func matchesPlugin(_ slot: String, _ name: String, receipt: [String: Any]) -> Bool {
+            if let stockID = VerifiedPluginCatalog.pluginID(forObservedName: name) {
+                return slot == stockID
+            }
+            let expected = AccessibilityChannel.passiveManifestDisplayName(for: slot)
+            guard expected.utf8.elementsEqual(name.utf8) else { return false }
+            if slot.utf8.elementsEqual(expected.utf8) { return true }
+            return exactBool(receipt["opener_action_attempted"], false)
+                && exactBool(receipt["plugin_view_restore_attempted"], false)
+        }
         func targetFingerprintMatchesIdentity(
             _ fingerprint: String,
             trackIndex: Int,
@@ -1038,9 +1050,12 @@ enum SemanticOracleTable {
               let targetIdentity = object["target_identity"] as? [String: Any],
               let targetTrackIndex = exactNonnegativeInt(targetIdentity["track_index"]),
               let targetInsert = exactNonnegativeInt(targetIdentity["insert"]),
-              let targetPluginID = nonEmptyString(targetIdentity["plugin_id"]),
-              let pluginName = nonEmptyString(object["plugin_name"]),
-              targetPluginID == (VerifiedPluginCatalog.pluginID(forObservedName: pluginName) ?? pluginName),
+              exactNonnegativeInt(targetIdentity["acquired_mixer_strip_index"]) != nil,
+              targetIdentity["strip_binding_source"] as? String == "ax_unique_track_and_strip_name",
+              let targetPluginID = targetIdentity["plugin_id"] as? String,
+              nonEmptyString(targetPluginID) == targetPluginID,
+              let pluginName = object["plugin_name"] as? String, nonEmptyString(pluginName) == pluginName,
+              matchesPlugin(targetPluginID, pluginName, receipt: object),
               targetFingerprintMatchesIdentity(
                 targetFingerprint,
                 trackIndex: targetTrackIndex,
