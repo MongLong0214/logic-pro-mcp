@@ -6333,6 +6333,46 @@ func testIssue299CompressorCircuitUncertainCurrentValueRemainsUnknown(_ kind: St
     #expect(!remaining.contains { CFEqual($0, b.element(1004)) })
 }
 
+@Test func testControlsReadKeepsTheFirstTableFailure() async throws {
+    let fixture = compressorCircuitReadFixture(controls: true)
+    let rows = MutableBox(0)
+    let table = fixture.builder.element(100_903)
+    let runtime = parameterReadRuntime(fixture, attributeRead: { element, attribute in
+        guard CFEqual(element, table), attribute == kAXRowsAttribute as String else { return nil }
+        rows.value += 1
+        guard rows.value == 1 else { return nil }
+        return .failure(.init(raw: AXError.cannotComplete.rawValue))
+    })
+    let result = await AccessibilityChannel.defaultGetParamVerified(
+        params: parameterReadParams("circuit_type"), runtime: runtime)
+    let object = try #require(sharedJSONObject(result.message))
+    #expect(object["state"] as? String == "B")
+    #expect(object["parameter_read_status"] as? String == "unreadable")
+    #expect(rows.value == 1)
+    #expect(object["observed_raw"] == nil)
+    #expect(fixture.controlsViewMenuPressCount.value == 0)
+}
+
+@Test func testControlsReadRejectsEditorWithAnUnrelatedUnreadableTable() async throws {
+    let fixture = LiveFixture(controlsViewRowLabel: "Circuit Type", viewMenuPressChangesStructure: false)
+    let b = fixture.builder
+    b.setAttribute(b.element(1001), kAXDocumentAttribute as String, URL(fileURLWithPath: expectedPath).absoluteString)
+    let window = b.element(1004), table = b.element(100_903)
+    b.setChildren(window, b.makeAXRuntime().children(window) + [table])
+    let runtime = parameterReadRuntime(fixture, attributeRead: { element, attribute in
+        guard CFEqual(element, table), attribute == kAXRowsAttribute as String else { return nil }
+        return .failure(.init(raw: AXError.cannotComplete.rawValue))
+    })
+    let result = await AccessibilityChannel.defaultGetParamVerified(
+        params: parameterReadParams("circuit_type"), runtime: runtime)
+    let object = try #require(sharedJSONObject(result.message))
+    #expect(fixture.controlsViewMenuPressCount.value == 1)
+    #expect(object["state"] as? String == "C")
+    #expect(object["error"] as? String == "plugin_view_not_confirmed")
+    #expect(object["parameter_read_status"] == nil)
+    #expect(object["observed_raw"] == nil)
+}
+
 @Test func testControlsReadWithUnreadableTableIsStateBWithoutValue() async throws {
     let fixture = compressorCircuitReadFixture(controls: true)
     let b = fixture.builder
@@ -6374,6 +6414,36 @@ func testIssue299CompressorCircuitUncertainCurrentValueRemainsUnknown(_ kind: St
     #expect(object["parameter_read_status"] as? String == "rowLabelAmbiguous")
     #expect(object["observed_raw"] == nil)
     #expect(object["observed_display"] == nil)
+}
+
+@Test(arguments: [true, false])
+func testControlsReadCleansUpAnOwnedEditorWhenSlotChangesDuringFrontness(_ front: Bool) async throws {
+    let fixture = LiveFixture(pluginWindowPresent: false, openWindowOnSlotPress: true,
+        controlsViewRowLabel: "Circuit Type", controlsViewInitiallySelected: true, viewSettleDelay: 0)
+    let b = fixture.builder
+    let editor = b.element(1004)
+    b.setAttribute(b.element(1001), kAXDocumentAttribute as String, URL(fileURLWithPath: expectedPath).absoluteString)
+    let changed = MutableBox(false)
+    let runtime = parameterReadRuntime(fixture, attributeRead: { element, attribute in
+        guard CFEqual(element, editor), fixture.targetOpenControlPressCount.value > 0 else { return nil }
+        if attribute == kAXMainAttribute as String {
+            changed.value = true
+            b.setAttribute(b.element(1306), kAXDescriptionAttribute as String, "Noise Gate")
+            return .success(NSNumber(value: front))
+        }
+        if attribute == kAXFocusedAttribute as String { return .success(NSNumber(value: false)) }
+        return nil
+    }, legacyAttributeRead: true)
+    let result = await AccessibilityChannel.defaultGetParamVerified(
+        params: parameterReadParams("circuit_type"), runtime: runtime)
+    let object = try #require(sharedJSONObject(result.message))
+    #expect(changed.value)
+    #expect(object["state"] as? String == "C")
+    #expect(object["observed_raw"] == nil)
+    #expect(fixture.targetOpenControlPressCount.value == 1)
+    #expect(fixture.pluginCloseControlPressCount.value == 1)
+    let remaining = try #require(b.attributeValue(fixture.app, kAXWindowsAttribute as String) as? [AXUIElement])
+    #expect(!remaining.contains { CFEqual($0, editor) })
 }
 
 // A same-title editor that first appears after the read's project or slot

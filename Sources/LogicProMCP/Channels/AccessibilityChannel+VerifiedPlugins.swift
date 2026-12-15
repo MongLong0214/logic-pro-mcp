@@ -3947,7 +3947,14 @@ extension AccessibilityChannel {
                 runtime: runtime,
                 allowingChanges: beginSlotPress,
                 contextIsCurrent: acquisitionAllowed,
-                observedAfterPress: { openedByPress = $0 }
+                observedAfterPress: { editor in
+                    openedByPress = editor
+                    // Frontness reads can outlive the slot. Record only an editor
+                    // already witnessed under custody after our own press.
+                    if access.isRead, isNewWindow(editor), acquisitionAllowed() {
+                        custodyConfirmedOwnedWindows = [editor]
+                    }
+                }
             )
         }
         guard let opened = openedCandidate else {
@@ -4159,20 +4166,12 @@ extension AccessibilityChannel {
                    // Failures to read, authorize or perform view setup (switcher,
                    // menu, AXEnabled, slider evidence) keep their State C refusal.
                    switch failure {
-                   case .entryViewNotConfirmed: break
+                   case .entryRowsUnreadable: return true
                    case let .viewStructureDidNotConfirm(.controls, observed):
                        // After our pick the view is restored before we return,
                        // so use the deadline census: one table, unread rows.
                        return observed.tableCount == 1 && observed.rowCount == nil
-                   default: return false
-                   }
-                   guard let controlsViewRowLabel,
-                         case let .success(census) = AXLogicProElements.pluginEditorCensus(
-                            in: window, role: kAXTableRole, runtime: runtime.ax),
-                         census.matches.count == 1 else { return false }
-                   switch ControlsViewBooleanParameterWriter.rowControls(
-                       label: controlsViewRowLabel, in: window, runtime: runtime.ax) {
-                   case .failure(.accessibilityReadFailed), .failure(.accessibilityReadMalformed): return true
+                           && observed.describedSliderCount == 0
                    default: return false
                    }
                }(),
