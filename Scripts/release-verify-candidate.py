@@ -97,24 +97,11 @@ def canonical_decimal(value, label):
     return int(value)
 
 
-def sha256(path):
-    with Path(path).open("rb") as handle:
-        return stream_sha256(handle)
-
-
 def stream_sha256(handle):
     digest = hashlib.sha256()
     for block in iter(lambda: handle.read(1024 * 1024), b""):
         digest.update(block)
     return digest.hexdigest()
-
-
-def regular_file(path, label):
-    try:
-        mode = os.lstat(path).st_mode
-    except OSError as error:
-        raise VerificationError(f"missing {label}: {path}") from error
-    require(stat.S_ISREG(mode), f"{label} must be a regular file: {path}")
 
 
 def flatten_pages(document, list_key, label):
@@ -340,16 +327,18 @@ def snapshot(path, limit, *, executable=False):
         raise VerificationError(f"cannot read {path}: {error}") from error
 
 
-def package_snapshot(root, names, *, require_executable=False):
+def package_snapshot(root, names, *, require_executable=False, digests_only=False):
     # The candidate ZIP verifier enforces these same limits before extraction.
     remaining = PACKAGE_LIMIT
-    contents = {}
+    contents, digests = {}, {}
     for name in names:
         data = snapshot(root / name, min(remaining, MEMBER_LIMIT),
                         executable=require_executable and name == "LogicProMCP")
-        contents[name] = data
         remaining -= len(data)
-    return contents, {name: hashlib.sha256(data).hexdigest() for name, data in contents.items()}
+        digests[name] = hashlib.sha256(data).hexdigest()
+        if not digests_only:
+            contents[name] = data
+    return contents, digests
 
 
 def parse_manifest(path, expected_names):
@@ -591,18 +580,17 @@ def command_assets(args):
     require(expected.is_dir() and not expected.is_symlink(), "expected assets directory is invalid")
     require(sorted(entry.name for entry in expected.iterdir()) == sorted(PUBLIC_ASSETS),
             "expected assets inventory mismatch")
-    for name in PUBLIC_ASSETS:
-        regular_file(expected / name, f"expected asset {name}")
     require(actual.is_dir() and not actual.is_symlink(), "actual assets directory is invalid")
     actual_names = sorted(entry.name for entry in actual.iterdir())
     if args.allow_missing_actual:
         require(set(actual_names).issubset(PUBLIC_ASSETS), "actual assets inventory mismatch")
     else:
         require(actual_names == sorted(PUBLIC_ASSETS), "actual assets inventory mismatch")
-    for name in actual_names:
-        regular_file(actual / name, f"actual asset {name}")
-        require(sha256(expected / name) == sha256(actual / name),
-                f"published asset differs from candidate: {name}")
+    # A resumed upload still needs a complete verified source inventory.
+    _, candidate = package_snapshot(expected, PUBLIC_ASSETS, digests_only=True)
+    _, published = package_snapshot(actual, actual_names, digests_only=True)
+    for name, digest in published.items():
+        require(candidate[name] == digest, f"published asset differs from candidate: {name}")
     print(json.dumps({"assets": actual_names}, separators=(",", ":")))
 
 

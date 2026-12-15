@@ -838,6 +838,45 @@ class CandidateVerifierTests(unittest.TestCase):
             with self.subTest(case=case):
                 self.assertNotEqual(self.invoke(*args).returncode, 0)
 
+    def test_public_asset_comparison_checks_each_opened_file_and_resume_limits(self):
+        verifier = load_verifier()
+        expected, actual = self.temp / "expected", self.temp / "actual"
+        expected.mkdir()
+        actual.mkdir()
+        for name in verifier.PUBLIC_ASSETS:
+            (expected / name).write_bytes(b"original")
+            (actual / name).write_bytes(b"original")
+        args = verifier.parser().parse_args(["assets", "--expected-directory", str(expected),
+                                             "--actual-directory", str(actual)])
+        open_file = Path.open
+        for partial in (False, True):
+            args.allow_missing_actual = partial
+            if partial:
+                (actual / "SHA256SUMS.txt").unlink()
+            for directory in (expected, actual):
+                with self.subTest(partial=partial, directory=directory.name):
+                    path = directory / "LogicProMCP"
+                    path.write_bytes(b"mismatch")
+                    replacement = self.temp / "replacement"
+                    replacement.write_bytes(b"original")
+
+                    def change_before_open(file, *pos, **kw):
+                        if file == path:
+                            replacement.replace(file)
+                        return open_file(file, *pos, **kw)
+
+                    with mock.patch.object(Path, "open", change_before_open):
+                        with self.assertRaisesRegex(verifier.VerificationError, "replaced file"):
+                            args.handler(args)
+            with mock.patch("builtins.print"):
+                args.handler(args)
+        # Even assets awaiting upload must fit the candidate limits.
+        for limit, maximum in [("MEMBER_LIMIT", 8), ("PACKAGE_LIMIT", 48)]:
+            with self.subTest(limit=limit), mock.patch.object(verifier, limit, maximum):
+                (expected / "SHA256SUMS.txt").write_bytes(b"oversized")
+                with self.assertRaisesRegex(verifier.VerificationError, "size limit"):
+                    args.handler(args)
+
     def test_artifact_zip_digest_inventory_and_safe_extraction(self):
         package = self.make_package()
         archive = self.temp / "artifact.zip"
