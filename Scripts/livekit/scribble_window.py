@@ -1,6 +1,24 @@
 """Compare three MCU windows to a controlled AX fixture. This grants no write authority."""
 
+import re
 from datetime import datetime
+
+
+_TRACK_REF = re.compile(r"trk_[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}")
+
+
+def _track_identity(rows):
+    # An AX row index can be reused. Keep each selection bit with its session reference.
+    identity = []
+    seen = set()
+    for row in rows:
+        ref, selected = row.get("track_ref"), row.get("isSelected")
+        if (not isinstance(ref, str) or not _TRACK_REF.fullmatch(ref)
+                or ref.lower() in seen or type(selected) is not bool):
+            return None
+        seen.add(ref.lower())
+        identity.append((ref, selected))
+    return identity
 
 
 def track_names(driver):
@@ -24,6 +42,7 @@ def track_names(driver):
              and not tracks.get("collapsed_stacks"))
     return {"readable": tracks.get("readable"), "source": tracks.get("source"), "fresh": fresh,
             "fetched_at": tracks.get("fetched_at"), "project_epoch": tracks.get("project_epoch"),
+            "identity": _track_identity(rows),
             "ids": [row["id"] for row in rows], "names": [row["name"] for row in rows]}
 
 
@@ -54,6 +73,7 @@ def compare_windows(before, moves, after, held):
     first, last = _snapshot_time(before), _snapshot_time(after)
     ids = list(range(len(names)))
     if (not first or not last or last <= first or before.get("project_epoch") != after.get("project_epoch")
+            or not before.get("identity") or before["identity"] != after.get("identity")
             or any(c.get("fresh") is not True or c.get("readable") is not True or c.get("source") != "ax_live"
                    or c.get("ids") != ids or c.get("names") != names for c in (before, after))):
         return "unstable_census"

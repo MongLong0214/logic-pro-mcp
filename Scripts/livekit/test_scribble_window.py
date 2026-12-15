@@ -11,7 +11,9 @@ class ScribbleWindowTests(unittest.TestCase):
                             changed_sections=["project", "tracks"])
         self.tracks = dict(readable=True, source="ax_live", ax_occluded=False, reason="track_population_not_verified",
                            fetched_at="2026-01-01T00:00:01.000Z",
-                           data=[dict(id=i, name=name) for i, name in enumerate(self.names)])
+                           data=[dict(id=i, name=name, isSelected=i == 0,
+                                      track_ref=f"trk_00000000-0000-4000-8000-{i:012d}")
+                                 for i, name in enumerate(self.names)])
         self.census = self.snapshot(self.refresh, self.tracks)
         self.names = self.census["names"]
         self.rows = ["".join(name + " " for name in self.names[i:i+8]) for i in (0, 8, 16)]
@@ -67,6 +69,25 @@ class ScribbleWindowTests(unittest.TestCase):
         self.census["project_epoch"] = 5
         self.assertEqual(self.result(project_epoch=6), "unstable_census")
         self.assertEqual(self.result(project_epoch=5), "exact_three_window_round_trip")
+
+    def test_same_labels_do_not_prove_the_same_tracks_or_selection(self):
+        rows = self.tracks["data"]
+        for changes in [{0: dict(track_ref="trk_00000000-0000-4000-8000-999999999999")},
+                        {0: dict(track_ref=rows[1]["track_ref"]), 1: dict(track_ref=rows[0]["track_ref"])},
+                        {0: dict(isSelected=False), 24: dict(isSelected=True)}]:
+            with self.subTest(changes=changes):
+                data = [dict(row, **changes.get(i, {})) for i, row in enumerate(rows)]
+                end = self.snapshot(self.refresh, dict(self.tracks, data=data, fetched_at="2026-01-01T00:00:10.000Z"))
+                self.assertEqual(self.result(**end), "unstable_census")
+
+    def test_matching_invalid_references_or_selection_are_not_identity(self):
+        rows = self.tracks["data"]
+        for change in [dict(track_ref=None), dict(track_ref=""), dict(track_ref="mix_wrong"),
+                       dict(track_ref=rows[0]["track_ref"]), dict(isSelected=None), dict(isSelected=0)]:
+            with self.subTest(change=change):
+                data = rows[:-1] + [dict(rows[-1], **change)]
+                self.census = self.snapshot(self.refresh, dict(self.tracks, data=data))
+                self.assertEqual(self.result(), "unstable_census")
 
     def test_recent_cache_label_does_not_prove_a_track_refresh(self):
         later = dict(self.tracks, fetched_at="2026-01-01T00:00:10.000Z")
