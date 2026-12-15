@@ -45,6 +45,10 @@ private final class ChordFake: @unchecked Sendable {
     var foreignPopoverWindow = false
     var unreadableAfterEscape = false
     var transportStarted = false
+    var startAfterFirstReading = false
+    var positionReads = 0
+    var cancelOnMove = false
+    var cleanupDeliveryFailed = false
     var changeProjectOnReveal = false
     var noLaneValue = false
     var compactDisplay = false
@@ -55,10 +59,15 @@ private final class ChordFake: @unchecked Sendable {
     var itemPresses = 0
 
     func drive() -> AccessibilityChannel.ChordDrive {
-        .init(position: { self.compactDisplay || (self.transportStarted && !self.keys.isEmpty) ? nil : self.position }, move: { [self] next in
+        .init(position: { [self] in
+            positionReads += 1
+            if Task.isCancelled || (startAfterFirstReading && positionReads > 1) { return nil }
+            return self.compactDisplay || (self.transportStarted && !self.keys.isEmpty) ? nil : self.position }, move: { [self] next in
             moves.append(next)
             if fault == .restore && moves.count > 1 { return false }
             position = fault == .wrongPosition && moves.count == 1 ? "8.1.1.1" : next
+            if cancelOnMove && moves.count == 1 { withUnsafeCurrentTask { $0?.cancel() } }
+            if cleanupDeliveryFailed && moves.count > 1 { return false }
             return fault != .unverifiedMove
         }, frontmost: { true }, hit: { [self] _, _ in
             fault != .hit && !(loseSecondHit && groupUps.count == 1)
@@ -439,6 +448,32 @@ struct Issue1588ChordTrackTests {
         #expect(body["state"] as? String == "B")
         #expect(!(try #require(body["editor_closed"] as? Bool)))
         #expect(fake.keys.count == 1)
+    }
+
+    @Test func transportStartingDuringTraversalPreventsInitialSeek() async {
+        let fake = ChordFake()
+        fake.startAfterFirstReading = true
+        _ = await write(fake, ["bar": "5", "root": "C", "quality": "minor"])
+        #expect(fake.moves.isEmpty)
+        #expect(fake.clicks.isEmpty)
+    }
+
+    @Test func unconfirmedCleanupDeliveryCannotCertifyRestoration() async throws {
+        let fake = ChordFake()
+        fake.cleanupDeliveryFailed = true
+        let result = await write(fake, ["bar": "5", "root": "C", "quality": "minor"])
+        let body = decode(result.message)
+        #expect(fake.position == "2.3.1.1")
+        #expect(body["state"] as? String == "B")
+        #expect(!(try #require(body["playhead_restored"] as? Bool)))
+    }
+
+    @Test func cancellationAfterSeekStillRestoresStoppedPlayhead() async {
+        let fake = ChordFake()
+        fake.cancelOnMove = true
+        await Task { _ = await write(fake, ["bar": "5", "root": "C", "quality": "minor"]) }.value
+        #expect(fake.moves == ["5.1.1.1", "2.3.1.1"])
+        #expect(fake.clicks.isEmpty)
     }
 
     @Test func activeTransportPreventsCleanupSeek() async throws {

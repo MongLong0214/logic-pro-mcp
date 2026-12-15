@@ -355,8 +355,8 @@ extension AccessibilityChannel {
     // MARK: write
 
     struct ChordDrive {
-        let position: () -> String?
-        let move: (String) async -> Bool
+        let position: @Sendable () -> String?
+        let move: @Sendable (String) async -> Bool
         let frontmost: () -> Bool
         let hit: (CGPoint, AXUIElement) -> Bool
 
@@ -364,7 +364,7 @@ extension AccessibilityChannel {
         var restoreDisplay: (ControlBarDisplayMode.Lease) -> ControlBarDisplayMode.Restore = { _ in .refused("unobserved") }
 
         static func live(_ runtime: AXLogicProElements.Runtime) -> Self {
-            func stoppedState() -> TransportState? {
+            @Sendable func stoppedState() -> TransportState? {
                 let result = defaultGetTransportState(runtime: runtime)
                 guard result.isSuccess, let state = decodeJSONValue(TransportState.self, from: result.message),
                       !state.isPlaying, !state.isRecording else { return nil }
@@ -476,10 +476,20 @@ extension AccessibilityChannel {
             // Dismissal and position restoration are independent. Only a
             // positive stopped reading authorizes a seek, never a lost read.
             if let original, sameWindow(), drive.frontmost(),
-               closed || (editor != nil && uniqueEditor() != nil),
-               let current = drive.position(), sameWindow() {
-                if current != original { _ = await drive.move(original) }
-                returned = sameWindow() && drive.position() == original
+               closed || (editor != nil && uniqueEditor() != nil) {
+                // Cancellation ends forward work. Await each owned recovery
+                // operation outside that cancellation so transport reads can run.
+                let position = drive.position
+                let move = drive.move
+                let current = await Task { position() }.value
+                if let current, sameWindow(), drive.frontmost() {
+                    var delivered = true
+                    if current != original {
+                        delivered = await Task { await move(original) }.value
+                    }
+                    let final = await Task { position() }.value
+                    returned = delivered && sameWindow() && final == original
+                }
             }
             extras["playhead_restored"] = returned
             // Verify the playhead while division and tick are still visible.
@@ -619,9 +629,12 @@ extension AccessibilityChannel {
                   let groups = heldGroups(), !groups.contains(where: { $0.startBar == request.bar }) else {
                 return await refuse(.readbackUnavailable, "A complete stopped position and an unchanged empty slot are required.")
             }
-            original = position
             if position != requested {
-                guard !Task.isCancelled, await drive.move(requested), drive.position() == requested else {
+                guard sameWindow(), drive.frontmost(), drive.position() == position, !Task.isCancelled else {
+                    return await refuse(.readbackUnavailable, "Stopped transport changed before the playhead move.")
+                }
+                original = position
+                guard await drive.move(requested), drive.position() == requested else {
                     return await refuse(.readbackUnavailable, "The playhead move was not verified.")
                 }
             }
