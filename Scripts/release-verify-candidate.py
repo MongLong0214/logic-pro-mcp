@@ -475,6 +475,17 @@ def verify_architectures(binary):
         require(signature == 0xfeedfacf and (kind, variant) == (cpu, subtype) and filetype == 2,
                 "architecture does not match a 64-bit executable header")
         require(commands > 0 and commands * 8 <= length <= size - 32, "invalid architecture load command bounds")
+        # mach-o/loader.h: cmdsize includes the header and padding. In a
+        # 64-bit slice each command occupies a multiple of eight bytes.
+        cursor = offset + 32
+        table_limit = cursor + length
+        for _ in range(commands):
+            require(cursor + 8 <= table_limit, "truncated architecture load command")
+            command_size = struct.unpack_from("<I", binary, cursor + 4)[0]
+            require(command_size >= 8 and command_size % 8 == 0 and cursor + command_size <= table_limit,
+                    "invalid architecture load command size")
+            cursor += command_size
+        require(cursor == table_limit, "architecture load command table size mismatch")
 
 
 def verify_payloads(files, digests, version, source_sha, *, legacy=False):

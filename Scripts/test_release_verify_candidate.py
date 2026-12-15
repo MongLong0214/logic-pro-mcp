@@ -477,6 +477,27 @@ class CandidateVerifierTests(unittest.TestCase):
             with self.subTest(length=len(data)):
                 self.assert_both_reject(self.make_package(data), "architecture")
 
+    def test_load_commands_must_fill_the_declared_table_in_each_slice(self):
+        # Two 16-byte version commands, with no executable code.
+        valid = bytearray(CANDIDATE)
+        for start in (128, 192):
+            struct.pack_into("<II", valid, start + 16, 2, 32)
+            struct.pack_into("<8I", valid, start + 32, 0x24, 16, 0, 0, 0x2a, 16, 0, 0)
+        load_verifier().verify_architectures(valid)
+        for start in (128, 192):
+            for case, field, value in (
+                ("empty first command", 36, 0), ("misaligned first command", 36, 12),
+                ("missing second header", 36, 32), ("second exceeds table", 52, 24),
+                ("trailing bytes", 52, 8), ("too few commands", 16, 1),
+            ):
+                with self.subTest(slice_offset=start, case=case):
+                    data = valid.copy()
+                    struct.pack_into("<I", data, start + field, value)
+                    if case == "misaligned first command":
+                        # Keep the total at 32 so only alignment rules this out.
+                        struct.pack_into("<II", data, start + 44, 0x2a, 20)
+                    self.assert_both_reject(self.make_package(bytes(data)), "architecture")
+
     def test_universal_table_order_and_offset_width_do_not_change_architectures(self):
         for wide in (True, False):
             root = self.make_package(universal_fixture(wide=wide, reverse=True))
