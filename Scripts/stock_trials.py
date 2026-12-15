@@ -11,12 +11,19 @@ import soundfile as sf
 
 from stock_distance import RATE, calibration, shift, level_features, component, residual
 from stock_meter import describe, compare
-from stock_library import resolve, index_samples
+from stock_library import resolve, index_samples as library_index
 from rank_stock import launch, sha
 
 
 def read(path):
     return json.loads(path.read_bytes())
+
+
+def index_samples(library):
+    if library.is_file():
+        from stock_bulk import sample_index
+        return sample_index(read(library))
+    return library_index(library)
 
 
 def note_spans(t):
@@ -52,8 +59,13 @@ def render(args, item, trials, index):
         data = p.read_bytes()
         if sha(data) != item['hash']:
             raise ValueError('changed preset')
-        fixed = resolve(data, index)
-        paths = [p]
+        if item.get('pcm'):
+            from stock_expand import prepare
+            modified, _ = prepare(data, index, Path(scratch))
+            fixed = modified if modified != data else None
+        else:
+            fixed = resolve(data, index)
+        paths = [] if item.get('pcm') and fixed else [p]
         if fixed:
             copy = Path(scratch)/p.name
             copy.write_bytes(fixed)
@@ -111,6 +123,9 @@ class Panel:
         self.excluded = {}
         seen = {}
         for i, item in enumerate(self.items):
+            if item.get('piece'):
+                self.excluded[i] = ['single kit component']
+                continue
             records = [read(out/take/f'{i}.json') for take in ('first', 'second')]
             if any(r['status'] != 'ok' for r in records):
                 self.excluded[i] = [r['status'] for r in records]
