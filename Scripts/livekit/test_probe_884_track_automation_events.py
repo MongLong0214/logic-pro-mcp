@@ -415,6 +415,28 @@ class ListTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     self.capture(allow_unknown_flags=True)
 
+    def test_equal_event_fields_must_have_distinct_stable_owners(self):
+        for column in (3, 4, 5, 7):
+            for phase in ("shared", "second", "last"):
+                with self.subTest(column=column, phase=phase):
+                    self.ax = DedicatedList(self.ax.project)
+                    first, last = f"r0c{column}", f"r3c{column}"
+                    original = self.ax.elements
+                    if phase == "shared":
+                        self.ax.nodes[last] = self.ax.nodes[first]
+
+                    def elements(item, key):
+                        if self.ax.epoch == 2 and (
+                            (phase == "second" and item == first) or (phase == "last" and item == "r3c1")
+                        ):
+                            fields = self.ax.nodes
+                            fields[first], fields[last] = fields[last], fields[first]
+                        return original(item, key)
+
+                    self.ax.elements = elements
+                    with self.assertRaises(RuntimeError):
+                        self.capture(allow_unknown_flags=phase == "last")
+
     def test_shared_position_is_not_independent_point_evidence(self):
         self.ax.same = lambda a, b: a == b or {a, b} == {"r0c2_value", "r3c2_value"}
         with self.assertRaisesRegex(RuntimeError, "Shared position"):

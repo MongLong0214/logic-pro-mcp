@@ -215,23 +215,25 @@ def observe(ax, project, *, allow_unknown_flags=False):
                  "raw": raw, "value_settable": settable(level)}
         lock, event["lock"] = flag(cells[0])
         mute, event["mute"] = flag(cells[1])
-        return pos, level, lock + mute, event
+        return pos, level, lock + mute, (kind, channel, number, info), event
 
     def read():
         handles, binding, rows = context()
         _, _, parameter, titles = binding
         data = []
         controls = []
-        flag_handles = []
+        seen = []
         for index, row in enumerate(rows):
             require(not any(ax.same(row, prior) for prior in rows[:index]), "Invalid event row")
-            pos, level, flags, event = point(row, parameter)
-            require(not any(ax.same(level, prior) for _, prior, _ in controls), "Shared level control")
-            require(not any(ax.same(pos, prior) for prior, _, _ in controls), "Shared position control")
-            for handle in flags:
-                require(not any(ax.same(handle, prior) for prior in flag_handles), "Shared event flag")
-                flag_handles.append(handle)
-            controls.append((pos, level, flags))
+            pos, level, flags, fields, event = point(row, parameter)
+            # All four fixture rows display the same type, channel, number
+            # and parameter. Equal values cannot establish separate owners.
+            for label, group in (("position control", (pos,)), ("level control", (level,)),
+                                   ("event flag", flags), ("event field", fields)):
+                for handle in group:
+                    require(not any(ax.same(handle, prior) for prior in seen), f"Shared {label}")
+                    seen.append(handle)
+            controls.append((pos, level, flags, fields))
             data.append(event)
         return handles, binding, rows, controls, {
             "selected_header": 4, "path_matches_header": True, "headers": titles, "events": data
@@ -243,15 +245,15 @@ def observe(ax, project, *, allow_unknown_flags=False):
     before, binding, _, controls, first = read()
     after, repeated, rows, other_controls, second = read()
     require(same_handles(before, after) and binding == repeated and first == second
-            and all(same_handles(a[:2], b[:2]) and same_handles(a[2], b[2])
+            and all(same_handles(a[:2], b[:2]) and same_handles(a[2], b[2]) and same_handles(a[3], b[3])
                     for a, b in zip(controls, other_controls)), "Changing automation list")
-    # Row identity alone cannot bind a level to a position. Recheck both
-    # controls and their data after sampling the last event.
+    # Recheck each field and its data after sampling the last event.
     _, _, parameter, _ = repeated
-    for row, (pos, level, flags), event in zip(rows, other_controls, second["events"]):
-        current_pos, current_level, current_flags, current_event = point(row, parameter)
+    for row, (pos, level, flags, fields), event in zip(rows, other_controls, second["events"]):
+        current_pos, current_level, current_flags, current_fields, current_event = point(row, parameter)
         require(ax.same(current_level, level), "Changing automation level")
         require(same_handles(current_flags, flags), "Changing automation flags")
+        require(same_handles(current_fields, fields), "Changing automation fields")
         require(ax.same(current_pos, pos) and current_event == event, "Changing automation point")
     # The second pass samples its owner before reading the rows. A switch
     # during those reads can otherwise leave two identical but stale snapshots.
