@@ -729,12 +729,29 @@ struct PianoRollTransformTests {
         )
     }
 
+    @Test func applyRequiresUniqueChangedNotesEvenWhenTheSnapshotIsUnchanged() throws {
+        let repeated = note(pitch: 60)
+        let distinct = note(pitch: 60, velocity: 99)
+        let current = snapshot(notes: [repeated, distinct, repeated])
+        func rejections(_ selection: [Int]) throws -> [PlanApplyRejection] {
+            let plan = try #require(planTransform(
+                region: region(), selection: .occurrences(selection), transform: .setVelocity(80),
+                beforeSnapshot: current
+            ))
+            return validateApply(plan: plan, currentSnapshot: current)
+        }
+
+        #expect(try rejections([1]).isEmpty)
+        #expect(try rejections([2]) == [.ambiguousNote(occurrenceIndex: 2)])
+        #expect(try rejections([1, 2]) == [.ambiguousNote(occurrenceIndex: 2)])
+    }
+
     @Test func velocityPlanRejectsSameEpochDriftBeforeUsingAnOccurrence() throws {
         let first = note(pitch: 60)
         let second = note(pitch: 61)
         let notes = [first, first, second]
         let plan = try #require(planTransform(
-            region: region(), selection: .occurrences([1]), transform: .setVelocity(80),
+            region: region(), selection: .occurrences([2]), transform: .setVelocity(80),
             beforeSnapshot: snapshot(notes: notes)
         ))
         #expect(validateApply(plan: plan, currentSnapshot: snapshot(notes: notes)).isEmpty)

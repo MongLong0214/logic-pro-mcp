@@ -195,6 +195,7 @@ enum PlanApplyRejection: Equatable, Sendable {
     case snapshotIncomplete
     case regionMismatch
     case snapshotChanged
+    case ambiguousNote(occurrenceIndex: Int)
 }
 
 /// Occurrences refer to the ordered before image. Even within one project epoch a
@@ -221,5 +222,14 @@ func validateApply(
     guard case .complete(let proof) = currentSnapshot.noteCompleteness,
           proof.contentBinding.utf8.elementsEqual(plan.beforeFingerprint.utf8)
     else { return [.snapshotChanged] }
+    // Occurrence indices distinguish duplicates in a dry run. An unchanged
+    // fingerprint cannot tell which identical row would receive the write.
+    for change in plan.predictedChanges {
+        let notes = currentSnapshot.notes
+        guard notes.firstIndex(of: change.before) == change.occurrenceIndex,
+              notes.lastIndex(of: change.before) == change.occurrenceIndex else {
+            return [.ambiguousNote(occurrenceIndex: change.occurrenceIndex)]
+        }
+    }
     return []
 }
