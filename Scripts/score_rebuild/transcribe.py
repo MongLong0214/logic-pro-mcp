@@ -1,5 +1,5 @@
 """Build a score without reading the evaluation models, their predictions or a target score."""
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import time
 
 from . import arrange, beat, inventory, meter, performance, polyphony, rhythm
@@ -9,6 +9,8 @@ from .storage import key, put_json, read_json, require
 
 def _record(source, clock, lanes, details, markers):
     score = arrange.make(clock, lanes, markers)
+    if source.supplied:
+        score = replace(score, lines=tuple(replace(line, cc=()) for line in score.lines))
     indices = {line.part for line in score.lines}
     require(all(i in indices or part.clip.peak == 0 for i, part in enumerate(source.parts)),
             "untranscribed_instrument")
@@ -51,10 +53,15 @@ def write(source, folder, fingerprint, emit=lambda *_: None):
             result = stored["take"]
         else:
             start = time.monotonic()
-            engine = rhythm if part.role in UNPITCHED else polyphony
-            alternatives = [inventory.events(m) for m in part.midi]
-            music, decision = engine.transcribe(inventory.decode(part.clip, engine.RATE),
-                                                part.role, alternatives)
+            if source.supplied:
+                from . import refine
+                music, decision = refine.repair(inventory.decode(part.clip, refine.RATE),
+                                                part.role, source.supplied[i])
+            else:
+                engine = rhythm if part.role in UNPITCHED else polyphony
+                alternatives = [inventory.events(m) for m in part.midi]
+                music, decision = engine.transcribe(inventory.decode(part.clip, engine.RATE),
+                                                    part.role, alternatives)
             # Abstain rather than invent a key or a long trigger for a non-tonal source.
             require(music or part.clip.peak == 0, "no_supported_notes")
             result = dict(notes=[asdict(n) for n in music], decision=decision,

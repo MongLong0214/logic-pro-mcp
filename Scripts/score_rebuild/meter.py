@@ -159,7 +159,7 @@ def fit(field, duration):
         return None
     times, pulse, meter, phase = path
     fixed = steady_grid(times, duration, meter)
-    if fixed is not None:
+    if fixed is not None and phase == 0:
         return fixed
     duration_bar = pulse * meter
     downbeats = times[phase::meter]

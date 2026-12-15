@@ -60,8 +60,8 @@ def vocabulary(score):
         reason = []
         if v["outside"] or v["gmRate"] not in (1., None):
             reason.append("out_of_range")
-        # The generated score has exactly two identical, widely spaced anchors.
-        if line.cc != ((0, 11, 127), (score.clock.end - 2, 11, 127)):
+        # Allow controller-free scores or the two fixed region anchors.
+        if line.cc and line.cc != ((0, 11, 127), (score.clock.end - 2, 11, 127)):
             reason.append("unexpected_control_automation")
         if line.role == "bass" or line.voice == "Lead":
             if v["maximum"] != 1:

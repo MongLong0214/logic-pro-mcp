@@ -22,7 +22,7 @@ FAMILIES = (
     ("drums", r"drums?|drumkit|kick|snare|tom|hi[ -]?hats?|hats?|cymbals?|kit|드럼"),
     ("bass", r"bass|contrabass|subbass|베이스"),
     ("guitar", r"guitar|gtr|fret|ukulele|banjo|mandolin|기타"),
-    ("keyboard", r"keyboards?|keys|piano|organ|ep|rhodes|clav|harpsichord|건반|피아노"),
+    ("keyboard", r"keyboards?|keys|piano|organ|ep|rhodes|clav|harpsichord|건반|키보드|피아노"),
     ("brass", r"brass|horns?|sax(?:ophone)?|trumpet|trombone|winds?|woodwinds?|flute|관악기"),
     ("strings", r"strings?|violin|viola|fiddle|cello|harp|현악기"),
     ("synth", r"synth(?:esizer)?s?|pads?|leads?|arps?|신스"),
@@ -77,6 +77,9 @@ class Song:
     unused: tuple
     folder: Path
     digest: str
+    supplied: tuple = ()
+    exports: tuple = ()
+    skipped: tuple = ()
 
 
 def audio(path):
@@ -113,14 +116,14 @@ def decode(source, rate):
     return x
 
 
-def events(source):
+def _tracks(source):
     """Parse supplied alternatives in real time, preserving overlapping voices and tempo events."""
     raw = data(source.path, 8 << 20)
     require(digest(source.path) == source.sha, "input_changed")
     try:
         smf = mido.MidiFile(file=io.BytesIO(raw), clip=False)
         require(smf.type in (0, 1) and smf.ticks_per_beat > 0, "unsupported_smf")
-        result = []
+        result = defaultdict(list)
         # A tempo map can be on another track. Note ownership remains per track.
         ordered = []
         for lane, track in enumerate(smf.tracks):
@@ -129,10 +132,11 @@ def events(source):
                 tick += e.time
                 if e.type in ("set_tempo", "note_on", "note_off"):
                     ordered.append((tick, lane, i, e))
-        now, last, tempo = 0., 0, 500000
+        elapsed, last, tempo = 0, 0, 500000
         held = defaultdict(deque)
         for tick, track, _, e in sorted(ordered):
-            now += mido.tick2second(tick - last, smf.ticks_per_beat, tempo)
+            elapsed += (tick - last) * tempo
+            now = elapsed / (smf.ticks_per_beat * 1000000)
             last = tick
             if e.type == "set_tempo":
                 require(e.tempo > 0, "invalid_tempo")
@@ -145,13 +149,27 @@ def events(source):
                 require(held[key], "orphan_release")
                 t, v = held[key].popleft()
                 if now > t:
-                    result.append(Note(t, now, e.note, v))
+                    result[track].append(Note(t, now, e.note, v))
         require(not any(held.values()), "missing_release")
     except (OSError, EOFError, ValueError, KeyError, IndexError, TypeError) as exc:
         if isinstance(exc, Refuse):
             raise
         raise Refuse("invalid_midi") from exc
-    return sorted(result)
+    return [(smf.tracks[i].name, sorted(rows)) for i, rows in sorted(result.items())]
+
+
+def events(source):
+    return sorted(n for _, rows in _tracks(source) for n in rows)
+
+
+def lanes(source):
+    tracks = _tracks(source)
+    require(tracks, "empty_midi")
+    if len(tracks) == 1:
+        return {label(source.path): tracks[0][1]}
+    require(all(name.strip() for name, _ in tracks) and len(dict(tracks)) == len(tracks),
+            "ambiguous_track_names")
+    return dict(tracks)
 
 
 def _bind(samples, alternatives):
@@ -220,5 +238,5 @@ def verify(source):
     values.extend(source.unused)
     present = {v.path for v in values}
     require(present == set(_files(source.folder)) - {source.mix.path}, "input_changed")
-    for v in [source.mix] + values:
+    for v in [source.mix, *source.exports] + values:
         require(digest(v.path) == v.sha, "input_changed")

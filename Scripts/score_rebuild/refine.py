@@ -1,0 +1,154 @@
+"""Use supplied MIDI as the performance. Audio can corroborate or trim each event."""
+
+from collections import Counter
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+from scipy.ndimage import gaussian_filter1d, median_filter
+from scipy.signal import find_peaks
+
+from . import arrange, inventory, performance, polyphony
+from .notes import UNPITCHED, Note
+from .storage import check_dir, digest, key, require
+
+RATE = polyphony.RATE
+
+
+def bind(song, source):
+    source = Path(source).absolute()
+    paths = sorted(check_dir(source).iterdir()) if source.is_dir() else [source]
+    paths = [p for p in paths if p.suffix.lower() in (".mid", ".midi") and not p.name.startswith(".")]
+    require(0 < len(paths) <= 512, "missing_or_excess_midi")
+    exports = tuple(inventory.File(p, digest(p)) for p in paths)
+    selected, skipped = {}, []
+    for export in exports:
+        for name, rows in inventory.lanes(export).items():
+            if inventory.VOCAL.search(name):
+                continue
+            clean = inventory.label(Path(name + ".mid"))
+            role = inventory.family(clean)
+            matches = [
+                i
+                for i, part in enumerate(song.parts)
+                if inventory.normalized(clean) == inventory.normalized(part.name)
+            ]
+            if not matches and role != "instrument":
+                matches = [i for i, part in enumerate(song.parts) if part.role == role]
+            if not matches:
+                skipped.append(clean)
+                continue
+            require(len(matches) == 1 and matches[0] not in selected, "ambiguous_midi_part")
+            selected[matches[0]] = tuple(rows)
+    require(len(selected) == len(song.parts), "missing_midi_part")
+    identity = key([song.digest, "refine", [(p.path.name, p.sha) for p in exports]])
+    return replace(
+        song,
+        supplied=tuple(selected[i] for i in range(len(selected))),
+        exports=exports,
+        skipped=tuple(skipped),
+        digest=identity,
+    )
+
+
+def _attacks(x, rate, drum=False):
+    hop = round(rate * 0.005)
+    size = hop * 6
+    pad = np.pad(x, ((size // 2, size // 2), (0, 0)))
+    frames = np.lib.stride_tricks.sliding_window_view(pad, size, axis=0)[::hop]
+    window = np.hanning(size).astype("f")
+    changes = []
+    for i in range(0, len(frames), 256):
+        spec = np.linalg.norm(np.fft.rfft(frames[i : i + 256] * window, axis=-1), axis=1)
+        changes.append(spec.astype("f"))
+    a = np.concatenate(changes)
+    # Compress slowly varying spectral colour without boosting the noise floor.
+    ceiling = np.percentile(a, 98, axis=0)
+    a /= np.maximum(ceiling, ceiling.max() * 0.012) ** 0.55
+    rise = np.maximum(0.0, a - np.pad(a, ((3, 0), (0, 0)))[:-3])
+    novelty = gaussian_filter1d(np.linalg.norm(rise, axis=1), 1.2)
+    local = median_filter(novelty, size=39)
+    noise = median_filter(abs(novelty - local), size=39)
+    peak = np.percentile(novelty, 99.5)
+    threshold = np.maximum(peak * 0.085, local + 4 * noise)
+    indices = find_peaks(novelty, height=threshold, prominence=peak * 0.063, distance=12 if drum else 17)[0]
+    return np.maximum(0, indices * hop - round(0.006 * rate))
+
+
+def repair(x, role, supplied):
+    """Measure attacks at 5 ms and pitched decay at 10 ms, retaining the original clock in seconds."""
+    kit = role in UNPITCHED
+    duration = len(x) / RATE
+    counts = Counter()
+    if not np.any(x):
+        return [], {"reason": "silent"}
+    hits = _attacks(x, RATE, kit) / RATE
+    strength = None if kit else polyphony._partials(x, role == "bass")[1]
+    proposals = []
+    for n in supplied:
+        if not arrange.legal(role, n.key) or n.velocity <= 1 or n.start >= duration:
+            counts["invalid"] += 1
+            continue
+        if not kit and n.stop - n.start < 0.018:
+            counts["noise"] += 1
+            continue
+        i = int(np.searchsorted(hits, n.start))
+        near = min(hits[max(0, i - 1) : i + 1], key=lambda t: abs(t - n.start), default=None)
+        attack = near is not None and abs(near - n.start) <= 0.038
+        start = float(near) if attack else n.start
+        stop = min(duration, max(n.stop, start + (0.065 if kit else 0.055)))
+        if stop <= start:
+            continue
+        if kit:
+            span = x[int(start * RATE) : int(min(duration, start + 0.055) * RATE)]
+            energy = float(np.max(abs(span), initial=0))
+            if energy < 0.0001 or (not attack and n.velocity < 48):
+                counts["ghost"] += 1
+                continue
+        else:
+            a = round(start * 100)
+            power = strength[:, n.key]
+            before = power[max(0, a - 12) : max(0, a - 2)]
+            level = power[a : round(stop * 100)]
+            energy = float(np.max(level[:12], initial=0))
+            prior = float(np.median(before)) if len(before) else 0.0
+            # A quiet new attack can be authentic. Require evidence of decay or
+            # absence before discarding a note without an independent transient.
+            if not attack and (energy < 0.00007 or energy <= 1.12 * prior):
+                counts["ghost"] += 1
+                continue
+            low = level < 0.235 * np.maximum.accumulate(level)
+            edges = np.diff(np.r_[0, low, 0])
+            for left, right in zip(np.flatnonzero(edges > 0), np.flatnonzero(edges < 0)):
+                if left >= 6 and right - left >= 7:
+                    stop = float(a + left) * 0.01
+                    counts["trimmed"] += 1
+                    break
+        proposals.append((Note(start, stop, n.key, n.velocity), energy))
+    if role == "bass":
+        # Resolve competing pitches before monophonic release clipping. A
+        # shared broadband transient alone cannot identify the sounding key.
+        winners = []
+        for pair in sorted(proposals):
+            n, energy = pair
+            if winners and n.start - winners[-1][0].start < 0.035:
+                old, previous = winners[-1]
+                if (energy + 0.0001) * n.velocity > (previous + 0.0001) * old.velocity:
+                    winners[-1] = pair
+                counts["competing"] += 1
+            else:
+                winners.append(pair)
+        proposals = winners
+    observed = performance.velocities([(n.start, n.stop, n.key, e) for n, e in proposals])
+    adjusted = [
+        replace(n, velocity=round(0.75 * n.velocity + 0.25 * v.velocity))
+        for (n, _), v in zip(proposals, observed)
+    ]
+    result = performance.tidy(adjusted, role, duration)
+    return result, dict(
+        method="refine",
+        supplied=len(supplied),
+        emitted=len(result),
+        collisions=len(adjusted) - len(result),
+        **counts,
+    )
