@@ -55,6 +55,7 @@ _AMBIGUOUS = {
     "noInputMenuLabel",
     "pluginWindowControlsViewMenuItem",
     "pluginWindowEditorViewMenuItem",
+    "pluginWindowViewSwitcher",
     "sliderPanHint",
     "sliderVolumeHint",
     "sortTracksByAudioChannelMenuItem",
@@ -66,8 +67,8 @@ _AMBIGUOUS = {
     "trackMenuBar",
     "viewMenuBar",
 }
-_MENU = r"AXLocalePolicy\s*\.\s*(?:\w*Menu(?!Path\b)\w*|sliderPanHint|sliderVolumeHint)"
-_MENU_TITLES = sorted(name for name in _AMBIGUOUS if "Menu" in name)
+_MENU = r"AXLocalePolicy\s*\.\s*(?:\w*Menu(?!Path\b)\w*|sliderPanHint|sliderVolumeHint|pluginWindowViewSwitcher)"
+_MENU_TITLES = sorted(name for name in _AMBIGUOUS if not name.startswith("slider"))
 _DIRECT = re.compile(
     rf"\blabelPath\s*:\s*\[\s*{_MENU}\s*,?\s*\]"
     rf"|\bAXLocalePolicy\s*\.\s*(?:{'|'.join(sorted(_AMBIGUOUS))})"
@@ -224,6 +225,17 @@ def role_filtered_predicate(code, match):
     if not re.search(r'\.\s*matches\s*\($', match[0]):
         return False
     prefix = code[:match.start()]
+    if "pluginWindowViewSwitcher" in match[0]:
+        # Only the description read from the enumerated button inherits its role.
+        body = prefix.rsplit("func ", 1)[-1]
+        return (re.match(r"\s*description\s*,", code[match.end():])
+                and re.search(
+                    r"pluginEditorCensus\(\s*in:\s*window,\s*role:\s*kAXMenuButtonRole,\s*runtime:\s*runtime\)\s*\{"
+                    r"\s*case let \.success\(census\):\s*menuButtons\s*=\s*census\.matches\s*case[^{}]*\}"
+                    r"[^{}]*for menuButton in menuButtons\s*\{\s*let description:\s*String\?"
+                    r"\s*switch descriptionResult\(of:\s*menuButton,\s*runtime:\s*runtime\)\s*\{"
+                    r"\s*case let \.success\(observed\):\s*description\s*=\s*observed\s*case[^{}]*\}\s*if\s*$",
+                    body))
     if "controlSurfaceNewMenuButton" in match[0]:
         return re.search(r'AXHelpers\.getRole\(\$0,\s*runtime:\s*runtime\.ax\)\s*==\s*"AXMenuButton"\s*&&\s*$', prefix)
     if "markerListEditMenuButton" in match[0]:
