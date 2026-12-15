@@ -36,6 +36,10 @@ enum MIDITransform: Codable, Equatable, Sendable {
     case scaleVelocity(factor: Double, pivot: Int)
     case quantize(grid: QuantizeGrid, strength: Double, swing: Double)
     case humanize(timingTicks: Int, velocity: Int, seed: UInt64)
+
+    static func boundedQuantization(strength: Double, swing: Double) -> (strength: Double, swing: Double) {
+        (min(max(strength, 0), 1), min(max(swing, -1), 1))
+    }
 }
 
 func applyTransform(
@@ -112,9 +116,8 @@ private func quantized(
 ) -> [MIDINoteEvent]? {
     let gridTicks = grid.ticks(ppq: ppq)
     guard gridTicks > 0, strength.isFinite, swing.isFinite else { return nil }
-    let appliedStrength = min(max(strength, 0), 1)
+    let (appliedStrength, appliedSwing) = MIDITransform.boundedQuantization(strength: strength, swing: swing)
     guard appliedStrength > 0 else { return notes }
-    let appliedSwing = min(max(swing, -1), 1)
 
     var result: [MIDINoteEvent] = []
     result.reserveCapacity(notes.count)

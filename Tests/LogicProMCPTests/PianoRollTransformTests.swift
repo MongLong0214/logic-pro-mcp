@@ -568,6 +568,43 @@ struct PianoRollTransformTests {
         #expect(plan.warnings.isEmpty)
     }
 
+    @Test func planWarningsIdentifyClampedTranspositions() throws {
+        for (shift, edge, near, exact) in [(2, 127, 126, 125), (-2, 0, 1, 2)] {
+            let notes = [edge, exact, near, edge].enumerated().map { index, pitch in
+                note(pitch: UInt8(pitch), start: Int64(index * 240))
+            }
+            let plan = try #require(planTransform(
+                region: region(), selection: .occurrences([2, 1, 0]),
+                transform: .transpose(semitones: shift), beforeSnapshot: snapshot(notes: notes)
+            ))
+            #expect(plan.predictedChanges.map(\.occurrenceIndex) == [1, 2])
+            #expect(plan.warnings == [.transposeClamped(occurrenceIndices: [0, 2])])
+        }
+    }
+
+    @Test func planWarningsIdentifyClampedQuantization() throws {
+        let before = snapshot(notes: [note(pitch: 60, start: 350)])
+        func plan(_ strength: Double, _ swing: Double) throws -> RegionTransformPlan {
+            try #require(planTransform(
+                region: region(), transform: .quantize(grid: .eighth, strength: strength, swing: swing),
+                beforeSnapshot: before
+            ))
+        }
+        let upper = try plan(2, 3)
+        let lower = try plan(-1, -2)
+        let boundary = try plan(1, 1)
+        #expect(upper.predictedAfter == boundary.predictedAfter)
+        #expect(lower.predictedAfter == before.notes)
+        #expect(boundary.warnings.isEmpty)
+        #expect(upper.warnings == [.quantizeClamped(appliedStrength: 1, appliedSwing: 1)])
+        #expect(lower.warnings == [.noChangesPredicted, .quantizeClamped(appliedStrength: 0, appliedSwing: -1)])
+        #expect(try plan(1, -1).warnings.isEmpty)
+        let strengthOnly = try plan(2, 0.25)
+        let swingOnly = try plan(0.5, -2)
+        #expect(strengthOnly.warnings == [.quantizeClamped(appliedStrength: 1, appliedSwing: 0.25)])
+        #expect(swingOnly.warnings == [.quantizeClamped(appliedStrength: 0.5, appliedSwing: -1)])
+    }
+
     @Test func planWarningsReportSetVelocityClamp() throws {
         let scenarios: [(requested: Int, applied: UInt8)] = [
             (requested: 0, applied: 1),

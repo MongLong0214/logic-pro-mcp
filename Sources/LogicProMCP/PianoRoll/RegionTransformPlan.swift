@@ -17,6 +17,8 @@ struct MIDINoteTransformChange: Equatable, Sendable {
 enum RegionTransformPlanWarning: Equatable, Sendable {
     case emptySelection
     case noChangesPredicted
+    case transposeClamped(occurrenceIndices: [Int])
+    case quantizeClamped(appliedStrength: Double, appliedSwing: Double)
     case setVelocityClamped(requested: Int, applied: UInt8)
     case samePitchAndChannelOverlaps(count: Int)
 }
@@ -93,6 +95,20 @@ func planTransform(
         warnings.append(.emptySelection)
     } else if predictedChanges.isEmpty {
         warnings.append(.noChangesPredicted)
+    }
+    if case .transpose(let semitones) = transform {
+        // Compare actual movement, including selected notes already at the limit.
+        // Adding the requested shift to the original pitch could overflow.
+        let clipped = selectedOccurrenceIndices.filter { index in
+            Int(predictedAfter[index].pitch) - Int(beforeSnapshot.notes[index].pitch) != semitones
+        }
+        if !clipped.isEmpty { warnings.append(.transposeClamped(occurrenceIndices: clipped)) }
+    }
+    if case .quantize(_, let strength, let swing) = transform, !selectedOccurrenceIndices.isEmpty {
+        let applied = MIDITransform.boundedQuantization(strength: strength, swing: swing)
+        if applied.strength != strength || applied.swing != swing {
+            warnings.append(.quantizeClamped(appliedStrength: applied.strength, appliedSwing: applied.swing))
+        }
     }
     if case .setVelocity(let requested) = transform,
        !(1...127).contains(requested),
