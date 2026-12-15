@@ -51,6 +51,7 @@ enum TempoMapAX {
         case rowShapeMismatch(row: Int, expectedCells: Int, actualCells: Int)
         case cellGroupMissing(row: Int, cell: Int)
         case cellDescriptionMissing(row: Int, cell: Int)
+        case invalidPosition(row: Int)
         case invalidTempo(row: Int, description: String)
         case itemCountMissing
         case invalidItemCount(String)
@@ -92,6 +93,8 @@ enum TempoMapAX {
                 return "Tempo List row \(row), cell \(cell) does not expose its AXGroup."
             case let .cellDescriptionMissing(row, cell):
                 return "Tempo List row \(row), cell \(cell) has no AXGroup description."
+            case let .invalidPosition(row):
+                return "Tempo List row \(row) lacks a four-field musical position for editing."
             case let .invalidTempo(row, description):
                 return "Tempo List row \(row) has an invalid tempo description '\(description)'."
             case .itemCountMissing:
@@ -192,7 +195,7 @@ enum TempoMapAX {
             switch self {
             case .selectedEventChanged, .movedAway, .unmeasuredStep, .ambiguousPosition,
                  .positionChanged, .unrelatedEventsChanged, .eventIndexOutOfRange,
-                 .readFailed(.reusedEventElement), .readFailed(.tempoListWindowCustodyLost):
+                 .readFailed(.invalidPosition), .readFailed(.reusedEventElement), .readFailed(.tempoListWindowCustodyLost):
                 return true
             default:
                 return false
@@ -524,6 +527,14 @@ enum TempoMapAX {
             let result = try TempoMapAX.inventory(
                 in: element, runtime: runtime.ax, expectedTable: table, permittingRead: documentIsHeld
             )
+            // Raw reads preserve unrecognized displays. A write needs every
+            // row to be comparable, since a malformed peer may hide a duplicate.
+            for (row, event) in result.snapshot.events.enumerated() {
+                let fields = event.position.split(whereSeparator: \.isWhitespace)
+                guard fields.count == 4, fields.allSatisfy({ field in
+                    field.allSatisfy { $0.isASCII && $0.isNumber } && Int64(field) != nil
+                }) else { throw ReadRefusal.invalidPosition(row: row) }
+            }
             guard isHeld() else { throw ReadRefusal.tempoListWindowCustodyLost }
             return result
         }

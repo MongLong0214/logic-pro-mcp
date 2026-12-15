@@ -568,6 +568,56 @@ struct TempoMapAXTests {
         #expect(result.rollback == .failed(failure: result.failure, writes: 0, finalObserved: 119))
     }
 
+    @Test(arguments: ["unknown", "1 1 1", "1 1 1 1 2", "1 1 1 1.0", "1 1 1 +1", "1 1 1 9223372036854775808"])
+    func unrecognizedPositionIsReadableButCannotAuthorizeAnEdit(position: String) throws {
+        let fixture = TempoListFixture(tempo: 118, position: position)
+        let raw = try TempoMapAX.read(
+            in: fixture.window, localeIdentifier: "en-US", runtime: fixture.runtime()
+        )
+        #expect(raw.events.first?.position == position)
+        let outcome = TempoMapAX.setExistingTempo(
+            at: 0, to: 119, in: fixture.window, localeIdentifier: "en-US",
+            clock: fixture.clock(), runtime: fixture.runtime()
+        )
+        #expect(fixture.unitActions.isEmpty)
+        let result = try #require(refusal(from: outcome))
+        #expect(result.failure == .readFailed(.invalidPosition(row: 0)))
+        #expect(result.forward == .none)
+    }
+
+    @Test func malformedPeerCannotEstablishUniquePosition() throws {
+        let fixture = TempoListFixture(
+            tempo: 118, reportedCountText: "2 Events",
+            duplicatePosition: "1 1 1 ?", duplicatePositionTempo: 130
+        )
+        let outcome = TempoMapAX.setExistingTempo(
+            at: 0, to: 119, in: fixture.window, localeIdentifier: "en-US",
+            clock: fixture.clock(), runtime: fixture.runtime()
+        )
+        #expect(fixture.unitActions.isEmpty)
+        let result = try #require(refusal(from: outcome))
+        #expect(result.failure == .readFailed(.invalidPosition(row: 1)))
+        #expect(result.forward == .none)
+    }
+
+    @Test func malformedPeerAfterDispatchLeavesTheAttemptUnresolved() {
+        let fixture = TempoListFixture(
+            tempo: 118, steps: [.toward], duplicatePosition: "1 1 1 ?",
+            duplicatePositionTempo: 130, duplicateInjectionPhase: .firstSettle
+        )
+        let outcome = TempoMapAX.setExistingTempo(
+            at: 0, to: 120, in: fixture.window, localeIdentifier: "ko-KR",
+            clock: fixture.clock(), runtime: fixture.runtime()
+        )
+        #expect(fixture.unitActions == [kAXIncrementAction as String])
+        guard case let .unresolved(failure, receipt) = outcome else {
+            Issue.record("An unreadable peer cannot confirm the accepted step")
+            return
+        }
+        #expect(failure == .readFailed(.invalidPosition(row: 1)))
+        #expect(receipt.acceptedWrites == 1)
+    }
+
     @Test("position padding cannot distinguish two events for a write", arguments: [
         " 1  1\t1 1", "01 1 1 001", "1 01 001 1 "
     ])
@@ -1686,6 +1736,7 @@ private final class TempoListFixture: @unchecked Sendable {
     private var postWriteAXRowsReads = 0
     private let postWriteAXRowsReadFailureAt: Int?
     private let postWriteAXRowsReadFailureDelay: TimeInterval
+    private let position: String
     private let duplicatePosition: String
     private let duplicatePositionTempo: Double?
     private let duplicateInjectionPhase: DuplicateInjectionPhase
@@ -1732,6 +1783,7 @@ private final class TempoListFixture: @unchecked Sendable {
         postWriteAXRowsReadDelay: TimeInterval = 0,
         postWriteAXRowsReadFailureAt: Int? = nil,
         postWriteAXRowsReadFailureDelay: TimeInterval = 0,
+        position: String = "1 1 1 1 ",
         duplicatePosition: String = "1 1 1 1 ",
         duplicatePositionTempo: Double? = nil,
         duplicateInjectionPhase: DuplicateInjectionPhase = .initial,
@@ -1755,6 +1807,7 @@ private final class TempoListFixture: @unchecked Sendable {
         self.postWriteAXRowsReadDelay = postWriteAXRowsReadDelay
         self.postWriteAXRowsReadFailureAt = postWriteAXRowsReadFailureAt
         self.postWriteAXRowsReadFailureDelay = postWriteAXRowsReadFailureDelay
+        self.position = position
         self.duplicatePosition = duplicatePosition
         self.duplicatePositionTempo = duplicatePositionTempo
         self.duplicateInjectionPhase = duplicateInjectionPhase
@@ -2047,7 +2100,7 @@ private final class TempoListFixture: @unchecked Sendable {
         for group in [positionGroup, tempoGroup, smpteGroup] {
             builder.setRole(group, kAXGroupRole as String)
         }
-        builder.setAttribute(positionGroup, kAXDescriptionAttribute as String, "1 1 1 1 ")
+        builder.setAttribute(positionGroup, kAXDescriptionAttribute as String, position)
         builder.setAttribute(tempoGroup, kAXDescriptionAttribute as String, String(format: "%.4f", currentTempo))
         builder.setAttribute(smpteGroup, kAXDescriptionAttribute as String, "01:00:00:00.00")
         builder.setChildren(positionCell, [positionGroup])
