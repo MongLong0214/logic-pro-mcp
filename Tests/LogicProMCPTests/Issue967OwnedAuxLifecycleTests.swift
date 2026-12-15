@@ -501,6 +501,7 @@ struct Issue967OwnedAuxLifecycleTests {
             }
             if hitReads == 2 {
                 switch mouseFault {
+                case "late_frame": setCreatorFrame(point: CGPoint(x: 101, y: 200))
                 case "lost_foreground": foregroundOwned = false
                 case "foreign_window_server": windowServerOwnerIsLogic = false
                 case "changed_document": b.setAttribute(window, kAXDocumentAttribute, "file:///tmp/967-foreign.logicx")
@@ -1673,7 +1674,7 @@ struct Issue967OwnedAuxLifecycleTests {
     }
 
     @Test(arguments: ["missing_position", "malformed_position", "missing_size", "nonfinite_position", "nonfinite_size", "zero_size", "overflow_center",
-                      "foreign_hit", "missing_hit", "unread_hit", "missing_hit_seam", "prepare_failed", "changed_frame", "late_foreign_hit",
+                      "foreign_hit", "missing_hit", "unread_hit", "missing_hit_seam", "prepare_failed", "changed_frame", "late_frame", "late_foreign_hit",
                       "lost_foreground", "foreign_window_server", "changed_document", "changed_window", "changed_focus", "changed_menu", "peer_drift", "cancelled"])
     func unprovedCreatorClickTargetOrCustodyRefusesBeforeInput(change: String) async throws {
         let f = Fixture(); f.useNativeAncestorPopupParent(); f.creatorRequiresMouse = true; f.mouseFault = change
@@ -2081,7 +2082,7 @@ struct Issue967OwnedAuxLifecycleTests {
         }
     }
 
-    @Test(arguments: ["exact", "occupied", "late_occupation", "stale", "missing"])
+    @Test(arguments: ["exact", "occupied", "late_occupation", "occupied_at_hit", "stale", "missing"])
     func approvedAllocationRechecksTheRequestedBusBeforeClick(fault: String) async throws {
         let preview = namespace([])
         guard case .allocate(let allocation) = Namespace.decision(for: 3, expected: preview.binding, snapshot: preview)
@@ -2093,6 +2094,7 @@ struct Issue967OwnedAuxLifecycleTests {
             let document = try #require(try AXLogicProElements.projectPickerDocumentRead(f.window, runtime: f.runtime).get())
             let request = OwnedAuxLifecycle.Destination(intent: .create(allocation)) {
                 if fault == "missing" { return nil }
+                if fault == "occupied_at_hit", f.hitReads >= 2 { return (document, occupied) }
                 if fault == "occupied" || (fault == "late_occupation" && f.optionOpen) { return (document, occupied) }
                 return (document, fault == "stale" ? stale : preview)
             }
@@ -2115,7 +2117,7 @@ struct Issue967OwnedAuxLifecycleTests {
                 else { Issue.record("A refusal cannot publish an allocation"); return }
                 #expect(result.status == .rejectedBeforeWrite)
                 #expect(result.inverse == nil)
-                #expect(f.optionPresses == (fault == "late_occupation" ? 1 : 0))
+                #expect(f.optionPresses == (["late_occupation", "occupied_at_hit"].contains(fault) ? 1 : 0))
                 #expect(f.mouseEvents.isEmpty && f.createPresses == 0)
             }
             #expect(f.deletePresses == 0)

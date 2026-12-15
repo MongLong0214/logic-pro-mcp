@@ -1466,8 +1466,11 @@ enum OwnedAuxLifecycle {
                       let finalCreator = leaf(options, creator: true), CFEqual(finalCreator, currentCreator),
                       creatorFrame(currentCreator) == frame,
                       case .success(.some(let finalHit)) = hitTest(app, CGPoint(x: frame.midX, y: frame.midY)),
-                      CFEqual(finalHit, currentCreator),
+                      // Hit testing can return the same item even as the menu moves
+                      // or another source claims the requested bus.
+                      CFEqual(finalHit, currentCreator), allocationCurrent(),
                       let decidingCreator = leaf(options, creator: true), CFEqual(decidingCreator, currentCreator),
+                      creatorFrame(decidingCreator) == frame,
                       let finalMenu = ownedMenuExclusion(), same(finalMenu, decidingMenu), finalMenu.count == 1,
                       case .success(let currentFocus?) = AXHelpers.getAttributeResult(app, kAXFocusedUIElementAttribute,
                         runtime: runtime.ax) as Result<AXUIElement?, AXHelpers.AXStatusError>, CFEqual(currentFocus, focus),
