@@ -81,7 +81,12 @@ enum MIDIKeyCommandSetup {
         }
     }
 
-    static func run(consent: Bool, mode: Mode, runtime: Runtime) async -> Outcome {
+    static func run(
+        consent: Bool,
+        mode: Mode,
+        runtime: Runtime,
+        mapping: [String: UInt8] = MIDIKeyCommandsChannel.mappingTable
+    ) async -> Outcome {
         guard consent else { return .consentRequired }
         guard runtime.permitsMutation() else {
             return .failed(
@@ -97,7 +102,7 @@ enum MIDIKeyCommandSetup {
         var writeAttempted = false
         var learnedBindingPersisted = false
         let targets = mode == .check ? MIDIKeyCommandBindingCatalog.checkEntries : [entry]
-        guard MIDIKeyCommandBindingCatalog.disagreements(with: MIDIKeyCommandsChannel.mappingTable).isEmpty else {
+        guard MIDIKeyCommandBindingCatalog.disagreements(with: mapping).isEmpty else {
             return .failed(stage: "catalog_mapping", cleanupConfirmed: true, writeAttempted: false)
         }
         let checkResult = await runtime.inspect(targets)

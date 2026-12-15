@@ -563,6 +563,9 @@ extension ProjectSessionAudit {
             }
             if originalOrder.count != sort.expectedOrder.count || Set(originalOrder) != Set(sort.expectedOrder) {
                 blocked.insert("sort_expected_order_not_capture_permutation")
+            } else if originalOrder != sort.expectedOrder && sort.criterion == sort.inverseCriterion {
+                // Repeating the forward sort cannot restore a different original order.
+                blocked.insert("sort_inverse_repeats_forward")
             }
             if case .issued(let reference)? = capture.projectIssuance {
                 if policy.projectRef != reference { blocked.insert("approved_project_reference_required") }
@@ -804,9 +807,18 @@ extension ProjectSessionAudit {
         }
         var afterEdges = graph.edges.compactMap { $0 == before ? desired : $0 }
         if before == nil, let desired { afterEdges.append(desired) }
+        // A proposed edge replaces the old slot observation. In particular, an
+        // intentional removal must not look like a receiver with a missing Bus edge.
+        let afterNodes = graph.nodes.map { node in
+            guard node.id == source.id else { return node }
+            return RoutingNode(id: node.id, kind: node.kind, displayName: node.displayName,
+                busNumber: node.busNumber, targetRef: node.targetRef,
+                outputClassification: desired == nil ? .noOutput : .bus,
+                observedInputSlot: node.observedInputSlot, observedTypeLabel: node.observedTypeLabel)
+        }
         let after = RoutingGraph(
             projectReference: graph.projectReference, projectEpoch: graph.projectEpoch,
-            complete: graph.complete, partialReason: graph.partialReason, nodes: graph.nodes,
+            complete: graph.complete, partialReason: graph.partialReason, nodes: afterNodes,
             edges: afterEdges,
             provenance: graph.provenance.contains(.other) ? graph.provenance : graph.provenance + [.other],
             snapshotId: graph.snapshotId, coverage: graph.coverage

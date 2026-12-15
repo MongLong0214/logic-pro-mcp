@@ -99,7 +99,7 @@ enum VerifiedPluginCatalog {
         "logic.stock.effect.tape_delay": [
             "note": "note", "feedback": "feedback", "low_cut": "low_cut", "high_cut": "high_cut",
             "flutter_rate": "flutter_rate", "flutter_intensity": "flutter_intensity",
-            "dry": "dry", "wet": "wet",
+            "dry": "dry", "wet": "wet", "delay_time": "delay_time", "tempo_sync": "tempo_sync",
         ],
         "logic.stock.effect.overdrive": ["drive": "drive", "tone": "tone", "output": "output"],
         "logic.stock.effect.sample_delay": [
