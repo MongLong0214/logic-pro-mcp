@@ -8,6 +8,7 @@ A visible mode and matching hierarchy alone cannot certify analysis or notes.
 import collections
 import ctypes
 import json
+import os
 import pathlib
 import re
 import sys
@@ -103,6 +104,16 @@ def observe(ax, project, region_name):
         visit(root, ())
         return entries
 
+    def package_identity():
+        try:
+            require(project.suffix == ".logicx" and project.is_dir() and not project.is_symlink(),
+                    "Project package changed")
+            return project.lstat()
+        except OSError as error:
+            raise RuntimeError("Project package changed") from error
+
+    package = package_identity()
+
     def check_windows():
         result = ax.elements(ax.app, "AXWindows")
         require(result["status"] == 0 and result["elements"] is not None, "Unreadable windows")
@@ -111,6 +122,7 @@ def observe(ax, project, region_name):
                                           for w in windows), "Expected two windows on the same saved copy")
         editor = only((w for w in windows if value(w, "AXMain")), "main editor")
         arrange = only((w for w in windows if not ax.same(editor, w)), "Arrange window")
+        require(os.path.samestat(package, package_identity()), "Project package changed")
         return arrange, editor
 
     def capture():

@@ -1,4 +1,5 @@
 import pathlib
+import tempfile
 import unittest
 from collections import Counter
 from unittest.mock import Mock, patch
@@ -29,10 +30,10 @@ class ObservationTests(unittest.TestCase):
 
 class Fixture:
     app = "application"
-    project = pathlib.Path("/Fixtures/Mono.logicx")
     name = "오디오 1"
 
-    def __init__(self):
+    def __init__(self, project):
+        self.project = project
         self.nodes = dict(arrange=["rail", "contents"], rail=["h1", "h2", "h3", "h4"],
                           contents=["lane"], lane=["source"], edit_window=["mode", "show", "detail"],
                           detail=["clip"], clip=["left", "right"])
@@ -92,12 +93,30 @@ class Fixture:
 
 class EditorTests(unittest.TestCase):
     def setUp(self):
-        self.ax = Fixture()
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.ax = Fixture(pathlib.Path(directory.name).resolve() / "Mono.logicx")
+        self.ax.project.mkdir()
 
     def capture(self):
         names = {1: ["AXRole"], 2: ["AXRole", "AXHelp"]}
         with patch.object(probe.cb, "to_python", side_effect=names.__getitem__):
             return probe.observe(self.ax, self.ax.project, self.ax.name)
+
+    def test_same_path_replacement_during_second_capture_is_rejected(self):
+        original = self.ax.elements
+
+        def replace(item, key):
+            answer = original(item, key)
+            if item == "edit_window" and self.ax.pass_number == 2:
+                project = self.ax.project
+                project.rename(project.with_name("Original.logicx"))
+                project.mkdir()
+            return answer
+
+        self.ax.elements = replace
+        with self.assertRaisesRegex(RuntimeError, "Project package changed"):
+            self.capture()
 
     def test_same_named_mixer_strip_does_not_hide_the_region(self):
         self.ax.nodes["arrange"].append("strip")
@@ -193,7 +212,7 @@ class EditorTests(unittest.TestCase):
     def test_unstable_lane_must_not_hide_a_selected_twin(self):
         for lane in ("lane", "detail"):
             with self.subTest(lane=lane):
-                self.ax = Fixture()
+                self.ax = Fixture(self.ax.project)
                 self.ax.nodes[lane].append("twin")
                 original = self.ax.value
 
