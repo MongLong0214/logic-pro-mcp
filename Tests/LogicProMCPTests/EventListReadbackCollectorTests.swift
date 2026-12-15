@@ -476,8 +476,9 @@ import Testing
         #expect(counter.selectedIndices == [1, 0])
     }
 
-    @Test func publicPartialObserverHarvestsVirtualizedWindowsAcrossTwoIndependentPasses() throws {
-        let fixture = Self.fixture(rowCount: 96, hollowRows: Set(32..<96))
+    @Test(arguments: [96, 1_000])
+    func publicPartialObserverHarvestsVirtualizedWindowsAcrossTwoIndependentPasses(total: Int) throws {
+        let fixture = Self.fixture(rowCount: total, hollowRows: Set(32..<total))
         let counter = SelectionCounter()
         let builder = fixture.builder
         let table = fixture.table
@@ -485,9 +486,11 @@ import Testing
         let fields = fixture.rowFields
         let eventTab = fixture.eventTab
 
+        // Adjacent occurrences straddle page boundaries, including rows 31 and 32.
+        let positions = rows.indices.map { "1 1 1 \(($0 + 1) / 2 + 1)" }
         for rowIndex in 0..<32 {
-            builder.setAttribute(fields[rowIndex].position, kAXDescriptionAttribute as String, "1 1 1 \(rowIndex + 1)")
-            builder.setAttribute(fields[rowIndex].number, kAXValueAttribute as String, 60 + (rowIndex % 12))
+            builder.setAttribute(fields[rowIndex].position, kAXDescriptionAttribute as String, positions[rowIndex])
+            builder.setAttribute(fields[rowIndex].number, kAXValueAttribute as String, 60 + ((rowIndex + 1) / 2 % 12))
             builder.setAttribute(fields[rowIndex].value, kAXValueDescriptionAttribute as String, "100")
         }
 
@@ -508,8 +511,8 @@ import Testing
                         let visible = start..<min(start + 32, rows.count)
                         for rowIndex in rows.indices {
                             if visible.contains(rowIndex) {
-                                builder.setAttribute(fields[rowIndex].position, kAXDescriptionAttribute as String, "1 1 1 \(rowIndex + 1)")
-                                builder.setAttribute(fields[rowIndex].number, kAXValueAttribute as String, 60 + (rowIndex % 12))
+                                builder.setAttribute(fields[rowIndex].position, kAXDescriptionAttribute as String, positions[rowIndex])
+                                builder.setAttribute(fields[rowIndex].number, kAXValueAttribute as String, 60 + ((rowIndex + 1) / 2 % 12))
                                 builder.setAttribute(fields[rowIndex].value, kAXValueDescriptionAttribute as String, "100")
                             } else {
                                 builder.removeAttribute(fields[rowIndex].position, kAXDescriptionAttribute as String)
@@ -535,16 +538,20 @@ import Testing
         let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
         let observation = try attempt.result.get()
 
-        #expect(observation.rows.count == 96)
-        #expect(observation.verificationRows.count == 96)
+        #expect(observation.rows.count == total)
+        #expect(observation.verificationRows.count == total)
         #expect(observation.rows == observation.verificationRows)
         #expect(attempt.rowSelectionWriteAttempted)
         #expect(attempt.rowSelectionRestored)
-        // Pass A materializes 32 then 64. Pass B starts from the last visible window,
-        // independently wraps to 0 then 32, and restoration finally selects the original row 0.
-        // A collector that aliases pass B to pass A produces only [32, 64, 0].
-        #expect(counter.writes == 5)
-        #expect(counter.selectedIndices == [32, 64, 0, 32, 0])
+        let position = AXColumnID(id: "Position")
+        #expect(observation.rows.compactMap { $0[position]?.valueDescription } == positions)
+        #expect(observation.rows[31] == observation.rows[32])
+        // The second pass starts on the last page and wraps to the beginning.
+        // The final selection restores the original row, even for a short last page.
+        let pages = Array(stride(from: 0, to: total, by: 32))
+        let expected = Array(pages.dropFirst()) + Array(pages.dropLast()) + [0]
+        #expect(counter.writes == expected.count)
+        #expect(counter.selectedIndices == expected)
     }
 
     private static func arrangeFixture(hollow: Bool = false) throws -> Fixture {
@@ -1983,6 +1990,28 @@ import Testing
         }
         #expect(selectionCounter.writes == 0)
         #expect(actionCounter.actions.isEmpty)
+    }
+
+    @Test(arguments: ["1000 Events", "1000개의 이벤트", "2 Events", "0개의 이벤트"])
+    func stableButContradictoryEventCountRefusesBeforeSelection(display: String) {
+        let f = Self.fixture(rowCount: 3, hollowRows: [2])
+        let b = f.builder
+        b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+        let counter = SelectionCounter()
+        let runtime = b.makeLogicRuntime(appElement: f.app, attributeValueHandler: { element, key in
+            guard key == kAXValueAttribute as String,
+                  b.attributeValue(element, kAXHelpAttribute as String) as? String == "Number of Items"
+            else { return nil }
+            return .some(display as NSString)
+        }, setAttributeHandler: { _, _, _ in
+            counter.writes += 1
+            return false
+        }, performActionHandler: { _, _ in true })
+        let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+        #expect(throws: EventListReadbackCollectorError.contextChanged) { try attempt.result.get() }
+        #expect(!attempt.rowSelectionWriteAttempted)
+        #expect(throws: EventListReadbackCollectorError.contextChanged) { try Self.collect(f, runtime: runtime) }
+        #expect(counter.writes == 0)
     }
 
     @Test(arguments: ["Region Path", "Number of Items"])

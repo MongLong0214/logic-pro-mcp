@@ -235,6 +235,9 @@ enum EventListReadbackCollector {
             return refusal(error)
         }
 
+        guard !countContradictsRows(baseline.count, total: baseline.rows.count) else {
+            return refusal(EventListReadbackCollectorError.contextChanged)
+        }
         if let target, !target.matches(window: mainWindow, path: baseline.path, runtime: runtime) {
             return refusal(EventListReadbackCollectorError.contextChanged)
         }
@@ -307,6 +310,17 @@ enum EventListReadbackCollector {
             rowSelectionWriteAttempted: telemetry.writeAttempted,
             rowSelectionRestored: preserved
         )
+    }
+
+    // A stable AXRows prefix can still omit events. A single leading number
+    // can contradict the population even when the localized unit is attached.
+    // Grouped or multi-number displays remain uninterpreted. Agreement never
+    // proves what the count includes or that traversal reached the end.
+    private static func countContradictsRows(_ text: String, total: Int) -> Bool {
+        let digits = text.prefix { $0.isASCII && $0.isNumber }
+        guard let count = Int(digits),
+              !text[digits.endIndex...].contains(where: \.isNumber) else { return false }
+        return count != total
     }
 
     private struct HarvestContext {
@@ -654,6 +668,9 @@ enum EventListReadbackCollector {
                 in: paneAndTable.pane,
                 runtime: runtime.ax
             )
+            guard !countContradictsRows(itemCount, total: population.count) else {
+                throw EventListReadbackCollectorError.contextChanged
+            }
             // `ObservedRegionIdentityProof` intentionally exposes no release
             // constructible observed value. Still require the independent AX value
             // to be present, rather than silently treating a missing Region Path as
