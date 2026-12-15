@@ -9,16 +9,16 @@
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 168, "superseded": 11, "unknown_version": 0, "unverified": 0, "derived": 106, "unmeasured": 1, "retired": 1, "not_measured_on_current": 118},
-  "ko-KR": {"current": 180, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 98, "unmeasured": 1, "retired": 1, "not_measured_on_current": 106},
-  "ja-JP": {"current": 160, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 123, "unmeasured": 2, "retired": 1, "not_measured_on_current": 126},
-  "de-DE": {"current": 158, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 123, "unmeasured": 2, "retired": 1, "not_measured_on_current": 128},
-  "es-ES": {"current": 161, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 121, "unmeasured": 2, "retired": 1, "not_measured_on_current": 125},
-  "fr-FR": {"current": 156, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 127, "unmeasured": 2, "retired": 1, "not_measured_on_current": 130},
-  "it-IT": {"current": 152, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 124, "unmeasured": 9, "retired": 1, "not_measured_on_current": 134},
-  "pt-BR": {"current": 133, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 145, "unmeasured": 8, "retired": 1, "not_measured_on_current": 153},
-  "zh-CN": {"current": 167, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 115, "unmeasured": 2, "retired": 1, "not_measured_on_current": 119},
-  "zh-TW": {"current": 155, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 119, "unmeasured": 11, "retired": 1, "not_measured_on_current": 131}
+  "en-US": {"current": 168, "superseded": 11, "unknown_version": 0, "unverified": 0, "derived": 125, "unmeasured": 1, "retired": 1, "not_measured_on_current": 137},
+  "ko-KR": {"current": 180, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 117, "unmeasured": 1, "retired": 1, "not_measured_on_current": 125},
+  "ja-JP": {"current": 160, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 142, "unmeasured": 2, "retired": 1, "not_measured_on_current": 145},
+  "de-DE": {"current": 158, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 142, "unmeasured": 2, "retired": 1, "not_measured_on_current": 147},
+  "es-ES": {"current": 161, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 140, "unmeasured": 2, "retired": 1, "not_measured_on_current": 144},
+  "fr-FR": {"current": 156, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 146, "unmeasured": 2, "retired": 1, "not_measured_on_current": 149},
+  "it-IT": {"current": 152, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 143, "unmeasured": 9, "retired": 1, "not_measured_on_current": 153},
+  "pt-BR": {"current": 133, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 164, "unmeasured": 8, "retired": 1, "not_measured_on_current": 172},
+  "zh-CN": {"current": 167, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 134, "unmeasured": 2, "retired": 1, "not_measured_on_current": 138},
+  "zh-TW": {"current": 155, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 138, "unmeasured": 11, "retired": 1, "not_measured_on_current": 150}
  },
  "labels": {
   "allMIDITracksAsMIDIFileMenuItem": {
@@ -548,6 +548,158 @@
    "coverage_record_sha256": {"en-US": "9e896616ec0d5e8855adf614958fcbd65cdd20a0759341da1b8150f8992f370e", "pt-BR": "d8e0c6e45cb2b38262479da0452e35a3b3d97946d6f6609d80eb0d38ae3bb941"},
    "coverage_derived": {"zh-TW": "niblabels:zh_TW:ships_up_to_case:取消"},
    "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current"}
+  },
+  "chordEditorBassNone": {
+   "canonical": "None",
+   "variants": ["없음", "なし", "Keine", "Ninguno", "Non", "Nessuno", "Nenhum", "无", "無"],
+   "rationale": "First item of the chord editor's bass-note menu, no bass note; witnesses that the open menu is the bass menu (#1588). ko read 2026-12-15 on Logic 13.0 (7801). Values are Apple's row in all ten locales.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:None", "ko-KR": "quickhelp:ko:ships_up_to_case:None", "ja-JP": "quickhelp:ja:ships_up_to_case:None", "de-DE": "quickhelp:de:ships_up_to_case:None", "es-ES": "quickhelp:es:ships_up_to_case:None", "fr-FR": "quickhelp:fr:ships_up_to_case:None", "it-IT": "strings:it:ships_up_to_case:Non", "pt-BR": "strings:pt:ships_up_to_case:Nenhum", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:None", "zh-TW": "strings:zh_TW:ships_up_to_case:無"}
+  },
+  "chordEditorBassNote": {
+   "canonical": "Bass Note",
+   "variants": ["베이스 음", "ベースノート", "Bassnote", "Nota grave", "Note de basse", "Nota basso", "Baixo", "低音音符", "貝斯音符"],
+   "rationale": "Head of the chord editor's bass-note button description, `<label>, <note>` (#1588). ko read 2026-12-15 on Logic 13.0 (7801). Values are Apple's row in all ten locales.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Bass Note", "ko-KR": "strings:ko:ships_up_to_case:베이스 음", "ja-JP": "strings:ja:ships_up_to_case:ベースノート", "de-DE": "strings:de:ships_up_to_case:Bassnote", "es-ES": "strings:es:ships_up_to_case:Nota grave", "fr-FR": "strings:fr:ships_up_to_case:Note de basse", "it-IT": "strings:it:ships_up_to_case:Nota grave", "pt-BR": "strings:pt:ships_up_to_case:Nota grave", "zh-CN": "strings:zh_CN:ships_up_to_case:低音音符", "zh-TW": "strings:zh_TW:ships_up_to_case:低音音符"}
+  },
+  "chordEditorChordTypes": {
+   "canonical": "Chord Types",
+   "variants": ["코드 유형", "コードタイプ", "Akkordtypen", "Tipos de acorde", "Types d’accord", "Tipi di accordi", "和弦类型", "和弦類型"],
+   "rationale": "AXDescription of the chord editor's chord-type toggle grid (#1588). ko read 2026-12-15 on Logic 13.0 (7801). Values are Apple's row in all ten locales.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Chord Types", "ko-KR": "strings:ko:ships_up_to_case:코드 유형", "ja-JP": "strings:ja:ships_up_to_case:コードタイプ", "de-DE": "strings:de:ships_up_to_case:Akkordtypen", "es-ES": "strings:es:ships_up_to_case:Tipos de acorde", "fr-FR": "strings:fr:ships_up_to_case:Types d’accord", "it-IT": "strings:it:ships_up_to_case:Tipi di accordi", "pt-BR": "strings:pt:ships_up_to_case:Tipos de acorde", "zh-CN": "strings:zh_CN:ships_up_to_case:和弦类型", "zh-TW": "strings:zh_TW:ships_up_to_case:和弦類型"}
+  },
+  "chordEditorExtensions": {
+   "canonical": "Extensions",
+   "variants": ["확장", "テンション", "Erweiterungen", "Extensiones", "Estensioni", "Extensões", "延伸", "延伸功能"],
+   "rationale": "AXDescription of the chord editor's extension toggle grid (#1588). ko read 2026-12-15 on Logic 13.0 (7801). Values are Apple's row in all ten locales.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Extensions", "ko-KR": "strings:ko:ships_up_to_case:확장", "ja-JP": "strings:ja:ships_up_to_case:テンション", "de-DE": "strings:de:ships_up_to_case:Erweiterungen", "es-ES": "strings:es:ships_up_to_case:Extensiones", "fr-FR": "strings:fr:ships_up_to_case:Extensions", "it-IT": "strings:it:ships_up_to_case:Estensioni", "pt-BR": "strings:pt:ships_up_to_case:Extensões", "zh-CN": "strings:zh_CN:ships_up_to_case:延伸", "zh-TW": "strings:zh_TW:ships_up_to_case:延伸功能"}
+  },
+  "chordEditorRootNote": {
+   "canonical": "Root Note",
+   "variants": ["근음", "ルートノート", "Grundton", "Tónica", "Note fondamentale", "Nota fondamentale", "Fundamental", "根音符", "根音"],
+   "rationale": "Head of the chord editor's root-note button description, `<label>, <note>` (#1588). ko read 2026-12-15 on Logic 13.0 (7801). Values are Apple's row in all ten locales.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Root Note", "ko-KR": "strings:ko:ships_up_to_case:근음", "ja-JP": "strings:ja:ships_up_to_case:ルートノート", "de-DE": "strings:de:ships_up_to_case:Grundton", "es-ES": "quickhelp:es:ships_up_to_case:Tónica", "fr-FR": "strings:fr:ships_up_to_case:Note fondamentale", "it-IT": "strings:it:ships_up_to_case:Nota fondamentale", "pt-BR": "strings:pt:ships_up_to_case:Fundamental", "zh-CN": "strings:zh_CN:ships_up_to_case:根音符", "zh-TW": "strings:zh_TW:ships_up_to_case:根音"}
+  },
+  "chordExtensionMajor7": {
+   "canonical": "major 7",
+   "variants": ["메이저 7", "メジャー7", "Dur 7", "mayor 7", "majeure 7", "settima maggiore", "7ª maior", "大调 7", "大調 7"],
+   "rationale": "Chord editor extension toggle, the only extension whose label is a word rather than a symbol (#1588). ko read 2026-12-15 on Logic 13.0 (7801). Values are Apple's row in all ten locales.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:major 7", "ko-KR": "strings:ko:ships_up_to_case:메이저 7", "ja-JP": "strings:ja:ships_up_to_case:メジャー7", "de-DE": "strings:de:ships_up_to_case:Dur 7", "es-ES": "strings:es:ships_up_to_case:mayor 7", "fr-FR": "strings:fr:ships_up_to_case:majeure 7", "it-IT": "strings:it:ships_up_to_case:settima maggiore", "pt-BR": "strings:pt:ships_up_to_case:7ª maior", "zh-CN": "strings:zh_CN:ships_up_to_case:大调 7", "zh-TW": "strings:zh_TW:ships_up_to_case:大調 7"}
+  },
+  "chordQualityAugmented": {
+   "canonical": "Augmented",
+   "variants": ["증", "オーギュメント", "Übermäßig", "Aumentado", "Augmenté", "Aumentato", "增", "擴增"],
+   "rationale": "Chord editor chord-type toggle; Logic appends a trailing space to the description (#1588). ko read 2026-12-15 on Logic 13.0 (7801). Values are Apple's row in all ten locales.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Augmented", "ko-KR": "strings:ko:ships_up_to_case:증", "ja-JP": "strings:ja:ships_up_to_case:オーギュメント", "de-DE": "strings:de:ships_up_to_case:Übermäßig", "es-ES": "strings:es:ships_up_to_case:Aumentado", "fr-FR": "strings:fr:ships_up_to_case:Augmenté", "it-IT": "strings:it:ships_up_to_case:Aumentato", "pt-BR": "strings:pt:ships_up_to_case:Aumentado", "zh-CN": "strings:zh_CN:ships_up_to_case:增", "zh-TW": "strings:zh_TW:ships_up_to_case:擴增"}
+  },
+  "chordQualityDiminished": {
+   "canonical": "Diminished",
+   "variants": ["감", "ディミニッシュ", "Vermindert", "Disminuido", "Diminué", "Diminuita", "Diminuto", "减", "減少"],
+   "rationale": "Chord editor chord-type toggle; Logic appends a trailing space to the description (#1588). ko read 2026-12-15 on Logic 13.0 (7801). Values are Apple's row in all ten locales.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Diminished", "ko-KR": "strings:ko:ships_up_to_case:감", "ja-JP": "strings:ja:ships_up_to_case:ディミニッシュ", "de-DE": "strings:de:ships_up_to_case:Vermindert", "es-ES": "strings:es:ships_up_to_case:Disminuido", "fr-FR": "strings:fr:ships_up_to_case:Diminué", "it-IT": "strings:it:ships_up_to_case:Diminuita", "pt-BR": "strings:pt:ships_up_to_case:Diminuto", "zh-CN": "strings:zh_CN:ships_up_to_case:减", "zh-TW": "strings:zh_TW:ships_up_to_case:減少"}
+  },
+  "chordQualityMajor": {
+   "canonical": "Major",
+   "variants": ["메이저", "メジャー", "Dur", "Mayor", "Majeure", "Maggiore", "Maior", "大调", "大調"],
+   "rationale": "Chord editor chord-type toggle; Logic appends a trailing space to the description (#1588). ko read 2026-12-15 on Logic 13.0 (7801). Values are Apple's row in all ten locales.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:Major", "ko-KR": "niblabels:ko:ships_up_to_case:메이저", "ja-JP": "niblabels:ja:ships_up_to_case:メジャー", "de-DE": "niblabels:de:ships_up_to_case:Dur", "es-ES": "niblabels:es:ships_up_to_case:Mayor", "fr-FR": "niblabels:fr:ships_up_to_case:Majeure", "it-IT": "niblabels:it:ships_up_to_case:Maggiore", "pt-BR": "niblabels:pt:ships_up_to_case:Maior", "zh-CN": "niblabels:zh_CN:ships_up_to_case:大调", "zh-TW": "niblabels:zh_TW:ships_up_to_case:大調"}
+  },
+  "chordQualityMinor": {
+   "canonical": "Minor",
+   "variants": ["마이너", "マイナー", "Moll", "Menor", "Mineure", "Minore", "小调", "小調"],
+   "rationale": "Chord editor chord-type toggle; Logic appends a trailing space to the description (#1588). ko read 2026-12-15 on Logic 13.0 (7801). Values are Apple's row in all ten locales.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:Minor", "ko-KR": "niblabels:ko:ships_up_to_case:마이너", "ja-JP": "niblabels:ja:ships_up_to_case:マイナー", "de-DE": "niblabels:de:ships_up_to_case:Moll", "es-ES": "niblabels:es:ships_up_to_case:Menor", "fr-FR": "niblabels:fr:ships_up_to_case:Mineure", "it-IT": "niblabels:it:ships_up_to_case:Minore", "pt-BR": "niblabels:pt:ships_up_to_case:Menor", "zh-CN": "niblabels:zh_CN:ships_up_to_case:小调", "zh-TW": "niblabels:zh_TW:ships_up_to_case:小調"}
+  },
+  "chordQualitySus2": {
+   "canonical": "Sus 2",
+   "variants": ["서스테인 2", "Vorhalt 2", "Sos 2", "sus2", "延音 2"],
+   "rationale": "Chord editor chord-type toggle; Logic appends a trailing space to the description (#1588). ko read 2026-12-15 on Logic 13.0 (7801). Values are Apple's row in all ten locales.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Sus 2", "ko-KR": "strings:ko:ships_up_to_case:서스테인 2", "ja-JP": "strings:ja:ships_up_to_case:Sus 2", "de-DE": "strings:de:ships_up_to_case:Sus 2", "es-ES": "strings:es:ships_up_to_case:Sos 2", "fr-FR": "strings:fr:ships_up_to_case:Sus 2", "it-IT": "strings:it:ships_up_to_case:Sus 2", "pt-BR": "strings:pt:ships_up_to_case:sus2", "zh-CN": "strings:zh_CN:ships_up_to_case:Sus 2", "zh-TW": "strings:zh_TW:ships_up_to_case:sus2"}
+  },
+  "chordQualitySus4": {
+   "canonical": "Sus 4",
+   "variants": ["서스테인 4", "Vorhalt 4", "Sos 4", "sus4", "延音 4"],
+   "rationale": "Chord editor chord-type toggle; Logic appends a trailing space to the description (#1588). ko read 2026-12-15 on Logic 13.0 (7801). Values are Apple's row in all ten locales.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Sus 4", "ko-KR": "strings:ko:ships_up_to_case:서스테인 4", "ja-JP": "strings:ja:ships_up_to_case:Sus 4", "de-DE": "strings:de:ships_up_to_case:Sus 4", "es-ES": "strings:es:ships_up_to_case:Sos 4", "fr-FR": "strings:fr:ships_up_to_case:Sus 4", "it-IT": "strings:it:ships_up_to_case:Sus 4", "pt-BR": "strings:pt:ships_up_to_case:sus4", "zh-CN": "strings:zh_CN:ships_up_to_case:Sus 4", "zh-TW": "strings:zh_TW:ships_up_to_case:sus4"}
+  },
+  "chordTrackChordContainer": {
+   "canonical": "chord container",
+   "variants": ["코드 컨테이너", "コードコンテナ", "Akkordcontainer", "contenedor de acordes", "conteneur d’accords", "contenitore accordi", "contêiner de acordes", "和弦容器"],
+   "rationale": "AXDescription of the AXLayoutArea inside a chord group that holds its chord items (#1588). ko read 2026-12-15 on Logic 13.0 (7801). Values are Apple's row in all ten locales.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:chord container", "ko-KR": "strings:ko:ships_up_to_case:코드 컨테이너", "ja-JP": "strings:ja:ships_up_to_case:コードコンテナ", "de-DE": "strings:de:ships_up_to_case:Akkordcontainer", "es-ES": "strings:es:ships_up_to_case:contenedor de acordes", "fr-FR": "strings:fr:ships_up_to_case:conteneur d’accords", "it-IT": "strings:it:ships_up_to_case:contenitore accordi", "pt-BR": "strings:pt:ships_up_to_case:contêiner de acordes", "zh-CN": "strings:zh_CN:ships_up_to_case:和弦容器", "zh-TW": "strings:zh_TW:ships_up_to_case:和弦容器"}
+  },
+  "chordTrackChordGroupFormat": {
+   "canonical": "chord group %@",
+   "variants": ["코드 그룹 %@", "コードグループ %@", "Akkordgruppe %@", "grupo de acordes %@", "groupe d’accords %@", "gruppo di accordi %@", "和弦组“%@”", "和弦群組 %@"],
+   "rationale": "Template of a chord group's AXDescription; `%@` is the chord name Logic reads back, e.g. `코드 그룹 d major/f sharp` (#1588). ko read 2026-12-15 on Logic 13.0 (7801). Values are Apple's row in all ten locales.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:chord group %@", "ko-KR": "strings:ko:ships_up_to_case:코드 그룹 %@", "ja-JP": "strings:ja:ships_up_to_case:コードグループ %@", "de-DE": "strings:de:ships_up_to_case:Akkordgruppe %@", "es-ES": "strings:es:ships_up_to_case:grupo de acordes %@", "fr-FR": "strings:fr:ships_up_to_case:groupe d’accords %@", "it-IT": "strings:it:ships_up_to_case:gruppo di accordi %@", "pt-BR": "strings:pt:ships_up_to_case:grupo de acordes %@", "zh-CN": "strings:zh_CN:ships_up_to_case:和弦组“%@”", "zh-TW": "strings:zh_TW:ships_up_to_case:和弦群組 %@"}
+  },
+  "chordTrackCreateChordButton": {
+   "canonical": "Create Chord",
+   "variants": ["코드 생성", "コードを作成", "Akkord erstellen", "Crear acorde", "Créer un accord", "Crea accordo", "Criar Acorde", "创建和弦", "製作和弦"],
+   "rationale": "Chord Track header button that inserts a chord group at the playhead (#1588). ko read 2026-12-15 on Logic 13.0 (7801). Values are Apple's row in all ten locales.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "quickhelp:en:ships_up_to_case:Create Chord", "ko-KR": "quickhelp:ko:ships_up_to_case:코드 생성", "ja-JP": "quickhelp:ja:ships_up_to_case:コードを作成", "de-DE": "quickhelp:de:ships_up_to_case:Akkord erstellen", "es-ES": "quickhelp:es:ships_up_to_case:Crear acorde", "fr-FR": "strings:fr:ships_up_to_case:Créer un accord", "it-IT": "strings:it:ships_up_to_case:Crea accordo", "pt-BR": "strings:pt:ships_up_to_case:Criar Acorde", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:创建和弦", "zh-TW": "strings:zh_TW:ships_up_to_case:製作和弦"}
+  },
+  "chordTrackGlobalTracksMenuItem": {
+   "canonical": "Global Tracks",
+   "variants": ["글로벌 트랙", "グローバルトラック", "Globale Spuren", "Pistas globales", "Pistes globales", "Tracce globali", "Pistas Globais", "全局轨道", "通用音軌"],
+   "rationale": "Track > Global Tracks submenu title that holds the Chord Track toggle (#1588). ko read 2026-12-15 on Logic 13.0 (7801). Values are Apple's row in all ten locales.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Global Tracks", "ko-KR": "strings:ko:ships_up_to_case:글로벌 트랙", "ja-JP": "strings:ja:ships_up_to_case:グローバルトラック", "de-DE": "strings:de:ships_up_to_case:Globale Spuren", "es-ES": "strings:es:ships_up_to_case:Pistas globales", "fr-FR": "strings:fr:ships_up_to_case:Pistes globales", "it-IT": "strings:it:ships_up_to_case:Tracce globali", "pt-BR": "strings:pt:ships_up_to_case:Pistas Globais", "zh-CN": "strings:zh_CN:ships_up_to_case:全局轨道", "zh-TW": "strings:zh_TW:ships_up_to_case:通用音軌"}
+  },
+  "chordTrackLane": {
+   "canonical": "Chord Track",
+   "variants": ["코드 트랙", "コードトラック", "Akkordspur", "Pista de acordes", "Piste d’accords", "traccia Accordo", "Pista de Acordes", "和弦轨道", "和弦音軌"],
+   "rationale": "AXDescription of the Chord Track lane (AXLayoutArea) that holds the chord groups (#1588). ko read 2026-12-15 on Logic 13.0 (7801). Values are Apple's row in all ten locales.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Chord Track", "ko-KR": "quickhelp:ko:ships_up_to_case:코드 트랙", "ja-JP": "quickhelp:ja:ships_up_to_case:コードトラック", "de-DE": "quickhelp:de:ships_up_to_case:Akkordspur", "es-ES": "quickhelp:es:ships_up_to_case:Pista de acordes", "fr-FR": "strings:fr:ships_up_to_case:Piste d’accords", "it-IT": "strings:it:ships_up_to_case:traccia Accordo", "pt-BR": "strings:pt:ships_up_to_case:Pista de acordes", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:和弦轨道", "zh-TW": "strings:zh_TW:ships_up_to_case:和弦音軌"}
+  },
+  "chordTrackMenuItem": {
+   "canonical": "Chord Track",
+   "variants": ["코드 트랙", "コードトラック", "Akkordspur", "Pista de acordes", "Piste d’accords", "Traccia Accordo", "Pista de Acordes", "和弦轨道", "和弦音軌"],
+   "rationale": "Track > Global Tracks > Chord Track menu item; its AXMenuItemMarkChar says whether the Chord Track is shown (#1588). ko read 2026-12-15 on Logic 13.0 (7801). Values are Apple's row in all ten locales.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Chord Track", "ko-KR": "quickhelp:ko:ships_up_to_case:코드 트랙", "ja-JP": "quickhelp:ja:ships_up_to_case:コードトラック", "de-DE": "quickhelp:de:ships_up_to_case:Akkordspur", "es-ES": "quickhelp:es:ships_up_to_case:Pista de acordes", "fr-FR": "strings:fr:ships_up_to_case:Piste d’accords", "it-IT": "strings:it:ships_up_to_case:Traccia Accordo", "pt-BR": "strings:pt:ships_up_to_case:Pista de acordes", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:和弦轨道", "zh-TW": "strings:zh_TW:ships_up_to_case:和弦音軌"}
+  },
+  "chordTrackNoChordMenuItem": {
+   "canonical": "No Chord",
+   "variants": ["코드 없음", "コードなし", "Kein Akkord", "Sin acorde", "Aucun accord", "Nessun accordo", "Sem Acorde", "无和弦", "沒有和弦"],
+   "rationale": "Last item of the chord editor's root-note menu; witnesses that the open menu is the root menu (#1588). ko read 2026-12-15 on Logic 13.0 (7801). Values are Apple's row in all ten locales.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:No Chord", "ko-KR": "strings:ko:ships_up_to_case:코드 없음", "ja-JP": "strings:ja:ships_up_to_case:コードなし", "de-DE": "strings:de:ships_up_to_case:Kein Akkord", "es-ES": "strings:es:ships_up_to_case:Sin acorde", "fr-FR": "strings:fr:ships_up_to_case:Aucun accord", "it-IT": "strings:it:ships_up_to_case:Nessun accordo", "pt-BR": "strings:pt:ships_up_to_case:Sem Acorde", "zh-CN": "strings:zh_CN:ships_up_to_case:无和弦", "zh-TW": "strings:zh_TW:ships_up_to_case:沒有和弦"}
   },
   "controlBarGroupLabel": {
    "canonical": "control bar",
@@ -1955,7 +2107,7 @@
    "evidence_scope": {"surfaces": ["system.preferences"], "attribute": "value", "reason": "Only the Key Commands outline row establishes the displayed text. The search field and toolbar omit the dialog punctuation.", "path_contains": "AXRow[0]/AXCell[0]/AXStaticText"},
    "match": "exact",
    "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "derived", "de-DE": "measured", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
-   "coverage_derived": {"ja-JP": "strings:ja:ships_up_to_case:リージョン/セルを所定の場所にバウンス", "es-ES": "strings:es:ships_up_to_case:Bounce de pasajes/celdas in situ", "fr-FR": "strings:fr:ships_up_to_case:Bounce des régions/cellules à leur place", "it-IT": "strings:it:ships_up_to_case:Esegui il bounce delle regioni/celle in posizione", "pt-BR": "strings:pt:ships_up_to_case:Renderiza as regiões/células in loco", "zh-CN": "strings:zh_CN:ships_up_to_case:原位并轨片段/单元格", "zh-TW": "strings:zh_TW:ships_up_to_case:在原處與區段/輸入格併軌"},
+   "coverage_derived": {"ja-JP": "quickhelp:ja:ships_up_to_case:リージョン/セルを所定の場所にバウンス", "es-ES": "quickhelp:es:ships_up_to_case:Bounce de pasajes/celdas in situ", "fr-FR": "strings:fr:ships_up_to_case:Bounce des régions/cellules à leur place", "it-IT": "strings:it:ships_up_to_case:Esegui il bounce delle regioni/celle in posizione", "pt-BR": "strings:pt:ships_up_to_case:Renderiza as regiões/células in loco", "zh-CN": "strings:zh_CN:ships_up_to_case:原位并轨片段/单元格", "zh-TW": "strings:zh_TW:ships_up_to_case:在原處與區段/輸入格併軌"},
    "coverage_currency": {"en-US": "current", "ko-KR": "current", "de-DE": "current"}
   },
   "midiCommandCopy": {
@@ -1964,7 +2116,7 @@
    "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
-   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Copy", "ko-KR": "strings:ko:ships_up_to_case:복사", "ja-JP": "strings:ja:ships_up_to_case:コピー", "de-DE": "strings:de:ships_up_to_case:Kopieren", "es-ES": "strings:es:ships_up_to_case:Copiar", "fr-FR": "strings:fr:ships_up_to_case:Copier", "it-IT": "strings:it:ships_up_to_case:Copia", "pt-BR": "strings:pt:ships_up_to_case:Copiar", "zh-CN": "strings:zh_CN:ships_up_to_case:拷贝", "zh-TW": "strings:zh_TW:ships_up_to_case:拷貝"}
+   "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:Copy", "ko-KR": "niblabels:ko:ships_up_to_case:복사", "ja-JP": "niblabels:ja:ships_up_to_case:コピー", "de-DE": "niblabels:de:ships_up_to_case:Kopieren", "es-ES": "niblabels:es:ships_up_to_case:Copiar", "fr-FR": "niblabels:fr:ships_up_to_case:Copier", "it-IT": "niblabels:it:ships_up_to_case:Copia", "pt-BR": "niblabels:pt:ships_up_to_case:Copiar", "zh-CN": "niblabels:zh_CN:ships_up_to_case:拷贝", "zh-TW": "niblabels:zh_TW:ships_up_to_case:拷貝"}
   },
   "midiCommandCut": {
    "canonical": "Cut",
@@ -1972,7 +2124,7 @@
    "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
-   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Cut", "ko-KR": "strings:ko:ships_up_to_case:오려두기", "ja-JP": "strings:ja:ships_up_to_case:カット", "de-DE": "strings:de:ships_up_to_case:Schneiden", "es-ES": "strings:es:ships_up_to_case:Cortar", "fr-FR": "strings:fr:ships_up_to_case:Couper", "it-IT": "strings:it:ships_up_to_case:Taglia", "pt-BR": "strings:pt:ships_up_to_case:Cortar", "zh-CN": "strings:zh_CN:ships_up_to_case:剪切", "zh-TW": "strings:zh_TW:ships_up_to_case:剪下"}
+   "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:Cut", "ko-KR": "niblabels:ko:ships_up_to_case:오려두기", "ja-JP": "niblabels:ja:ships_up_to_case:カット", "de-DE": "strings:de:ships_up_to_case:Schneiden", "es-ES": "niblabels:es:ships_up_to_case:Cortar", "fr-FR": "niblabels:fr:ships_up_to_case:Couper", "it-IT": "niblabels:it:ships_up_to_case:Taglia", "pt-BR": "niblabels:pt:ships_up_to_case:Cortar", "zh-CN": "niblabels:zh_CN:ships_up_to_case:剪切", "zh-TW": "niblabels:zh_TW:ships_up_to_case:剪下"}
   },
   "midiCommandCycleMode": {
    "canonical": "Cycle Mode",
@@ -1980,7 +2132,7 @@
    "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
-   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Cycle Mode", "ko-KR": "strings:ko:ships_up_to_case:사이클 모드", "ja-JP": "strings:ja:ships_up_to_case:サイクルモード", "de-DE": "strings:de:ships_up_to_case:Cycle-Modus", "es-ES": "strings:es:ships_up_to_case:Modo ciclo", "fr-FR": "strings:fr:ships_up_to_case:Mode Cycle", "it-IT": "strings:it:ships_up_to_case:Modalità ciclo", "pt-BR": "strings:pt:ships_up_to_case:Modo de Repetição", "zh-CN": "strings:zh_CN:ships_up_to_case:循环模式", "zh-TW": "strings:zh_TW:ships_up_to_case:循環模式"}
+   "coverage_derived": {"en-US": "quickhelp:en:ships_up_to_case:Cycle Mode", "ko-KR": "quickhelp:ko:ships_up_to_case:사이클 모드", "ja-JP": "quickhelp:ja:ships_up_to_case:サイクルモード", "de-DE": "quickhelp:de:ships_up_to_case:Cycle-Modus", "es-ES": "quickhelp:es:ships_up_to_case:Modo ciclo", "fr-FR": "strings:fr:ships_up_to_case:Mode Cycle", "it-IT": "strings:it:ships_up_to_case:Modalità ciclo", "pt-BR": "strings:pt:ships_up_to_case:Modo de Repetição", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:循环模式", "zh-TW": "strings:zh_TW:ships_up_to_case:循環模式"}
   },
   "midiCommandJoin": {
    "canonical": "Join Regions/Notes",
@@ -1996,7 +2148,7 @@
    "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
-   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Paste", "ko-KR": "strings:ko:ships_up_to_case:붙여넣기", "ja-JP": "strings:ja:ships_up_to_case:ペースト", "de-DE": "strings:de:ships_up_to_case:Einsetzen", "es-ES": "strings:es:ships_up_to_case:Pegar", "fr-FR": "strings:fr:ships_up_to_case:Coller", "it-IT": "strings:it:ships_up_to_case:Incolla", "pt-BR": "strings:pt:ships_up_to_case:Colar", "zh-CN": "strings:zh_CN:ships_up_to_case:粘贴", "zh-TW": "strings:zh_TW:ships_up_to_case:貼上"}
+   "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:Paste", "ko-KR": "niblabels:ko:ships_up_to_case:붙여넣기", "ja-JP": "niblabels:ja:ships_up_to_case:ペースト", "de-DE": "niblabels:de:ships_up_to_case:Einsetzen", "es-ES": "niblabels:es:ships_up_to_case:Pegar", "fr-FR": "niblabels:fr:ships_up_to_case:Coller", "it-IT": "niblabels:it:ships_up_to_case:Incolla", "pt-BR": "niblabels:pt:ships_up_to_case:Colar", "zh-CN": "niblabels:zh_CN:ships_up_to_case:粘贴", "zh-TW": "niblabels:zh_TW:ships_up_to_case:貼上"}
   },
   "midiCommandRedo": {
    "canonical": "Redo",
@@ -2004,7 +2156,7 @@
    "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
-   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Redo", "ko-KR": "strings:ko:ships_up_to_case:실행 복귀", "ja-JP": "strings:ja:ships_up_to_case:やり直す", "de-DE": "niblabels:de:ships_up_to_case:Wiederholen", "es-ES": "strings:es:ships_up_to_case:Rehacer", "fr-FR": "strings:fr:ships_up_to_case:Rétablir", "it-IT": "strings:it:ships_up_to_case:Ripristina", "pt-BR": "strings:pt:ships_up_to_case:Refazer", "zh-CN": "strings:zh_CN:ships_up_to_case:重做", "zh-TW": "strings:zh_TW:ships_up_to_case:重做"}
+   "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:Redo", "ko-KR": "niblabels:ko:ships_up_to_case:실행 복귀", "ja-JP": "niblabels:ja:ships_up_to_case:やり直す", "de-DE": "niblabels:de:ships_up_to_case:Wiederholen", "es-ES": "niblabels:es:ships_up_to_case:Rehacer", "fr-FR": "niblabels:fr:ships_up_to_case:Rétablir", "it-IT": "niblabels:it:ships_up_to_case:Ripristina", "pt-BR": "niblabels:pt:ships_up_to_case:Refazer", "zh-CN": "niblabels:zh_CN:ships_up_to_case:重做", "zh-TW": "niblabels:zh_TW:ships_up_to_case:重做"}
   },
   "midiCommandRegionEnd": {
    "canonical": "Set Region/Event/Marquee End to Playhead Position",
@@ -2036,7 +2188,7 @@
    "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
-   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Select All", "ko-KR": "strings:ko:ships_up_to_case:전체 선택", "ja-JP": "strings:ja:ships_up_to_case:すべてを選択", "de-DE": "strings:de:ships_up_to_case:Alle auswählen", "es-ES": "strings:es:ships_up_to_case:Seleccionar todo", "fr-FR": "strings:fr:ships_up_to_case:Tout sélec.", "it-IT": "strings:it:ships_up_to_case:Seleziona tutto", "pt-BR": "strings:pt:ships_up_to_case:Selecionar Tudo", "zh-CN": "strings:zh_CN:ships_up_to_case:全选", "zh-TW": "strings:zh_TW:ships_up_to_case:全選"}
+   "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:Select All", "ko-KR": "niblabels:ko:ships_up_to_case:전체 선택", "ja-JP": "niblabels:ja:ships_up_to_case:すべてを選択", "de-DE": "quickhelp:de:ships_up_to_case:Select All", "es-ES": "niblabels:es:ships_up_to_case:Seleccionar todo", "fr-FR": "strings:fr:ships_up_to_case:Tout sélec.", "it-IT": "niblabels:it:ships_up_to_case:Seleziona tutto", "pt-BR": "niblabels:pt:ships_up_to_case:Selecionar Tudo", "zh-CN": "niblabels:zh_CN:ships_up_to_case:全选", "zh-TW": "niblabels:zh_TW:ships_up_to_case:全選"}
   },
   "midiCommandSplit": {
    "canonical": "Split Regions/Events at Playhead Position",
@@ -2060,7 +2212,7 @@
    "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
-   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Undo", "ko-KR": "strings:ko:ships_up_to_case:실행 취소", "ja-JP": "strings:ja:ships_up_to_case:取り消す", "de-DE": "strings:de:ships_up_to_case:Widerrufen", "es-ES": "strings:es:ships_up_to_case:Deshacer", "fr-FR": "niblabels:fr:ships_up_to_case:Annuler", "it-IT": "niblabels:it:ships_up_to_case:Annulla", "pt-BR": "strings:pt:ships_up_to_case:Desfazer", "zh-CN": "strings:zh_CN:ships_up_to_case:撤销", "zh-TW": "strings:zh_TW:ships_up_to_case:還原"}
+   "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:Undo", "ko-KR": "niblabels:ko:ships_up_to_case:실행 취소", "ja-JP": "niblabels:ja:ships_up_to_case:取り消す", "de-DE": "niblabels:de:ships_up_to_case:Widerrufen", "es-ES": "niblabels:es:ships_up_to_case:Deshacer", "fr-FR": "niblabels:fr:ships_up_to_case:Annuler", "it-IT": "niblabels:it:ships_up_to_case:Annulla", "pt-BR": "niblabels:pt:ships_up_to_case:Desfazer", "zh-CN": "niblabels:zh_CN:ships_up_to_case:撤销", "zh-TW": "niblabels:zh_TW:ships_up_to_case:還原"}
   },
   "midiEffectSlotHelpKeyword": {
    "canonical": "midi effect slot",

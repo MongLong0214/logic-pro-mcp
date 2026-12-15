@@ -2516,6 +2516,11 @@ actor AccessibilityChannel: Channel {
             return await AccessibilityChannel.defaultSelectLastRegion(runtime: runtime.logicRuntime)
         case "region.rename":
             return await AccessibilityChannel.defaultRenameRegion(params: params, runtime: runtime.logicRuntime)
+        case "chord.write":
+            return await AccessibilityChannel.defaultWriteChord(params: params, runtime: runtime.logicRuntime,
+                mouse: runtime.observationMouseRuntime, canPostEvents: runtime.canPostEvents)
+        case "chord.read":
+            return await AccessibilityChannel.defaultReadChords(runtime: runtime.logicRuntime)
         // #575: the five unimplemented region operations were removed from the routing table along
         // with this arm. They now fall through to the unsupported-operation default, which is what
         // an operation nothing implements should say — "not yet implemented via AX" reads as a
