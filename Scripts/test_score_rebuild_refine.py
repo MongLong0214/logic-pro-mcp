@@ -209,3 +209,29 @@ class RefineTests(unittest.TestCase):
         line, = arrange.make(clock, [(0, "keyboard", "Keys", "", hits)], ()).lines
         rows = refine.regularize(clock, line).rows
         self.assertLessEqual(rows[0][1], rows[1][0])
+
+    def test_slow_attack_survives_but_a_decaying_tail_does_not(self):
+        from unittest.mock import patch
+
+        audio = np.ones((24000, 2), "f")
+        power = np.zeros((101, 128))
+        power[35:60, 60] = np.linspace(.01, .5, 25)
+        power[60:100, 60] = np.linspace(.45, .01, 40)
+        notes = [Note(.2, .6, 60, 73), Note(.74, .94, 60, 74)]
+        with patch.object(refine.polyphony, "_partials", return_value=(None, power)), \
+             patch.object(refine, "_attacks", return_value=np.array([])):
+            for role in ("synth", "strings", "effects"):
+                events, _ = refine.repair(audio, role, notes)
+                self.assertEqual([(n.start, n.stop) for n in events], [(.2, .6)])
+
+    def test_slow_chord_preserves_an_offbeat_restrike(self):
+        from .score_rebuild import arrange, beat
+
+        clock = beat.Clock.make([500000])
+        hits = [Note(clock.seconds(a), clock.seconds(b), k, 80)
+                for a, b, k in [(202, 378, 60), (202, 490, 64), (382, 550, 60)]]
+        for role in ("strings", "synth"):
+            line, = arrange.make(clock, [(0, role, role, "", hits)], ()).lines
+            rows = refine.regularize(clock, line).rows
+            self.assertEqual([r[0] for r in rows], [200, 200, 384])
+            self.assertLessEqual(rows[0][1], rows[2][0])

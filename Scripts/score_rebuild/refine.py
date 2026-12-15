@@ -95,6 +95,7 @@ def _attacks(x, rate, drum=False):
 def repair(x, role, supplied):
     """Measure attacks at 5 ms and pitched decay at 10 ms, retaining the original clock in seconds."""
     kit = role in UNPITCHED
+    slow = role in ("strings", "synth", "effects")
     duration = len(x) / RATE
     counts = Counter()
     if not np.any(x):
@@ -111,7 +112,7 @@ def repair(x, role, supplied):
             continue
         i = int(np.searchsorted(hits, n.start))
         near = min(hits[max(0, i - 1) : i + 1], key=lambda t: abs(t - n.start), default=None)
-        attack = near is not None and abs(near - n.start) <= 0.038
+        attack = near is not None and abs(near - n.start) <= (0.016 if slow else 0.038)
         start = float(near) if attack else n.start
         stop = min(duration, max(n.stop, start + (0.065 if kit else 0.055)))
         if stop <= start:
@@ -127,11 +128,17 @@ def repair(x, role, supplied):
             power = strength[:, n.key]
             before = power[max(0, a - 12) : max(0, a - 2)]
             level = power[a : round(stop * 100)]
-            energy = float(np.max(level[:12], initial=0))
+            energy = float(np.max(level[:28 if slow else 12], initial=0))
             prior = float(np.median(before)) if len(before) else 0.0
             # A quiet new attack can be authentic. Require evidence of decay or
             # absence before discarding a note without an independent transient.
-            if not attack and (energy < 0.00007 or energy <= 1.12 * prior):
+            # Slow envelopes can bloom inside the preceding chord's decay.
+            # Keep a sustained strike supported by audible pitched energy
+            # even if a broadband transient cannot pinpoint the attack.
+            sustain = slow and len(level) >= 16 and n.velocity >= 56 and energy > 0.4 * prior
+            if sustain and np.all(np.diff(level[:28]) <= 0):
+                sustain = False
+            if not attack and (energy < 0.00007 or (not sustain and energy <= 1.12 * prior)):
                 counts["ghost"] += 1
                 continue
             low = level < 0.235 * np.maximum.accumulate(level)
@@ -180,6 +187,11 @@ def regularize(clock, line):
         closest = min(choices, key=lambda t: abs(t - tick))
         if abs(closest - tick) <= 10 and abs(clock.seconds(closest) - clock.seconds(tick)) <= .008:
             return closest
+        # A soft envelope has less onset precision than a picked string.
+        # Keep its off-grid phrasing at 120 steps per quarter note.
+        if line.role in ("strings", "synth"):
+            resolution = PPQ // 120
+            return round(tick / resolution) * resolution
         return tick
 
     groups = defaultdict(list)

@@ -76,7 +76,11 @@ reopened exports in `MIDI`. A batch row with a `midi` path uses the same mode.
 
 Each matched instrument stays on one track and channel. Percussion uses
 channel 10. Attacks within 8 ms and ten ticks of a straight or triplet
-subdivision can move to that subdivision. Small length variations are
+subdivision can move to that subdivision. For strings and synths, off-grid
+positions use 120 steps per beat. These parts and effects can take longer
+to reach full volume, so the command checks up to 280 ms of pitched energy
+and only follows transients within 16 ms of the supplied attack.
+Small length variations are
 trimmed in units of 1/48 beat. Velocity targets use eight-unit steps,
 bounded by the original sample layer and the minimum audible level.
 
