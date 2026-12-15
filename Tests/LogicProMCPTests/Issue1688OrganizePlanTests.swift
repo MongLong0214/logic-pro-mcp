@@ -591,20 +591,24 @@ struct Issue1688OrganizePlanTests {
 
         func run(_ step: SagaStep) async -> StepResult {
             calls += 1
-            if calls == 2, scenario == "refuse" || scenario == "external" {
+            if calls == 2, scenario == "refuse" || scenario == "external" || scenario == "unicodeEdit" {
+                if scenario == "unicodeEdit", let first = names.keys.first { names[first] = .string("Cafe\u{301}") }
                 if scenario == "external", let first = names.keys.first { names[first] = .string("External") }
                 return StepResult(state: .stateC, writeBoundaryCrossed: false, detail: "refused")
             }
             if let ref = step.targetRef { names[ref] = step.params["name"] }
+            if scenario == "unicodeRead", calls == 1, let ref = step.targetRef {
+                names[ref] = .string("Cafe\u{301}")
+            }
             return StepResult(state: .stateA, writeBoundaryCrossed: true, detail: "applied")
         }
     }
 
-    @Test(arguments: ["complete", "refuse", "cancel", "external", "unreadable"])
+    @Test(arguments: ["complete", "refuse", "cancel", "external", "unreadable", "unicodeEdit", "unicodeRead"])
     func confirmedRenameProgressCoversTheEntirePreview(_ scenario: String) async throws {
         let s = try await Self.labelledInspection(count: 4)
         let overrides: [Value] = s.refs.enumerated().map { index, ref in
-            .object(["target_ref": .string(ref), "name": .string("Kick \(index)")])
+            .object(["target_ref": .string(ref), "name": .string(index == 0 ? "Caf\u{E9}" : "Kick \(index)")])
         }
         let approval = try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
@@ -619,6 +623,10 @@ struct Issue1688OrganizePlanTests {
             }
         }
         let plan = approval.plan
+        let first = try #require(plan.steps.first)
+        let changed = SagaStep(operationID: first.operationID, targetRef: first.targetRef,
+            params: ["name": .string("Cafe\u{301}")], expectedInverse: first.expectedInverse)
+        #expect(!approval.supports(changed))
         let saga = MutationSaga(targetRegistry: s.registry, enabled: true, approvedSessionRepair: approval,
                                 routeAvailable: { _ in true })
         let executor = RenameExecutor(scenario)
@@ -634,10 +642,13 @@ struct Issue1688OrganizePlanTests {
         let expected = switch scenario {
         case "complete": ["done", "done", "done", "done"]
         case "cancel": ["recovered", "not_run", "not_run", "not_run"]
-        case "external": ["residual", "failed", "not_run", "not_run"]
+        case "unicodeRead": ["residual", "not_run", "not_run", "not_run"]
+        case "external", "unicodeEdit": ["residual", "failed", "not_run", "not_run"]
         default: ["recovered", "failed", "not_run", "not_run"]
         }
         #expect(rows.compactMap { $0["status"] as? String } == expected)
+        if scenario == "unicodeEdit" { #expect(await executor.calls == 2) }
+        if scenario == "unicodeRead" { #expect(await executor.calls == 1) }
         let replay = try #require(sharedJSONObject(SagaWire.duplicateOutcome(stored).body))
         let repeated = try #require(replay["rename_progress"] as? [[String: Any]])
         #expect(repeated.compactMap { $0["status"] as? String } == expected)

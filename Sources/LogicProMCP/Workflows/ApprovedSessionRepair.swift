@@ -1068,8 +1068,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             for (value, goal) in zip(steps, changed) {
                 guard let step = value.objectValue,
                       step["kind"] == .string("name"), step["target_ref"] == .string(goal.reference.rawValue),
-                      step["before"]?.objectValue?["name"] == .string(goal.before),
-                      step["after"]?.objectValue?["name"] == .string(goal.name),
+                      SagaValueComparator.matchesName(step["before"]?.objectValue?["name"], goal.before),
+                      SagaValueComparator.matchesName(step["after"]?.objectValue?["name"], goal.name),
                       step["blocked_reasons"]?.arrayValue?.isEmpty == true,
                       step["dependencies"]?.arrayValue?.isEmpty == true else { return nil }
                 if let origin = policy.targets.first(where: { $0.trackRef == goal.reference })?.mixerRef {
@@ -1175,7 +1175,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         if let goal = changedNameGoals.first(where: { $0.reference == step.targetRef }) {
             return step.operationID == .tracksRename && step.targetRef == goal.reference
                 && Set(step.params.keys) == ["name"]
-                && (step.params["name"] == .string(goal.name) || step.params["name"] == .string(goal.before))
+                && (SagaValueComparator.matchesName(step.params["name"], goal.name)
+                    || SagaValueComparator.matchesName(step.params["name"], goal.before))
                 && step.expectedInverse.operationID == .tracksRename && step.expectedInverse.valueParameter == "name"
         }
         return mixerTask != nil && step.operationID == .navigateToggleView && step.targetRef == projectRef
@@ -2248,25 +2249,26 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             guard supports(step), await projectIsCurrent(allowPendingCancellation: true),
                   originalSelectionHeld() else { return nil }
             let execution = nameExecutions[goal.reference]
+            let restoring = SagaValueComparator.matchesName(step.params["name"], goal.before)
             let observed: String?
             if let proof = execution?.inverse {
                 observed = await ExactTrackNameAdapter.readOwnedCoupledName(proof,
-                    preserveCurrentPeers: step.params["name"] == .string(goal.before), ownedPeerEffects: ownedNameEffects)
-            } else if execution?.ran == true, execution?.inverse == nil, step.params["name"] == .string(goal.before) {
+                    preserveCurrentPeers: restoring, ownedPeerEffects: ownedNameEffects)
+            } else if execution?.ran == true, execution?.inverse == nil, restoring {
                 guard let proof = execution?.restored else { return nil }
                 observed = await ExactTrackNameAdapter.readOwnedCoupledName(proof)
             } else {
                 observed = await ExactTrackNameAdapter.readCapturedCoupledName(nameAction(goal),
                     capture: capture, registry: registry,
-                    preserveCurrentPeers: execution?.inverse != nil && step.params["name"] == .string(goal.before),
+                    preserveCurrentPeers: execution?.inverse != nil && restoring,
                     capturedRead: execution?.capturedRead,
-                    ownedPeerEffects: step.params["name"] == .string(goal.before) ? [] : ownedNameEffects)
+                    ownedPeerEffects: restoring ? [] : ownedNameEffects)
             }
             guard let name = observed,
                   let initialIndex = goal.binding.currentIndex(),
                   await projectIsCurrent(allowPendingCancellation: true), originalSelectionHeld() else { return nil }
             var index = initialIndex
-            if step.params["name"] == .string(goal.before), let original = execution?.restoredInputControl {
+            if restoring, let original = execution?.restoredInputControl {
                 guard original.owner.currentIndex(runtime: goal.binding.runtime) != nil else { return nil }
                 // The deciding name read can itself redraw native controls.
                 // Corroborate the actual retained input after that final read.
@@ -3545,7 +3547,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             return toolStateCResult(.unsupportedState, extras: ["write_attempted": false])
         }
         let execution = nameExecutions[goal.reference]
-        let restoring = execution?.ran == true && execution?.inverse != nil && step.params["name"] == .string(goal.before)
+        let restoring = execution?.ran == true && execution?.inverse != nil
+            && SagaValueComparator.matchesName(step.params["name"], goal.before)
         guard await projectIsCurrent(allowPendingCancellation: restoring) else {
             return toolStateCResult(.staleTargetReference, extras: ["write_attempted": false])
         }
@@ -3717,7 +3720,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 }
             }
         } else {
-            guard execution?.ran != true, step.params["name"] == .string(goal.name) else {
+            guard execution?.ran != true, SagaValueComparator.matchesName(step.params["name"], goal.name) else {
                 return toolStateCResult(.staleTargetReference, extras: ["write_attempted": false])
             }
             nameExecutions[goal.reference, default: .init()].ran = true

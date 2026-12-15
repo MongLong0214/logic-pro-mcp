@@ -88,6 +88,10 @@ enum SagaValueComparator {
         let tolerance = tolerance(for: op)
         switch tolerance.comparator {
         case .exact:
+            if op == .tracksRename {
+                guard case .string(let name) = expected else { return false }
+                return matchesName(observed, name)
+            }
             return observed == expected
         case .absoluteEpsilon:
             // Fail closed on a missing epsilon or a non-numeric value: a
@@ -102,6 +106,13 @@ enum SagaValueComparator {
             }
             return abs(observedNumber - expectedNumber) <= epsilon
         }
+    }
+
+    // The rename writer and the canonical preview distinguish composed and
+    // decomposed spellings. Swift String equality would conflate them.
+    static func matchesName(_ value: Value?, _ name: String) -> Bool {
+        guard case .string(let actual)? = value else { return false }
+        return actual.utf8.elementsEqual(name.utf8)
     }
 
     /// Absolute difference between two numeric values, or nil when either side
@@ -151,7 +162,7 @@ enum SagaValueComparator {
         case (.bool(let observed)?, .bool(let desired)?):
             equal = observed == desired
         case (.string(let observed)?, .string(let desired)?):
-            equal = observed == desired
+            equal = observed.utf8.elementsEqual(desired.utf8)
         default:
             equal = false
         }
