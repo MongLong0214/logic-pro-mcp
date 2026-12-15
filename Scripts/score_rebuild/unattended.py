@@ -113,7 +113,8 @@ def seek_level(target, move, minimum, maximum):
                 "invalid_level_readback")
         db = float(label.split()[0]) * direction
         require(db > 0, "wrong_level_direction")
-        if abs(db - abs(target)) <= .15:
+        # Compare the displayed level and requested trim in hundredths of a dB.
+        if abs(round(db * 100) - round(abs(target) * 100)) <= 15:
             return actual, label
         if db < abs(target):
             lower = distance

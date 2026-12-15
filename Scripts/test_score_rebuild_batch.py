@@ -219,3 +219,9 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(path, "second")
         self.assertEqual(report["failures"], ["track_level_mismatch"])
         self.assertEqual(report["correctionDb"], {"Kit": 3.1})
+
+    def test_exact_fifteen_hundredths_is_reachable_on_discrete_fader(self):
+        from .score_rebuild import unattended
+        def move(raw):
+            return raw, "%.1f dB" % ((raw - 173) * .25)
+        self.assertEqual(unattended.seek_level(-11.65, move, 0, 205), (127, "-11.5 dB"))
