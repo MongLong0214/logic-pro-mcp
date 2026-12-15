@@ -519,6 +519,30 @@ class ProbeTests(unittest.TestCase):
                 self.assertEqual(checks, trigger)
                 self.assertNotIn("make_points", ax.actions)
 
+    def test_malformed_volume_cannot_authorize_creation(self):
+        faults = [("AXValue", v) for v in (False, None, "0", float("nan"), float("inf"))]
+        faults += [("AXValueDescription", v) for v in ("  ", 1, True)]
+        for key, value in faults:
+            for phase in ("census", "dispatch"):
+                with self.subTest(key=key, value=value, phase=phase):
+                    ax = self.fresh()
+                    reads = checks = 0
+
+                    def read(item, attr):
+                        nonlocal reads, checks
+                        if (item, attr) == ("make_points", "AXEnabled"):
+                            checks += 1
+                        if (item, attr) == ("level_box", key):
+                            reads += 1
+                            if (phase == "census" and reads == 2) or (phase == "dispatch" and checks == 2):
+                                return {"status": 0, "value": value}
+
+                    ax.read_hook = read
+                    with self.assertRaisesRegex(RuntimeError, "Incomplete census|Incomplete lane"):
+                        self.run_probe("create")
+                    self.assertEqual(checks, 0 if phase == "census" else 2)
+                    self.assertNotIn("make_points", ax.actions)
+
     def test_malformed_focus_and_enablement_cannot_authorize_automation(self):
         for attribute, trigger in (("AXMain", 1), ("AXFrontmost", 1), ("AXEnabled", 1), ("AXEnabled", 2)):
             for malformed in ("false", 1, 0.5):

@@ -11,6 +11,7 @@ region. Use a fresh copy for each run and discard it unsaved.
 import ctypes
 import hashlib
 import json
+import math
 import os
 import pathlib
 import plistlib
@@ -126,6 +127,14 @@ class Capture:
 
 def complete(sample, name):
     require(not sample["gaps"], f"Incomplete {name}: {'; '.join(sample['gaps'][:3])}")
+
+
+def readable_volume(level):
+    raw, display = level["AXValue"], level["AXValueDescription"]
+    number, text = raw["value"], display["value"]
+    return (raw["status"] == display["status"] == cb.AX_SUCCESS
+            and type(number) in (int, float) and math.isfinite(number)
+            and isinstance(text, str) and bool(text.strip()))
 
 
 def shown(column, reading):
@@ -360,8 +369,7 @@ def probe(lang, project, scenario, out):
         mode_value = c.attrs(mode, ("AXValue",), "Automation Mode")["AXValue"]["value"]
         level = c.attrs(button, ("AXValue", "AXValueDescription"), "Automation Value")
         c.expect(name == labels["Volume"] and isinstance(mode_value, str) and matches(mode_value, "automationModeRead")
-                 and level["AXValue"]["status"] == cb.AX_SUCCESS and level["AXValue"]["value"] is not None
-                 and level["AXValueDescription"]["value"], "Expected a readable Volume lane in Read mode")
+                 and readable_volume(level), "Expected a readable Volume lane in Read mode")
         return {"parameter": name, "mode": mode_value, "raw": level["AXValue"]["value"],
                 "display": level["AXValueDescription"]["value"], "settable": bool(flag.value), "gaps": c.gaps}
 
@@ -395,8 +403,7 @@ def probe(lang, project, scenario, out):
             mode_value = mode["AXValue"]["value"]
             c.expect(parameter["AXValue"]["value"] == labels["Volume"]
                      and isinstance(mode_value, str) and matches(mode_value, "automationModeRead")
-                     and button["AXValueDescription"]["value"] and button["AXValue"]["status"] == cb.AX_SUCCESS,
-                     "Incomplete automation snapshot")
+                     and readable_volume(button), "Incomplete automation snapshot")
         encoded = json.dumps(values, sort_keys=True, ensure_ascii=False).encode()
         return {"nodes": len(values), "sha256": hashlib.sha256(encoded).hexdigest(), "readings": values,
                 "gaps": c.gaps}
