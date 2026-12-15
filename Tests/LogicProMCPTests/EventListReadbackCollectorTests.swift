@@ -685,6 +685,47 @@ import Testing
         b.setAttribute(text, kAXValueAttribute as String, name)
     }
 
+    @Test(arguments: ["children", "role", "description", "malformed", "duplicate", "unnamed"])
+    func incompleteWindowWalkCannotEstablishUniqueEventPane(fault: String) throws {
+        let f = try Self.arrangeFixture(hollow: true)
+        let b = f.builder
+        let window = b.element(2), wrapper = b.element(5030), sibling = b.element(5031)
+        b.setRole(wrapper, kAXGroupRole as String)
+        b.setRole(sibling, kAXGroupRole as String)
+        b.setAttribute(sibling, kAXDescriptionAttribute as String, "Event")
+        b.setChildren(window, b.makeAXRuntime().children(window) + [wrapper])
+        // The lossy children accessor returns [] on a failed read.
+        b.setChildren(wrapper, fault == "children" ? [] : [sibling])
+        let probe = Probe()
+        @Sendable func affected(_ element: AXUIElement, _ key: String) -> Bool {
+            guard element == sibling else { return false }
+            if fault == "role" { return key == kAXRoleAttribute as String }
+            return fault != "duplicate" && key == kAXDescriptionAttribute as String
+        }
+        let runtime = Self.materializingRuntime(f, probe: probe, attributeValueHandler: { element, key in
+            affected(element, key) ? .some(nil) : nil
+        }, attributeValueResultHandler: { element, key in
+            guard affected(element, key) else { return nil }
+            if fault == "malformed" { return .success(NSNumber(value: 1)) }
+            let status: AXError = fault == "unnamed" ? .attributeUnsupported : .cannotComplete
+            return .failure(.init(raw: status.rawValue))
+        }, childrenResultHandler: { element in
+            fault == "children" && element == wrapper ? .failure(.init(raw: AXError.cannotComplete.rawValue)) : nil
+        })
+        let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+        if fault == "unnamed" {
+            let observation = try attempt.result.get()
+            #expect(observation.rows.count == 2)
+            #expect(probe.writes == 2)
+            return
+        }
+        #expect(throws: EventListReadbackCollectorError.eventTableNotFound) {
+            _ = try attempt.result.get()
+        }
+        #expect(!attempt.rowSelectionWriteAttempted)
+        #expect(probe.writes == 0)
+    }
+
     @Test func unrelatedProjectCannotSupplyTheOnlyEventTable() throws {
         let f = try Self.arrangeFixture()
         let b = f.builder

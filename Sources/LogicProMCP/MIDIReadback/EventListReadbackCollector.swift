@@ -840,15 +840,34 @@ enum EventListReadbackCollector {
         var tabs = 0
         func visit(_ node: AXUIElement, depth: Int, inPane: Bool) throws {
             guard depth <= 20 else { throw EventListReadbackCollectorError.eventTableNotFound }
-            for child in AXHelpers.getChildren(node, runtime: runtime) {
+            // A missing subtree can hide another Event pane. Only a definitive
+            // absence of children establishes a leaf during this walk.
+            let children: [AXUIElement]
+            switch AXHelpers.childrenResult(node, runtime: runtime) {
+            case .success(let values): children = values
+            case .failure(let error) where error.isDefinitiveAbsence: return
+            case .failure: throw EventListReadbackCollectorError.eventTableNotFound
+            }
+            for child in children {
                 if CFEqual(child, eventTab) { tabs += 1 }
-                let role = AXHelpers.getRole(child, runtime: runtime)
-                guard let role, [kAXGroupRole, kAXScrollAreaRole, kAXSplitGroupRole, kAXRadioGroupRole,
-                                 kAXListRole, kAXTabGroupRole].contains(where: { $0 as String == role }) else { continue }
-                let isPane = role == kAXGroupRole as String && AXLocalePolicy.eventListTab.matches(
-                    AXHelpers.getDescription(child, runtime: runtime), mode: .exactStrict
-                )
-                if isPane && !inPane { panes.append(child) }
+                guard let role = AXHelpers.getRole(child, runtime: runtime) else {
+                    throw EventListReadbackCollectorError.eventTableNotFound
+                }
+                guard [kAXGroupRole, kAXScrollAreaRole, kAXSplitGroupRole, kAXRadioGroupRole,
+                       kAXListRole, kAXTabGroupRole].contains(where: { $0 as String == role }) else { continue }
+                var isPane = false
+                if !inPane, role == kAXGroupRole as String {
+                    let description: Result<AnyObject?, AXHelpers.AXStatusError> =
+                        AXHelpers.getAttributeResult(child, kAXDescriptionAttribute, runtime: runtime)
+                    switch description {
+                    case .success(let text as String):
+                        isPane = AXLocalePolicy.eventListTab.matches(text, mode: .exactStrict)
+                    case .success(nil): break
+                    case .failure(let error) where error.isDefinitiveAbsence: break
+                    default: throw EventListReadbackCollectorError.eventTableNotFound
+                    }
+                    if isPane { panes.append(child) }
+                }
                 try visit(child, depth: depth + 1, inPane: inPane || isPane)
             }
         }
