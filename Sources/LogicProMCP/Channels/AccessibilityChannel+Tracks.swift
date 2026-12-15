@@ -4298,12 +4298,23 @@ extension AccessibilityChannel {
             ))
         }
 
-        guard AXLogicProElements.findTrackHeader(at: index, runtime: runtime) != nil else {
+        guard let renameHeader = AXLogicProElements.findTrackHeader(at: index, runtime: runtime) else {
             return .error(HonestContract.encodeStateC(
                 error: .elementNotFound,
                 hint: "Track at index \(index) not found",
                 extras: baseExtras
             ))
+        }
+
+        // A newly created stack may still have every member selected. Even the
+        // scalar command must use the retained window and application editor.
+        guard let isParent = AXValueExtractors.extractTrackStackState(from: renameHeader, runtime: runtime.ax).isStackHeader else {
+            return .error(HonestContract.encodeStateC(error: .readbackUnavailable,
+                hint: "Cannot distinguish a stack parent from an ordinary track", extras: ["write_attempted": false]))
+        }
+        if isParent {
+            return exactRenameTrack(params: params, runtime: runtime, mouseRuntime: mouseRuntime,
+                                    processRuntime: processRuntime, scalarParent: renameHeader)
         }
 
         // #1097: Logic renames every selected track. With rows [0, 1] selected, renaming track 0
@@ -4402,15 +4413,13 @@ extension AccessibilityChannel {
 
     private static func exactRenameTrack(
         params: [String: String], runtime: AXLogicProElements.Runtime,
-        mouseRuntime: AXMouseHelper.Runtime, processRuntime: ProcessUtils.Runtime
+        mouseRuntime: AXMouseHelper.Runtime, processRuntime: ProcessUtils.Runtime, scalarParent: AXUIElement? = nil
     ) -> ChannelResult {
-        let expected = params["expected_name"]
         let physical = AXTrackBinding.current
-        let ordinaryAcquisition = physical != nil && AXTrackBinding.ordinaryRenameAcquisition
+        let ordinaryAcquisition = scalarParent != nil || (physical != nil && AXTrackBinding.ordinaryRenameAcquisition)
         // A physical exact adapter may open the existing name editor only while
         // its original target is already exclusively selected. It never selects
         // another track; that compatibility acquisition remains scalar-only.
-        let acquire = physical != nil
         var actualBefore: String?
         var attempted = false
         func refusal(_ hint: String) -> ChannelResult {
@@ -4427,15 +4436,50 @@ extension AccessibilityChannel {
             return .error(HonestContract.encodeStateC(error: .staleTargetReference, hint: hint, extras: extras))
         }
         guard let indexString = params["index"], let index = Int(indexString), index >= 0,
-              let desired = params["name"], let expected,
-              let projectPath = params["expected_project_path"],
+              let desired = params["name"],
               TrackDispatcher.renameNameFailure(desired) == nil,
               let window = physical?.window ?? AXLogicProElements.mainWindow(runtime: runtime),
               let header = physical?.header ?? AXLogicProElements.findTrackHeader(at: index, runtime: runtime) else {
             return refusal("Exact rename requires an observed project and a held track name field")
         }
+        guard let parent = AXValueExtractors.extractTrackStackState(from: header, runtime: runtime.ax).isStackHeader else { return refusal("Stack disclosure unreadable") }
+        let acquire = physical != nil || parent
+        let expected: String
+        let projectPath: String
+        if let scalarParent {
+            guard parent, CFEqual(header, scalarParent),
+                  case .success(let name?) = AXValueExtractors.extractTrackNameResult(from: header, runtime: runtime.ax),
+                  case .success(let document?) = AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime),
+                  let url = URL(string: document), url.isFileURL else {
+                return refusal("Stack parent identity or document unavailable")
+            }
+            expected = name
+            projectPath = url.path
+        } else {
+            guard let name = params["expected_name"], let path = params["expected_project_path"] else {
+                return refusal("Missing exact rename precondition")
+            }
+            expected = name
+            projectPath = path
+        }
+        // Retain all peers, including tracks outside the stack. A collapsed
+        // subtree would hide possible recipients of a multi-rename.
+        var peers: [(AXUIElement, String)] = []
+        if parent {
+            guard case .read(let rows) = AXLogicProElements.allTrackHeadersVerifiedRead(in: window, runtime: runtime) else {
+                return refusal("Stack membership unreadable")
+            }
+            for row in rows {
+                let state = AXValueExtractors.extractTrackStackState(from: row, runtime: runtime.ax)
+                guard state.isStackHeader == false || state.collapsed == false,
+                      case .success(let name?) = AXValueExtractors.extractTrackNameResult(from: row, runtime: runtime.ax) else {
+                    return refusal("Expand stacks so every member name can be verified")
+                }
+                peers.append((row, name))
+            }
+        }
         func nameField() -> AXUIElement? {
-            guard let candidate = AXLogicProElements.trackNameField(in: header, runtime: runtime),
+            guard !parent, let candidate = AXLogicProElements.trackNameField(in: header, runtime: runtime),
                   AXHelpers.getRole(candidate, runtime: runtime.ax) == kAXTextFieldRole as String else { return nil }
             // Logic may expose the header name as a noneditable numeric-zero label.
             // It cannot accept the direct String setter. Ordinary acquisition uses
@@ -4468,6 +4512,18 @@ extension AccessibilityChannel {
                   case .read(let headers) = AXLogicProElements.allTrackHeadersVerifiedRead(in: window, runtime: runtime),
                   headers.indices.contains(position), CFEqual(headers[position], header),
                   headers.filter({ CFEqual($0, header) }).count == 1 else { return false }
+            if parent {
+                guard headers.count == peers.count else { return false }
+                for (offset, row) in headers.enumerated() {
+                    guard CFEqual(row, peers[offset].0) else { return false }
+                    let state = AXValueExtractors.extractTrackStackState(from: row, runtime: runtime.ax)
+                    guard offset == position ? state.collapsed == false :
+                        (state.isStackHeader == false || state.collapsed == false) else { return false }
+                    if offset == position { continue }
+                    guard case .success(let name?) = AXValueExtractors.extractTrackNameResult(from: row, runtime: runtime.ax),
+                          name.utf8.elementsEqual(peers[offset].1.utf8) else { return false }
+                }
+            }
             if let field, nameField().map({ CFEqual($0, field) }) != true { return false }
             // Do not actuate selection, or authorize renaming other selected/unread rows.
             if requiringExclusiveSelection {
@@ -4518,17 +4574,27 @@ extension AccessibilityChannel {
             }
         }
         if ordinaryAcquisition, !targetStillHeld(requiringExclusiveSelection: true) {
-            guard let position = physical?.currentIndex(), targetStillHeld() else {
+            guard let position = scalarParent == nil ? physical?.currentIndex() : index, targetStillHeld() else {
                 return refusal("Ordinary rename lost its held target before selection")
             }
-            guard confirmExclusiveSelection(index: position, runtime: runtime, heldHeader: header,
-                permittingWrite: {
-                    guard physical?.currentIndex() == position,
-                          let current = readHeldName(), current.utf8.elementsEqual(expected.utf8) else { return false }
-                    return true
-                }, willWrite: { attempted = true }) else {
+            func stillOwned() -> Bool {
+                guard scalarParent != nil || physical?.currentIndex() == position,
+                      let current = readHeldName(), current.utf8.elementsEqual(expected.utf8) else { return false }
+                return true
+            }
+            let selected = confirmExclusiveSelection(index: position, runtime: runtime, heldHeader: header,
+                permittingWrite: stillOwned, willWrite: { if !parent { attempted = true } })
+            if !selected {
+                // The generic Mixer rung requires an exclusive *starting* row.
+                // Create Stack instead selects the new parent and its children.
+                guard parent, ordinaryWindowIsFocused(), stillOwned(),
+                      AXTrackStackSurface(runtime: runtime).select(rows: [position], permittingWrite: {
+                          ordinaryWindowIsFocused() && stillOwned()
+                      }),
+                      targetStillHeld(requiringExclusiveSelection: true) else {
                     return refusal("Ordinary rename could not acquire exclusive held-track selection")
                 }
+            }
         }
         func ordinaryWindowIsFocused() -> Bool {
             // Every physically bound exact rename needs this pre-actuation
@@ -4574,7 +4640,7 @@ extension AccessibilityChannel {
                     guard ordinaryWindowIsFocused(), targetStillHeld(requiringExclusiveSelection: true),
                           let current = readHeldName(), current.utf8.elementsEqual(expected.utf8),
                           ordinaryWindowIsFocused() else { return false }
-                    attempted = true
+                    if !parent { attempted = true }
                     return true
                 })
             guard menu.isSuccess else { return refusal("Ordinary rename could not open its held name field") }
@@ -4614,6 +4680,11 @@ extension AccessibilityChannel {
                 guard let current = readHeldName(),
                       current.utf8.elementsEqual(expected.utf8)
                         || (allowOwnNamePreview && current.utf8.elementsEqual(desired.utf8)) else { return unavailable("original_name") }
+                if parent {
+                    guard ordinaryWindowIsFocused(),
+                          let owner: AXUIElement = AXHelpers.getAttribute(editor, kAXWindowAttribute, runtime: runtime.ax),
+                          CFEqual(owner, window), targetStillHeld(requiringExclusiveSelection: true) else { return false }
+                }
                 guard let finalFocus: AXUIElement = AXHelpers.getAttribute(
                         app, kAXFocusedUIElementAttribute, runtime: runtime.ax), CFEqual(finalFocus, editor) else {
                     return unavailable("final_editor_focus")
@@ -4648,7 +4719,7 @@ extension AccessibilityChannel {
                     // Never send Return into a different focus. Verify the original
                     // physical target and coupled footprint instead; an ack, preview,
                     // newer name or lost project/selection/gate cannot satisfy this.
-                    guard physical != nil,
+                    guard physical != nil || parent,
                           runtime.logicProPID() == heldPID, runtime.focusedApplicationPID() == heldPID,
                           processRuntime.logicIsFrontmost(),
                           let currentApp = AXLogicProElements.appRoot(runtime: runtime), CFEqual(currentApp, heldApp),
@@ -4672,7 +4743,28 @@ extension AccessibilityChannel {
                         "track_index": physical?.currentIndex() ?? index,
                     ]))
                 }
-                if !editorIsHeld(allowOwnNamePreview: true) { return committedSetterResult() }
+                // The setter can also leave a pending edit. Refuse before Return
+                // when the member names or selection changed under that preview.
+                func refusePendingStackEdit() -> ChannelResult? {
+                    guard parent, ordinaryWindowIsFocused(), runtime.logicProPID() == heldPID, runtime.focusedApplicationPID() == heldPID,
+                          processRuntime.logicIsFrontmost(),
+                          let focused: AXUIElement = AXHelpers.getAttribute(heldApp, kAXFocusedUIElementAttribute, runtime: runtime.ax),
+                          CFEqual(focused, editor),
+                          let owner: AXUIElement = AXHelpers.getAttribute(editor, kAXWindowAttribute, runtime: runtime.ax),
+                          CFEqual(owner, window),
+                          let value: String = AXHelpers.getAttribute(editor, kAXValueAttribute, runtime: runtime.ax),
+                          value.utf8.elementsEqual(desired.utf8),
+                          let finalFocus: AXUIElement = AXHelpers.getAttribute(heldApp, kAXFocusedUIElementAttribute, runtime: runtime.ax),
+                          CFEqual(finalFocus, editor) else { return nil }
+                    // Only cancel the retained editor. Escape could hit a replacement focus.
+                    let cancelled = AXHelpers.performAction(editor, kAXCancelAction, runtime: runtime.ax)
+                    return .error(HonestContract.encodeStateC(error: .readbackMismatch,
+                        hint: "Stack edit lost its verified selection or names. Return was withheld.",
+                        extras: ["write_attempted": true, "return_sent": false, "cancel_acknowledged": cancelled]))
+                }
+                if !editorIsHeld(allowOwnNamePreview: true) {
+                    return refusePendingStackEdit() ?? committedSetterResult()
+                }
                 let editorValue: String? = AXHelpers.getAttribute(editor, kAXValueAttribute as String, runtime: runtime.ax)
                 let editorFocus = readLogicKeyboardFocus(runtime: runtime)
                 // The owned setter may close its editor during that value read,
@@ -4688,7 +4780,10 @@ extension AccessibilityChannel {
                       value.utf8.elementsEqual(desired.utf8),
                       case .textEditing = editorFocus,
                       ExactTrackNameAdapter.coupledMenuWritePermitted(allowOwnPreview: true, ownedEditor: editor),
-                      editorIsHeld(allowOwnNamePreview: true), mouseRuntime.postKeyEvent(0x24),
+                      editorIsHeld(allowOwnNamePreview: true) else {
+                    return refusePendingStackEdit() ?? refusal("Editor custody changed before Return")
+                }
+                guard mouseRuntime.postKeyEvent(0x24),
                       targetStillHeld(requiringExclusiveSelection: true),
                       let after = readHeldName(), after.utf8.elementsEqual(desired.utf8) else {
                     return refusal("Ordinary rename editor value was attempted but its committed readback is unavailable")
@@ -4698,6 +4793,7 @@ extension AccessibilityChannel {
                     "track_index": physical?.currentIndex() ?? index,
                 ]))
             }
+            if parent { return refusal("Stack name editor does not expose a writable value") }
             // Opening the menu is a UI attempt, not ownership of a name preview.
             // The first name input must still match both original before names.
             var nameInputStarted = false

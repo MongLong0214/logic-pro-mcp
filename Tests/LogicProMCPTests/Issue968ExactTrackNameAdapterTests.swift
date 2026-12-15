@@ -44,6 +44,7 @@ private final class ExactNameFixture: @unchecked Sendable {
     var menuFocusedEditor: AXUIElement?
     var typedCodeUnits: [UInt16] = []
     var postedReturn = false
+    var onReturn: (@Sendable () -> Void)?
     var onTypedCodeUnit: (@Sendable () -> Void)?
     var typingPostReportsFailure = false
     var returnReportsFailure = false
@@ -241,6 +242,10 @@ private final class ExactNameFixture: @unchecked Sendable {
                         }
                         return true
                     }
+                    if let menuFocusedEditor, CFEqual(element, menuFocusedEditor), action == kAXCancelAction as String {
+                        events.append("cancel_editor")
+                        return true
+                    }
                     guard ([field] + additionalNameFields).contains(where: { CFEqual($0, element) }),
                           [kAXPressAction as String, kAXConfirmAction as String].contains(action) else {
                         Issue.record("Unexpected exact-name fixture action")
@@ -360,6 +365,7 @@ private final class ExactNameFixture: @unchecked Sendable {
                     writes.append(name)
                     builder.setAttribute(header, kAXTitleAttribute as String, name)
                     builder.setAttribute(field, kAXDescriptionAttribute as String, name)
+                    onReturn?()
                     return !returnReportsFailure
                 },
                 postUnicodeScalar: { [self] code in
@@ -1042,28 +1048,70 @@ struct Issue968ExactTrackNameAdapterTests {
         }
     }
 
+    private func applicationEditorFixture() -> (ExactNameFixture, AXUIElement) {
+        let f = ExactNameFixture()
+        f.passiveHeaderNameLabel = true
+        f.builder.setAttribute(f.field, kAXValueAttribute as String, NSNumber(value: 0))
+        f.builder.setAttributeSettable(f.field, kAXValueAttribute as String, false)
+        let bar = f.builder.element(968_310), trackMenu = f.builder.element(968_311)
+        let menu = f.builder.element(968_312), rename = f.builder.element(968_313)
+        let editor = f.builder.element(968_314)
+        f.renameMenuItem = rename
+        f.menuFocusedEditor = editor
+        f.builder.setAttribute(f.app, kAXMenuBarAttribute as String, bar)
+        for (element, role) in [(bar, kAXMenuBarRole), (trackMenu, kAXMenuBarItemRole),
+                               (menu, kAXMenuRole), (rename, kAXMenuItemRole), (editor, kAXTextFieldRole)] {
+            f.builder.setAttribute(element, kAXRoleAttribute as String, role as String)
+        }
+        f.builder.setAttribute(trackMenu, kAXTitleAttribute as String, AXLocalePolicy.trackMenuBar.canonical)
+        f.builder.setAttribute(rename, kAXTitleAttribute as String, AXLocalePolicy.renameTrackMenuItem.canonical)
+        f.builder.setAttribute(editor, kAXWindowAttribute as String, f.window)
+        f.builder.setAttribute(editor, kAXValueAttribute as String, "A")
+        f.builder.setAttributeSettable(editor, kAXValueAttribute as String, true)
+        f.builder.setChildren(bar, [trackMenu]); f.builder.setChildren(trackMenu, [menu]); f.builder.setChildren(menu, [rename])
+        return (f, editor)
+    }
+
+    @Test(arguments: ["appOnly", "acquired", "multiple", "memberDrift", "foreignWindow", "selectionDrift", "afterReturn"])
+    func stackParentRename(_ fault: String) throws {
+        let (f, editor) = applicationEditorFixture()
+        let triangle = f.builder.element(968_315)
+        f.builder.setAttribute(triangle, kAXRoleAttribute as String, kAXDisclosureTriangleRole as String)
+        f.builder.setAttribute(triangle, kAXValueAttribute as String, 1)
+        f.builder.setChildren(triangle, [])
+        f.builder.setChildren(f.header, [f.field, triangle])
+        let (member, _) = f.appendTrack(name: "Violin", selected: fault == "multiple" || fault == "acquired")
+        let (_, secondName) = f.appendTrack(name: "Cello", selected: false)
+        f.permitsSelection = true
+        if fault == "multiple" {
+            f.onSelection = { f.builder.setAttribute(member, kAXSelectedAttribute as String, true) }
+        }
+        if fault == "afterReturn" {
+            f.onReturn = { f.builder.setAttribute(secondName, kAXDescriptionAttribute as String, "External") }
+        }
+        if fault == "foreignWindow" { f.builder.setAttribute(editor, kAXWindowAttribute as String, f.rail) }
+        f.onMenuEditorValueSet = {
+            if fault == "memberDrift" { f.builder.setAttribute(secondName, kAXDescriptionAttribute as String, "Viola") }
+            if fault == "selectionDrift" { f.builder.setAttribute(member, kAXSelectedAttribute as String, true) }
+        }
+        let result = f.execute(["index": "0", "name": "Strings"])
+        let body = try #require(sharedJSONObject(result.message))
+        let success = fault == "appOnly" || fault == "acquired"
+        if success || fault == "afterReturn" {
+            #expect(f.postedReturn)
+        } else {
+            #expect(!f.postedReturn)
+        }
+        #expect(f.typedCodeUnits.isEmpty)
+        #expect(body["state"] as? String == (success ? "A" : fault == "afterReturn" ? "B" : "C"))
+        if success { #expect(f.menuEditorValueWrites == ["Strings"]) }
+        if fault == "memberDrift" || fault == "selectionDrift" { #expect(f.events.last == "cancel_editor") }
+        if fault == "multiple" || fault == "foreignWindow" { #expect(f.menuEditorValueWrites.isEmpty) }
+    }
+
     @Test func registeredOrdinaryReferenceRenameAcquiresAndVerifiesForegroundBeforeItsMenu() async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
-            let f = ExactNameFixture()
-            f.passiveHeaderNameLabel = true
-            f.builder.setAttribute(f.field, kAXValueAttribute as String, NSNumber(value: 0))
-            f.builder.setAttributeSettable(f.field, kAXValueAttribute as String, false)
-            let bar = f.builder.element(968_310), trackMenu = f.builder.element(968_311)
-            let menu = f.builder.element(968_312), rename = f.builder.element(968_313)
-            let editor = f.builder.element(968_314)
-            f.renameMenuItem = rename
-            f.menuFocusedEditor = editor
-            f.builder.setAttribute(f.app, kAXMenuBarAttribute as String, bar)
-            for (element, role) in [(bar, kAXMenuBarRole), (trackMenu, kAXMenuBarItemRole),
-                                   (menu, kAXMenuRole), (rename, kAXMenuItemRole), (editor, kAXTextFieldRole)] {
-                f.builder.setAttribute(element, kAXRoleAttribute as String, role as String)
-            }
-            f.builder.setAttribute(trackMenu, kAXTitleAttribute as String, AXLocalePolicy.trackMenuBar.canonical)
-            f.builder.setAttribute(rename, kAXTitleAttribute as String, AXLocalePolicy.renameTrackMenuItem.canonical)
-            f.builder.setAttribute(editor, kAXWindowAttribute as String, f.window)
-            f.builder.setAttribute(editor, kAXValueAttribute as String, "A")
-            f.builder.setAttributeSettable(editor, kAXValueAttribute as String, true)
-            f.builder.setChildren(bar, [trackMenu]); f.builder.setChildren(trackMenu, [menu]); f.builder.setChildren(menu, [rename])
+            let (f, _) = applicationEditorFixture()
             let (project, target) = try await f.prepare(typedProducer: true)
             f.observedFocusedPID = 9001
             f.logicIsFrontmost = false

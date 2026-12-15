@@ -437,9 +437,16 @@ enum TrackStackEngine {
         body["stack"] = after.nodeJSON(node)
         body["requested_kind"] = kind.rawValue
         body["requested_members"] = memberNames
-        guard node.kind == kind, members == memberNames else {
+        let header = node.header.trimmingCharacters(in: .whitespacesAndNewlines)
+        let survivors = after.entries.enumerated().filter { $0.offset != firstPosition }
+        guard !header.isEmpty, header != "0", node.kind == kind,
+              members.elementsEqual(memberNames, by: { $0.utf8.elementsEqual($1.utf8) }),
+              zip(survivors, before.entries).allSatisfy({ $0.element.row.name.utf8.elementsEqual($1.row.name.utf8) }),
+              let index = after.entries[firstPosition].visibleIndex,
+              let settled = surface.rows(), settled.indices.contains(index),
+              settled[index].isStackHeader == true, settled[index].name.utf8.elementsEqual(node.header.utf8) else {
             return stateC(.readbackMismatch, reason: "created_stack_mismatch",
-                          hint: "A stack was created but its kind or members do not read as requested.",
+                          hint: "A stack was created but its name, kind or preserved track names could not be verified.",
                           action: action, written: true, residual: after.json, extras: body)
         }
         body["tracks"] = after.json["tracks"]
@@ -622,7 +629,7 @@ struct AXTrackStackSurface: TrackStackSurface {
                 AXValueExtractors.extractTrackState(from: header, index: index, runtime: ax,
                                                     readingTypeHelp: false, stoppingBeforeHelp: { false })
             }
-            guard let state else { return nil }
+            guard let state, state.liveIdentityBacked == true else { return nil }
             var row = TrackStackRow(name: state.name, isStackHeader: state.isStackHeader, collapsed: state.stackCollapsed,
                                     checkBoxes: boxes, sliders: sliders, selected: state.selectionReadback,
                                     muted: state.isMuted, soloed: state.isSoloed,
@@ -635,19 +642,27 @@ struct AXTrackStackSurface: TrackStackSurface {
     }
 
     /// The main Mixer's strips, when strip i is visible header i's for every header (checked by name).
-    private func mixerStrips(matching rows: [TrackStackRow]) -> (mixer: AXUIElement, strips: [AXUIElement])? {
+    private func mixerStrips(matching rows: [TrackStackRow], disclosure: Int? = nil) -> (mixer: AXUIElement, strips: [AXUIElement])? {
         guard let window = window(),
               case .found(let mixer) = AXLogicProElements.mixerAreaLookup(in: window, runtime: runtime),
               let strips = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer, runtime: ax)?.strips,
               strips.count >= rows.count else { return nil }
-        for (index, row) in rows.enumerated() where AXHelpers.getDescription(strips[index], runtime: ax) != row.name {
-            return nil
+        for (index, row) in rows.enumerated() {
+            guard let description = AXHelpers.getDescription(strips[index], runtime: ax), !description.isEmpty else { return nil }
+            if description.utf8.elementsEqual(row.name.utf8) { continue }
+            // Renaming a stack header can leave the aux strip's original name.
+            // Only its disclosure switch can use the two exclusive selections
+            // instead. Every other visible pair must still match by name.
+            guard disclosure == index, row.isStackHeader == true,
+                  AccessibilityChannel.selectionStatesAreExclusive(rows.map(\.selected), index: index),
+                  case .observed(let only) = AXMixerStripBinding.selectedChildRead(of: mixer, census: strips, runtime: ax),
+                  CFEqual(only, strips[index]) else { return nil }
         }
         return (mixer, strips)
     }
 
     func toggleDisclosure(row: Int, restoring: Bool) -> Bool {
-        guard let rows = rows(), rows.indices.contains(row), let mixer = mixerStrips(matching: rows),
+        guard let rows = rows(), rows.indices.contains(row), let mixer = mixerStrips(matching: rows, disclosure: row),
               case .success(let children) = AXHelpers.childrenResult(mixer.strips[row], runtime: ax) else { return false }
         let switches = children.filter {
             AXHelpers.getRole($0, runtime: ax) == (kAXButtonRole as String)
@@ -659,11 +674,15 @@ struct AXTrackStackSurface: TrackStackSurface {
     }
 
     func select(rows wanted: [Int]) -> Bool {
+        select(rows: wanted, permittingWrite: { true })
+    }
+
+    func select(rows wanted: [Int], permittingWrite: () -> Bool) -> Bool {
         guard let rows = rows(), wanted.allSatisfy(rows.indices.contains), let mixer = mixerStrips(matching: rows),
               AXHelpers.isAttributeSettable(mixer.mixer, kAXSelectedChildrenAttribute, runtime: ax) == true else { return false }
         let target = Set(wanted)
         if rows.indices.allSatisfy({ (rows[$0].selected == true) == target.contains($0) }) { return true }
-        guard Self.actuate({ AXHelpers.setAttribute(mixer.mixer, kAXSelectedChildrenAttribute,
+        guard permittingWrite(), Self.actuate({ AXHelpers.setAttribute(mixer.mixer, kAXSelectedChildrenAttribute,
                                                     wanted.map { mixer.strips[$0] } as CFArray, runtime: ax) }) else { return false }
         return wait(1.5) {
             guard let now = self.rows(), now.count == rows.count else { return false }

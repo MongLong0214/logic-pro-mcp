@@ -27,6 +27,7 @@ import Testing
         var selected: Set<ObjectIdentifier> = []
         var sheet: TrackStackKind?? = nil   // .some(nil) open, nothing chosen
         var stackCounter = 0
+        var createdName: String?
         var toggles = 0
         var failToggleOnRestore = false
         var createButtonWorks = true
@@ -99,7 +100,7 @@ import Testing
             let chosen = visible.filter { selected.contains(ObjectIdentifier($0)) }
             guard let first = chosen.first, let parent = first.parent, let at = parent.children.firstIndex(where: { $0 === first }) else { return false }
             stackCounter += 1
-            let header = Node(kind == .folder ? "Sub \(stackCounter)" : "Sum \(stackCounter)", kind: kind)
+            let header = Node(createdName ?? (kind == .folder ? "Sub \(stackCounter)" : "Sum \(stackCounter)"), kind: kind)
             header.collapsed = kind == .folder
             for n in chosen { n.parent?.children.removeAll { $0 === n } }
             add(header, to: parent, at: min(at, parent.children.count))
@@ -204,6 +205,14 @@ import Testing
         #expect(f["kind"] as? String == "folder")
         #expect(f["members"] as? [String] == ["A", "B"])
         #expect(try #require(f["collapsed"] as? Bool))
+    }
+
+    @Test(arguments: ["", "  ", "0"])
+    func createdNameMustRead(_ value: String) {
+        let logic = FakeLogic(["A", "B", "C"])
+        logic.createdName = value
+        let result = Self.json(TrackStackEngine.create(logic, kind: .summing, indices: [1, 2]))
+        #expect(result["state"] as? String == "C")
     }
 
     @Test("create refuses tracks of different nesting levels before any change")
