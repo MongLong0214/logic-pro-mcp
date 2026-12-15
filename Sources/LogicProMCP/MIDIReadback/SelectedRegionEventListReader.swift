@@ -274,6 +274,12 @@ enum SelectedRegionEventListReader {
             "row_selection_restored": result.rowSelectionRestored,
             "visible_rows_after_read": result.visibleRowsAfterRead.rawValue,
         ]
+        let flags = [AXLocalePolicy.eventListColumnL.canonical, AXLocalePolicy.eventListColumnM.canonical]
+        let unavailable = rows.enumerated().compactMap { index, row -> [String: Any]? in
+            let columns = flags.filter { row[$0] == nil }
+            return columns.isEmpty ? nil : ["row_index": index, "columns": columns]
+        }
+        if !unavailable.isEmpty { response["unavailable_event_flags"] = unavailable }
         if let binding = result.binding {
             response["scope"] = "selected_region_event_list_observation"
             response["reason"] = "timing_and_traversal_unproven"

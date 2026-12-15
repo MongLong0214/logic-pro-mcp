@@ -1720,6 +1720,59 @@ import Testing
         #expect(actions.actions.isEmpty)
     }
 
+    @Test(arguments: [false, true])
+    func nativeFlagFailureOnlyAllowsReadOnlyObservation(hollow: Bool) throws {
+        let f = try Self.arrangeFixture(hollow: hollow)
+        let b = f.builder
+        let flags = f.rows.flatMap { AXHelpers.getChildren($0, runtime: b.makeAXRuntime()).prefix(2) }
+        let runtime = b.makeLogicRuntime(appElement: f.app, childrenResultHandler: { element in
+            flags.contains(element) ? .failure(.init(raw: AXError.failure.rawValue)) : nil
+        }, setAttributeHandler: nil, performActionHandler: { _, _ in true })
+        if hollow {
+            let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+            #expect(throws: EventListReadbackCollectorError.rowSelectionFailed(index: 1)) { try attempt.result.get() }
+        } else {
+            let result = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+            let json = SelectedRegionEventListReader.responseJSON(result)
+            let body = try #require(sharedJSONObject(json))
+            let rows = try #require(body["raw_rows"] as? [[String: Any]])
+            #expect(rows.count == 2)
+            #expect(rows.allSatisfy { $0.count == 6 && $0["L"] == nil && $0["M"] == nil })
+            let missing = try #require(body["unavailable_event_flags"] as? [[String: Any]])
+            #expect(missing.compactMap { $0["row_index"] as? Int } == [0, 1])
+            #expect(missing.allSatisfy { $0["columns"] as? [String] == ["L", "M"] })
+            let verified = try #require(body["verified"] as? Bool)
+            #expect(!verified)
+            let data = Data(json.utf8)
+            let violations = QualificationLiveGateValueChecks.midiRowsViolations(
+                responseData: data, expectedNoteCount: 2, expectedPitches: [60, 60]
+            )
+            #expect(violations.isEmpty)
+            let oracle = try #require(SemanticOracleTable.byOperationID[.midiReadSelectedRegionEvents])
+            let valid = try #require(oracle.evaluate(responseData: data, readbackData: Data("{}".utf8)) as Bool?)
+            #expect(valid)
+        }
+        #expect(throws: EventListReadbackCollectorError.contextChanged) { try Self.collect(f, runtime: runtime) }
+        #expect(b.setCalls.isEmpty)
+    }
+
+    @Test func nativeFlagFailureCannotMaskDriftBetweenPasses() throws {
+        let f = try Self.arrangeFixture()
+        let b = f.builder
+        let mute = AXHelpers.getChildren(f.rows[1], runtime: b.makeAXRuntime())[1]
+        let probe = Probe()
+        let runtime = b.makeLogicRuntime(appElement: f.app, childrenResultHandler: { element in
+            guard element == mute else { return nil }
+            probe.reads += 1
+            return probe.reads == 2 ? .failure(.init(raw: AXError.failure.rawValue)) : nil
+        }, setAttributeHandler: nil, performActionHandler: { _, _ in true })
+        let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+        #expect(throws: EventListReadbackCollector.WindowStitchRefusal.passDrift(key: 1)) {
+            try attempt.result.get()
+        }
+        #expect(b.setCalls.isEmpty)
+    }
+
     @Test(arguments: [0, 1])
     func unreadableFlagsCannotLookUnset(column: Int) throws {
         for fault in ["description", "timeout", "unsupported", "noValue"] {

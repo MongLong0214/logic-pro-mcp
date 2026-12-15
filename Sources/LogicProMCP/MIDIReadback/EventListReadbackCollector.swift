@@ -61,6 +61,7 @@ enum EventListReadbackCollector {
         let population: [AXUIElement]
         var isCurrent: () -> Bool
         var permitsMaterialization = true
+        var permitsUnavailableFlags = false
         var writeAttempted = false
         var lastConfirmed: AXUIElement?
         var lostAuthority = false
@@ -271,6 +272,7 @@ enum EventListReadbackCollector {
         var telemetry = RowSelectionTelemetry(original: originalRows, population: baseline.rows,
                                               isCurrent: stillCurrent,
                                               permitsMaterialization: target?.permitsMaterialization ?? true)
+        telemetry.permitsUnavailableFlags = true
         guard telemetry.ownsSelection(in: table, runtime: runtime.ax) else {
             return refusal(EventListReadbackCollectorError.contextChanged)
         }
@@ -602,7 +604,9 @@ enum EventListReadbackCollector {
         let cells = AXHelpers.getChildren(row, runtime: runtime)
         var counts: [String: Int] = [:]
         for (index, id) in headers.orderedIDs.enumerated() where cells.indices.contains(index) {
-            counts[id.id] = AXHelpers.getChildren(cells[index], runtime: runtime).count
+            if case .success(let children) = AXHelpers.childrenResult(cells[index], runtime: runtime) {
+                counts[id.id] = children.count
+            }
         }
         return counts
     }
@@ -1223,7 +1227,9 @@ enum EventListReadbackCollector {
         var retriedRead = false
 
         while true {
-            let window = try readVirtualWindow(rows, table: table, headers: headers, runtime: runtime)
+            let window = try readVirtualWindow(
+                rows, table: table, headers: headers, runtime: runtime, telemetry: &telemetry
+            )
             windows.append(window)
             observedKeys.formUnion(window.rows.map(\.key))
             if observedKeys.count == rows.count { return windows }
@@ -1283,7 +1289,8 @@ enum EventListReadbackCollector {
         _ rows: [AXUIElement],
         table: AXUIElement,
         headers: HeaderBinding,
-        runtime: AXHelpers.Runtime
+        runtime: AXHelpers.Runtime,
+        telemetry: inout RowSelectionTelemetry
     ) throws -> VirtualWindowObservation {
         // Virtualization can recycle controls between windows. Within one
         // window every cell and value must represent just one field.
@@ -1294,7 +1301,15 @@ enum EventListReadbackCollector {
         let observations = try rows.indices.compactMap { index -> VirtualWindowRow? in
             let row: RawEventRow
             do {
-                row = try readRow(rows[index], index: index, headers: headers, fields: &fields, runtime: runtime) {
+                row = try readRow(
+                    rows[index], index: index, headers: headers, fields: &fields, runtime: runtime,
+                    unavailableFlag: {
+                        guard telemetry.permitsUnavailableFlags, !telemetry.writeAttempted else {
+                            throw EventListReadbackCollectorError.contextChanged
+                        }
+                        telemetry.permitsMaterialization = false
+                    }
+                ) {
                     visible?.members.contains(rows[index]) == false
                 }
             } catch let EventListReadbackCollectorError.rowCellCountMismatch(_, expected, actual) where actual < expected {
@@ -1327,6 +1342,7 @@ enum EventListReadbackCollector {
         headers: HeaderBinding,
         fields: inout AXHelpers.ElementIdentitySet,
         runtime: AXHelpers.Runtime,
+        unavailableFlag: () throws -> Void = { throw EventListReadbackCollectorError.contextChanged },
         isOffscreen: () -> Bool = { false }
     ) throws -> RawEventRow {
         guard case .success(let cells) = AXHelpers.childrenResult(row, runtime: runtime) else {
@@ -1348,6 +1364,11 @@ enum EventListReadbackCollector {
             let children: [AXUIElement]
             switch AXHelpers.childrenResult(cell, runtime: runtime) {
             case .success(let items): children = items
+            case .failure(let error) where isFlag && error.raw == AXError.failure.rawValue:
+                // Visible Lock and Mute cells can fail AXChildren even with all note data present.
+                // Omit the key in a read-only observation. Only a successful empty read means off.
+                try unavailableFlag()
+                continue
             case .failure(let error) where !isFlag && error.raw == AXError.failure.rawValue && isOffscreen():
                 missingColumn = missingColumn ?? title
                 continue
