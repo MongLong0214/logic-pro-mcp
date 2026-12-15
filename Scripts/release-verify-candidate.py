@@ -188,9 +188,17 @@ def command_run(args):
             "candidate artifact digest is missing or malformed")
     jobs = flatten_pages(jobs_document, "jobs", "job")
     install = ("Verify and install exact candidate",)
+    package = (
+        "Bind dispatch to exact main candidate",
+        "Verify pinned Apple corpus, citations and every declared locale",
+        "Build release binary once",
+        "Sign release binary",
+        "Package release candidate",
+        "Verify package and fixed outer inventory",
+        "Upload immutable candidate",
+    )
     required_jobs = {
-        "candidate-package": ("macos-15-intel", ("Verify package and fixed outer inventory",
-                                                "Upload immutable candidate")),
+        "candidate-package": ("macos-15-intel", package),
         "candidate-install-macos-15-intel": ("macos-15-intel", install),
         "candidate-install-macos-26": ("macos-26", install),
     }
@@ -213,11 +221,17 @@ def command_run(args):
         steps = job.get("steps")
         require(isinstance(steps, list) and all(isinstance(step, dict) for step in steps),
                 f"candidate job has no valid steps: {job['name']}")
+        # The runner numbers steps, including setup and cleanup. Allow gaps,
+        # but the verified package must precede the upload of the candidate.
+        previous = 0
         for check in checks:
             matches = [step for step in steps if step.get("name") == check]
             require(len(matches) == 1 and matches[0].get("status") == "completed"
                     and matches[0].get("conclusion") == "success",
                     f"candidate job requires one successful '{check}': {job['name']}")
+            number = positive_decimal(matches[0].get("number"), f"step number for {check}")
+            require(number > previous, f"candidate step out of order: {check}")
+            previous = number
     print(json.dumps({
         "artifact_digest": digest,
         "artifact_id": artifact_id,

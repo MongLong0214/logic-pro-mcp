@@ -77,12 +77,16 @@ class CandidateVerifierTests(unittest.TestCase):
         ]}
         for job, runner, steps in zip(jobs["jobs"],
                 ["macos-15-intel", "macos-15-intel", "macos-26"], [
-                    ["Verify package and fixed outer inventory", "Upload immutable candidate"],
+                    ["Bind dispatch to exact main candidate",
+                     "Verify pinned Apple corpus, citations and every declared locale",
+                     "Build release binary once", "Sign release binary", "Package release candidate",
+                     "Verify package and fixed outer inventory", "Upload immutable candidate"],
                     ["Verify and install exact candidate"],
                     ["Verify and install exact candidate"],
                 ]):
             job["labels"] = [runner]
-            job["steps"] = [{"name": step, "status": "completed", "conclusion": "success"} for step in steps]
+            job["steps"] = [{"name": step, "number": number, "status": "completed", "conclusion": "success"}
+                            for number, step in enumerate(steps, start=1)]
         return workflow, run, artifacts, jobs
 
     def run_args(self, workflow, run, artifacts, jobs):
@@ -166,6 +170,28 @@ class CandidateVerifierTests(unittest.TestCase):
                         job["steps"][-1]["status"] = "in_progress"
                     result = self.invoke(*self.run_args(workflow, run, artifacts, jobs))
                     self.assertNotEqual(result.returncode, 0)
+
+    def test_package_requires_successful_steps_in_workflow_order(self):
+        for step in self.valid_run()[3]["jobs"][0]["steps"]:
+            with self.subTest(skipped=step["name"]):
+                workflow, run, artifacts, jobs = self.valid_run()
+                jobs["jobs"][0]["steps"][step["number"] - 1]["conclusion"] = "skipped"
+                self.assertNotEqual(self.invoke(*self.run_args(workflow, run, artifacts, jobs)).returncode, 0)
+
+        for fault in ("duplicate_number", "reversed", "missing_number", "boolean_number"):
+            with self.subTest(fault=fault):
+                workflow, run, artifacts, jobs = self.valid_run()
+                steps = jobs["jobs"][0]["steps"]
+                verify, upload = steps[-2:]
+                if fault == "duplicate_number":
+                    upload["number"] = verify["number"]
+                elif fault == "reversed":
+                    upload["number"], verify["number"] = verify["number"], upload["number"]
+                elif fault == "missing_number":
+                    del upload["number"]
+                else:
+                    steps[0]["number"] = True
+                self.assertNotEqual(self.invoke(*self.run_args(workflow, run, artifacts, jobs)).returncode, 0)
 
     def test_run_binds_artifact_origin_and_distinct_attempt_jobs(self):
         workflow, run, artifacts, jobs = self.valid_run()
