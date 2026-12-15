@@ -491,46 +491,37 @@ public enum PluginInspector {
 
     // MARK: - Live AX helpers (T0 v0.6 empirical findings)
 
-    /// Find the focused plugin window in Logic Pro's AX tree.
-    /// Heuristic: any window whose title doesn't contain ".logicx" AND has an
-    /// `AXPopUpButton` whose `value` contains "Preset"/"프리셋"/"Default" (the Setting dropdown).
-    // Internal (was public): only in-module callers + @testable tests use these;
-    // an internal default `runtime` value cannot back a public signature.
-    static func findFocusedPluginWindowAX(
+    /// Preset names are user content. A matching substring in another window
+    /// cannot establish which editor the caller is inspecting.
+    static func focusedSettingPopup(
         in app: AXUIElement,
-        runtime: AXHelpers.Runtime = .production
-    ) -> AXUIElement? {
-        let windows: [AXUIElement] = AXHelpers.getAttribute(app, kAXWindowsAttribute as String, runtime: runtime) ?? []
-        for w in windows {
-            let title = AXHelpers.getTitle(w, runtime: runtime) ?? ""
-            if title.contains(".logicx") { continue }
-            if findSettingPopupAX(in: w, runtime: runtime) != nil { return w }
-        }
-        return nil
-    }
+        runtime: AXHelpers.Runtime
+    ) -> (window: AXUIElement, popup: AXUIElement)? {
+        guard let window: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedWindowAttribute, runtime: runtime),
+              let windows: [AXUIElement] = AXHelpers.getAttribute(app, kAXWindowsAttribute, runtime: runtime),
+              windows.filter({ CFEqual($0, window) }).count == 1,
+              AXHelpers.getRole(window, runtime: runtime) == kAXWindowRole as String,
+              let title = AXHelpers.getTitle(window, runtime: runtime),
+              !title.contains(".logicx") else { return nil }
 
-    /// Walk window children for the Setting `AXPopUpButton` (T0 v0.6: NOT AXMenuButton).
-    /// Match by value containing "Preset"/"프리셋"/"Default".
-    static func findSettingPopupAX(
-        in element: AXUIElement,
-        depth: Int = 0,
-        max: Int = 8,
-        runtime: AXHelpers.Runtime = .production
-    ) -> AXUIElement? {
-        if depth > max { return nil }
-        let role = AXHelpers.getRole(element, runtime: runtime) ?? ""
-        if role == (kAXPopUpButtonRole as String) {
-            let v = (AXHelpers.getValue(element, runtime: runtime) as? String) ?? ""
-            // Verbatim (case-sensitive) substring match preserves the historical
-            // locator; only the EN/KO Setting-dropdown tokens move into policy.
-            if AXLocalePolicy.settingPopupValue.labels.contains(where: { v.contains($0) }) {
-                return element
+        guard case .success(let popups) = AXHelpers.censusDescendantResult(
+            of: window, role: kAXPopUpButtonRole as String, maxDepth: 8,
+            runtime: runtime, requiresCompleteTraversal: true
+        ) else { return nil }
+        // Keep the historical case-sensitive fragments, but require a single
+        // candidate before either action can open its menu.
+        var match: AXUIElement?
+        for popup in popups.matches {
+            guard let value = AXHelpers.getValue(popup, runtime: runtime) as? String else { return nil }
+            if AXLocalePolicy.settingPopupValue.labels.contains(where: { value.contains($0) }) {
+                guard match == nil else { return nil }
+                match = popup
             }
         }
-        for c in AXHelpers.getChildren(element, runtime: runtime) {
-            if let f = findSettingPopupAX(in: c, depth: depth + 1, max: max, runtime: runtime) { return f }
-        }
-        return nil
+        guard let match,
+              let current: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedWindowAttribute, runtime: runtime),
+              CFEqual(current, window) else { return nil }
+        return (window, match)
     }
 
     /// Read center-point of an AX element for CGEvent click. Delegates to the

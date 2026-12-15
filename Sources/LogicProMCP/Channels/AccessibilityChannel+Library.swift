@@ -106,8 +106,7 @@ extension AccessibilityChannel {
         guard let appRoot = AXLogicProElements.appRoot(runtime: runtime) else {
             return .error("Logic Pro is not running")
         }
-        // 2. Find focused plugin window (heuristic: has AXPopUpButton with "Preset"/"기본" value)
-        guard let pluginWin = PluginInspector.findFocusedPluginWindowAX(in: appRoot, runtime: runtime.ax) else {
+        guard let target = PluginInspector.focusedSettingPopup(in: appRoot, runtime: runtime.ax) else {
             return .error(HonestContract.encodeStateC(
                 error: .pluginWindowUnavailable,
                 hint: pluginWindowUnavailableHint,
@@ -123,10 +122,6 @@ extension AccessibilityChannel {
                 ]
             ))
         }
-        // 3. Locate Setting popup
-        guard let popup = PluginInspector.findSettingPopupAX(in: pluginWin, runtime: runtime.ax) else {
-            return .error("Setting popup not found in plugin window")
-        }
         // 4. Open the menu — AX-only ladder (ADR-001: no CGEvent last-resort).
         //    AXShowMenu is the canonical popup action per NSAccessibility; AXPress
         //    is the secondary. T0 verdict (v0.6) said raw AXPress was unreliable,
@@ -135,6 +130,10 @@ extension AccessibilityChannel {
         var menu: AXUIElement?
         let axOpenActions = [kAXShowMenuAction, kAXPressAction]
         for action in axOpenActions {
+            guard let current = PluginInspector.focusedSettingPopup(in: appRoot, runtime: runtime.ax),
+                  CFEqual(current.window, target.window), CFEqual(current.popup, target.popup) else {
+                return .error("The focused plug-in or its Setting popup changed before the menu opened.")
+            }
             // Fire the action but IGNORE its return code, then poll the AX tree
             // for the actually-open AXMenu. On real Logic 12.3 the Setting
             // AXPopUpButton returns a NON-ZERO AX status even when the action
@@ -143,7 +142,7 @@ extension AccessibilityChannel {
             // performAction return therefore fails closed on a menu that is in
             // fact open. Honest-contract: trust the OBSERVED state, not the
             // unreliable return code — fire, settle, then observe.
-            _ = AXHelpers.performAction(popup, action, runtime: runtime.ax)
+            _ = AXHelpers.performAction(current.popup, action, runtime: runtime.ax)
             try? await Task.sleep(nanoseconds: 350_000_000)
             if let found = PluginInspector.findOpenSettingMenuAX(in: appRoot, runtime: runtime.ax) {
                 menu = found

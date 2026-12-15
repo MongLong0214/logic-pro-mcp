@@ -20,7 +20,7 @@ import Testing
 
 /// Builds the AX tree `runLivePluginPresetScan` walks:
 ///   app
-///     ├─ kAXWindows   = [pluginWindow]           (findFocusedPluginWindowAX)
+///     ├─ kAXWindows   = [pluginWindow]           (focusedSettingPopup)
 ///     │     pluginWindow ── Setting AXPopUpButton (value "Default Preset")
 ///     └─ kAXChildren  = [settingMenu?]           (findOpenSettingMenuAX)
 ///           settingMenu ── N AXMenuItem leaves
@@ -47,6 +47,7 @@ private struct ScanPresetsFixture {
         b.setAttribute(popup, kAXValueAttribute as String, "Default Preset")
 
         b.setAttribute(app, kAXWindowsAttribute as String, [pluginWindow])
+        b.setAttribute(app, kAXFocusedWindowAttribute as String, pluginWindow)
 
         if menuIsOpen {
             b.setAttribute(menu, kAXRoleAttribute as String, kAXMenuRole as String)
@@ -123,4 +124,45 @@ private struct ScanPresetsFixture {
     #expect(object["human_intervention_requests"] as? Int == 0)
     #expect(object["human_dependent_transitions"] as? Int == 0)
     #expect(!result.message.contains("Open an instrument plugin window"))
+}
+
+@Test(arguments: ["missingFocus", "otherWindow", "duplicate", "focusChanged", "replaced", "wrongRole"])
+func presetLookupRequiresOneStableFocusedPopup(_ scenario: String) async {
+    let b = FakeAXRuntimeBuilder()
+    let app = b.element(1)
+    let editor = b.element(2)
+    let other = b.element(3)
+    let popup = b.element(4)
+    let sibling = b.element(5)
+    for window in [editor, other] {
+        b.setAttribute(window, kAXRoleAttribute as String, kAXWindowRole as String)
+        b.setAttribute(window, kAXTitleAttribute as String, "Instrument")
+    }
+    if scenario == "wrongRole" {
+        b.setAttribute(editor, kAXRoleAttribute as String, kAXGroupRole as String)
+    }
+    b.setAttribute(app, kAXWindowsAttribute as String, [editor, other])
+    if scenario != "missingFocus" {
+        b.setAttribute(app, kAXFocusedWindowAttribute as String, scenario == "otherWindow" ? other : editor)
+    }
+    for button in [popup, sibling] {
+        b.setAttribute(button, kAXRoleAttribute as String, kAXPopUpButtonRole as String)
+        b.setAttribute(button, kAXValueAttribute as String, "Default Preset")
+    }
+    b.setChildren(editor, scenario == "duplicate" ? [popup, sibling] : [popup])
+    let runtime = b.makeLogicRuntime(appElement: app, setAttributeHandler: nil,
+        performActionHandler: { [b] _, _ in
+            let count = b.attributeValue(b.element(1), "actions") as? Int ?? 0
+            b.setAttribute(b.element(1), "actions", count + 1)
+            if scenario == "focusChanged" {
+                b.setAttribute(b.element(1), kAXFocusedWindowAttribute as String, b.element(3))
+            }
+            if scenario == "replaced" { b.setChildren(b.element(2), [b.element(5)]) }
+            return false
+        })
+    let result = await AccessibilityChannel.runLivePluginPresetScan(runtime: runtime, settleMs: 0)
+    #expect(!result.isSuccess)
+    let expected = ["focusChanged", "replaced"].contains(scenario) ? 1 : 0
+    let count = b.attributeValue(app, "actions") as? Int ?? 0
+    #expect(count == expected)
 }
