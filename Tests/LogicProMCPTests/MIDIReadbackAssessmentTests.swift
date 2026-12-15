@@ -628,6 +628,27 @@ import Testing
             .noteCompleteness.partialReason == .timingUnproven)
     }
 
+    @Test func calibrationDistinguishesAdjacentDisplayedBarsAboveDoublePrecision() {
+        let calibration = CalibrationTriple(pitch: 60, velocity: 100, startTickValue: 9_007_199_254_740_993)
+        let bar: Int64 = 9_007_199_254_740_993
+        for observed in [bar - 1, bar] {
+            var row = Self.noteRow()
+            row[Self.posCol] = RawCell(valueDescription: nil, displayedGroup: [observed, 1, 1, 1])
+            row[Self.lenCol] = RawCell(valueDescription: nil, displayedGroup: [0, 0, 0, 1])
+            let snap = assessReadback(Self.evidence(
+                ppq: 480, passA: [RowKey(index: 0): row],
+                timing: .fixedMeter(ppq: 480, beats: 1, denominator: 4, divisions: 4),
+                calibration: calibration
+            ))
+            if observed == bar {
+                #expect(snap.complete)
+                #expect(snap.notes.first?.startTicks == (bar - 1) * 480)
+            } else {
+                #expect(snap.noteCompleteness.partialReason == .columnUnresolved)
+            }
+        }
+    }
+
     @Test func displayedTimingRejectsOverflowAndAmbiguousCalibration() {
         var row = Self.noteRow()
         row[Self.lenCol] = RawCell(valueDescription: nil, displayedGroup: [0, Int64.max, 1, 0])
@@ -794,7 +815,7 @@ import Testing
         let twoTo53 = 9_007_199_254_740_992.0
         let snap = assessReadback(Self.evidence(
             passA: [RowKey(index: 0): Self.noteRow(position: [twoTo53, 1, 0, 0])],
-            calibration: CalibrationTriple(pitch: 60, velocity: 100, startTickValue: twoTo53)
+            calibration: CalibrationTriple(pitch: 60, velocity: 100, startTickValue: Int64(twoTo53))
         ))
         #expect(snap.complete)
         #expect(snap.notes.first?.startTicks == 9_007_199_254_740_993)  // 2^53 + 1

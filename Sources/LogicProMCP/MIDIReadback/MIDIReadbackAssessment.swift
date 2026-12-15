@@ -207,8 +207,8 @@ private func evaluate(_ e: EventListReadbackEvidence) -> AssessmentOutcome {
     // The calibration triple must be mutually distinct so each value can pin a
     // different column; equal values would let one column satisfy two roles.
     guard calibration.pitch != calibration.velocity,
-          calibration.pitch != calibration.startTickValue,
-          calibration.velocity != calibration.startTickValue else {
+          Int64(exactly: calibration.pitch) != calibration.startTickValue,
+          Int64(exactly: calibration.velocity) != calibration.startTickValue else {
         return .incomplete(.calibrationNotDistinct)
     }
     guard columnsUniquelyResolve(roles: roles, calibration: calibration, harvest: e.harvest) else {
@@ -331,11 +331,9 @@ private func columnsUniquelyResolve(
     let pitchResolved = uniqueColumn { $0.sliderValue == calibration.pitch }
     let velResolved = uniqueColumn { $0.valueDescription.flatMap(Double.init) == calibration.velocity }
     let startResolved = uniqueColumn { cell in
-        // A later field may have no exact Double representation.
-        if let first = cell.displayedGroup?.first {
-            return Int64(exactly: calibration.startTickValue) == first
-        }
-        return cell.groupSliderValues?.first == calibration.startTickValue
+        let first = cell.displayedGroup?.first
+            ?? cell.groupSliderValues?.first.flatMap { Int64(exactly: $0) }
+        return first == calibration.startTickValue
     }
     return pitchResolved == pitchCol && velResolved == velCol && startResolved == posCol
 }

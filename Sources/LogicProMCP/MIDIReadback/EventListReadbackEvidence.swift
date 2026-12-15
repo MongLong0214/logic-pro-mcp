@@ -104,7 +104,8 @@ enum ColumnBinding: Sendable {
 struct CalibrationTriple: Sendable {
     let pitch: Double
     let velocity: Double
-    let startTickValue: Double
+    // The first displayed position field can exceed binary64 integer precision.
+    let startTickValue: Int64
 }
 
 // MARK: - Region identity
