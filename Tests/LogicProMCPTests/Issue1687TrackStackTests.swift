@@ -346,7 +346,11 @@ import Testing
         #expect(body["reason"] as? String == "stack_disclosure_unavailable")
         #expect(logic.toggles == 2)
         #expect(logic.rows() == before)
-        #expect(inner.collapsed == initiallyCollapsed)
+        if initiallyCollapsed {
+            #expect(inner.collapsed)
+        } else {
+            #expect(!inner.collapsed)
+        }
     }
 
     @Test func onlyRevealedStackNamesMayDifferDuringOuterRestoration() {
