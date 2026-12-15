@@ -110,6 +110,27 @@ def assign(manifest, ledger, items):
     }
 
 
+def encoder_inputs(encoder, inventory):
+    """Bind the embedding command to the installed weights, even after an in-place update."""
+    models = {x['name']: Path(x['path']) for x in read(inventory)['ml_models']}
+    command = [encoder]
+    contents = {}
+    for name in ('melspec.mlmodelc', 'CLAPAudioModel.mlmodelc'):
+        model = models[name]
+        command.append(model)
+        files = {p.relative_to(model).as_posix(): sha(p.read_bytes())
+                 for p in model.rglob('*') if p.is_file()}
+        if not files:
+            raise ValueError('missing encoder model files')
+        contents[name] = files
+    return command, contents
+
+
+def capture_hashes(out, panel):
+    return [[i, *[read(out / take / f'{i}.json')['sha'] for take in ('first', 'second')]]
+            for i in panel.valid]
+
+
 def windows(clips):
     """Use every training bar exactly once. Pad the final partial window with zeros."""
     full = resample_poly(np.concatenate(clips), 16000, RATE)
@@ -218,25 +239,31 @@ def main():
         print(k, len(v), 'fallback', len(set(v) & set(result['fallback'])))
 
     if args.encoder:
-        models = {x['name']: Path(x['path']) for x in read(args.inventory)['ml_models']}
-        command = [args.encoder, models['melspec.mlmodelc'], models['CLAPAudioModel.mlmodelc']]
+        command, contents = encoder_inputs(args.encoder, args.inventory)
         panel = Panel(args.out)
+        if not (args.out / 'encoder.json').exists() and any(args.out.glob('*-tagged.json')):
+            raise ValueError('missing encoder inputs for existing rankings')
         write(
             args.out / 'encoder.json',
             {
                 'encoder': sha(args.encoder.read_bytes()),
+                'models': contents,
+                'families': sha((args.out / 'families.json').read_bytes()),
+                'catalog': sha((args.out / 'catalog.json').read_bytes()),
+                'takes': capture_hashes(args.out, panel),
+                'excluded': panel.excluded,
                 'inventory': sha(args.inventory.read_bytes()),
                 'panel': sha((args.out / 'panel.json').read_bytes()),
             },
         )
-        for role in sorted(panel.roles, key=lambda r: (r != 'bass', len(result['families'][r]))):
+        for role in sorted(panel.roles, key=lambda r: (r != 'bass', len(result['families'].get(r, [])))):
             target = args.out / (role + '-tagged.json')
             if target.exists():
                 if read(target).get('stem') != sha((args.stems / (role.capitalize() + '.wav')).read_bytes()):
                     raise ValueError('reference changed')
                 continue
             report = compare(
-                panel, role, result['families'][role], command, args.stems / (role.capitalize() + '.wav')
+                panel, role, result['families'].get(role, []), command, args.stems / (role.capitalize() + '.wav')
             )
             write(target, report)
             print(role, len(report['rows']), report.get('top1'), report.get('rho'), flush=True)

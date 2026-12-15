@@ -98,12 +98,13 @@ def tagged_inputs(args, panel, root):
     hashes = {name: sha(path.read_bytes()) for name, path in files.items()}
     if hashes['library'] != catalog['inventory'] or hashes['renderer'] != catalog['renderer']:
         raise ValueError('capture inputs changed')
-    hashes['takes'] = [[i, *[json.loads((args.out/take/f'{i}.json').read_bytes())['sha']
-                             for take in ('first', 'second')]] for i in panel.valid]
+    from stock_tags import capture_hashes, encoder_inputs
+    command, hashes['models'] = encoder_inputs(args.encoder, args.tag_inventory)
+    hashes['takes'] = capture_hashes(args.out, panel)
     root.mkdir(exist_ok=True)
+    if not (root/'inputs.json').exists() and (any(root.glob('*/tagged.json')) or any(root.glob('*/*.npy'))):
+        raise ValueError('missing calibration inputs for existing trials')
     write(root/'inputs.json', hashes)
-    models = {x['name']: Path(x['path']) for x in json.loads(args.tag_inventory.read_bytes())['ml_models']}
-    command = [args.encoder, models['melspec.mlmodelc'], models['CLAPAudioModel.mlmodelc']]
     return json.loads(files['families'].read_bytes())['families'], command
 
 

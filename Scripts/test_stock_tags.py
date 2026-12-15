@@ -1,5 +1,6 @@
 """Offline checks for source-tag attribution and paired audio embeddings."""
 
+import json
 import sqlite3
 import sys
 import tempfile
@@ -10,6 +11,16 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from stock_tags import RATE, assign, identify, similarity, windows
+
+
+def model_fixture(out):
+    models = []
+    for name in ('melspec.mlmodelc', 'CLAPAudioModel.mlmodelc'):
+        folder = out / name
+        (folder / 'weights').mkdir(parents=True)
+        (folder / 'weights/data.bin').write_bytes(b'original')
+        models.append(dict(name=name, path=str(folder)))
+    return models
 
 
 class TagTests(unittest.TestCase):
@@ -68,6 +79,72 @@ class TagTests(unittest.TestCase):
             windows([np.array([np.nan])])
 
 
+class RankingResumeTests(unittest.TestCase):
+    def setUp(self):
+        from unittest.mock import patch
+        from rank_stock import write
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.out = out = Path(tmp.name)
+        write(out / 'inventory', dict(ml_models=model_fixture(out)))
+        write(out / 'catalog.json', dict(patches=[dict(hash='program')]))
+        write(out / 'routes.json', [])
+        write(out / 'panel.json', [dict(role='bass', frames=1, events=[])])
+        for take in ('first', 'second'):
+            (out / take).mkdir()
+            self.capture(take, b'aaaa')
+        (out / 'encoder').write_bytes(b'encoder')
+        (out / 'Bass.wav').write_bytes(b'stem')
+        args = ['stock_tags', str(out / 'inventory'), str(out), '--encoder', str(out / 'encoder'),
+                '--stems', str(out)]
+        self.families = {'bass': [0]}
+        assignments = dict(families=self.families, routes=[], fallback=[])
+        for mock in (patch.object(sys, 'argv', args), patch('stock_tags.assign', return_value=assignments)):
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def capture(self, take, pcm):
+        from rank_stock import sha
+        (self.out / take / '0.pcm').write_bytes(pcm)
+        (self.out / take / '0.json').write_text(json.dumps(dict(status='ok', sha=sha(pcm))))
+
+    def test_missing_family_records_empty_result(self):
+        from stock_tags import main, read
+        self.families.clear()
+        main()
+        self.assertEqual(read(self.out / 'bass-tagged.json')['rows'], [])
+
+    def test_orphaned_ranking_cannot_acquire_new_input_hashes(self):
+        from stock_tags import main, sha
+        (self.out / 'bass-tagged.json').write_text(json.dumps(dict(stem=sha(b'stem'))))
+        with self.assertRaisesRegex(ValueError, 'missing encoder'):
+            main()
+        self.assertFalse((self.out / 'encoder.json').exists())
+
+    def test_changed_model_or_valid_capture_cannot_reuse_ranking(self):
+        from unittest.mock import patch
+        from stock_tags import main, sha
+        result = dict(rows=[], stem=sha(b'stem'))
+        with patch('stock_tags.compare', return_value=result) as compare:
+            main()
+            main()
+            self.assertEqual(compare.call_count, 1)
+            for change in ('weights', 'take'):
+                with self.subTest(change=change):
+                    weights = self.out / 'CLAPAudioModel.mlmodelc/weights/data.bin'
+                    if change == 'weights':
+                        weights.write_bytes(b'modified')
+                    else:
+                        self.capture('second', b'bbbb')
+                    try:
+                        with self.assertRaisesRegex(ValueError, 'changed input'):
+                            main()
+                    finally:
+                        weights.write_bytes(b'original')
+                        self.capture('second', b'aaaa')
+
+
 class CalibrationTests(unittest.TestCase):
     def test_tagged_bank_uses_aliases_but_excludes_failed_and_silent_takes(self):
         from stock_calibrate import tagged_bank
@@ -95,7 +172,6 @@ class CalibrationTests(unittest.TestCase):
             self.assertEqual([rank(scores[t], 2, 'clap') for t in trials], [1, 2, 2])
 
     def test_tagged_restart_rejects_changed_family_or_take(self):
-        import json
         from types import SimpleNamespace
         from stock_calibrate import sha, tagged_inputs
 
@@ -105,9 +181,7 @@ class CalibrationTests(unittest.TestCase):
                                    encoder=out/'encoder', tag_inventory=out/'tags', fx=out/'fx')
             for path in (args.library, args.renderer, args.encoder, args.fx, out/'panel.json'):
                 path.write_bytes(b'fixture')
-            args.tag_inventory.write_text(json.dumps({'ml_models': [
-                {'name': name, 'path': name} for name in ('melspec.mlmodelc', 'CLAPAudioModel.mlmodelc')
-            ]}))
+            args.tag_inventory.write_text(json.dumps(dict(ml_models=model_fixture(out))))
             (out/'catalog.json').write_text(json.dumps(dict(inventory=sha(b'fixture'), renderer=sha(b'fixture'))))
             for take in ('first', 'second'):
                 (out/take).mkdir()
@@ -117,9 +191,16 @@ class CalibrationTests(unittest.TestCase):
             panel = SimpleNamespace(valid=[0])
             root = out/'identity-tagged'
             self.assertEqual(tagged_inputs(args, panel, root)[0], {'bass': [0]})
-            for path in (families, out/'second/0.json'):
+            for path in (families, out/'second/0.json', out/'melspec.mlmodelc/weights/data.bin'):
                 original = path.read_bytes()
                 path.write_text('{"sha":"changed"}')
                 with self.assertRaisesRegex(ValueError, 'changed input'):
                     tagged_inputs(args, panel, root)
                 path.write_bytes(original)
+
+            (root / 'inputs.json').unlink()
+            (root / 'bass').mkdir()
+            (root / 'bass/dry-0.npy').write_bytes(b'old query')
+            with self.assertRaisesRegex(ValueError, 'missing calibration'):
+                tagged_inputs(args, panel, root)
+            self.assertFalse((root / 'inputs.json').exists())
