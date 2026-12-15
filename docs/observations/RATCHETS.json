@@ -74,9 +74,12 @@
         "mixerScrollToMenuItem",
         "mixerScrollToOutputsMenuItem",
         "mixerTrackStackSwitch",
+        "mixerTypeFilterAudio",
+        "mixerTypeFilterAux",
         "mixerTypeFilterBus",
         "mixerTypeFilterInput",
         "mixerTypeFilterInstrument",
+        "mixerTypeFilterMIDI",
         "mixerTypeFilterMasterVCA",
         "mixerTypeFilterOutput",
         "noInputMenuLabel",
@@ -200,9 +203,12 @@
         "mixerScrollToOutputsMenuItem",
         "mixerStripNameField",
         "mixerTrackStackSwitch",
+        "mixerTypeFilterAudio",
+        "mixerTypeFilterAux",
         "mixerTypeFilterBus",
         "mixerTypeFilterInput",
         "mixerTypeFilterInstrument",
+        "mixerTypeFilterMIDI",
         "mixerTypeFilterMasterVCA",
         "mixerTypeFilterOutput",
         "noInputMenuLabel",
@@ -321,8 +327,12 @@
         "mixerScrollToMenuItem",
         "mixerScrollToOutputsMenuItem",
         "mixerTrackStackSwitch",
+        "mixerTypeFilterAudio",
+        "mixerTypeFilterAux",
         "mixerTypeFilterBus",
         "mixerTypeFilterInput",
+        "mixerTypeFilterInstrument",
+        "mixerTypeFilterMIDI",
         "mixerTypeFilterMasterVCA",
         "mixerTypeFilterOutput",
         "noInputMenuLabel",
@@ -446,9 +456,12 @@
         "mixerScrollToMenuItem",
         "mixerScrollToOutputsMenuItem",
         "mixerTrackStackSwitch",
+        "mixerTypeFilterAudio",
+        "mixerTypeFilterAux",
         "mixerTypeFilterBus",
         "mixerTypeFilterInput",
         "mixerTypeFilterInstrument",
+        "mixerTypeFilterMIDI",
         "mixerTypeFilterMasterVCA",
         "mixerTypeFilterOutput",
         "noInputMenuLabel",
@@ -580,9 +593,12 @@
         "mixerScrollToMenuItem",
         "mixerScrollToOutputsMenuItem",
         "mixerTrackStackSwitch",
+        "mixerTypeFilterAudio",
+        "mixerTypeFilterAux",
         "mixerTypeFilterBus",
         "mixerTypeFilterInput",
         "mixerTypeFilterInstrument",
+        "mixerTypeFilterMIDI",
         "mixerTypeFilterMasterVCA",
         "mixerTypeFilterOutput",
         "noInputMenuLabel",
@@ -704,9 +720,12 @@
         "mixerScrollToMenuItem",
         "mixerScrollToOutputsMenuItem",
         "mixerTrackStackSwitch",
+        "mixerTypeFilterAudio",
+        "mixerTypeFilterAux",
         "mixerTypeFilterBus",
         "mixerTypeFilterInput",
         "mixerTypeFilterInstrument",
+        "mixerTypeFilterMIDI",
         "mixerTypeFilterMasterVCA",
         "mixerTypeFilterOutput",
         "noInputMenuLabel",
@@ -953,14 +972,16 @@
         "mixerCreateAuxiliaryChannelStrip",
         "mixerMenuHideDirection",
         "mixerMenuShowDirection",
-        "mixerPresentationTracks",
         "mixerScrollToMenuItem",
         "mixerScrollToOutputsMenuItem",
         "mixerStripNameField",
         "mixerTrackStackSwitch",
+        "mixerTypeFilterAudio",
+        "mixerTypeFilterAux",
         "mixerTypeFilterBus",
         "mixerTypeFilterInput",
         "mixerTypeFilterInstrument",
+        "mixerTypeFilterMIDI",
         "mixerTypeFilterMasterVCA",
         "mixerTypeFilterOutput",
         "navigateMenuBar",
@@ -1219,7 +1240,6 @@
         "mixerMenuHideDirection",
         "mixerMenuShowDirection",
         "mixerNamedElement",
-        "mixerPresentationAll",
         "mixerScrollToMenuItem",
         "mixerTrackStackSwitch",
         "moveMenuItem",
@@ -2081,47 +2101,63 @@
     "cells_not_measured_on_current_version.de-DE": {
       "date": "2026-12-16",
       "members": [
+        "mixerTypeFilterAudio",
+        "mixerTypeFilterAux",
+        "mixerTypeFilterMIDI",
         "pluginWindowViewSwitcher"
       ],
-      "reason": "The application menu title was credited to the plug-in view switcher. Its AXMenuButton description still needs a current plug-in window observation."
+      "reason": "The application menu title was credited to the plug-in view switcher. Its AXMenuButton description still needs a current plug-in window observation. Arrange menu titles cannot verify Mixer filter checkbox descriptions. The current captures expose the filter group only in Korean and both Chinese locales."
     },
     "cells_not_measured_on_current_version.en-US": {
       "date": "2026-12-16",
       "members": [
         "automationModeTrim",
+        "mixerTypeFilterAudio",
+        "mixerTypeFilterAux",
+        "mixerTypeFilterMIDI",
         "pluginWindowViewSwitcher"
       ],
-      "reason": "The application menu title was credited to the plug-in view switcher. Its AXMenuButton description still needs a current plug-in window observation. Edit menu Trim also cannot establish a track header automation value."
+      "reason": "The application menu title was credited to the plug-in view switcher. Its AXMenuButton description still needs a current plug-in window observation. Edit menu Trim also cannot establish a track header automation value. Arrange menu titles cannot verify Mixer filter checkbox descriptions. The current captures expose the filter group only in Korean and both Chinese locales."
     },
     "cells_not_measured_on_current_version.es-ES": {
       "date": "2026-12-16",
       "members": [
+        "mixerTypeFilterAudio",
+        "mixerTypeFilterAux",
+        "mixerTypeFilterInstrument",
+        "mixerTypeFilterMIDI",
         "pluginWindowViewSwitcher"
       ],
-      "reason": "The application menu title was credited to the plug-in view switcher. Its AXMenuButton description still needs a current plug-in window observation."
+      "reason": "The application menu title was credited to the plug-in view switcher. Its AXMenuButton description still needs a current plug-in window observation. Arrange menu titles cannot verify Mixer filter checkbox descriptions. The current captures expose the filter group only in Korean and both Chinese locales."
     },
     "cells_not_measured_on_current_version.fr-FR": {
-      "date": "2026-12-15",
+      "date": "2026-12-16",
       "members": [
-        "midiCommandRegionEnd",
-        "midiCommandRegionLoop",
-        "midiCommandRegionStart"
+        "mixerTypeFilterAudio",
+        "mixerTypeFilterAux",
+        "mixerTypeFilterMIDI"
       ],
-      "reason": "#1516 derives Loop and both region boundary queries from localized resources. The Key Commands rows have not been verified in the running interface."
+      "reason": "#1516 derives Loop and both region boundary queries from localized resources. The Key Commands rows have not been verified in the running interface. Arrange menu titles cannot verify Mixer filter checkbox descriptions. The current captures expose the filter group only in Korean and both Chinese locales."
     },
     "cells_not_measured_on_current_version.it-IT": {
       "date": "2026-12-16",
       "members": [
+        "mixerTypeFilterAudio",
+        "mixerTypeFilterAux",
+        "mixerTypeFilterMIDI",
         "pluginWindowViewSwitcher"
       ],
-      "reason": "The application menu title was credited to the plug-in view switcher. Its AXMenuButton description still needs a current plug-in window observation."
+      "reason": "The application menu title was credited to the plug-in view switcher. Its AXMenuButton description still needs a current plug-in window observation. Arrange menu titles cannot verify Mixer filter checkbox descriptions. The current captures expose the filter group only in Korean and both Chinese locales."
     },
     "cells_not_measured_on_current_version.ja-JP": {
       "date": "2026-12-16",
       "members": [
+        "mixerTypeFilterAudio",
+        "mixerTypeFilterAux",
+        "mixerTypeFilterMIDI",
         "pluginWindowViewSwitcher"
       ],
-      "reason": "The application menu title was credited to the plug-in view switcher. Its AXMenuButton description still needs a current plug-in window observation."
+      "reason": "The application menu title was credited to the plug-in view switcher. Its AXMenuButton description still needs a current plug-in window observation. Arrange menu titles cannot verify Mixer filter checkbox descriptions. The current captures expose the filter group only in Korean and both Chinese locales."
     },
     "cells_not_measured_on_current_version.ko-KR": {
       "date": "2026-12-16",
@@ -2131,13 +2167,13 @@
       "reason": "The application menu title was credited to the plug-in view switcher. Its AXMenuButton description still needs a current plug-in window observation."
     },
     "cells_not_measured_on_current_version.pt-BR": {
-      "date": "2026-12-15",
+      "date": "2026-12-16",
       "members": [
-        "midiCommandRegionEnd",
-        "midiCommandRegionLoop",
-        "midiCommandRegionStart"
+        "mixerTypeFilterAudio",
+        "mixerTypeFilterAux",
+        "mixerTypeFilterMIDI"
       ],
-      "reason": "#1516 derives Loop and both region boundary queries from localized resources. The Key Commands rows have not been verified in the running interface."
+      "reason": "#1516 derives Loop and both region boundary queries from localized resources. The Key Commands rows have not been verified in the running interface. Arrange menu titles cannot verify Mixer filter checkbox descriptions. The current captures expose the filter group only in Korean and both Chinese locales."
     },
     "cells_not_measured_on_current_version.zh-CN": {
       "date": "2026-12-16",
