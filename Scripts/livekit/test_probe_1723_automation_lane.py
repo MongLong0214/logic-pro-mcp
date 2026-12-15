@@ -439,33 +439,37 @@ class ProbeTests(unittest.TestCase):
         self.assertNotIn("stable", self.output)
 
     def test_enablement_read_cannot_authorize_creation_after_target_drift(self):
-        for change in ("track", "region", "mode", "project", "sheet"):
-            with self.subTest(change=change):
+        changes = ("track", "region", "mode", "sheet", "trim", "project")
+        for change, trigger in ((change, n) for change in changes for n in (1, 2)):
+            with self.subTest(change=change, trigger=trigger):
                 ax = self.fresh()
-                enabled = False
+                checks = 0
 
                 def read(item, key):
-                    nonlocal enabled
+                    nonlocal checks
                     if (item, key) == ("make_points", "AXEnabled"):
-                        enabled = True
-                        if change == "project":
+                        checks += 1
+                        if checks == trigger and change == "project":
                             ax.foreign = True
-                        if change == "sheet":
+                        if checks == trigger and change == "sheet":
                             ax.tree["main_window"].append("sheet_child")
-                    if enabled and change == "mode" and (item, key) == ("mode_box", "AXValue"):
-                        return {"status": 0, "value": "Touch"}
-                    if enabled and change == "region" and (item, key) == ("clip", "AXSelected"):
-                        return {"status": 0, "value": False}
+                    if checks >= trigger:
+                        if change == "region" and (item, key) == ("clip", "AXSelected"):
+                            return {"status": 0, "value": False}
+                        if change == "mode" and (item, key) == ("mode_box", "AXValue"):
+                            return {"status": 0, "value": "Touch"}
+                        if change == "trim" and (item, key) == ("level_box", "AXValue"):
+                            return {"status": -25212, "value": None}
 
                 def children(item, key, previous):
-                    if enabled and change == "track" and (item, key) == ("rail", "AXSelectedChildren"):
+                    if checks >= trigger and change == "track" and (item, key) == ("rail", "AXSelectedChildren"):
                         return {"status": 0, "elements": ["h3"]}
 
                 ax.read_hook = read
                 ax.child_hook = children
                 with self.assertRaises(RuntimeError):
                     self.run_probe("create")
-                self.assertTrue(enabled)
+                self.assertEqual(checks, trigger)
                 self.assertNotIn("make_points", ax.actions)
 
     def test_creation_disabled_during_target_check_is_not_dispatched(self):

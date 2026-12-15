@@ -280,6 +280,8 @@ def probe(lang, project, scenario, out):
             confirm_lane()
             require(ax.same(menu(*trail), item), "Automation command changed")
             require(value(item, "AXEnabled"), "Menu action unavailable")
+            # Menu re-resolution and its final enabled read can change the lane.
+            confirm_lane()
         focused()
         require(ax.perform(item, "AXPress") == 0, "Menu action unavailable")
         time.sleep(1)
@@ -352,6 +354,7 @@ def probe(lang, project, scenario, out):
         mode_value = c.attrs(mode, ("AXValue",), "Automation Mode")["AXValue"]["value"]
         level = c.attrs(button, ("AXValue", "AXValueDescription"), "Automation Value")
         c.expect(name == labels["Volume"] and isinstance(mode_value, str) and matches(mode_value, "automationModeRead")
+                 and level["AXValue"]["status"] == cb.AX_SUCCESS and level["AXValue"]["value"] is not None
                  and level["AXValueDescription"]["value"], "Expected a readable Volume lane in Read mode")
         return {"parameter": name, "mode": mode_value, "raw": level["AXValue"]["value"],
                 "display": level["AXValueDescription"]["value"], "settable": bool(flag.value), "gaps": c.gaps}
