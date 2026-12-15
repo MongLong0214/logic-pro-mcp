@@ -1127,17 +1127,24 @@ enum EventListReadbackCollector {
             maxDepth: 16,
             runtime: runtime
         )
+        // Resolve all roles from one title sample per control. Re-reading a
+        // changing title per role can make one checkbox stand in for two.
+        let labeled = controls.map { (element: $0, title: AXHelpers.getTitle($0, runtime: runtime)) }
+        var bound = AXHelpers.ElementIdentitySet()
         var evidence: [FilterEvidence.Checkbox] = []
         for filter in filterTitles {
-            let matches = controls.filter {
-                filter.labels.matches(AXHelpers.getTitle($0, runtime: runtime))
-            }
-            guard matches.count == 1, let control = matches.first,
+            let matches = labeled.filter { filter.labels.matches($0.title) }
+            guard matches.count == 1, let control = matches.first?.element, bound.insert(control),
                   let checked = AXValueExtractors.extractButtonState(control, runtime: runtime)
             else {
                 throw EventListReadbackCollectorError.filterEvidenceIncomplete(
                     title: filter.labels.canonical
                 )
+            }
+            // A stable table can still exclude every note. Stop before paging
+            // instead of selecting rows from the remaining event classes.
+            if filter.id == .noteEvents && !checked {
+                throw EventListReadbackCollectorError.noteEventsHidden
             }
             evidence.append(.init(id: filter.id.rawValue, checked: checked))
         }
@@ -1639,6 +1646,7 @@ enum EventListReadbackCollectorError: Error, Equatable, Sendable, CustomStringCo
     case paneAtRegionLevel
     case headerMismatch(expected: String, actual: String?)
     case filterEvidenceIncomplete(title: String)
+    case noteEventsHidden
     case itemCountMissing
     case regionPathMissing
     case rowsUnavailable
@@ -1678,6 +1686,7 @@ enum EventListReadbackCollectorError: Error, Equatable, Sendable, CustomStringCo
         case .paneAtRegionLevel: return "Event List is at region level; event-level rows are unavailable."
         case let .headerMismatch(expected, actual):
             return "Event List column mismatch at \(expected): found \(actual ?? "<missing>")."
+        case .noteEventsHidden: return "The Event List Notes filter is off."
         case let .filterEvidenceIncomplete(title): return "Event List filter evidence is incomplete: \(title)."
         case .itemCountMissing: return "Event List Number of Items text is unavailable."
         case .regionPathMissing: return "Event List Region Path text is unavailable."

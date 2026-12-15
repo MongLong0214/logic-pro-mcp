@@ -554,8 +554,12 @@ import Testing
         #expect(counter.selectedIndices == expected)
     }
 
-    private static func arrangeFixture(hollow: Bool = false) throws -> Fixture {
-        let fixture = fixture(hollowRows: hollow ? [1] : [])
+    private static func arrangeFixture(
+        hollow: Bool = false,
+        headers: [String] = Self.headerTitles,
+        omittedFilter: String? = nil
+    ) throws -> Fixture {
+        let fixture = fixture(headerTitles: headers, hollowRows: hollow ? [1] : [], omittedFilterTitle: omittedFilter)
         let b = fixture.builder
         let window = try #require(AXLogicProElements.mainWindow(runtime: b.makeLogicRuntime(appElement: fixture.app)))
         b.setFrame(window, x: 0, y: 0, width: 1200, height: 400)
@@ -2584,6 +2588,72 @@ import Testing
         }
         #expect(counter.actions == [kAXShowMenuAction as String, kAXCancelAction as String])
         #expect(AXHelpers.getChildren(fixture.viewButton, runtime: runtime.ax).count == 1)
+    }
+
+    @Test(arguments: [false, true])
+    func hiddenNotesCannotAuthorizeRawRowsOrPaging(hollow: Bool) throws {
+        let f = try Self.arrangeFixture(hollow: hollow)
+        let b = f.builder
+        let runtime = b.makeLogicRuntime(appElement: f.app, attributeValueHandler: { element, key in
+            guard key == kAXValueAttribute as String,
+                  b.attributeValue(element, kAXTitleAttribute as String) as? String == "Notes" else { return nil }
+            return .some(NSNumber(value: 0))
+        }, setAttributeHandler: nil, performActionHandler: { _, _ in true })
+        do {
+            _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+            Issue.record("A filtered table supplied a selected-region observation")
+        } catch {
+            let body = try #require(sharedJSONObject(SelectedRegionEventListReader.refusalJSON(error)))
+            #expect(body["reason"] as? String == "event_list_notes_hidden")
+            #expect(!(try #require(body["row_selection_write_attempted"] as? Bool)))
+            #expect(body["raw_rows"] == nil)
+            #expect(body["region_ref"] == nil)
+        }
+        #expect(throws: EventListReadbackCollectorError.noteEventsHidden) { try Self.collect(f, runtime: runtime) }
+        #expect(b.setCalls.isEmpty)
+    }
+
+    @Test func publicReaderDistinguishesUnavailableEventListInputs() throws {
+        let cases: [(Fixture, String)] = [
+            (try Self.arrangeFixture(omittedFilter: "Controller"), "event_list_filters_incomplete"),
+            (try Self.arrangeFixture(headers: Self.headerTitles.filter { $0 != "Val" }), "event_list_columns_unavailable"),
+            (try Self.arrangeFixture(headers: ["L", "M", "위치", "이름", "트랙", "길이"]), "event_list_at_region_level"),
+            (try Self.arrangeFixture(), "event_list_tab_not_selected"),
+        ]
+        for (fixture, reason) in cases {
+            let b = fixture.builder
+            if reason == "event_list_tab_not_selected" {
+                b.setAttribute(fixture.eventTab, kAXValueAttribute as String, 0)
+            }
+            let runtime = b.makeLogicRuntime(appElement: fixture.app)
+            let failure = try #require(throws: SelectedRegionEventListReader.ReadAttemptFailure.self) {
+                _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+            }
+            let body = try #require(sharedJSONObject(SelectedRegionEventListReader.refusalJSON(failure)))
+            #expect(body["reason"] as? String == reason)
+            #expect(!failure.rowSelectionWriteAttempted)
+            #expect(body["raw_rows"] == nil)
+            #expect(body["region_ref"] == nil)
+            #expect(b.setCalls.isEmpty)
+        }
+    }
+
+    @Test func oneChangingCheckboxCannotSupplyTwoRequiredFilters() {
+        let f = Self.fixture(omittedFilterTitle: "Controller")
+        let b = f.builder
+        b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+        let probe = Probe()
+        let runtime = b.makeLogicRuntime(appElement: f.app, attributeValueHandler: { element, key in
+            guard key == kAXTitleAttribute as String,
+                  b.attributeValue(element, key) as? String == "Notes" else { return nil }
+            probe.reads += 1
+            return probe.reads % Self.filterControls.count == 4 ? .some("Controller" as NSString) : nil
+        }, setAttributeHandler: nil, performActionHandler: { _, _ in true })
+        let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+        #expect(throws: EventListReadbackCollectorError.filterEvidenceIncomplete(title: "Controller")) {
+            try attempt.result.get()
+        }
+        #expect(b.setCalls.isEmpty)
     }
 
     @Test func incompleteFilterSetIsRefused() throws {

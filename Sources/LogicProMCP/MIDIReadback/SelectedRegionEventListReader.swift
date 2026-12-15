@@ -77,6 +77,11 @@ enum SelectedRegionEventListReader {
         case selectionChanged
         case regionBindingUnavailable
         case eventListContextChanged
+        case noteEventsHidden
+        case eventListFiltersIncomplete
+        case eventListColumnsUnavailable
+        case eventListAtRegionLevel
+        case eventListTabNotSelected
         case eventRowsChanged
         case eventListObservationUnavailable
     }
@@ -193,6 +198,18 @@ enum SelectedRegionEventListReader {
         } catch EventListReadbackCollector.WindowStitchRefusal.overlapChanged,
                 EventListReadbackCollector.WindowStitchRefusal.passDrift {
             throw failedHarvest(.eventRowsChanged)
+        } catch EventListProbeRefusal.eventTabNotSelected {
+            throw failedHarvest(.eventListTabNotSelected)
+        } catch EventListReadbackCollectorError.paneAtRegionLevel {
+            throw failedHarvest(.eventListAtRegionLevel)
+        } catch EventListReadbackCollectorError.headerUnavailable,
+                EventListReadbackCollectorError.headerSortButtonsUnavailable,
+                EventListReadbackCollectorError.headerMismatch {
+            throw failedHarvest(.eventListColumnsUnavailable)
+        } catch EventListReadbackCollectorError.filterEvidenceIncomplete {
+            throw failedHarvest(.eventListFiltersIncomplete)
+        } catch EventListReadbackCollectorError.noteEventsHidden {
+            throw failedHarvest(.noteEventsHidden)
         } catch EventListReadbackCollectorError.contextChanged {
             throw failedHarvest(.eventListContextChanged)
         } catch {
@@ -284,6 +301,16 @@ enum SelectedRegionEventListReader {
             reason = "selection_changed_during_collection"
         case Refusal.regionBindingUnavailable:
             reason = "selected_region_binding_unavailable"
+        case Refusal.eventListTabNotSelected:
+            reason = "event_list_tab_not_selected"
+        case Refusal.eventListAtRegionLevel:
+            reason = "event_list_at_region_level"
+        case Refusal.eventListColumnsUnavailable:
+            reason = "event_list_columns_unavailable"
+        case Refusal.eventListFiltersIncomplete:
+            reason = "event_list_filters_incomplete"
+        case Refusal.noteEventsHidden:
+            reason = "event_list_notes_hidden"
         case Refusal.eventListContextChanged:
             reason = "event_list_context_changed"
         case Refusal.eventRowsChanged:
