@@ -61,6 +61,21 @@ struct PianoRollTransformTests {
         )
     }
 
+    @Test func quantizePreservesLargeTickPositionsAndRoundsHalfTicksAwayFromZero() {
+        // An odd grid multiple beyond the exact integer range of Double.
+        let target = (Int64(1) << 56) - 1
+        let notes = [target - 3, target, target + 3].map { note(pitch: 60, start: $0) }
+        func starts(_ strength: Double) -> [Int64] {
+            applyTransform(
+                .quantize(grid: .quarter, strength: strength, swing: 0),
+                to: notes, ppq: 15
+            ).map(\.startTicks)
+        }
+        #expect(starts(0) == notes.map(\.startTicks))
+        #expect(starts(0.5) == [target - 1, target, target + 2])
+        #expect(starts(1) == [target, target, target])
+    }
+
     @Test func humanizeIsSeedDeterministic() {
         let notes = [
             note(pitch: 60, start: 100, velocity: 30),

@@ -90,6 +90,7 @@ private func quantized(
     let gridTicks = grid.ticks(ppq: ppq)
     guard gridTicks > 0 else { return notes }
     let appliedStrength = strength.isFinite ? min(max(strength, 0), 1) : 0
+    guard appliedStrength > 0 else { return notes }
     let appliedSwing = swing.isFinite ? min(max(swing, -1), 1) : 0
 
     return notes.map { note in
@@ -103,9 +104,21 @@ private func quantized(
         let (swungTarget, swingOverflow) = baseTarget.addingReportingOverflow(swingOffset)
         guard !swingOverflow else { return note }
 
-        let interpolated = Double(note.startTicks)
-            + (Double(swungTarget) - Double(note.startTicks)) * appliedStrength
-        return replacing(note, startTicks: roundedInt64(interpolated))
+        if appliedStrength == 1 { return replacing(note, startTicks: swungTarget) }
+
+        // Convert only the grid-relative displacement. Absolute ticks may exceed
+        // Double's exact integer range even when the displacement is one tick.
+        let (delta, overflow) = swungTarget.subtractingReportingOverflow(note.startTicks)
+        guard !overflow else { return note }
+        let shift = Double(delta) * appliedStrength
+        // Half ticks round away from zero in the final position. When moving
+        // toward zero that means rounding the displacement toward zero.
+        let towardZero = swungTarget.magnitude < note.startTicks.magnitude
+        let halfTick = abs(shift - shift.rounded()) == 0.5
+        let step = shift.rounded(towardZero && halfTick ? .towardZero : .toNearestOrAwayFromZero)
+        guard let ticks = Int64(exactly: step) else { return note }
+        let (start, startOverflow) = note.startTicks.addingReportingOverflow(ticks)
+        return startOverflow ? note : replacing(note, startTicks: start)
     }
 }
 
