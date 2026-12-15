@@ -361,6 +361,21 @@ struct TempoMapAXTests {
         #expect(fixture.writeElementIDs.isEmpty)
     }
 
+    @Test("position padding cannot distinguish two events for a write")
+    func paddedDuplicateRefusesBeforeAction() throws {
+        let fixture = TempoListFixture(
+            tempo: 118, reportedCountText: "2개의 이벤트",
+            duplicatePosition: " 1  1\t1 1", duplicatePositionTempo: 130
+        )
+        let result = try #require(refusal(from: TempoMapAX.setExistingTempo(
+            at: 0, to: 119, in: fixture.window, localeIdentifier: "ko-KR",
+            clock: fixture.clock(), runtime: fixture.runtime()
+        )))
+        #expect(result.failure == .ambiguousPosition(position: "1 1 1 1 ", matches: 2))
+        #expect(result.forward == .none)
+        #expect(fixture.unitActions.isEmpty)
+    }
+
     @Test("a duplicate introduced after the initial snapshot refuses the fresh pre-write inventory")
     func duplicateBeforeFreshWriteCannotAuthorizeIndexWrite() throws {
         let fixture = TempoListFixture(
@@ -1440,6 +1455,7 @@ private final class TempoListFixture: @unchecked Sendable {
     private var postWriteAXRowsReads = 0
     private let postWriteAXRowsReadFailureAt: Int?
     private let postWriteAXRowsReadFailureDelay: TimeInterval
+    private let duplicatePosition: String
     private let duplicatePositionTempo: Double?
     private let duplicateInjectionPhase: DuplicateInjectionPhase
     private let reportedCountText: String
@@ -1485,6 +1501,7 @@ private final class TempoListFixture: @unchecked Sendable {
         postWriteAXRowsReadDelay: TimeInterval = 0,
         postWriteAXRowsReadFailureAt: Int? = nil,
         postWriteAXRowsReadFailureDelay: TimeInterval = 0,
+        duplicatePosition: String = "1 1 1 1 ",
         duplicatePositionTempo: Double? = nil,
         duplicateInjectionPhase: DuplicateInjectionPhase = .initial,
         peerTempo: Double? = nil,
@@ -1507,6 +1524,7 @@ private final class TempoListFixture: @unchecked Sendable {
         self.postWriteAXRowsReadDelay = postWriteAXRowsReadDelay
         self.postWriteAXRowsReadFailureAt = postWriteAXRowsReadFailureAt
         self.postWriteAXRowsReadFailureDelay = postWriteAXRowsReadFailureDelay
+        self.duplicatePosition = duplicatePosition
         self.duplicatePositionTempo = duplicatePositionTempo
         self.duplicateInjectionPhase = duplicateInjectionPhase
         self.reportedCountText = reportedCountText
@@ -1779,7 +1797,7 @@ private final class TempoListFixture: @unchecked Sendable {
             builder.setAttribute(
                 duplicatePositionGroup,
                 kAXDescriptionAttribute as String,
-                "1 1 1 1 "
+                duplicatePosition
             )
             builder.setAttribute(
                 duplicateTempoGroup,

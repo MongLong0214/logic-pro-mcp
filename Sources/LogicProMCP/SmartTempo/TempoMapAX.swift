@@ -1290,8 +1290,11 @@ enum TempoMapAX {
     }
 
     private static func positionMatchCount(_ position: String, in events: [Event]) -> Int {
-        events.reduce(into: 0) { count, event in
-            if event.position == position { count += 1 }
+        // Display padding cannot disambiguate rows. Keep the raw position for
+        // freshness checks so formatting drift still stops a pending write.
+        let fields = position.split(whereSeparator: \.isWhitespace)
+        return events.reduce(into: 0) { count, event in
+            if event.position.split(whereSeparator: \.isWhitespace) == fields { count += 1 }
         }
     }
 
