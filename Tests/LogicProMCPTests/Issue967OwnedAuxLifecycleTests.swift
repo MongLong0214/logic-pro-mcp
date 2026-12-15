@@ -88,6 +88,7 @@ struct Issue967OwnedAuxLifecycleTests {
         let optionMenu: AXUIElement
         let editMenu: AXUIElement
         var createPresses = 0
+        var busOccupied = false
         var deletePresses = 0
         var delay = 0
         var issued = false
@@ -2026,7 +2027,8 @@ struct Issue967OwnedAuxLifecycleTests {
         }
     }
 
-    @Test func occupiedBusCannotReplayTheHeldAllocation() async throws {
+    @Test(arguments: [false, true])
+    func occupiedBusCannotPublishOrReplayTheHeldAllocation(duringCreation: Bool) async throws {
         let preview = namespace([])
         guard case .allocate(let allocation) = Namespace.decision(for: 3, expected: preview.binding, snapshot: preview)
         else { Issue.record("Expected allocation"); return }
@@ -2035,12 +2037,26 @@ struct Issue967OwnedAuxLifecycleTests {
         try await owned(f) {
             let document = try #require(try AXLogicProElements.projectPickerDocumentRead(f.window, runtime: f.runtime).get())
             let request = OwnedAuxLifecycle.Destination(intent: .create(allocation)) {
-                (document, f.createPresses == 0 ? preview : occupied)
+                (document, f.busOccupied ? occupied : preview)
             }
-            let context = try f.context(nativeControls: true, destination: request)
-            guard case .creation(_, let first) = await context.resolveDestination()
-            else { Issue.record("Expected initial creation"); return }
-            #expect(first.inverse != nil)
+            let context = try f.context(nativeControls: true, destination: request, waitForNextSample: {
+                if duringCreation && f.createPresses > 0 { f.busOccupied = true }
+            })
+            let first = await context.resolveDestination()
+            if duringCreation {
+                guard case .reconciliation(let result) = first else {
+                    Issue.record("A newly occupied bus cannot be returned as allocated")
+                    return
+                }
+                #expect(result.status == .residual)
+                #expect(result.diagnostic == "created_allocation_changed")
+                #expect(result.created != nil && result.defaults != nil)
+                #expect(result.inverse == nil)
+            } else {
+                guard case .creation(_, let result) = first else { Issue.record("Expected initial creation"); return }
+                #expect(result.inverse != nil)
+                f.busOccupied = true
+            }
             let actions = f.mouseEvents
             guard case .reconciliation(let replay) = await context.resolveDestination()
             else { Issue.record("A changed allocation must not replay as created"); return }
@@ -2058,6 +2074,7 @@ struct Issue967OwnedAuxLifecycleTests {
         let occupied = namespace(["foreign"])
         let f = Fixture()
         f.modelTrackAppend()
+        f.readFocusFault = "healthy"
         try await owned(f) {
             let document = try #require(try AXLogicProElements.projectPickerDocumentRead(f.window, runtime: f.runtime).get())
             let request = OwnedAuxLifecycle.Destination(intent: .create(allocation)) {
@@ -2066,6 +2083,9 @@ struct Issue967OwnedAuxLifecycleTests {
             let context = try f.context(destination: request)
             let proof = try #require(await context.create().inverse)
             #expect(await context.appendArrangeTrack(for: proof).status == .appended)
+            let focus = await context.prepareCreatedTrackReadFocus(for: proof)
+            #expect(focus.status == .rejectedBeforeWrite)
+            #expect(f.readFocusPresses == 0)
             let actions = f.mouseEvents
             let result = await context.initializeInputBus(for: proof, destination: 3)
             #expect(result.status == .rejectedBeforeWrite)

@@ -1147,7 +1147,7 @@ enum OwnedAuxLifecycle {
                       let bookend = census(), same(current, bookend),
                       let decidingFocus = currentFocus(), CFEqual(focus.element, decidingFocus.element),
                       selectedOnly(current[index]),
-                      actionContextCurrent() else {
+                      allocationCurrent(), actionContextCurrent() else {
                     return trackReceipt(.rejectedBeforeWrite, "created_track_read_focus_before_changed")
                 }
                 // The ordinal is a refusal-only UI bookend, not an Aux identity
@@ -1331,7 +1331,14 @@ enum OwnedAuxLifecycle {
             case .create(let allocation):
                 let result = await create()
                 switch result.status {
-                case .created: return .creation(allocation, result)
+                case .created:
+                    // Creation can suspend after the click. Keep the observed strip
+                    // even when the requested bus is no longer available.
+                    guard allocationCurrent() else {
+                        return .reconciliation(receipt(.residual, strip: result.created,
+                            defaults: result.defaults, diagnostic: "created_allocation_changed"))
+                    }
+                    return .creation(allocation, result)
                 case .rejectedBeforeWrite: return .creationRefused(result)
                 case .pending, .configurationPartial, .residual, .removed: return .reconciliation(result)
                 }
