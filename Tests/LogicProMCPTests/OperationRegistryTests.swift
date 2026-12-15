@@ -708,6 +708,8 @@ struct OperationRegistryTests {
         // keep — the rest of this family cannot read back what they did.
         ("edit.move_to_playhead", "move_to_playhead", .defaultInstall, .readbackRequired),
         ("edit.rename_region", "rename_region", .defaultInstall, .readbackRequired),
+        ("edit.write_chord", "write_chord", .defaultInstall, .readbackRequired),
+        ("edit.read_chords", "read_chords", .defaultInstall, .readbackRequired),
     ]
 
     @Test("edit registry is exact, unique, and isolated")

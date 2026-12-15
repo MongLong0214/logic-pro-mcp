@@ -198,6 +198,7 @@ struct OperationCatalogTests {
         ],
         .editQuantize: ["grid", "value"],
         .editRenameRegion: ["current_name", "name", "start_bar", "track"],
+        .editWriteChord: ["bar", "bass", "extensions", "quality", "replace_existing", "root"],
         .editDuplicate: ["scope"],
         .projectOpen: ["confirmed", "path"],
         .projectSaveAs: ["confirmed", "path"],

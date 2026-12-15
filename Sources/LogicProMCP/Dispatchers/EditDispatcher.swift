@@ -31,6 +31,8 @@ struct EditDispatcher: OperationTraceDispatching {
         "move_to_playhead": .unverifiedIsError("region.move_to_playhead"),
     ]
 
+    static let chordQualities = AccessibilityChannel.ChordQuality.allCases.map(\.rawValue)
+
     static let validQuantizeGrids = [
         "1/1", "1/2", "1/4", "1/8", "1/16", "1/32", "1/64", "1/4T", "1/8T", "1/16T",
     ]
@@ -41,7 +43,7 @@ struct EditDispatcher: OperationTraceDispatching {
             Editing actions in Logic Pro. \
             Commands: undo, redo, cut, copy, paste, delete, select_all, \
             split, join, quantize, bounce_in_place, normalize, duplicate, toggle_step_input, \
-            move_to_playhead, rename_region. \
+            move_to_playhead, rename_region, write_chord, read_chords. \
             Params by command: \
             quantize -> { value: String } ("1/4", "1/8", "1/16", etc.); \
             duplicate -> { scope?: "selection" | "all_regions" } defaults to the selection. \
@@ -57,6 +59,14 @@ struct EditDispatcher: OperationTraceDispatching {
             and is currently named current_name; refused before any write when no region or more \
             than one occupies that slot or its name differs; State A only when a fresh read of the \
             region shows the new name; \
+            write_chord -> { bar: Int (≥1), root: String (C, C#, Db … B), quality: major|minor|sus2|sus4|5|augmented|diminished, \
+            extensions?: [String] (6, 7, maj7, 9, 11, 13, b5, #5, b9, #9, #11, b13), bass?: String, \
+            replace_existing?: Bool (default false) } moves the playhead to the bar, shows the Chord Track if hidden \
+            (and hides it again after), creates a chord there and sets root, type, extensions and bass in Logic's chord \
+            editor. A chord already starting at that bar is refused before any write unless replace_existing is true. \
+            State A only when the Chord Track reads back exactly the requested chord name at that bar, e.g. \
+            "d major/f sharp"; otherwise State B with the observed name; \
+            read_chords -> {} lists the visible chord groups on the Chord Track with start_bar and name; \
             Most others -> {} (operate on current selection)
             """,
         inputSchema: .object([
@@ -158,6 +168,62 @@ struct EditDispatcher: OperationTraceDispatching {
                 ])
             }
             return await finalizeTrace(toolTextResultTreatingUnverifiedAsError(result), traceID: traceID)
+
+        case "write_chord":
+            guard let bar = intParamOrNil(params, "bar"), (1...TransportDispatcher.maxGotoBar).contains(bar) else {
+                return toolInvalidParamsResult("write_chord requires 'bar' (Int in 1..\(TransportDispatcher.maxGotoBar))")
+            }
+            guard case .string(let root)? = params["root"], AccessibilityChannel.chordNoteIndex(root) != nil else {
+                return toolInvalidParamsResult("write_chord requires 'root' naming a note: C, C#, Db, D … B")
+            }
+            guard case .string(let quality)? = params["quality"], Self.chordQualities.contains(quality) else {
+                return toolInvalidParamsResult("write_chord requires 'quality': \(Self.chordQualities.joined(separator: ", "))")
+            }
+            var extensions: [String] = []
+            if let supplied = params["extensions"] {
+                guard case .array(let values) = supplied else {
+                    return toolInvalidParamsResult("write_chord 'extensions' must be an array of strings")
+                }
+                for value in values {
+                    guard case .string(let ext) = value, AccessibilityChannel.chordExtensionSymbols[ext] != nil,
+                          !extensions.contains(ext) else {
+                        return toolInvalidParamsResult("write_chord 'extensions' must be distinct values from "
+                            + AccessibilityChannel.chordExtensionSymbols.keys.sorted().joined(separator: ", "))
+                    }
+                    extensions.append(ext)
+                }
+            }
+            var bass = ""
+            if let supplied = params["bass"] {
+                guard case .string(let b) = supplied, AccessibilityChannel.chordNoteIndex(b) != nil else {
+                    return toolInvalidParamsResult("write_chord 'bass' must name a note: C, C#, Db, D … B")
+                }
+                bass = b
+            }
+            var replace = false
+            if let supplied = params["replace_existing"] {
+                guard case .bool(let flag) = supplied else {
+                    return toolInvalidParamsResult("write_chord 'replace_existing' must be a literal boolean")
+                }
+                replace = flag
+            }
+            let traceID = await startTraceIfEnabled(command: command)
+            // The channel owns positioning, after occupancy checks and inside its cleanup scope.
+            let result = await withWriteBoundaryArmed(traceID) {
+                await router.route(operation: "chord.write", params: [
+                    "bar": String(bar), "root": root, "quality": quality,
+                    "extensions": extensions.joined(separator: ","), "bass": bass,
+                    "replace_existing": replace ? "true" : "false",
+                ])
+            }
+            return await finalizeTrace(toolTextResultTreatingUnverifiedAsError(result), traceID: traceID)
+
+        case "read_chords":
+            let traceID = await startTraceIfEnabled(command: command)
+            let result = await withWriteBoundaryArmed(traceID) {
+                await router.route(operation: "chord.read", params: [:])
+            }
+            return await finalizeTrace(toolTextResult(result), traceID: traceID)
 
         default:
             return Self.unhandledCommandResult(command, label: "edit")
