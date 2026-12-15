@@ -6852,6 +6852,23 @@ struct QualificationTransport: Sendable {
     ]
     static let qualificationHostBuildFingerprint = "logic-pro-mcp-qualification-unverified"
 
+    /// Match the optional menu observations emitted by reportedSendSlots.
+    /// They are historical evidence, never parameters for a new read.
+    private static func validSendMenuEvidence(_ slot: [String: Any], state: SendSlotState) -> Bool {
+        if slot["checked_nonrouting_titles"] != nil || slot["nonrouting_source"] != nil {
+            guard state == .occupiedKnownDestination,
+                  let titles = slot["checked_nonrouting_titles"] as? [String], !titles.isEmpty,
+                  slot["nonrouting_source"] as? String == "ax_send_menu_checkmark" else { return false }
+        }
+        if slot["mode"] != nil || slot["independent_pan"] != nil || slot["mode_source"] != nil {
+            guard state == .occupiedKnownDestination,
+                  let mode = slot["mode"] as? String, AccessibilityChannel.SendMode(rawValue: mode) != nil,
+                  let pan = slot["independent_pan"], JSONInspector.isBoolean(pan),
+                  slot["mode_source"] as? String == "ax_send_mode_menu_census" else { return false }
+        }
+        return true
+    }
+
     /// Read-only Mixer probes must address the exact physical sources the current server issued.
     /// Names and Arrange indices cannot substitute for a `mix_` reference: Aux and output strips
     /// have no safe Arrange ordinal, and duplicate names are ordinary. The resource's typed slot
@@ -6941,7 +6958,8 @@ struct QualificationTransport: Sendable {
                 guard let rawOrdinal = slot["ordinal"], let ordinal = JSONInspector.integer(of: rawOrdinal),
                       ordinal == position,
                       let rawState = slot["state"] as? String,
-                      let state = SendSlotState(rawValue: rawState) else { return nil }
+                      let state = SendSlotState(rawValue: rawState),
+                      validSendMenuEvidence(slot, state: state) else { return nil }
                 // Validate the report before classifying a fixture gap. Only a checked
                 // occupied slot can carry an endpoint, and it never seeds the probe itself.
                 if state == .occupiedKnownDestination {
@@ -6958,7 +6976,9 @@ struct QualificationTransport: Sendable {
                           slot["level_raw"] == nil, slot["level_description"] == nil else { return nil }
                     continue
                 case .occupiedUnknownDestination, .occupiedKnownDestination:
-                    break
+                    if let raw = slot["level_raw"], JSONInspector.number(of: raw)?.isFinite != true { return nil }
+                    if let label = slot["level_description"], !(label is String) { return nil }
+                    if let display = slot["destination_display"], !(display is String) { return nil }
                 }
                 let target: [String: Any] = ["target_ref": reference, "ordinal": ordinal]
                 if params[.mixerGetSendDestinationVerified] == nil {

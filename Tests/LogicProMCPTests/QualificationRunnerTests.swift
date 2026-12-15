@@ -1430,6 +1430,31 @@ struct QualificationRunnerTests {
             from: try JSONSerialization.data(withJSONObject: valid)
         )
         #expect(checkedParams?[.mixerGetSendDestinationVerified]?["ordinal"] as? Int == 1)
+        let menu: [String: Any] = [
+            "checked_nonrouting_titles": ["Post Pan"], "nonrouting_source": "ax_send_menu_checkmark",
+            "mode": "post_pan", "mode_source": "ax_send_mode_menu_census", "independent_pan": false,
+        ]
+        let complete = checked.merging(menu) { _, new in new }
+        valid["strips"] = [
+            "coverage": "partial",
+            "rows": [["mixer_strip_ref": "mix_checked", "send_slots": [emptySlot, complete]]],
+        ]
+        let completeParams = QualificationTransport.validatedMixerReadProbeParams(
+            from: try JSONSerialization.data(withJSONObject: valid)
+        )
+        #expect(completeParams?[.mixerGetSendDestinationVerified]?["ordinal"] as? Int == 1)
+        #expect(completeParams?[.mixerGetSendDestinationVerified]?.count == 2)
+        let malformedMenuFields: [[String: Any]] = [
+            ["checked_nonrouting_titles": []], ["checked_nonrouting_titles": [1]],
+            ["nonrouting_source": "display"], ["mode": "unknown"], ["mode_source": "display"],
+            ["independent_pan": 1], ["level_raw": true], ["level_description": 1], ["destination_display": false],
+        ]
+        var malformedSlots = malformedMenuFields.map { fields in complete.merging(fields) { _, new in new } }
+        for field in menu.keys {
+            var incomplete = complete
+            incomplete.removeValue(forKey: field)
+            malformedSlots.append(incomplete)
+        }
         let invalidSlots: [[[String: Any]]] = [
             [["ordinal": true, "state": "occupied_unknown_destination"]],
             [["ordinal": 0, "state": "observed_empty", "bypassed": false]],
@@ -1448,7 +1473,10 @@ struct QualificationRunnerTests {
             [["ordinal": 0, "state": "occupied_unknown_destination", "bypassed": 0]],
             [occupied, ["ordinal": 0, "state": "observed_empty"]],
         ]
-        for slots in invalidSlots {
+        let unqualified = [emptySlot, occupied, ["ordinal": 0, "state": "unreadable"]].map { slot in
+            [slot.merging(menu) { _, new in new }]
+        }
+        for slots in invalidSlots + unqualified + malformedSlots.map({ [emptySlot, $0] }) {
             var inspection = validButEmpty
             inspection["strips"] = [
                 "coverage": "partial",
