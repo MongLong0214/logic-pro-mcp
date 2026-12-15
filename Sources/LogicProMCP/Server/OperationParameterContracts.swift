@@ -605,6 +605,8 @@ extension OperationRegistry {
                 "rename_only": .enforced(.boolean, .bool(false)),
                 "include_renames": .enforced(.boolean, .bool(true)),
                 "include_colors": .enforced(.boolean, .bool(true)),
+                "stack_kind": .enforced(.string, .string(TrackStackKind.folder.rawValue),
+                    allowed: [TrackStackKind.folder.rawValue, TrackStackKind.summing.rawValue]),
             ], required: [["snapshot_id"]]),
             "project.inspect_session": .init(params: [
                 "snapshot_id": .unconstrained("a value that is not a string is read as no snapshot"),

@@ -172,7 +172,7 @@ enum SessionOrganizePlanner {
 
     static func plan(
         snapshotID: String, projectRef: String?, inputs: [Input], overrides: [Override],
-        includeRenames: Bool = true, includeColors: Bool = true,
+        includeRenames: Bool = true, includeColors: Bool = true, stackKind: TrackStackKind? = nil,
         coverage: SessionPopulationObservation.Coverage = .complete, coverageReasons: [String] = []
     ) -> [String: Any] {
         let overrideByRef = Dictionary(overrides.map { ($0.targetRef, $0) }, uniquingKeysWith: { first, _ in first })
@@ -266,8 +266,32 @@ enum SessionOrganizePlanner {
                 ])
             }
         }
+        // After the proposed moves, current maps destination slots to source tracks.
+        // A protected slot or an unclassified track breaks a run. Never bridge it
+        // by gathering all tracks with the same group into a single selection.
+        if let stackKind, moveWithheld == nil {
+            var start = 0
+            while start < current.count {
+                let group = organizable[current[start]].group
+                var end = start + 1
+                while end < current.count,
+                      organizable[current[end]].group == group,
+                      organizable[end].input.trackIndex == organizable[end - 1].input.trackIndex + 1 {
+                    end += 1
+                }
+                if group != .other, end - start >= 2 {
+                    let members = current[start..<end].map { organizable[$0].input.targetRef! }
+                    steps.append([
+                        "kind": "stack", "stack_kind": stackKind.rawValue, "group": group.rawValue,
+                        "member_refs": members, "executable": false,
+                        "reason": "stack creation is not part of the confirmed rename plan",
+                    ])
+                }
+                start = end
+            }
+        }
         let total = organizable.count
-        return [
+        var plan: [String: Any] = [
             "schema": schema,
             "execution_mode": "dry_run_only",
             "write_attempted": false,
@@ -287,6 +311,11 @@ enum SessionOrganizePlanner {
             "unmatched_overrides": overrides.map(\.targetRef)
                 .filter { ref in !organizable.contains { $0.input.targetRef == ref } },
         ]
+        if let stackKind {
+            plan["stack_kind"] = stackKind.rawValue
+            plan["stacks_withheld"] = moveWithheld ?? NSNull()
+        }
+        return plan
     }
 
     /// Only the server-generated preview contributes changes. Reuse the repair parser's

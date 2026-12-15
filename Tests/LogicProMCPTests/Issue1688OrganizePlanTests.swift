@@ -562,6 +562,73 @@ struct Issue1688OrganizePlanTests {
         #expect(generic["rename_progress"] == nil)
     }
 
+    @Test(arguments: ["folder", "summing"])
+    func partialInspectionWithholdsStackPreview(_ kind: String) async throws {
+        let s = try await Self.labelledInspection(count: 7)
+        let groups = ["bass", "vocals", "other", "drums", "vocals", "bass", "other"]
+        let entries: [Value] = zip(s.refs, groups).map { ref, group in
+            .object(["target_ref": .string(ref), "group": .string(group)])
+        }
+        let params: [String: Value] = ["snapshot_id": .string(s.snapshot), "overrides": .array(entries),
+            "include_colors": .bool(false), "include_renames": .bool(false), "stack_kind": .string(kind)]
+        let admitted = await FeatureFlags.withAdr003StrictParamsForTests(true) {
+            LogicProServer.strictParamValidationResult(tool: "logic_project", command: "organize_plan", params: params) == nil
+        }
+        #expect(admitted)
+        let response = await FeatureFlags.withAdr002TargetRefForTests(true) {
+            await ProjectDispatcher.handle(command: "organize_plan", params: params,
+                router: ChannelRouter(), cache: s.cache, targetRegistry: s.registry)
+        }
+        let plan = try #require(sharedJSONObject(sharedToolText(response)))
+        let steps = try #require(plan["steps"] as? [[String: Any]])
+        #expect(plan["stack_kind"] as? String == kind)
+        #expect(plan["track_coverage"] as? String == "partial")
+        #expect(plan["stacks_withheld"] as? String == "incomplete_track_population")
+        #expect(!steps.contains { $0["kind"] as? String == "stack" })
+        let attempted = try #require(plan["write_attempted"] as? Bool)
+        #expect(!attempted)
+    }
+
+    @Test(arguments: [TrackStackKind.folder, .summing])
+    func stackPreviewUsesOrderedReferencesOnly(_ kind: TrackStackKind) throws {
+        let names = ["Bass", "Vox", "Audio 3", "Kick", "Voice", "Sub", "Audio 7"]
+        let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: nil,
+            inputs: names.enumerated().map { input($0.offset, $0.element) }, overrides: [],
+            includeRenames: false, includeColors: false, stackKind: kind)
+        let steps = try #require(plan["steps"] as? [[String: Any]])
+        let stacks = steps.filter { $0["kind"] as? String == "stack" }
+        #expect(stacks.compactMap { $0["group"] as? String } == ["vocals", "bass"])
+        #expect(stacks.compactMap { $0["member_refs"] as? [String] } ==
+            [["trk_1", "trk_4"], ["trk_0", "trk_5"]])
+        for stack in stacks {
+            #expect(stack["stack_kind"] as? String == kind.rawValue)
+            let executable = try #require(stack["executable"] as? Bool)
+            #expect(!executable)
+        }
+        #expect(plan["executable_step_count"] as? Int == 0)
+    }
+
+    @Test func stackPreviewRespectsProtectedSlotsAndIncompleteInspections() throws {
+        let inputs = [input(0, "Kick"), input(1, "Snare"), input(2, "Master", .master),
+                      input(3, "Drums"), input(4, "Audio 5"), input(5, "Drums")]
+        func members(_ plan: [String: Any]) throws -> [[String]] {
+            let steps = try #require(plan["steps"] as? [[String: Any]])
+            return steps.compactMap { $0["member_refs"] as? [String] }
+        }
+        let disabled = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: nil, inputs: inputs, overrides: [])
+        #expect(try members(disabled).isEmpty)
+        let flat = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: nil, inputs: inputs,
+            overrides: [], stackKind: .folder)
+        #expect(try members(flat) == [["trk_0", "trk_1"]])
+        for stack in [true, nil, false] as [Bool?] {
+            let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: nil,
+                inputs: inputs + [input(6, "Group", stack: stack)], overrides: [],
+                stackKind: .summing, coverage: stack == false ? .partial : .complete)
+            #expect(try members(plan).isEmpty)
+            #expect(plan["stacks_withheld"] is String)
+        }
+    }
+
     @Test func previewSwitchesAreIndependentAndNeverDropOverrides() async throws {
         let s = try await Self.labelledInspection()
         let ref = try #require(s.refs.first)
@@ -599,7 +666,8 @@ struct Issue1688OrganizePlanTests {
         }
         for options: [String: Value] in [
             ["rename_only": .bool(true), "include_renames": .bool(false)],
-            ["rename_only": .bool(true), "include_colors": .bool(true)]
+            ["rename_only": .bool(true), "include_colors": .bool(true)],
+            ["rename_only": .bool(true), "stack_kind": .string("folder")]
         ] {
             let refusal = try await request(options, ["name": .string("New Name")])
             #expect(refusal["plan_id"] == nil)
@@ -609,7 +677,8 @@ struct Issue1688OrganizePlanTests {
         let changes: [String: Value] = ["name": .string("New Name"), "color": .string("green")]
         for options: [String: Value] in [
             ["include_renames": .bool(false)], ["include_colors": .bool(false)],
-            ["include_renames": .int(1)], ["include_colors": .string("true")]
+            ["include_renames": .int(1)], ["include_colors": .string("true")],
+            ["stack_kind": .bool(true)], ["stack_kind": .string("invalid")]
         ] {
             let refusal = try await request(options, changes)
             #expect(refusal["steps"] == nil)
