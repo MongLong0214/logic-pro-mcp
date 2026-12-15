@@ -229,7 +229,8 @@ struct Issue955ConfirmedCompressorSagaTests {
         #expect(!attempted)
         #expect(rows[0]["status"] as? String == (fault == "external" ? "unknown" : "unchanged"))
         let started = try #require(rows[1]["step_started"] as? Bool)
-        #expect(started == (fault == "unchanged"))
+        if fault == "unchanged" { #expect(started) }
+        else { #expect(!started) }
         let recovery = try #require(rows[0]["compensation"] as? [String: Any])
         #expect(recovery["disposition"] as? String == "notNeeded")
         #expect(result["saga_state"] as? String != "fullyCompensated")
