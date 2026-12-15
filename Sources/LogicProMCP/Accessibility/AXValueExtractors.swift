@@ -565,7 +565,7 @@ enum AXValueExtractors {
             AXHelpers.getTitle(element, runtime: runtime),
             value,
         ].compactMap { $0?.lowercased() }
-        var observed: [AutomationMode] = []
+        var observed: AutomationMode?
         let modes: [(AutomationMode, AXLocalePolicy.LabelSet)] = [
             (.write, AXLocalePolicy.automationModeWrite),
             (.trim, AXLocalePolicy.automationModeTrim),
@@ -574,19 +574,21 @@ enum AXValueExtractors {
             (.read, AXLocalePolicy.automationModeRead),
             (.off, AXLocalePolicy.automationModeOff),
         ]
+        let separators = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-")).inverted
         for field in fields {
-            let tokens = field.components(separatedBy: CharacterSet.alphanumerics.inverted)
-                .filter { !$0.isEmpty }
-            for (mode, labels) in modes where labels.labels.contains(where: { label in
-                tokens.contains { $0.caseInsensitiveCompare(label) == .orderedSame }
-            }) {
-                if !observed.contains(where: { $0 == mode }) {
-                    observed.append(mode)
+            for token in field.components(separatedBy: separators) where !token.isEmpty {
+                // A compound mode has no plain-mode equivalent. Even a second
+                // field naming its suffix cannot verify the plain mode.
+                let parts = token.split(separator: "-")
+                for (mode, labels) in modes where labels.labels.contains(where: { label in
+                    parts.contains { $0.caseInsensitiveCompare(label) == .orderedSame }
+                }) {
+                    guard parts.count == 1, observed == nil || observed == mode else { return nil }
+                    observed = mode
                 }
             }
         }
-        guard observed.count == 1 else { return nil }
-        return observed[0]
+        return observed
     }
 
     static func extractTrackAutomationMode(
