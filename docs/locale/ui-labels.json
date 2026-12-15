@@ -18,7 +18,7 @@
   "it-IT": {"current": 155, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 121, "unmeasured": 9, "retired": 1, "not_measured_on_current": 131},
   "pt-BR": {"current": 134, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 144, "unmeasured": 8, "retired": 1, "not_measured_on_current": 152},
   "zh-CN": {"current": 167, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 115, "unmeasured": 2, "retired": 1, "not_measured_on_current": 119},
-  "zh-TW": {"current": 152, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 121, "unmeasured": 11, "retired": 1, "not_measured_on_current": 134}
+  "zh-TW": {"current": 153, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 120, "unmeasured": 11, "retired": 1, "not_measured_on_current": 133}
  },
  "labels": {
   "allMIDITracksAsMIDIFileMenuItem": {
@@ -580,23 +580,23 @@
    "variants": ["믹서", "ミキサー", "Mezclador", "Table de mixage", "混音器"],
    "rationale": "Discovers the unique Control Bar Mixer checkbox from its own view-button row. Native ownership, observed boolean direction, complete membership and transport checks remain required; static aliases do not qualify navigation in every locale.",
    "provenance": {
-    "믹서": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ko-KR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "믹서", "record": "2026-12-12-ko-KR-arrange-menus-census", "record_sha256": "a8f8fe2259f513f108667e34e6488b451bebaccbec86397dd25a7bd8f63c7ec4", "role": "AXMenuItem"},
-    "ミキサー": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ja-JP", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "ミキサー", "record": "2026-12-12-ja-JP-arrange-menus-census", "record_sha256": "33ef00397399a3a6f997095ad025ac677a63ed60015d96f5fd9dad029b96bed2", "role": "AXMenuItem"},
-    "Mezclador": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "es-ES", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Mezclador", "record": "2026-12-12-es-ES-arrange-menus-census", "record_sha256": "07373a648ab908fa4359fbcb1822f7b798c0251075acab4c3fd3ab10c0fb1ebd", "role": "AXMenuItem"},
-    "Table de mixage": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "fr-FR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Table de mixage", "record": "2026-12-12-fr-FR-arrange-menus-census", "record_sha256": "95899244659bd8242d5d6df3cbd8e9349d23f78bf80039458ceceaa995928560", "role": "AXMenuItem"},
-    "混音器": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-CN", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "混音器", "record": "2026-12-12-zh-CN-arrange-menus-census", "record_sha256": "abfd346c91a124547dbe51e2ce9a2a45e09e7e94c51fe600c34f69edf1322806", "role": "AXMenuItem"}
+    "믹서": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ko-KR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "믹서", "record": "2026-12-12-ko-KR-arrange-transport-census", "record_sha256": "70faf502676803bfa934d31581d1226ef96119c9fa09ba4cc33cf3c5c43c03a9", "role": "AXCheckBox"},
+    "ミキサー": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ja-JP", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "ミキサー", "record": "2026-12-12-ja-JP-arrange-transport-census", "record_sha256": "e5879e83dbe52c9b9c8e30d448c33256580ce6eac169fc77e57dbccd12307b47", "role": "AXCheckBox"},
+    "Mezclador": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "es-ES", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Mezclador", "record": "2026-12-12-es-ES-arrange-transport-census", "record_sha256": "0b9b2bab410082be9e082effc6659796481a2a2576cf5c14bb05f9ef98fa50ca", "role": "AXCheckBox"},
+    "Table de mixage": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "fr-FR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Table de mixage", "record": "2026-12-12-fr-FR-arrange-transport-census", "record_sha256": "362cf3221bb337b87fa9626d609619846a558b4c866c0ef6bd22b6a107c0e312", "role": "AXCheckBox"},
+    "混音器": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-CN", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "混音器", "record": "2026-12-12-zh-CN-arrange-transport-census", "record_sha256": "4b14e3016e31e718a8c267f0e37be4fa55bb6a5f51ff80ed4ef65cb819341519", "role": "AXCheckBox"}
    },
-   "roles": ["AXCheckBox", "AXGroup", "AXLayoutArea", "AXMenuItem"],
+   "roles": ["AXCheckBox"],
+   "evidence_scope": {"attribute": "description", "path_contains": "/AXToolbar[", "reason": "The Mixer toggle is a control bar checkbox. Menu titles and mixer area names cannot establish its description."},
    "match": "exact",
-   "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "measured", "es-ES": "measured", "fr-FR": "measured", "it-IT": "measured", "pt-BR": "measured", "zh-CN": "measured", "zh-TW": "derived"},
-   "coverage_records": {"en-US": "2026-12-12-en-US-arrange-menus-census", "de-DE": "2026-12-12-de-DE-arrange-menus-census", "it-IT": "2026-12-12-it-IT-arrange-menus-census", "pt-BR": "2026-12-12-pt-BR-arrange-menus-census"},
-   "coverage_roles": {"en-US": "AXMenuItem", "de-DE": "AXMenuItem", "it-IT": "AXMenuItem", "pt-BR": "AXMenuItem"},
-   "coverage_attributes": {"en-US": "title", "de-DE": "title", "it-IT": "title", "pt-BR": "title"},
-   "coverage_logic_version": {"en-US": "13.0", "de-DE": "13.0", "it-IT": "13.0", "pt-BR": "13.0"},
-   "coverage_logic_build": {"en-US": "7801", "de-DE": "7801", "it-IT": "7801", "pt-BR": "7801"},
-   "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549", "de-DE": "7eabd84cd3fc026aafdb020743b6d4e98623b2a3f30f71a7b450018f0a0a2fbe", "it-IT": "8be4a64c6993be930876f03f4c89ec0e87f387dbcd7c3e756ffd38e4d9391f4f", "pt-BR": "aae732123475ed358bef4ad4978c8d7a9317387239f994e93ed608ad497a5e52"},
-   "coverage_derived": {"zh-TW": "strings:zh_TW:ships_up_to_case:混音器"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current"}
+   "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "measured", "es-ES": "measured", "fr-FR": "measured", "it-IT": "measured", "pt-BR": "measured", "zh-CN": "measured", "zh-TW": "measured"},
+   "coverage_records": {"en-US": "2026-12-12-en-US-arrange-transport-census", "de-DE": "2026-12-12-de-DE-arrange-transport-census", "it-IT": "2026-12-12-it-IT-arrange-transport-census", "pt-BR": "2026-12-12-pt-BR-arrange-transport-census", "zh-TW": "2026-12-12-zh-TW-arrange-transport-census"},
+   "coverage_roles": {"en-US": "AXCheckBox", "de-DE": "AXCheckBox", "it-IT": "AXCheckBox", "pt-BR": "AXCheckBox", "zh-TW": "AXCheckBox"},
+   "coverage_attributes": {"en-US": "description", "de-DE": "description", "it-IT": "description", "pt-BR": "description", "zh-TW": "description"},
+   "coverage_logic_version": {"en-US": "13.0", "de-DE": "13.0", "it-IT": "13.0", "pt-BR": "13.0", "zh-TW": "13.0"},
+   "coverage_logic_build": {"en-US": "7801", "de-DE": "7801", "it-IT": "7801", "pt-BR": "7801", "zh-TW": "7801"},
+   "coverage_record_sha256": {"en-US": "147affbc1de61f7bb9bfb2ed1605163c8d28794d23c3a32f8264a4b027693426", "de-DE": "6e5c46f6d8ce76333be6c71fe6e1b0d60533009f74f2c4c64568e023861a8230", "it-IT": "1c9bcc4e668f8dc332f27b8d419978eaf75b977d81b8511dd69cbf92ede9cff1", "pt-BR": "892c86b0a099e9ec8335c095396a4fe15f99e6ff8c2d1c002f09fc76eabcd65e", "zh-TW": "fc677e4e2cad50c4297cc28664925bce5ca859f595fdcb3f4b0b234d261f27c7"},
+   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
   },
   "controlSurfaceAddButton": {
    "canonical": "Add",

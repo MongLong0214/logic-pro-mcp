@@ -15,6 +15,31 @@ spec.loader.exec_module(proposer)
 
 
 class PolicyCoverage(unittest.TestCase):
+    def test_mixer_toggle_uses_the_toolbar_checkbox_in_each_locale(self):
+        root = pathlib.Path(guard.REPO) / "docs"
+        labels = root / "locale/ui-labels.json"
+        policy = json.loads(labels.read_text())
+        name = "controlBarMixerToggle"
+        entry = policy["labels"][name]
+        for locale in policy["supported_locales"]:
+            with self.subTest(locale=locale):
+                path = root / "observations/evidence" / f"2026-12-12-{locale}-navigation-free.census.jsonl"
+                census = proposer._read_census(path)
+                toggle, = [r for r in census["census"] if r.get("identifier") == "controlBar/mixerButton"]
+                text = toggle["description"]
+                self.assertEqual(toggle["role"], "AXCheckBox")
+                self.assertIn(text, [entry["canonical"], *entry["variants"]])
+                rows = [toggle, dict(toggle, role="AXMenuItem"), dict(toggle, path="AXWindow/AXCheckBox"),
+                        dict(toggle, description=None, title=text)]
+                rows.extend(r for r in census["census"]
+                            if r["surface"] == "arrange.menus" and r.get("title") == text)
+                hits = proposer.proposals_for(dict(census, census=rows), labels)[2][name]
+                self.assertEqual([(h["surface"], h["role"], h["attribute"], h["observed"]) for h in hits],
+                                 [("arrange.transport", "AXCheckBox", "description", text)])
+                record = entry["coverage_records"].get(locale) or entry["provenance"][text]["record"]
+                self.assertEqual(record, f"2026-12-12-{locale}-arrange-transport-census")
+                self.assertEqual(entry["coverage_currency"][locale], "current")
+
     def test_plugin_switcher_requires_its_own_button_description(self):
         root = pathlib.Path(guard.REPO) / "docs"
         labels = root / "locale/ui-labels.json"
