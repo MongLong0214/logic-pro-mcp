@@ -568,6 +568,31 @@ struct Issue1688OrganizePlanTests {
                                 routeAvailable: { _ in true })
         let preflight = await saga.preflight(retained.plan)
         #expect(preflight.issues.isEmpty)
+        let refusal = retained.nameGoalRefusal()
+        let refused = try #require(sharedJSONObject(refusal.body))
+        #expect(refused["final_disposition"] as? String == "refused_before_write")
+        let replay = try #require(sharedJSONObject(SagaWire.duplicateOutcome(refusal).body))
+        let gate = LogicMutationGate()
+        let owner = try #require(gate.tryAcquire(operation: "logic_project.inspect_session"))
+        defer { gate.release(owner) }
+        let resultAtGate = await FeatureFlags.withAdr002TargetRefForTests(true) {
+            await FeatureFlags.withAdr004MutationSagaForTests(true) {
+                await SystemDispatcher.handle(command: "saga_execute", params: [:], router: ChannelRouter(),
+                    cache: s.cache, targetRegistry: s.registry, dialogPresent: { false },
+                    sagaJournal: SagaJournal(), mutationGate: gate, approvedSessionRepair: retained)
+            }
+        }
+        let busy = try #require(sharedJSONObject(sharedToolText(resultAtGate)))
+        #expect(busy["error"] as? String == "mutating_operation_in_progress")
+        #expect(gate.stillOwns(owner))
+        for receipt in [busy, refused, replay] {
+            #expect(receipt["plan_id"] as? String == id)
+            #expect(receipt["digest"] as? String == digest)
+            let rows = try #require(receipt["rename_progress"] as? [[String: Any]])
+            #expect(rows.compactMap { $0["step_index"] as? Int } == Array(0..<count))
+            #expect(rows.compactMap { $0["target_ref"] as? String } == steps.compactMap { $0["target_ref"] as? String })
+            #expect(rows.compactMap { $0["status"] as? String } == Array(repeating: "not_run", count: count))
+        }
         let compiled = retained.plan.steps
         #expect(compiled.allSatisfy { $0.operationID == .tracksRename })
         #expect(compiled.compactMap { $0.targetRef?.rawValue } == steps.compactMap { $0["target_ref"] as? String })

@@ -769,15 +769,8 @@ enum SagaWire {
         if let digest = plan.canonicalDigest { extras["digest"] = digest }
         if let disposition = finalDisposition(plan: plan, outcome: outcome) {
             extras["final_disposition"] = disposition.rawValue
-            if !plan.steps.isEmpty, plan.steps.allSatisfy({ $0.operationID == .tracksRename }) {
-                extras["rename_progress"] = plan.steps.enumerated().map { index, step -> [String: Any] in
-                    let record = outcome.journal.first { $0.stepIndex == index }
-                    return [
-                        "step_index": index,
-                        "target_ref": step.targetRef?.rawValue as Any? ?? NSNull(),
-                        "status": renameStatus(record),
-                    ]
-                }
+            if let progress = renameProgress(plan, journal: outcome.journal) {
+                extras["rename_progress"] = progress
             }
         }
         if CompressorParameterSaga.containsPluginSteps(plan) || SelectedEQParameterSaga.contains(plan) {
@@ -850,6 +843,20 @@ enum SagaWire {
             isError = true
         }
         return SagaJournal.StoredOutcome(body: body, isError: isError)
+    }
+
+    private static func renameProgress(
+        _ plan: SagaPlan, journal: [CompensationJournalRecord]
+    ) -> [[String: Any]]? {
+        guard plan.canonicalPlanID != nil, plan.canonicalDigest != nil,
+              !plan.steps.isEmpty, plan.steps.allSatisfy({ $0.operationID == .tracksRename }) else { return nil }
+        return plan.steps.enumerated().map { index, step in
+            [
+                "step_index": index,
+                "target_ref": step.targetRef?.rawValue as Any? ?? NSNull(),
+                "status": renameStatus(journal.first { $0.stepIndex == index }),
+            ]
+        }
     }
 
     /// The journal can stop before visiting the rest of a retained rename plan.
@@ -958,7 +965,8 @@ enum SagaWire {
 
     static func storedOutcome(
         from result: CallTool.Result,
-        finalDisposition: FinalDisposition? = nil
+        finalDisposition: FinalDisposition? = nil,
+        refusedPlan: SagaPlan? = nil
     ) -> SagaJournal.StoredOutcome {
         guard case .text(let body, _, _) = result.content.first else {
             return SagaJournal.StoredOutcome(
@@ -969,6 +977,12 @@ enum SagaWire {
         var stored = SagaJournal.StoredOutcome(body: body, isError: result.isError ?? false)
         if let finalDisposition, var object = jsonObject(stored.body) as? [String: Any] {
             object["final_disposition"] = finalDisposition.rawValue
+            if finalDisposition == .refusedBeforeWrite, let refusedPlan,
+               let progress = renameProgress(refusedPlan, journal: []) {
+                object["rename_progress"] = progress
+                object["plan_id"] = refusedPlan.canonicalPlanID
+                object["digest"] = refusedPlan.canonicalDigest
+            }
             stored = SagaJournal.StoredOutcome(
                 body: HonestContract.jsonString(object),
                 isError: stored.isError

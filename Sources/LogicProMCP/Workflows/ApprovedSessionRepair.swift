@@ -3786,7 +3786,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 "plan_id": plan.canonicalPlanID as Any, "digest": plan.canonicalDigest as Any,
                 "goal_verification_failure": "approved_name_set_unverified",
                 "write_attempted": false, "writes_performed": 0]),
-            finalDisposition: .refusedBeforeWrite)
+            finalDisposition: .refusedBeforeWrite, refusedPlan: plan)
     }
 
     /// A read-only goal failure before the execution journal has applied any step.

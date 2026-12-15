@@ -1321,7 +1321,8 @@ struct SystemDispatcher: OperationTraceDispatching {
                         )
                         let proposed = SagaWire.storedOutcome(
                             from: result,
-                            finalDisposition: approvedSessionRepair == nil ? nil : .refusedBeforeWrite
+                            finalDisposition: approvedSessionRepair == nil ? nil : .refusedBeforeWrite,
+                            refusedPlan: approvedSessionRepair?.plan
                         )
                         await sagaJournal.finishGateRefusal(
                             journalClaim,
@@ -1557,7 +1558,8 @@ struct SystemDispatcher: OperationTraceDispatching {
                                     journalClaim,
                                     proposed: SagaWire.storedOutcome(
                                         from: result,
-                                        finalDisposition: approvedSessionRepair == nil ? nil : .refusedBeforeWrite
+                                        finalDisposition: approvedSessionRepair == nil ? nil : .refusedBeforeWrite,
+                                        refusedPlan: approvedSessionRepair?.plan
                                     ),
                                     verifiedIfCancelled: true
                                 )
