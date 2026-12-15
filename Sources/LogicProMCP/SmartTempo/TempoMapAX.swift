@@ -192,7 +192,7 @@ enum TempoMapAX {
             switch self {
             case .selectedEventChanged, .movedAway, .unmeasuredStep, .ambiguousPosition,
                  .positionChanged, .unrelatedEventsChanged, .eventIndexOutOfRange,
-                 .readFailed(.reusedEventElement):
+                 .readFailed(.reusedEventElement), .readFailed(.tempoListWindowCustodyLost):
                 return true
             default:
                 return false
@@ -377,11 +377,13 @@ enum TempoMapAX {
             )
         }
 
+        let scope: WriteWindow
         let initial: Event
         let initialPositionMatches: Int
         let unrelatedEvents: [UnrelatedEventWitness]
         do {
-            let snapshot = try read(in: window, localeIdentifier: localeIdentifier, runtime: runtime)
+            scope = try WriteWindow(window, localeIdentifier: localeIdentifier, runtime: runtime)
+            let snapshot = try scope.inventory().snapshot
             guard snapshot.events.indices.contains(index) else {
                 return .refused(
                     failure: .eventIndexOutOfRange(index: index, count: snapshot.events.count),
@@ -444,9 +446,7 @@ enum TempoMapAX {
             from: initial,
             to: target,
             expectedUnrelatedEvents: unrelatedEvents,
-            in: window,
-            localeIdentifier: localeIdentifier,
-            runtime: runtime,
+            scope: scope,
             deadline: clock.now().addingTimeInterval(convergenceDeadlineOverride ?? convergenceDeadline),
             postWriteSettleInterval: convergenceDeadlineOverride ?? postWriteSettleDeadline,
             observesCancellation: true,
@@ -475,15 +475,45 @@ enum TempoMapAX {
                     at: index,
                     initial: initial,
                     expectedUnrelatedEvents: unrelatedEvents,
-                    in: window,
-                    localeIdentifier: localeIdentifier,
-                    runtime: runtime,
+                    scope: scope,
                     convergenceDeadlineOverride: convergenceDeadlineOverride,
                     clock: clock,
                     fallbackObserved: receipt.finalObserved
                 )
             }
             return .refused(failure: failure, forward: receipt, rollback: rollback)
+        }
+    }
+
+    // The same window can be reused for a different document with identical
+    // events. Pin its original document across the entire walk, including rollback.
+    // This does not establish an external caller's requested project or generation.
+    private struct WriteWindow {
+        let element: AXUIElement
+        let document: String
+        let localeIdentifier: String?
+        let runtime: AXLogicProElements.Runtime
+
+        init(_ element: AXUIElement, localeIdentifier: String?, runtime: AXLogicProElements.Runtime) throws {
+            guard case .success(let document?) = AXLogicProElements.projectPickerDocumentRead(element, runtime: runtime),
+                  let url = URL(string: document), url.isFileURL,
+                  url.host == nil || url.host == "" || url.host == "localhost",
+                  url.path.hasPrefix("/"), url.path != "/" else { throw ReadRefusal.tempoListWindowCustodyLost }
+            self.element = element
+            self.document = document
+            self.localeIdentifier = localeIdentifier
+            self.runtime = runtime
+        }
+
+        func isHeld() -> Bool {
+            guard case .success(let current?) = AXLogicProElements.projectPickerDocumentRead(element, runtime: runtime)
+            else { return false }
+            return current.utf8.elementsEqual(document.utf8)
+        }
+
+        func inventory() throws -> Inventory {
+            try requireMeasuredLocale(runtime: runtime, localeIdentifier: localeIdentifier)
+            return try TempoMapAX.inventory(in: element, runtime: runtime.ax, permittingRead: isHeld)
         }
     }
 
@@ -498,10 +528,14 @@ enum TempoMapAX {
 
     private static func inventory(
         in window: AXUIElement,
-        runtime: AXHelpers.Runtime
+        runtime: AXHelpers.Runtime,
+        permittingRead: () -> Bool = { true }
     ) throws -> Inventory {
+        guard permittingRead() else { throw ReadRefusal.tempoListWindowCustodyLost }
         let first = try inventoryPass(in: window, runtime: runtime)
+        guard permittingRead() else { throw ReadRefusal.tempoListWindowCustodyLost }
         let second = try inventoryPass(in: window, runtime: runtime)
+        guard permittingRead() else { throw ReadRefusal.tempoListWindowCustodyLost }
         let firstWitness = InventoryWitness(
             reportedEventCount: first.snapshot.reportedEventCount,
             observedRowCount: first.snapshot.events.count
@@ -850,14 +884,13 @@ enum TempoMapAX {
         from initial: Event,
         to target: Double,
         expectedUnrelatedEvents: [UnrelatedEventWitness],
-        in window: AXUIElement,
-        localeIdentifier: String?,
-        runtime: AXLogicProElements.Runtime,
+        scope: WriteWindow,
         deadline: Date,
         postWriteSettleInterval: TimeInterval,
         observesCancellation: Bool,
         clock: Clock
     ) -> Convergence {
+        let runtime = scope.runtime
         guard let budget = attemptBudget(from: initial.tempo, to: target) else {
             return .failure(
                 .invalidTarget(target),
@@ -898,7 +931,7 @@ enum TempoMapAX {
             // Logic re-renders the row, and nil is not an observation that the value changed.
             let fresh: Inventory
             do {
-                fresh = try inventory(in: window, runtime: runtime.ax)
+                fresh = try scope.inventory()
             } catch let refusal as ReadRefusal {
                 return .failure(
                     .readFailed(refusal),
@@ -991,6 +1024,9 @@ enum TempoMapAX {
                     )
                 }
             }
+            guard scope.isHeld() else {
+                return .failure(.readFailed(.tempoListWindowCustodyLost), receipt: receipt(finalObserved: current.tempo))
+            }
             guard clock.now() < deadline else {
                 return .failure(
                     .deadlineExceeded(observed: current.tempo, target: target),
@@ -1021,9 +1057,7 @@ enum TempoMapAX {
                 after: current,
                 toward: target,
                 expectedUnrelatedEvents: expectedUnrelatedEvents,
-                in: window,
-                localeIdentifier: localeIdentifier,
-                runtime: runtime,
+                scope: scope,
                 deadline: min(deadline, clock.now().addingTimeInterval(postWriteSettleInterval)),
                 clock: clock
             ) {
@@ -1117,9 +1151,7 @@ enum TempoMapAX {
         after current: Event,
         toward target: Double,
         expectedUnrelatedEvents: [UnrelatedEventWitness],
-        in window: AXUIElement,
-        localeIdentifier: String?,
-        runtime: AXLogicProElements.Runtime,
+        scope: WriteWindow,
         deadline: Date,
         clock: Clock
     ) -> SettleOutcome {
@@ -1128,11 +1160,7 @@ enum TempoMapAX {
         var late = false
         while clock.now() < deadline {
             do {
-                let reread = try read(
-                    in: window,
-                    localeIdentifier: localeIdentifier,
-                    runtime: runtime
-                )
+                let reread = try scope.inventory().snapshot
                 guard reread.events.indices.contains(index) else {
                     return .failure(
                         .eventIndexOutOfRange(index: index, count: reread.events.count),
@@ -1208,9 +1236,7 @@ enum TempoMapAX {
         at index: Int,
         initial: Event,
         expectedUnrelatedEvents: [UnrelatedEventWitness],
-        in window: AXUIElement,
-        localeIdentifier: String?,
-        runtime: AXLogicProElements.Runtime,
+        scope: WriteWindow,
         convergenceDeadlineOverride: TimeInterval?,
         clock: Clock,
         fallbackObserved: Double?
@@ -1218,11 +1244,7 @@ enum TempoMapAX {
         let current: Event
         let observedUnrelatedEvents: [UnrelatedEventWitness]
         do {
-            let snapshot = try read(
-                in: window,
-                localeIdentifier: localeIdentifier,
-                runtime: runtime
-            )
+            let snapshot = try scope.inventory().snapshot
             guard snapshot.events.indices.contains(index) else {
                 return .failed(
                     failure: .eventIndexOutOfRange(index: index, count: snapshot.events.count),
@@ -1295,9 +1317,7 @@ enum TempoMapAX {
             from: current,
             to: initial.tempo,
             expectedUnrelatedEvents: expectedUnrelatedEvents,
-            in: window,
-            localeIdentifier: localeIdentifier,
-            runtime: runtime,
+            scope: scope,
             deadline: clock.now().addingTimeInterval(convergenceDeadlineOverride ?? convergenceDeadline),
             postWriteSettleInterval: convergenceDeadlineOverride ?? postWriteSettleDeadline,
             // Forward cancellation has already won. Compensation remains bounded by the same

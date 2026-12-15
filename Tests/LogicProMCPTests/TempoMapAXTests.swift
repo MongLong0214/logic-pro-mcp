@@ -379,6 +379,49 @@ struct TempoMapAXTests {
         #expect(result.forward == .none)
     }
 
+    @Test(arguments: ["", "  ", "untitled"])
+    func requiresSavedDocumentBeforeTempoAction(document: String) throws {
+        let fixture = TempoListFixture(tempo: 118)
+        fixture.builder.setAttribute(fixture.window, kAXDocumentAttribute as String, document)
+        let outcome = TempoMapAX.setExistingTempo(
+            at: 0, to: 119, in: fixture.window, localeIdentifier: "ko-KR",
+            clock: fixture.clock(), runtime: fixture.runtime()
+        )
+        #expect(fixture.unitActions.isEmpty)
+        let result = try #require(refusal(from: outcome))
+        #expect(result.failure == .readFailed(.tempoListWindowCustodyLost))
+        #expect(result.forward == .none)
+    }
+
+    @Test(arguments: [0, 1, 2])
+    func sameWindowWithAnotherDocumentRevokesTempoActions(afterActions: Int) throws {
+        let fixture = TempoListFixture(tempo: 118, steps: [.toward, .invalidSlider])
+        fixture.switchDocumentAfterActions = afterActions
+        let outcome = TempoMapAX.setExistingTempo(
+            at: 0, to: 120, in: fixture.window, localeIdentifier: "ko-KR",
+            clock: fixture.clock(), runtime: fixture.runtime()
+        )
+        let lost = TempoMapAX.WriteFailure.readFailed(.tempoListWindowCustodyLost)
+        #expect(fixture.unitActions.count == afterActions)
+        #expect(fixture.currentTempo == (afterActions == 0 ? 118 : 119))
+        if afterActions == 1 {
+            guard case let .unresolved(failure, receipt) = outcome else {
+                Issue.record("An acknowledged step lost its document before readback")
+                return
+            }
+            #expect(failure == lost)
+            #expect(receipt.acceptedWrites == 1)
+        } else {
+            let result = try #require(refusal(from: outcome))
+            if afterActions == 0 {
+                #expect(result.failure == lost)
+            } else {
+                #expect(result.failure == .axWriteFailed)
+                #expect(result.rollback == .failed(failure: lost, writes: 0, finalObserved: 119))
+            }
+        }
+    }
+
     @Test(arguments: [0, 1])
     func sharedUnitsSliderRevokesControlEvenWithDistinctTempoGroups(afterSteps: Int) throws {
         let fixture = TempoListFixture(tempo: 118, reportedCountText: "2개의 이벤트", peerTempo: 119)
@@ -1494,6 +1537,7 @@ private final class TempoListFixture: @unchecked Sendable {
     private var activeTempoGroup: AXUIElement?
     private var peerTempoCell: AXUIElement?
     var shareGroupBeforeSecondWrite = false
+    var switchDocumentAfterActions: Int?
     var shareUnitsAfterSteps: Int?
     private var activeTempoCell: AXUIElement?
     private var activeRow: AXUIElement?
@@ -1604,6 +1648,7 @@ private final class TempoListFixture: @unchecked Sendable {
         builder.setAttribute(app, kAXWindowsAttribute as String, windows)
         builder.setAttribute(app, kAXMainWindowAttribute as String, window)
         builder.setRole(window, kAXWindowRole as String)
+        builder.setAttribute(window, kAXDocumentAttribute as String, "file:///First.logicx")
         if let competingWindow {
             builder.setRole(competingWindow, kAXWindowRole as String)
             if let unreadableCompetingWindowTable {
@@ -1638,6 +1683,10 @@ private final class TempoListFixture: @unchecked Sendable {
         builder.makeLogicRuntime(
             appElement: app,
             attributeValueHandler: { [self] element, attribute in
+                if switchDocumentAfterActions == 0, let unitsSlider, CFEqual(element, unitsSlider),
+                   attribute == kAXDescriptionAttribute as String {
+                    builder.setAttribute(window, kAXDocumentAttribute as String, "file:///Second.logicx")
+                }
                 if peerTimecodeDrift, let peerTimecode, CFEqual(element, peerTimecode),
                    attribute == kAXDescriptionAttribute as String,
                    postWriteAXRowsReads == 4 {
@@ -1768,6 +1817,9 @@ private final class TempoListFixture: @unchecked Sendable {
             performActionHandler: nil,
             performActionResultHandler: { [self] element, action in
                 unitActions.append(action)
+                if unitActions.count == switchDocumentAfterActions {
+                    builder.setAttribute(window, kAXDocumentAttribute as String, "file:///Second.logicx")
+                }
                 guard let unitsSlider, CFEqual(element, unitsSlider),
                       action == kAXIncrementAction as String || action == kAXDecrementAction as String
                 else { return .failure(.init(raw: AXError.invalidUIElement.rawValue)) }
