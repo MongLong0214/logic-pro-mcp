@@ -188,6 +188,19 @@ def observe(ax, project, region_name):
         require(clip.children is not None, "Unreadable editor region children")
         # Reading the editor controls can outlast a change in selection
         # without replacing either window or either region.
+        # Detached regions can retain AXSelected. Check both sides of
+        # each relationship after the control reads using the original lane.
+        for node, lane in ((source, source_lane), (clip, tree[path[:-1]].item)):
+            status, parent = ax.copy(node.item, "AXParent")
+            members = children_result(ax.elements(lane, "AXChildren"))
+            require(status == 0 and parent and ax.same(parent, lane) and members
+                    and sum(ax.same(node.item, child) for child in members) == 1,
+                    "Region attachment changed during editor observation")
+        for group, first_item in ((rail.item, selected[0]), (tracks[contents].item, source_lane)):
+            members = children_result(ax.elements(group, "AXChildren"))
+            require(members and ax.same(members[0], first_item)
+                    and not any(ax.same(child, first_item) for child in members[1:]),
+                    "Changing editor observation on track one")
         final_selection = children_result(ax.elements(rail.item, "AXSelectedChildren"))
         require(final_selection and len(final_selection) == 1 and ax.same(final_selection[0], selected[0])
                 and value(source.item, "AXSelected") is True and value(clip.item, "AXSelected") is True,

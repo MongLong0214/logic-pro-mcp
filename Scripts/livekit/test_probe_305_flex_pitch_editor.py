@@ -131,6 +131,46 @@ class EditorTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "Selection changed"):
                     self.capture()
 
+    def test_first_lane_and_header_must_still_be_first_after_control_reads(self):
+        for group in ("rail", "contents"):
+            with self.subTest(group=group):
+                self.ax = Fixture(self.ax.project)
+                original = self.ax.elements
+
+                def children(item, key):
+                    if (item == group and key == "AXChildren"
+                            and self.ax.reads["mode", "AXEnabled"] == 2):
+                        return {"status": 0, "elements": ["replacement", *self.ax.nodes[group]]}
+                    return original(item, key)
+
+                self.ax.elements = children
+                with self.assertRaisesRegex(RuntimeError, "Changing editor"):
+                    self.capture()
+
+    def test_stale_selection_cannot_hide_a_detached_region(self):
+        for region, lane in (("source", "lane"), ("clip", "detail")):
+            for drift in ("parent", "children", "duplicate"):
+                with self.subTest(region=region, drift=drift):
+                    self.ax = Fixture(self.ax.project)
+                    copy, elements = self.ax.copy, self.ax.elements
+
+                    def changed():
+                        return self.ax.reads["mode", "AXEnabled"] == 2
+
+                    def parent(item, key):
+                        if changed() and item == region and key == "AXParent" and drift == "parent":
+                            return 0, "replacement"
+                        return copy(item, key)
+
+                    def children(item, key):
+                        if changed() and item == lane and key == "AXChildren" and drift != "parent":
+                            return {"status": 0, "elements": [region, region] if drift == "duplicate" else ["twin"]}
+                        return elements(item, key)
+
+                    self.ax.copy, self.ax.elements = parent, children
+                    with self.assertRaisesRegex(RuntimeError, "Region attachment changed"):
+                        self.capture()
+
     def test_same_path_replacement_during_second_capture_is_rejected(self):
         original = self.ax.elements
 
