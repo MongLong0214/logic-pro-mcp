@@ -22,6 +22,19 @@ if sys.platform == "darwin":
 
 @unittest.skipUnless(mido, "live MIDI parser")
 class LaneTests(unittest.TestCase):
+    def test_cc11_must_follow_each_note_channel(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for part in (1, 2):
+                path = Path(directory) / f"parts-{part}.mid"
+                score_fixture.generate(path)
+                doc = mido.MidiFile(path)
+                for event in doc.tracks[part]:
+                    if event.type == "control_change":
+                        event.channel = 15
+                doc.save(path)
+                with self.assertRaisesRegex(ValueError, "expression channel"):
+                    score_fixture.verify_midi(path, "first")
+
     def test_note_off_must_release_the_original_channel(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "parts.mid"
@@ -74,6 +87,57 @@ class DriverTests(unittest.TestCase):
         self.job = fixture
         fixture.ax = Mock()
         fixture.ax.same.side_effect = lambda a, b: a == b
+
+    def test_host_locale_requires_catalog_track_menu(self):
+        job = self.job
+        job.ax.copy.return_value = (0, 50)
+        job.find = Mock(return_value=[1])
+        job.value = Mock(return_value="Track")
+        with self.assertRaisesRegex(RuntimeError, "unsupported host locale"):
+            job.require_locale()
+        job.value.return_value = "트랙"
+        job.require_locale()
+        for key in ("trackContentExplicit", "trackHeadersDescription", "trackSoloButton",
+                    "trackMuteButton", "arrangeWindowTitleSuffix"):
+            self.assertRegex(live.korean(key), "[가-힣]")
+
+    def test_destination_must_still_match_at_confirmation(self):
+        job = self.job
+        job.dialog, job.modal_owner = Mock(return_value=11), Mock()
+        job.set, job.press = Mock(), Mock()
+        job.one = lambda *a, ident=None: ident
+        wrong = (job.root / "other" / job.root.name).as_uri()
+        urls = iter([job.root.as_uri()] * 3 + [wrong])
+        job.value = lambda e, k: next(urls) if k == "URL" else "mix"
+        with patch.object(live.time, "sleep"), self.assertRaisesRegex(RuntimeError, "destination"):
+            job.panel(job.root / "mix.wav", "Save")
+        job.press.assert_not_called()
+
+    def test_replaced_or_unfocused_folder_field_never_confirms(self):
+        job = self.job
+        job.press, job.modal_owner = Mock(), Mock()
+        for field, focused in [(44, 1), (33, 0)]:
+            job.one = Mock(return_value=field)
+            job.value = lambda e, k: focused if k == "Focused" else str(job.root)
+            with self.assertRaisesRegex(RuntimeError, "path field"):
+                job.confirm_path(11, 33, str(job.root))
+        job.press.assert_not_called()
+
+    def test_patch_search_rechecks_lead_before_assignment(self):
+        job = self.job
+        job.select_lead, job.current, job.press = Mock(), Mock(), Mock()
+        job.tracks = Mock(return_value=11)
+        job.lanes = Mock(return_value={"lead": (1, 2), "bass": (3, 4)})
+        job.find = lambda parent, role, *a, **kw: [role]
+        job.one = lambda parent, role, *a, **kw: parent
+        job.children = Mock(return_value=[55])
+        job.value = lambda e, k: {"TextField": "AXSearchField", "StaticText": "Solid Soul Electric Bass"}.get(e, 1)
+        for changed in (1, 2, 3, 4):
+            job.set = Mock()
+            job.flag = lambda e, *a: (e in (1, 2)) != (e == changed)
+            with patch.object(live.time, "sleep"), self.assertRaisesRegex(RuntimeError, "lead focus"):
+                job.replace_patch()
+            job.set.assert_called_once_with("TextField", "Solid Soul Electric Bass")
 
     def command_fixture(self, name):
         job = self.job
@@ -195,6 +259,9 @@ class DriverTests(unittest.TestCase):
         job.press.assert_called_once_with(3)
         job.current.assert_called_once_with(50)
         job.click.assert_not_called()
+        job.value.side_effect = [0, "Bass, 음소거"]
+        with patch.object(live.time, "monotonic", side_effect=[0, 10]), self.assertRaises(TimeoutError):
+            job.mute("bass", True)
         job.value.side_effect = [1, "Bass"]
         with patch.object(live.time, "monotonic", side_effect=[0, 10]), self.assertRaises(TimeoutError):
             job.mute("bass", True)
@@ -377,12 +444,13 @@ class DriverTests(unittest.TestCase):
         job.current = Mock()
         job.value = lambda *args: dict(x=0, y=0, w=10, h=10)
         def hit(root, x, y, result):
-            result._obj.value = 33 if root == job.ax.app else 44
+            result._obj.value = 33 if root == matching else 44
             return 0
         job.hit = hit
         with patch.object(live, "Quartz") as events, patch.object(live.time, "sleep"):
-            with self.assertRaisesRegex(RuntimeError, "obscured"):
-                job.click(5, 33)
+            for matching in (job.ax.app, 22):
+                with self.assertRaisesRegex(RuntimeError, "obscured"):
+                    job.click(5, 33)
             events.CGEventPost.assert_not_called()
             events.CGEventPostToPid.assert_not_called()
         released = [call.args[0] for call in job.ax.cf.CFRelease.call_args_list]
@@ -530,7 +598,7 @@ class DriverTests(unittest.TestCase):
         job.bounce_defaults, job.last_stage = {"295": "initial"}, "test"
         attrs = {(11, "Subrole"): "AXDialog", (11, "Modal"): 1, (22, "Main"): 1, (33, "Main"): 0,
                  (22, "Document"): job.document, (33, "Document"): "file:///other.logicx",
-                 ("where", "Value"): job.root.name, ("name", "Value"): "first-mix"}
+                 ("where", "URL"): job.root.as_uri(), ("name", "Value"): "first-mix"}
         job.value = lambda w, key: attrs.get((w, key), {
             "Role": "AXWindow", "Subrole": "AXStandardWindow",
         }.get(key))
@@ -728,7 +796,7 @@ class DriverTests(unittest.TestCase):
                     if key == "Document":
                         return {22: job.document, 33: "file:///other.logicx"}.get(element)
                     if element == "where":
-                        return job.root.name
+                        return job.root.as_uri()
                     if element == "output_field":
                         return "first-mix"
                     return None
@@ -877,11 +945,11 @@ class DriverTests(unittest.TestCase):
         job.ax.elements.return_value = dict(status=0, elements=[11, 22])
         attrs = {(11, "Subrole"): "AXDialog", (11, "Modal"): 1, (11, "Identifier"): "save-panel",
                  (22, "Main"): 0, (22, "Title"): "무제 7 - 트랙", (44, "Value"): str(job.root),
-                 (55, "Value"): job.root.name}
+                 (55, "URL"): job.root.as_uri(), (44, "Focused"): 1}
         job.value = lambda w, k: attrs.get((w, k), {"Role": "AXWindow", "Subrole": "AXStandardWindow"}.get(k))
         job.one = lambda window, role, **kw: 44 if role == "TextField" else 55
         job.find = Mock(return_value=[])
-        job.key_in_panel, job.panel, job.close_project = Mock(), Mock(), Mock()
+        job.press, job.panel, job.close_project = Mock(), Mock(), Mock()
         job.saved = Mock(return_value=True)
         job.package_view = Mock(return_value=live.Window(22, "AXStandardWindow",
                                                           job.project.as_uri(), job.project))
@@ -890,12 +958,12 @@ class DriverTests(unittest.TestCase):
             job.pending_save, attrs[44, "Value"] = pending, path
             with self.assertRaisesRegex(RuntimeError, "private_save"):
                 job.cleanup()
-            job.key_in_panel.assert_not_called()
+            job.press.assert_not_called()
             job.panel.assert_not_called()
             job.close_project.assert_not_called()
         job.pending_save, attrs[44, "Value"] = (11, 22, 44), str(job.root)
         job.cleanup()
-        job.key_in_panel.assert_called_once_with(11, "36")
+        job.press.assert_called_once_with(44, "AXConfirm")
         job.panel.assert_called_once_with(job.project, "저장", package=True)
         job.close_project.assert_called_once_with()
         self.assertIsNone(job.pending_save)

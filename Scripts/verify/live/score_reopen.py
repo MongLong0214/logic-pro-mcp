@@ -1,5 +1,6 @@
 """Korean Logic Pro live qualification for ScoreMeasurement. Run under the live lock."""
 import argparse
+from functools import lru_cache
 import ctypes
 from hashlib import sha256
 from io import BytesIO
@@ -122,6 +123,14 @@ class PendingWindowRead(Exception):
     """Only a read in the post-New poll can request another observation."""
 
 
+@lru_cache(None)
+def korean(key):
+    catalog = Path(__file__).resolve().parents[3] / "docs/locale/ui-labels.json"
+    entry = json.loads(catalog.read_text())["labels"][key]
+    return unique([v for v in [entry["canonical"], *entry["variants"]] if re.search("[가-힣]", v)],
+                  "Korean label " + key)
+
+
 class Host:
     polling_new = False
     bundle = "com.apple.logic10"
@@ -149,8 +158,15 @@ class Host:
                   and self.value(w, "Identifier") not in ("open-panel", "save-panel", "_NS:1217")
                   and self.value(w, "Title") != "설정" for w in self.existing), "existing dialog")
         self.check_lane()
+        self.require_locale()
         self.host.activateWithOptions_(NSApplicationActivateIgnoringOtherApps)
         wait(lambda: self.value(self.ax.app, "Frontmost"), "frontmost Logic")
+
+    def require_locale(self):
+        status, bar = self.ax.copy(self.ax.app, "AXMenuBar")
+        check(status == 0 and bar, "unreadable menu bar")
+        titles = [self.value(item, "Title") for item in self.find(bar, "MenuBarItem", depth=1)]
+        check(titles.count(korean("trackMenuBar")) == 1, "unsupported host locale")
 
     def active(self):
         self.check_lane()
@@ -402,7 +418,7 @@ class Host:
         check(status in (0, cfbridge.AX_NO_VALUE), "unreadable key window")
         if not key or not self.ax.same(w, key) or not self.flag(w, "Main"):
             return False
-        tracks = self.one(w, "Group", "트랙", depth=1)
+        tracks = self.one(w, "Group", korean("arrangeWindowTitleSuffix"), depth=1)
         status, element = self.ax.copy(self.ax.app, "AXFocusedUIElement")
         for _ in range(16):
             if not element or status != 0:
@@ -500,7 +516,20 @@ class Host:
         self.press(close)
         wait(lambda: all(not self.ax.same(w, other) for other in self.windows()), "window closed")
 
-    def key_in_panel(self, w, code):
+    def destination(self, w, directory):
+        where = self.one(w, "PopUpButton", ident="where popup")
+        url = self.value(where, "URL")
+        return isinstance(url, str) and url.startswith("file://") and document_path(url) == directory.resolve()
+
+    def confirm_path(self, w, field, dest):
+        self.modal_owner(w)
+        check(self.ax.same(field, self.one(w, "TextField", ident="PathTextField"))
+              and self.value(field, "Value").rstrip("/") == dest and self.flag(field, "Focused"),
+              "path field changed")
+        self.modal_owner(w)
+        self.press(field, "AXConfirm")
+
+    def go_to_folder(self, w):
         self.modal_owner(w)
         check(self.value(w, "Identifier") in ("open-panel", "save-panel"), "panel focus")
         script = ('tell application "System Events" to tell process "Logic Pro"\n'
@@ -508,7 +537,7 @@ class Host:
                   ' if not frontmost then error "focus lost"\n'
                   ' if (value of attribute "AXIdentifier" of window 1) is not in '
                   '{"open-panel","save-panel"} then error "panel lost"\n'
-                  f' key code {code}\nend tell')
+                  f' key code 5 using {{command down, shift down}}\nend tell')
         subprocess.run(["osascript", "-e", script], check=True, timeout=6)
 
     def panel(self, path, button, opening=False, package=False):
@@ -516,9 +545,8 @@ class Host:
         w = self.dialog(ident)
         self.modal_owner(w)
         time.sleep(0.35)
-        where = self.one(w, "PopUpButton", ident="where popup")
-        if opening or self.value(where, "Value") != path.parent.name:
-            self.key_in_panel(w, "5 using {command down, shift down}")
+        if opening or not self.destination(w, path.parent):
+            self.go_to_folder(w)
             field = wait(lambda: self.find(w, "TextField", ident="PathTextField"), "Go to Folder")[0]
             dest = str(path if opening else path.parent)
             self.modal_owner(w)
@@ -529,7 +557,7 @@ class Host:
                 time.sleep(0.15)
             if package and not opening and path == self.project:
                 self.pending_save = (w, self.owned, field)
-            self.key_in_panel(w, "36")
+            self.confirm_path(w, field, dest)
             if package:
                 self.pending_save = None
             wait(lambda: not self.find(w, "TextField", ident="PathTextField"), "Go to Folder closed")
@@ -543,8 +571,7 @@ class Host:
         for _ in range(2):
             time.sleep(0.26)
             self.modal_owner(w)
-            where = self.one(w, "PopUpButton", ident="where popup")
-            check(self.value(where, "Value") == path.parent.name, "destination folder")
+            check(self.destination(w, path.parent), "destination folder")
             if opening:
                 listing = self.one(w, "Outline", ident="ListView")
                 row = unique(self.children(listing, "SelectedRows"), "selected path")
@@ -555,6 +582,7 @@ class Host:
                 check(not os.path.lexists(path) and not os.path.lexists(path.with_suffix("")), "occupied")
         ok = self.one(w, "Button", button, ident="OKButton")
         self.modal_owner(w)
+        check(self.destination(w, path.parent), "destination folder")
         self.press(ok)
         wait(lambda: all(not self.ax.same(w, other) for other in self.windows()), "panel closed")
         if not opening:
@@ -764,9 +792,9 @@ class Qualification(Host):
 
     def lanes(self):
         w = self.tracks()
-        tracks = self.one(w, "Group", "트랙", depth=1)
-        headers = self.one(tracks, "Group", "트랙 헤더")
-        contents = self.one(tracks, "Group", "트랙 콘텐츠")
+        tracks = self.one(w, "Group", korean("arrangeWindowTitleSuffix"), depth=1)
+        headers = self.one(tracks, "Group", korean("trackHeadersDescription"))
+        contents = self.one(tracks, "Group", korean("trackContentExplicit"))
         rows = self.find(headers, "LayoutItem", depth=1)
         by_name = {self.value(row, "Description"): row for row in rows}
         check(len(by_name) == len(rows), "header identity")
@@ -777,7 +805,7 @@ class Qualification(Host):
                 key = name[6:].lower()
                 check(name in ("QA1750Lead", "QA1750Bass") and key not in parts, "generated regions")
                 row = by_name[self.value(area, "Description")]
-                check(self.value(self.one(row, "CheckBox", "솔로"), "Value") == 0, "solo")
+                check(self.value(self.one(row, "CheckBox", korean("trackSoloButton")), "Value") == 0, "solo")
                 parts[key] = (row, region)
         check(set(parts) == {"lead", "bass"}, "two parts")
         check(not self.ax.same(parts["lead"][0], parts["bass"][0]), "separate instruments")
@@ -799,7 +827,7 @@ class Qualification(Host):
 
     def mute(self, lane, muted):
         row, region = self.lanes()[lane]
-        button = self.one(row, "CheckBox", "음소거")
+        button = self.one(row, "CheckBox", korean("trackMuteButton"))
         if self.flag(button) != muted:
             self.current(self.tracks())
             self.press(button)
@@ -808,8 +836,8 @@ class Qualification(Host):
 
         def confirmed():
             row, region = self.lanes()[lane]
-            header = self.value(self.one(row, "CheckBox", "음소거"), "Value")
-            marked = "음소거" in self.value(region, "Description")
+            header = self.value(self.one(row, "CheckBox", korean("trackMuteButton")), "Value")
+            marked = korean("trackMuteButton") in self.value(region, "Description")
             observed.update(header=header, region=marked)
             return header == int(muted) and marked == muted
 
@@ -995,7 +1023,14 @@ class Qualification(Host):
                 if any(self.value(e, "Value") == patch for e in self.find(row, "StaticText", depth=2)):
                     matches.append(row)
         self.current(w)
-        self.set(unique(matches, "factory patch"), True, "Selected")
+        target = unique(matches, "factory patch")
+        lanes = self.lanes()
+        check(set(lanes) == {"lead", "bass"}, "unexpected lanes")
+        for name, (row, region) in lanes.items():
+            check(self.flag(self.one(row, "RadioButton", "포커스 있음")) == (name == "lead")
+                  and self.flag(region, "Selected") == (name == "lead"), "lead focus or selection changed")
+        self.current(w)
+        self.set(target, True, "Selected")
         time.sleep(1.5)
         after = {name: self.value(row, "Description") for name, (row, _) in self.lanes().items()}
         check(patch in after["lead"] and patch not in before["lead"]
@@ -1122,10 +1157,9 @@ class Qualification(Host):
               and self.value(field, "Value").rstrip("/") == str(self.root)
               and self.root.resolve() == self.root and not os.path.lexists(self.project),
               "private save changed")
-        self.key_in_panel(panel, "36")
+        self.confirm_path(panel, field, str(self.root))
         wait(lambda: not self.find(panel, "TextField", ident="PathTextField"), "folder entry closed")
-        wait(lambda: self.value(self.one(panel, "PopUpButton", ident="where popup"), "Value")
-             == self.root.name, "private destination")
+        wait(lambda: self.destination(panel, self.root), "private destination")
         self.modal_owner(panel)
         self.panel(self.project, "저장", package=True)
         self.bind_package(wait(self.package_view, "private package", 30))

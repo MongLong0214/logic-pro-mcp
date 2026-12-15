@@ -134,6 +134,8 @@ def _write_exclusive(path, body):
     fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
     try:
         os.write(fd, body)
+        stat = os.fstat(fd)
+        return [stat.st_dev, stat.st_ino]
     finally:
         os.close(fd)
 
@@ -201,8 +203,8 @@ def acquire(purpose, path=None, break_stale=True, alive=pid_alive, *, owner_pid=
     broken = None
     for attempt in (0, 1):
         try:
-            _write_exclusive(path, body)
-            return {"acquired": True, "path": path, "holder": holder, "broke_stale": broken,
+            identity = _write_exclusive(path, body)
+            return {"acquired": True, "identity": identity, "path": path, "holder": holder, "broke_stale": broken,
                     "attempts": attempt + 1}
         except FileExistsError:
             found = read_lock(path, alive=alive)
@@ -216,16 +218,21 @@ def acquire(purpose, path=None, break_stale=True, alive=pid_alive, *, owner_pid=
     return {"acquired": False, "path": path, "broke_stale": broken, "attempts": 2}
 
 
+def same_lock(taken, found):
+    return (taken.get("acquired") and taken.get("identity") is not None
+            and taken["identity"] == found.get("identity")
+            and taken.get("holder") and taken["holder"] == found.get("holder"))
+
+
 def release(taken):
     """Remove the lock only if it is still the one `taken` wrote; say what was there."""
     path = taken.get("path")
-    token = (taken.get("holder") or {}).get("token")
     if not taken.get("acquired") or not path:
         return {"released": False, "cause": "this handle never held the lock"}
     found = read_lock(path)
     if not found.get("exists"):
         return {"released": False, "cause": "the lock was already gone", "found": found}
-    if (found.get("holder") or {}).get("token") != token:
+    if not same_lock(taken, found):
         return {"released": False, "cause": "the lock now belongs to someone else", "found": found}
     pane = (found.get("holder") or {}).get("pane_pid")
     if pane is not None and pane_alive(pane) is not False:
@@ -392,7 +399,7 @@ def still_exclusive(record, *, parent_test_filter=None):
     """Recheck the original claim and competitor set before continuing live work."""
     taken = record["lock"]
     found = read_lock(taken["path"])
-    if not taken.get("acquired") or found.get("holder") != taken["holder"]:
+    if not same_lock(taken, found):
         return False
     rivals = competing_now()
     if not rivals["readable"]:

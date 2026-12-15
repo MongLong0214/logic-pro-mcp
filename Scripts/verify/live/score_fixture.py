@@ -76,16 +76,18 @@ def verify_midi(path, change, *, exported=False):
         tick = 0
         notes = []
         expression = []
+        channels = set()
         for event in lane:
             tick += event.time
             frame = tick * scale
             if event.type == "control_change" and event.control == 11:
-                expression.append((frame, event.value))
+                expression.append((frame, event.value, event.channel))
             elif event.type == "set_tempo":
                 tempo.add((frame, event.tempo))
             elif event.type == "time_signature":
                 metre.add((frame, event.numerator, event.denominator))
             elif event.type == "note_on" and event.velocity:
+                channels.add(event.channel)
                 key = event.channel, event.note
                 if key in active:
                     raise ValueError("duplicate Note On")
@@ -108,7 +110,12 @@ def verify_midi(path, change, *, exported=False):
                 if names != [lead_patch if lead else "Epic Cloud Formation"]:
                     raise ValueError("instrument assignment changed")
             first, end = (3840, 7680) if lead else (0, 15360)
-            if expression != [(first, 110), (end - 2, 110)]:
+            if len(channels) != 1 or (not exported and channels != {0 if lead else 1}):
+                raise ValueError("part channel changed")
+            channel, = channels
+            if any(cc != channel for _, _, cc in expression):
+                raise ValueError("expression channel changed")
+            if expression != [(first, 110, channel), (end - 2, 110, channel)]:
                 raise ValueError("part boundaries changed")
             sounding[lane.name] = sorted(notes)
     if tempo != {(0, 480000)} or metre != {(0, 4, 4)}:
