@@ -24,6 +24,11 @@ enum RegionTransformPlanWarning: Equatable, Sendable {
 struct RegionTransformPlan: Sendable {
     let regionRef: MIDIRegionReference
     var boundProjectEpoch: UInt64 { beforeSnapshot.projectEpoch }
+    var expectedPostWriteEpoch: UInt64? {
+        let (next, overflow) = boundProjectEpoch.addingReportingOverflow(1)
+        return overflow ? nil : next
+    }
+
     // These indices are local to beforeSnapshot and are not persistent Event List row identity.
     let selectedOccurrenceIndices: [Int]
     var selectedCount: Int { selectedOccurrenceIndices.count }
@@ -186,6 +191,7 @@ private func samePitchAndChannelOverlapPairs(
 
 enum PlanApplyRejection: Equatable, Sendable {
     case staleProjectEpoch(bound: UInt64, current: UInt64)
+    case projectEpochExhausted
     case snapshotIncomplete
     case regionMismatch
     case snapshotChanged
@@ -211,6 +217,7 @@ func validateApply(
         rejections.append(.regionMismatch)
     }
     guard rejections.isEmpty else { return rejections }
+    guard plan.expectedPostWriteEpoch != nil else { return [.projectEpochExhausted] }
     guard case .complete(let proof) = currentSnapshot.noteCompleteness,
           proof.contentBinding.utf8.elementsEqual(plan.beforeFingerprint.utf8)
     else { return [.snapshotChanged] }

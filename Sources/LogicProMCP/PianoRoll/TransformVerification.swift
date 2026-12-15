@@ -17,8 +17,8 @@ func verifyTransform(
     guard observedAfter.regionReference == plan.regionRef else {
         return .stateBUnverified(reason: "Post-write region does not match the transform plan")
     }
-    let (expectedEpoch, overflow) = plan.boundProjectEpoch.addingReportingOverflow(1)
-    guard !overflow, observedAfter.projectEpoch == expectedEpoch else {
+    guard let expectedEpoch = plan.expectedPostWriteEpoch,
+          observedAfter.projectEpoch == expectedEpoch else {
         return .stateBUnverified(reason: "Post-write project epoch transition is not verified")
     }
     guard let independent = expected.independentPayload else {

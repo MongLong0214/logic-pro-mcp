@@ -693,6 +693,24 @@ struct PianoRollTransformTests {
         #expect(validateApply(plan: plan, currentSnapshot: plan.beforeSnapshot).isEmpty)
     }
 
+    @Test func applyRequiresARepresentablePostWriteEpoch() throws {
+        func velocityPlan(_ epoch: UInt64) throws -> RegionTransformPlan {
+            try #require(planTransform(
+                region: region(), transform: .setVelocity(90),
+                beforeSnapshot: snapshot(generation: epoch, notes: [note(pitch: 60)])
+            ))
+        }
+
+        let last = try velocityPlan(.max - 1)
+        #expect(validateApply(plan: last, currentSnapshot: last.beforeSnapshot).isEmpty)
+        let exhausted = try velocityPlan(.max)
+        #expect(last.expectedPostWriteEpoch == UInt64.max)
+        #expect(validateApply(plan: exhausted, currentSnapshot: exhausted.beforeSnapshot) == [.projectEpochExhausted])
+        let wrapped = snapshot(generation: 0, notes: exhausted.predictedAfter)
+        #expect(verifyTransform(plan: exhausted, observedAfter: wrapped, expected: .unproven)
+            == .stateBUnverified(reason: "Post-write project epoch transition is not verified"))
+    }
+
     @Test func applyValidationRejectsRegionMismatch() throws {
         let target = region(index: 0)
         let plan = try #require(
