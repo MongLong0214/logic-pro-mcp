@@ -41,18 +41,33 @@ private final class ChordFake: @unchecked Sendable {
     var fault: Fault?
     var loseSecondHit = false
     var replaceEditor = false
+    var noLaneValue = false
+    var compactDisplay = false
+    var displayFault: String?
+    var displayRestores = 0
     var unreadableCell: AXUIElement?
     var menuReads = 0
     var itemPresses = 0
 
     func drive() -> AccessibilityChannel.ChordDrive {
-        .init(position: { self.position }, move: { [self] next in
+        .init(position: { self.compactDisplay ? nil : self.position }, move: { [self] next in
             moves.append(next)
             if fault == .restore && moves.count > 1 { return false }
             position = fault == .wrongPosition && moves.count == 1 ? "8.1.1.1" : next
             return fault != .unverifiedMove
         }, frontmost: { true }, hit: { [self] _, _ in
             fault != .hit && !(loseSecondHit && groupUps.count == 1)
+        }, selectFullDisplay: { [self] in
+            let lease = ControlBarDisplayMode.Lease(original: "compact", window: window,
+                windowTitle: nil, document: "fixture", popup: create)
+            compactDisplay = displayFault == "partial"
+            if displayFault == "unsettled" { return .unsettled(lease, "timeout") }
+            return .switched(lease)
+        }, restoreDisplay: { [self] _ in
+            displayRestores += 1
+            if displayFault == "restore" { return .refused("changed") }
+            compactDisplay = true
+            return .restored
         })
     }
 
@@ -231,6 +246,9 @@ private final class ChordFake: @unchecked Sendable {
         }, childrenResultHandler: { [self] el in
             if let unreadableCell, CFEqual(el, unreadableCell) {
                 return .failure(.init(raw: AXError.failure.rawValue))
+            }
+            if noLaneValue && CFEqual(el, lane) {
+                return .failure(.init(raw: AXError.noValue.rawValue))
             }
             if fault == .enumeration && CFEqual(el, lane) {
                 return .failure(.init(raw: AXError.cannotComplete.rawValue))
@@ -414,6 +432,78 @@ struct Issue1588ChordTrackTests {
         let body = decode(result.message)
         #expect(body["state"] as? String == "B")
         #expect((try #require(body["write_attempted"] as? Bool)))
+    }
+
+    @Test(arguments: ["success", "partial", "unsettled", "restore"])
+    func compactPositionNeedsVerifiedDisplayAndCleanup(outcome: String) async throws {
+        let fake = ChordFake()
+        fake.compactDisplay = true
+        fake.displayFault = outcome
+        let original = fake.position
+        let result = await write(fake, ["bar": "5", "root": "C", "quality": "minor"])
+        let body = decode(result.message)
+        #expect(fake.displayRestores == 1)
+        #expect(fake.position == original)
+        let restored = try #require(body["display_mode_restored"] as? Bool)
+        if outcome == "restore" {
+            #expect(!restored)
+        } else {
+            #expect(restored)
+        }
+        if outcome == "success" {
+            #expect(body["state"] as? String == "A")
+        } else if outcome == "restore" {
+            #expect(body["state"] as? String == "B")
+            let retry = try #require(body["safe_to_retry"] as? Bool)
+            #expect(!retry)
+        } else {
+            #expect(body["state"] as? String != "A")
+            #expect(fake.moves.isEmpty && fake.clicks.isEmpty)
+        }
+    }
+
+    @Test func noLaneValueRequiresZeroCountAndAnExplicitEmptySelection() async throws {
+        let fake = ChordFake(shown: true)
+        fake.noLaneValue = true
+        func readState() async -> String? {
+            let result = await AccessibilityChannel.defaultReadChords(runtime: fake.runtime(), sleep: { _ in })
+            return decode(result.message)["state"] as? String
+        }
+        #expect(await readState() == "C")
+        fake.b.setAttribute(fake.lane, kAXSelectedChildrenAttribute as String, [AXUIElement]())
+        #expect(await readState() == "A")
+        let occupied = fake.group(bar: 5, name: "c major")
+        fake.b.setAttribute(fake.lane, kAXSelectedChildrenAttribute as String, [occupied])
+        #expect(await readState() == "C")
+        fake.b.setChildren(fake.lane, [occupied])
+        fake.b.setAttribute(fake.lane, kAXSelectedChildrenAttribute as String, [AXUIElement]())
+        #expect(await readState() == "C")
+        let result = await write(fake, ["bar": "5", "root": "C", "quality": "minor"])
+        #expect(decode(result.message)["state"] as? String != "A")
+        #expect(fake.clicks.isEmpty && fake.moves.isEmpty)
+    }
+
+    @Test func nestedGlobalTrackAreaExposesChordLaneWithoutReadingItsGroupsForVisibility() async throws {
+        let fake = ChordFake(shown: true, existingAt: [5])
+        let scroll = fake.b.element(fake.id()), global = fake.b.element(fake.id())
+        fake.b.setAttribute(scroll, kAXRoleAttribute as String, kAXScrollAreaRole as String)
+        fake.b.setAttribute(global, kAXRoleAttribute as String, kAXLayoutAreaRole as String)
+        fake.b.setChildren(fake.window, [fake.create, scroll])
+        fake.b.setChildren(scroll, [global])
+        fake.b.setChildren(global, [fake.lane])
+
+        let result = await AccessibilityChannel.defaultReadChords(runtime: fake.runtime(), sleep: { _ in })
+        let body = decode(result.message)
+        #expect(body["state"] as? String == "A")
+        #expect(body["count"] as? Int == 1)
+        #expect(fake.shown)
+
+        fake.fault = .enumeration
+        let failed = await AccessibilityChannel.defaultReadChords(runtime: fake.runtime(), sleep: { _ in })
+        #expect(decode(failed.message)["state"] as? String == "C")
+        let restored = try #require(decode(failed.message)["chord_track_restored"] as? Bool)
+        #expect(restored)
+        #expect(fake.shown)
     }
 
     @Test func unrelatedTableCellCannotBlockChordDiscovery() async throws {

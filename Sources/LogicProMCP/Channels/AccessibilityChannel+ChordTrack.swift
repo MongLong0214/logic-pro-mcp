@@ -139,11 +139,11 @@ extension AccessibilityChannel {
     private static func chordLanes(runtime: AXLogicProElements.Runtime) -> [AXUIElement]? {
         // Visibility must remain observable when the lane's contents are unreadable.
         guard let window = AXLogicProElements.mainWindow(runtime: runtime) else { return nil }
-        var pending = [(window, 0)]
+        var pending = [(window, 0, false)]
         var lanes: [AXUIElement] = []
         var headers = 0
         var visited = 0
-        while let (parent, depth) = pending.popLast() {
+        while let (parent, depth, isScrollArea) = pending.popLast() {
             guard depth < 12 else { continue }
             switch AXHelpers.childrenResult(parent, runtime: runtime.ax) {
             case .failure(let error) where error.isDefinitiveAbsence: continue
@@ -159,13 +159,20 @@ extension AccessibilityChannel {
                     if role == kAXLayoutAreaRole as String {
                         // Logic also exposes unrelated track areas with no readable description.
                         let label = AXHelpers.getDescription(child, runtime: runtime.ax)
-                        if AXLocalePolicy.chordTrackLane.matches(label) { lanes.append(child) }
+                        if AXLocalePolicy.chordTrackLane.matches(label) {
+                            lanes.append(child)
+                        } else if isScrollArea {
+                            // The global tracks share an outer layout area directly
+                            // under the scroll area. Stop at the lane itself so a
+                            // failed group read cannot prevent visibility cleanup.
+                            pending.append((child, depth + 1, false))
+                        }
                     } else {
                         if role == kAXButtonRole as String,
                            AXLocalePolicy.chordTrackCreateChordButton.matches(AXHelpers.getDescription(child, runtime: runtime.ax)) {
                             headers += 1
                         }
-                        pending.append((child, depth + 1))
+                        pending.append((child, depth + 1, role == kAXScrollAreaRole as String))
                     }
                 }
             }
@@ -180,7 +187,21 @@ extension AccessibilityChannel {
     }
 
     static func chordGroups(in lane: AXUIElement, runtime: AXLogicProElements.Runtime) -> [ChordGroupReading]? {
-        guard case .success(let children) = AXHelpers.childrenResult(lane, runtime: runtime.ax) else { return nil }
+        let children: [AXUIElement]
+        switch AXHelpers.childrenResult(lane, runtime: runtime.ax) {
+        case .success(let elements):
+            children = elements
+        case .failure(let error) where error.raw == AXError.noValue.rawValue:
+            // An empty lane can report no value for AXChildren. Require an
+            // independent zero count and an explicit empty selection.
+            guard AXHelpers.getChildCount(lane, runtime: runtime.ax) == 0,
+                  let selected: [AXUIElement] = AXHelpers.getAttribute(
+                    lane, kAXSelectedChildrenAttribute as String, runtime: runtime.ax),
+                  selected.isEmpty, AXHelpers.getChildCount(lane, runtime: runtime.ax) == 0 else { return nil }
+            return []
+        case .failure:
+            return nil
+        }
         var groups: [ChordGroupReading] = []
         for group in children {
             let reading: Result<String?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
@@ -290,12 +311,18 @@ extension AccessibilityChannel {
         let frontmost: () -> Bool
         let hit: (CGPoint, AXUIElement) -> Bool
 
+        var selectFullDisplay: () -> ControlBarDisplayMode.Switch = { .unavailable("unobserved") }
+        var restoreDisplay: (ControlBarDisplayMode.Lease) -> ControlBarDisplayMode.Restore = { _ in .refused("unobserved") }
+
         static func live(_ runtime: AXLogicProElements.Runtime) -> Self {
-            Self(position: {
+            func stoppedState() -> TransportState? {
                 let result = defaultGetTransportState(runtime: runtime)
                 guard result.isSuccess, let state = decodeJSONValue(TransportState.self, from: result.message),
                       !state.isPlaying, !state.isRecording else { return nil }
-                return TransportDispatcher.completeObservedMusicalPosition(state)?.value
+                return state
+            }
+            return Self(position: {
+                TransportDispatcher.completeObservedMusicalPosition(stoppedState())?.value
             }, move: { position in
                 let result = await gotoPositionViaBarSlider(params: ["position": position], runtime: runtime,
                                                             observeFrontmost: runtime.observeFrontmost)
@@ -312,7 +339,11 @@ extension AccessibilityChannel {
                       let hit = runtime.ax.elementAtPosition,
                       case .success(let actual?) = hit(app, point) else { return false }
                 return CFEqual(element, actual)
-            })
+            }, selectFullDisplay: {
+                guard let fields = stoppedState()?.positionReadback?.observedComponents,
+                      fields == [.bar, .beat] else { return .unavailable("position_unobserved") }
+                return ControlBarDisplayMode.selectBeats(runtime: runtime)
+            }, restoreDisplay: { ControlBarDisplayMode.restore($0, runtime: runtime) })
         }
     }
 
@@ -337,6 +368,8 @@ extension AccessibilityChannel {
         let drive = injected ?? ChordDrive.live(runtime)
         var wasShown = true
         var original: String?
+        var displayLease: ControlBarDisplayMode.Lease?
+        var displayUnsettled = false
         var editor: AXUIElement?
         var clicked = false
         guard let mouse, canPostEvents(), let window = AXLogicProElements.mainWindow(runtime: runtime) else {
@@ -375,7 +408,13 @@ extension AccessibilityChannel {
                 returned = drive.position() == original
             }
             extras["playhead_restored"] = returned
-            if !closed || !restored || !returned {
+            // Verify the playhead while division and tick are still visible.
+            var displayRestored = !displayUnsettled
+            if let displayLease {
+                displayRestored = sameWindow() && closed && drive.restoreDisplay(displayLease) == .restored
+            }
+            extras["display_mode_restored"] = displayRestored
+            if !closed || !restored || !returned || !displayRestored {
                 extras["safe_to_retry"] = false
                 return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras))
             }
@@ -475,8 +514,41 @@ extension AccessibilityChannel {
                 return await refuse(.axWriteFailed, "The target could not be verified throughout the double-click.")
             }
         } else {
-            guard let create = headerButton(), let position = drive.position() else {
-                return await refuse(.readbackUnavailable, "A unique Create Chord control and complete stopped position are required.")
+            guard let create = headerButton() else {
+                return await refuse(.readbackUnavailable, "A unique Create Chord control is required.")
+            }
+            var observed = drive.position()
+            if observed == nil {
+                guard !Task.isCancelled, drive.frontmost(), sameWindow() else {
+                    return await refuse(.readbackUnavailable, "Cannot inspect the playhead display.")
+                }
+                switch drive.selectFullDisplay() {
+                case .unavailable:
+                    break
+                case .unsettled(let lease, _):
+                    displayLease = lease
+                    displayUnsettled = true
+                    return await refuse(.readbackUnavailable, "The playhead display change was not verified.")
+                case .switched(let lease):
+                    displayLease = lease
+                    guard CFEqual(window, lease.window) else {
+                        return await refuse(.readbackUnavailable, "The display belongs to a different window.")
+                    }
+                    // The extra sliders appear after the display menu settles.
+                    let deadline = Date().addingTimeInterval(ControlBarDisplayMode.positionComponentsTimeout)
+                    let interval = ControlBarDisplayMode.positionComponentsPollInterval
+                    for _ in 0...Int(ControlBarDisplayMode.positionComponentsTimeout / interval) {
+                        guard !Task.isCancelled, sameWindow(), Date() < deadline else { break }
+                        observed = drive.position()
+                        if observed != nil { break }
+                        await sleep(UInt64(interval * 1_000_000_000))
+                    }
+                }
+            }
+            guard let position = observed, sameWindow(), !Task.isCancelled,
+                  let current = headerButton(), CFEqual(current, create),
+                  let groups = heldGroups(), !groups.contains(where: { $0.startBar == request.bar }) else {
+                return await refuse(.readbackUnavailable, "A complete stopped position and an unchanged empty slot are required.")
             }
             original = position
             if position != requested {
