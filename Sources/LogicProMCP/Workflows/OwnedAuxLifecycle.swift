@@ -234,6 +234,7 @@ enum OwnedAuxLifecycle {
         private var outsideMixer: [Node]?
         private var held: Receipt?
         private var observedCreated: AXUIElement?
+        private var ambiguousCreation = false
         private var createdSelectionPending = false
         private var createdSelectionIssued = false
         private var topologyRefreshAttempted = false
@@ -391,6 +392,11 @@ enum OwnedAuxLifecycle {
                 in: bindings[0].mixer, runtime: runtime.ax) else { return nil }
             for index in census.strips.indices {
                 if census.strips[..<index].contains(where: { CFEqual($0, census.strips[index]) }) { return nil }
+            }
+            // Include intermediate reads during redraw and selection. Once two
+            // strips appear, a later disappearance cannot identify our click.
+            if issued, held == nil, census.strips.count > bindings.count + 1 {
+                ambiguousCreation = true
             }
             return census.strips
         }
@@ -1363,6 +1369,7 @@ enum OwnedAuxLifecycle {
             defer { creationInProgress = false }
             // A reserved attempt prevents retransmission. Only a complete
             // dispatch permits delayed observation to establish ownership.
+            if ambiguousCreation { return receipt(.residual, strip: observedCreated, diagnostic: "ambiguous_creation") }
             if let incompleteCreatorClick { return receipt(.pending, diagnostic: incompleteCreatorClick) }
             if trackAppendIssued { return receipt(.configurationPartial, strip: observedCreated, diagnostic: "owned_arrange_track_configuration_pending") }
             if let held, let proof = held.inverse {
@@ -1463,6 +1470,7 @@ enum OwnedAuxLifecycle {
                     guard let refreshed = census() else { return receipt(.pending, diagnostic: "created_population_refresh_unverified") }
                     current = refreshed
                 }
+                if ambiguousCreation { return receipt(.residual, strip: observedCreated, diagnostic: "ambiguous_creation") }
                 if !originalsInOrder(current), !retainCreationAfterWholeRedraw(current) {
                     return receipt(.pending, strip: observedCreated, diagnostic: "population_changed_after_creation")
                 }
@@ -1492,7 +1500,6 @@ enum OwnedAuxLifecycle {
                     held = result
                     return result
                 }
-                if new.count > 1 { return receipt(.pending) }
             }
             return receipt(.pending, strip: observedCreated)
         }

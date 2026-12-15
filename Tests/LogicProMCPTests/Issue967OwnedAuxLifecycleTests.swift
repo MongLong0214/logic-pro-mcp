@@ -834,7 +834,7 @@ struct Issue967OwnedAuxLifecycleTests {
                 : replaceOriginal ? [b.element(967_098), original[1]] : original
             return originals + (issued && (!latentCreationUntilRefresh || creationExposed)
                 && (!removed || removalPending) ? [replacementCreated ?? created] : [])
-                + (additional ? [b.element(967_099)] : [])
+                + (issued && additional ? [b.element(967_099)] : [])
         }
 
         func modelWholePeerRetirement() {
@@ -2129,6 +2129,27 @@ struct Issue967OwnedAuxLifecycleTests {
             #expect(reads == 1)
             #expect(completed.status == .created)
             #expect(await context.create().status == .created)
+            #expect(f.createPresses == 1 && f.deletePresses == 0)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func simultaneousAdditionsCannotAuthorizeTheSurvivorOnRetry(redraw: Bool) async throws {
+        let f = Fixture()
+        try await owned(f) {
+            let other = f.b.element(967_099)
+            f.b.setRole(other, kAXLayoutItemRole as String)
+            f.b.setChildren(other, [])
+            if redraw { f.modelWholePeerRetirement() }
+            f.additional = true
+            let context = try f.context(nativeControls: true)
+            let first = await context.create()
+            #expect(first.status == .residual)
+            #expect(first.inverse == nil)
+            f.additional = false
+            let retry = await context.create()
+            #expect(retry.status == .residual)
+            #expect(retry.inverse == nil)
             #expect(f.createPresses == 1 && f.deletePresses == 0)
         }
     }
