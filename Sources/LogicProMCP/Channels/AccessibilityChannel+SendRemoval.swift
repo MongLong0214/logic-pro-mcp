@@ -270,21 +270,26 @@ extension AccessibilityChannel {
             return (controls[0], slots)
         }
         let expectedPopulation = population.map { CFEqual($0, original.strip) ? source.pair.strip.strip : $0 }
-        func populationAndPeersHeld() -> Bool {
+        // Padding is a permitted transition from the pre-write census. Once
+        // observed, it must stay fixed across the independent destination read.
+        func checkedPopulation(sourceSlots: [SendSlotObservation]) -> [[SendSlotObservation]]? {
             guard let current = removalCensus(original, runtime: runtime), current.count == expectedPopulation.count,
-                  zip(current, expectedPopulation).allSatisfy({ CFEqual($0, $1) }) else { return false }
-            for index in current.indices where !CFEqual(current[index], source.pair.strip.strip) {
-                guard let slots = AXLogicProElements.sendSlotObservations(in: current[index], runtime: runtime.ax) else { return false }
+                  zip(current, expectedPopulation).allSatisfy({ CFEqual($0, $1) }) else { return nil }
+            var observed = peerSlots
+            for index in current.indices {
+                if CFEqual(current[index], source.pair.strip.strip) {
+                    observed[index] = sourceSlots
+                    continue
+                }
+                guard let slots = AXLogicProElements.sendSlotObservations(in: current[index], runtime: runtime.ax) else { return nil }
                 if slots == peerSlots[index] { continue }
-                // Native first-assignment padding: one previously empty Send
-                // row may become two empty rows. No occupied/protected value or
-                // arbitrary count change is accepted by this specific case.
                 guard peerSlots[index] == [.init(ordinal: 0, state: .observedEmpty)],
-                      slots == [.init(ordinal: 0, state: .observedEmpty), .init(ordinal: 1, state: .observedEmpty)] else { return false }
+                      slots == [.init(ordinal: 0, state: .observedEmpty), .init(ordinal: 1, state: .observedEmpty)] else { return nil }
+                observed[index] = slots
             }
-            return source.permits(runtime: runtime)
+            return source.permits(runtime: runtime) ? observed : nil
         }
-        guard let (control, slots) = occupied(), populationAndPeersHeld() else {
+        guard let (control, slots) = occupied(), let afterPeers = checkedPopulation(sourceSlots: slots) else {
             return uncertain("Fresh occupied control, complete physical population or protected peer Sends were not observed.")
         }
         let after = await AXMixerStripBinding.$current.withValue(source.pair.strip) {
@@ -292,7 +297,7 @@ extension AccessibilityChannel {
                 observingSendMode: sendCreationObserver != nil)
         }
         guard after.assignment == .stereoOutput, let checks = after.sendNonRoutingChecks, !checks.isEmpty,
-              populationAndPeersHeld(),
+              checkedPopulation(sourceSlots: slots) == afterPeers,
               let (final, finalSlots) = occupied(), control.matches(final), slots == finalSlots,
               source.permits(runtime: runtime) else {
             return uncertain("Fresh creation lost its independent checked Stereo destination or native protected after-state.")
@@ -311,13 +316,9 @@ extension AccessibilityChannel {
             guard let mode = after.sendMode else {
                 return uncertain("Fresh creation has no complete native default-mode evidence for compensation.")
             }
-            let peerReads = expectedPopulation.map { AXLogicProElements.sendSlotObservations(in: $0, runtime: runtime.ax) }
-            guard peerReads.allSatisfy({ $0 != nil }) else {
-                return uncertain("Fresh creation lost its complete native peer Send after-state.")
-            }
             let proof = CreatedSendObservation(source: source, control: final, footprint: finalSlots,
                 nonRoutingChecks: checks, mode: mode, population: expectedPopulation,
-                beforePeers: peerSlots, afterPeers: peerReads.compactMap { $0 })
+                beforePeers: peerSlots, afterPeers: afterPeers)
             guard proof.permits(runtime: runtime) else {
                 return uncertain("Fresh creation lost native control, mode, level, bypass or peer custody before publication.")
             }

@@ -607,6 +607,10 @@ extension Issue965HeldSelectionAssociationTests {
                     if action == kAXPressAction as String, CFEqual(element, originalList) || CFEqual(element, renewedList)
                         || (canonicalSend != nil && CFEqual(element, b.element(1_965_2799)))
                         || (restoring && CFEqual(element, b.element(1_965_2663))) {
+                        if freshEmpty == "peer_padding_lost", CFEqual(element, renewedList) {
+                            f.routingLateScopeInjected = true
+                            b.setChildren(f.strips[0], peerChildren + [extraSend[0]])
+                        }
                         if f.routingInputReadRenewed, f.routingDestinationPresses == 1 {
                             f.routingInverseRenewedSendMenuOpens += 1
                         }
@@ -3162,7 +3166,7 @@ extension Issue965HeldSelectionAssociationTests {
                     let result = await LogicProServer.runWithDeadline(tool: "logic_mixer", command: "set_send_output_verified",
                         commandParams: params, mutationGate: gate) { await handler(dependencies, params) }
                     let body = try #require(sharedJSONObject(sharedToolText(result)))
-                    if !["observed", "padded_source", "peer_padding", "peer_occupied", "peer_padding_three", "after_source", "after_mode",
+                    if !["observed", "padded_source", "peer_padding", "peer_occupied", "peer_padding_three", "peer_padding_lost", "after_source", "after_mode",
                          "calibrate_late_target", "late_target", "boolean_after"].contains(freshEmpty ?? "") {
                         #expect(body["state"] as? String == "C", "Actual refused fresh-empty source: \(sharedToolText(result))")
                         #expect(f.routingDestinationPresses == 0)
@@ -3171,10 +3175,10 @@ extension Issue965HeldSelectionAssociationTests {
                         if ["unread_mark", "late_empty", "late_document", "late_play", "before_peer"].contains(freshEmpty ?? "") { #expect(f.routingLateScopeInjected) }
                         return
                     }
-                    if ["peer_occupied", "peer_padding_three", "after_source", "after_mode", "late_target", "boolean_after"].contains(freshEmpty ?? "") {
+                    if ["peer_occupied", "peer_padding_three", "peer_padding_lost", "after_source", "after_mode", "late_target", "boolean_after"].contains(freshEmpty ?? "") {
                         #expect(body["state"] as? String == "B", "Actual unverified fresh-empty after-state: \(sharedToolText(result))")
                         #expect(f.routingDestinationPresses == 1)
-                        if freshEmpty == "late_target" { #expect(f.routingLateScopeInjected) }
+                        if freshEmpty == "late_target" || freshEmpty == "peer_padding_lost" { #expect(f.routingLateScopeInjected) }
                         return
                     }
                     if freshEmpty == "calibrate_late_target" {

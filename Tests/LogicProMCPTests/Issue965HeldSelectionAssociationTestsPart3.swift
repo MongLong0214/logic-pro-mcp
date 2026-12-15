@@ -830,7 +830,7 @@ extension Issue965HeldSelectionAssociationTests {
         try await assertOccupiedSingleSendRenewal(freshEmpty: fault)
     }
 
-    @Test(arguments: ["padded_source", "peer_padding", "peer_occupied", "peer_padding_three", "after_source", "after_mode"])
+    @Test(arguments: ["padded_source", "peer_padding", "peer_occupied", "peer_padding_three", "peer_padding_lost", "after_source", "after_mode"])
     func registeredFreshEmptySendVerifiesOnlyItsQualifiedAfter(fault: String) async throws {
         try await assertOccupiedSingleSendRenewal(freshEmpty: fault)
     }
