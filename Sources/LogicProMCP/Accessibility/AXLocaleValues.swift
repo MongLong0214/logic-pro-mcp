@@ -173,6 +173,75 @@ enum AXLocaleValues {
     ]
 
     /// MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.
+    /// Apple's row: logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Set%20Region%2FEvent%2FMarquee%20End%20to%20Playhead%20Position#value
+    static let midiCommandRegionEnd: [String: String] = [
+        "en-US": "Set Region/Event/Marquee End to Playhead Position",
+        "ko-KR": "리전/이벤트/마키 끝점을 재생헤드 위치로 설정",
+        "ja-JP": "リージョン/イベント/マーキーの終了位置を再生ヘッドの位置に設定",
+        "de-DE": "Region/Event/Marquee-Ende auf Abspielposition setzen",
+        "es-ES": "Establecer el final de pasaje/evento/marquesina en la posición del cursor de reproducción",
+        "fr-FR": "Régler la fin de la région/l’évènement/la sélection sur la tête de lecture",
+        "it-IT": "Imposta fine regione/evento/selezione a cornice sulla posizione della testina di riproduzione",
+        "pt-BR": "Definir Fim da Região/Evento/Marquee na Posição do Cursor de Reprodução",
+        "zh-CN": "将片段/事件/选取框末端设定到播放头位置",
+        "zh-TW": "將區段/事件/跑馬燈結尾設為播放磁頭位置",
+        "de": "Region/Event/Marquee-Ende auf Abspielposition setzen",
+        "en": "Set Region/Event/Marquee End to Playhead Position",
+        "es": "Establecer el final de pasaje/evento/marquesina en la posición del cursor de reproducción",
+        "fr": "Régler la fin de la région/l’évènement/la sélection sur la tête de lecture",
+        "it": "Imposta fine regione/evento/selezione a cornice sulla posizione della testina di riproduzione",
+        "ja": "リージョン/イベント/マーキーの終了位置を再生ヘッドの位置に設定",
+        "ko": "리전/이벤트/마키 끝점을 재생헤드 위치로 설정",
+        "pt": "Definir Fim da Região/Evento/Marquee na Posição do Cursor de Reprodução",
+    ]
+
+    /// MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.
+    /// Apple's row: logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Loop%20Regions%2FCells%2FFolders%20On%2FOff#value
+    static let midiCommandRegionLoop: [String: String] = [
+        "en-US": "Loop Regions/Cells/Folders On/Off",
+        "ko-KR": "루프 리전/셀/폴더 켬/끔",
+        "ja-JP": "リージョン/セル/フォルダをループ　オン/オフ",
+        "de-DE": "„Loop für Regionen/Zellen/Ordner“ ein/aus",
+        "es-ES": "Activar/desactivar loop de pasajes/celdas/carpetas",
+        "fr-FR": "Régions/Cellules/Dossiers de boucle activés/désactivés",
+        "it-IT": "Attiva/disattiva loop regioni/celle/cartelle",
+        "pt-BR": "Ativar/Desativar Loop de Regiões/Células/Pastas",
+        "zh-CN": "循环片段/单元格/文件夹开/关",
+        "zh-TW": "開啟/關閉循環區段/輸入格/檔案夾",
+        "de": "„Loop für Regionen/Zellen/Ordner“ ein/aus",
+        "en": "Loop Regions/Cells/Folders On/Off",
+        "es": "Activar/desactivar loop de pasajes/celdas/carpetas",
+        "fr": "Régions/Cellules/Dossiers de boucle activés/désactivés",
+        "it": "Attiva/disattiva loop regioni/celle/cartelle",
+        "ja": "リージョン/セル/フォルダをループ　オン/オフ",
+        "ko": "루프 리전/셀/폴더 켬/끔",
+        "pt": "Ativar/Desativar Loop de Regiões/Células/Pastas",
+    ]
+
+    /// MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.
+    /// Apple's row: logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Set%20Region%2FEvent%2FMarquee%20Start%20to%20Playhead%20Position#value
+    static let midiCommandRegionStart: [String: String] = [
+        "en-US": "Set Region/Event/Marquee Start to Playhead Position",
+        "ko-KR": "리전/이벤트/마키 시작점을 재생헤드 위치로 설정",
+        "ja-JP": "リージョン/イベント/マーキーの開始位置を再生ヘッドの位置に設定",
+        "de-DE": "Region/Event/Marquee-Start auf Abspielposition setzen",
+        "es-ES": "Establecer el inicio de pasaje/evento/marquesina en la posición del cursor de reproducción",
+        "fr-FR": "Régler le début de la région/l’évènement/la sélection sur la tête de lecture",
+        "it-IT": "Imposta inizio regione/evento/selezione a cornice sulla posizione della testina di riproduzione",
+        "pt-BR": "Definir Início da Região/Evento/Marquee na Posição do Cursor de Reprodução",
+        "zh-CN": "将片段/事件/选取框开头设定到播放头位置",
+        "zh-TW": "將區段/事件/跑馬燈起點設為播放磁頭位置",
+        "de": "Region/Event/Marquee-Start auf Abspielposition setzen",
+        "en": "Set Region/Event/Marquee Start to Playhead Position",
+        "es": "Establecer el inicio de pasaje/evento/marquesina en la posición del cursor de reproducción",
+        "fr": "Régler le début de la région/l’évènement/la sélection sur la tête de lecture",
+        "it": "Imposta inizio regione/evento/selezione a cornice sulla posizione della testina di riproduzione",
+        "ja": "リージョン/イベント/マーキーの開始位置を再生ヘッドの位置に設定",
+        "ko": "리전/이벤트/마키 시작점을 재생헤드 위치로 설정",
+        "pt": "Definir Início da Região/Evento/Marquee na Posição do Cursor de Reprodução",
+    ]
+
+    /// MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.
     /// Apple's row: logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Select%20All#value
     static let midiCommandSelectAll: [String: String] = [
         "en-US": "Select All",

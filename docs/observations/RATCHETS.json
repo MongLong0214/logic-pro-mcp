@@ -59,6 +59,9 @@
         "midiCommandJoin",
         "midiCommandPaste",
         "midiCommandRedo",
+        "midiCommandRegionEnd",
+        "midiCommandRegionLoop",
+        "midiCommandRegionStart",
         "midiCommandSelectAll",
         "midiCommandSplit",
         "midiCommandToggleFormat",
@@ -183,6 +186,9 @@
         "midiCommandJoin",
         "midiCommandPaste",
         "midiCommandRedo",
+        "midiCommandRegionEnd",
+        "midiCommandRegionLoop",
+        "midiCommandRegionStart",
         "midiCommandSelectAll",
         "midiCommandSplit",
         "midiCommandToggleFormat",
@@ -302,6 +308,9 @@
         "midiCommandJoin",
         "midiCommandPaste",
         "midiCommandRedo",
+        "midiCommandRegionEnd",
+        "midiCommandRegionLoop",
+        "midiCommandRegionStart",
         "midiCommandSelectAll",
         "midiCommandSplit",
         "midiCommandToggleFormat",
@@ -428,6 +437,9 @@
         "midiCommandJoin",
         "midiCommandPaste",
         "midiCommandRedo",
+        "midiCommandRegionEnd",
+        "midiCommandRegionLoop",
+        "midiCommandRegionStart",
         "midiCommandSelectAll",
         "midiCommandSplit",
         "midiCommandToggleFormat",
@@ -564,6 +576,9 @@
         "midiCommandJoin",
         "midiCommandPaste",
         "midiCommandRedo",
+        "midiCommandRegionEnd",
+        "midiCommandRegionLoop",
+        "midiCommandRegionStart",
         "midiCommandSelectAll",
         "midiCommandSplit",
         "midiCommandToggleFormat",
@@ -688,6 +703,9 @@
         "midiCommandJoin",
         "midiCommandPaste",
         "midiCommandRedo",
+        "midiCommandRegionEnd",
+        "midiCommandRegionLoop",
+        "midiCommandRegionStart",
         "midiCommandSelectAll",
         "midiCommandSplit",
         "midiCommandToggleFormat",
@@ -808,6 +826,9 @@
         "midiCommandJoin",
         "midiCommandPaste",
         "midiCommandRedo",
+        "midiCommandRegionEnd",
+        "midiCommandRegionLoop",
+        "midiCommandRegionStart",
         "midiCommandSelectAll",
         "midiCommandSplit",
         "midiCommandToggleFormat",
@@ -932,6 +953,9 @@
         "midiCommandJoin",
         "midiCommandPaste",
         "midiCommandRedo",
+        "midiCommandRegionEnd",
+        "midiCommandRegionLoop",
+        "midiCommandRegionStart",
         "midiCommandSelectAll",
         "midiCommandSplit",
         "midiCommandToggleFormat",
@@ -1076,6 +1100,9 @@
         "midiCommandJoin",
         "midiCommandPaste",
         "midiCommandRedo",
+        "midiCommandRegionEnd",
+        "midiCommandRegionLoop",
+        "midiCommandRegionStart",
         "midiCommandSelectAll",
         "midiCommandSplit",
         "midiCommandToggleFormat",
@@ -1201,6 +1228,9 @@
         "midiCommandJoin",
         "midiCommandPaste",
         "midiCommandRedo",
+        "midiCommandRegionEnd",
+        "midiCommandRegionLoop",
+        "midiCommandRegionStart",
         "midiCommandSelectAll",
         "midiCommandSplit",
         "midiCommandToggleFormat",
@@ -2091,171 +2121,94 @@
   "note": "What the ledger does not know, as SETS of identities. A member may leave; a new member fails CI. Sets rather than counts because a count is defeated by a swap — add one undocumented variant, document a different one, and the total is unchanged while the ledger knows strictly less about a new string. The guard also compares against the MERGE BASE, so raising the file in the same commit as the regression does not help. Raising requires a dated reason under `raised`. ADR-019 D8. Live: observations-status.py --unproven",
   "raised": {
     "cells_not_measured_on_current_version.de-DE": {
-      "date": "2026-12-14",
+      "date": "2026-12-15",
       "members": [
-        "midiCommandCopy",
-        "midiCommandCut",
-        "midiCommandCycleMode",
-        "midiCommandJoin",
-        "midiCommandPaste",
-        "midiCommandRedo",
-        "midiCommandSelectAll",
-        "midiCommandSplit",
-        "midiCommandToggleFormat",
-        "midiCommandUndo"
+        "midiCommandRegionEnd",
+        "midiCommandRegionLoop",
+        "midiCommandRegionStart"
       ],
-      "reason": "#1516 adds bundle-derived Key Commands search inputs. Each is pinned to a localized Logic row. Filter inputs, including the Toggle template and Cycle Mode noun, are not independent AX sightings of those labels."
+      "reason": "#1516 derives Loop and both region boundary queries from localized resources. The Key Commands rows have not been verified in the running interface."
     },
     "cells_not_measured_on_current_version.en-US": {
-      "date": "2026-12-14",
+      "date": "2026-12-15",
       "members": [
-        "midiCommandCopy",
-        "midiCommandCut",
-        "midiCommandCycleMode",
-        "midiCommandJoin",
-        "midiCommandPaste",
-        "midiCommandRedo",
-        "midiCommandSelectAll",
-        "midiCommandSplit",
-        "midiCommandToggleFormat",
-        "midiCommandUndo"
+        "midiCommandRegionEnd",
+        "midiCommandRegionLoop",
+        "midiCommandRegionStart"
       ],
-      "reason": "#1516 adds bundle-derived Key Commands search inputs. Each is pinned to a localized Logic row. Filter inputs, including the Toggle template and Cycle Mode noun, are not independent AX sightings of those labels."
+      "reason": "#1516 derives Loop and both region boundary queries from localized resources. The Key Commands rows have not been verified in the running interface."
     },
     "cells_not_measured_on_current_version.es-ES": {
-      "date": "2026-12-14",
+      "date": "2026-12-15",
       "members": [
-        "midiCommandBounceInPlace",
-        "midiCommandCopy",
-        "midiCommandCut",
-        "midiCommandCycleMode",
-        "midiCommandJoin",
-        "midiCommandPaste",
-        "midiCommandRedo",
-        "midiCommandSelectAll",
-        "midiCommandSplit",
-        "midiCommandToggleFormat",
-        "midiCommandUndo"
+        "midiCommandRegionEnd",
+        "midiCommandRegionLoop",
+        "midiCommandRegionStart"
       ],
-      "reason": "#1516 adds bundle-derived Key Commands search inputs. Each is pinned to a localized Logic row. Filter inputs, including the Toggle template and Cycle Mode noun, are not independent AX sightings of those labels."
+      "reason": "#1516 derives Loop and both region boundary queries from localized resources. The Key Commands rows have not been verified in the running interface."
     },
     "cells_not_measured_on_current_version.fr-FR": {
-      "date": "2026-12-14",
+      "date": "2026-12-15",
       "members": [
-        "midiCommandBounceInPlace",
-        "midiCommandCopy",
-        "midiCommandCut",
-        "midiCommandCycleMode",
-        "midiCommandJoin",
-        "midiCommandPaste",
-        "midiCommandRedo",
-        "midiCommandSelectAll",
-        "midiCommandSplit",
-        "midiCommandToggleFormat",
-        "midiCommandUndo"
+        "midiCommandRegionEnd",
+        "midiCommandRegionLoop",
+        "midiCommandRegionStart"
       ],
-      "reason": "#1516 adds bundle-derived Key Commands search inputs. Each is pinned to a localized Logic row. Filter inputs, including the Toggle template and Cycle Mode noun, are not independent AX sightings of those labels."
+      "reason": "#1516 derives Loop and both region boundary queries from localized resources. The Key Commands rows have not been verified in the running interface."
     },
     "cells_not_measured_on_current_version.it-IT": {
-      "date": "2026-12-14",
+      "date": "2026-12-15",
       "members": [
-        "midiCommandBounceInPlace",
-        "midiCommandCopy",
-        "midiCommandCut",
-        "midiCommandCycleMode",
-        "midiCommandJoin",
-        "midiCommandPaste",
-        "midiCommandRedo",
-        "midiCommandSelectAll",
-        "midiCommandSplit",
-        "midiCommandToggleFormat",
-        "midiCommandUndo"
+        "midiCommandRegionEnd",
+        "midiCommandRegionLoop",
+        "midiCommandRegionStart"
       ],
-      "reason": "#1516 adds bundle-derived Key Commands search inputs. Each is pinned to a localized Logic row. Filter inputs, including the Toggle template and Cycle Mode noun, are not independent AX sightings of those labels."
+      "reason": "#1516 derives Loop and both region boundary queries from localized resources. The Key Commands rows have not been verified in the running interface."
     },
     "cells_not_measured_on_current_version.ja-JP": {
-      "date": "2026-12-14",
+      "date": "2026-12-15",
       "members": [
-        "midiCommandBounceInPlace",
-        "midiCommandCopy",
-        "midiCommandCut",
-        "midiCommandCycleMode",
-        "midiCommandJoin",
-        "midiCommandPaste",
-        "midiCommandRedo",
-        "midiCommandSelectAll",
-        "midiCommandSplit",
-        "midiCommandToggleFormat",
-        "midiCommandUndo"
+        "midiCommandRegionEnd",
+        "midiCommandRegionLoop",
+        "midiCommandRegionStart"
       ],
-      "reason": "#1516 adds bundle-derived Key Commands search inputs. Each is pinned to a localized Logic row. Filter inputs, including the Toggle template and Cycle Mode noun, are not independent AX sightings of those labels."
+      "reason": "#1516 derives Loop and both region boundary queries from localized resources. The Key Commands rows have not been verified in the running interface."
     },
     "cells_not_measured_on_current_version.ko-KR": {
-      "date": "2026-12-14",
+      "date": "2026-12-15",
       "members": [
-        "midiCommandCopy",
-        "midiCommandCut",
-        "midiCommandCycleMode",
-        "midiCommandJoin",
-        "midiCommandPaste",
-        "midiCommandRedo",
-        "midiCommandSelectAll",
-        "midiCommandSplit",
-        "midiCommandToggleFormat",
-        "midiCommandUndo"
+        "midiCommandRegionEnd",
+        "midiCommandRegionLoop",
+        "midiCommandRegionStart"
       ],
-      "reason": "#1516 adds bundle-derived Key Commands search inputs. Each is pinned to a localized Logic row. Filter inputs, including the Toggle template and Cycle Mode noun, are not independent AX sightings of those labels."
+      "reason": "#1516 derives Loop and both region boundary queries from localized resources. The Key Commands rows have not been verified in the running interface."
     },
     "cells_not_measured_on_current_version.pt-BR": {
-      "date": "2026-12-14",
+      "date": "2026-12-15",
       "members": [
-        "midiCommandBounceInPlace",
-        "midiCommandCopy",
-        "midiCommandCut",
-        "midiCommandCycleMode",
-        "midiCommandJoin",
-        "midiCommandPaste",
-        "midiCommandRedo",
-        "midiCommandSelectAll",
-        "midiCommandSplit",
-        "midiCommandToggleFormat",
-        "midiCommandUndo"
+        "midiCommandRegionEnd",
+        "midiCommandRegionLoop",
+        "midiCommandRegionStart"
       ],
-      "reason": "#1516 adds bundle-derived Key Commands search inputs. Each is pinned to a localized Logic row. Filter inputs, including the Toggle template and Cycle Mode noun, are not independent AX sightings of those labels."
+      "reason": "#1516 derives Loop and both region boundary queries from localized resources. The Key Commands rows have not been verified in the running interface."
     },
     "cells_not_measured_on_current_version.zh-CN": {
-      "date": "2026-12-14",
+      "date": "2026-12-15",
       "members": [
-        "midiCommandBounceInPlace",
-        "midiCommandCopy",
-        "midiCommandCut",
-        "midiCommandCycleMode",
-        "midiCommandJoin",
-        "midiCommandPaste",
-        "midiCommandRedo",
-        "midiCommandSelectAll",
-        "midiCommandSplit",
-        "midiCommandToggleFormat",
-        "midiCommandUndo"
+        "midiCommandRegionEnd",
+        "midiCommandRegionLoop",
+        "midiCommandRegionStart"
       ],
-      "reason": "#1516 adds bundle-derived Key Commands search inputs. Each is pinned to a localized Logic row. Filter inputs, including the Toggle template and Cycle Mode noun, are not independent AX sightings of those labels."
+      "reason": "#1516 derives Loop and both region boundary queries from localized resources. The Key Commands rows have not been verified in the running interface."
     },
     "cells_not_measured_on_current_version.zh-TW": {
-      "date": "2026-12-14",
+      "date": "2026-12-15",
       "members": [
-        "midiCommandBounceInPlace",
-        "midiCommandCopy",
-        "midiCommandCut",
-        "midiCommandCycleMode",
-        "midiCommandJoin",
-        "midiCommandPaste",
-        "midiCommandRedo",
-        "midiCommandSelectAll",
-        "midiCommandSplit",
-        "midiCommandToggleFormat",
-        "midiCommandUndo"
+        "midiCommandRegionEnd",
+        "midiCommandRegionLoop",
+        "midiCommandRegionStart"
       ],
-      "reason": "#1516 adds bundle-derived Key Commands search inputs. Each is pinned to a localized Logic row. Filter inputs, including the Toggle template and Cycle Mode noun, are not independent AX sightings of those labels."
+      "reason": "#1516 derives Loop and both region boundary queries from localized resources. The Key Commands rows have not been verified in the running interface."
     },
     "label_readings_from_a_superseded_build": {
       "date": "2026-11-17",
