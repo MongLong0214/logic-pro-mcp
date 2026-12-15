@@ -114,7 +114,6 @@
         "stereoOutputLabel",
         "summingStackRadio",
         "systemOverloadAlertText",
-        "trackContentGeneric",
         "trackHiddenViewControl",
         "trackHideControl",
         "trackTypeBus",
@@ -237,7 +236,6 @@
         "stereoOutputLabel",
         "summingStackRadio",
         "systemOverloadAlertText",
-        "trackContentGeneric",
         "trackHiddenViewControl",
         "trackHideControl",
         "trackTypeBus",
@@ -358,7 +356,6 @@
         "stepInputKeyboardWindowTitle",
         "summingStackRadio",
         "systemOverloadAlertText",
-        "trackContentGeneric",
         "trackHiddenViewControl",
         "trackHideControl",
         "trackTypeBus",
@@ -484,7 +481,6 @@
         "stepInputKeyboardWindowTitle",
         "summingStackRadio",
         "systemOverloadAlertText",
-        "trackContentGeneric",
         "trackHiddenViewControl",
         "trackHideControl",
         "trackRecordButton",
@@ -621,7 +617,6 @@
         "stepInputKeyboardWindowTitle",
         "summingStackRadio",
         "systemOverloadAlertText",
-        "trackContentGeneric",
         "trackHiddenViewControl",
         "trackHideControl",
         "trackMuteButton",
@@ -746,7 +741,6 @@
         "summingStackRadio",
         "systemOverloadAlertText",
         "tickSliderLabel",
-        "trackContentGeneric",
         "trackHiddenViewControl",
         "trackHideControl",
         "trackTypeBus",
@@ -860,7 +854,6 @@
         "stereoOutputLabel",
         "summingStackRadio",
         "systemOverloadAlertText",
-        "trackContentGeneric",
         "trackHiddenViewControl",
         "trackHideControl",
         "trackTypeExternalMIDI",
@@ -1008,7 +1001,6 @@
         "stepInputKeyboardWindowTitle",
         "summingStackRadio",
         "systemOverloadAlertText",
-        "trackContentGeneric",
         "trackHiddenViewControl",
         "trackHideControl",
         "trackMenuBar",
@@ -1136,7 +1128,6 @@
         "tempoFieldLabel",
         "tempoSliderContainsLabel",
         "tempoSliderLabel",
-        "trackContentGeneric",
         "trackHiddenViewControl",
         "trackHideControl",
         "trackTypeExternalMIDI",
@@ -1270,7 +1261,6 @@
         "subdivisionSliderLabel",
         "summingStackRadio",
         "systemOverloadAlertText",
-        "trackContentGeneric",
         "trackHiddenViewControl",
         "trackHideControl",
         "trackRecordButton",
@@ -2022,7 +2012,6 @@
     "unmeasured_coverage": {
       "de-DE": [
         "automationModeTrim",
-        "trackContentGeneric",
         "transportRecordArmExclusion"
       ],
       "en-US": [
@@ -2030,13 +2019,11 @@
       ],
       "es-ES": [
         "automationModeTrim",
-        "trackContentGeneric",
         "transportRecordArmExclusion"
       ],
       "fr-FR": [
         "automationModeTrim",
-        "sendLevelKnobHelpKeyword",
-        "trackContentGeneric"
+        "sendLevelKnobHelpKeyword"
       ],
       "it-IT": [
         "assignControlHelpKeyword",
@@ -2048,7 +2035,6 @@
         "sendLevelKnobHelpKeyword",
         "sendSlotHelpKeyword",
         "sliderSendHint",
-        "trackContentGeneric",
         "transportRecordArmExclusion"
       ],
       "ja-JP": [
@@ -2067,12 +2053,10 @@
         "outputSlotHelpKeyword",
         "sendLevelKnobHelpKeyword",
         "sendSlotHelpKeyword",
-        "trackContentGeneric",
         "transportRecordArmExclusion"
       ],
       "zh-CN": [
         "automationModeTrim",
-        "trackContentGeneric",
         "transportRecordArmExclusion"
       ],
       "zh-TW": [
@@ -2087,7 +2071,6 @@
         "sendOrIOControlLabel",
         "sendSlotHelpKeyword",
         "sliderSendHint",
-        "trackContentGeneric",
         "transportRecordArmExclusion"
       ]
     }

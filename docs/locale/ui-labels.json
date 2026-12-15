@@ -9,16 +9,16 @@
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 169, "superseded": 12, "unknown_version": 0, "unverified": 0, "derived": 104, "unmeasured": 1, "retired": 1, "not_measured_on_current": 117},
-  "ko-KR": {"current": 177, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 101, "unmeasured": 1, "retired": 1, "not_measured_on_current": 109},
-  "ja-JP": {"current": 163, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 119, "unmeasured": 2, "retired": 1, "not_measured_on_current": 123},
-  "de-DE": {"current": 161, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 119, "unmeasured": 3, "retired": 1, "not_measured_on_current": 125},
-  "es-ES": {"current": 165, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 116, "unmeasured": 3, "retired": 1, "not_measured_on_current": 121},
-  "fr-FR": {"current": 158, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 124, "unmeasured": 3, "retired": 1, "not_measured_on_current": 128},
-  "it-IT": {"current": 154, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 120, "unmeasured": 11, "retired": 1, "not_measured_on_current": 132},
-  "pt-BR": {"current": 132, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 144, "unmeasured": 10, "retired": 1, "not_measured_on_current": 154},
-  "zh-CN": {"current": 167, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 114, "unmeasured": 3, "retired": 1, "not_measured_on_current": 119},
-  "zh-TW": {"current": 151, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 120, "unmeasured": 13, "retired": 1, "not_measured_on_current": 135}
+  "en-US": {"current": 170, "superseded": 11, "unknown_version": 0, "unverified": 0, "derived": 104, "unmeasured": 1, "retired": 1, "not_measured_on_current": 116},
+  "ko-KR": {"current": 178, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 100, "unmeasured": 1, "retired": 1, "not_measured_on_current": 108},
+  "ja-JP": {"current": 164, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 119, "unmeasured": 2, "retired": 1, "not_measured_on_current": 122},
+  "de-DE": {"current": 162, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 119, "unmeasured": 2, "retired": 1, "not_measured_on_current": 124},
+  "es-ES": {"current": 166, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 116, "unmeasured": 2, "retired": 1, "not_measured_on_current": 120},
+  "fr-FR": {"current": 159, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 124, "unmeasured": 2, "retired": 1, "not_measured_on_current": 127},
+  "it-IT": {"current": 155, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 120, "unmeasured": 10, "retired": 1, "not_measured_on_current": 131},
+  "pt-BR": {"current": 133, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 144, "unmeasured": 9, "retired": 1, "not_measured_on_current": 153},
+  "zh-CN": {"current": 168, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 114, "unmeasured": 2, "retired": 1, "not_measured_on_current": 118},
+  "zh-TW": {"current": 152, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 120, "unmeasured": 12, "retired": 1, "not_measured_on_current": 134}
  },
  "labels": {
   "allMIDITracksAsMIDIFileMenuItem": {
@@ -4700,15 +4700,14 @@
    "rationale": "Retained generic content-group fallback by normalized whole description, distinct from the derived explicit Tracks contents composition. The archived Japanese surface has no generic コンテンツ group; menu/help occurrences do not establish one. No generic Japanese member is invented, and the measured English/Korean fallback remains.",
    "roles": ["AXGroup"],
    "match": "exact",
-   "coverage": {"en-US": "measured", "ko-KR": "derived", "ja-JP": "measured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"},
-   "coverage_records": {"en-US": "2026-09-05-en-US-arrange-regions-census", "ja-JP": "2026-09-05-ja-JP-arrange-regions-census"},
-   "coverage_roles": {"en-US": "AXGroup", "ja-JP": "AXGroup"},
-   "coverage_absent": {"en-US": "AXScrollArea/AXGroup[", "ja-JP": "AXScrollArea/AXGroup["},
-   "coverage_logic_version": {"en-US": "12.3", "ja-JP": "12.3"},
-   "coverage_logic_build": {"en-US": "6674", "ja-JP": "6674"},
-   "coverage_record_sha256": {"en-US": "dea088296128944e8cd4675efafacb5e42737742ba3c5307e9813b586d6d579d", "ja-JP": "c4eb5062fe40385a4ef54feaab7fecf215c7ee60dc92d0a2564f58cda728752f"},
-   "coverage_derived": {"ko-KR": "quickhelp:ko:ships_up_to_case:콘텐츠"},
-   "coverage_currency": {"en-US": "superseded", "ja-JP": "superseded"}
+   "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "measured", "es-ES": "measured", "fr-FR": "measured", "it-IT": "measured", "pt-BR": "measured", "zh-CN": "measured", "zh-TW": "measured"},
+   "coverage_records": {"en-US": "2026-12-12-en-US-arrange-regions-census", "ja-JP": "2026-12-12-ja-JP-arrange-regions-census", "ko-KR": "2026-12-12-ko-KR-arrange-regions-census", "de-DE": "2026-12-12-de-DE-arrange-regions-census", "es-ES": "2026-12-12-es-ES-arrange-regions-census", "fr-FR": "2026-12-12-fr-FR-arrange-regions-census", "it-IT": "2026-12-12-it-IT-arrange-regions-census", "pt-BR": "2026-12-12-pt-BR-arrange-regions-census", "zh-CN": "2026-12-12-zh-CN-arrange-regions-census", "zh-TW": "2026-12-12-zh-TW-arrange-regions-census"},
+   "coverage_roles": {"en-US": "AXGroup", "ja-JP": "AXGroup", "ko-KR": "AXGroup", "de-DE": "AXGroup", "es-ES": "AXGroup", "fr-FR": "AXGroup", "it-IT": "AXGroup", "pt-BR": "AXGroup", "zh-CN": "AXGroup", "zh-TW": "AXGroup"},
+   "coverage_absent": {"en-US": "AXScrollArea/AXGroup[", "ja-JP": "AXScrollArea/AXGroup[", "ko-KR": "AXScrollArea/AXGroup[", "de-DE": "AXScrollArea/AXGroup[", "es-ES": "AXScrollArea/AXGroup[", "fr-FR": "AXScrollArea/AXGroup[", "it-IT": "AXScrollArea/AXGroup[", "pt-BR": "AXScrollArea/AXGroup[", "zh-CN": "AXScrollArea/AXGroup[", "zh-TW": "AXScrollArea/AXGroup["},
+   "coverage_logic_version": {"en-US": "13.0", "ko-KR": "13.0", "ja-JP": "13.0", "de-DE": "13.0", "es-ES": "13.0", "fr-FR": "13.0", "it-IT": "13.0", "pt-BR": "13.0", "zh-CN": "13.0", "zh-TW": "13.0"},
+   "coverage_logic_build": {"en-US": "7801", "ko-KR": "7801", "ja-JP": "7801", "de-DE": "7801", "es-ES": "7801", "fr-FR": "7801", "it-IT": "7801", "pt-BR": "7801", "zh-CN": "7801", "zh-TW": "7801"},
+   "coverage_record_sha256": {"en-US": "7ef1aef066e8d52d89cf78daafa466b3bf540219ab4474caf73ee8b3012e0080", "ko-KR": "e36d87ef4edfd616a538f92eaec119a6bbea59c6b5d512254a00dcdb82625c88", "ja-JP": "74662a1b8447cbcd64f08b8a2fd49ce9e2c1acdd903e8440688262461aaeea2c", "de-DE": "77d583abe4ca6da2b9038a3e5dcd46c323317c89cebc9c5bcb82b7b171bd4177", "es-ES": "1f854f71148ce637f8e30b98d68e40a56a803b35f22343bb2557d89ad048885e", "fr-FR": "7bcc340f685be4b1f04ab38eab0d74571965a6610a1dc9f05c485523b0e96a3f", "it-IT": "b8c286f1b12ef624ad826737d61b723e6f93023ed3c409db497535cbbe14772e", "pt-BR": "fee425c87f52c13a13f78f7044e9edf67f951934d3306581001f74e556297f9c", "zh-CN": "1b0fa96a5f229e8e502b8a1836ad2886184dccd18f28bf793f221c170063abbb", "zh-TW": "0939ff281c4f7ff3a5c304d5ff30292b3e379ac18e3251002ba354d702077e8f"},
+   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
   },
   "trackHeadersDescription": {
    "canonical": "track headers",
