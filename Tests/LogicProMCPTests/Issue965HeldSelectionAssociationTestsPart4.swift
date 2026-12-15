@@ -3144,12 +3144,16 @@ extension Issue965HeldSelectionAssociationTests {
                             f.routingOtherReplacement = peer
                             b.setChildren(f.mixer, [peer, f.strips[1]])
                         case "late_disabled": b.setAttribute(stereo, kAXEnabledAttribute as String, false)
-                        case "late_popup_role", "late_leaf_role", "late_leaf_title":
+                        case "late_popup_role", "late_leaf_role", "late_leaf_title", "leaf_document", "leaf_window":
                             let prior = f.routingReadResult
                             f.routingReadResult = { item, attribute in
                                 if CFEqual(item, stereo), attribute == kAXEnabledAttribute as String {
                                     f.routingLateScopeInjected = true
-                                    if freshEmpty == "late_leaf_title" {
+                                    if freshEmpty == "leaf_document" {
+                                        b.setAttribute(f.window, kAXDocumentAttribute as String, "file:///tmp/Other.logicx")
+                                    } else if freshEmpty == "leaf_window" {
+                                        b.setAttribute(f.app, kAXMainWindowAttribute as String, b.element(1_965_2790))
+                                    } else if freshEmpty == "late_leaf_title" {
                                         b.setAttribute(stereo, kAXTitleAttribute as String, "Output 5-6")
                                     } else {
                                         b.setRole(freshEmpty == "late_popup_role" ? root : stereo, kAXGroupRole as String)
@@ -3187,7 +3191,7 @@ extension Issue965HeldSelectionAssociationTests {
                         #expect(f.routingDestinationPresses == 0)
                         if freshEmpty == "three_empty" { #expect(!f.routingWrongSourcePressed) }
                         if freshEmpty == "expired_pair" { try assertTerminalAssociationRefusal(body) }
-                        if ["unread_mark", "late_empty", "late_disabled", "late_popup_role", "late_leaf_role", "late_leaf_title", "late_document", "late_play", "before_peer"].contains(freshEmpty ?? "") { #expect(f.routingLateScopeInjected) }
+                        if ["unread_mark", "late_empty", "late_disabled", "late_popup_role", "late_leaf_role", "late_leaf_title", "leaf_document", "leaf_window", "late_document", "late_play", "before_peer"].contains(freshEmpty ?? "") { #expect(f.routingLateScopeInjected) }
                         return
                     }
                     if ["peer_occupied", "peer_padding_three", "peer_padding_lost", "after_source", "after_mode", "late_target", "boolean_after"].contains(freshEmpty ?? "") {

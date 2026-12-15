@@ -2507,14 +2507,19 @@ extension AccessibilityChannel {
                     return (.staleSnapshot, "The offered Send menu item changed before the press; nothing was selected.")
                 }
                 guard (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
-                      runtime.focusedApplicationPID() == pid,
-                      app.flatMap({ AXHelpers.getAttribute($0, kAXFrontmostAttribute as String, runtime: runtime.ax) as Bool? }) == true,
+                      case .success(.some(let document)) = AXLogicProElements.projectPickerDocumentRead(
+                        physical.window, runtime: runtime),
+                      document.utf8.elementsEqual(physical.document.utf8),
+                      runtime.focusedApplicationPID() == pid, let app,
+                      let main: AXUIElement = AXHelpers.getAttribute(app, kAXMainWindowAttribute as String, runtime: runtime.ax),
+                      CFEqual(main, physical.window),
+                      AXHelpers.getAttribute(app, kAXFrontmostAttribute as String, runtime: runtime.ax) as Bool? == true,
                       let focusAtCustody,
-                      app.flatMap({ AXHelpers.getAttribute($0, kAXFocusedUIElementAttribute as String, runtime: runtime.ax) as AXUIElement? })
-                          .map({ CFEqual($0, focusAtCustody) }) == true,
+                      let focus: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String, runtime: runtime.ax),
+                      CFEqual(focus, focusAtCustody),
                       AXHelpers.getRole(root, runtime: runtime.ax) == kAXMenuRole as String else {
                     return (.staleSnapshot,
-                        "Foreground, focus, request ownership or the open popup changed after the last read; nothing was selected.")
+                        "Project, main window, foreground, focus, request ownership or the open popup changed after the last read; nothing was selected.")
                 }
                 return nil
             }
