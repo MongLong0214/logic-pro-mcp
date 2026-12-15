@@ -41,6 +41,11 @@ private final class ChordFake: @unchecked Sendable {
     var fault: Fault?
     var loseSecondHit = false
     var replaceEditor = false
+    var wrongAnchor = false
+    var foreignPopoverWindow = false
+    var unreadableAfterEscape = false
+    var transportStarted = false
+    var changeProjectOnReveal = false
     var noLaneValue = false
     var compactDisplay = false
     var displayFault: String?
@@ -50,7 +55,7 @@ private final class ChordFake: @unchecked Sendable {
     var itemPresses = 0
 
     func drive() -> AccessibilityChannel.ChordDrive {
-        .init(position: { self.compactDisplay ? nil : self.position }, move: { [self] next in
+        .init(position: { self.compactDisplay || (self.transportStarted && !self.keys.isEmpty) ? nil : self.position }, move: { [self] next in
             moves.append(next)
             if fault == .restore && moves.count > 1 { return false }
             position = fault == .wrongPosition && moves.count == 1 ? "8.1.1.1" : next
@@ -121,7 +126,12 @@ private final class ChordFake: @unchecked Sendable {
         b.setAttribute(chordItem, "AXMenuItemMarkChar", shown ? "✓" : "")
         b.setChildren(lane, groups)
         var kids: [AXUIElement] = shown ? [create, lane] : []
-        if let popover { kids.append(popover) }
+        if let popover, foreignPopoverWindow {
+            let other = b.element(90001)
+            b.setAttribute(other, kAXRoleAttribute as String, kAXWindowRole as String)
+            b.setChildren(other, [popover])
+            b.setAttribute(app, kAXWindowsAttribute as String, [window, other] as CFArray)
+        } else if let popover { kids.append(popover) }
         if let menu { kids.append(menu) }
         b.setChildren(window, kids)
         if let editing {
@@ -133,10 +143,15 @@ private final class ChordFake: @unchecked Sendable {
         editing = g
         let pop = b.element(id()), content = b.element(id())
         b.setAttribute(pop, kAXRoleAttribute as String, "AXPopover")
+        b.setAttribute(pop, kAXPositionAttribute as String, axPoint(wrongAnchor ? 762 : 362, 225))
+        b.setAttribute(pop, kAXSizeAttribute as String, axSize(316, 551))
         let rootBtn = b.element(id()), bassBtn = b.element(id()), types = b.element(id()), extGrid = b.element(id())
         for (el, d) in [(rootBtn, "근음, \(notes[root])"), (bassBtn, "베이스 음, 없음")] {
             b.setAttribute(el, kAXRoleAttribute as String, kAXButtonRole as String)
             b.setAttribute(el, kAXDescriptionAttribute as String, d)
+        }
+        for group in [content, types, extGrid] {
+            b.setAttribute(group, kAXRoleAttribute as String, kAXGroupRole as String)
         }
         b.setAttribute(types, kAXDescriptionAttribute as String, "코드 유형")
         b.setAttribute(extGrid, kAXDescriptionAttribute as String, "확장")
@@ -203,6 +218,15 @@ private final class ChordFake: @unchecked Sendable {
 
     func pressed(_ el: AXUIElement, _ action: String) -> Bool {
         lock.withLock { presses.append(action) }
+        if CFEqual(el, chordItem), !shown, changeProjectOnReveal {
+            let other = b.element(id())
+            b.setAttribute(other, kAXRoleAttribute as String, kAXWindowRole as String)
+            b.setAttribute(other, kAXTitleAttribute as String, "Other")
+            b.setChildren(other, [create, lane])
+            b.setAttribute(app, kAXWindowsAttribute as String, [other] as CFArray)
+            shown = true
+            return false
+        }
         if CFEqual(el, chordItem) { if shown && fault == .hide { return false }; shown.toggle(); relayout(); return !(shown && fault == .reveal) }
         if CFEqual(el, create) { return true } // measured: success, nothing happens
         if let pop = popover, action == kAXPressAction as String {
@@ -233,7 +257,7 @@ private final class ChordFake: @unchecked Sendable {
 
     func key(_ k: CGKeyCode) -> Bool {
         lock.withLock { keys.append(k) }
-        if k == 53 && fault != .dismissal { popover = nil; menu = nil; toggles = []; relayout() }
+        if k == 53 && fault != .dismissal && !unreadableAfterEscape { popover = nil; menu = nil; toggles = []; relayout() }
         return true
     }
 
@@ -244,6 +268,9 @@ private final class ChordFake: @unchecked Sendable {
             }
             return nil
         }, childrenResultHandler: { [self] el in
+            if unreadableAfterEscape && !keys.isEmpty && CFEqual(el, window) {
+                return .failure(.init(raw: AXError.cannotComplete.rawValue))
+            }
             if let unreadableCell, CFEqual(el, unreadableCell) {
                 return .failure(.init(raw: AXError.failure.rawValue))
             }
@@ -383,6 +410,62 @@ struct Issue1588ChordTrackTests {
         #expect(!fake.shown)
     }
 
+    @Test(arguments: [false, true])
+    func anotherChordEditorIsNeverAdopted(replace: Bool) async throws {
+        let fake = ChordFake(existingAt: replace ? [5, 9] : [9])
+        fake.wrongAnchor = true
+        let result = await write(fake, ["bar": "5", "root": "G", "quality": "minor", "replace_existing": "true"])
+        #expect(decode(result.message)["state"] as? String == "B")
+        #expect(fake.itemPresses == 0)
+        #expect(fake.keys.isEmpty)
+        #expect(fake.clicks.count == (replace ? 2 : 1))
+    }
+
+    @Test func matchingAnchorInAnotherWindowIsNotTheEditor() async throws {
+        let fake = ChordFake()
+        fake.foreignPopoverWindow = true
+        let result = await write(fake, ["bar": "5", "root": "G", "quality": "minor"])
+        #expect(decode(result.message)["state"] as? String == "B")
+        #expect(fake.itemPresses == 0)
+        #expect(fake.keys.isEmpty)
+        #expect(fake.clicks.count == 1)
+    }
+
+    @Test func unreadableWindowCannotCertifyDismissal() async throws {
+        let fake = ChordFake()
+        fake.unreadableAfterEscape = true
+        let result = await write(fake, ["bar": "5", "root": "C", "quality": "minor"])
+        let body = decode(result.message)
+        #expect(body["state"] as? String == "B")
+        #expect(!(try #require(body["editor_closed"] as? Bool)))
+        #expect(fake.keys.count == 1)
+    }
+
+    @Test func activeTransportPreventsCleanupSeek() async throws {
+        let fake = ChordFake()
+        fake.transportStarted = true
+        let result = await write(fake, ["bar": "5", "root": "C", "quality": "minor"])
+        let body = decode(result.message)
+        #expect(body["state"] as? String == "B")
+        #expect(!(try #require(body["playhead_restored"] as? Bool)))
+        #expect(fake.moves == ["5.1.1.1"])
+    }
+
+    @Test(arguments: [false, true])
+    func revealFailureCannotHideAnotherProjectsLane(writing: Bool) async throws {
+        let fake = ChordFake()
+        fake.changeProjectOnReveal = true
+        let result: ChannelResult
+        if writing {
+            result = await write(fake, ["bar": "5", "root": "C", "quality": "minor"])
+        } else {
+            result = await AccessibilityChannel.defaultReadChords(runtime: fake.runtime(), sleep: { _ in })
+        }
+        #expect(fake.presses.count == 1)
+        #expect(!(try #require(decode(result.message)["chord_track_restored"] as? Bool)))
+        #expect(fake.clicks.isEmpty && fake.moves.isEmpty)
+    }
+
     @Test func replacementPopoverReceivesNeitherToggleNorEscape() async throws {
         let fake = ChordFake()
         fake.replaceEditor = true
@@ -417,7 +500,7 @@ struct Issue1588ChordTrackTests {
             #expect((try #require(body["write_attempted"] as? Bool)))
         }
         if unreadable || fault == .reveal || fault == .header { #expect(fake.moves.isEmpty); #expect(!fake.shown) }
-        if fault != .dismissal && fault != .restore { #expect(fake.position == "2.3.1.1") }
+        if fault != .restore { #expect(fake.position == "2.3.1.1") }
         if fault == .menu { #expect(fake.itemPresses == 0) }
         if fault == .restore { #expect(!(try #require(body["playhead_restored"] as? Bool))) }
         if fault == .dismissal { #expect(!(try #require(body["editor_closed"] as? Bool))) }

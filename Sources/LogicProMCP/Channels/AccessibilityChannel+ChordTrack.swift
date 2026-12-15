@@ -220,46 +220,91 @@ extension AccessibilityChannel {
                                                 AXLocalePolicy.chordTrackMenuItem], runtime: runtime)
     }
 
+    private struct ChordWindow {
+        let element: AXUIElement
+        let document: String?
+
+        init?(_ runtime: AXLogicProElements.Runtime) {
+            guard let window = AXLogicProElements.mainWindow(runtime: runtime) else { return nil }
+            element = window
+            let read: Result<String?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
+                window, kAXDocumentAttribute as String, runtime: runtime.ax)
+            switch read {
+            case .success(let path): document = path
+            case .failure(let error) where error.isDefinitiveAbsence: document = nil
+            case .failure: return nil
+            }
+        }
+
+        func held(_ runtime: AXLogicProElements.Runtime) -> Bool {
+            guard let current = ChordWindow(runtime) else { return false }
+            return CFEqual(element, current.element) && document == current.document
+        }
+    }
+
     /// Show the Chord Track if hidden. Returns (wasShown, lane) or nil when it could not be shown.
     ///
     /// The menu item's `AXMenuItemMarkChar` reads nil while the menu is closed whether or not the
     /// track is shown (measured), so the lane's presence is the visibility witness.
-    private static func revealChordTrack(runtime: AXLogicProElements.Runtime, attempted: inout Bool,
+    private static func revealChordTrack(owner: ChordWindow, runtime: AXLogicProElements.Runtime, attempted: inout Bool,
                                          sleep: @Sendable (UInt64) async -> Void) async -> (wasShown: Bool, lane: AXUIElement)? {
-        guard let lanes = chordLanes(runtime: runtime), lanes.count <= 1 else { return nil }
+        guard owner.held(runtime), let lanes = chordLanes(runtime: runtime), owner.held(runtime), lanes.count <= 1 else { return nil }
         if let lane = lanes.first { return (true, lane) }
-        guard !Task.isCancelled, let item = chordTrackMenuItem(runtime: runtime) else { return nil }
+        guard !Task.isCancelled, let item = chordTrackMenuItem(runtime: runtime), owner.held(runtime) else { return nil }
         attempted = true
         guard AXHelpers.performAction(item, kAXPressAction, runtime: runtime.ax) else { return nil }
         for _ in 0..<24 {
             await sleep(250_000_000)
-            if let lane = chordTrackLane(runtime: runtime) { return (false, lane) }
+            guard owner.held(runtime) else { return nil }
+            if let lane = chordTrackLane(runtime: runtime), owner.held(runtime) { return (false, lane) }
         }
         return nil
     }
 
     /// Hide the Chord Track again when this request showed it. True when the lane is gone.
-    private static func restoreChordTrack(wasShown: Bool, runtime: AXLogicProElements.Runtime,
+    private static func restoreChordTrack(owner: ChordWindow, wasShown: Bool, runtime: AXLogicProElements.Runtime,
                                           sleep: @Sendable (UInt64) async -> Void) async -> Bool {
-        guard let lanes = chordLanes(runtime: runtime), lanes.count <= 1 else { return false }
+        guard owner.held(runtime), let lanes = chordLanes(runtime: runtime), owner.held(runtime), lanes.count <= 1 else { return false }
         if wasShown { return lanes.count == 1 }
         guard !lanes.isEmpty else { return true }
-        guard let item = chordTrackMenuItem(runtime: runtime),
+        guard let item = chordTrackMenuItem(runtime: runtime), owner.held(runtime),
               AXHelpers.performAction(item, kAXPressAction, runtime: runtime.ax) else { return false }
         for _ in 0..<12 {
             await sleep(250_000_000)
-            if chordLanes(runtime: runtime)?.isEmpty == true { return true }
+            guard owner.held(runtime) else { return false }
+            if chordLanes(runtime: runtime)?.isEmpty == true, owner.held(runtime) { return true }
         }
         return false
     }
 
-    private static func popovers(_ runtime: AXLogicProElements.Runtime) -> [AXUIElement]? {
+    private static func popovers(in window: AXUIElement, runtime: AXLogicProElements.Runtime) -> [AXUIElement]? {
         guard let app = AXLogicProElements.appRoot(runtime: runtime),
               case .success(.elements(let windows)) = AXHelpers.getAXUIElementArrayRead(
-                app, kAXWindowsAttribute, runtime: runtime.ax), !windows.isEmpty else { return nil }
-        return windows.flatMap {
-            AXHelpers.findAllDescendants(of: $0, role: "AXPopover", maxDepth: 12, runtime: runtime.ax)
+                app, kAXWindowsAttribute, runtime: runtime.ax), windows.contains(where: { CFEqual($0, window) }) else { return nil }
+        // A failed walk cannot establish either uniqueness or dismissal.
+        var pending = windows.map { ($0, 0, CFEqual($0, window)) }
+        var found: [AXUIElement] = []
+        var budget = 12_000
+        while let (element, depth, owned) = pending.popLast() {
+            guard depth < 24, budget > 0, let role = AXHelpers.getRole(element, runtime: runtime.ax) else { return nil }
+            budget -= 1
+            if role == "AXPopover" {
+                guard owned else { return nil }
+                found.append(element)
+            }
+            // Event List cells are unrelated leaves that can fail AXChildren.
+            if role == kAXCellRole as String || role == "AXHelpTag" { continue }
+            switch AXHelpers.childrenResult(element, runtime: runtime.ax) {
+            case .success(let children):
+                guard children.count <= budget - pending.count else { return nil }
+                pending.append(contentsOf: children.map { ($0, depth + 1, owned) })
+            case .failure(let error) where error.isDefinitiveAbsence && depth > 0
+                && role != kAXGroupRole as String && role != "AXPopover":
+                continue
+            case .failure: return nil
+            }
         }
+        return found
     }
 
     private static func frame(_ el: AXUIElement, runtime: AXLogicProElements.Runtime) -> CGRect? {
@@ -273,11 +318,15 @@ extension AccessibilityChannel {
     static func defaultReadChords(runtime: AXLogicProElements.Runtime = .production,
                                   sleep: @escaping @Sendable (UInt64) async -> Void = { try? await Task.sleep(nanoseconds: $0) }) async -> ChannelResult {
         let base: [String: Any] = ["operation": "chord.read"]
+        guard let owner = ChordWindow(runtime) else {
+            return .error(HonestContract.encodeStateC(error: .elementNotFound,
+                hint: "The project window could not be verified.", extras: base))
+        }
         var attempted = false
-        guard let shown = await revealChordTrack(runtime: runtime, attempted: &attempted, sleep: sleep) else {
+        guard let shown = await revealChordTrack(owner: owner, runtime: runtime, attempted: &attempted, sleep: sleep) else {
             var details = base
             if attempted {
-                let restored = await restoreChordTrack(wasShown: false, runtime: runtime, sleep: sleep)
+                let restored = await restoreChordTrack(owner: owner, wasShown: false, runtime: runtime, sleep: sleep)
                 details["chord_track_restored"] = restored
                 if !restored { return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: details)) }
             }
@@ -285,7 +334,7 @@ extension AccessibilityChannel {
                 hint: "The Chord Track could not be shown.", extras: details))
         }
         let groups = chordGroups(in: shown.lane, runtime: runtime)
-        let restored = await restoreChordTrack(wasShown: shown.wasShown, runtime: runtime, sleep: sleep)
+        let restored = await restoreChordTrack(owner: owner, wasShown: shown.wasShown, runtime: runtime, sleep: sleep)
         guard let groups else {
             return .error(HonestContract.encodeStateC(error: .readbackUnavailable,
                 hint: "Chord lane enumeration failed.", extras: ["operation": "chord.read", "chord_track_restored": restored]))
@@ -372,17 +421,38 @@ extension AccessibilityChannel {
         var displayUnsettled = false
         var editor: AXUIElement?
         var clicked = false
-        guard let mouse, canPostEvents(), let window = AXLogicProElements.mainWindow(runtime: runtime) else {
+        guard let mouse, canPostEvents(), let owner = ChordWindow(runtime) else {
             return .error(HonestContract.encodeStateC(error: .permissionDenied,
                 hint: "The project window and mouse access are required.", extras: extras))
         }
-        func sameWindow() -> Bool {
-            guard let current = AXLogicProElements.mainWindow(runtime: runtime) else { return false }
-            return CFEqual(current, window)
+        let window = owner.element
+        func sameWindow() -> Bool { owner.held(runtime) }
+        var editorTarget: AXUIElement?
+        var expectedLane: AXUIElement?
+        func heldGroups() -> [ChordGroupReading]? {
+            guard let expectedLane, sameWindow(), let lane = chordTrackLane(runtime: runtime), CFEqual(lane, expectedLane),
+                  let groups = chordGroups(in: lane, runtime: runtime),
+                  groups.allSatisfy({ $0.startBar != nil }) else { return nil }
+            return groups
         }
+
         func uniqueEditor() -> AXUIElement? {
-            guard sameWindow(), let pops = popovers(runtime), pops.count == 1,
+            // The editor is centred immediately below its chord group. Require
+            // one matching anchor in the retained lane, including before Escape.
+            guard let target = editorTarget, sameWindow(), let pops = popovers(in: window, runtime: runtime), pops.count == 1,
                   let pop = pops.first, editor.map({ CFEqual($0, pop) }) ?? true,
+                  let box = frame(pop, runtime: runtime),
+                  let groups = heldGroups() else { return nil }
+            var anchors: [ChordGroupReading] = []
+            for group in groups {
+                guard let rect = frame(group.element, runtime: runtime) else { return nil }
+                if abs(rect.midX - box.midX) <= 1 && abs(rect.maxY - box.minY) <= 2 {
+                    anchors.append(group)
+                }
+            }
+            guard groups.filter({ $0.startBar == request.bar }).count == 1,
+                  anchors.count == 1, let anchor = anchors.first, anchor.startBar == request.bar,
+                  CFEqual(anchor.element, target),
                   AXHelpers.findAllDescendants(of: pop, role: kAXButtonRole as String, maxDepth: 10,
                     runtime: runtime.ax).contains(where: {
                       let title = AXHelpers.getDescription($0, runtime: runtime.ax)?.components(separatedBy: ", ").first
@@ -391,21 +461,25 @@ extension AccessibilityChannel {
             return pop
         }
         func finish(_ result: (inout [String: Any]) -> ChannelResult) async -> ChannelResult {
-            if clicked, drive.frontmost(), uniqueEditor() != nil {
+            if editor != nil, drive.frontmost(), uniqueEditor() != nil {
                 _ = mouse.postKeyEvent(53)
                 await sleep(500_000_000)
             }
-            let closed = !clicked || popovers(runtime)?.isEmpty == true
+            let closed = !clicked || popovers(in: window, runtime: runtime)?.isEmpty == true
             extras["editor_closed"] = closed
             var restored = false
             if sameWindow(), closed {
-                restored = await restoreChordTrack(wasShown: wasShown, runtime: runtime, sleep: sleep)
+                restored = await restoreChordTrack(owner: owner, wasShown: wasShown, runtime: runtime, sleep: sleep)
             }
             extras["chord_track_restored"] = restored
             var returned = original == nil
-            if let original, sameWindow(), closed {
-                if drive.position() != original { _ = await drive.move(original) }
-                returned = drive.position() == original
+            // Dismissal and position restoration are independent. Only a
+            // positive stopped reading authorizes a seek, never a lost read.
+            if let original, sameWindow(), drive.frontmost(),
+               closed || (editor != nil && uniqueEditor() != nil),
+               let current = drive.position(), sameWindow() {
+                if current != original { _ = await drive.move(original) }
+                returned = sameWindow() && drive.position() == original
             }
             extras["playhead_restored"] = returned
             // Verify the playhead while division and tick are still visible.
@@ -430,12 +504,12 @@ extension AccessibilityChannel {
                 return .error(HonestContract.encodeStateC(error: error, hint: hint, extras: extras))
             }
         }
-        if popovers(runtime)?.isEmpty != true {
+        if popovers(in: window, runtime: runtime)?.isEmpty != true {
             return .error(HonestContract.encodeStateC(error: .unsupportedState,
                 hint: "A popover is already open in Logic; nothing was written.", extras: extras))
         }
         var attempted = false
-        guard let shown = await revealChordTrack(runtime: runtime, attempted: &attempted, sleep: sleep) else {
+        guard let shown = await revealChordTrack(owner: owner, runtime: runtime, attempted: &attempted, sleep: sleep) else {
             if attempted {
                 wasShown = false
                 return await refuse(.elementNotFound, "The Chord Track reveal could not be verified.")
@@ -444,6 +518,7 @@ extension AccessibilityChannel {
                 hint: "The Chord Track could not be shown through Track > Global Tracks > Chord Track; nothing was written.",
                 extras: extras))
         }
+        expectedLane = shown.lane
         wasShown = shown.wasShown
         extras["chord_track_was_shown"] = wasShown
         guard let before = chordGroups(in: shown.lane, runtime: runtime),
@@ -463,12 +538,6 @@ extension AccessibilityChannel {
         /// Move to the element's centre, then click (measured: the editor's toggles ignore a click
         /// that is not preceded by a move; a double-click on a chord group opens its editor).
         let requested = "\(request.bar).1.1.1"
-        func heldGroups() -> [ChordGroupReading]? {
-            guard sameWindow(), let lane = chordTrackLane(runtime: runtime), CFEqual(lane, shown.lane),
-                  let groups = chordGroups(in: lane, runtime: runtime),
-                  groups.allSatisfy({ $0.startBar != nil }) else { return nil }
-            return groups
-        }
         func headerButton() -> AXUIElement? {
             let matches = AXHelpers.findAllDescendants(of: window, role: kAXButtonRole as String,
                 maxDepth: 12, runtime: runtime.ax).filter {
@@ -506,7 +575,7 @@ extension AccessibilityChannel {
             // group or its chord item does not open it).
             if Task.isCancelled { return await refuse(.cancelled, "Cancelled before the chord editor was opened; nothing was written.") }
             guard clickCentre(existing.element, count: 2, valid: {
-                guard popovers(runtime)?.isEmpty == true,
+                guard popovers(in: window, runtime: runtime)?.isEmpty == true,
                       let hits = heldGroups()?.filter({ $0.startBar == request.bar }), hits.count == 1,
                       let hit = hits.first else { return false }
                 return CFEqual(existing.element, hit.element) && hit.name == existing.name
@@ -557,7 +626,7 @@ extension AccessibilityChannel {
                 }
             }
             guard clickCentre(create, valid: {
-                guard popovers(runtime)?.isEmpty == true, let current = headerButton(), CFEqual(current, create),
+                guard popovers(in: window, runtime: runtime)?.isEmpty == true, let current = headerButton(), CFEqual(current, create),
                       let groups = heldGroups(), !groups.contains(where: { $0.startBar == request.bar }) else { return false }
                 return drive.position() == requested
             }) else {
@@ -586,6 +655,7 @@ extension AccessibilityChannel {
             }
             target = created.element
         }
+        editorTarget = target
         for _ in 0..<12 {
             await sleep(250_000_000)
             editor = uniqueEditor()
@@ -597,8 +667,7 @@ extension AccessibilityChannel {
         extras["write_attempted"] = true
 
         func heldEditor() -> AXUIElement? {
-            guard drive.frontmost(), !Task.isCancelled, let hits = heldGroups()?.filter({ $0.startBar == request.bar }),
-                  hits.count == 1, let hit = hits.first, CFEqual(hit.element, target) else { return nil }
+            guard drive.frontmost(), !Task.isCancelled else { return nil }
             return uniqueEditor()
         }
         func controls(role: String) -> [AXUIElement] {
