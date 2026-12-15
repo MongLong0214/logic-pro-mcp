@@ -395,11 +395,11 @@ struct LocaleProbeTests {
         func run(_ during: [Surface<Int>], before: [Surface<Int>] = [main], after: [Surface<Int>] = [main],
                  descendants: [Row] = [field, cancel], recheck: [Surface<Int>]? = nil, last: [Surface<Int>]? = nil,
                  changeControls: Bool = false, opened: Bool = true, closed: [Int] = [], accepted: Bool = false) {
-            var snapshots = [before, during, recheck ?? during, last ?? during, after]
+            var snapshots = [before, during, recheck ?? during, during, last ?? during, during]
             var actions: [Int] = []
             var presses = 0, reads = 0
             let result = navigate(expecting: expected, same: ==, surfaces: {
-                snapshots.isEmpty ? after : snapshots.removeFirst()
+                actions.isEmpty ? (snapshots.isEmpty ? during : snapshots.removeFirst()) : after
             }, open: {
                 presses += 1
                 return true
@@ -594,17 +594,25 @@ struct LocaleProbeTests {
                 enabled: true, fixtureDocument: document)
         }
         let main = Surface(element: 1, root: row("AXWindow", "fixture", subrole: "AXStandardWindow"))
-        func check(_ json: String, _ rows: [Row], accepts: Bool = false) throws {
+        func check(_ json: String, _ rows: [Row], accepts: Bool = false, lateSheet: Bool = false) throws {
             let expected = try JSONDecoder().decode(SurfaceIdentity.self, from: Data(json.utf8))
             let candidate = Surface(element: 2, root: rows[0])
             var appeared = false, dismissals = 0
+            var closing = false, sheetVisible = false
             let result = navigate(expecting: expected, same: ==, surfaces: {
-                appeared && dismissals == 0 ? [main, candidate] : [main]
-            }, open: { appeared = true; return true }, read: { _ in rows }, close: { _, valid in
+                guard appeared && dismissals == 0 else { return [main] }
+                if sheetVisible { return [main, candidate, Surface(element: 3, root: row("AXSheet", "Unexpected"))] }
+                return [main, candidate]
+            }, open: { appeared = true; return true }, read: { _ in
+                if closing && lateSheet { sheetVisible = true }
+                return rows
+            }, close: { _, valid in
+                closing = true
                 guard valid() else { return nil }
                 dismissals += 1
                 return "AXCancelButton(AXWindow)"
             }, wait: { _ in })
+            precondition(!lateSheet || (sheetVisible && dismissals == 0), "Sheet appeared during final control read")
             precondition(dismissals == (accepts ? 1 : 0) && result.census == (accepts ? rows : []))
             precondition(result.opened == accepts && result.restored == accepts)
         }
@@ -651,6 +659,7 @@ struct LocaleProbeTests {
         let options = ["_NS:317", "other1", "other2", "other3", "other4"].map { row("AXPopUpButton", "", $0) }
         try check(export, shared)
         try check(export, shared + options, accepts: true)
+        try check(export, shared + options, lateSheet: true)
         try check(export, shared + options.dropFirst() + [row("AXPopUpButton", "", "unknown")])
         let keyboard = """
         {"role":"AXWindow","subrole":"AXDialog","title_suffix":"Keyboard","control":{"role":"AXCheckBox","identifier":"toggle"}}

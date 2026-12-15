@@ -417,7 +417,10 @@ func navigate<Handle>(
         guard let now = surfaces(), let check = singleNew(now) else { return false }
         guard same(candidate.element, check.element), candidate.root == check.root,
               let current = read(check), current.first == check.root else { return false }
-        return identity.accepts(current)
+        // A sheet can appear while the controls are being read. The original
+        // project and this exact surface must still be the only pair.
+        guard identity.accepts(current), let after = surfaces(), let retained = singleNew(after) else { return false }
+        return same(candidate.element, retained.element) && candidate.root == retained.root
     }
     guard stillMatched(), let action = close(candidate, stillMatched) else {
         result.error = "Cannot safely close the identified surface"
