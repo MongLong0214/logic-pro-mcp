@@ -1,6 +1,6 @@
 # Setup
 
-Minimal install and Logic Pro integration guide for Logic Pro MCP v3.20.3.
+Minimal install and Logic Pro integration guide for Logic Pro MCP v3.21.0.
 
 ## Requirements
 
@@ -30,8 +30,8 @@ swift build -c release
 Pinned shell installer:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/MongLong0214/logic-pro-mcp/v3.20.3/Scripts/install.sh -o install.sh
-# inspect install.sh, then copy the archive pin from the v3.20.3 release:
+curl -fsSL https://raw.githubusercontent.com/MongLong0214/logic-pro-mcp/v3.21.0/Scripts/install.sh -o install.sh
+# inspect install.sh, then copy the archive pin from the v3.21.0 release:
 LOGIC_PRO_MCP_SHA256=<sha256 for LogicProMCP-macOS-universal.tar.gz entry> bash install.sh
 ```
 
@@ -128,7 +128,7 @@ Expected health after registration:
 ### MIDI Key Commands
 
 Logic 12.2+ does not reliably import the legacy `.plist`. The public check-only command can inspect
-the first fixed MIDI Key Command catalog row through Logic's Key Commands window:
+the fixed transport and editing catalog through Logic's Key Commands window:
 
 ```
 logic_system { "command": "setup_midi_key_commands", "params": { "consent": "true", "mode": "check" } }
@@ -139,7 +139,18 @@ and searches Logic's UI. Check mode never presses Learn, sends a controller mess
 configuration. A visible matching assignment remains `source_unverified`: Logic's assignment column
 does not identify which MIDI port supplied it, so the command does not mark the binding or channel
 ready. Missing, conflicting, ambiguous, provisional, and unreadable rows remain separate outcomes.
-Apply/Learn and source-aware functional verification are not part of this check-only slice.
+Close any existing Key Commands window before starting. The check opens its own window,
+searches each command in the current interface language and closes the window. Use
+`inspections` for the per-operation results. The command supports check mode only.
+
+The Key Commands channel in health and the keycmd/full doctor check
+(`channels.keycmd_reference.recorded_binding_count` in the check evidence) count historical
+bindings from `~/Library/Application Support/LogicProMCP/midi-key-commands.json`.
+Only the internal functional verification path records bindings. Public check mode leaves
+the file untouched. A different port, command, channel, CC or value invalidates the match.
+History is scoped to the running Logic application, its version and a SHA-256 digest of its
+saved KeyCommands table. A changed preset, unavailable identity or missing record counts as zero.
+Only the digest is stored for the preset. A saved record never enables routing.
 
 The following mapped keycmd-only/channel-only paths therefore report `unattended_unavailable`:
 

@@ -834,11 +834,16 @@ extension AXLogicProElements {
         let requiresNonStripChildren = sawUnreadCandidateText && !isInspector && isMixerContainerRole(role)
         if requiresNonStripChildren, legacyRole != nil { sawIncompleteAbsence = true }
 
+        // #1606: a candidate's strips are counted from their roles; their subtrees hold controls,
+        // never a Mixer. Walking every strip's controls made one discovery read cost O(strips x
+        // controls) AX calls (7.7 s on 40 tracks).
+        var countedStrips: [AXUIElement] = []
         if isMixerContainer {
             // A candidate is identified only by one consistent reading of its children.
             // A child the census above read in another role makes this count no
             // evidence of a Mixer or of absence, whether or not Help was read.
             var stripCount = 0
+            var stripChildren: [AXUIElement] = []
             var contradicted = false
             for child in children {
                 try check()
@@ -847,10 +852,13 @@ extension AXLogicProElements {
                 if censusRoles.contains(where: { CFEqual($0.element, child) && $0.role != childRole }) {
                     contradicted = true
                 }
-                if childRole == (kAXLayoutItemRole as String) { stripCount += 1 }
+                if childRole == (kAXLayoutItemRole as String) { stripCount += 1; stripChildren.append(child) }
             }
             if contradicted { sawIncompleteAbsence = true }
             if !contradicted, stripCount > 0 || legacyRole != nil {
+                // Only an accepted candidate's strips are skipped below; a contradicted census
+                // keeps descending so its absence stays incomplete.
+                countedStrips = stripChildren
                 candidates.append(MixerAreaCandidate(
                     element: element,
                     stripCount: stripCount,
@@ -870,7 +878,7 @@ extension AXLogicProElements {
         if hasOnlyControlLeaves && regionChildren { childConstraint = .region }
         else if leafConstraint != .none || hasOnlyControlLeaves { childConstraint = .control }
         else { childConstraint = .none }
-        for child in children {
+        for child in children where !countedStrips.contains(where: { CFEqual($0, child) }) {
             if try collectMixerAreaCandidates(
                 child,
                 runtime: runtime,

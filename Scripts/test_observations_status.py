@@ -81,6 +81,21 @@ class HistoricalHostBindingTests(unittest.TestCase):
         self.assertNotIn("[ko-KR]", output.getvalue())
         self.assertIn("host binding unknown", output.getvalue())
 
+    def test_both_status_formats_pin_historical_census_commands(self):
+        for command, suffix in (("Scripts/observations/locale-census.sh ko-KR", ""),
+                                ("Scripts/observations/nav-census.py ko-KR --compare", "-navigated")):
+            rid = "2026-01-01-ko-KR-arrange-menus" + suffix + "-census"
+            doc = {"id": rid, "surface": "arrange.menus", "host": dict(self.later, locale="ko-KR", build="other"),
+                   "reverify": {"command": command}}
+            for flags in ([], ["--json"]):
+                output = io.StringIO()
+                with patch.object(STATUS, "installed_host", return_value=self.later), \
+                        patch.object(STATUS, "load", return_value=[(rid, doc)]), \
+                        patch.object(sys, "argv", ["observations-status.py", *flags]), redirect_stdout(output):
+                    self.assertEqual(STATUS.main(), 0)
+                self.assertIn(command + " --record " + rid, output.getvalue())
+                self.assertEqual(doc["reverify"]["command"], command)
+
     def test_json_entrypoint_preserves_actual_unknown_host(self):
         output = io.StringIO()
         with patch.object(STATUS, "installed_host", return_value=self.later), \

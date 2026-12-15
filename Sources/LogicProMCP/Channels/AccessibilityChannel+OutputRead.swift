@@ -2340,18 +2340,24 @@ extension AccessibilityChannel {
                 // Cancel acknowledges the action before the native popup has
                 // necessarily disappeared. Observe its bounded settlement;
                 // never send a second action or turn an unreadable into absence.
-                let closeDeadline = Date().addingTimeInterval(Double(timing.popupCloseTimeoutMs) / 1_000)
+                // The bound limits waiting, not reading: the deadline starts at the first
+                // wait and every wait is followed by one more observation, so a slow
+                // scheduler cannot expire the bound before the settled state is read.
+                var closeDeadline: Date?
                 var closed = false
-                repeat {
+                while true {
                     guard !interrupted(), (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
                           runtime.logicProPID() == pid, runtime.focusedApplicationPID() == pid,
                           let menus = checkedOutputPopupMenus(in: physical.mixer, runtime: runtime.ax),
                           menus.isEmpty || (menus.count == 1 && CFEqual(menus[0], root)),
                           let windows = runtime.onScreenWindowList() else { break }
                     closed = menus.isEmpty && LogicOnScreenWindows.popupMenuCount(windows, logicPID: pid) == 0
-                    if closed || Date() >= closeDeadline { break }
+                    if closed { break }
+                    let deadline = closeDeadline ?? Date().addingTimeInterval(Double(timing.popupCloseTimeoutMs) / 1_000)
+                    closeDeadline = deadline
+                    if Date() >= deadline { break }
                     if timing.pollIntervalMs > 0 { try? await Task.sleep(for: .milliseconds(timing.pollIntervalMs)) }
-                } while Date() < closeDeadline
+                }
                 extras["popup_menu_state"] = closed ? "closed" : "not_restored"
                 guard closed, writerContextCurrent(),
                       let finalControl = assignedControl(), assigned.matches(finalControl),
@@ -2825,8 +2831,10 @@ extension AccessibilityChannel {
             // Cancel can acknowledge before the native menu and its CG window disappear.
             // Observe only this acquired root (or absence), without another action or Help.
             // The ordinary source/document/focus checks below still decide publication.
-            let closeDeadline = Date().addingTimeInterval(Double(timing.popupCloseTimeoutMs) / 1_000)
-            repeat {
+            // The bound limits waiting, not reading: it starts at the first wait and every
+            // wait is followed by one more observation of the acquired root.
+            var closeDeadline: Date?
+            while true {
                 guard !interrupted(), runtime.logicProPID() == pid, runtime.focusedApplicationPID() == pid,
                       let menus = currentPopupMenus(),
                       menus.isEmpty || (menus.count == 1 && CFEqual(menus[0], root)),
@@ -2845,9 +2853,11 @@ extension AccessibilityChannel {
                     }
                     break
                 }
-                if Date() >= closeDeadline { break }
+                let deadline = closeDeadline ?? Date().addingTimeInterval(Double(timing.popupCloseTimeoutMs) / 1_000)
+                closeDeadline = deadline
+                if Date() >= deadline { break }
                 if timing.pollIntervalMs > 0 { try? await Task.sleep(for: .milliseconds(timing.pollIntervalMs)) }
-            } while Date() < closeDeadline
+            }
         }
         if mixerChildPopup != nil {
             if mixerChildCleanupDiagnostic.closure == "pending" && !cleanupOnlyClosed {

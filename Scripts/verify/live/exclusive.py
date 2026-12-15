@@ -36,8 +36,12 @@ LOCK_ENV = "LPM_LIVE_LOCK"
 #: A server: the executable's basename starts with LogicProMCP (the build product, the copies
 #: binary.py makes as LogicProMCP-<sha>-<sha256>, and live291.sh's -candidate/-control copies).
 SERVER_EXECUTABLE = re.compile(r"^LogicProMCP(?:$|[-_.])")
-#: A test bundle: the SwiftPM test product, run by xctest or swiftpm-testing-helper.
-TEST_BUNDLE = re.compile(r"\.xctest\b|LogicProMCPPackageTests")
+#: A running test bundle's executable: <name>.xctest/Contents/MacOS/<name>. Matched on the
+#: executable path only, so a compiler or linker whose arguments mention the test target's build
+#: directory (`LogicProMCPPackageTests.build/...`) is never a test bundle.
+XCTEST_EXECUTABLE = re.compile(r"\.xctest/Contents/MacOS/[^/]+$")
+#: A runner argument that names this package's test bundle (the bundle or a path inside it).
+OUR_BUNDLE_ARG = re.compile(r"(?:^|/)LogicProMCPPackageTests\.xctest(?:/|$)")
 #: Seconds a stale-lock recovery waits for the recovery flock; recoveries take milliseconds.
 RECOVER_WAIT_S = 10.0
 
@@ -282,19 +286,23 @@ TEST_RUNNERS = ("xctest", "swiftpm-testing-helper")
 def competing(rows, own_pids=()):
     """Servers and test bundles in a parsed process table, minus the pids this run started.
 
-    A server is matched on the EXECUTABLE, never on arguments: a harness whose argv names a binary
-    path is not a server. A test bundle is either an executable inside a `.xctest`, or a known
-    runner whose arguments name one.
+    Both are matched on the EXECUTABLE, never on substrings of the command line: a harness whose argv
+    names a binary path is not a server, and a compile job (swift-frontend, swift-driver,
+    swift-build, swiftc, clang, ld) whose argv names the test target's build directory is not a
+    test bundle. A test bundle is an executable inside a `.xctest`, or xctest /
+    swiftpm-testing-helper running with LogicProMCPPackageTests.xctest as an argument.
     """
     out = []
     for row in rows:
         if row["pid"] in own_pids:
             continue
-        base = os.path.basename(row["comm"])
+        exe = row["comm"]
+        base = os.path.basename(exe)
         if SERVER_EXECUTABLE.search(base):
             out.append({**row, "kind": "LogicProMCP server"})
-        elif TEST_BUNDLE.search(row["comm"]) or (
-                base in TEST_RUNNERS and TEST_BUNDLE.search(row.get("args") or "")):
+        elif XCTEST_EXECUTABLE.search(exe) or (
+                base in TEST_RUNNERS
+                and any(OUR_BUNDLE_ARG.search(a) for a in (row.get("args") or "").split()[1:])):
             out.append({**row, "kind": "test bundle"})
     return out
 

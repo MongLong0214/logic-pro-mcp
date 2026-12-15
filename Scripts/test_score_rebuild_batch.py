@@ -1,0 +1,174 @@
+"""Exercise restart boundaries without launching Logic."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from Scripts.score_rebuild import schedule as batch
+
+
+class BatchTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+
+    def test_resume_rejects_foreign_clock_and_part_even_with_valid_checksums(self):
+        from types import SimpleNamespace as Obj
+        from .score_rebuild import transcribe, storage
+        for label in ("clock", "part"):
+            root = self.root / label
+            source = Obj(digest="song", mix=Obj(seconds=1),
+                         parts=[Obj(clip=Obj(sha="pcm", seconds=1), midi=[], role="bass")])
+            base = dict(revision="v", input="song")
+            pulse = dict(tempi=[800000], meter=4, sections=[])
+            storage.put_json(root / "clock.json", dict(source=base if label == "part" else {},
+                                                       clock=pulse, check=storage.key(pulse)))
+            take = dict(notes=[], decision={}, elapsed=0)
+            storage.put_json(root / "source-000.json", dict(source={}, take=take, check=storage.key(take)))
+            reason = "clock_receipt_changed" if label == "clock" else "performance_receipt_changed"
+            with self.subTest(label=label), self.assertRaisesRegex(storage.Refuse, reason):
+                transcribe.write(source, root, "v")
+
+    def test_foreign_velocity_receipt_with_valid_checksum(self):
+        from types import SimpleNamespace as Obj
+        from .score_rebuild import runner, storage
+        song = Obj(parts=[Obj(clip=Obj(sha="pcm"))])
+        from .score_rebuild.arrange import Line, Score, Clock
+        line = Line(0, "bass", "bass", "Bass", "Verse", "Rhythm", 0, ((0, 240, 40, 80),), ())
+        score = Score(Clock.make([800000]), (line,), ())
+        bank = {"root": 40}
+        changes = {line.name: dict(bank=storage.key(bank), velocities=[80])}
+        storage.put_json(self.root / "Draft/velocity-000.json",
+                         dict(source="other", changes=changes, checksum=storage.key(changes)))
+        with patch.object(runner.instruments, "load", return_value=([], bank)) as load, \
+             patch.object(runner, "layout", return_value=({(40, 80): 0},)):
+            with self.assertRaisesRegex(storage.Refuse, "^bad_dynamics$"):
+                runner.dynamics(song, score, self.root, lambda *_: None)
+            load.assert_not_called()
+
+    def test_all_created_levels_private(self):
+        import os
+        from .score_rebuild import storage
+        before = os.umask(0o022)
+        try:
+            p = storage.private_dir(self.root / "run" / "song" / "attempt")
+        finally:
+            os.umask(before)
+        for folder in (p, p.parent, p.parent.parent):
+            self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
+
+    def test_setting_recovery_keeps_original_after_interrupted_write(self):
+        from .score_rebuild import storage
+        for name, old, selected in (("policy", "ask", "keep"), ("collection", 0, 1),
+                                     ("output", {"format": "A", "rate": "B"}, {"format": "X", "rate": "Y"})):
+            self.assertEqual(storage.Preferences(self.root).remember(name, old, selected), old)
+            recovered = storage.Preferences(self.root)
+            current = {"format": "X", "rate": "B"} if name == "output" else selected
+            self.assertEqual(recovered.remember(name, current, selected), old)
+            with self.assertRaises(storage.Refuse):
+                recovered.clear(name, selected)
+            recovered.clear(name, old)
+            self.assertFalse((self.root / "Preferences" / (name + ".json")).exists())
+
+    def test_recovery_refuses_a_third_party_setting(self):
+        from .score_rebuild import storage
+        journal = storage.Preferences(self.root)
+        journal.remember("policy", "first", "second")
+        with self.assertRaisesRegex(storage.Refuse, "settings_changed_externally"):
+            storage.Preferences(self.root).remember("policy", "third", "second")
+
+    def test_nonempty_inventory_is_refused_on_either_read(self):
+        from unittest.mock import MagicMock
+        from .score_rebuild import logic
+        for sequence in (([1], []), ([], [1])):
+            ax = MagicMock()
+            ax.elements.side_effect = [dict(status=0, elements=row) for row in sequence]
+            with self.assertRaisesRegex(RuntimeError, "pre-existing window"):
+                logic.clear_host(ax)
+
+    def test_window_arriving_after_preflight_prevents_activation(self):
+        from unittest.mock import MagicMock
+        from .score_rebuild import logic
+        with patch.object(logic.UI, "windows", return_value=[object()]), \
+             patch.object(logic.UI, "activate") as activate, \
+             self.assertRaisesRegex(RuntimeError, "new window before activation"):
+            logic.UI(MagicMock(), MagicMock())
+        activate.assert_not_called()
+
+    def test_input_method_and_automation_refusal(self):
+        from unittest.mock import MagicMock
+        from .score_rebuild import logic, storage
+        import subprocess
+        ui = MagicMock()
+        ui.v.return_value = "open-panel"
+        with patch.object(logic, "keyboard_id", return_value="Hangul"), patch.object(logic, "automate") as run:
+            with self.assertRaisesRegex(RuntimeError, "ABC input"):
+                logic.UI.key(ui, object(), True)
+            run.assert_not_called()
+        for error in (subprocess.TimeoutExpired("osascript", 8),
+                      subprocess.CalledProcessError(1, "osascript", stderr=b"(-1743)"),
+                      subprocess.CalledProcessError(1, "osascript", stderr=b"Not authorized to send Apple events")):
+            with patch.object(logic, "keyboard_id", return_value="com.apple.keylayout.ABC"), \
+                 patch.object(logic.subprocess, "run", side_effect=error) as run, \
+                 self.assertRaisesRegex(storage.Refuse, "system_events_unavailable"):
+                logic.preflight(1)
+            self.assertEqual(run.call_args.kwargs["timeout"], 8)
+
+    def test_automation_failures_keep_their_reason(self):
+        import subprocess
+        from .score_rebuild import logic, storage
+        for reason in ("process lost", "panel lost", "focus lost"):
+            error = subprocess.CalledProcessError(1, "osascript", stderr=reason.encode())
+            with self.subTest(reason=reason), patch.object(logic.subprocess, "run", side_effect=error):
+                with self.assertRaisesRegex(storage.Refuse, "^" + reason + "$"):
+                    logic.automate("")
+        for error in (OSError(), subprocess.CalledProcessError(1, "osascript", stderr=b"(-17430)")):
+            with patch.object(logic.subprocess, "run", side_effect=error), self.assertRaises(type(error)) as raised:
+                logic.automate("")
+            self.assertIs(raised.exception, error)
+
+    def test_retry_preserves_first_attempt_and_reuses_receipt(self):
+        kind = "arrangement"
+        old = batch.private_dir(self.root / "Host" / kind / "1")
+        project = old / "Open.logicx"
+        project.mkdir()
+        def complete(folder, target, attempt):
+            batch.put_json(folder / "Host" / target / attempt / "host.json",
+                           dict(completed=True, reopenedWithBankDetached=True))
+        with patch.object(batch.unattended, "launch", side_effect=complete) as launch:
+            result = batch._host(self.root, kind)
+            self.assertNotEqual(result[0], old)
+            self.assertTrue(project.is_dir())
+            self.assertEqual(result, batch._host(self.root, kind))
+            launch.assert_called_once()
+
+    def test_reject_alias_and_ambiguous_resume(self):
+        parent = batch.private_dir(self.root / "Host" / "edits")
+        link = parent / "1"
+        link.symlink_to(self.root)
+        with self.assertRaisesRegex(batch.Refuse, "unsafe_host_attempt"):
+            batch._host(self.root, "edits")
+        link.unlink()
+        for name in ("1", "2"):
+            batch.put_json(batch.private_dir(parent / name) / "host.json", {})
+        with self.assertRaisesRegex(batch.Refuse, "ambiguous_host"):
+            batch._host(self.root, "edits")
+
+    def test_lease_released_on_failure(self):
+        with self.assertRaisesRegex(batch.Refuse, "job_already_running"):
+            with batch.lease(self.root), batch.lease(self.root):
+                self.fail()
+        with batch.lease(self.root):
+            pass
+
+    def test_bad_manifest_row_does_not_stop_batch(self):
+        manifest = self.root / "batch.json"
+        batch.put_json(manifest, [None, dict(mix="absent.wav", stems="parts")])
+        records = batch.run(batch.entries(manifest), self.root / "runs", True)
+        self.assertEqual(len(records), 2)
+        self.assertEqual(records[0]["reason"], "invalid_manifest_row")
+        self.assertNotEqual(records[1]["reason"], records[0]["reason"])
+        for row in records:
+            self.assertEqual(row["status"], "failed")
+            self.assertGreater(row["processHighWaterBytes"], 0)

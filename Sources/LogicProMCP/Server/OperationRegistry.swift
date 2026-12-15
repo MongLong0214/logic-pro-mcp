@@ -618,7 +618,7 @@ enum OperationRegistry {
             .l2,
             .none,
             [
-                "channel_configuration", "configuration", "confirmed", "index", "insert", "name",
+                "channel_configuration", "configuration", "confirmed", "expected_input_bus", "index", "insert", "name",
                 "plugin", "plugin_name", "slot", "track", "track_index",
             ]
         ),

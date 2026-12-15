@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import copy
 import hashlib
+import importlib.util
 import io
 import json
 from pathlib import Path
@@ -10,6 +11,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 
 REPO = Path(__file__).resolve().parents[1]
@@ -24,6 +26,13 @@ ARTIFACT_DIGEST = "sha256:" + "d" * 64
 
 def sha256(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def load_verifier():
+    spec = importlib.util.spec_from_file_location("release_verifier", VERIFIER)
+    verifier = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(verifier)
+    return verifier
 
 
 class CandidateVerifierTests(unittest.TestCase):
@@ -211,14 +220,31 @@ class CandidateVerifierTests(unittest.TestCase):
                     duplicate_info.mode = 0o755
                     archive.addfile(duplicate_info, io.BytesIO(data))
 
-    def write_bundle(self, path, binary=b"candidate-binary", version=VERSION, mode=0o755):
+    def write_bundle(self, path, binary=b"candidate-binary", version=VERSION, mode=0o755, change=None):
+        server = {"type": "binary", "entry_point": "server/LogicProMCP",
+                  "mcp_config": {"command": "${__dirname}/server/LogicProMCP", "args": [], "env": {}}}
+        if change == "command":
+            server["mcp_config"]["command"] = "${__dirname}/server/other"
+        if change == "args":
+            server["mcp_config"]["args"] = ["--version"]
+        if change == "env":
+            server["mcp_config"]["env"] = {"MODE": "other"}
+        if change == "type":
+            server["type"] = "other"
         with zipfile.ZipFile(path, "w") as bundle:
-            bundle.writestr("manifest.json", json.dumps({
-                "manifest_version": "0.3", "name": "logic-pro-mcp", "version": version.lstrip("v"),
-                "server": {"type": "binary", "entry_point": "server/LogicProMCP"}}))
-            info = zipfile.ZipInfo("server/LogicProMCP")
-            info.external_attr = (0o100000 | mode) << 16
-            bundle.writestr(info, binary)
+            def add(name, data, permissions=0o100644):
+                info = zipfile.ZipInfo(name)
+                info.external_attr = permissions << 16
+                bundle.writestr(info, data)
+            add("manifest.json", json.dumps({"manifest_version": "0.3", "name": "logic-pro-mcp",
+                                             "version": version.lstrip("v"), "server": server}))
+            add("server/LogicProMCP", binary, (0o120000 if change == "link" else 0o100000) | mode)
+            for name in self.members()[1:]:
+                add("server/" + name, b"fixture")
+            if change == "alias":
+                add("server/./LogicProMCP", b"other-binary", 0o100755)
+            if change == "case":
+                add("server/logicpromcp", b"other-binary", 0o100755)
 
     def make_package(self):
         root = self.temp / "package"
@@ -241,10 +267,275 @@ class CandidateVerifierTests(unittest.TestCase):
                  "LogicProMCP.mcpb"]
         (root / "SHA256SUMS.txt").write_text(
             "".join(f"{sha256(root / name)}  {name}\n" for name in inner), encoding="utf-8")
+        self.refresh_outer(root)
+
+    def refresh_outer(self, root):
         outer = ["LogicProMCP", "LogicProMCP-macOS-universal.tar.gz",
                  "LogicProMCP-macOS-arm64.tar.gz", "LogicProMCP.mcpb", "RELEASE-METADATA.json", "SHA256SUMS.txt"]
         (root / "release-artifacts.sha256").write_text(
             "".join(f"{sha256(root / name)}  {name}\n" for name in outer), encoding="utf-8")
+
+    def public_args(self, root):
+        manifest = root / "release-artifacts.sha256"
+        raw = (f"object {SOURCE}\ntype commit\ntag {VERSION}\n"
+               "tagger Release <release@example.org> 1700000000 +0000\n\n"
+               + self.valid_tag_text(sha256(manifest))).encode()
+        manifest.unlink()
+        tag = self.temp / "raw-tag"
+        tag.write_bytes(raw)
+        oid = subprocess.check_output(["git", "hash-object", "-t", "tag", "--stdin"],
+                                      input=raw).decode().strip()
+        return ["public", "--directory", root, "--version", VERSION, "--tag-file", tag, "--tag-object", oid]
+
+    def assert_rejected(self, args, reason=None):
+        result = self.invoke(*args)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertNotIn("Traceback", result.stderr)
+        if reason:
+            self.assertIn(reason, result.stderr)
+
+    def assert_both_reject(self, root, reason=None):
+        outer = root / "release-artifacts.sha256"
+        with self.subTest(command="package"):
+            self.assert_rejected(self.package_args(root, sha256(outer)), reason)
+        with self.subTest(command="public"):
+            self.assert_rejected(self.public_args(root), reason)
+
+    def test_bundle_from_the_release_builder_passes_both_checks(self):
+        import build_mcpb
+
+        root = self.make_package()
+        build_mcpb.build(root / "LogicProMCP", VERSION, root / "LogicProMCP.mcpb",
+                         tools=[{"name": "fixture", "description": "fixture"}])
+        self.refresh(root)
+        result = self.invoke(*self.package_args(root, sha256(root / "release-artifacts.sha256")))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.invoke(*self.public_args(root))
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_pinned_bundle_checks_the_installed_executable_and_launch_command(self):
+        for change in ("alias", "case", "link", "command", "args", "env", "type"):
+            with self.subTest(change=change):
+                root = self.make_package()
+                self.write_bundle(root / "LogicProMCP.mcpb", change=change)
+                self.refresh(root)
+                self.assert_both_reject(root, "bundle")
+
+    def test_same_size_replacement_between_lstat_and_open_is_rejected(self):
+        verifier = load_verifier()
+        path = self.temp / "asset"
+        other = self.temp / "other"
+        path.write_bytes(b"original")
+        other.write_bytes(b"switched")
+        open_file = Path.open
+
+        def switch_before_open(file, *args, **kwargs):
+            if file == path:
+                other.replace(path)
+            return open_file(file, *args, **kwargs)
+
+        with mock.patch.object(Path, "open", switch_before_open):
+            with self.assertRaisesRegex(verifier.VerificationError, "replaced file: asset"):
+                verifier.snapshot(path, 8)
+        self.assertEqual(path.read_bytes(), b"switched")
+
+    def test_size_change_on_the_same_open_file_is_rejected(self):
+        verifier = load_verifier()
+        path = self.temp / "asset"
+        open_file = Path.open
+
+        for size in (7, 9):
+            with self.subTest(size=size):
+                path.write_bytes(b"original")
+
+                def resize_after_open(file, *args, **kwargs):
+                    handle = open_file(file, *args, **kwargs)
+                    if file == path:
+                        with open_file(path, "r+b") as writer:
+                            writer.truncate(size)
+                    return handle
+
+                with mock.patch.object(Path, "open", resize_after_open):
+                    with self.assertRaisesRegex(verifier.VerificationError, "size changed while reading asset"):
+                        verifier.snapshot(path, 8)
+                self.assertEqual(path.stat().st_size, size)
+
+    def test_archive_comparison_uses_the_executable_that_was_hashed(self):
+        verifier = load_verifier()
+        snapshot = verifier.package_snapshot
+        for public in (False, True):
+            with self.subTest(public=public):
+                root = self.make_package()
+                executable = root / "LogicProMCP"
+                original = executable.read_bytes()
+                # Pin a loose executable that differs from both archived copies.
+                executable.write_bytes(b"different-binary")
+                self.refresh(root)
+                outer = root / "release-artifacts.sha256"
+                args = self.public_args(root) if public else self.package_args(root, sha256(outer))
+                parsed = verifier.parser().parse_args(list(map(str, args)))
+
+                def restore_after_hash(*args, **kwargs):
+                    result = snapshot(*args, **kwargs)
+                    executable.write_bytes(original)
+                    return result
+
+                with mock.patch.object(verifier, "package_snapshot", side_effect=restore_after_hash):
+                    with self.assertRaisesRegex(verifier.VerificationError, "archive executable differs"):
+                        parsed.handler(parsed)
+                self.assertEqual(executable.read_bytes(), original)
+
+    def test_metadata_validated_is_the_metadata_that_was_hashed(self):
+        verifier = load_verifier()
+        for public in (False, True):
+            with self.subTest(public=public):
+                root = self.make_package()
+                metadata = root / "RELEASE-METADATA.json"
+                original = metadata.read_bytes()
+                metadata.write_bytes(original.replace(SOURCE.encode(), b"e" * 40))
+                self.refresh(root)
+                outer = root / "release-artifacts.sha256"
+                args = self.public_args(root) if public else self.package_args(root, sha256(outer))
+                parsed = verifier.parser().parse_args(list(map(str, args)))
+                check = verifier.verify_payloads
+
+                def replace_after_hash(*args, **kwargs):
+                    metadata.write_bytes(original)
+                    return check(*args, **kwargs)
+
+                with mock.patch.object(verifier, "verify_payloads", side_effect=replace_after_hash) as replaced:
+                    with self.assertRaisesRegex(verifier.VerificationError, "metadata source SHA mismatch"):
+                        parsed.handler(parsed)
+                    replaced.assert_called_once()
+
+    def test_candidate_outer_manifest_cannot_change_between_parse_and_digest(self):
+        verifier = load_verifier()
+        root = self.make_package()
+        path = root / "release-artifacts.sha256"
+        replacement = self.temp / "other"
+        replacement.write_bytes(b"invalid manifest\n")
+        expected = sha256(replacement)
+        parsed = verifier.parser().parse_args(list(map(str, self.package_args(root, expected))))
+        open_file = Path.open
+
+        def change_after_open(file, *args, **kwargs):
+            handle = open_file(file, *args, **kwargs)
+            if file == path and replacement.exists():
+                replacement.replace(path)
+            return handle
+
+        with mock.patch.object(Path, "open", change_after_open):
+            with self.assertRaises(verifier.VerificationError):
+                parsed.handler(parsed)
+        self.assertFalse(replacement.exists())
+
+    def test_pinned_checksum_records_require_lf_delimiters(self):
+        for separator in (b"\x1e", b"\r\n"):
+            with self.subTest(separator=separator):
+                root = self.make_package()
+                inner = root / "SHA256SUMS.txt"
+                inner.write_bytes(inner.read_bytes().replace(b"\n", separator))
+                self.refresh_outer(root)
+                self.assert_both_reject(root)
+
+    def test_outer_checksums_must_be_lf_terminated_even_with_a_matching_pin(self):
+        for separator in (b"\r\n", b"\x1e", b""):
+            with self.subTest(separator=separator):
+                root = self.make_package()
+                outer = root / "release-artifacts.sha256"
+                outer.write_bytes(outer.read_bytes()[:-1] + separator)
+                self.assert_rejected(self.package_args(root, sha256(outer)), "manifest")
+
+    def test_pinned_inner_checksum_must_describe_its_asset(self):
+        root = self.make_package()
+        inner = root / "SHA256SUMS.txt"
+        inner.write_bytes(b"0" * 64 + inner.read_bytes()[64:])
+        self.refresh_outer(root)
+        self.assert_both_reject(root, "inner manifest hash mismatch")
+
+    def test_complete_modern_download_rejects_unsigned_metadata(self):
+        root = self.make_package()
+        meta = root / "RELEASE-METADATA.json"
+        meta.write_text(meta.read_text().replace("adhoc", "unsigned"))
+        self.refresh(root)
+        self.assert_both_reject(root, "signing mode mismatch")
+
+    def test_public_downloads_use_an_independent_tag_pin(self):
+        root = self.make_package()
+        args = self.public_args(root)
+        (root / "LogicProMCP").chmod(0o644)  # HTTP downloads have no executable bit.
+        result = self.invoke(*args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["tag_object"], args[-1])
+        self.assertEqual(report["executable_sha256"], sha256(root / "LogicProMCP"))
+        self.assertEqual(report["source_sha"], SOURCE)
+        self.assertEqual(len(report["assets"]), 6)
+        self.assertFalse((root / "release-artifacts.sha256").exists())
+        for index, value in [(-1, SOURCE), (-1, args[-1][:12]), (4, "v3.19.1")]:
+            with self.subTest(index=index, value=value):
+                changed = list(args)
+                changed[index] = value
+                self.assertNotEqual(self.invoke(*changed).returncode, 0)
+        tag = self.temp / "raw-tag"
+        tag.write_bytes(tag.read_bytes().replace(b"tagger Release", b"tagger Other"))
+        self.assert_rejected(args, "object ID mismatch")
+
+    def test_public_substitution_with_matching_local_checksums_fails(self):
+        root = self.make_package()
+        args = self.public_args(root)
+        replacement = b"another-build"
+        (root / "LogicProMCP").write_bytes(replacement)
+        for archive in root.glob("*.tar.gz"):
+            self.write_archive(archive, binary=replacement)
+        self.write_bundle(root / "LogicProMCP.mcpb", binary=replacement)
+        self.refresh(root)
+        (root / "release-artifacts.sha256").unlink()
+        self.assert_rejected(args, "differ from the pinned tag manifest")
+
+    def test_public_inventory_and_each_payload_are_checked_even_for_a_pinned_manifest(self):
+        for case in ("extra", "missing", "drop-bundle", "symlink", "archive", "bundle", "source"):
+            with self.subTest(case=case):
+                root = self.make_package()
+                if case == "archive":
+                    self.write_archive(root / "LogicProMCP-macOS-arm64.tar.gz", binary=b"other")
+                if case == "bundle":
+                    self.write_bundle(root / "LogicProMCP.mcpb", binary=b"other")
+                if case == "source":
+                    meta = root / "RELEASE-METADATA.json"
+                    meta.write_text(meta.read_text().replace(SOURCE, "d" * 40))
+                self.refresh(root)
+                args = self.public_args(root)
+                if case == "extra":
+                    (root / "other").touch()
+                if case == "missing":
+                    (root / "SHA256SUMS.txt").unlink()
+                if case == "drop-bundle":
+                    (root / "LogicProMCP.mcpb").unlink()
+                if case == "symlink":
+                    binary = root / "LogicProMCP"
+                    moved = binary.rename(self.temp / "other-binary")
+                    binary.symlink_to(moved)
+                result = self.invoke(*args)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+
+    def test_pre_bundle_public_downloads_do_not_weaken_current_candidate_checks(self):
+        root = self.make_package()
+        (root / "LogicProMCP.mcpb").unlink()
+        meta = root / "RELEASE-METADATA.json"
+        meta.write_text(meta.read_text().replace("adhoc", "unsigned"))
+        inner = root / "SHA256SUMS.txt"
+        inner.write_text("".join(inner.read_text().splitlines(keepends=True)[:-1]))
+        outer = root / "release-artifacts.sha256"
+        names = ["LogicProMCP", "LogicProMCP-macOS-universal.tar.gz", "LogicProMCP-macOS-arm64.tar.gz",
+                 "RELEASE-METADATA.json", "SHA256SUMS.txt"]
+        outer.write_text("".join(f"{sha256(root / name)}  {name}\n" for name in names))
+        self.assert_rejected(self.package_args(root, sha256(outer)), "inventory mismatch")
+        result = self.invoke(*self.public_args(root))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["assets"], names)
 
     def package_args(self, root, expected):
         return ["package", "--directory", root, "--version", VERSION, "--source-sha", SOURCE,

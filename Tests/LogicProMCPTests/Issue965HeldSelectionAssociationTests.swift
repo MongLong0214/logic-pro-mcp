@@ -1769,7 +1769,7 @@ struct Issue965HeldSelectionAssociationTests {
                                        ? .textEditing(role: kAXLayoutItemRole as String, byInsertionPoint: true) : .notTextEditing
                                })),
             dialogPresent: { false }, supportBundleExporter: nil, mutationGate: gate,
-            liveTrackNames: { [:] }, projectFileReader: fileReader)
+            liveTrackNames: { [:] }, projectFileReader: fileReader, verifiedGate: VerifiedOpGate())
         let handler = try #require(OperationHandlerRegistry.handler(tool: "logic_project", command: "inspect_session"))
         var arguments: [String: Value] = ["allow_ui_navigation": .bool(navigation),
                                         "scope": .string(scope)]

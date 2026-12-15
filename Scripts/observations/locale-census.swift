@@ -17,7 +17,15 @@ func attr(_ e: AXUIElement, _ a: String) -> CFTypeRef? {
     return v
 }
 func str(_ e: AXUIElement, _ a: String) -> String? { attr(e, a) as? String }
-func kids(_ e: AXUIElement) -> [AXUIElement] { (attr(e, kAXChildrenAttribute as String) as? [AXUIElement]) ?? [] }
+func kids(_ e: AXUIElement) -> [AXUIElement] {
+    guard let role = str(e, kAXRoleAttribute as String),
+          let rows = LogicProbeIdentity.children(
+              inventory: role == "AXWindow" || role == "AXMenuBar",
+              retry: { AXUIElementCopyMultipleAttributeValues(e, [kAXChildrenAttribute] as CFArray, [], &$0) },
+              read: { AXUIElementCopyAttributeValue(e, kAXChildrenAttribute as CFString, &$0) }
+          ) else { LogicProbeIdentity.refuse("Cannot read the accessibility children") }
+    return rows
+}
 
 struct Row: Encodable {
     let surface: String
@@ -59,9 +67,15 @@ func record(_ e: AXUIElement, surface: String, path: String) {
 
 func walkMenu(_ e: AXUIElement, path: String, depth: Int) {
     if depth > 6 { return }
-    for k in kids(e) {
-        let role = str(k, kAXRoleAttribute as String) ?? "?"
-        let label = str(k, kAXTitleAttribute as String).map { "[\($0)]" } ?? ""
+    guard let parent = str(e, kAXRoleAttribute as String),
+          let items = LogicProbeIdentity.menuEntries(kids(e), below: parent) else {
+        LogicProbeIdentity.refuse("Cannot establish the menu inventory")
+    }
+    for k in items {
+        guard let role = str(k, kAXRoleAttribute as String) else {
+            LogicProbeIdentity.refuse("A menu role changed during the census")
+        }
+        let label = LogicProbeIdentity.pathTitle(str(k, kAXTitleAttribute as String))
         let p = "\(path)/\(role)\(label)"
         record(k, surface: "arrange.menus", path: p)
         walkMenu(k, path: p, depth: depth + 1)
@@ -69,17 +83,16 @@ func walkMenu(_ e: AXUIElement, path: String, depth: Int) {
 }
 
 func stepLabel(_ k: AXUIElement) -> String {
-    // What this ancestor IS, for a classifier downstream: its description if it has one, else its
-    // identifier. Kept short so a depth-8 path stays readable.
-    if let d = str(k, kAXDescriptionAttribute as String), !d.isEmpty { return "[\(String(d.prefix(28)))]" }
-    if let i = str(k, kAXIdentifierAttribute as String), !i.isEmpty { return "{\(String(i.prefix(28)))}" }
-    return ""
+    LogicProbeIdentity.pathDetail(str(k, kAXDescriptionAttribute as String),
+                                  identifier: str(k, kAXIdentifierAttribute as String))
 }
 
 func walkWindow(_ e: AXUIElement, path: String, depth: Int, maxDepth: Int) {
     if depth > maxDepth { return }
     for k in kids(e) {
-        let role = str(k, kAXRoleAttribute as String) ?? "?"
+        guard let role = str(k, kAXRoleAttribute as String), !LogicProbeIdentity.isSurface(role) else {
+            LogicProbeIdentity.refuse("A new surface appeared inside the project")
+        }
         let p = "\(path)/\(role)\(stepLabel(k))"
         record(k, surface: "arrange.window", path: p)
         walkWindow(k, path: p, depth: depth + 1, maxDepth: maxDepth)
@@ -91,27 +104,45 @@ let maxDepth = args.firstIndex(of: "--depth").flatMap { Int(args[$0 + 1]) } ?? 8
 let app = LogicProbeIdentity.running()
 let identity = LogicProbeIdentity.read(app)
 let ax = AXUIElementCreateApplication(app.processIdentifier)
+let main = LogicProbeIdentity.fixtureWindow(in: ax)
+func confirmProject() {
+    guard let windows = attr(ax, kAXWindowsAttribute as String) as? [AXUIElement],
+          windows.filter({ str($0, kAXRoleAttribute as String) != "AXHelpTag" }).count == 1,
+          windows.contains(where: { CFEqual($0, main) }),
+          str(main, kAXSubroleAttribute as String) == (kAXStandardWindowSubrole as String),
+          LogicProbeIdentity.isFixture(main),
+          kids(main).allSatisfy({ child in
+              guard let kind = str(child, kAXRoleAttribute as String) else { return false }
+              return !LogicProbeIdentity.isSurface(kind)
+          }) else {
+        LogicProbeIdentity.refuse("Expected only the fixture window without a sheet")
+    }
+}
+confirmProject()
 
 // 1. menu bar and every menu — reachable in any locale without a single label
 var barTitles: [String] = []
 if let bar = attr(ax, kAXMenuBarAttribute as String) {
     let barEl = bar as! AXUIElement
-    for item in kids(barEl) {
+    guard str(barEl, kAXRoleAttribute as String) == "AXMenuBar",
+          let entries = LogicProbeIdentity.menuEntries(kids(barEl), below: "AXMenuBar") else {
+        LogicProbeIdentity.refuse("Cannot establish the menu bar inventory")
+    }
+    for item in entries {
         let title = str(item, kAXTitleAttribute as String)
         if let t = title { barTitles.append(t) }
-        let label = title.map { "[\($0)]" } ?? ""
+        let label = LogicProbeIdentity.pathTitle(title)
         let p = "AXMenuBar/AXMenuBarItem\(label)"
         record(item, surface: "arrange.menus", path: p)
         walkMenu(item, path: p, depth: 0)
     }
 }
 // 2. the main window's tree
-if let wins = attr(ax, kAXWindowsAttribute as String) as? [AXUIElement],
-   let main = wins.first(where: { str($0, kAXSubroleAttribute as String) == (kAXStandardWindowSubrole as String) }) {
-    let title = str(main, kAXTitleAttribute as String).map { "[\($0)]" } ?? ""
-    record(main, surface: "arrange.window", path: "AXWindow\(title)")
-    walkWindow(main, path: "AXWindow\(title)", depth: 0, maxDepth: maxDepth)
-}
+confirmProject()
+let title = LogicProbeIdentity.pathTitle(str(main, kAXTitleAttribute as String))
+record(main, surface: "arrange.window", path: "AXWindow\(title)")
+walkWindow(main, path: "AXWindow\(title)", depth: 0, maxDepth: maxDepth)
+confirmProject()
 
 // host block, measured — never typed
 func plist(_ path: String) -> [String: Any] {

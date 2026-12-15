@@ -1,0 +1,35 @@
+{
+  "locale": "en-US",
+  "edit_menu": "Edit",
+  "search_value": "Bounce Regions/Cells in Place",
+  "role": "AXStaticText",
+  "value": "Bounce Regions/Cells in Place…",
+  "position": {
+    "x": 389.0,
+    "y": 356.0
+  },
+  "size": {
+    "w": 509.0,
+    "h": 18.0
+  },
+  "ancestor_child_indices": [
+    [
+      "AXScrollArea",
+      0
+    ],
+    [
+      "AXOutline",
+      1
+    ],
+    [
+      "AXRow",
+      0
+    ],
+    [
+      "AXCell",
+      0
+    ]
+  ],
+  "surface": "system.preferences",
+  "path": "AXScrollArea[0]/AXOutline[1]/AXRow[0]/AXCell[0]/AXStaticText"
+}

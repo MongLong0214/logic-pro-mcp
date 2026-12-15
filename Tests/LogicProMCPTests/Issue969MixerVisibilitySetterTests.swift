@@ -462,7 +462,7 @@ struct Issue969MixerVisibilitySetterTests {
                 runtime: .init(hasVisibleWindow: { true }, projectFileReader: .unavailable, keyboardFocus: { .notTextEditing })),
             dialogPresent: { false }, supportBundleExporter: nil, mutationGate: gate,
             projectLifecycleExecute: { _ in .init(executionError: "unused", timedOut: false, terminationStatus: 1, stderrOutput: "") },
-            liveTrackNames: { [:] }, projectFileReader: .unavailable)
+            liveTrackNames: { [:] }, projectFileReader: .unavailable, verifiedGate: VerifiedOpGate())
         let handler = try #require(OperationHandlerRegistry.handler(tool: "logic_navigate", command: "toggle_view"))
         let params: [String: Value] = ["view": .string(view), "visible": rawVisible ?? .bool(visible)]
         if let invalid = LogicProServer.strictParamValidationResult(tool: "logic_navigate", command: "toggle_view", params: params) {

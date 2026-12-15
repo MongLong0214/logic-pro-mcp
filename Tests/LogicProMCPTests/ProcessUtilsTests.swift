@@ -123,7 +123,7 @@ private func makeBundleURL(version: String, build: String? = nil) throws -> URL 
       303 /Applications/WebStorm.app/Contents/MacOS/webstorm
     """
 
-    #expect(ProcessUtils.parseLogicProPID(fromProcessList: output) == 63416)
+    #expect(parseWithoutLiveProcesses(output) == 63416)
 }
 
 @Test func testProcessUtilsParsesLogicProPIDFromPgrepOutput() {
@@ -133,7 +133,7 @@ private func makeBundleURL(version: String, build: String? = nil) throws -> URL 
     50950 osascript -e tell application "System Events" to get unix id of first application process whose name is "Logic Pro"
     """
 
-    #expect(ProcessUtils.parseLogicProPID(fromProcessList: output) == 7174)
+    #expect(parseWithoutLiveProcesses(output) == 7174)
 }
 
 @Test(arguments: [
@@ -145,7 +145,7 @@ private func makeBundleURL(version: String, build: String? = nil) throws -> URL 
     "/usr/bin/env /Applications/Logic Pro.app/Contents/MacOS/Logic Pro"
 ])
 func testProcessUtilsRejectsHelpersAndCommandsThatOnlyMentionLogic(_ command: String) {
-    #expect(ProcessUtils.parseLogicProPID(fromProcessList: "2000000001 \(command)") == nil)
+    #expect(parseWithoutLiveProcesses("2000000001 \(command)") == nil)
 }
 
 @Test func testProcessUtilsDoesNotPreferAThumbnailProcessBeforeTheMainExecutable() {
@@ -153,14 +153,14 @@ func testProcessUtilsRejectsHelpersAndCommandsThatOnlyMentionLogic(_ command: St
     2000000001 /Applications/Logic Pro.app/Contents/PlugIns/LogicProThumbnailExtension.appex/Contents/MacOS/LogicProThumbnailExtension
     2000000002 /Applications/Logic Pro.app/Contents/MacOS/Logic Pro
     """
-    #expect(ProcessUtils.parseLogicProPID(fromProcessList: output) == 2000000002)
+    #expect(parseWithoutLiveProcesses(output) == 2000000002)
 }
 
 @Test(arguments: LogicProVariantPolicy.records)
 func testProcessUtilsAcceptsTheSupportedMainExecutableWithoutDependingOnItsInstallDirectory(_ variant: LogicProVariantRecord) {
     let app = URL(fileURLWithPath: variant.defaultInstallPath).lastPathComponent
     let executable = "/Volumes/Alternate Apps/\(app)/Contents/MacOS/\(variant.processName)"
-    #expect(ProcessUtils.parseLogicProPID(fromProcessList: "2000000002 \(executable)") == 2000000002)
+    #expect(parseWithoutLiveProcesses("2000000002 \(executable)") == 2000000002)
 }
 
 @Test func testProcessUtilsParsesLogicProPIDFromWindowList() {
@@ -188,14 +188,14 @@ func testProcessUtilsAcceptsTheSupportedMainExecutableWithoutDependingOnItsInsta
       303 /Applications/WebStorm.app/Contents/MacOS/webstorm
     """
 
-    #expect(ProcessUtils.parseLogicProPID(fromProcessList: output) == nil)
+    #expect(parseWithoutLiveProcesses(output) == nil)
 }
 
 @Test func testProcessUtilsParsesLogicProPIDFromCommandNameAndSuffixVariants() {
-    #expect(ProcessUtils.parseLogicProPID(fromProcessList: "7174 Logic Pro") == 7174)
-    #expect(ProcessUtils.parseLogicProPID(fromProcessList: "7175 /private/tmp/Logic Pro") == 7175)
-    #expect(ProcessUtils.parseLogicProPID(fromProcessList: "-1 /Applications/Logic Pro.app/Contents/MacOS/Logic Pro") == nil)
-    #expect(ProcessUtils.parseLogicProPID(fromProcessList: "abc /Applications/Logic Pro.app/Contents/MacOS/Logic Pro") == nil)
+    #expect(parseWithoutLiveProcesses("7174 Logic Pro") == 7174)
+    #expect(parseWithoutLiveProcesses("7175 /private/tmp/Logic Pro") == 7175)
+    #expect(parseWithoutLiveProcesses("-1 /Applications/Logic Pro.app/Contents/MacOS/Logic Pro") == nil)
+    #expect(parseWithoutLiveProcesses("abc /Applications/Logic Pro.app/Contents/MacOS/Logic Pro") == nil)
 }
 
 @Test func testProcessUtilsWindowListHandlesMissingBoundsAndRejectsZeroSizedWindows() {
@@ -362,4 +362,20 @@ func testProcessUtilsProductionActivateWrapperReturnsWithoutCrash() {
     #expect(status.summary.contains("Outcome: terminal"))
     #expect(!(status.summary.contains("Automation → allow control of Logic Pro")))
     #expect(!(status.summary.contains("System Settings")))
+}
+
+
+/// Parsing tests must not depend on which processes own these PIDs on the host:
+/// a live non-Logic process at PID 7174 used to make the parse fail.
+private func parseWithoutLiveProcesses(_ output: String) -> pid_t? {
+    ProcessUtils.parseLogicProPID(
+        fromProcessList: output,
+        identity: .init(bundleID: { _ in nil }, frontmostPID: { nil })
+    )
+}
+
+@Test func aLiveNonLogicProcessAtAParsedPIDIsNotLogic() {
+    let other = ProcessUtils.LiveIdentity(bundleID: { _ in "com.example.other" }, frontmostPID: { nil })
+    #expect(ProcessUtils.parseLogicProPID(fromProcessList: "7174 Logic Pro", identity: other) == nil)
+    #expect(parseWithoutLiveProcesses("7174 Logic Pro") == 7174)
 }

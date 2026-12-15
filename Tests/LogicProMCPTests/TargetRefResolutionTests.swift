@@ -803,7 +803,8 @@ struct TargetRefResolutionTests {
                 params: ["target_ref": .string(reference.rawValue), "value": .double(0.5)],
                 router: router,
                 cache: cache,
-                targetRegistry: registry
+                targetRegistry: registry,
+                verifiedGate: VerifiedOpGate()
             )
             let v1 = try #require(result.isError)
             #expect(!v1)
@@ -829,7 +830,8 @@ struct TargetRefResolutionTests {
                 ],
                 router: router,
                 cache: cache,
-                targetRegistry: registry
+                targetRegistry: registry,
+                verifiedGate: VerifiedOpGate()
             )
             let v1 = try #require(result.isError)
             #expect(v1)
@@ -855,7 +857,8 @@ struct TargetRefResolutionTests {
                 params: ["target_ref": .string(reference.rawValue), "value": .double(-0.25)],
                 router: router,
                 cache: cache,
-                targetRegistry: registry
+                targetRegistry: registry,
+                verifiedGate: VerifiedOpGate()
             )
             let v1 = try #require(result.isError)
             #expect(!v1)
@@ -875,7 +878,8 @@ struct TargetRefResolutionTests {
                 params: ["target_ref": .string(reference.rawValue), "value": .double(0.5)],
                 router: router,
                 cache: cache,
-                targetRegistry: registry
+                targetRegistry: registry,
+                verifiedGate: VerifiedOpGate()
             )
             let v1 = try #require(result.isError)
             #expect(v1)
@@ -1219,7 +1223,8 @@ struct TargetRefResolutionTests {
                 router: router,
                 cache: cache,
                 targetRegistry: registry,
-                liveTrackName: { _ in "Lead Synth" }
+                liveTrackName: { _ in "Lead Synth" },
+                verifiedGate: VerifiedOpGate()
             )
             #expect(errorCode(result) == "stale_target_reference")
             let v1 = try #require(body(result)["write_attempted"] as? Bool)
@@ -1288,7 +1293,8 @@ struct TargetRefResolutionTests {
                 cache: cache,
                 targetRegistry: registry,
                 liveTrackName: { _ in "Bass" },
-                liveTrackNames: { [2: "Bass"] }
+                liveTrackNames: { [2: "Bass"] },
+                verifiedGate: VerifiedOpGate()
             )
             let v1 = try #require(result.isError)
             #expect(!v1)
@@ -1333,7 +1339,8 @@ struct TargetRefResolutionTests {
                 router: router,
                 cache: cache,
                 targetRegistry: registry,
-                liveTrackName: { _ in "Mismatch" }
+                liveTrackName: { _ in "Mismatch" },
+                verifiedGate: VerifiedOpGate()
             )
             #expect(errorCode(result) == "target_ref_unavailable")
             #expect(await allOps(channels).isEmpty)

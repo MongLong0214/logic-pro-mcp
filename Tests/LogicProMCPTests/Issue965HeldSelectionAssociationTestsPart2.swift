@@ -1362,7 +1362,7 @@ extension Issue965HeldSelectionAssociationTests {
                     let dependencies = HandlerDependencies(router: ChannelRouter(), cache: cache, targetRegistry: registry,
                         poller: StatePoller(axChannel: f.channel(), cache: cache, runtime: .init(hasVisibleWindow: { false })),
                         dialogPresent: { false }, supportBundleExporter: nil, mutationGate: LogicMutationGate(),
-                        liveTrackNames: { [:] }, projectFileReader: .unavailable)
+                        liveTrackNames: { [:] }, projectFileReader: .unavailable, verifiedGate: VerifiedOpGate())
                     let handler = try #require(OperationHandlerRegistry.handler(tool: "logic_project", command: "plan_session_repair"))
                     let params: [String: Value] = ["snapshot_id": .string(id), "policy": .object(raw),
                         "names": .array(names.map { .object(["target": .string($0.target), "name": .string($0.name)]) })]
@@ -1486,7 +1486,7 @@ extension Issue965HeldSelectionAssociationTests {
                 let applyDependencies = HandlerDependencies(router: router, cache: cache, targetRegistry: registry,
                     poller: StatePoller(axChannel: f.channel(), cache: cache, runtime: .init(hasVisibleWindow: { false })),
                     dialogPresent: { false }, supportBundleExporter: nil, sagaJournal: journal,
-                    mutationGate: LogicMutationGate(), liveTrackNames: { [:] }, projectFileReader: .unavailable)
+                    mutationGate: LogicMutationGate(), liveTrackNames: { [:] }, projectFileReader: .unavailable, verifiedGate: VerifiedOpGate())
                 let applyHandler = try #require(OperationHandlerRegistry.handler(tool: "logic_project", command: "apply_session_repair"))
                 let approvedParams: [String: Value] = ["plan_id": .string(plan.id), "digest": .string(plan.digest),
                     "confirmed": .bool(true), "idempotency_key": .string(key)]
@@ -1923,7 +1923,7 @@ extension Issue965HeldSelectionAssociationTests {
                 let dependencies = HandlerDependencies(router: router, cache: cache, targetRegistry: registry,
                     poller: StatePoller(axChannel: f.channel(), cache: cache, runtime: .init(hasVisibleWindow: { false })),
                     dialogPresent: { false }, supportBundleExporter: nil, sagaJournal: journal,
-                    mutationGate: LogicMutationGate(), liveTrackNames: { [:] }, projectFileReader: .unavailable)
+                    mutationGate: LogicMutationGate(), liveTrackNames: { [:] }, projectFileReader: .unavailable, verifiedGate: VerifiedOpGate())
                 let presses = f.routingDestinationPresses
                 let replay = try #require(sharedJSONObject(sharedToolText(await ApprovedSessionRepair.apply(request: request, dependencies: dependencies))))
                 let duplicate = try #require(replay["duplicate"] as? Bool)
@@ -2051,9 +2051,9 @@ extension Issue965HeldSelectionAssociationTests {
                 guard profile.hasPrefix("later_"), f.renewedOutputCancels == 1,
                       CFEqual(element, peerInput), attribute == kAXDescriptionAttribute as String else { return }
                 f.routingClassifierHelpReads += 1
-                // Two cleanup reads and eight first-population reads precede
-                // this first deciding read of the corroborating population.
-                guard f.routingClassifierHelpReads == 11 else { return }
+                // Seven earlier owned reads precede this first deciding read of the
+                // corroborating population (#1606: Mixer discovery no longer reads strip contents).
+                guard f.routingClassifierHelpReads == 8 else { return }
                 f.routingLateScopeInjected = true
                 switch profile {
                 case "later_input":
@@ -2539,7 +2539,7 @@ extension Issue965HeldSelectionAssociationTests {
                     runtime: .init(hasVisibleWindow: { true }, projectFileReader: .unavailable,
                         keyboardFocus: { .notTextEditing })),
                 dialogPresent: { false }, supportBundleExporter: nil, mutationGate: gate,
-                liveTrackNames: { condition.hasPrefix("track_ref") ? [0: "Original", 1: "Other"] : [0: "Duplicate", 1: "Duplicate"] })
+                liveTrackNames: { condition.hasPrefix("track_ref") ? [0: "Original", 1: "Other"] : [0: "Duplicate", 1: "Duplicate"] }, verifiedGate: VerifiedOpGate())
             let handler = try #require(OperationHandlerRegistry.handler(tool: "logic_mixer", command: "set_output_verified"))
             let params: [String: Value] = ["project_ref": .string(project), "target_ref": .string(target.rawValue),
                 "destination": .object(["kind": .string("physical"), "ports": .array([.int(3), .int(4)])]),

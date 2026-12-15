@@ -43,7 +43,8 @@ struct OperationHandlerBindingTests {
                 runtime: .fastTest
             ),
             dialogPresent: { false },
-            supportBundleExporter: nil
+            supportBundleExporter: nil,
+            verifiedGate: VerifiedOpGate()
         )
     }
 

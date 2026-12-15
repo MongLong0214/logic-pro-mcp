@@ -391,7 +391,7 @@ struct Issue291OwnedCurrentOutputTests {
         #expect(spec.allowedParams == Set(["target_ref", "project_ref"]))
         #expect(ChannelRouter.v2RoutingTable["mixer.get_output_verified"] == [.accessibility])
         let router = ChannelRouter()
-        let result = await MixerDispatcher.handle(command: "get_output_verified", params: ["track": .int(0)], router: router, cache: StateCache())
+        let result = await MixerDispatcher.handle(command: "get_output_verified", params: ["track": .int(0)], router: router, cache: StateCache(), verifiedGate: VerifiedOpGate())
         let body = try #require(sharedJSONObject(sharedToolText(result)))
         #expect(body["error"] as? String == "invalid_params")
     }

@@ -12,18 +12,18 @@ enum MIDIKeyCommandSetup {
         case apply
     }
 
-    enum Inspection: Equatable, Sendable {
+    enum Inspection: String, Equatable, Sendable {
         case missing
-        case matchingLabelUnverifiedSource
+        case matchingLabelUnverifiedSource = "matching_label_unverified_source"
         case conflicting
         case provisional
-        case unknownCommand
+        case unknownCommand = "unknown_command"
         case unreadable
         case ambiguous
     }
 
     enum CheckResult: Equatable, Sendable {
-        case inspected(Inspection)
+        case inspected([Inspection])
         case failed(stage: String, cleanupConfirmed: Bool)
     }
 
@@ -41,15 +41,20 @@ enum MIDIKeyCommandSetup {
         case transportFailure(writeAttempted: Bool, cleanupConfirmed: Bool)
     }
 
+    struct Reading: Equatable, Sendable {
+        let operation: String
+        let inspection: Inspection
+    }
+
     enum Outcome: Equatable, Sendable {
         case consentRequired
-        case checked(Inspection)
+        case checked([Reading])
         case verified
         case failed(stage: String, cleanupConfirmed: Bool, writeAttempted: Bool)
     }
 
     struct Runtime: Sendable {
-        let inspect: @Sendable (MIDIKeyCommandBindingCatalog.Entry) async -> CheckResult
+        let inspect: @Sendable ([MIDIKeyCommandBindingCatalog.Entry]) async -> CheckResult
         let learn: @Sendable (MIDIKeyCommandBindingCatalog.Entry) async -> LearnResult
         let verifyBackgroundExecution: @Sendable (
             MIDIKeyCommandBindingCatalog.Entry
@@ -60,7 +65,7 @@ enum MIDIKeyCommandSetup {
         let permitsMutation: @Sendable () -> Bool
 
         init(
-            inspect: @escaping @Sendable (MIDIKeyCommandBindingCatalog.Entry) async -> CheckResult,
+            inspect: @escaping @Sendable ([MIDIKeyCommandBindingCatalog.Entry]) async -> CheckResult,
             learn: @escaping @Sendable (MIDIKeyCommandBindingCatalog.Entry) async -> LearnResult,
             verifyBackgroundExecution: @escaping @Sendable (
                 MIDIKeyCommandBindingCatalog.Entry
@@ -91,20 +96,27 @@ enum MIDIKeyCommandSetup {
 
         var writeAttempted = false
         var learnedBindingPersisted = false
-        let checkResult = await runtime.inspect(entry)
+        let targets = mode == .check ? MIDIKeyCommandBindingCatalog.checkEntries : [entry]
+        guard MIDIKeyCommandBindingCatalog.disagreements(with: MIDIKeyCommandsChannel.mappingTable).isEmpty else {
+            return .failed(stage: "catalog_mapping", cleanupConfirmed: true, writeAttempted: false)
+        }
+        let checkResult = await runtime.inspect(targets)
         let inspection: Inspection
         switch checkResult {
-        case .inspected(let value):
-            inspection = value
+        case .inspected(let values):
+            guard values.count == targets.count, let first = values.first else {
+                return .failed(stage: "incomplete_catalog", cleanupConfirmed: true, writeAttempted: false)
+            }
+            if mode == .check {
+                return .checked(zip(targets, values).map { Reading(operation: $0.operation, inspection: $1) })
+            }
+            inspection = first
         case .failed(let stage, let cleanupConfirmed):
             return .failed(
                 stage: stage,
                 cleanupConfirmed: cleanupConfirmed,
                 writeAttempted: false
             )
-        }
-        if mode == .check {
-            return .checked(inspection)
         }
 
         switch inspection {

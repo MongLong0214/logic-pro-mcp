@@ -161,7 +161,7 @@ struct Issue965OwnedMixerNavigationTests {
                 runtime: .init(hasVisibleWindow: { true }, projectFileReader: .unavailable,
                                keyboardFocus: { .notTextEditing })),
             dialogPresent: { false }, supportBundleExporter: nil, mutationGate: gate,
-            liveTrackNames: { [:] }, projectFileReader: .unavailable)
+            liveTrackNames: { [:] }, projectFileReader: .unavailable, verifiedGate: VerifiedOpGate())
         let handler = try #require(OperationHandlerRegistry.handler(tool: "logic_project", command: "inspect_session"))
         var params: [String: Value] = ["domains": .array([.string("strips")]), "allow_ui_navigation": .bool(navigation)]
         if let projectRef { params["project_ref"] = .string(projectRef) }
@@ -210,7 +210,7 @@ struct Issue965OwnedMixerNavigationTests {
                 runtime: .init(hasVisibleWindow: { true }, projectFileReader: .unavailable,
                                keyboardFocus: { .notTextEditing })),
             dialogPresent: { false }, supportBundleExporter: nil, mutationGate: gate,
-            liveTrackNames: { [:] }, projectFileReader: .unavailable)
+            liveTrackNames: { [:] }, projectFileReader: .unavailable, verifiedGate: VerifiedOpGate())
         let handler = try #require(OperationHandlerRegistry.handler(tool: "logic_project", command: "inspect_session"))
         let params: [String: Value] = ["domains": .array([.string("strips")]), "allow_ui_navigation": .bool(true)]
         let result = await LogicProServer.runWithDeadline(tool: "logic_project", command: "inspect_session",
@@ -464,7 +464,7 @@ struct Issue965OwnedMixerNavigationTests {
             poller: StatePoller(axChannel: fixture.channel(observationMouse: mouse, observationHit: triangle), cache: cache,
                 runtime: .init(hasVisibleWindow: { true }, projectFileReader: .unavailable, keyboardFocus: { .notTextEditing })),
             dialogPresent: { false }, supportBundleExporter: nil, mutationGate: gate,
-            liveTrackNames: { [:] }, projectFileReader: .unavailable)
+            liveTrackNames: { [:] }, projectFileReader: .unavailable, verifiedGate: VerifiedOpGate())
         let handler = try #require(OperationHandlerRegistry.handler(tool: "logic_project", command: "inspect_session"))
         let params: [String: Value] = ["domains": .array([.string("tracks"), .string("strips")]), "allow_ui_navigation": .bool(true)]
         let result = await LogicProServer.runWithDeadline(tool: "logic_project", command: "inspect_session",
@@ -542,7 +542,7 @@ struct Issue965OwnedMixerNavigationTests {
             poller: StatePoller(axChannel: fixture.channel(observationMouse: mouse, observationHit: triangle), cache: cache,
                 runtime: .init(hasVisibleWindow: { true }, projectFileReader: .unavailable, keyboardFocus: { .notTextEditing })),
             dialogPresent: { false }, supportBundleExporter: nil, mutationGate: gate,
-            liveTrackNames: { [:] }, projectFileReader: .unavailable)
+            liveTrackNames: { [:] }, projectFileReader: .unavailable, verifiedGate: VerifiedOpGate())
         let handler = try #require(OperationHandlerRegistry.handler(tool: "logic_project", command: "inspect_session"))
         let params: [String: Value] = ["domains": .array([.string("tracks"), .string("strips")]), "allow_ui_navigation": .bool(navigation)]
         let result = await LogicProServer.runWithDeadline(tool: "logic_project", command: "inspect_session",

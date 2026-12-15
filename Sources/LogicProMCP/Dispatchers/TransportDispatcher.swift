@@ -37,7 +37,10 @@ struct TransportDispatcher: OperationTraceDispatching {
         cache: StateCache,
         sleep: @escaping (UInt64) async -> Void = { try? await Task.sleep(nanoseconds: $0) },
         dialogPresent: @escaping @Sendable () -> Bool = { false },
-        windState: TransportWindState? = nil
+        windState: TransportWindState? = nil,
+        // The clock the wind-stillness check measures its gap on. Production keeps the real
+        // clock; tests that inject `sleep` pass the matching clock so the gap is the one slept.
+        now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
     ) async -> CallTool.Result {
         let windState = windState ?? router.windState
         let gate = DialogGate(dialogPresent)
@@ -66,7 +69,8 @@ struct TransportDispatcher: OperationTraceDispatching {
                 cache: cache,
                 sleep: sleep,
                 traceID: traceID,
-                windState: windState
+                windState: windState,
+                now: now
             )
             return await finalizeTrace(result, traceID: traceID)
 
@@ -115,22 +119,21 @@ struct TransportDispatcher: OperationTraceDispatching {
             if mcuPressSent(result) { await windState.started() }
             return await finalizeTrace(toolTextResult(result), traceID: traceID)
 
-        case "toggle_cycle":
-            let traceID = await startTraceIfEnabled(command: command)
-            let result = await withWriteBoundaryArmed(traceID) {
-                await router.route(operation: "transport.toggle_cycle")
-            }
-            return await finalizeTrace(toolTextResult(result), traceID: traceID)
-
-        case "toggle_metronome":
+        case "toggle_cycle", "toggle_metronome":
             let traceID = await startTraceIfEnabled(command: command)
             let beforeTransport = await liveTransportState(router: router, cache: cache)
             let result = await withWriteBoundaryArmed(traceID) {
-                await router.route(operation: "transport.toggle_metronome")
+                await router.route(operation: "transport.\(command)")
             }
-            let finalized = await finalizeToggleMetronomeResult(
+            // Only the MCU fallback needs new Cycle verification. Preserve the
+            // other channels' receipts, including any refused or partial write.
+            if command == "toggle_cycle", !mcuPressSent(result) {
+                return await finalizeTrace(toolTextResult(result), traceID: traceID)
+            }
+            let finalized = await finalizeToggleResult(
                 result,
                 beforeTransport: beforeTransport,
+                observed: { command == "toggle_cycle" ? $0.observedCycleEnabled : $0.isMetronomeEnabled },
                 router: router,
                 cache: cache
             )
@@ -300,7 +303,8 @@ struct TransportDispatcher: OperationTraceDispatching {
         cache: StateCache,
         sleep: @escaping (UInt64) async -> Void,
         traceID: TraceID?,
-        windState: TransportWindState
+        windState: TransportWindState,
+        now: @escaping @Sendable () -> ContinuousClock.Instant
     ) async -> CallTool.Result {
         // #1692: a wind this server started reads as stopped (Play off) while the playhead moves,
         // so a pending wind stops through the MCU Stop alone instead of answering "already
@@ -311,7 +315,7 @@ struct TransportDispatcher: OperationTraceDispatching {
         let playbackObserved = beforeState.map { $0.isPlaying || $0.isRecording } ?? false
         if winding && !playbackObserved {
             return await verifiedWindStopResult(router: router, cache: cache, sleep: sleep,
-                                                traceID: traceID, windState: windState)
+                                                traceID: traceID, windState: windState, now: now)
         }
         if !winding, let beforeState, !playbackObserved {
             // verify_source distinguishes the two verified-stop paths for
@@ -419,7 +423,8 @@ struct TransportDispatcher: OperationTraceDispatching {
         cache: StateCache,
         sleep: @escaping (UInt64) async -> Void,
         traceID: TraceID?,
-        windState: TransportWindState
+        windState: TransportWindState,
+        now: @escaping @Sendable () -> ContinuousClock.Instant
     ) async -> CallTool.Result {
         let mcuStopResult = await withWriteBoundaryArmed(traceID) {
             await router.route(operation: "transport.stop_wind")
@@ -448,7 +453,7 @@ struct TransportDispatcher: OperationTraceDispatching {
             ), isError: true)
         }
         await sleep(windStopSettleNanoseconds)
-        let motion = await sampleWindMotion(router: router, cache: cache, sleep: sleep, extras: &extras)
+        let motion = await sampleWindMotion(router: router, cache: cache, sleep: sleep, now: now, extras: &extras)
         guard motion == .still else {
             extras["stillness"] = motion == .moving ? "moving" : "unproven"
             return toolTextResult(HonestContract.encodeStateB(
@@ -486,6 +491,7 @@ struct TransportDispatcher: OperationTraceDispatching {
         router: ChannelRouter,
         cache: StateCache,
         sleep: @escaping (UInt64) async -> Void,
+        now: () -> ContinuousClock.Instant,
         extras: inout [String: Any]
     ) async -> WindMotion {
         let first = await ResourceHandlers.readLiveTransportState(router: router).state
@@ -496,11 +502,10 @@ struct TransportDispatcher: OperationTraceDispatching {
         if let tempo { extras["observed_tempo"] = tempo }
         let beatNanoseconds = tempo.map { UInt64(60_000_000_000 / $0) }
         let gap = max(400_000_000, beatNanoseconds.map { $0 + $0 / 4 } ?? 0)
-        let clock = ContinuousClock()
-        let slept = clock.now
+        let slept = now()
         await sleep(min(gap, windStillnessMaxGapNanoseconds))
         // What counts is the time that actually passed: a cancelled sleep returns at once.
-        let elapsed = clock.now - slept
+        let elapsed = now() - slept
         let beatResolves = beatNanoseconds.map { elapsed > .nanoseconds(Int64($0)) } ?? false
         let second = await ResourceHandlers.readLiveTransportState(router: router).state
         if let second { await cache.updateTransport(second) }
@@ -1158,9 +1163,10 @@ struct TransportDispatcher: OperationTraceDispatching {
         return Int(parts[index])
     }
 
-    private static func finalizeToggleMetronomeResult(
+    private static func finalizeToggleResult(
         _ result: ChannelResult,
         beforeTransport: TransportState?,
+        observed: (TransportState) -> Bool?,
         router: ChannelRouter,
         cache: StateCache
     ) async -> CallTool.Result {
@@ -1171,9 +1177,9 @@ struct TransportDispatcher: OperationTraceDispatching {
             return toolTextResult(result)
         }
         guard let beforeTransport,
-              let previousEnabled = beforeTransport.isMetronomeEnabled,
+              let previousEnabled = observed(beforeTransport),
               let afterTransport = await liveTransportState(router: router, cache: cache),
-              let observedEnabled = afterTransport.isMetronomeEnabled else {
+              let observedEnabled = observed(afterTransport) else {
             return toolTextResult(
                 HonestContract.addExtras(
                     ["verification_source": "transport_state"],

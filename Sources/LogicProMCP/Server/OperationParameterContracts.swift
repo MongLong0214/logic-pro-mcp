@@ -225,6 +225,7 @@ extension OperationRegistry {
                 "confirmed": .enforced(.boolean, .bool(false)),
             ], required: [["track"], ["slot"], ["plugin_name"]]),
             "mixer.insert_plugin": .init(params: [
+                "expected_input_bus": index(1),
                 "track": index(), "track_index": index(), "index": index(),
                 "slot": index(), "insert": index(),
                 "plugin_name": .unconstrained("read as text; one alias that does not read as text is skipped for the next",

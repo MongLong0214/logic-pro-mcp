@@ -143,7 +143,7 @@ struct Issue971ApprovedMixerSagaTests {
                 mutationGate: gate,
                 projectLifecycleExecute: { _ in .init(executionError: "forbidden", timedOut: false,
                                                      terminationStatus: 1, stderrOutput: "") },
-                liveTrackNames: { [:] }, projectFileReader: projectFileReader)
+                liveTrackNames: { [:] }, projectFileReader: projectFileReader, verifiedGate: VerifiedOpGate())
         }
 
         deinit { try? FileManager.default.removeItem(at: bundle) }

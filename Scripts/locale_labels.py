@@ -112,6 +112,17 @@ SWIFT_PATH = os.path.join(REPO, "Sources", "LogicProMCP", "Accessibility", "AXLo
 #: same reason `SHIPPED_LABELS` is: a label appears here only because some call site must PICK a
 #: single spelling, and every entry is a call site somebody has to point at.
 LOCALE_KEYED = {
+    "midiCommandUndo": "MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.",
+    "midiCommandRedo": "MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.",
+    "midiCommandCut": "MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.",
+    "midiCommandCopy": "MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.",
+    "midiCommandPaste": "MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.",
+    "midiCommandSelectAll": "MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.",
+    "midiCommandSplit": "MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.",
+    "midiCommandJoin": "MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.",
+    "midiCommandBounceInPlace": "MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.",
+    "midiCommandCycleMode": "MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.",
+    "midiCommandToggleFormat": "MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.",
     "recordArmKeyCommandName":
         "ArmKeyCommandSetup.searchQuery types this into the Key Commands filter, and the filter is "
         "a live search -- the wrong language collapses the list to nothing and the setup then "
@@ -207,8 +218,28 @@ def _locale_values(members, ref_text: str, *, strict: bool = False, not_localize
     return out
 
 
+def measured_command_rows(entry, current):
+    # The resource supplies the filter text. Only a current, exact row reading
+    # can supply the dialog variant. Never infer punctuation or a language alias.
+    rows = {}
+    for variant, block in entry.get("provenance", {}).items():
+        locale = block.get("locale")
+        if (locale not in SUPPORTED_LOCALES or block.get("observed") != variant
+                or (block.get("role"), block.get("attribute")) != ("AXStaticText", "value")):
+            continue
+        # Verify this specific reading, not another citation for the same locale.
+        cell = {"variants": entry["variants"], "coverage": entry["coverage"],
+                "provenance": {variant: block}}
+        if classify_cell(cell, locale, current) != "current":
+            continue
+        if locale in rows:
+            raise ValueError(f"Ambiguous measured Bounce command row for {locale}")
+        rows[locale] = variant
+    return rows
+
+
 def render_swift(doc: dict) -> str:
-    """One `[String: String]` per name in `LOCALE_KEYED`, keyed by the identifier Logic reports."""
+    """Resource queries and measured dialog rows keyed by the identifier Logic reports."""
     with open(SWIFT, encoding="utf-8") as handle:
         source = handle.read()
     derived = {name: ref for name, _members, ref in _derived_declarations(source)}
@@ -252,6 +283,19 @@ def render_swift(doc: dict) -> str:
         for locale in [locale for locale in SUPPORTED_LOCALES if locale in not_localized]:
             lines.append(f'        // "{locale}": not localized -- Apple ships the English file')
         lines.append("    ]")
+    entry = doc.get("labels", {}).get("midiCommandBounceInPlace", {})
+    rows = measured_command_rows(entry, doc.get("logic"))
+    lines += ["", "    /// Exact dialog rows measured in the Key Commands outline.",
+              "    static let midiCommandBounceInPlaceRow: [String: String] = ["]
+    for locale in SUPPORTED_LOCALES:
+        if locale in rows:
+            value = rows[locale].replace("\\", "\\\\").replace('"', '\\"')
+            lines.append(f'        "{locale}": "{value}",')
+    if rows:
+        lines.append("    ]")
+    else:
+        lines[-1] += ":]"
+
     lines += ["}", ""]
     if missing:
         raise SystemExit(f"LOCALE_KEYED names {missing}, which AXLocalePolicy does not declare. "
@@ -828,7 +872,7 @@ def record_facts(record_id, obs_dir=None):
         except OSError:
             return {"status": "unreadable"}
         paths.append((rel, full))
-        signature.append((rel, stat.st_mtime_ns, stat.st_size))
+        signature.append((rel, stat.st_dev, stat.st_ino, stat.st_ctime_ns, stat.st_mtime_ns, stat.st_size))
     key = (path, tuple(map(str, signature)))
     digest = _DIGEST_CACHE.get(key)
     if digest is None:
@@ -866,6 +910,18 @@ def _census_evidence():
     return _CANON_CACHE["census_evidence"]
 
 
+def _campaign_records():
+    """Use the same surface routing and record summaries as the census writer."""
+    if "campaign_records" not in _CANON_CACHE:
+        import importlib.util
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "observations", "locale_campaign_records.py")
+        spec = importlib.util.spec_from_file_location("records_for_labels", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _CANON_CACHE["campaign_records"] = module
+    return _CANON_CACHE["campaign_records"]
+
+
 def _walk_strings(node, into):
     if isinstance(node, str):
         into.add(node)
@@ -880,7 +936,7 @@ def _walk_strings(node, into):
 
 
 def record_strings(record_id, obs_dir=None):
-    """Every string value in a record and in the evidence files it cites, or None if unreadable.
+    """String values in a record and its cited readings, or None if unreadable.
 
     This is what lets a cell's `observed` be held to "the exact string": it has to be one of the values
     the record or its evidence actually carries, character for character.
@@ -895,9 +951,16 @@ def record_strings(record_id, obs_dir=None):
         try:
             with open(key[0], encoding="utf-8") as handle:
                 doc = json.load(handle)
-            _walk_strings(doc, found)
-            for rel in doc.get("evidence") or []:
-                _walk_strings(_census_evidence().load(os.path.join(obs_dir, rel)), found)
+            if doc.get("id") != record_id:
+                return None
+            rows = _campaign_records().generated_rows(doc, obs_dir)
+            if rows is None:
+                _walk_strings(doc, found)
+                for rel in doc.get("evidence") or []:
+                    _walk_strings(_census_evidence().readings(os.path.join(obs_dir, rel)), found)
+            else:
+                found.update(value for row in rows for field in ("title", "description", "help", "value", "identifier")
+                             if isinstance(value := row.get(field), str))
         except (OSError, ValueError):
             return None
         _STRINGS_CACHE[key] = frozenset(found)
@@ -1528,7 +1591,7 @@ def main():
             fh.write(render_swift(doc))
         print(f"wrote {len(doc['labels'])} labels to docs/locale/ui-labels.json, "
               f"{len(SHIPPED_LABELS)} shipped table(s) to Scripts/logic_ui_labels.py and "
-              f"{len(LOCALE_KEYED)} locale-keyed table(s) to "
+              f"{len(LOCALE_KEYED)} resource tables and one measured row table to "
               f"Sources/LogicProMCP/Accessibility/AXLocaleValues.swift")
         return 0
     if "--check" in args:
@@ -1542,7 +1605,7 @@ def main():
             print(line)
         if stale or problems:
             return 1
-        print(f"{len(doc['labels'])} labels agree, and {len(SHIPPED_LABELS) + len(LOCALE_KEYED)} "
+        print(f"{len(doc['labels'])} labels agree, and {len(SHIPPED_LABELS) + len(LOCALE_KEYED) + 1} "
               f"generated table(s) match what this run would write; every measured cell is bound "
               f"to its record, and the current Logic is declared once")
         return 0
