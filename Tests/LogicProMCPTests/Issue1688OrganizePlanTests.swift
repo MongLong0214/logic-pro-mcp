@@ -562,6 +562,62 @@ struct Issue1688OrganizePlanTests {
         #expect(generic["rename_progress"] == nil)
     }
 
+    @Test func previewSwitchesAreIndependentAndNeverDropOverrides() async throws {
+        let s = try await Self.labelledInspection()
+        let ref = try #require(s.refs.first)
+        func request(_ options: [String: Value], _ fields: [String: Value]) async throws -> [String: Any] {
+            var params = options
+            params["snapshot_id"] = .string(s.snapshot)
+            let entry = fields.merging(["target_ref": .string(ref)]) { _, new in new }
+            params["overrides"] = .array([.object(entry)])
+            let arguments = params
+            let response = await FeatureFlags.withAdr002TargetRefForTests(true) {
+                await ProjectDispatcher.handle(command: "organize_plan", params: arguments,
+                    router: ChannelRouter(), cache: s.cache, targetRegistry: s.registry)
+            }
+            return try #require(sharedJSONObject(sharedToolText(response)))
+        }
+        let admitted = await FeatureFlags.withAdr003StrictParamsForTests(true) {
+            LogicProServer.strictParamValidationResult(tool: "logic_project", command: "organize_plan",
+                params: ["snapshot_id": .string(s.snapshot), "include_renames": .bool(true),
+                         "include_colors": .bool(false)]) == nil
+        }
+        #expect(admitted)
+        for names in [false, true] {
+            for colors in [false, true] {
+                var fields: [String: Value] = ["group": .string("bass")]
+                if names { fields["name"] = .string("New Name") }
+                let plan = try await request(["include_renames": .bool(names), "include_colors": .bool(colors)], fields)
+                let steps = try #require(plan["steps"] as? [[String: Any]])
+                let kinds = steps.compactMap { $0["kind"] as? String }
+                #expect(kinds.filter { $0 == "rename" }.count == (names ? 1 : 0))
+                if colors { #expect(kinds.contains("color")) } else { #expect(!kinds.contains("color")) }
+                #expect(plan["executable_step_count"] as? Int == (names ? 1 : 0))
+                let attempted = try #require(plan["write_attempted"] as? Bool)
+                #expect(!attempted)
+            }
+        }
+        for options: [String: Value] in [
+            ["rename_only": .bool(true), "include_renames": .bool(false)],
+            ["rename_only": .bool(true), "include_colors": .bool(true)]
+        ] {
+            let refusal = try await request(options, ["name": .string("New Name")])
+            #expect(refusal["plan_id"] == nil)
+            let attempted = try #require(refusal["write_attempted"] as? Bool)
+            #expect(!attempted)
+        }
+        let changes: [String: Value] = ["name": .string("New Name"), "color": .string("green")]
+        for options: [String: Value] in [
+            ["include_renames": .bool(false)], ["include_colors": .bool(false)],
+            ["include_renames": .int(1)], ["include_colors": .string("true")]
+        ] {
+            let refusal = try await request(options, changes)
+            #expect(refusal["steps"] == nil)
+            let attempted = try #require(refusal["write_attempted"] as? Bool)
+            #expect(!attempted)
+        }
+    }
+
     @Test func colorOverridesAreBoundToThePreviewOnly() async throws {
         let s = try await Self.labelledInspection()
         let ref = try #require(s.refs.first)

@@ -172,6 +172,7 @@ enum SessionOrganizePlanner {
 
     static func plan(
         snapshotID: String, projectRef: String?, inputs: [Input], overrides: [Override],
+        includeRenames: Bool = true, includeColors: Bool = true,
         coverage: SessionPopulationObservation.Coverage = .complete, coverageReasons: [String] = []
     ) -> [String: Any] {
         let overrideByRef = Dictionary(overrides.map { ($0.targetRef, $0) }, uniquingKeysWith: { first, _ in first })
@@ -199,7 +200,7 @@ enum SessionOrganizePlanner {
                 "signal": classification.signal.rawValue,
             ])
             let newName = override?.name ?? cleanName(input.name)
-            if !newName.isEmpty, !newName.utf8.elementsEqual(input.name.utf8) {
+            if includeRenames, !newName.isEmpty, !newName.utf8.elementsEqual(input.name.utf8) {
                 var step: [String: Any] = [
                     "kind": "rename", "target_ref": ref, "from": input.name, "to": newName,
                     "via": "logic_tracks rename {target_ref, name}",
@@ -214,7 +215,7 @@ enum SessionOrganizePlanner {
                 }
                 steps.append(step)
             }
-            if let color = override?.color ?? groupColor[classification.group] {
+            if includeColors, let color = override?.color ?? groupColor[classification.group] {
                 steps.append([
                     "kind": "color", "target_ref": ref, "group": classification.group.rawValue,
                     "color": color, "executable": false,

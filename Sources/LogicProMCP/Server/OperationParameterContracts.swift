@@ -603,6 +603,8 @@ extension OperationRegistry {
                 "snapshot_id": .enforced(.string, .string("snap_probe")),
                 "overrides": .unconstrained("checked by SessionOrganizePlanner.parseOverrides"),
                 "rename_only": .enforced(.boolean, .bool(false)),
+                "include_renames": .enforced(.boolean, .bool(true)),
+                "include_colors": .enforced(.boolean, .bool(true)),
             ], required: [["snapshot_id"]]),
             "project.inspect_session": .init(params: [
                 "snapshot_id": .unconstrained("a value that is not a string is read as no snapshot"),
