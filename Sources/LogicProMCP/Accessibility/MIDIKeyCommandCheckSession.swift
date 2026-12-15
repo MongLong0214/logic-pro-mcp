@@ -16,7 +16,7 @@ enum MIDIKeyCommandCheckSession {
         var activateLogic: @Sendable () -> Void
         var logicIsFrontmost: @Sendable () -> Bool
         var postOptionK: @Sendable () -> Bool
-        var typeText: @Sendable (String) -> Bool
+        var typeText: @Sendable (String, () -> Bool) -> Bool
         var sleep: @Sendable (Double) -> Void
         var isCancelled: @Sendable () -> Bool
         var ownsGate: @Sendable () -> Bool
@@ -31,8 +31,8 @@ enum MIDIKeyCommandCheckSession {
                 postOptionK: {
                     AXMouseHelper.Runtime.production.postFlaggedKeyEvent(40, .maskAlternate)
                 },
-                typeText: {
-                    AXMouseHelper.typeText($0, isCancelled: { Task.isCancelled || !ownsGate() })
+                typeText: { text, permitsKey in
+                    AXMouseHelper.typeText(text, isCancelled: { !permitsKey() || Task.isCancelled || !ownsGate() })
                 },
                 sleep: { Thread.sleep(forTimeInterval: $0) },
                 isCancelled: { Task.isCancelled },
@@ -147,7 +147,8 @@ enum MIDIKeyCommandCheckSession {
         guard baseline.candidates.isEmpty else {
             return .failed(stage: "key_commands_in_use", cleanupConfirmed: true)
         }
-        guard runtime.postOptionK() else {
+        guard runtime.logicIsFrontmost(), runtime.ownsGate(), !runtime.isCancelled(),
+              runtime.postOptionK() else {
             return .failed(stage: "open_key_commands", cleanupConfirmed: true)
         }
         let window: AXUIElement
@@ -180,6 +181,7 @@ enum MIDIKeyCommandCheckSession {
             guard runtime.logicIsFrontmost(), runtime.uiLocale() == locale,
                   case .observed(let census) = keyCommandsWindowCensus(runtime: runtime),
                   census.candidates.count == 1, CFEqual(census.candidates[0], window),
+                  let front = census.allWindows.first, CFEqual(front, window),
                   let live = searchField(in: window, runtime: runtime), CFEqual(live, search)
             else { return false }
             return runtime.ownsGate() && !runtime.isCancelled()
@@ -193,7 +195,10 @@ enum MIDIKeyCommandCheckSession {
               let cleared: String = AXHelpers.getAttribute(search, kAXValueAttribute, runtime: runtime.ax),
               cleared.isEmpty else { return fail("search_focus") }
         guard runtime.ownsGate(), !runtime.isCancelled() else { return fail("ownership_lost") }
-        guard runtime.typeText(query) else { return fail("search_type") }
+        guard runtime.typeText(query, {
+            held() && focused(search, runtime: runtime) == true && runtime.logicIsFrontmost()
+                && runtime.ownsGate() && !runtime.isCancelled()
+        }) else { return fail("search_type") }
         runtime.sleep(0.4)
         guard runtime.ownsGate(), !runtime.isCancelled() else { return fail("ownership_lost") }
         guard held(), let typed: String = AXHelpers.getAttribute(search, kAXValueAttribute, runtime: runtime.ax),
@@ -248,13 +253,17 @@ enum MIDIKeyCommandCheckSession {
                 settle: { try? await Task.sleep(for: .milliseconds(100)) }
             ))
             // A dialog, changed target or lost gate forbids even a cleanup click.
-            guard ownedWindow() != nil, close(window: window, runtime: runtime) else {
-                let attempted: Bool
-                switch outcome {
-                case .learnedAndObserved: attempted = true
-                case .failed(_, _, let wrote), .conflict(_, let wrote): attempted = wrote
+            // Only a final observation of the retained, selected target
+            // with Learn disarmed authorizes closing the window.
+            switch outcome {
+            case .failed(let stage, _, let attempted):
+                return .failed(stage: stage, cleanupConfirmed: false, writeAttempted: attempted)
+            case .conflict(_, let attempted):
+                return .conflict(cleanupConfirmed: false, writeAttempted: attempted)
+            case .learnedAndObserved:
+                guard ownedWindow() != nil, close(window: window, runtime: runtime) else {
+                    return .failed(stage: "close_key_commands", cleanupConfirmed: false, writeAttempted: true)
                 }
-                return .failed(stage: "close_key_commands", cleanupConfirmed: false, writeAttempted: attempted)
             }
             return outcome
         }

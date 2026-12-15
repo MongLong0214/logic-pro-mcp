@@ -546,6 +546,7 @@ struct SystemDispatcher: OperationTraceDispatching {
                 )
             )
         },
+        midiCommandMapping: [String: UInt8] = MIDIKeyCommandsChannel.mappingTable,
         midiKeyCommandApply: @Sendable (ChannelRouter, MIDIKeyCommandBindingCatalog.Entry) async
             -> MIDIKeyCommandSetup.LearnResult = { router, entry in
             let context = OperationTraceContext.current
@@ -885,6 +886,12 @@ struct SystemDispatcher: OperationTraceDispatching {
                     $0.operation == "transport.toggle_metronome"
                 }) else {
                     return await finalizeTrace(toolInvalidParamsResult("Missing metronome catalog entry"), traceID: traceID)
+                }
+                guard MIDIKeyCommandSetup.catalogMatches(midiCommandMapping) else {
+                    let refusal = Self.learnResult(
+                        .failed(stage: "catalog_mapping", cleanupConfirmed: true, writeAttempted: false), entry: entry
+                    )
+                    return await finalizeTrace(refusal, traceID: traceID)
                 }
                 let result = await midiKeyCommandApply(router, entry)
                 return await finalizeTrace(Self.learnResult(result, entry: entry), traceID: traceID)

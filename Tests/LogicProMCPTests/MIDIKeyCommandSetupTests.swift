@@ -588,6 +588,25 @@ private func midiSetupRuntime(
     #expect(!labels.matches("키 레이블로 학습", mode: .exact))
 }
 
+@Test func midiSetupApplyRefusesConflictingInspectionMappingBeforeChannel() async throws {
+    let probe = MIDISetupProbe()
+    var mapping = MIDIKeyCommandsChannel.mappingTable
+    mapping["edit.split"] = 98
+    let result = await SystemDispatcher.handle(
+        command: "setup_midi_key_commands",
+        params: ["consent": .string("true"), "mode": .string("apply")],
+        router: ChannelRouter(), cache: StateCache(), midiCommandMapping: mapping,
+        midiKeyCommandApply: { _, _ in
+            await probe.learned()
+            return .conflict(cleanupConfirmed: true, writeAttempted: false)
+        }
+    )
+    let body = try #require(sharedJSONObject(sharedToolText(result)))
+    #expect(body["stage"] as? String == "catalog_mapping")
+    #expect(!(try #require(body["write_attempted"] as? Bool)))
+    #expect(await probe.learns == 0)
+}
+
 @Test func midiSetupApplyRequiresConsentBeforeDriver() async throws {
     let probe = MIDISetupProbe()
     let result = await SystemDispatcher.handle(

@@ -6,7 +6,7 @@ import Testing
 // Each fixture belongs to one task. The injected AX callbacks are synchronous.
 final class MIDILearnFixture: @unchecked Sendable {
     enum Fault: CaseIterable {
-        case none, occupied, provisional, alreadyArmed, disabled, wrongButton, duplicateLearn
+        case none, clearedOnDisarm, occupied, provisional, alreadyArmed, disabled, wrongButton, duplicateLearn
         case foreignRow, ignoredSelection, selectionConflict, armConflict, neverArmed
         case sheet, lostGate, replacedWindow, failedSend, wrongCC, timeout, staysArmed
     }
@@ -88,6 +88,9 @@ final class MIDILearnFixture: @unchecked Sendable {
                 presses += 1
                 if fault != .neverArmed && !(fault == .staysArmed && armed) { armed.toggle() }
                 builder.setAttribute(learn, kAXValueAttribute as String, armed ? 1 : 0)
+                if !armed && fault == .clearedOnDisarm {
+                    builder.setAttribute(assignment, kAXValueAttribute as String, "")
+                }
                 if armed && fault == .none {
                     builder.setAttribute(assignment, kAXValueAttribute as String, "1")
                 }
@@ -154,7 +157,7 @@ final class MIDILearnFixture: @unchecked Sendable {
         let outcome = await fixture.run(try #require(MIDIKeyCommandBindingCatalog.entries.first))
         if case .learnedAndObserved = outcome { Issue.record("Unexpected proof for \(fault)") }
         switch fault {
-        case .wrongCC, .timeout, .failedSend, .staysArmed:
+        case .wrongCC, .timeout, .failedSend, .staysArmed, .clearedOnDisarm:
             #expect(fixture.sends == [[0xBF, 98, 127]])
             #expect(fixture.presses == 2)
         case .sheet, .lostGate, .replacedWindow, .neverArmed:
