@@ -1592,6 +1592,7 @@ enum OwnedAuxLifecycle {
                       // The menu can survive a changed command during preservation or selection reads.
                       // Require the original unique enabled leaf, then recheck its menu and sole target.
                       let finalDelete = leaf(edit, creator: false), CFEqual(finalDelete, delete),
+                      focusedOn(strip, allowing: edit),
                       let finalMenu = ownedMenuExclusion(), same(finalMenu, decidingMenu),
                       selectedOnly(strip), ownsActionWindow(app), actionContextCurrent() else { return menuRefusal(.residual, strip: strip) }
                 deleteIssued = true

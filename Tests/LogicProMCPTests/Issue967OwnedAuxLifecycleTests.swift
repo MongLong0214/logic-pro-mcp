@@ -115,7 +115,7 @@ struct Issue967OwnedAuxLifecycleTests {
         var childFaultDelivered = false
         var focusMenuOnEdit = false
         var expandDuringFocusFootprint = false
-        var deleteWindowChange: String?
+        var deleteFocusChange: String?
         var focusReadAfterEdit = false
         var replacementCreated: AXUIElement?
         var lateLoss: LateLoss?
@@ -774,9 +774,9 @@ struct Issue967OwnedAuxLifecycleTests {
             }
             if CFEqual(element, delete), attribute == kAXEnabledAttribute, focusReadAfterEdit {
                 if expandDuringFocusFootprint { selected = [created, original[0]] }
-                if let deleteWindowChange {
-                    b.setAttribute(app, deleteWindowChange, b.element(967_499))
-                    self.deleteWindowChange = nil
+                if let deleteFocusChange {
+                    b.setAttribute(app, deleteFocusChange, b.element(967_499))
+                    self.deleteFocusChange = nil
                 }
             }
             if CFEqual(element, create), attribute == kAXEnabledAttribute, optionOpen { creatorLeafReady = true }
@@ -2519,17 +2519,18 @@ struct Issue967OwnedAuxLifecycleTests {
         }
     }
 
-    @Test(arguments: [kAXMainWindowAttribute as String, kAXFocusedWindowAttribute as String])
-    func deleteRequiresOriginalWindowAfterCommandRead(attribute: String) async throws {
+    @Test(arguments: [kAXMainWindowAttribute as String, kAXFocusedWindowAttribute as String,
+                      kAXFocusedUIElementAttribute as String])
+    func deleteRequiresOwnedFocusAfterCommandRead(attribute: String) async throws {
         try await owned {
             let f = Fixture()
             let context = try f.context(nativeControls: true)
             let proof = try #require(await context.create().inverse)
             f.selected = [f.created]
             f.b.setAttribute(f.app, kAXFocusedUIElementAttribute, f.created)
-            f.deleteWindowChange = attribute
+            f.deleteFocusChange = attribute
             let result = await context.remove(proof)
-            #expect(f.deleteWindowChange == nil)
+            #expect(f.deleteFocusChange == nil)
             #expect(result.status == .residual)
             #expect(f.deletePresses == 0)
             #expect(f.editCancelPresses == 1)
