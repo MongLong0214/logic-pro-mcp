@@ -70,7 +70,15 @@ import Testing
                 return row
             }
         }
-        func toggleDisclosure(row: Int, restoring: Bool) -> Bool {
+        var staleStripNames: Set<String> = []
+        func toggleDisclosure(row: Int, restoring original: [TrackStackRow]?) -> Bool {
+            let restoring = original != nil
+            guard let rail = rows() else { return false }
+            for index in rail.indices where staleStripNames.contains(rail[index].name) {
+                guard AXTrackStackSurface.permitsStripNameMismatch(
+                    rows: rail, index: index, disclosure: row, restoring: original,
+                    onlySelectedStrip: { false }) else { return false }
+            }
             let v = visible
             guard v.indices.contains(row), v[row].kind != nil, v[row].name != refuseToggleOf else { return false }
             // The production seam decides whether a new (non-restoring) press may start.
@@ -322,6 +330,46 @@ import Testing
         #expect(flat["reason"] as? String == "member_attributes_unreadable")
         #expect(!logic.log.contains { $0.hasPrefix("flattened") })
         #expect(logic.rows()!.map(\.name) == ["Sub 1", "C"])
+    }
+
+    @Test(arguments: [true, false])
+    func renamedNestedStackCannotStrandAnOpenedOuterStack(collapsed: Bool) throws {
+        let logic = FakeLogic(["Before", "After"])
+        let outer = FakeLogic.Node("Outer", kind: .folder); outer.collapsed = true
+        let inner = FakeLogic.Node("Renamed", kind: .summing); inner.collapsed = collapsed
+        logic.add(outer, to: logic.root, at: 1)
+        logic.add(inner, to: outer)
+        logic.add(FakeLogic.Node("Member"), to: inner)
+        logic.staleStripNames = [inner.name]
+        let before = try #require(logic.rows())
+        let body = Self.json(TrackStackEngine.read(logic))
+        #expect(body["reason"] as? String == "stack_disclosure_unavailable")
+        #expect(logic.toggles == 2)
+        #expect(logic.rows() == before)
+        #expect(inner.collapsed == collapsed)
+    }
+
+    @Test func onlyRevealedStackNamesMayDifferDuringOuterRestoration() {
+        let closed = TrackStackRow(name: "Outer", isStackHeader: true, collapsed: true)
+        var open = closed
+        open.collapsed = false
+        let inner = TrackStackRow(name: "Inner", isStackHeader: true, collapsed: true)
+        let peer = TrackStackRow(name: "Peer", isStackHeader: true, collapsed: true)
+        let member = TrackStackRow(name: "Member", isStackHeader: false)
+        let before = [closed, peer]
+        let expanded = [open, member, inner, peer]
+        func permits(_ rows: [TrackStackRow], _ index: Int, _ original: [TrackStackRow]?) -> Bool {
+            AXTrackStackSurface.permitsStripNameMismatch(
+                rows: rows, index: index, disclosure: 0, restoring: original, onlySelectedStrip: { false })
+        }
+        #expect(permits(expanded, 2, before))
+        #expect(!permits(expanded, 2, nil))
+        #expect(!permits(expanded, 0, before))
+        #expect(!permits(expanded, 1, before))
+        #expect(!permits(expanded, 3, before))
+        #expect(!permits([open, member, inner, member], 2, before))
+        #expect(!permits([closed, member, inner, peer], 2, before))
+        #expect(!permits(expanded, 2, [peer, peer]))
     }
 
     @Test("STACK-3: a failed nested read closes the outer stack it opened")
