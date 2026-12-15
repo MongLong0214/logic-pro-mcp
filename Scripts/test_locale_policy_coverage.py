@@ -86,6 +86,11 @@ class PolicyCoverage(unittest.TestCase):
         for source in (
             'menuItem(labelPath: [AXLocalePolicy.goToMenuItem])',
             'let found = AXLocalePolicy.moveMenuItem.matches(title)',
+            'let found = AXLocalePolicy.moveMenuItem.containsAny(in: title)',
+            'menuItemRead(labelPath: [AXLocalePolicy.goToMenuItem].compactMap { $0 })',
+            'menuItemRead(labelPath: labels + [AXLocalePolicy.moveMenuItem])',
+            'menuItemRead(labelPath: [AXLocalePolicy . moveMenuItem])',
+            'AXLocalePolicy.moveMenuItem.labels.contains(title)',
             'let found = AXLocalePolicy.controlSurfaceSetupMenuItem.matches(title)',
             'findDescendant(of: group, matching: AXLocalePolicy.moveMenuItem)',
         ):

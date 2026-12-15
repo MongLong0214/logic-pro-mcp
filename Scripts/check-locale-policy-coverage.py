@@ -53,13 +53,16 @@ _AMBIGUOUS = {
     "trackMenuBar",
     "viewMenuBar",
 }
-_MENU = r"AXLocalePolicy\.(?:\w+(?:MenuItem|MenuLabel|MenuBar)|" + "|".join(sorted(_AMBIGUOUS)) + ")"
+_MENU = r"AXLocalePolicy\s*\.\s*(?:\w+(?:MenuItem|MenuLabel|MenuBar)|" + "|".join(sorted(_AMBIGUOUS)) + ")"
+_MENU_TITLES = sorted(name for name in _AMBIGUOUS if name.endswith(("MenuItem", "MenuBar", "MenuLabel")))
 _DIRECT = re.compile(
     rf"\blabelPath\s*:\s*\[\s*{_MENU}\s*,?\s*\]"
-    rf"|\bAXLocalePolicy\.(?:{'|'.join(sorted(_AMBIGUOUS))})"
+    rf"|\bAXLocalePolicy\s*\.\s*(?:{'|'.join(sorted(_AMBIGUOUS))})"
     r"\s*\.\s*(?:matches|containsNormalized|containsExact)\s*\("
+    rf"|\bAXLocalePolicy\s*\.\s*(?:{'|'.join(_MENU_TITLES)})"
+    r"\s*\.\s*(?:containsAny|labels\s*\.\s*contains)\s*\("
 )
-_LOOKUP = re.compile(r"\b(?:findDescendant|findMenuItem|menuItem)\s*\(")
+_LOOKUP = re.compile(r"\b(?:findDescendant|findMenuItem|menuItem(?:Read)?)\s*\(")
 _SCOPE = re.compile(r"(?:^|,)\s*(?:under|role|inMenuBar|parentPath)\s*:\s*(?!\s|nil\b|\[\s*\])")
 _MENU_REF = re.compile(rf"\b{_MENU}\b")
 

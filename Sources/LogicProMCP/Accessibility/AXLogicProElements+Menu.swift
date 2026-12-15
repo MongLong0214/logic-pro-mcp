@@ -242,62 +242,65 @@ extension AXLogicProElements {
         labelPath: [AXLocalePolicy.LabelSet],
         runtime: Runtime = .production
     ) -> MenuItemRead {
-        switch verifiedMenuBarRead(runtime: runtime) {
-        case .absent:
-            return .absent
-        case .unreadable(let stage, let status):
-            return .unreadable(stage: stage, status: status)
-        case .found(var current):
-            for labels in labelPath {
-                switch verifiedMenuChildrenRead(current, stage: "AXChildren", runtime: runtime.ax) {
-                case .failure(let read):
-                    return read
-                case .success(let children):
-                    var next: AXUIElement?
-                    for child in children {
-                        switch verifiedMenuTitleRead(child, stage: "AXTitle", runtime: runtime.ax) {
-                        case .failure(let read):
-                            if case .absent = read {
-                                break
-                            }
-                            return read
-                        case .success(let title):
-                            if labels.matches(title) {
-                                next = child
-                                break
-                            }
-                        }
-                        if next != nil { break }
+        guard labelPath.count >= 2 else { return .absent }
+        let bar = verifiedMenuBarRead(runtime: runtime)
+        guard case .found(var current) = bar else { return bar }
 
-                        switch verifiedMenuChildrenRead(child, stage: "AXChildren", runtime: runtime.ax) {
-                        case .failure(let read):
-                            if case .absent = read {
-                                continue
-                            }
-                            return read
-                        case .success(let descendants):
-                            for descendant in descendants {
-                                switch verifiedMenuTitleRead(descendant, stage: "AXTitle", runtime: runtime.ax) {
-                                case .failure(let read):
-                                    if case .absent = read {
-                                        continue
-                                    }
-                                    return read
-                                case .success(let title):
-                                    if labels.matches(title) {
-                                        next = descendant
-                                        break
-                                    }
-                                }
-                            }
-                        }
-                        if next != nil { break }
-                    }
-                    guard let next else { return .absent }
-                    current = next
+        func string(_ node: AXUIElement, _ key: String) throws -> String? {
+            let result: Result<AnyObject?, AXHelpers.AXStatusError> =
+                AXHelpers.getAttributeResult(node, key, runtime: runtime.ax)
+            switch result {
+            case .failure(let error) where error.isDefinitiveAbsence:
+                return nil
+            case .failure(let error):
+                throw MenuItemRead.unreadable(stage: key, status: error.diagnosticLabel)
+            case .success(nil):
+                return nil
+            case .success(let value?):
+                guard let text = value as? String else {
+                    throw MenuItemRead.unreadable(stage: key, status: AXHelpers.AXStatusError.malformedAttribute.diagnosticLabel)
                 }
+                return text
+            }
+        }
+        func role(_ node: AXUIElement) throws -> String {
+            guard let role = try string(node, kAXRoleAttribute as String), !role.isEmpty else {
+                throw MenuItemRead.unreadable(stage: "AXRole", status: "missing")
+            }
+            return role
+        }
+        func children(_ node: AXUIElement) throws -> [AXUIElement] {
+            try verifiedMenuChildrenRead(node, stage: "AXChildren", runtime: runtime.ax).get()
+        }
+
+        do {
+            for (index, labels) in labelPath.enumerated() {
+                let expected = (index == 0 ? kAXMenuBarItemRole : kAXMenuItemRole) as String
+                var match: AXUIElement?
+                // An AXMenu is transparent. Descending through any other child
+                // would let a different command's submenu supply this path step.
+                for child in try children(current) {
+                    let childRole = try role(child)
+                    let wrapped = index > 0 && childRole == kAXMenuRole as String
+                    let rows = wrapped ? try children(child) : [child]
+                    for row in rows {
+                        let rowRole = wrapped ? try role(row) : childRole
+                        guard rowRole == expected,
+                              labels.matches(try string(row, kAXTitleAttribute as String)) else { continue }
+                        guard match == nil else {
+                            return .unreadable(stage: "AXTitle", status: "ambiguous")
+                        }
+                        match = row
+                    }
+                }
+                guard let match else { return .absent }
+                current = match
             }
             return .found(current)
+        } catch let read as MenuItemRead {
+            return read
+        } catch {
+            return .unreadable(stage: "menu_path", status: "unavailable")
         }
     }
 
