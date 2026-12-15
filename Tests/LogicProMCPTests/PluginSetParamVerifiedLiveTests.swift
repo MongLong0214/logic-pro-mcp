@@ -6301,6 +6301,78 @@ func testIssue299CompressorCircuitUncertainCurrentValueRemainsUnknown(_ kind: St
     #expect(!fixture.axActions.value.contains { (299_701...299_702).contains($0.element) })
 }
 
+@Test(arguments: ["display", "first", "second"])
+func testIssue955CheckboxReadPreservesTargetLossBeforeCleanup(_ phase: String) async throws {
+    let fixture = LiveFixture(pluginWindowPresent: false, openWindowOnSlotPress: true,
+        controlsViewRowLabel: "Limiter On", controlsViewInitiallySelected: true, viewSettleDelay: 0)
+    let b = fixture.builder
+    b.setAttribute(b.element(1001), kAXDocumentAttribute as String, URL(fileURLWithPath: expectedPath).absoluteString)
+    let values = MutableBox(0)
+    let sampled = MutableBox(false)
+    let runtime = parameterReadRuntime(fixture, attributeRead: { element, attribute in
+        guard CFEqual(element, b.element(100_908)) else { return nil }
+        if attribute == kAXValueAttribute as String { values.value += 1 }
+        let inject = phase == "display"
+            ? attribute == kAXValueDescriptionAttribute as String
+            : attribute == kAXValueAttribute as String && values.value == (phase == "first" ? 1 : 2)
+        guard inject else { return nil }
+        sampled.value = true
+        b.setAttribute(b.element(1306), kAXDescriptionAttribute as String, "Noise Gate")
+        if phase == "display" { return nil }
+        return .failure(AXHelpers.AXStatusError(raw: AXError.cannotComplete.rawValue))
+    })
+    let result = await AccessibilityChannel.defaultGetParamVerified(
+        params: parameterReadParams("limiter_on"), runtime: runtime)
+    let object = try #require(sharedJSONObject(result.message))
+    #expect(sampled.value)
+    #expect(object["state"] as? String == "C")
+    #expect(object["read_context_failure"] as? String == "after_controls_read")
+    #expect(object["read_context_check"] as? String == "target")
+    #expect(object["observed_raw"] == nil)
+    #expect(object["observed_display"] == nil)
+    #expect(!(try #require(object["write_attempted"] as? Bool)))
+    #expect(fixture.controlsCheckboxPressCount.value == 0)
+    #expect(fixture.pluginCloseControlPressCount.value == 1)
+}
+
+@Test(arguments: [false, true])
+func testIssue955FailedManifestChecksEditorBeforeReportingMissingRows(_ replace: Bool) async throws {
+    let fixture = LiveFixture(controlsViewRowLabel: "Limiter On", controlsViewInitiallySelected: true,
+        viewSettleDelay: 0)
+    let b = fixture.builder
+    let arrange = b.element(1001)
+    b.setAttribute(arrange, kAXDocumentAttribute as String, URL(fileURLWithPath: expectedPath).absoluteString)
+    // Entry confirmation enumerates the same table. Allow its row read
+    // to finish before failing the requested manifest's label read.
+    let labels = MutableBox(0)
+    let failed = MutableBox(false)
+    let runtime = parameterReadRuntime(fixture, attributeRead: { element, attribute in
+        guard CFEqual(element, b.element(100_907)), attribute == kAXValueAttribute as String else { return nil }
+        labels.value += 1
+        guard labels.value == 2 else { return nil }
+        failed.value = true
+        if replace {
+            b.setAttribute(fixture.app, kAXWindowsAttribute as String, [arrange, b.element(100_916)])
+        }
+        return .failure(AXHelpers.AXStatusError(raw: AXError.cannotComplete.rawValue))
+    })
+    let result = await AccessibilityChannel.defaultGetHostParameterManifest(params: stockEditorRequest(), runtime: runtime)
+    let object = try #require(sharedJSONObject(result.message))
+    #expect(failed.value)
+    #expect(object["state"] as? String == "C")
+    if replace {
+        #expect(object["read_context_failure"] as? String == "after_manifest")
+        #expect(object["read_context_check"] as? String == "editor")
+        #expect(object["error"] as? String == "window_identity_unresolved")
+    } else {
+        #expect(object["error"] as? String == "readback_unavailable")
+        #expect(object["read_context_failure"] == nil)
+    }
+    #expect(object["row_observations"] == nil)
+    #expect(!(try #require(object["write_attempted"] as? Bool)))
+    #expect(fixture.pluginCloseControlPressCount.value == 0)
+}
+
 // 2026-12-12 en: a Controls read that lost target custody returned
 // window_identity_unresolved with its own editor still open; the next reads
 // then bound that stale editor. The read closes only the editor it opened.

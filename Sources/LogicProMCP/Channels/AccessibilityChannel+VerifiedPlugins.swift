@@ -4367,11 +4367,19 @@ extension AccessibilityChannel {
                     "the acquired target/editor context ended before its Controls-view manifest read"
                 ))
             }
-            guard let observation = ControlsViewParameterEnumerator.enumerate(
+            let observation = ControlsViewParameterEnumerator.enumerate(
                 in: window,
                 buildFingerprint: buildFingerprint,
                 runtime: runtime.ax
-            ) else {
+            )
+            guard currentInstance(.afterManifest, contextIsCurrent: contextIsCurrent) else {
+                return .error(windowIdentityUnresolvedStateC(
+                    operation,
+                    identity,
+                    "the acquired target/editor context ended during its Controls-view manifest read"
+                ))
+            }
+            guard let observation else {
                 return .error(HonestContract.encodeV2StateC(
                     error: .readbackUnavailable,
                     extras: [
@@ -4381,13 +4389,6 @@ extension AccessibilityChannel {
                         "what_was_observed": "the Controls-view table or a required row/header attribute was unavailable",
                         "write_attempted": false,
                     ]
-                ))
-            }
-            guard currentInstance(.afterManifest, contextIsCurrent: contextIsCurrent) else {
-                return .error(windowIdentityUnresolvedStateC(
-                    operation,
-                    identity,
-                    "the acquired target/editor context ended during its Controls-view manifest read"
                 ))
             }
             var extras = hostParameterManifestEnvelope(
@@ -4527,45 +4528,33 @@ extension AccessibilityChannel {
                         extras: ["operation": operation, "param": paramAlias,
                             "parameter_read_status": "unknown", "write_attempted": false]))
                 }
-                func currentControl() -> Bool {
-                    guard contextIsCurrent(),
-                          targetPluginIdentityIsStable(target: target, insert: insert, pluginID: pluginID,
-                            originalSlots: slots,
-                            matchingObservedPluginName: matchesTargetBoundObservedPluginName,
-                            runtime: runtime),
-                          controlsViewAcquiredPluginWindowFailureStateC(acquiredWindow: window, operation: operation,
-                            identity: identity, pluginID: pluginID, trackName: trackName,
-                            matchingObservedPluginName: matchesTargetBoundObservedPluginName,
-                            runtime: runtime) == nil,
-                          case .found(.checkBox(let current)) = ControlsViewBooleanParameterWriter.locate(
-                            label: controlsViewRowLabel, in: window, runtime: runtime.ax), CFEqual(current, checkbox) else { return false }
-                    return true
+                func sameCheckbox() -> Bool {
+                    guard case .found(.checkBox(let current)) = ControlsViewBooleanParameterWriter.locate(
+                        label: controlsViewRowLabel, in: window, runtime: runtime.ax
+                    ) else { return false }
+                    return CFEqual(current, checkbox)
                 }
-                guard currentControl() else {
+                guard currentInstance(.beforeControlsRead, contextIsCurrent: contextIsCurrent), sameCheckbox() else {
                     return .error(windowIdentityUnresolvedStateC(operation, identity, "the read's acquired target/editor/control context ended"))
                 }
-                let observed: Bool
-                switch AXValueExtractors.extractButtonStateResult(checkbox, runtime: runtime.ax) {
-                case .success(.some(let value)): observed = value
-                case .success(.none):
-                    return .error(HonestContract.encodeV2StateC(error: .readbackUnavailable,
-                        extras: ["operation": operation, "param": paramAlias,
-                            "parameter_read_status": "unknown", "write_attempted": false]))
-                case .failure(let error):
-                    return .error(HonestContract.encodeV2StateC(error: .readbackUnavailable,
-                        extras: ["operation": operation, "param": paramAlias,
-                            "parameter_read_status": "unreadable", "parameter_read_error": error.diagnosticLabel,
-                            "write_attempted": false]))
+                let first = AXValueExtractors.extractButtonStateResult(checkbox, runtime: runtime.ax)
+                guard case .success(.some(let observed)) = first else {
+                    guard currentInstance(.afterControlsRead, contextIsCurrent: contextIsCurrent), sameCheckbox() else {
+                        return .error(windowIdentityUnresolvedStateC(operation, identity, "the read's acquired target/editor/control context ended during its Boolean read"))
+                    }
+                    if case .failure(let error) = first { return unavailableRead("unreadable", error: error) }
+                    return unavailableRead("unknown")
                 }
                 let display = parameterDisplay(checkbox)
-                switch AXValueExtractors.extractButtonStateResult(checkbox, runtime: runtime.ax) {
+                let second = AXValueExtractors.extractButtonStateResult(checkbox, runtime: runtime.ax)
+                guard currentInstance(.afterControlsRead, contextIsCurrent: contextIsCurrent), sameCheckbox() else {
+                    return .error(windowIdentityUnresolvedStateC(operation, identity, "the read's acquired target/editor/control context ended after its Boolean read"))
+                }
+                switch second {
                 case .success(.some(let latest)):
                     guard latest == observed else { return unavailableRead("unstable") }
                 case .success(.none): return unavailableRead("unknown")
                 case .failure(let error): return unavailableRead("unreadable", error: error)
-                }
-                guard currentControl() else {
-                    return .error(windowIdentityUnresolvedStateC(operation, identity, "the read's acquired target/editor/control context ended after its Boolean read"))
                 }
                 return .success(verifiedParameterEnvelope(extras: [
                     "operation": operation, "target_identity": identity, "param": paramAlias,
