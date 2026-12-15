@@ -179,6 +179,42 @@ class PolicyCoverage(unittest.TestCase):
             with self.subTest(call=call):
                 self.assertTrue(guard.source_problems(call, set()))
 
+    def test_direct_menu_title_searches_with_swift_closures(self):
+        for expression in (
+            'AXLocalePolicy.moveMenuItem.labels.contains { $0 == title }',
+            'AXLocalePolicy.goToMenuItem.labels.first(where: { $0 == title })',
+            'AXLocalePolicy.moveMenuItem.labels.firstIndex(of: title)',
+            'AXLocalePolicy.goToMenuItem.labels.last { $0 == title }',
+            'AXLocalePolicy.goToMenuItem.labels.lastIndex(where: { $0 == title })',
+            'AXLocalePolicy.controlSurfaceSetupMenuItem.labels.filter { title == $0 }',
+        ):
+            with self.subTest(expression=expression):
+                self.assertTrue(guard.source_problems(expression, set()))
+        for expression in (
+            'let titles = AXLocalePolicy.moveMenuItem.labels',
+            'let first = AXLocalePolicy.moveMenuItem.labels.first',
+            'findMenuItem(under: parent, matching: AXLocalePolicy.goToMenuItem.labels)',
+        ):
+            self.assertEqual(guard.source_problems(expression, set()), [])
+
+    def test_empty_scope_and_transformed_paths_do_not_prove_a_parent(self):
+        for call in (
+            'findMenuItem(under: Optional.none, matching: AXLocalePolicy.goToMenuItem)',
+            'findMenuItem(role: Optional<String>.none, matching: AXLocalePolicy.moveMenuItem)',
+            'menuItem(parentPath: ["  "], matching: AXLocalePolicy.moveMenuItem)',
+            'menuItem(parentPath: [parent, ""], matching: AXLocalePolicy.moveMenuItem)',
+            'menuItem(parentPath: [parent].filter { _ in false }, matching: AXLocalePolicy.moveMenuItem)',
+            'menuItem(labelPath: [AXLocalePolicy.navigateMenuBar, AXLocalePolicy.goToMenuItem].filter { $0.matches(title) })',
+            'menuItem(labelPath: [AXLocalePolicy.navigateMenuBar, AXLocalePolicy.goToMenuItem].compactMap { $0.matches(title) ? $0 : nil })',
+        ):
+            with self.subTest(call=call):
+                self.assertTrue(guard.source_problems(call, set()))
+        for call in (
+            'menuItem(labelPath: [parent, AXLocalePolicy.moveMenuItem, ], runtime: runtime)',
+            'menuItem(parentPath: ["File"], matching: AXLocalePolicy.moveMenuItem)',
+        ):
+            self.assertEqual(guard.source_problems(call, set()), [])
+
     def test_unscoped_menu_lookups(self):
         for source in (
             'menuItem(labelPath: [AXLocalePolicy.goToMenuItem])',

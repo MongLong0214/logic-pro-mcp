@@ -60,10 +60,20 @@ _DIRECT = re.compile(
     rf"|\bAXLocalePolicy\s*\.\s*(?:{'|'.join(sorted(_AMBIGUOUS))})"
     r"\s*\.\s*(?:matches|containsNormalized|containsExact)\s*\("
     rf"|\bAXLocalePolicy\s*\.\s*(?:{'|'.join(_MENU_TITLES)})"
-    r"\s*\.\s*(?:containsAny|labels\s*\.\s*contains)\s*\("
+    r"\s*\.\s*(?:containsAny|labels\s*\.\s*(?:contains|(?:first|last)(?:Index)?|filter))\s*[({]"
 )
 _LOOKUP = re.compile(r"\b(?:findDescendant|findMenuItem|menuItem(?:Read)?)\s*\(")
-_SCOPE = re.compile(r"(?:^|,)\s*(?:under|role|inMenuBar|parentPath)\s*:\s*(?!\s|nil\b|false\b|\.none\b|\"\"|\[\s*\]|\()")
+_SCOPE = re.compile(
+    r'(?:^|,)\s*(?:under|role|inMenuBar|parentPath)\s*:\s*'
+    r'(?!\s|nil\b|false\b|(?:Optional\s*(?:<[^>]+>)?\s*)?\.\s*none\b|""|\[|\()')
+# Only count components of an intact path. A following filter or compactMap
+# can discard the parent even when the original array contains two labels.
+_MEMBER = r"(?!nil\b|none\b)\w+(?:\s*\.\s*(?!none\b)\w+)*"
+_PATH = re.compile(
+    rf"(?:^|,)\s*labelPath\s*:\s*\[\s*{_MEMBER}(?:\s*,\s*{_MEMBER})+\s*,?\s*\]\s*(?:,|$)")
+_PARENT = rf'(?:{_MEMBER}|"_")'  # inspect() masks nonempty string literals.
+_PARENT_PATH = re.compile(
+    rf"(?:^|,)\s*parentPath\s*:\s*\[\s*{_PARENT}(?:\s*,\s*{_PARENT})*\s*,?\s*\]\s*(?:,|$)")
 _MENU_REF = re.compile(rf"\b{_MENU}\b")
 
 
@@ -140,7 +150,7 @@ def source_problems(source, labels):
         args = lookup_arguments(code, match.end())
         if not _MENU_REF.search(args) or _SCOPE.search(args):
             continue
-        if re.search(r"labelPath\s*:\s*\[(?![^]]*\b(?:nil|none)\b)[^]]+,\s*\w", args):
+        if _PATH.search(args) or _PARENT_PATH.search(args):
             continue
         number = code.count("\n", 0, match.start()) + 1
         problems.append(f"{number}: menu lookup needs an owning path or AX role: {match.group()}{args})")
